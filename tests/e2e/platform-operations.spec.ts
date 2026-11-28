@@ -35,7 +35,6 @@ test.beforeEach(async ({ page }) => {
   ]);
   const start = new Date(createdAt);
   await page.clock.install({ time: start });
-  await page.clock.pauseAt(start.getTime() + 60_000);
   await page.goto(platformUrl!);
   await expect(page.getByText(tenantName!, { exact: true })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
@@ -43,6 +42,7 @@ test.beforeEach(async ({ page }) => {
     "dir",
     locale === "ar" ? "rtl" : "ltr",
   );
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
 });
 
 test("tenant search shows an empty list and retries a failed cursor page without duplicates", async ({
