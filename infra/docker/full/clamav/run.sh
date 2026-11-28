@@ -25,11 +25,7 @@ trap stop_children INT TERM EXIT
 # needs its first signature set before clamd can start.
 if [ ! -f "$database_dir/main.cvd" ] && [ ! -f "$database_dir/main.cld" ]; then
   initial_config=/tmp/freshclam-initial.conf
-  sed \
-    -e 's|^\(TestDatabases \)|#\1|' \
-    -e '$a TestDatabases no' \
-    -e 's|^\(NotifyClamd \)|#\1|' \
-    "$freshclam_config" > "$initial_config"
+  sed 's|^\(NotifyClamd \)|#\1|' "$freshclam_config" >"$initial_config"
   "$freshclam_bin" --foreground --stdout --config-file="$initial_config"
   rm -f "$initial_config"
 fi
