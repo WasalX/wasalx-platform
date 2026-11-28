@@ -29,6 +29,7 @@ Live-provider qualification is a separate release milestone.
 - On Windows, put `jq` on your PATH. In Git Bash, run `jq --version` before running `node --test tests/hosted-ci.test.mjs` from the same shell.
 - Run `pnpm run format <paths>` to format JavaScript, TypeScript, or CSS and `pnpm run format:check <paths>` to check formatting. See [source checks](DELIVERY.md#source-checks) for the other languages.
 - Run the root suite with `pnpm test`. Unit tests require a Ruby toolchain for the add-on. Database integration uses `pnpm run test:postgres` with disposable PostgreSQL and both admin and application database URLs. Browser integration uses `pnpm run test:e2e` with Playwright Chromium and its fixture services. Run the full release checks through CI. See [Checks](DELIVERY.md#checks).
+- Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [compatibility workflow](.github/workflows/zammad-compatibility.yml). From the repository root, run `pnpm run zammad:fetch`, `pnpm --dir .zammad-addon/tests/zammad-sidebar-component install --frozen-lockfile`, then `node --test tests/zammad-sidebar-component-harness.test.mjs`.
 
 ## Architecture and single sources
 

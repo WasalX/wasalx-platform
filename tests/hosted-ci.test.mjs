@@ -2357,6 +2357,16 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
   assert.equal(await selected(nonAncestor), "needed=true", "a clean diff against a non-ancestor cannot skip compatibility");
 });
 
+function assertRequiredSidebarHarnessStep(step) {
+  assert(!Object.hasOwn(step, "if"), "The sidebar harness step must use the default step condition");
+  assert(!Object.hasOwn(step, "continue-on-error"), "The sidebar harness step must propagate failures");
+}
+
+test("Zammad sidebar harness guard rejects skip and error-suppression directives", () => {
+  assert.throws(() => assertRequiredSidebarHarnessStep({ if: "${{ false }}" }), /default step condition/u);
+  assert.throws(() => assertRequiredSidebarHarnessStep({ "continue-on-error": true }), /propagate failures/u);
+});
+
 test("Zammad compatibility gates CI and reuses the same job on the nightly schedule", async () => {
   const workflow = ".github/workflows/zammad-compatibility.yml";
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
@@ -2381,6 +2391,7 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
     && step.run === "pnpm install --frozen-lockfile");
   const harness = steps.findIndex(step => runsFile(step.run ?? "", "tests/zammad-sidebar-component-harness.test.mjs"));
   assert(fetch >= 0 && fetch < install && install < harness);
+  assertRequiredSidebarHarnessStep(steps[harness]);
   const manifest = JSON.parse(await read("infra/docker/full/zammad/typecheck-upstream.json"));
   const dockerfile = (await read("infra/docker/Dockerfile.zammad")).replaceAll("\r\n", "\n");
   assert.match(manifest.revision, /^[a-f0-9]{40}$/u);
