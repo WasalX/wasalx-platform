@@ -23,6 +23,9 @@ cleanup() {
   local status=$?
   if ((status != 0)); then
     echo "Keycloak compatibility failed during $phase" >&2
+    if docker container inspect "$keycloak" >/dev/null 2>&1; then
+      docker logs --tail 200 "$keycloak" >&2 || true
+    fi
   fi
   for container in "$keycloak" "$database"; do
     if docker container inspect "$container" >/dev/null 2>&1; then
@@ -62,6 +65,8 @@ start_keycloak() {
     --mount "type=bind,source=$realm_dir/wasalx-realm.json,target=/opt/keycloak/data/import/wasalx-realm.json,readonly" \
     --mount "type=bind,source=$realm_dir/wasalx-platform-realm.json,target=/opt/keycloak/data/import/wasalx-platform-realm.json,readonly" \
     "$image" start --spi-email-sender--provider=wasalx-fenced --spi-email-template--provider=wasalx-fenced "$@" >/dev/null
+  # The container shell expands the readiness status.
+  # shellcheck disable=SC2016
   wait_until_ready "$keycloak" /bin/bash -ec '
     exec 3<>/dev/tcp/127.0.0.1/9000
     printf "GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3
@@ -103,13 +108,16 @@ check_jar() {
   local paths=$1 directory=$2 artifact=$3 floor=$4 path version
   local matches=0
   while IFS= read -r path; do
-    if [[ $path == "$directory/$artifact-"*.jar ]]; then
+    if [[ $path == "$directory/$artifact-"[0-9]*.jar ]]; then
       version=${path#"$directory/$artifact-"}
       require_version "$artifact" "${version%.jar}" "$floor"
       matches=$((matches + 1))
     fi
   done <<<"$paths"
-  [[ $matches == 1 ]] || { echo "Expected one $artifact JAR in $directory" >&2; return 1; }
+  [[ $matches == 1 ]] || {
+    echo "Expected one $artifact JAR in $directory" >&2
+    return 1
+  }
 }
 
 check_libraries() {
@@ -136,6 +144,10 @@ check_libraries() {
     unzip -p "$scratch/admin-cli.jar" "com/fasterxml/jackson/$artifact/$member.class" >/dev/null
   done
 }
+
+phase="JAR matching regression"
+check_jar $'/fixture/io.netty.netty-handler-4.1.139.Final.jar\n/fixture/io.netty.netty-handler-proxy-4.1.139.Final.jar' \
+  /fixture io.netty.netty-handler 4.1.137.Final >/dev/null
 
 phase="pull pinned fixtures"
 for image in "$previous" "$postgres" "$bootstrap"; do
