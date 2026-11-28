@@ -3,7 +3,7 @@
 
 import argparse
 import base64
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 import fcntl
 from hashlib import sha256
@@ -362,6 +362,111 @@ class PullTest(unittest.TestCase):
             verify.assert_not_called()
         self.assertEqual(self.records(), [])
 
+    def test_discovery_refuses_mismatched_refs_and_tree_identity(self):
+        tag_ref = {"ref": f"refs/tags/{TAG}", "object": {"type": "tag", "sha": TREE}}
+        detail = {"sha": TREE, "object": {"type": "commit", "sha": COMMIT}}
+        for value in (None, "bad"):
+            with self.subTest(sha=value), self.assertRaises(agent.Pending):
+                agent.object_sha(value)
+        for reason, responses in (
+            ("wrong ref", [tag_ref | {"ref": "refs/tags/elsewhere"}, detail]),
+            ("unsupported object", [tag_ref | {"object": {"type": "tree", "sha": TREE}}, detail]),
+            ("wrong annotation", [tag_ref, detail | {"sha": MOVED}]),
+            ("too many annotations", [tag_ref] + [detail | {"object": tag_ref["object"]}] * 3),
+        ):
+            with self.subTest(reason=reason), self.assertRaises(agent.Pending):
+                agent.tag_commit(Mock(json=Mock(side_effect=responses)), TAG)
+        compared = {"status": "ahead", "base_commit": {"sha": MOVED, "commit": {"tree": {"sha": TREE}}}}
+        with self.assertRaises(agent.Pending):
+            agent.main_tree(Mock(json=Mock(return_value=compared)), COMMIT)
+
+    def test_discovery_refuses_unbound_run_and_job_metadata(self):
+        run = {"id": 2, "run_attempt": 4, "head_sha": COMMIT, "status": "completed", "conclusion": "success",
+               "head_repository": {"full_name": agent.REPO}, "event": "push", "head_branch": TAG}
+        job = {"name": "nightly-install", "head_sha": COMMIT, "conclusion": "success",
+               "steps": [{"name": agent.CENSUS, "conclusion": "success"}]}
+        cases = (
+            (run | {"head_repository": {"full_name": "fixture/foreign"}}, [job]),
+            (run | {"id": 0}, [job]), (run | {"run_attempt": True}, [job]),
+            (run, [job, job]), (run, [job | {"name": "other"}]),
+            (run, [job | {"head_sha": MOVED}]), (run, [job | {"conclusion": "failure"}]),
+            (run, [job | {"steps": [{"name": "other", "conclusion": "success"}]}]),
+        )
+        for row, jobs in cases:
+            with self.subTest(run=row, jobs=jobs), self.assertRaises(agent.Pending):
+                api = Mock(json=Mock(side_effect=[{"workflow_runs": [row]}, {"jobs": jobs}]))
+                agent.successful_steps(api, "nightly-install.yml", COMMIT, job["name"], tag=TAG)
+
+    def test_discovery_skips_unavailable_or_ambiguous_release_assets(self):
+        asset = {"name": agent.ASSET, "state": "uploaded", "digest": DIGEST}
+        for label, assets in (
+            ("ambiguous", [asset, asset]), ("wrong name", [asset | {"name": "other.json"}]),
+            ("not uploaded", [asset | {"state": "pending"}]), ("invalid digest", [asset | {"digest": "bad"}]),
+        ):
+            with self.subTest(label=label):
+                self.assertIsNone(agent.release_asset({"assets": assets}))
+        release = {"tag_name": TAG, "prerelease": True, "draft": False, "assets": [asset]}
+        for change in ({"prerelease": False}, {"draft": True}, {"assets": []}):
+            with (self.subTest(change=change),
+                  patch.object(agent, "cache_releases", return_value=[release | change]),
+                  patch.object(agent, "tag_commit") as tag_commit):
+                self.tick()
+                tag_commit.assert_not_called()
+        with (patch.object(agent, "cache_releases", return_value=[release]),
+              patch.object(agent, "tag_commit") as tag_commit, self.assertRaises(agent.RateLimit)):
+            api = agent.GitHub(self.fake.open)
+            api.remaining = 12
+            agent.tick(api, self.outbox, self.work, self.config)
+        tag_commit.assert_not_called()
+
+    def test_public_requests_bound_redirects_response_size_and_budget(self):
+        allowed = "https://release-assets.githubusercontent.com/fixture"
+        for source, target in (
+            ("https://example.test/fixture", allowed),
+            ("https://github.com/fixture", allowed.replace("https:", "http:")),
+            ("https://github.com/fixture", "https://example.test/fixture"),
+        ):
+            with self.subTest(source=source, target=target):
+                self.assertIsNone(agent.AssetRedirect().redirect_request(Request(source), None, 302, "", {}, target))
+        opener = Mock(return_value=Reply(b"x" * (2**20 + 1)))
+        api = agent.GitHub(opener)
+        api.remaining = 0
+        with self.assertRaises(agent.RateLimit):
+            api.request("/releases")
+        opener.assert_not_called()
+        with self.assertRaises(agent.Pending):
+            api.request(TAG, asset=True)
+        opener.side_effect = HTTPError(agent.API + "/fixture", 404, "", {}, None)
+        api.remaining = None
+        with self.assertRaises(agent.Pending):
+            api.request("/fixture")
+        with self.assertRaises(ValueError):
+            agent.cache_releases(Mock(request=Mock(return_value=(b"{}", None))), self.work)
+
+    def test_registry_hints_require_known_registry_valid_digest_and_token(self):
+        good = {"Content-Type": agent.MEDIA_TYPES[0]}
+        cases = (
+            ("unknown registry", f"example.test/image@{COMPOSE_DIGEST}", [Reply(b"", good)], 0),
+            ("mismatched digest", COMPOSE_REF, [Reply(b"", good | {"Docker-Content-Digest": PRODUCT_DIGEST})], 1),
+            ("invalid token", COMPOSE_REF, [HTTPError("https://example.test", 401, "", {}, None),
+                                          Reply(b'{"token":"bad token"}'), Reply(b"", good)], 2),
+            ("non-auth error", COMPOSE_REF, [HTTPError("https://example.test", 403, "", {}, None),
+                                           Reply(b'{"token":"fixture"}'), Reply(b"", good)], 1),
+        )
+        for label, ref, responses, count in cases:
+            api = Mock(open=Mock(side_effect=responses))
+            with self.subTest(label=label):
+                self.assertIsNone(agent.media_type(api, ref))
+                self.assertEqual(api.open.call_count, count)
+
+    def test_compose_inventory_requires_third_party_pins(self):
+        for compose in ("    image: wasalx/portal:local\n",
+                        f"    image: library/library/postgres@{COMPOSE_DIGEST}\n",
+                        f"    image: {agent.PRODUCT_PREFIX}portal@{PRODUCT_DIGEST}\n"):
+            with self.subTest(compose=compose), self.assertRaises(agent.Pending):
+                self.fake.compose = compose
+                self.make_offer()
+
     def test_foreign_commit_or_tampered_asset_is_pending(self):
         with patch.object(agent, "verify") as verify:
             self.fake.status = "diverged"
@@ -450,6 +555,7 @@ class PullTest(unittest.TestCase):
 
     def test_main_rejects_mode_missing_keys_and_sequence_gap(self):
         with patch.object(agent, "verify") as verify:
+            self.assertEqual(self.run_main([]), 1)
             self.assertEqual(self.run_main(self.config | {"mode": "unattended"}), 1)
             self.assertEqual(self.run_main({key: val for key, val in self.config.items() if key != "cosign"}), 1)
             self.assertEqual(self.run_main(self.config, self.work / "missing-key"), 1)
@@ -461,6 +567,22 @@ class PullTest(unittest.TestCase):
             verify.assert_not_called()
         self.assertEqual(self.fake.requests, [])
         self.assertEqual([json.loads(path.read_bytes())["receipt"]["seq"] for path in self.records()], [1, 3])
+
+    def test_tick_respects_the_lock_and_keeps_state_private(self):
+        marker = self.work / "tick.lock"
+        with marker.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.run_main(self.config), 0)
+        self.assertEqual(self.fake.requests, [])
+        marker.unlink()
+        original_umask = os.umask(0o022)
+        try:
+            with patch.object(agent, "verify", return_value=PRODUCT_REFS):
+                self.assertEqual(self.run_main(self.config), 0)
+        finally:
+            os.umask(original_umask)
+        for path in (marker, self.work / "releases.json", *self.records()):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_schema_refuses_unknown_missing_duplicate_refs_and_wrong_counts(self):
         self.outbox.add(self.make_offer())
@@ -509,6 +631,102 @@ class PullTest(unittest.TestCase):
         del record["release_asset_digest"]
         with self.assertRaisesRegex(ValueError, "invalid hand-over identity"):
             agent.validate_handover(record)
+
+    def test_schema_checks_receipt_field_values(self):
+        self.outbox.add(self.make_offer())
+        record = json.loads(self.records()[0].read_bytes())
+        armor = base64.b64decode(record["signature"]).splitlines(keepends=True)
+        cases = (
+            ((), "schema", "unsupported"), ((), "source", "operator"),
+            ((), "tag", "v1.2.3"), ((), "tag", None), ((), "commit", "bad"), ((), "tree", "bad"),
+            ((), "refs", {}), ((), "refs", tuple(record["refs"])), ((), "counts", []),
+            (("refs", 0), "mediaType", 1), (("refs", -1), "origin", "external"),
+            (("counts",), "compose", True), (("nightly",), "run_id", True),
+            (("nightly",), "run_id", 0), (("nightly",), "attempt", 0), (("nightly",), "census", "HOLD"),
+            (("receipt",), "seq", 0), (("receipt",), "prev_hash", "bad"),
+            (("receipt",), "produced_utc", "invalid"), (("signer",), "alg", "rsa"),
+            (("signer",), "key_id", "fake"), ((), "signature", 7),
+            ((), "signature", record["signature"] + "!"),
+            ((), "signature", base64.b64encode(b"".join(armor[1:])).decode("ascii")),
+            ((), "signature", base64.b64encode(b"".join(armor[:-1])).decode("ascii")),
+        )
+        with self.assertRaises(ValueError):
+            agent.validate_handover([])
+        for path, field, value in cases:
+            with self.subTest(path=path, field=field, value=value):
+                altered = deepcopy(record)
+                target = altered
+                for part in path:
+                    target = target[part]
+                target[field] = value
+                with self.assertRaises(ValueError):
+                    agent.validate_handover(altered)
+        first_product = next(row for row in record["refs"] if row["origin"] == "product")
+        compose = next(row for row in record["refs"] if row["origin"] == "compose")
+        changed_origin = {first_product["ref"]: "compose", compose["ref"]: "product"}
+        with self.assertRaisesRegex(ValueError, "invalid hand-over ref"):
+            agent.validate_handover(record | {"refs": [
+                row | {"origin": changed_origin.get(row["ref"], row["origin"])} for row in record["refs"]
+            ]})
+        with self.assertRaisesRegex(ValueError, "invalid hand-over counts"):
+            agent.validate_handover(record | {"refs": [row for row in record["refs"] if row != first_product],
+                                              "counts": {"product": 20, "compose": 1}})
+
+    def test_receipt_signature_requires_canonical_encoding_and_matching_key(self):
+        self.outbox.add(self.make_offer())
+        record = json.loads(self.records()[0].read_bytes())
+        allowed = self.work / "allowed-signers"
+        allowed.write_bytes(b"wasalx-dev-pull " + self.key.with_suffix(".pub").read_bytes())
+        options = {"principal": "wasalx-dev-pull", "namespace": agent.PULL_NAMESPACE}
+        with self.assertRaises(ValueError):
+            agent.verify_receipt(record | {"signature": record["signature"] + "!"}, allowed, self.work, **options)
+        del record["signature"]
+        record["signer"]["key_id"] = "SHA256:" + "a" * 43
+        signature = subprocess.check_output(
+            ["ssh-keygen", "-Y", "sign", "-f", self.key, "-n", agent.PULL_NAMESPACE],
+            input=agent.json_bytes(record), stderr=subprocess.DEVNULL, timeout=10,
+        )
+        record["signature"] = base64.b64encode(signature).decode("ascii")
+        with self.assertRaisesRegex(ValueError, "receipt key fingerprint mismatch"):
+            agent.verify_receipt(record, allowed, self.work, **options)
+
+    def test_signing_rejects_invalid_key_output(self):
+        for public_key in (b"ssh-ed25519", b"ssh-rsa dGVzdA==", b"ssh-ed25519 dGVzdA==!"):
+            with (self.subTest(public_key=public_key),
+                  patch.object(agent.subprocess, "check_output", return_value=public_key),
+                  self.assertRaises(ValueError)):
+                agent.sign_receipt({}, self.key, self.work)
+
+    def test_outbox_refuses_invalid_sequence_and_duplicate_tags(self):
+        offer = self.make_offer()
+        self.outbox.add(offer)
+        first, = self.records()
+        raw = first.read_bytes()
+        record = json.loads(raw)
+        with self.assertRaisesRegex(ValueError, "receipt already exists"):
+            self.outbox.add(offer)
+        for label, invalid in (("noncanonical", raw + b"\n"),
+                               ("schema", agent.json_bytes(record | {"source": "operator"})),
+                               ("sequence", agent.json_bytes(record | {"receipt": record["receipt"] | {"seq": 2}}))):
+            with self.subTest(label=label):
+                first.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    agent.Outbox(self.directory, self.key)
+        first.write_bytes(raw)
+        renamed = first.with_name("foreign.json")
+        first.rename(renamed)
+        with self.assertRaisesRegex(ValueError, "broken receipt chain"):
+            agent.Outbox(self.directory, self.key)
+        renamed.rename(first)
+        second_offer = self.make_offer("v1.2.3-rc.2")
+        with self.assertRaisesRegex(ValueError, "invalid hand-over identity"):
+            self.outbox.add(second_offer | {"source": "operator"})
+        self.assertEqual(self.records(), [first])
+        self.outbox.add(second_offer)
+        second = self.records()[1]
+        second.write_bytes(agent.json_bytes(json.loads(second.read_bytes()) | {"tag": TAG}))
+        with self.assertRaisesRegex(ValueError, "broken receipt chain"):
+            agent.Outbox(self.directory, self.key)
 
     def test_canonical_chain_survives_restart_and_verifies_ed25519(self):
         self.assertEqual(agent.json_bytes({"z": 1, "a": "\u00e9"}), b'{"a":"\\u00e9","z":1}')
@@ -711,6 +929,28 @@ class SealTest(unittest.TestCase):
                 (self.work / "guest-identity.json").chmod(0o640)
             case "output parent mode":
                 self.work.chmod(0o750)
+            case "job mode":
+                self.job.chmod(0o750)
+            case "staging mode":
+                self.staging.chmod(0o750)
+            case "source mode":
+                self.source.chmod(0o750)
+            case "allowed signers mode":
+                self.allowed.chmod(0o664)
+            case "evidence file mode":
+                (self.job / "restore-proof.json").chmod(0o664)
+            case "lease receipt mode":
+                receipt = self.work / "lease.raw"
+                receipt.write_bytes(b"fixture lease\n")
+                receipt.chmod(0o664)
+                identity = json.loads(self.host.read_bytes())
+                identity["LEASE_RECEIPT_SHA256S"] = [sha256(receipt.read_bytes()).hexdigest()]
+                self.host.write_text(json.dumps(identity))
+                self.args += ["--lease-receipt", receipt]
+            case "noncanonical job":
+                alias = self.work / "alias"
+                alias.symlink_to(self.work, target_is_directory=True)
+                self.args += ["--job", alias / self.job.name]
             case "empty restore proof":
                 (self.job / "restore-proof.json").write_bytes(b"")
             case "seal key mode":
@@ -728,6 +968,12 @@ class SealTest(unittest.TestCase):
                 record = json.loads(self.verified)
                 wrong = agent.sign_receipt({k: v for k, v in record.items() if k != "signature"}, self.key, self.work)
                 raw = agent.json_bytes(record | {"signature": wrong["signature"]})
+                (self.job / "verified.json").write_bytes(raw)
+                return self.invoke(digest=sha256(raw).hexdigest())
+            case "handover schema":
+                record = json.loads(self.verified)
+                del record["signature"]
+                raw = agent.json_bytes(agent.sign_receipt(record | {"source": "operator"}, self.pull_key, self.work))
                 (self.job / "verified.json").write_bytes(raw)
                 return self.invoke(digest=sha256(raw).hexdigest())
             case "handover digest":
@@ -749,7 +995,9 @@ class SealTest(unittest.TestCase):
         for case in (*lock_holds, "release manifest", "stage pass", "original drop-in", "seal key mode",
                      "same signing key", "installed kit", "canonical handover", "handover signature",
                      "handover digest", "stage checksums", "candidate commit", "host identity mode",
-                     "guest identity mode", "output parent mode", "empty restore proof"):
+                     "guest identity mode", "output parent mode", "job mode", "staging mode", "source mode",
+                     "allowed signers mode", "evidence file mode", "lease receipt mode", "noncanonical job",
+                     "empty restore proof", "handover schema"):
             with self.subTest(case=case):
                 self.prepare()
                 result = self.reject_case(case)
@@ -767,8 +1015,11 @@ class SealTest(unittest.TestCase):
         packet = self.work / "temporary-packet"
         packet.mkdir()
         (packet / "seal.json").write_bytes(b"fixture")
-        self.output.mkdir()
         publish = self.local["publish_packet"]
+        with (patch.object(self.local["ctypes"], "CDLL", return_value=object()),
+              self.assertRaisesRegex(OSError, "no-replace rename unavailable")):
+            publish(packet, self.output)
+        self.output.mkdir()
         with self.assertRaises(FileExistsError):
             publish(packet, self.output)
         self.assertEqual(list(self.output.iterdir()), [])
@@ -781,6 +1032,36 @@ class SealTest(unittest.TestCase):
         sync.assert_called_once_with(self.work)
         self.assertEqual(stderr.getvalue(), "HOLD_DEV_INSTALL_SEAL_PARENT_FSYNC\n")
         self.assertEqual((self.output / "seal.json").read_bytes(), b"fixture")
+
+    def test_packet_readback_refuses_a_checksum_mismatch(self):
+        self.prepare()
+        (self.job / "SHA256SUMS").write_text(f"{'0' * 64}  restore-proof.json\n", encoding="ascii")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.local["verify_packet"](self.job, "SHA256SUMS")
+
+    def test_sealer_propagates_a_sync_hold_after_publishing(self):
+        self.prepare()
+        sync = self.local["DISK"]["sync_dir"]
+
+        def fail_parent_sync(path):
+            if path == self.work:
+                raise OSError("fixture sync failure")
+            sync(path)
+
+        args = [*self.args[3:], "--seal-key", self.key, "--verified-sha256", sha256(self.verified).hexdigest()]
+        stderr, stdout = io.StringIO(), io.StringIO()
+        original_umask = os.umask(0o077)
+        try:
+            with (patch("sys.argv", list(map(str, args))), patch.dict(os.environ),
+                  patch.dict(self.local["HOST"], {"dev_step": Mock(return_value=None)}),
+                  patch.dict(self.local["DISK"], {"sync_dir": fail_parent_sync}),
+                  redirect_stderr(stderr), redirect_stdout(stdout)):
+                self.assertEqual(self.local["main"](), 1)
+        finally:
+            os.umask(original_umask)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(stderr.getvalue(), "HOLD_DEV_INSTALL_SEAL_PARENT_FSYNC\n")
+        self.assertTrue((self.output / "seal.json").is_file())
 
 
 LIVE_COMMAND = "python3 -I -B scripts/dev-install/test_pull_agent.py --live"
