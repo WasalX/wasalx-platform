@@ -46,6 +46,7 @@ test("Dependabot groups Docker, Docker Compose and GitHub Actions version update
   const docker = dependabot.updates.filter(update => update["package-ecosystem"] === "docker");
   const compose = dependabot.updates.filter(update => update["package-ecosystem"] === "docker-compose");
   const actions = dependabot.updates.filter(update => update["package-ecosystem"] === "github-actions");
+  assert(!docker[0].ignore.some(rule => rule["dependency-name"] === "keycloak/keycloak"));
   assert.deepEqual(docker.map(update => update.directories), [["/", "/infra/docker"]]);
   assert.deepEqual(compose, [{
     "package-ecosystem": "docker-compose",
@@ -62,7 +63,6 @@ test("Dependabot groups Docker, Docker Compose and GitHub Actions version update
         "update-types": ["version-update:semver-major", "version-update:semver-minor"],
       },
       { "dependency-name": "jaegertracing/jaeger", "versions": [">=2.21.0"] },
-      { "dependency-name": "keycloak/keycloak" },
       { "dependency-name": "prom/prometheus" },
       { "dependency-name": "minio/minio" },
       { "dependency-name": "minio/mc" },
