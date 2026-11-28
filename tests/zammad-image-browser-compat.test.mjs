@@ -125,7 +125,7 @@ function runDocker(args, timeout) {
 async function runPredecessorInit(directory, project, args, timeout) {
   const name = `${project}-predecessor-init`;
   const deadline = performance.now() + timeout;
-  let failure;
+  let failure, removalFailure;
   try {
     await runCompose(directory, project, ["run", "--detach", "--name", name, ...args], timeout);
     const { stdout } = await runDocker(["wait", name], Math.max(1, Math.ceil(deadline - performance.now())));
@@ -143,11 +143,12 @@ async function runPredecessorInit(directory, project, args, timeout) {
     try {
       await runDocker(["rm", "-f", name], 15_000);
     } catch (error) {
-      if (!/No such container:/u.test(error.stderr ?? "")) {
-        if (!failure) throw error;
-        failure.stderr = [failure.stderr, "Predecessor container removal failed", error.stderr].filter(Boolean).join("\n");
-      }
+      if (!/No such container:/u.test(error.stderr ?? "")) removalFailure = error;
     }
+  }
+  if (removalFailure) {
+    if (!failure) throw removalFailure;
+    failure.stderr = [failure.stderr, "Predecessor container removal failed", removalFailure.stderr].filter(Boolean).join("\n");
   }
   if (failure) throw failure;
   return "";
