@@ -51,6 +51,8 @@ const restrictedToken = "wasalx-zammad-compat-restricted-token";
 const modernEntryConfigPath = join(process.cwd(), "infra", "docker", "full", "zammad", "nginx-diagnostic-entry.conf");
 const compatibility = JSON.parse(await readFile(join(process.cwd(), "zammad-package", "compatibility-artifacts.json"), "utf8"));
 const packagePin = JSON.parse(await readFile(new URL("../zammad-addon.json", import.meta.url), "utf8"));
+// Zammad 7.1.3 with WasalX 0.5.90, from the v0.1.0-rc.2 image manifest.
+const previousRuntimeImage = "ghcr.io/wasalx/zammad@sha256:a3dcb903ce24329956e98439ceeef4e84de4c11eb6ca60f8040a1e05175a7709";
 const predecessorVersion = "0.5.36";
 const rollbackVersion = "0.5.13";
 const predecessorArtifact = compatibility.artifacts[predecessorVersion];
@@ -184,6 +186,13 @@ services:
     environment:
       <<: *environment
       RAILS_CHECK_PENDING_MIGRATIONS: "false"
+  zammad-base-predecessor:
+    <<: *service
+    image: ${previousRuntimeImage}
+    command: [zammad-init]
+    environment:
+      <<: *environment
+      RAILS_CHECK_PENDING_MIGRATIONS: "false"
   zammad-package:
     <<: *service
     command: [wasalx-package-install]
@@ -257,6 +266,51 @@ services:
     healthcheck: { test: [CMD, curl, --fail, --silent, http://127.0.0.1:8080/desktop], interval: 5s, timeout: 5s, start_period: 30s, retries: 30 }
 volumes: { zammad-storage: {}, zammad-backup: {} }
 `;
+}
+
+function rehearseZammadDatabaseUpgrade(directory, project) {
+  const upgradeDatabase = "zammad_runtime_upgrade";
+  const restoreDatabase = "zammad_runtime_restore";
+  const backup = "/tmp/zammad-pre-upgrade.dump";
+  const previousService = "zammad-base-predecessor";
+  const newMigration = "20261027130343";
+  const ticketTitle = "WasalX database upgrade fixture";
+  const postgres = (...args) => docker(directory, project, "exec", "-T", "zammad-postgresql", ...args);
+  const runtime = (service, database, ...args) => docker(directory, project,
+    "run", "--rm", "--no-deps", "--env", `POSTGRESQL_DB=${database}`,
+    "--env", "MEMCACHE_SERVERS=", "--env", "REDIS_URL=redis://zammad-redis:6379/1", service, ...args);
+  const hasNewMigration = (database) => postgres("psql", "-U", "zammad", "-d", database, "-XAt", "-v", "ON_ERROR_STOP=1", "-c",
+    `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = '${newMigration}')`);
+  const verifyRuntime = (service, database, zammadVersion, packageVersion) => {
+    const output = runtime(service, database, "bundle", "exec", "rails", "runner", `
+      ActiveRecord::Migration.check_all_pending!
+      abort 'Unexpected Zammad version' unless File.read(Rails.root.join('VERSION')).start_with?('${zammadVersion}')
+      abort 'Synthetic ticket missing' unless Ticket.where(title: '${ticketTitle}').one?
+      abort 'Installed add-on missing' unless Package.exists?(name: 'wasalx', version: '${packageVersion}', state: 'installed')
+      puts 'WasalX database and runtime verified'
+    `);
+    assert.match(output, /^WasalX database and runtime verified$/mu);
+  };
+
+  postgres("createdb", "-U", "zammad", upgradeDatabase);
+  runtime(previousService, upgradeDatabase);
+  runtime(previousService, upgradeDatabase, "wasalx-package-install");
+  runtime(previousService, upgradeDatabase, "bundle", "exec", "rails", "runner", `
+    UserInfo.current_user_id = 1
+    Ticket.create!(title: '${ticketTitle}', group: Group.order(:id).first, customer: User.find(1), created_by_id: 1, updated_by_id: 1)
+  `);
+  assert.equal(hasNewMigration(upgradeDatabase), "f");
+  postgres("pg_dump", "-U", "zammad", "--format=custom", "--file", backup, upgradeDatabase);
+
+  runtime("zammad-init", upgradeDatabase);
+  runtime("zammad-package", upgradeDatabase);
+  assert.equal(hasNewMigration(upgradeDatabase), "t");
+  verifyRuntime("zammad-package", upgradeDatabase, "7.2.3", packagePin.packageVersion);
+
+  postgres("createdb", "-U", "zammad", restoreDatabase);
+  postgres("pg_restore", "-U", "zammad", "--exit-on-error", "--dbname", restoreDatabase, backup);
+  assert.equal(hasNewMigration(restoreDatabase), "f");
+  verifyRuntime(previousService, restoreDatabase, "7.1.3", "0.5.90");
 }
 
 async function readNativeDiagnostic(pending) {
@@ -648,6 +702,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       execFileSync("docker", ["network", "connect", "--alias", "wasalx-fixture", `${project}_default`, runnerContainer]);
       runnerConnected = true;
     }
+    rehearseZammadDatabaseUpgrade(directory, project);
+    t.diagnostic("Zammad 7.1.3 to 7.2.3 database upgrade and pre-upgrade restore passed");
     docker(directory, project, "run", "--rm", "--no-deps", "zammad-init");
     docker(directory, project, "run", "--rm", "--no-deps", "zammad-package-predecessor");
     const predecessorState = JSON.parse(docker(

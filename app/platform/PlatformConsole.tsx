@@ -572,7 +572,7 @@ function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
     <label>{t("platform.form.ownerName")}<input name="displayName" required maxLength={120} /></label><label>{t("platform.form.ownerEmail")}<input dir="ltr" name="email" required type="email" maxLength={320} /></label>
     <label className={styles.wide}>{t("platform.form.ownerOidc")}<input dir="ltr" name="oidcSubject" required maxLength={255} /></label><label>{t("platform.form.region")}<input dir="ltr" name="region" required maxLength={63} pattern={"[a-z0-9](?:[a-z0-9\\-]{0,61}[a-z0-9])?"} defaultValue="sa-riyadh-1" /></label>
     <label>{t("platform.form.resourceProfile")}<select name="resourceProfile" defaultValue="small"><option value="small">{t("platform.resource.small")}</option><option value="medium">{t("platform.resource.medium")}</option><option value="large">{t("platform.resource.large")}</option></select></label>
-    <label>{t("platform.form.zammadVersion")}<select dir="ltr" name="zammadVersion" defaultValue="7.1.3"><option value="7.1.3">7.1.3</option></select></label><label>{t("platform.form.retentionDays")}<input name="retentionDays" required type="number" min={1} max={3650} defaultValue={90} /></label>
+    <label>{t("platform.form.zammadVersion")}<select dir="ltr" name="zammadVersion" defaultValue="7.2.3"><option value="7.2.3">7.2.3</option></select></label><label>{t("platform.form.retentionDays")}<input name="retentionDays" required type="number" min={1} max={3650} defaultValue={90} /></label>
   </div><DialogActions busy={busy} close={requestClose} action={t("platform.actions.startProvisioning")} /></form>}</Dialog>;
 }
 

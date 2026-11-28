@@ -1,13 +1,13 @@
 {
-  "revision": "8facd9250f4e1634124965eb0ba79a78a3fcdc19",
+  "revision": "d3f316a4002e123dfb0a7b71712d23434c073178",
   "baseFiles": [
     {
       "path": "package.json",
-      "sha256": "de4329f476e11a4816c48000817350f954b76b8ddb7ddd81ce076f703dc389b8"
+      "sha256": "cce882a98da0f3eb63eb1122138e97db3c4ea1419fa3003d8e0278f5e4920834"
     },
     {
       "path": "pnpm-lock.yaml",
-      "sha256": "bd93216b09cdfc8f23fbfeef2acd2a1dce6e402cd5735bd885c208b159ea2823"
+      "sha256": "df0219f54fb12af1ed9ac4b4470a9cee954914463c0854ee05c9a683005f5bfa"
     },
     {
       "path": "tsconfig.base.json",
@@ -25,7 +25,7 @@
     },
     {
       "path": "app/frontend/tests/graphql/builders/__tests__/factory-generator.spec.ts",
-      "sha256": "d5d37a8563db2d646e32927296c4dea00b3d2b3b92660bf6aaf325236eb7ea8e"
+      "sha256": "2b2031722ebe5d3b3f8328a95a9a46b233c2734d34e2eeb5b74d86ec39be9543"
     },
     {
       "path": "app/frontend/tests/fixtures/graphqlSampleTypes.ts",
@@ -33,15 +33,15 @@
     },
     {
       "path": "app/frontend/shared/entities/ticket-article/__tests__/mocks/ticket.ts",
-      "sha256": "d56584e7b1c9cf8aae1808c164ecf16840d9df4dc23914992e7c25e369dba534"
+      "sha256": "038b686a05051e000c1cc3385521e44fc12e2483520fffd05aa67c0302f9183f"
     },
     {
       "path": "app/frontend/tests/graphql/builders/__tests__/query-calls.spec.ts",
-      "sha256": "bf4c907ca7b738ed7f92dec66a9ee7fd663f0dd8dde5ee883f41d3b7761a5684"
+      "sha256": "6f71c9a50e9cf77d8a4731022f8ddd4f644c84af55215e53686fe994b9d44630"
     },
     {
       "path": "app/frontend/tests/graphql/builders/__tests__/queries.ts",
-      "sha256": "11763b0a4c0734ab5a130189ab32deeae56fa72e6dcd933a559d5b02a35cd16d"
+      "sha256": "1a6e848ab98f20da8dfc7e273f9bb47f32d037b5669efccbf3a58cfa52f8c6b6"
     },
     {
       "path": "app/frontend/tests/graphql/builders/__tests__/subscription-calls.spec.ts",
@@ -65,11 +65,11 @@
     },
     {
       "path": "app/frontend/tests/graphql/builders/mocks.ts",
-      "sha256": "fd08b82f91cccfc5a6b311c9e6e20c35baf7864379b074df594e86b6d3ef295b"
+      "sha256": "af4eff43939b3ae5dbf2d13e2d90b93b89ed268f59a4d504647418ad747f1f26"
     },
     {
       "path": "app/frontend/tests/graphql/builders/index.ts",
-      "sha256": "bc23ba52c6918e307f330563291aad9ee82b9e03fe0b1020039769bf7eee3226"
+      "sha256": "a7c7d844d40fe72db50e565f97c4951e7b011a3bcfc0e79b8b061939059f102e"
     },
     {
       "path": "app/frontend/tests/graphql/factories/fixtures/ticket-article-object-attributes.ts",
@@ -117,7 +117,7 @@
     },
     {
       "path": "app/frontend/tests/graphql/factories/types/KnowledgeBase.ts",
-      "sha256": "2eb0ea2d156789275fe3c1911d3b7c769a9363eb9780745d0cd7a3be4ab7e39c"
+      "sha256": "d759a38e94ad5a915272897a5a287f41ad6d99ac9a66f9d54cfc3fdf3ba057d2"
     },
     {
       "path": "app/frontend/tests/graphql/factories/types/HistoryRecordEvent.ts",
@@ -133,7 +133,7 @@
     },
     {
       "path": "app/frontend/tests/graphql/factories/types/KnowledgeBaseCategory.ts",
-      "sha256": "fe6bc5e1474a5d5195a8d1bcefb1cd6b6772200bfdd0a668ad66fc2043a61f27"
+      "sha256": "7b7f7c4a8d69f1d95e9ed9735f5ddc2594806d7f0baa31966bb9506a427a1567"
     },
     {
       "path": "app/frontend/tests/graphql/factories/types/ObjectManagerFrontendAttributesPayload.ts",
@@ -141,7 +141,7 @@
     },
     {
       "path": "app/frontend/tests/graphql/factories/types/KnowledgeBaseAnswerTranslation.ts",
-      "sha256": "68cd52a5ac333b91fc0e2fbe6c910d5e9aa726d4ed8e5e41ed506da7727301c7"
+      "sha256": "ad11f92629bb2405b4218ea237e89c02f16f470b381cca50ba297532158555fa"
     },
     {
       "path": "app/frontend/tests/graphql/factories/types/Group.ts",
@@ -154,10 +154,6 @@
     {
       "path": "app/frontend/tests/graphql/factories/types/Ticket.ts",
       "sha256": "573b5b9296b79e0e0f84893323264af1c85b48ad385d86bad1ef1c0569e3c6bb"
-    },
-    {
-      "path": "app/frontend/tests/graphql/factories/types/SearchResult.ts",
-      "sha256": "81b3ee736d71ab4e7efee07c5e60262956b90eb3e8658567572403717f3ec444"
     },
     {
       "path": "app/frontend/tests/graphql/factories/types/Organization.ts",
@@ -173,7 +169,7 @@
     },
     {
       "path": "app/frontend/tests/graphql/factories/types/TicketArticle.ts",
-      "sha256": "26480d8f9101ac55c7bdb0b4e36d769d3a63698798adbae17243f27256738e87"
+      "sha256": "90a97cbbcedeb395db840eb21514f0ce2afce329b3d8638f8c486c5a18f5357c"
     },
     {
       "path": "app/frontend/tests/graphql/factories/types/PageInfo.ts",
@@ -221,7 +217,7 @@
     },
     {
       "path": "app/frontend/tests/support/components/LayoutTestMobileView.vue",
-      "sha256": "74520364905ea42c3975b97646ea7fb7e85b7df176f1cadf9c8998ff41983d09"
+      "sha256": "a0dd11aa077ac8002948b1d4f942fde8c3d6c58e855aab365cad82bbd7b3a5e7"
     },
     {
       "path": "app/frontend/tests/support/assertions/toHaveImagePreview.ts",
@@ -245,7 +241,7 @@
     },
     {
       "path": "app/frontend/tests/support/components/types.ts",
-      "sha256": "67972a534e7a563a6b955451e9076f56a384810f068cefe002f3390b1f38d1f8"
+      "sha256": "5ba6ed23e4b4e26e8dcdc170edce5bdf0b95cd36398a7cb74addeec91ea206cd"
     },
     {
       "path": "app/frontend/tests/support/components/initializeStore.ts",
@@ -257,7 +253,7 @@
     },
     {
       "path": "app/frontend/tests/support/components/renderComponent.ts",
-      "sha256": "33f9d6ede28f5c6a470089a715d51719a4bf1e3cd6a6d780affafde779bf319d"
+      "sha256": "c3842c9ee3cfa50326b6ee040ec882b88d522ae89519b6438e4380270d5ded57"
     },
     {
       "path": "app/frontend/tests/support/mock-apollo-client.ts",
@@ -277,7 +273,7 @@
     },
     {
       "path": "app/frontend/tests/support/mock-permissions.ts",
-      "sha256": "9e839b40febad58480c35e65f973eefbcecad2cc570eefb37269798a63ea8239"
+      "sha256": "bb2c6b395689495e00c26a96501e718867392b4c84747d4a197270a9c64f6361"
     },
     {
       "path": "app/frontend/tests/support/mock-mediaTheme.ts",
@@ -285,7 +281,7 @@
     },
     {
       "path": "app/frontend/tests/support/mock-userCurrent.ts",
-      "sha256": "0d67150309436ee2657c0faa59ae495a436e1cee452854e2e6d6fcc66c345384"
+      "sha256": "2228a0711264cef4eb992c59616e00850109e1cafc1261e26e9244f928e60129"
     },
     {
       "path": "app/frontend/tests/support/mock-authentication.ts",
@@ -309,15 +305,15 @@
     },
     {
       "path": "app/frontend/tests/support/vitest-wrapper.ts",
-      "sha256": "42244f4e3ee2e1bbb3f5a116e36eac3beaba526a441e47cec943623e6316e44a"
+      "sha256": "4dff1fa902b37e78ab6f84287b6074831f70c58c65ff6f5c5c064df0cb731281"
     },
     {
       "path": "app/frontend/tests/support/utils.ts",
-      "sha256": "6173d419f902be332554460d077854f90466246213fdd25eb771b60e50616c5c"
+      "sha256": "5c23dd0ea20e0bfa42ae444c037aa94b22929a645e07595f77ae19004c6437b9"
     },
     {
       "path": "app/frontend/tests/support/mocks/formUpdater.ts",
-      "sha256": "76f69af6695171b087f03c4129aa683a3795c408df9e66f0448863a00b66ac20"
+      "sha256": "81c93c338ddaa3959b035ac0ef38f3974b74fe2265956e2d31d1f4f208aaa535"
     },
     {
       "path": "app/frontend/tests/support/mock-webauthn.ts",
@@ -325,11 +321,15 @@
     },
     {
       "path": "app/frontend/tests/vitest.setup.ts",
-      "sha256": "bcbe778fc93b8f45c09dd017a6f46be20d68dd7c3aa188a35ce69c1b314e4682"
+      "sha256": "e525d7cc0f6e5096f926f8003b3d6f12a4e2c187cc3d132f395a11cd4603254c"
     },
     {
       "path": "app/frontend/tests/support/mocks/ticket-overviews.ts",
-      "sha256": "39ac5100bdde3025902157ac2ca257c8d5aca7958898e7daa5026cc4322b442b"
+      "sha256": "bbe908cb7a628b0ac8d8e1d5d72fc1c96705c6b14e7d72f6a8d6672ed64979ce"
+    },
+    {
+      "path": "app/frontend/tests/support/mocks/clipboardItem.ts",
+      "sha256": "fe5f049bf5466d19f7c7f393395e4ef2e83d6040db95ea9ac8139905ba785ba1"
     }
   ]
 }
