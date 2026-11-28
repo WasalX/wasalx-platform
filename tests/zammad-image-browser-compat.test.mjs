@@ -196,7 +196,7 @@ x-environment: &environment
   MEMCACHE_SERVERS: zammad-memcached:11211
   POSTGRESQL_DB: zammad_production
   POSTGRESQL_HOST: zammad-postgresql
-  POSTGRESQL_USER: zammad
+  POSTGRESQL_USER: &postgresUser zammad
   POSTGRESQL_PASS: zammad-compat-db
   POSTGRESQL_PORT: "5432"
   RAILS_CHECK_PENDING_MIGRATIONS: "true"
@@ -254,6 +254,8 @@ services:
     command: [zammad-init]
     environment:
       <<: *environment
+      # The native readiness probe omits -U and the runtime UID has no passwd entry.
+      PGUSER: *postgresUser
       RAILS_CHECK_PENDING_MIGRATIONS: "false"
   zammad-package:
     <<: *service
@@ -360,6 +362,13 @@ async function rehearseZammadDatabaseUpgrade(runStep, initializePredecessor) {
 
   await runStep("Pull the rc.2 predecessor image", 180_000, "pull", previousService);
   await postgres("Create the upgrade database", "createdb", "-U", "zammad", upgradeDatabase);
+  const readiness = await runStep("Verify PostgreSQL readiness from the rc.2 image", 20_000,
+    "run", "--rm", "--entrypoint", "sh", ...runtimeArgs(previousService, upgradeDatabase), "-ec", `
+      grep -n -A 11 '^function check_postgresql_ready' /opt/zammad/bin/docker-entrypoint
+      pg_isready -t 3 -h "$POSTGRESQL_HOST" -p "$POSTGRESQL_PORT"
+    `);
+  assert.match(readiness, /accepting connections/u);
+  process.stdout.write(`${readiness}\n`);
   await initializePredecessor("Initialize the 7.1.3 schema", 240_000, runtimeArgs(previousService, upgradeDatabase));
   await runtime("Install WasalX 0.5.90", 120_000, previousService, upgradeDatabase, "wasalx-package-install");
   await runtime("Seed the predecessor ticket", 90_000, previousService, upgradeDatabase, "bundle", "exec", "rails", "runner", `
@@ -753,6 +762,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
     await mkdir(evidenceDirectory, { recursive: true });
     const composeConfiguration = JSON.parse(docker(directory, project, "config", "--format", "json"));
+    const predecessorEnvironment = composeConfiguration.services["zammad-base-predecessor"].environment;
+    assert.ok(predecessorEnvironment.POSTGRESQL_USER);
+    assert.equal(predecessorEnvironment.PGUSER, predecessorEnvironment.POSTGRESQL_USER,
+      "The rc.2 readiness probe must use the configured PostgreSQL user");
     for (const [name, service] of Object.entries(composeConfiguration.services)) {
       const cap = resourceCaps[name] ?? finiteCap;
       assert.equal(Number(service.mem_limit), cap.memory, `${name} memory cap`);
