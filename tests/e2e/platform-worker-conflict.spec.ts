@@ -17,19 +17,12 @@ const modePath = `/api/platform-console/waha-workers/${worker}/mode`;
 
 test.use({ storageState: state ?? { cookies: [], origins: [] } });
 
-test("a stale worker write shows a conflict, reloads the worker and retries with the current version", async ({
-  page,
-}) => {
+test("a stale worker write shows a conflict, reloads the worker and retries with the current version", async ({ page }) => {
   test.skip(!ready, "Requires the hosted signed-in platform fixture");
+  const origin = new URL(platformUrl!).origin;
   await page
     .context()
-    .addCookies([
-      {
-        name: "wasalx_locale",
-        value: locale,
-        url: new URL(platformUrl!).origin,
-      },
-    ]);
+    .addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
   await page.goto(platformUrl!);
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
   await expect(page.locator("html")).toHaveAttribute(
