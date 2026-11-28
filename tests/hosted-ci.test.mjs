@@ -179,6 +179,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
   const identityRunner = await read("tests/hosted-keycloak-identity.mjs");
   const applicationMatrix = jobs["application-e2e"].strategy.matrix;
   const ownerSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_owner");
+  const adminSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_admin,supervisor");
   const fixtureSpecs = new Map(applicationMatrix.locale.map(locale => {
     const argv = ["pnpm", "test:e2e"];
     const env = { WASALX_E2E_LOCALES: locale, WASALX_E2E_ROLES: "tenant_owner",
@@ -189,6 +190,11 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
     }));
     assert.deepEqual(splitCases.sort((a, b) => a.id.localeCompare(b.id, "en")), cases,
       `Owner shards must run every ${locale} case exactly once`);
+    const admins = { argv, env: { ...env, WASALX_E2E_ROLES: "tenant_admin,supervisor" } };
+    const byId = (a, b) => a.id.localeCompare(b.id, "en");
+    const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
+    assert.deepEqual(adminParts, discoverBrowserCases(admins).sort(byId),
+      `Administrator and supervisor shards must run every ${locale} case exactly once`);
     return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
   const runsTofu = /^\s+"\$\{TOFU\[@\]\}" -chdir=infra\/terraform test -no-color$/mu.test(validation)
@@ -273,15 +279,18 @@ test("CI job timeouts are covered by the measured limits", async () => {
   const { jobs } = parse(await read(workflow));
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
-  assert.deepEqual(Object.keys(timing.jobs).sort(), Object.keys(jobs).sort());
+  // The non-gating Zammad cache seed needs its first main-push sample.
+  const measuredJobs = Object.entries(jobs).filter(([id]) => id !== "seed-zammad-cache");
+  assert.deepEqual(Object.keys(timing.jobs).sort(), measuredJobs.map(([id]) => id).sort());
   const images = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
   const matrixLegs = {
     checks: jobs.checks.strategy.matrix.include.map(({ name }) => name),
     "full-unit": jobs["full-unit"].strategy.matrix.include.map(({ name }) => name),
     integration: jobs.integration.strategy.matrix.shard.map(String),
-    "application-e2e": suite.flatMap(({ roles, owner_part }) =>
-      locale.map(language => [language, roles, owner_part].filter(Boolean).join(", "))),
+    // Use the measured unsplit leg as the provisional budget for its three parts.
+    "application-e2e": [...new Set(suite.flatMap(({ roles, owner_part }) =>
+      locale.map(language => [language, roles, owner_part].filter(Boolean).join(", "))))],
     "platform-operator-e2e": jobs["platform-operator-e2e"].strategy.matrix.locale,
     images,
     "pr-images": images,
@@ -350,11 +359,16 @@ test("CI job timeouts are covered by the measured limits", async () => {
   const observedZammadSeconds = zammadUpgradeJobs.map(({ seconds }) => seconds);
   assert(observedZammadSeconds.every(seconds => Number.isSafeInteger(seconds) && seconds > 0));
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
-  for (const [id, job] of Object.entries(jobs)) {
+  for (const [id, job] of measuredJobs) {
     const record = timing.jobs[id];
     let p95 = measuredP95(record, id);
     if (job.uses) {
       assert.equal(job.uses, "./" + record.workflow, id);
+      if (id === "zammad-compatibility") {
+        const { jobs: zammad } = parse(await read(record.workflow));
+        assert.equal(zammad.compatibility["timeout-minutes"], Math.ceil(p95 * 1.25), id);
+        assert.equal(zammad["source-checks"]["timeout-minutes"], 3, "Provisional source-checks cap");
+      }
       continue;
     }
     const legs = matrixLegs[id];
@@ -364,10 +378,11 @@ test("CI job timeouts are covered by the measured limits", async () => {
       p95 = Math.max(...legs.map(leg => measuredP95(record.legs[leg], id + "/" + leg)));
       assert.equal(record.p95_minutes, p95, id);
     }
-    // The ci-gate timing sample predates the verdict verifier's API calls.
-    const timeout = id === "ci-gate" ? 3 : Math.ceil(p95 * 1.25);
+    const timeout = Math.ceil(p95 * 1.25);
     const retryBudget = retryBudgets.get("ci.yml/" + id) ?? 0;
-    const limit = Math.max(timeout, retryBudget);
+    // The review step can make two shell API calls and ten bounded Python calls.
+    const reviewBudget = id === "ci-gate" ? 5 : 0;
+    const limit = Math.max(timeout, retryBudget, reviewBudget);
     const expectedLimit = id === "images" || id === "pr-images"
       ? "${{ matrix.image == 'zammad' && " + zammadTimeout + " || " + limit + " }}"
       : limit;
@@ -1116,9 +1131,10 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.match(application.if, /needs\.changes\.outputs\.application-e2e != 'false'/u);
   assert.deepEqual(application.needs, ["changes", "portal-browser-build"]);
   assert.deepEqual(application.strategy.matrix.locale, ["en", "ar"]);
-  assert.deepEqual(application.strategy.matrix.suite.map(({ roles, owner_part }) => [roles, owner_part]), [
-    ["tenant_owner", "desktop"], ["tenant_owner", "mobile-tablet"],
-    ["tenant_admin,supervisor", undefined], ["agent,auditor", undefined],
+  assert.deepEqual(application.strategy.matrix.suite, [
+    { roles: "tenant_owner", owner_part: "desktop" }, { roles: "tenant_owner", owner_part: "mobile-tablet" },
+    ...[1, 2, 3].map(shard => ({ roles: "tenant_admin,supervisor", shard })),
+    { roles: "agent,auditor" },
   ]);
   assert(build.steps.some(step => step.run === "pnpm run build"));
   const run = application.steps.find(step => runsFile(step.run ?? "", "scripts/run-application-e2e.mjs"));
@@ -1127,7 +1143,16 @@ test("Application browser CI shards roles and locales and reuses the portal buil
     WASALX_E2E_LOCALES: "${{ matrix.locale }}",
     WASALX_E2E_ROLES: "${{ matrix.suite.roles }}",
     WASALX_E2E_OWNER_PART: "${{ matrix.suite.owner_part }}",
+    CI_BROWSER_SHARD: "${{ matrix.suite.shard }}",
   });
+  assert.match(run.run, /export WASALX_E2E_SHARD="\$CI_BROWSER_SHARD\/3"/u);
+  const download = application.steps.find(step => step.id === "download-portal-browser");
+  const extract = application.steps.find(step => step.run === "tar -xzf portal-browser.tar.gz");
+  assert(download && extract, "Application shards require the built portal and Chromium");
+  assert(application.steps.indexOf(download) < application.steps.indexOf(extract));
+  assert(application.steps.indexOf(extract) < application.steps.indexOf(run));
+  assert.equal(extract.if, undefined);
+  assert.equal(extract["continue-on-error"], undefined);
   const artifact = build.steps.find(step => step.uses?.startsWith("actions/upload-artifact@")).with.name;
   for (const job of [portal, application]) {
     assert.deepEqual(job.env, build.env);
@@ -1233,7 +1258,7 @@ test("Hosted browser jobs retain Playwright diagnostics on failure or cancellati
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const diagnostics = {
     "application-e2e": {
-      name: "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format('-{0}', matrix.suite.owner_part) || '' }}",
+      name: "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format('-{0}', matrix.suite.owner_part) || '' }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}",
       paths: ["output/playwright/application*/*/report/**", "output/playwright/application*/*/results/**"],
     },
   };
@@ -1269,12 +1294,12 @@ test("Storybook and Zammad restrict artifact uploads to failure evidence and pas
     assert.equal(uploads.length, 2, "Zammad artifact upload count");
     const capture = uploads.find(step => step.with?.name === captureName);
     assert(capture, captureName);
-    assertFailureUpload(uploads.find(step => step !== capture), "zammad-compatibility-failure", [
+    assertFailureUpload(uploads.find(step => step !== capture), "zammad-compatibility-failure-${{ matrix.part }}", [
       "output/zammad-compat/*/native-*-failure.json",
       "output/zammad-compat/*/native-*-failure.png",
       "output/zammad-compat/*/cleanup-diagnostics.json",
     ]);
-    assert.equal(Object.hasOwn(capture, "if"), false, captureName);
+    assert.equal(capture.if, "matrix.part == 'browser'", captureName);
     assert.equal(capture.with.path, "output/zammad-compat/*/agent-panel/*.png", "Zammad capture path");
     assert.equal(capture.with["if-no-files-found"], "error", captureName);
     assert.equal(capture.with["retention-days"], 7, captureName);
@@ -1401,6 +1426,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   assert.equal(step.env.GH_TOKEN, "${{ github.token }}");
   assert.equal(step.env.REVIEW_BASE, "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}");
   assert.equal(step["continue-on-error"], undefined);
+  assert.equal(step.run.match(/timeout --kill-after=1s 20s gh api/gu)?.length, 2);
 
   const directory = await mkdtemp(join(tmpdir(), "wasalx-critical-review-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -1781,7 +1807,7 @@ test("main pushes only publish and seed caches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
-  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches"]);
+  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache"]);
   const dependencyGuards = {
     "portal-integration": "needs.portal-browser-build.result == 'success'",
     "application-e2e": "needs.portal-browser-build.result == 'success'",
@@ -1802,6 +1828,23 @@ test("main pushes only publish and seed caches", async () => {
   assert.equal(seed.needs, undefined);
   assert.equal(jobs.publish.needs, undefined);
   assert(!jobs["ci-gate"].needs.includes("seed-caches"));
+  const imageSeed = jobs["seed-zammad-cache"];
+  assert.equal(imageSeed.if, mainPush);
+  assert.equal(imageSeed["continue-on-error"], true);
+  assert.equal(imageSeed["timeout-minutes"], 5);
+  assert.equal(imageSeed.needs, undefined);
+  assert(!jobs["ci-gate"].needs.includes("seed-zammad-cache"));
+  const imageAction = "./.github/actions/zammad-compat-image";
+  assert.deepEqual(imageSeed.steps.at(-1), { uses: imageAction, with: { seed: "true" } });
+  const { jobs: zammad } = parse(await read(".github/workflows/zammad-compatibility.yml"));
+  assert(zammad.compatibility.steps.some(step => step.uses === imageAction && !step.with));
+  const { runs: { steps: imageSteps } } = parse(await read(".github/actions/zammad-compat-image/action.yml"));
+  const save = imageSteps.find(step => step.uses?.startsWith("actions/cache/save@"));
+  assert.match(save.if, /inputs\.seed == 'true'.*github\.event_name == 'push'.*refs\/heads\/main/u);
+  const build = imageSteps.find(step => step.name === "Build the full-profile Zammad image");
+  assert.match(build.run, /--cache-from/u);
+  assert.match(build.run, /--cache-to/u);
+  assert.match(build.run, /COMMIT_SHA: commit, WASALX_CANDIDATE_TREE: tree/u);
   const pnpmActions = seed.steps.filter(step => step.uses === "./.github/actions/ci-pnpm");
   const dependencyKey = "${{ steps.pnpm.outputs.dependency-key }}";
   assert.equal(pnpmActions[0].id, "pnpm");
@@ -2225,7 +2268,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "tests/zammad-sidebar-component-harness.test.mjs",
       "scripts/release/simulation-portal-reply-browser.mjs",
       ":(glob)**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", "patches/",
-      ".github/actions/ci-pnpm/", ".github/workflows/ci.yml", ".github/workflows/zammad-compatibility.yml",
+      ".github/actions/ci-pnpm/", ".github/actions/zammad-compat-image/", ".github/workflows/ci.yml", ".github/workflows/zammad-compatibility.yml",
     ].join(" ")],
   ]) {
     const detector = changes.steps.find(step => step.id === id);
@@ -2350,6 +2393,7 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     ["lib/i18n/messages/ar/cases.ts", true],
     ["tests/simulation-portal-reply-browser.test.mjs", true],
     ["tests/zammad-sidebar-component-harness.test.mjs", true],
+    [".github/actions/zammad-compat-image/action.yml", true],
     ["tests/support/ci-fixture-network.mjs", true],
     ["docs/release.md", false],
   ]) {
@@ -2368,14 +2412,15 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
   assert.equal(await selected(nonAncestor), "needed=true", "a clean diff against a non-ancestor cannot skip compatibility");
 });
 
-function assertRequiredSidebarHarnessStep(step) {
-  assert(!Object.hasOwn(step, "if"), "The sidebar harness step must use the default step condition");
-  assert(!Object.hasOwn(step, "continue-on-error"), "The sidebar harness step must propagate failures");
+function assertRequiredZammadStep(step) {
+  assert(step, "The Zammad check must exist");
+  assert(!Object.hasOwn(step, "if"), "The Zammad check must use the default step condition");
+  assert(!Object.hasOwn(step, "continue-on-error"), "The Zammad check must propagate failures");
 }
 
 test("Zammad sidebar harness guard rejects skip and error-suppression directives", () => {
-  assert.throws(() => assertRequiredSidebarHarnessStep({ if: "${{ false }}" }), /default step condition/u);
-  assert.throws(() => assertRequiredSidebarHarnessStep({ "continue-on-error": true }), /propagate failures/u);
+  assert.throws(() => assertRequiredZammadStep({ if: "${{ false }}" }), /default step condition/u);
+  assert.throws(() => assertRequiredZammadStep({ "continue-on-error": true }), /propagate failures/u);
 });
 
 test("Zammad compatibility gates CI and reuses the same job on the nightly schedule", async () => {
@@ -2395,14 +2440,35 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert.match(nightly.jobs["zammad-compatibility"].if, /github\.event_name == 'schedule'/u);
   assert(Object.hasOwn(compatibility.on, "workflow_call"));
   assert.deepEqual(compatibility.permissions, { contents: "read" });
-  assert.equal(compatibility.jobs.compatibility["runs-on"], "ubuntu-24.04");
-  const steps = compatibility.jobs.compatibility.steps;
+  const { compatibility: shards, "source-checks": source } = compatibility.jobs;
+  assert.deepEqual(shards.strategy, { "fail-fast": false, matrix: { part: ["browser", "native"] } });
+  const part = shards.steps.find(step => step.run === "pnpm run zammad:compat:browser");
+  const outbound = source.steps.find(step => runsFile(step.run ?? "", "tests/outbound-media.test.mjs"));
+  assertRequiredZammadStep(part);
+  assertRequiredZammadStep(outbound);
+  assert.equal(part.env.WASALX_ZAMMAD_COMPATIBILITY_PART, "${{ matrix.part }}");
+
+  for (const [lane, check] of [[shards, part], [source, outbound]]) {
+    assert.equal(lane["runs-on"], "ubuntu-24.04");
+    assert.equal(lane.needs, undefined);
+    assert.equal(lane.if, undefined);
+    assert.equal(lane["continue-on-error"], undefined);
+    const steps = lane.steps;
+    const pnpm = steps.find(step => step.id === "pnpm" && step.uses === "./.github/actions/ci-pnpm");
+    const build = steps.find(step => step.uses === "./.github/actions/ci-pnpm" && step.with?.task === "build");
+    assertRequiredZammadStep(pnpm);
+    assertRequiredZammadStep(build);
+    assert(steps.indexOf(pnpm) < steps.indexOf(build) && steps.indexOf(build) < steps.indexOf(check),
+      "Zammad tests import built workspace packages");
+    assert.equal(build.with["dependency-key"], "${{ steps.pnpm.outputs.dependency-key }}");
+  }
+  const steps = source.steps;
   const fetch = steps.findIndex(step => /^pnpm run zammad:fetch$/mu.test(step.run ?? ""));
   const install = steps.findIndex(step => step["working-directory"] === ".zammad-addon/tests/zammad-sidebar-component"
     && step.run === "pnpm install --frozen-lockfile");
   const harness = steps.findIndex(step => runsFile(step.run ?? "", "tests/zammad-sidebar-component-harness.test.mjs"));
   assert(fetch >= 0 && fetch < install && install < harness);
-  assertRequiredSidebarHarnessStep(steps[harness]);
+  assertRequiredZammadStep(steps[harness]);
   const manifest = JSON.parse(await read("infra/docker/full/zammad/typecheck-upstream.json"));
   const dockerfile = (await read("infra/docker/Dockerfile.zammad")).replaceAll("\r\n", "\n");
   assert.match(manifest.revision, /^[a-f0-9]{40}$/u);
