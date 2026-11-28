@@ -705,6 +705,14 @@ class SealTest(unittest.TestCase):
                 (self.job / "host-staging.log").write_bytes(b"2000-01-01T00:00:00Z HOST_STAGING_HOLD\n")
             case "original drop-in":
                 (self.job / "original-dropin.conf").write_bytes(b"[Service]\nNice=5\n")
+            case "host identity mode":
+                self.host.chmod(0o640)
+            case "guest identity mode":
+                (self.work / "guest-identity.json").chmod(0o640)
+            case "output parent mode":
+                self.work.chmod(0o750)
+            case "empty restore proof":
+                (self.job / "restore-proof.json").write_bytes(b"")
             case "seal key mode":
                 self.key.chmod(0o640)
             case "same signing key":
@@ -740,7 +748,8 @@ class SealTest(unittest.TestCase):
         }
         for case in (*lock_holds, "release manifest", "stage pass", "original drop-in", "seal key mode",
                      "same signing key", "installed kit", "canonical handover", "handover signature",
-                     "handover digest", "stage checksums", "candidate commit"):
+                     "handover digest", "stage checksums", "candidate commit", "host identity mode",
+                     "guest identity mode", "output parent mode", "empty restore proof"):
             with self.subTest(case=case):
                 self.prepare()
                 result = self.reject_case(case)
