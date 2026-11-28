@@ -122,22 +122,24 @@ function runDocker(args, timeout) {
   });
 }
 
-async function runPredecessorInit(directory, project, args, timeout) {
-  const name = `${project}-predecessor-init`;
+async function runRuntimeContainer(directory, project, args, timeout) {
+  const name = `${project}-runtime-${randomUUID()}`;
   const deadline = performance.now() + timeout;
-  let failure, removalFailure;
+  let output, failure, removalFailure;
   try {
     await runCompose(directory, project, ["run", "--detach", "--name", name, ...args], timeout);
     const { stdout } = await runDocker(["wait", name], Math.max(1, Math.ceil(deadline - performance.now())));
     const status = stdout.trim();
     if (status !== "0") throw Object.assign(new Error("Container exited unsuccessfully"), { code: status });
+    ({ stdout: output } = await runDocker(["logs", name], 15_000));
   } catch (error) {
     failure = error;
     try {
       const logs = await runDocker(["logs", "--tail", "50", name], 15_000);
-      failure.stderr = [failure.stderr, logs.stdout, logs.stderr].filter(Boolean).join("\n");
+      const tail = [logs.stdout, logs.stderr].filter(Boolean).join("\n").trim();
+      failure.stderr = [failure.stderr, tail || "Runtime container produced no log lines"].filter(Boolean).join("\n");
     } catch (logError) {
-      failure.stderr = [failure.stderr, "Predecessor logs unavailable", logError.stderr].filter(Boolean).join("\n");
+      failure.stderr = [failure.stderr, "Runtime container logs unavailable", logError.stderr].filter(Boolean).join("\n");
     }
   } finally {
     try {
@@ -148,10 +150,10 @@ async function runPredecessorInit(directory, project, args, timeout) {
   }
   if (removalFailure) {
     if (!failure) throw removalFailure;
-    failure.stderr = [failure.stderr, "Predecessor container removal failed", removalFailure.stderr].filter(Boolean).join("\n");
+    failure.stderr = [failure.stderr, "Runtime container removal failed", removalFailure.stderr].filter(Boolean).join("\n");
   }
   if (failure) throw failure;
-  return "";
+  return output.trim();
 }
 
 function rejectedDocker(directory, project, ...args) {
@@ -332,7 +334,7 @@ volumes: { zammad-storage: {}, zammad-backup: {} }
 `;
 }
 
-async function rehearseZammadDatabaseUpgrade(runStep, initializePredecessor) {
+async function rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep) {
   const upgradeDatabase = "zammad_runtime_upgrade";
   const restoreDatabase = "zammad_runtime_restore";
   const backup = "/tmp/zammad-pre-upgrade.dump";
@@ -345,7 +347,7 @@ async function rehearseZammadDatabaseUpgrade(runStep, initializePredecessor) {
     "--env", "MEMCACHE_SERVERS=", "--env", "REDIS_URL=redis://zammad-redis:6379/1", service,
   ];
   const runtime = (step, timeout, service, database, ...args) =>
-    runStep(step, timeout, "run", "--rm", ...runtimeArgs(service, database), ...args);
+    runRuntimeStep(step, timeout, ...runtimeArgs(service, database), ...args);
   const hasNewMigration = (step, database) => postgres(step, "psql", "-U", "zammad", "-d", database, "-XAt", "-v", "ON_ERROR_STOP=1", "-c",
     `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = '${newMigration}')`);
   const verifyRuntime = async (service, database, zammadVersion, packageVersion) => {
@@ -362,14 +364,14 @@ async function rehearseZammadDatabaseUpgrade(runStep, initializePredecessor) {
 
   await runStep("Pull the rc.2 predecessor image", 180_000, "pull", previousService);
   await postgres("Create the upgrade database", "createdb", "-U", "zammad", upgradeDatabase);
-  const readiness = await runStep("Verify PostgreSQL readiness from the rc.2 image", 20_000,
-    "run", "--rm", "--entrypoint", "sh", ...runtimeArgs(previousService, upgradeDatabase), "-ec", `
+  const readiness = await runRuntimeStep("Verify PostgreSQL readiness from the rc.2 image", 20_000,
+    "--entrypoint", "sh", ...runtimeArgs(previousService, upgradeDatabase), "-ec", `
       grep -n -A 11 '^function check_postgresql_ready' /opt/zammad/bin/docker-entrypoint
       pg_isready -t 3 -h "$POSTGRESQL_HOST" -p "$POSTGRESQL_PORT"
     `);
   assert.match(readiness, /accepting connections/u);
   process.stdout.write(`${readiness}\n`);
-  await initializePredecessor("Initialize the 7.1.3 schema", 240_000, runtimeArgs(previousService, upgradeDatabase));
+  await runtime("Initialize the 7.1.3 schema", 240_000, previousService, upgradeDatabase);
   await runtime("Install WasalX 0.5.90", 120_000, previousService, upgradeDatabase, "wasalx-package-install");
   await runtime("Seed the predecessor ticket", 90_000, previousService, upgradeDatabase, "bundle", "exec", "rails", "runner", `
     UserInfo.current_user_id = 1
@@ -757,8 +759,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
     const runStep = (step, timeout, ...args) =>
       withStepDiagnostics(step, timeout, () => runCompose(directory, project, args, timeout));
-    const initializePredecessor = (step, timeout, args) =>
-      withStepDiagnostics(step, timeout, () => runPredecessorInit(directory, project, args, timeout));
+    const runRuntimeStep = (step, timeout, ...args) =>
+      withStepDiagnostics(step, timeout, () => runRuntimeContainer(directory, project, args, timeout));
 
     await mkdir(evidenceDirectory, { recursive: true });
     const composeConfiguration = JSON.parse(docker(directory, project, "config", "--format", "json"));
@@ -794,7 +796,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         { timeout: 20_000, killSignal: "SIGKILL" });
       runnerConnected = true;
     }
-    await rehearseZammadDatabaseUpgrade(runStep, initializePredecessor);
+    await rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep);
     await runStep("Initialize the browser fixture schema", 240_000, "run", "--rm", "--no-deps", "zammad-init");
     await runStep("Install the browser fixture's predecessor add-on", 120_000, "run", "--rm", "--no-deps", "zammad-package-predecessor");
     const predecessorState = JSON.parse(docker(

@@ -8,6 +8,9 @@ readonly ZAMMAD_REPOSITORY="https://github.com/zammad/zammad.git"
 readonly WASALX_PACKAGE_VERSION="0.5.93"
 readonly WASALX_PACKAGE_SHA256="ae8b6fd87319ade267be58fe088980ca21be6fa41647271eb4f9e3e5903a22d2"
 
+# The rc.2 installer supports the package model shared by Zammad 7.0.3 and 7.1.3.
+readonly WASALX_INSTALLER_COMMIT="0c01af34ff72cf925a044476056d5e0640569760"
+
 
 workspace_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 image_tag="${WASALX_ZAMMAD_COMPAT_IMAGE:-wasalx/zammad:${ZAMMAD_VERSION}-wasalx-${WASALX_PACKAGE_VERSION}-compat}"
@@ -30,6 +33,11 @@ for command in docker git node shasum; do
     exit 1
   }
 done
+
+legacy_installer=$(git -C "${workspace_root}" show "${WASALX_INSTALLER_COMMIT}:infra/docker/full/zammad/install-package.rb") || {
+  printf 'the v0.1.0-rc.2 installer source is required in this checkout\n' >&2
+  exit 1
+}
 
 (cd "${workspace_root}" && node scripts/build-zammad-package.mjs)
 actual_package_sha=$(shasum -a 256 "${artifact}" | awk '{print $1}')
@@ -89,8 +97,7 @@ install -d "${worktree}/contrib" "${worktree}/.wasalx-runtime"
 install -m 0644 "${artifact}" "${worktree}/contrib/wasalx.zpm"
 install -m 0755 "${workspace_root}/infra/docker/full/zammad/install-package.sh" \
   "${worktree}/.wasalx-runtime/install-package.sh"
-install -m 0644 "${workspace_root}/infra/docker/full/zammad/install-package.rb" \
-  "${worktree}/.wasalx-runtime/install-package.rb"
+printf '%s\n' "${legacy_installer}" > "${worktree}/.wasalx-runtime/install-package.rb"
 install -m 0644 "${workspace_root}/infra/docker/full/zammad/verify-package.rb" \
   "${worktree}/.wasalx-runtime/verify-package.rb"
 install -m 0755 "${workspace_root}/infra/docker/full/zammad/bootstrap-runtime.sh" \
