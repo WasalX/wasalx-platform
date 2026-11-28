@@ -8,7 +8,8 @@ ENV XDG_CACHE_HOME=/pnpm/cache
 RUN corepack enable && corepack prepare pnpm@11.16.0 --activate
 WORKDIR /workspace
 COPY infra/docker/pnpm.npmrc ./.npmrc
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# A root manifest would make pnpm install the root project even with the filter.
+COPY pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
 COPY services/workspace-configurator/package.json ./services/workspace-configurator/package.json
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \

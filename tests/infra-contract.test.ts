@@ -895,7 +895,8 @@ test("workspace configurator uses the root lockfile and repository-pinned pnpm",
   const version = root.packageManager.split("@")[1];
   const dockerfile = await read("Dockerfile.workspace-configurator");
   assert.ok(dockerfile.includes(`test "$(pnpm --version)" = "${version}"`));
-  assert.match(dockerfile, /COPY package\.json pnpm-lock\.yaml pnpm-workspace\.yaml \.\//u);
+  assert.match(dockerfile, /^COPY pnpm-lock\.yaml pnpm-workspace\.yaml \.\/$/mu);
+  assert.doesNotMatch(dockerfile, /^COPY (?:\S+ )*package\.json /mu);
   assert.match(
     dockerfile,
     /pnpm install --frozen-lockfile --prefer-offline --filter @wasalx\/workspace-configurator\.\.\./u,

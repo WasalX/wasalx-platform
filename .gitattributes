@@ -20,7 +20,6 @@ tests/fixtures/dev-live-compose/* -text
 /next-env.d.ts linguist-generated
 /pnpm-lock.yaml linguist-generated
 /scripts/typescript-comparison/package-lock.json linguist-generated
-/services/workspace-configurator/pnpm-lock.yaml linguist-generated
 /tests/fixtures/native-group/audio.ogg linguist-generated
 /tests/fixtures/native-group/image.png linguist-generated
 /tests/fixtures/native-group/provenance.json linguist-generated
