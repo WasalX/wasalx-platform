@@ -358,8 +358,7 @@ test("CI job timeouts are covered by the measured limits", async () => {
       p95 = Math.max(...legs.map(leg => measuredP95(record.legs[leg], id + "/" + leg)));
       assert.equal(record.p95_minutes, p95, id);
     }
-    // The ci-gate timing sample predates the verdict verifier's API calls.
-    const timeout = id === "ci-gate" ? 3 : Math.ceil(p95 * 1.25);
+    const timeout = Math.ceil(p95 * 1.25);
     const retryBudget = retryBudgets.get("ci.yml/" + id) ?? 0;
     assert.equal(job["timeout-minutes"], Math.max(timeout, retryBudget), id);
   }
@@ -2358,14 +2357,15 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
   assert.equal(await selected(nonAncestor), "needed=true", "a clean diff against a non-ancestor cannot skip compatibility");
 });
 
-function assertRequiredSidebarHarnessStep(step) {
-  assert(!Object.hasOwn(step, "if"), "The sidebar harness step must use the default step condition");
-  assert(!Object.hasOwn(step, "continue-on-error"), "The sidebar harness step must propagate failures");
+function assertRequiredZammadStep(step) {
+  assert(step, "The Zammad check must exist");
+  assert(!Object.hasOwn(step, "if"), "The Zammad check must use the default step condition");
+  assert(!Object.hasOwn(step, "continue-on-error"), "The Zammad check must propagate failures");
 }
 
 test("Zammad sidebar harness guard rejects skip and error-suppression directives", () => {
-  assert.throws(() => assertRequiredSidebarHarnessStep({ if: "${{ false }}" }), /default step condition/u);
-  assert.throws(() => assertRequiredSidebarHarnessStep({ "continue-on-error": true }), /propagate failures/u);
+  assert.throws(() => assertRequiredZammadStep({ if: "${{ false }}" }), /default step condition/u);
+  assert.throws(() => assertRequiredZammadStep({ "continue-on-error": true }), /propagate failures/u);
 });
 
 test("Zammad compatibility gates CI and reuses the same job on the nightly schedule", async () => {
@@ -2385,14 +2385,23 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert.match(nightly.jobs["zammad-compatibility"].if, /github\.event_name == 'schedule'/u);
   assert(Object.hasOwn(compatibility.on, "workflow_call"));
   assert.deepEqual(compatibility.permissions, { contents: "read" });
-  assert.equal(compatibility.jobs.compatibility["runs-on"], "ubuntu-24.04");
-  const steps = compatibility.jobs.compatibility.steps;
+  const { compatibility: browser, "source-checks": source } = compatibility.jobs;
+  for (const lane of [browser, source]) {
+    assert.equal(lane["runs-on"], "ubuntu-24.04");
+    assert.equal(lane.needs, undefined);
+    assert.equal(lane.if, undefined);
+    assert.equal(lane["continue-on-error"], undefined);
+  }
+  const outbound = source.steps.find(step => runsFile(step.run ?? "", "tests/outbound-media.test.mjs"));
+  assertRequiredZammadStep(outbound);
+  assertRequiredZammadStep(browser.steps.find(step => step.run === "pnpm run zammad:compat:browser"));
+  const steps = source.steps;
   const fetch = steps.findIndex(step => /^pnpm run zammad:fetch$/mu.test(step.run ?? ""));
   const install = steps.findIndex(step => step["working-directory"] === ".zammad-addon/tests/zammad-sidebar-component"
     && step.run === "pnpm install --frozen-lockfile");
   const harness = steps.findIndex(step => runsFile(step.run ?? "", "tests/zammad-sidebar-component-harness.test.mjs"));
   assert(fetch >= 0 && fetch < install && install < harness);
-  assertRequiredSidebarHarnessStep(steps[harness]);
+  assertRequiredZammadStep(steps[harness]);
   const manifest = JSON.parse(await read("infra/docker/full/zammad/typecheck-upstream.json"));
   const dockerfile = (await read("infra/docker/Dockerfile.zammad")).replaceAll("\r\n", "\n");
   assert.match(manifest.revision, /^[a-f0-9]{40}$/u);

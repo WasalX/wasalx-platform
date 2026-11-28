@@ -6,39 +6,31 @@ on:
 permissions:
   contents: read
 
+env:
+  GIT_TERMINAL_PROMPT: '0'
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
 jobs:
   compatibility:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      GIT_TERMINAL_PROMPT: '0'
-      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.3'
           package-manager-cache: false
-      - id: pnpm
+      - &pnpm
+        id: pnpm
         uses: ./.github/actions/ci-pnpm
-      - name: Build service prerequisites
-        uses: ./.github/actions/ci-pnpm
-        with:
-          task: build
-          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-      - name: Verify control API accepts attachment-only outbound articles
-        run: node --import ./tests/helpers/operator-input-fixtures.mjs --test tests/outbound-media.test.mjs
       - name: Prepare compatibility fixtures and Chromium
         run: |
           pnpm run zammad:fetch
           pnpm exec playwright install --with-deps chromium
-      - name: Install pinned sidebar harness dependencies
-        working-directory: .zammad-addon/tests/zammad-sidebar-component
-        run: pnpm install --frozen-lockfile
-      - name: Test the mounted Zammad sidebar
-        run: node --test tests/zammad-sidebar-component-harness.test.mjs
       - name: Preload the pinned mailbox fixture image
         run: |
           # The fixture uses pull_policy: never and cannot rely on BuildKit's cache.
@@ -89,3 +81,25 @@ jobs:
             output/zammad-compat/*/cleanup-diagnostics.json
           if-no-files-found: ignore
           retention-days: 7
+
+  source-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - *checkout
+      - *node
+      - *pnpm
+      - name: Build service prerequisites
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+      - name: Verify control API accepts attachment-only outbound articles
+        run: node --import ./tests/helpers/operator-input-fixtures.mjs --test tests/outbound-media.test.mjs
+      - name: Fetch the pinned add-on
+        run: pnpm run zammad:fetch
+      - name: Install pinned sidebar harness dependencies
+        working-directory: .zammad-addon/tests/zammad-sidebar-component
+        run: pnpm install --frozen-lockfile
+      - name: Test the mounted Zammad sidebar
+        run: node --test tests/zammad-sidebar-component-harness.test.mjs
