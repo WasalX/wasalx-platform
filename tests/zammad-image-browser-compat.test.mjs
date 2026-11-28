@@ -1035,14 +1035,15 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     for (const value of [assignmentProof.ticket_id, assignmentProof.group_a_id, assignmentProof.group_b_id]) {
       assert.ok(Number.isSafeInteger(Number(value)) && Number(value) > 0);
     }
-    const rollbackAssignmentProof = JSON.parse(await runStep("Verify the rolled-back assignment revision", 60_000,
+    const rollbackAssignmentOutput = await runStep("Verify the rolled-back assignment revision", 60_000,
       "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", `
       UPDATE tickets SET group_id = ${Number(assignmentProof.group_b_id)} WHERE id = ${Number(assignmentProof.ticket_id)};
       UPDATE tickets SET group_id = ${Number(assignmentProof.group_a_id)} WHERE id = ${Number(assignmentProof.ticket_id)};
       UPDATE tickets SET wasalx_assignment_revision = 0 WHERE id = ${Number(assignmentProof.ticket_id)};
       SELECT json_build_object('group_id', group_id, 'revision', wasalx_assignment_revision)
         FROM tickets WHERE id = ${Number(assignmentProof.ticket_id)};
-    `).split("\n").find((line) => line.startsWith("{")) ?? "");
+    `);
+    const rollbackAssignmentProof = JSON.parse(rollbackAssignmentOutput.split("\n").find((line) => line.startsWith("{")) ?? "");
     assert.equal(rollbackAssignmentProof.group_id, assignmentProof.group_a_id);
     assert.equal(Number(rollbackAssignmentProof.revision), 4);
     await installPackage("Reinstall the current browser add-on", "zammad-package");

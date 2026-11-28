@@ -250,6 +250,11 @@ test("the exact-image gate proves rollback and every compiled Zammad extension s
   const rollbackCurrent = gate.indexOf('await installPackage("Roll back the browser fixture add-on", "zammad-package-rollback");', installCurrent);
   const reinstallCurrent = gate.indexOf('await installPackage("Reinstall the current browser add-on", "zammad-package");', rollbackCurrent);
   assert.ok(installCurrent >= 0 && installCurrent < rollbackCurrent && rollbackCurrent < reinstallCurrent);
+  assert.match(
+    gate.slice(rollbackCurrent, reinstallCurrent),
+    /const rollbackAssignmentOutput = await runStep\("Verify the rolled-back assignment revision", 60_000,[\s\S]*?`\);\s+const rollbackAssignmentProof = JSON\.parse\(rollbackAssignmentOutput\.split\(/u,
+    "Await the rollback query before splitting its output",
+  );
   assert.match(gate, /assignmentProof[\s\S]*revision\), 2/u);
   assert.match(gate, /rollbackAssignmentProof[\s\S]*revision\), 4/u);
   assert.match(gate, /routing_assignment_revision[\s\S]*revision\), 1/u);
