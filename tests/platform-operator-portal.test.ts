@@ -384,7 +384,16 @@ test("platform page is managed-control-plane only and supports real operator wor
   assert.match(componentSource, /loadTenantPages\(operator, query, stateFilter, pageCount, signal\)/);
   assert.match(componentSource, /platform\.tenants\.loadMore/);
   const mutationSource = componentSource.slice(componentSource.indexOf("async function mutate"), componentSource.indexOf("async function inspectUsage"));
-  assert.ok(mutationSource.indexOf('setFeedback(t("platform.feedback.accepted"))') < mutationSource.indexOf("await refresh()"));
+  const acceptedFeedback = mutationSource.indexOf('setFeedback(t("platform.feedback.accepted"))');
+  assert.ok(acceptedFeedback > mutationSource.indexOf("await platformRequest("));
+  assert.ok(acceptedFeedback > mutationSource.lastIndexOf("return false;"));
+  assert.ok(acceptedFeedback < mutationSource.indexOf("await refresh()", acceptedFeedback));
+  assert.match(mutationSource, /failureStatus\(failure\) !== 409 \|\| path === "tenants"\) \{\s*setFeedback\(t\("platform\.feedback\.failed"\)\)/);
+  const failurePath = mutationSource.slice(mutationSource.indexOf("!== 409"), mutationSource.lastIndexOf("return false;"));
+  assert.match(failurePath, /operationKeys\.current\.delete\(operation\);\s*setFeedback\(t\("platform\.feedback\.conflict"\)\)[\s\S]*await refresh\(\)/);
+  assert.doesNotMatch(failurePath, /platform\.feedback\.accepted/);
+  // A reload after a stale worker write keeps the action the dialog opened with.
+  assert.match(componentSource, /<WorkerModeDialog[^\n]*lifecycle_state: modal\.worker\.lifecycle_state \}\}/);
   assert.match(mutationSource, /platform\.feedback\.acceptedRefreshFailed/);
   assert.doesNotMatch(componentSource, /setTimeout\([^)]*success/iu);
   assert.match(errorSource, /platform\.error\.description/);
