@@ -11,7 +11,8 @@ const expected = new Map([
   ["meta-cost-operator.spec.ts", 5],
   ["meta-transition-operator.spec.ts", 5],
   ["meta-deletion-operator.spec.ts", 4],
-  ["platform-operations.spec.ts", 3],
+  ["platform-operations.spec.ts", 4],
+  ["platform-worker-conflict.spec.ts", 1],
 ]);
 const projects = ["desktop", "mobile-390"];
 const workerKey = "fixture-operations-worker";

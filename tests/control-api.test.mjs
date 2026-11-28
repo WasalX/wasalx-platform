@@ -167,6 +167,34 @@ test("Zammad ticket replies can use an authorized captured group without an auto
   assert.deepEqual(prerequisiteTrace,["native-lock","accepted-delivery","native-lock","command-clear","reply-lock","accepted-quote","quote-target"]);
 });
 
+test("Zammad ticket template send refuses a missing Meta messaging account without queueing",async()=>{
+  const connectionId="12000000-0000-4000-8000-000000000001";
+  const accountId="12345",templateId="341",digest="a".repeat(64);
+  const effects=[];
+  const client={query:async(sql,values)=>{
+    if(sql.includes("pg_advisory_xact_lock")&&sql.includes("FROM zammad_instances"))return {rows:[],rowCount:1};
+    if(sql.includes("session.opaque_session_id AS phone_id"))return {rows:[{id:"conversation",human_ownership_epoch:"1",account_id:accountId}]};
+    if(sql.includes("FROM delivery_outbox delivery LEFT JOIN delivery_media")||
+      sql.includes("FROM ticket_event_executions execution")||sql.includes("FROM direct_native_reply_intents"))return {rows:[]};
+    if(sql.includes("app.meta_customer_window_open"))return {rows:[{open:false}]};
+    if(sql.includes("app.lock_meta_ticket_template_account")){
+      assert.deepEqual(values,[connectionId,accountId]);
+      return {rows:[{id:null}]};
+    }
+    if(sql.includes("INSERT INTO delivery_outbox")){effects.push("queue");return {rows:[{id:"delivery",state:"QUEUED"}]};}
+    if(sql.includes("INSERT INTO audit_events")){effects.push("audit");return {rows:[]};}
+    assert.fail(`Unexpected SQL: ${sql}`);
+  }};
+  const controller=new ZammadInternalController({rows:async()=>[{id:instanceId}],withTenant:async(_scope,work)=>work(client)},
+    serviceAuth(),{wake:async()=>effects.push("wake")});
+  controller.approvedTemplates=async()=>[{id:templateId,semanticSha256:digest,parameterCount:1,name:"order_update",language:"en"}];
+  await assert.rejects(controller.sendTicketTemplate(`Bearer ${await token("zammad:outbound")}`,{
+    tenant_id:tenantId,connection_id:connectionId,group_id:"15558880100",ticket_id:42,
+    request_token:crypto.randomUUID(),template_id:templateId,template_sha256:digest,parameters:["42"],
+  }),error=>error.getStatus?.()===409&&error.getResponse().code==="META_TICKET_TEMPLATE_PAYMENT_RESPONSIBILITY_REQUIRED");
+  assert.deepEqual(effects,[]);
+});
+
 test("production Zammad API refuses internal notes before queueing",async()=>{const database={rows:async()=>[{id:instanceId}]};const controller=new ZammadInternalController(database,serviceAuth(),{wake:async()=>{throw new Error("must not wake")}});const authorization=`Bearer ${await token("zammad:outbound")}`;await assert.rejects(()=>controller.outbound(authorization,{tenant_id:tenantId,connection_id:"c",group_id:"g",ticket_id:42,article_id:9,body:"Private",idempotency_key:"zammad:42:9",internal:true}),BadRequestException)});
 
 test("WAHA ingress verifies the official SHA-512 raw-body signature and durably wakes one tenant",async()=>{const body={id:"evt_1",timestamp:Date.now(),event:"message",session:"session-1",engine:"GOWS",metadata:{connectionId:"12000000-0000-4000-8000-000000000001"},payload:{id:"m1",from:"fixture-0019@example.test",body:"1234567890"}};const raw=JSON.stringify(body);const hmacSecret="webhook-test-secret-at-least-16";const timestamp=String(body.timestamp);const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(hmacSecret),{name:"HMAC",hash:"SHA-512"},false,["sign"]);const signature=Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(raw))),byte=>byte.toString(16).padStart(2,"0")).join("");const route={tenant_id:"10000000-0000-4000-8000-000000000001",connection_id:"12000000-0000-4000-8000-000000000001",provider:"WAHA",hmac_secret_reference:"secret://webhook"};const calls=[];const database={resolveWahaWebhookRoute:async()=>route,acceptWebhookEvent:async()=>{calls.push("accepted");return{id:"event-row",duplicate:false}}};const controller=new WebhookIngressController(database,{resolveHmac:async()=>hmacSecret},{wakeInbound:async tenant=>calls.push(`wake:${tenant}`)});const result=await controller.waha("a".repeat(48),{rawBody:new TextEncoder().encode(raw),headers:{"x-webhook-hmac":signature,"x-webhook-hmac-algorithm":"sha512","x-webhook-timestamp":timestamp,"x-webhook-request-id":"request-1"}},body);assert.deepEqual(result,{accepted:true,duplicate:false,event_id:"event-row"});assert.deepEqual(calls,["accepted","wake:10000000-0000-4000-8000-000000000001"])});

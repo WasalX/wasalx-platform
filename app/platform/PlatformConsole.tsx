@@ -192,9 +192,23 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     operationKeys.current.set(operation, idempotencyKey);
     try {
       await platformRequest(operator, path, { method, body, idempotencyKey });
-    } catch {
-      setFeedback(t("platform.feedback.failed"));
-      setBusy(false);
+    } catch (failure) {
+      // Every console 409 is a stale write except creation, where it means the workspace name is taken.
+      if (failureStatus(failure) !== 409 || path === "tenants") {
+        setFeedback(t("platform.feedback.failed"));
+        setBusy(false);
+        return false;
+      }
+      // A stale write never succeeds on replay, so the next submit gets a fresh key and the reloaded version.
+      operationKeys.current.delete(operation);
+      setFeedback(t("platform.feedback.conflict"));
+      try {
+        await refresh();
+      } catch {
+        setFeedback(t("platform.feedback.conflictRefreshFailed"));
+      } finally {
+        setBusy(false);
+      }
       return false;
     }
     operationKeys.current.delete(operation);
@@ -407,7 +421,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
       {modal?.kind === "support" ? <SupportDialog busy={busy} feedback={feedback} tenants={tenants.items} tenantId={modal.tenantId} close={() => setModal(null)} submit={(body) => mutate("support-access", body)} /> : null}
       {modal?.kind === "suspend" ? <SuspendDialog busy={busy} feedback={feedback} tenant={modal.tenant} close={() => setModal(null)} submit={(body) => mutate(`tenants/${modal.tenant.tenant_id}/suspend`, body)} /> : null}
       {modal?.kind === "resume" ? <ResumeDialog busy={busy} feedback={feedback} tenant={modal.tenant} close={() => setModal(null)} submit={(body) => mutate(`tenants/${modal.tenant.tenant_id}/resume`, body)} /> : null}
-      {modal?.kind === "worker" ? <WorkerModeDialog busy={busy} feedback={feedback} worker={modal.worker} close={() => setModal(null)} submit={(body) => mutate(`waha-workers/${encodeURIComponent(modal.worker.worker_key)}/mode`, body, "PATCH")} /> : null}
+      {modal?.kind === "worker" ? <WorkerModeDialog busy={busy} feedback={feedback} worker={{ ...(overview.workers.find(({ worker_key }) => worker_key === modal.worker.worker_key) ?? modal.worker), lifecycle_state: modal.worker.lifecycle_state }} close={() => setModal(null)} submit={(body) => mutate(`waha-workers/${encodeURIComponent(modal.worker.worker_key)}/mode`, body, "PATCH")} /> : null}
     </div>
   );
 }
@@ -428,7 +442,7 @@ function MetaRoutingReviewDialog({ tenant, operator, close }: { tenant: TenantOp
     return () => { alive.current = false; counter.current++; };
   }, []);
   function safeFailure(failure: unknown) {
-    const status = failure && typeof failure === "object" && "status" in failure ? failure.status : null;
+    const status = failureStatus(failure);
     return t(status === 401 || status === 403 ? "platform.metaRouting.authority" : status === 404 ? "platform.metaRouting.notFound" : status === 409 ? "platform.metaRouting.conflict" : "platform.metaRouting.unavailable");
   }
   async function resolve() {
@@ -487,11 +501,11 @@ function MetaRoutingReviewDialog({ tenant, operator, close }: { tenant: TenantOp
       pending.current = null; setHeld(false); setData(null); setSaved(true);
     } catch (failure) {
       if (alive.current) {
-        const status = failure && typeof failure === "object" && "status" in failure ? failure.status : null;
+        const status = failureStatus(failure);
         // Only a lost response or server failure leaves the original save unresolved; a definite rejection admitted nothing.
         if (typeof status !== "number" || status >= 500 || status === 408) setHeld(true); else pending.current = null;
         setFeedback(safeFailure(failure));
-        if (failure && typeof failure === "object" && "status" in failure && (failure.status === 401 || failure.status === 403)) setData(null);
+        if (status === 401 || status === 403) setData(null);
       }
     } finally { if (alive.current) { writing.current = false; setBusy(false); } }
   }
@@ -670,6 +684,7 @@ function stateLabel(value: string, t: Translator) {
   ]);
   return known.has(normalized) ? t(`platform.states.${normalized}`) : t("platform.states.unavailable");
 }
+function failureStatus(failure: unknown) { return failure && typeof failure === "object" && "status" in failure ? failure.status : null; }
 function number(value: number | string) { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; }
 function initials(value: string) { return value.split(/\s+/u).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "OP"; }
 function formatQuantity(value: string, locale: "en" | "ar") { const parsed = Number(value); return Number.isFinite(parsed) ? formatNumber(parsed, locale, { maximumFractionDigits: 2, notation: parsed > 999_999 ? "compact" : "standard" }) : value; }
