@@ -8,7 +8,7 @@ export async function admitNativeMailUi(page) {
   try{if(await dialog.isVisible())await dismiss(dialog);}
   finally{await page.addLocatorHandler(dialog,dismiss);disclaimerHandlers.add(page);}
 }
-// Selectors verified against installed 7.1.3 ArticleReply/ArticleBubble/BottomBar.
+// Use the native ArticleBubble, ArticleReplyPanel, and TicketDetailBottomBar selectors.
 export async function openMailArticle({page,origin,ticketId,articleId,marker,screenshot,onPhase}) {
   assert.match(String(ticketId),/^\d+$/u);assert.match(String(articleId),/^\d+$/u);
   onPhase?.('direct-native-mail-navigate');await page.goto(`${origin}/desktop/tickets/${ticketId}`);

@@ -28,7 +28,7 @@ File.open(receipt, File::WRONLY | File::CREAT | File::EXCL, 0600) do |file|
   file.flush
   file.fsync
 end
-# Installed 7.1.3 MailStdin calls this exact parser entrypoint. No trusted headers.
+# MailStdin uses the same EmailParser#process entrypoint. Supply no trusted headers.
 actual_interface_handle=ApplicationHandleInfo.current
 parser.process(channel, raw)
 rows = Ticket::Article.where(message_id: parsed.fetch(:message_id)).pluck(:id, :ticket_id)

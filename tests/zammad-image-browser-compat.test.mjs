@@ -283,6 +283,7 @@ function rehearseZammadDatabaseUpgrade(directory, project) {
     `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = '${newMigration}')`);
   const verifyRuntime = (service, database, zammadVersion, packageVersion) => {
     const output = runtime(service, database, "bundle", "exec", "rails", "runner", `
+      Rails.application.eager_load!
       ActiveRecord::Migration.check_all_pending!
       abort 'Unexpected Zammad version' unless File.read(Rails.root.join('VERSION')).start_with?('${zammadVersion}')
       abort 'Synthetic ticket missing' unless Ticket.where(title: '${ticketTitle}').one?
@@ -703,7 +704,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       runnerConnected = true;
     }
     rehearseZammadDatabaseUpgrade(directory, project);
-    t.diagnostic("Zammad 7.1.3 to 7.2.3 database upgrade and pre-upgrade restore passed");
+    t.diagnostic(`Zammad 7.1.3 to 7.2.3 database upgrade and pre-upgrade restore passed using ${previousRuntimeImage}`);
     docker(directory, project, "run", "--rm", "--no-deps", "zammad-init");
     docker(directory, project, "run", "--rm", "--no-deps", "zammad-package-predecessor");
     const predecessorState = JSON.parse(docker(
