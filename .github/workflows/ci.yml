@@ -468,6 +468,8 @@ jobs:
           package-manager-cache: false
       - name: Test DEV Compose preflight
         if: matrix.mode == 'unit' && matrix.shard == 1
+        env:
+          WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
         run: node --test tests/installer-dev-recreatability.test.mjs
       - name: Check image publication contracts
         if: matrix.mode == 'lint'
