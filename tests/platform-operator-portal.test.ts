@@ -388,6 +388,7 @@ test("platform page is managed-control-plane only and supports real operator wor
   assert.ok(acceptedFeedback > mutationSource.indexOf("await platformRequest("));
   assert.ok(acceptedFeedback > mutationSource.lastIndexOf("return false;"));
   assert.ok(acceptedFeedback < mutationSource.indexOf("await refresh()", acceptedFeedback));
+  assert.match(mutationSource, /failureStatus\(failure\) !== 409 \|\| !\("version" in body\)\) \{\s*setFeedback\(t\("platform\.feedback\.failed"\)\)/);
   const failurePath = mutationSource.slice(mutationSource.indexOf("!== 409"), mutationSource.lastIndexOf("return false;"));
   assert.match(failurePath, /operationKeys\.current\.delete\(operation\);\s*setFeedback\(t\("platform\.feedback\.conflict"\)\)[\s\S]*await refresh\(\)/);
   assert.doesNotMatch(failurePath, /platform\.feedback\.accepted/);

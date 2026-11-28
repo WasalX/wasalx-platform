@@ -193,7 +193,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     try {
       await platformRequest(operator, path, { method, body, idempotencyKey });
     } catch (failure) {
-      if (failureStatus(failure) !== 409) {
+      // Only a versioned write can be stale; other 409s (such as a taken slug) stay plain failures.
+      if (failureStatus(failure) !== 409 || !("version" in body)) {
         setFeedback(t("platform.feedback.failed"));
         setBusy(false);
         return false;

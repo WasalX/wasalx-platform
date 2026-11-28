@@ -553,20 +553,20 @@ services:
     profiles: [full]
     platform: linux/amd64
     image: clamav/clamav:1.5.5@sha256:64e30c0bf976198024deb3dc6d5cfe2485fb969c0f73549ba0fdb364b9469614
+    mem_limit: 4g
+    mem_reservation: 3g
     environment:
       CLAMAV_NO_CLAMD: "false"
       CLAMAV_NO_FRESHCLAMD: "false"
       # Must exceed WasalX's 50 MB video ceiling. ClamAV rejects an INSTREAM
       # before scanning when StreamMaxLength is lower than the payload.
       CLAMD_CONF_StreamMaxLength: "55M"
-      # Keep scanner concurrency aligned with the worker media semaphore and
-      # avoid the temporary second engine/database validation copies that can
-      # otherwise amplify memory during a signature refresh. Production
-      # scanners must be independently sized for their intended concurrency.
+      # Keep scanner concurrency aligned with the worker media semaphore.
+      # Serial reload frees the active engine before loading its replacement.
       CLAMD_CONF_MaxThreads: "2"
       CLAMD_CONF_MaxQueue: "4"
       CLAMD_CONF_ConcurrentDatabaseReload: "no"
-      FRESHCLAM_CONF_TestDatabases: "no"
+      FRESHCLAM_CONF_TestDatabases: "yes"
       FRESHCLAM_CHECKS: "12"
     command: [/wasalx/run-clamav.sh]
     volumes:

@@ -394,10 +394,11 @@ set -- 'example=1.2.3'
         narrow = {
             "Dockerfile.foundation-postgres": "foundation-postgres",
             "scripts/release/test-foundation-postgres.sh": "foundation-postgres",
-            "compose.full.yaml": "zammad-redis",
             "app/page.tsx": "portal",
             "services/invitation-mailer/src/removed.ts": "invitation-mailer",
-            "scripts/release/patch-keycloak-jackson.py": "foundation-keycloak",
+            "scripts/release/test-foundation-keycloak.sh": "foundation-keycloak",
+            "infra/docker/full/keycloak/bootstrap-user.mjs": "foundation-keycloak",
+            "infra/docker/full/keycloak/wasalx-realm.json": "foundation-keycloak",
             "infra/docker/full/keycloak/mail-fence/AllowedEmailSenderFactory.java": "foundation-keycloak",
             "infra/docker/full/keycloak/apk-add-with-retry.sh": "foundation-keycloak",
             "infra/docker/full/otel/collector.yaml": "production-otel",
@@ -409,6 +410,8 @@ set -- 'example=1.2.3'
             with self.subTest(path=path):
                 self.assertEqual(images.matrix([path], pull_request=True)["include"],
                                  [row for row in rows if row["image"] == image])
+        self.assertEqual(images.matrix(["compose.full.yaml"], pull_request=True)["include"],
+                         [row for row in rows if row["image"] in {"foundation-keycloak", "zammad-redis"}])
         paths = ["packages/core/src/index.ts", "Dockerfile.foundation-postgres", "unmapped/new-file"]
         self.assertEqual([row["image"] for row in images.matrix(paths, pull_request=True)["include"]],
                          ["portal", "control-api", "connector-worker", "tenant-provisioner",
