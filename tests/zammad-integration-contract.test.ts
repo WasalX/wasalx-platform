@@ -40,7 +40,10 @@ test("native expected denials reject timeout, signal and unknown process failure
 
 test("the exact-image gate proves rollback and every compiled Zammad extension surface", async () => {
   const gate = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
-  assert.match(gate, /docker\(directory, project, "run", "--rm", "--no-deps", "zammad-package-predecessor"\);/u);
+  assert.match(
+    gate,
+    /await runStep\("Install the browser fixture's predecessor add-on",\s*120_000,\s*"run",\s*"--rm",\s*"--no-deps",\s*"zammad-package-predecessor"\);/u,
+  );
   assert.match(gate, /const blockedUpgrade = rejectedDocker\(directory, project, "run", "--rm", "--no-deps", "zammad-package"\);/u);
   const installCurrent = gate.indexOf('docker(directory, project, "run", "--rm", "--no-deps", "zammad-package");', gate.indexOf("destroy!"));
   const rollbackCurrent = gate.indexOf('docker(directory, project, "run", "--rm", "--no-deps", "zammad-package-rollback");', installCurrent);
