@@ -16,9 +16,22 @@ RENDER = run_path(str(HERE / "render.py"))
 RECEIPTS = run_path(str(TEMPLATES / "pull-agent.py"))
 HOST = run_path(str(TEMPLATES / "host-maintenance.py"))
 DISK = run_path(str(TEMPLATES / "frozen-disk.py"))
-NATIVE_STAGE = ("guard-closed.py", "images-manifest.json", "old-held-readback.py", "transfer.sh")
-HOST_STAGE = ("overlay-action.sh", "frozen-disk.py", "host-maintenance.py", "host.env",
-              "dev-guest-phase.sh", "dev-step-lock.sh", "probe-up.py", "run-id")
+NATIVE_STAGE = (
+    "guard-closed.py",
+    "images-manifest.json",
+    "old-held-readback.py",
+    "transfer.sh",
+)
+HOST_STAGE = (
+    "overlay-action.sh",
+    "frozen-disk.py",
+    "host-maintenance.py",
+    "host.env",
+    "dev-guest-phase.sh",
+    "dev-step-lock.sh",
+    "probe-up.py",
+    "run-id",
+)
 EVIDENCE = ("host-staging.log", "host-export.json", "restore-proof.json")
 
 
@@ -45,27 +58,52 @@ def verify_source(source, offer):
     private_directory(source)
     git = ["git", "--no-replace-objects", "-C", source]
     env = RECEIPTS["command_env"](source.parent) | {
-        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ALLOW_PROTOCOL": "",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_ALLOW_PROTOCOL": "",
     }
 
     def read_git(*args):
-        return subprocess.check_output([*git, *args], stdin=subprocess.DEVNULL,
-                                       stderr=subprocess.DEVNULL, env=env, timeout=30)
+        return subprocess.check_output(
+            [*git, *args],
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=30,
+        )
 
     commit, tree = offer["commit"], offer["tree"]
-    if read_git("rev-parse", "HEAD", "HEAD^{tree}").decode().splitlines() != [commit, tree]:
+    if read_git("rev-parse", "HEAD", "HEAD^{tree}").decode().splitlines() != [
+        commit,
+        tree,
+    ]:
         raise ValueError("candidate checkout mismatch")
     # Render with the reviewed installed kit only after matching its inputs to the candidate tree.
-    names = ("render.py", *(f"templates/{name}" for name in (*RENDER["SCRIPTS"], *RENDER["HOST_SCRIPTS"])))
+    names = (
+        "render.py",
+        *(
+            f"templates/{name}"
+            for name in (*RENDER["SCRIPTS"], *RENDER["HOST_SCRIPTS"])
+        ),
+    )
     for name in names:
-        if read_git("show", f"{commit}:scripts/dev-install/{name}") != (HERE / name).read_bytes():
+        if (
+            read_git("show", f"{commit}:scripts/dev-install/{name}")
+            != (HERE / name).read_bytes()
+        ):
             raise ValueError("candidate render kit differs from installed kit")
 
 
 def verify_packet(directory, name):
-    subprocess.run(["sha256sum", "--check", "--strict", "--quiet", name], cwd=directory,
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   check=True, timeout=30)
+    subprocess.run(
+        ["sha256sum", "--check", "--strict", "--quiet", name],
+        cwd=directory,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=True,
+        timeout=30,
+    )
     return sha256((directory / name).read_bytes())
 
 
@@ -90,8 +128,18 @@ def seal(args):
         print("HOLD_DEV_STEP_DESCRIPTOR", flush=True)
         return 75
     admission = subprocess.run(
-        ["/usr/bin/python3", "-I", "-B", TEMPLATES / "host-maintenance.py", "dev-step", "check"],
-        env={"DEV_STEP_LOCK": lock, "DEV_STEP_RECORD": record}, pass_fds=(7,), check=False, timeout=10,
+        [
+            "/usr/bin/python3",
+            "-I",
+            "-B",
+            TEMPLATES / "host-maintenance.py",
+            "dev-step",
+            "check",
+        ],
+        env={"DEV_STEP_LOCK": lock, "DEV_STEP_RECORD": record},
+        pass_fds=(7,),
+        check=False,
+        timeout=10,
     )
     if admission.returncode:
         return admission.returncode
@@ -100,16 +148,23 @@ def seal(args):
     stage = args.job / "staging"
     files = {name: private_bytes(stage / name) for name in NATIVE_STAGE}
     sums = private_bytes(stage / "DEV-SHA256SUMS").decode("ascii").splitlines()
-    if sorted(sums) != sorted(f"{sha256(data)}  {name}" for name, data in files.items()):
+    if sorted(sums) != sorted(
+        f"{sha256(data)}  {name}" for name, data in files.items()
+    ):
         raise ValueError("D1 staging seal mismatch")
     manifest_sha = offer["release_asset_digest"].removeprefix("sha256:")
     if sha256(files["images-manifest.json"]) != manifest_sha:
         raise ValueError("release manifest mismatch")
     evidence = {name: private_bytes(args.job / name) for name in EVIDENCE}
     original = private_bytes(args.job / "original-dropin.conf")
-    if (not all(evidence.values()) or not any(row.endswith(b" HOST_STAGING_PASS images=21")
-                                             for row in evidence["host-staging.log"].splitlines())
-            or sha256(original) != identity["ORIGINAL_SHA"]):
+    if (
+        not all(evidence.values())
+        or not any(
+            row.endswith(b" HOST_STAGING_PASS images=21")
+            for row in evidence["host-staging.log"].splitlines()
+        )
+        or sha256(original) != identity["ORIGINAL_SHA"]
+    ):
         raise ValueError("D1 stage or rollback evidence missing")
     owner_only(args.guest_identity)
     owner_only(args.seal_key)
@@ -117,17 +172,24 @@ def seal(args):
         HOST["private_file"](path)
     run = {
         "tag": args.run_id[:8] + "-" + args.run_id[9:15],
-        "commit": offer["commit"], "tree": offer["tree"], "env_sha256": args.env_sha256,
+        "commit": offer["commit"],
+        "tree": offer["tree"],
+        "env_sha256": args.env_sha256,
     }
     output = args.output
-    identity.update(STAGING=str(output / "staging"), MANIFEST_SHA=manifest_sha,
-                    HOST_EXPORT_RECEIPT=str(output / "evidence/host-export.json"),
-                    HOST_STAGING_RECEIPT=str(output / "evidence/host-staging.log"))
+    identity.update(
+        STAGING=str(output / "staging"),
+        MANIFEST_SHA=manifest_sha,
+        HOST_EXPORT_RECEIPT=str(output / "evidence/host-export.json"),
+        HOST_STAGING_RECEIPT=str(output / "evidence/host-staging.log"),
+    )
     with tempfile.TemporaryDirectory(prefix=".seal-", dir=output.parent) as temporary:
         packet = Path(temporary) / "packet"
         guest, host, staged = (packet / name for name in ("guest", "host", "staging"))
         RENDER["render"](RENDER["load_identity"](args.guest_identity), run, guest)
-        RENDER["render_host"](identity, args.run_id, run["commit"], args.lease_receipt, host)
+        RENDER["render_host"](
+            identity, args.run_id, run["commit"], args.lease_receipt, host
+        )
         files.update({name: (host / name).read_bytes() for name in HOST_STAGE})
         RENDER["write_packet"](staged, files)
         (staged / "SHA256SUMS").rename(staged / "DEV-SHA256SUMS")
@@ -135,14 +197,23 @@ def seal(args):
         RENDER["write_packet"](retained, evidence | {"verified.json": raw})
         (host / "original-dropin.conf").write_bytes(original)
         data = {
-            "schema": "ot3.wasalx.dev-install-seal/v1", "status": "STAGED/SEALED",
-            "tag": offer["tag"], "commit": run["commit"], "tree": run["tree"],
-            "release_asset_digest": offer["release_asset_digest"], "run_id": args.run_id,
-            "receipt": {"prev_hash": RECEIPTS["content_digest"](raw), "produced_utc": RECEIPTS["stamp"]()},
+            "schema": "ot3.wasalx.dev-install-seal/v1",
+            "status": "STAGED/SEALED",
+            "tag": offer["tag"],
+            "commit": run["commit"],
+            "tree": run["tree"],
+            "release_asset_digest": offer["release_asset_digest"],
+            "run_id": args.run_id,
+            "receipt": {
+                "prev_hash": RECEIPTS["content_digest"](raw),
+                "produced_utc": RECEIPTS["stamp"](),
+            },
             "sha256": {
-                "guest": verify_packet(guest, "SHA256SUMS"), "host": verify_packet(host, "SHA256SUMS"),
+                "guest": verify_packet(guest, "SHA256SUMS"),
+                "host": verify_packet(host, "SHA256SUMS"),
                 "staging": verify_packet(staged, "DEV-SHA256SUMS"),
-                "evidence": verify_packet(retained, "SHA256SUMS"), "original_dropin": sha256(original),
+                "evidence": verify_packet(retained, "SHA256SUMS"),
+                "original_dropin": sha256(original),
             },
         }
         signed = RECEIPTS["sign_receipt"](data, args.seal_key, packet)
@@ -153,7 +224,9 @@ def seal(args):
                 with path.open("rb") as stream:
                     os.fsync(stream.fileno())
             DISK["sync_dir"](directory)
-        RECEIPTS["durable_replace"](packet / "seal.json", RECEIPTS["json_bytes"](signed))
+        RECEIPTS["durable_replace"](
+            packet / "seal.json", RECEIPTS["json_bytes"](signed)
+        )
         # Make the completed directory the only visible outcome.
         packet.rename(output)
         DISK["sync_dir"](output.parent)
@@ -163,7 +236,14 @@ def seal(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("job", "source", "guest-identity", "host-identity", "output", "seal-key"):
+    for name in (
+        "job",
+        "source",
+        "guest-identity",
+        "host-identity",
+        "output",
+        "seal-key",
+    ):
         parser.add_argument(f"--{name}", type=Path, required=True)
     for name in ("run-id", "env-sha256", "verified-sha256"):
         parser.add_argument(f"--{name}", required=True)
@@ -172,7 +252,9 @@ def main():
     try:
         return seal(parser.parse_args())
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        raise SystemExit("HOLD_DEV_INSTALL_SEAL: invalid or incomplete D1 inputs") from None
+        raise SystemExit(
+            "HOLD_DEV_INSTALL_SEAL: invalid or incomplete D1 inputs"
+        ) from None
 
 
 if __name__ == "__main__":
