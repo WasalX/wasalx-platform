@@ -76,6 +76,7 @@ export async function startTicketTemplateFixture(
   const overrides = {
     DATABASE_ADMIN_URL: adminUrl,
     META_APP_SECRET_REFERENCE: webhookSecretReference,
+    WASALX_TEST_RECIPIENT_ALLOWLIST: JSON.stringify([recipient]),
     // The existing simulator terminates TLS for the same origin used by both production clients.
     META_GRAPH_BASE_URL: "https://graph.facebook.com",
   };
@@ -422,10 +423,19 @@ export async function startTicketTemplateFixture(
       },
     });
     assert.equal(response.statusCode, 200, response.body);
-    assert.equal(response.json().count, 1);
+    const admission = response.json();
+    assert.equal(
+      admission.count,
+      1,
+      `Expected one new signed Meta webhook event for the fixture route (duplicates=${admission.duplicates}, unrouted=${admission.unrouted})`,
+    );
     const lease = randomUUID();
     const events = await inbound.claim(tenantId, lease);
-    assert.equal(events.length, 1);
+    assert.equal(
+      events.length,
+      1,
+      "Expected the worker to claim one admitted Meta event for the fixture tenant",
+    );
     return { event: events[0], lease };
   };
   return {
