@@ -58,6 +58,12 @@ when both apply. WAHA uses separate requests and targets the specific inbound ID
 Each inbound message is claimed once, and signal failures leave the reply
 delivery result intact.
 
+For a new approved template send after the customer-service window closes, the
+ticket API requires a messaging account for the current Meta connection. If it
+is missing, the API returns HTTP 409 without queuing the send. Set payment
+responsibility for the Meta account in the workspace's connection settings.
+Dispatch still verifies the template and current account under the delivery lease.
+
 ## WhatsApp marketing preferences
 
 Subscribe the Meta app to the [`user_preferences` webhook](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/user_preferences).
