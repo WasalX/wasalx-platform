@@ -112,7 +112,7 @@ jobs:
         run: |
           needed=true
           if git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
-            Dockerfile.foundation-keycloak infra/docker/full/keycloak/ scripts/release/patch-keycloak-jackson.py \
+            Dockerfile.foundation-keycloak infra/docker/full/keycloak/ \
             app/fonts/ public/ tests/e2e/keycloak-signin.spec.ts tests/hosted-keycloak-identity.mjs \
             tests/support/hosted-keycloak-cleanup.mjs \
             playwright.identity.config.ts package.json pnpm-lock.yaml pnpm-workspace.yaml patches/ .npmrc \
@@ -473,7 +473,6 @@ jobs:
         if: matrix.mode == 'lint'
         run: |
           python3 -B -m unittest discover -s tests -p 'test_images_by_digest.py' -v
-          python3 -B tests/patch-keycloak-jackson.test.py
           node --test tests/fetch-zammad-addon.test.mjs
           ruby tests/zammad-database-entrypoint.test.rb
       - name: Check production secret adapter readiness
@@ -1025,6 +1024,11 @@ jobs:
         run: |
           reference=$(jq -er .reference "records/$IMAGE.json")
           bash scripts/release/test-foundation-postgres.sh "$reference"
+      - name: Verify foundation Keycloak libraries, upgrade, and restore
+        if: matrix.image == 'foundation-keycloak'
+        run: |
+          reference=$(jq -er .reference records/foundation-keycloak.json)
+          bash scripts/release/test-foundation-keycloak.sh "$reference"
       - name: Record pending add-on source
         if: matrix.pending
         env:

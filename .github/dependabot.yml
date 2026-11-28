@@ -80,8 +80,6 @@ updates:
     ignore:
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
-      # Keycloak is upgraded by hand: its Dockerfile pins versioned CLI and library jars.
-      - dependency-name: "keycloak/keycloak"
     groups:
       docker-version-updates:
         patterns: ['*']
@@ -109,8 +107,6 @@ updates:
       # Grafana's Jaeger data source still calls the v1 query API that Jaeger 2.21 removed (grafana-jaeger-datasource#87).
       - dependency-name: "jaegertracing/jaeger"
         versions: [">=2.21.0"]
-      # Keep the same manual Keycloak upgrade hold as the Docker ecosystem.
-      - dependency-name: "keycloak/keycloak"
       # Upgrade with the promtool pin in scripts/validate-infra.sh and the infra contract test.
       - dependency-name: "prom/prometheus"
       # Stage object-storage pins in the full Compose inventory before activation. See DELIVERY.md.
