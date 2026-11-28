@@ -1,6 +1,8 @@
 import { withPostgresClock } from "./support/postgres-clock.mjs";
 import assert from 'node:assert/strict';
 import {withFixtureTenant,routingFixtureEnvironment,observeRoutingFixture} from './meta-routing-fixture.mjs';
+import {metaBillingDiagnosticBinding} from '../packages/core/dist/meta-billing-diagnostic.js';
+import {requestMetaCustomerPolicy} from '../services/control-api/dist/meta-account-policy.js';
 import {metaRoutingUnits} from '../packages/core/dist/meta-routing.js';
 import {readMetaTemplateInventory} from '../packages/core/dist/meta-template-inventory.js';
 import {bindMetaPrimaryRouting} from '../services/connector-worker/dist/services/connector-worker/src/meta-routing.js';
@@ -693,6 +695,10 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
   const previousMetaAppId=process.env.META_APP_ID;process.env.META_APP_ID=appId;
   try{
    assert.deepEqual(await controller.outboundPreflight('Synthetic native claims',connectionId,phone,ticketId),{available:true,keep_open:false});
+   const selectTemplatePaymentResponsibility=client=>requestMetaCustomerPolicy(client,{tenantId,connectionId,userId,
+    idempotencyKey:randomUUID(),expectedRevision:0,requestId:'synthetic-ticket-template-payment',
+    binding:metaBillingDiagnosticBinding(secretReference,{id:sessionId,opaqueSessionId:phoneNumberId,
+      providerStateData:{wabaId,metaAccountProof:proof}},appId),proof});
    await queueScenario(async c=>{
     // Keep the database's microsecond precision at the exact 24-hour boundary.
     const clock=(await c.query(`SELECT (max(provider_timestamp)+interval '24 hours'-interval '1 microsecond')::text AS before_end,
@@ -733,6 +739,13 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
     await assert.rejects(service.sendTicketTemplate('Synthetic native claims',{...selection,template_id:'342'}),{status:409});
     await assert.rejects(service.outbound('Synthetic native claims',{...target,article_id:9988,body:'Free text',
       agent:{id:'3'},idempotency_key:randomUUID()}),{status:409});
+    assert.equal((await c.query('SELECT id FROM meta_messaging_accounts WHERE provider_account_id=$1',[wabaId])).rowCount,0);
+    await assert.rejects(service.sendTicketTemplate('Synthetic native claims',selection),error=>
+      error.status===409&&error.getResponse().code==='META_TICKET_TEMPLATE_PAYMENT_RESPONSIBILITY_REQUIRED',
+      'The original WABA without payment responsibility is refused before queueing');
+    assert.deepEqual(await service.ticketTemplateStatus('Synthetic native claims',{...target,request_token:selection.request_token}),
+      {delivery:null});
+    await selectTemplatePaymentResponsibility(c);
     const earlier=await service.sendTicketTemplate('Synthetic native claims',{...selection,request_token:randomUUID()});
     const queued=await service.sendTicketTemplate('Synthetic native claims',selection);
     assert.equal(queued.state,'QUEUED');
@@ -758,7 +771,7 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
     assert.equal((await c.query("SELECT count(*)::int AS count FROM audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='delivery.template_queued'",
       [tenantId,queued.id])).rows[0].count,1);
    },apiPool);
-   // The real 0207 safety lock under the worker role, RLS and genuine row locks.
+   // The real dispatch safety lock under the worker role, RLS and genuine row locks.
    // Each refused case must return NULL; a held lock must block a revision bump.
    const lockFunction='app.lock_meta_ticket_template_safety(uuid,uuid,text)';
    assert.deepEqual((await admin.query(`SELECT has_function_privilege('wasalx_connector_worker',$1::text,'EXECUTE') AS worker,
@@ -797,16 +810,15 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
      {create:(token,phoneId,beforeRequest)=>({templateInventory:account=>readMetaTemplateInventory(account,async()=>{await beforeRequest();return inventory})})});
     const target={tenant_id:tenantId,connection_id:connectionId,group_id:phone,ticket_id:ticketId};
     const [template]=(await service.ticketTemplates('Synthetic native claims',target)).templates;
+    await selectTemplatePaymentResponsibility(holder);
     const queued=await service.sendTicketTemplate('Synthetic native claims',{...target,template_id:template.id,request_token:randomUUID(),
      template_sha256:template.semanticSha256,parameters:['42']});
     assert.equal(queued.state,'QUEUED');
-    // Fixture lease and asset: the worker's SENDING lease, and this session on the synthetic account.
+    // Start dispatch on the original WABA and its real payment-policy fixture.
     const leaseId=randomUUID();
     await holder.query('RESET ROLE');
     assert.equal((await holder.query(`UPDATE delivery_outbox SET state='SENDING',lease_id=$2,lease_expires_at=clock_timestamp()+interval '1 minute'
       WHERE tenant_id=$3 AND id=$1 AND state='QUEUED'`,[queued.id,leaseId,tenantId])).rowCount,1);
-    assert.equal((await holder.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,'{wabaId}',to_jsonb($1::text)) WHERE tenant_id=$2 AND id=$3",
-      [templateWaba,tenantId,sessionId])).rowCount,1);
     await holder.query('SET LOCAL ROLE wasalx_connector_worker');
     const lock=async(lease=leaseId,account=templateWaba)=>{
      const row=(await holder.query('SELECT current_user AS role,app.lock_meta_ticket_template_safety($1,$2,$3) AS revision',[queued.id,lease,account])).rows[0];
@@ -814,6 +826,10 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
     };
     const within=async work=>{await holder.query('SAVEPOINT template_lock_case');try{return await work()}finally{await holder.query('ROLLBACK TO SAVEPOINT template_lock_case')}};
     const asAdmin=async work=>{await holder.query('RESET ROLE');await work();await holder.query('SET LOCAL ROLE wasalx_connector_worker')};
+    assert.equal(await lock(leaseId,wabaId),'0','The worker can lock the template generation under the original WABA');
+    // Use a committed safety row for the existing cross-transaction lock cases.
+    await asAdmin(async()=>assert.equal((await holder.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,'{wabaId}',to_jsonb($1::text)) WHERE tenant_id=$2 AND id=$3",
+      [templateWaba,tenantId,sessionId])).rowCount,1));
     assert.equal(await lock(randomUUID()),null,'A wrong lease cannot lock the template generation');
     assert.equal(await lock(leaseId,'2'),null,'Another provider account cannot lock the template generation');
     await within(async()=>{
