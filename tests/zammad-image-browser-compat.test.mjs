@@ -669,9 +669,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         assert.ok(!output.includes(privateAuth.password) && !output.includes(privateControl), "Fixture secret entered native diagnostics");
         return output;
       } catch (error) {
-        const diagnostics = [error?.message, error?.stdout, error?.stderr].filter(value => typeof value === "string").join("\n");
+        const output = [error?.stdout, error?.stderr].filter(value => typeof value === "string").join("\n").trim();
+        const diagnostics = [error?.message, output].join("\n");
         if (diagnostics.includes(privateAuth.password) || diagnostics.includes(privateControl)) throw new Error("Native fixture diagnostics contained a secret; output suppressed");
-        throw error;
+        throw new Error(`Native fixture command failed (${error?.code ?? error?.signal ?? "unknown"}):\n${output.slice(-12_000) || "No output captured"}`);
       }
     };
 
@@ -686,13 +687,13 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     await writeFile(join(evidenceDirectory, "resource-caps.json"), JSON.stringify({ resourceCaps, finiteCap }, null, 2));
 
     const membershipContract = (await readFile(join(process.cwd(), "tests/zammad-membership-contract.rb"))).toString("base64");
-    const membershipProof = docker(directory, project, "run", "--rm", "--no-deps", "--entrypoint", "ruby",
+    const membershipProof = await privateNative("run", "--rm", "--no-deps", "--entrypoint", "ruby",
       "--env", "WASALX_TEST_PACKAGE_ROOT=/opt/zammad", "--env", "WASALX_TEST_NATIVE_ROOT=/opt/zammad",
       "zammad-package", "-e", `require 'base64'; eval(Base64.decode64('${membershipContract}'), TOPLEVEL_BINDING, 'membership-contract.rb')`);
     assert.match(membershipProof, /0 failures, 0 errors, 0 skips/);
 
     const machineContract = (await readFile(join(process.cwd(), "tests/zammad-service-identity-contract.rb"))).toString("base64");
-    const machineProof = docker(directory, project, "run", "--rm", "--no-deps", "--entrypoint", "ruby",
+    const machineProof = await privateNative("run", "--rm", "--no-deps", "--entrypoint", "ruby",
       "--env", "WASALX_TEST_PACKAGE_ROOT=/opt/zammad", "zammad-package", "-e",
       `require 'base64'; eval(Base64.decode64('${machineContract}'), TOPLEVEL_BINDING, 'service-identity-contract.rb')`);
     assert.match(machineProof, /0 failures, 0 errors, 0 skips/);
