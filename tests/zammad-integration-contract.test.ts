@@ -98,6 +98,19 @@ test("runtime steps capture failed container logs and force cleanup", { timeout:
   }
 });
 
+test("the package installer enables readiness checks after native migrations", async () => {
+  const installer = await readFile(path.join(workspace, "infra/docker/full/zammad/install-package.sh"), "utf8");
+  const commands = installer.split(/\r?\n/u).filter(line => line.startsWith("/opt/zammad/bin/") || line.startsWith("export "));
+  assert.deepEqual(commands, [
+    "/opt/zammad/bin/rails runner /usr/local/lib/wasalx/install-package.rb",
+    "/opt/zammad/bin/rake zammad:package:migrate",
+    "export RAILS_CHECK_PENDING_MIGRATIONS=true",
+    "/opt/zammad/bin/rake zammad:package:verify",
+    "/opt/zammad/bin/rails runner /usr/local/lib/wasalx/verify-package.rb",
+  ]);
+  assert.doesNotMatch(installer, /RAILS_CHECK_PENDING_MIGRATIONS=false|unset RAILS_CHECK_PENDING_MIGRATIONS/u);
+});
+
 test("the immutable package registers through Zammad's native file options", async () => {
   const installer = await readFile(path.join(workspace, "infra/docker/full/zammad/install-package.rb"), "utf8");
   assert.match(installer, /Package\.install\(file: artifact, write_files: !immutable/u);

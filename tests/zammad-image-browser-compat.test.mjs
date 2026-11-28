@@ -219,7 +219,6 @@ x-environment: &environment
   POSTGRESQL_USER: &postgresUser zammad
   POSTGRESQL_PASS: zammad-compat-db
   POSTGRESQL_PORT: "5432"
-  RAILS_CHECK_PENDING_MIGRATIONS: "true"
   TMP: /opt/zammad/tmp/wasalx
   REDIS_URL: redis://zammad-redis:6379
   ELASTICSEARCH_ENABLED: "false"
@@ -232,6 +231,9 @@ x-environment: &environment
   WASALX_TENANT_ID: ${tenantId}
   WASALX_ZAMMAD_INSTANCE_ID: ${instanceId}
   WASALX_SERVICE_JWT_SECRET: ${signingSecret}
+x-ready-environment: &ready-environment
+  <<: *environment
+  RAILS_CHECK_PENDING_MIGRATIONS: "true"
 x-service: &service
   image: \${WASALX_ZAMMAD_TEST_IMAGE}
   environment: *environment
@@ -265,9 +267,6 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    environment:
-      <<: *environment
-      RAILS_CHECK_PENDING_MIGRATIONS: "false"
   zammad-base-predecessor:
     <<: *service
     image: ${previousRuntimeImage}
@@ -276,7 +275,6 @@ services:
       <<: *environment
       # The native readiness probe omits -U and the runtime UID has no passwd entry.
       PGUSER: *postgresUser
-      RAILS_CHECK_PENDING_MIGRATIONS: "false"
   zammad-package:
     <<: *service
     command: [wasalx-package-install]
@@ -314,7 +312,7 @@ services:
     <<: *service
     command: [bash, /usr/local/bin/wasalx-runtime-bootstrap]
     environment:
-      <<: *environment
+      <<: *ready-environment
       WASALX_ZAMMAD_BOOTSTRAP_EMAIL: ${bootstrapEmail}
       WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: ${bootstrapSubject}
       WASALX_ZAMMAD_BOOTSTRAP_NAME: Compatibility Administrator
@@ -330,15 +328,18 @@ services:
     <<: *service
     ${composeCap(resourceCaps["zammad-railsserver"]) }
     command: [zammad-railsserver]
+    environment: *ready-environment
     healthcheck: { test: [CMD, curl, --fail, --silent, http://127.0.0.1:3000], interval: 5s, timeout: 5s, start_period: 60s, retries: 30 }
   zammad-websocket:
     <<: *service
     ${composeCap(resourceCaps["zammad-websocket"]) }
     command: [zammad-websocket]
+    environment: *ready-environment
   zammad-nginx:
     <<: *service
     ${composeCap(resourceCaps["zammad-nginx"]) }
     command: [zammad-nginx]
+    environment: *ready-environment
     ports: ["127.0.0.1:${port}:8080"]
     volumes:
       - zammad-storage:/opt/zammad/storage
@@ -369,7 +370,8 @@ async function rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep, installPac
   const hasNewMigration = (step, database) => postgres(step, "psql", "-U", "zammad", "-d", database, "-XAt", "-v", "ON_ERROR_STOP=1", "-c",
     `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = '${newMigration}')`);
   const verifyRuntime = async (service, database, zammadVersion, packageVersion) => {
-    const output = await runtime(`Verify Zammad ${zammadVersion} Rails and ticket`, 90_000, service, database, "bundle", "exec", "rails", "runner", `
+    const output = await runRuntimeStep(`Verify Zammad ${zammadVersion} Rails and ticket`, 90_000,
+      "--env", "RAILS_CHECK_PENDING_MIGRATIONS=true", ...runtimeArgs(service, database), "bundle", "exec", "rails", "runner", `
       Rails.application.eager_load!
       ActiveRecord::Migration.check_all_pending!
       abort 'Unexpected Zammad version' unless File.read(Rails.root.join('VERSION')).start_with?('${zammadVersion}')
@@ -769,6 +771,12 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.ok(predecessorEnvironment.POSTGRESQL_USER);
     assert.equal(predecessorEnvironment.PGUSER, predecessorEnvironment.POSTGRESQL_USER,
       "The rc.2 readiness probe must use the configured PostgreSQL user");
+    for (const name of ["zammad-init", "zammad-base-predecessor", "zammad-package", "zammad-package-predecessor", "zammad-package-rollback"]) {
+      assert.equal(composeConfiguration.services[name].environment.RAILS_CHECK_PENDING_MIGRATIONS, undefined, name);
+    }
+    for (const name of ["zammad-bootstrap", "zammad-railsserver", "zammad-websocket", "zammad-nginx"]) {
+      assert.equal(composeConfiguration.services[name].environment.RAILS_CHECK_PENDING_MIGRATIONS, "true", name);
+    }
     for (const [name, service] of Object.entries(composeConfiguration.services)) {
       const cap = resourceCaps[name] ?? finiteCap;
       assert.equal(Number(service.mem_limit), cap.memory, `${name} memory cap`);

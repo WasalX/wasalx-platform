@@ -332,10 +332,8 @@ test("resource builder emits isolated runtime resources and only secret-manager 
   assert.deepEqual(rootInitializer.command.slice(0, 2), ["bash", "-lc"]);
   assert.match(rootInitializer.command[2], /ca-certificates\.crt[\s\S]*wasalx-zammad-entrypoint zammad-init/u);
   assert.equal(rootInitializer.resources.requests.cpu, "500m");
-  assert.deepEqual(rootInitializer.env.filter(entry => entry.name === "RAILS_CHECK_PENDING_MIGRATIONS"),
-    [{ name: "RAILS_CHECK_PENDING_MIGRATIONS", value: "false" }]);
-  assert.deepEqual(installContainer.env.filter(entry => entry.name === "RAILS_CHECK_PENDING_MIGRATIONS"),
-    [{ name: "RAILS_CHECK_PENDING_MIGRATIONS", value: "true" }]);
+  assert.equal(rootInitializer.env.some(entry => entry.name === "RAILS_CHECK_PENDING_MIGRATIONS"), false);
+  assert.equal(installContainer.env.some(entry => entry.name === "RAILS_CHECK_PENDING_MIGRATIONS"), false);
   assert.deepEqual(runtimeEnvironment.filter(entry => entry.name === "RAILS_CHECK_PENDING_MIGRATIONS"),
     [{ name: "RAILS_CHECK_PENDING_MIGRATIONS", value: "true" }]);
   assert.equal(resources.initJob.spec.backoffLimit, 0);
@@ -354,7 +352,7 @@ test("resource builder emits isolated runtime resources and only secret-manager 
   }
   assert.equal(resources.initJob.spec.template.spec.containers[0].resources.requests.cpu, "500m");
   assert.doesNotMatch(rootInitializer.command[2], /wasalx-package-install|wasalx-runtime-bootstrap/u);
-  assert.match(installContainer.command[2], /^wasalx-package-install && wasalx-runtime-bootstrap$/u);
+  assert.match(installContainer.command[2], /^wasalx-package-install && RAILS_CHECK_PENDING_MIGRATIONS=true wasalx-runtime-bootstrap$/u);
   assert.deepEqual(installContainer.env.filter(entry => entry.name === "WASALX_ZAMMAD_DISPLAY_TIMEZONE"),
     [{ name: "WASALX_ZAMMAD_DISPLAY_TIMEZONE", value: controllerConfig().zammadDisplayTimeZone }]);
   assert.notEqual(buildActiveResources(ws, controllerConfig({ zammadDisplayTimeZone: "UTC" })).initJob.metadata.name,

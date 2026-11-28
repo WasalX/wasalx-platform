@@ -286,9 +286,11 @@ function zammadContainer(
     imagePullPolicy: "IfNotPresent",
     command: ["/usr/local/bin/wasalx-zammad-entrypoint", command],
     securityContext: securityContext(),
-    env: command === "zammad-railsserver"
-      ? [...environment, { name: "RAILS_SERVE_STATIC_FILES", value: "true" }]
-      : environment,
+    env: [
+      ...environment,
+      { name: "RAILS_CHECK_PENDING_MIGRATIONS", value: "true" },
+      ...(command === "zammad-railsserver" ? [{ name: "RAILS_SERVE_STATIC_FILES", value: "true" }] : []),
+    ],
     ...(portName && port ? {
       ports: [{ name: portName, containerPort: port, protocol: "TCP" }],
       startupProbe: { tcpSocket: { port: portName }, periodSeconds: 5, timeoutSeconds: 3, failureThreshold: 36 },
@@ -417,7 +419,7 @@ function zammadInitJob(workspace: TenantWorkspace, image: string, environment: A
   const { secureRedis, zammadDisplayTimeZone } = config;
   const suffix = createHash("sha256")
     .update(JSON.stringify([
-      "init-contract-v5-native-setup-service-identity",
+      "init-contract-v6-guard-after-package-migration",
       image,
       workspace.spec.zammad.version,
       workspace.spec.zammad.packageVersion,
@@ -456,9 +458,7 @@ function zammadInitJob(workspace: TenantWorkspace, image: string, environment: A
             `${secureRedis ? "cat /etc/ssl/certs/ca-certificates.crt /run/wasalx/redis/ca.crt > /run/wasalx/trust/ca-bundle.crt && " : ""}/usr/local/bin/wasalx-zammad-entrypoint zammad-init`,
           ],
           securityContext: initSecurityContext(),
-          env: environment.map(entry => entry.name === "RAILS_CHECK_PENDING_MIGRATIONS"
-            ? { name: entry.name, value: "false" }
-            : entry),
+          env: environment,
           volumeMounts: [
             { name: "tmp", mountPath: "/opt/zammad/tmp" },
             ...(secureRedis ? [
@@ -472,7 +472,7 @@ function zammadInitJob(workspace: TenantWorkspace, image: string, environment: A
           image,
           resources: { requests: { cpu: "500m", memory: "1Gi" }, limits: { cpu: "2", memory: "2Gi" } },
           imagePullPolicy: "IfNotPresent",
-          command: ["bash", "-lc", "wasalx-package-install && wasalx-runtime-bootstrap"],
+          command: ["bash", "-lc", "wasalx-package-install && RAILS_CHECK_PENDING_MIGRATIONS=true wasalx-runtime-bootstrap"],
           securityContext: securityContext(),
           env: [
             ...environment,
@@ -608,7 +608,6 @@ function zammadEnvironment(workspace: TenantWorkspace, secretName: string, confi
     { name: "ZAMMAD_FQDN", value: workspace.spec.zammad.hostname },
     { name: "ZAMMAD_HTTP_TYPE", value: "https" },
     { name: "POSTGRESQL_DB_CREATE", value: "false" },
-    { name: "RAILS_CHECK_PENDING_MIGRATIONS", value: "true" },
     { name: "TMP", value: "/opt/zammad/tmp/wasalx" },
     { name: "RAILS_TRUSTED_PROXIES", value: "['127.0.0.1', '::1']" },
   ];
