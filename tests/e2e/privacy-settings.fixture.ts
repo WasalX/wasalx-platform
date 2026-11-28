@@ -5,12 +5,14 @@ import {
   type Page,
   type Request,
 } from "@playwright/test";
+import { formatNumber } from "../../lib/i18n/format.ts";
 import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 
 const requestsPath = "/api/privacy/requests";
 const holdsPath = "/api/privacy/holds";
+const policyPath = "/api/privacy/policy";
 const receiptPath = "/api/privacy/receipt";
 const readyExport = `${requestsPath}/72000000-0000-4000-8000-000000000001`;
 const failedExport = `${requestsPath}/72000000-0000-4000-8000-000000000003`;
@@ -73,8 +75,13 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         name: t("tenant.settings.sections.privacy"),
         exact: true,
       });
+      const savePolicy = page.getByRole("button", {
+        name: t("tenant.privacy.action.savePolicy"),
+        exact: true,
+      });
       if (!canRead) {
         await expect(tab).toHaveCount(0);
+        await expect(savePolicy).toHaveCount(0);
         for (const path of [requestsPath, holdsPath]) {
           expect((await page.request.get(path)).status()).toBe(403);
         }
@@ -155,6 +162,14 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
             })
           ).status(),
         ).toBe(403);
+      }
+      if (!owner) {
+        await expect(
+          panel.getByRole("heading", {
+            name: t("tenant.privacy.policy.title"),
+          }),
+        ).toBeVisible();
+        await expect(savePolicy).toHaveCount(0);
       }
     });
 
@@ -287,6 +302,154 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
     }
 
     if (owner) {
+      test("saves retention boundaries and preserves edits on a stale policy write", async ({
+        page,
+      }) => {
+        let policy = {
+          state: "ACTIVE",
+          resolved_case_days: 365,
+          media_days: 90,
+          include_open_cases: false,
+          unmatched_diagnostic_hours: 24,
+          export_ttl_hours: 24,
+          next_sweep_at: createdAt,
+          updated_at: createdAt,
+          zammad_privacy_configured: true,
+          version: 3,
+        };
+        const writes: unknown[] = [];
+        await page.route(`**${policyPath}`, (route) => {
+          const request = route.request();
+          if (request.method() === "GET")
+            return route.fulfill({ json: policy });
+          if (request.method() !== "PUT") return route.fallback();
+          const input = request.postDataJSON();
+          writes.push(input);
+          if (input.expectedVersion !== policy.version) {
+            expectedPrivacyResponses.set(page, {
+              request,
+              status: 409,
+              matches: 0,
+            });
+            return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
+          }
+          policy = {
+            ...policy,
+            resolved_case_days: input.resolvedCaseDays,
+            media_days: input.mediaDays,
+            version: policy.version + 1,
+          };
+          return route.fulfill({ json: policy });
+        });
+
+        await page.goto("/app?view=settings");
+        await expect(
+          page.locator('[data-application-ready="true"]'),
+        ).toBeVisible();
+        const tab = page.getByRole("tab", {
+          name: t("tenant.settings.sections.privacy"),
+          exact: true,
+        });
+        await tab.click();
+        const panel = page.getByRole("tabpanel", {
+          name: t("tenant.settings.sections.privacy"),
+        });
+        const resolved = panel.getByRole("spinbutton", {
+          name: t("tenant.privacy.policy.resolvedDays"),
+        });
+        const media = panel.getByRole("spinbutton", {
+          name: t("tenant.privacy.policy.mediaDays"),
+        });
+        const save = panel.getByRole("button", {
+          name: t("tenant.privacy.action.savePolicy"),
+          exact: true,
+        });
+        const saved = panel
+          .getByRole("status")
+          .filter({ hasText: t("tenant.privacy.notice.policySaved") });
+        await expect(resolved).toHaveValue("365");
+        await expect(media).toHaveValue("90");
+        for (const [field, label, valid] of [
+          [resolved, t("tenant.privacy.policy.resolvedRetention"), "1"],
+          [media, t("tenant.privacy.policy.mediaRetention"), "3650"],
+        ] as const) {
+          for (const invalid of ["0", "3651"]) {
+            await field.fill(invalid);
+            await expect(save).toBeDisabled();
+            await expect(
+              panel.getByText(
+                t("tenant.privacy.validation.range", {
+                  name: label,
+                  min: formatNumber(1, locale),
+                  max: formatNumber(3650, locale),
+                }),
+                { exact: true },
+              ),
+            ).toBeVisible();
+          }
+          await field.fill(valid);
+          await expect(save).toBeEnabled();
+        }
+        expect(writes).toEqual([]);
+
+        await save.click();
+        await expect(saved).toBeVisible();
+        await expect(save).toBeDisabled();
+        const submitted = {
+          state: "ACTIVE",
+          resolvedCaseDays: 1,
+          mediaDays: 3650,
+          includeOpenCases: false,
+          unmatchedDiagnosticHours: 24,
+          exportTtlHours: 24,
+          expectedVersion: 3,
+        };
+        expect(writes).toEqual([submitted]);
+        await page.reload();
+        await tab.click();
+        await expect(resolved).toHaveValue("1");
+        await expect(media).toHaveValue("3650");
+
+        await resolved.fill("30");
+        await media.fill("60");
+        policy = {
+          ...policy,
+          version: 5,
+          resolved_case_days: 15,
+          media_days: 45,
+        };
+        await save.click();
+        const alert = panel.getByRole("alert");
+        await expect(alert).toContainText(t("common.errors.conflict"));
+        await expect
+          .poll(() => expectedPrivacyResponses.get(page)?.matches)
+          .toBe(1);
+        await expect(resolved).toHaveValue("30");
+        await expect(media).toHaveValue("60");
+        await expect(save).toBeEnabled();
+        await expect(saved).toHaveCount(0);
+        expect(writes).toEqual([
+          submitted,
+          {
+            ...submitted,
+            resolvedCaseDays: 30,
+            mediaDays: 60,
+            expectedVersion: 4,
+          },
+        ]);
+
+        page.once("dialog", (prompt) => prompt.accept());
+        await alert
+          .getByRole("button", {
+            name: t("tenant.privacy.action.reload"),
+            exact: true,
+          })
+          .click();
+        await expect(resolved).toHaveValue("15");
+        await expect(media).toHaveValue("45");
+        await expect(save).toBeDisabled();
+      });
+
       test(
         "rejects wrong deletion confirmation and blocks deletion under an active legal hold",
         { tag: "@desktop-only" },
