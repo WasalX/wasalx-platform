@@ -2,6 +2,7 @@ import {requiredOperatorInput} from "../scripts/release/operator-input.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -1434,6 +1435,39 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: "Asia/Riyadh" });
     const page = await context.newPage();
     capturePageErrors(page);
+    const desktopFormResets = new EventEmitter();
+    let desktopReplyReset;
+    page.on("websocket", (socket) => {
+      if (new URL(socket.url()).pathname !== "/cable") return;
+      const pendingUpdaters = new Map();
+      socket.on("framesent", ({ payload }) => {
+        const frame = JSON.parse(String(payload));
+        if (frame.command === "unsubscribe") pendingUpdaters.delete(frame.identifier);
+        if (frame.command !== "message") return;
+        const { operationName, variables } = JSON.parse(frame.data);
+        const formId = variables?.meta?.formId;
+        if (operationName !== "formUpdater" || !formId) return;
+        const reply = desktopReplyReset;
+        const reset = formId === reply?.formId && reply.updateResponded && variables.meta.reset === true;
+        if (reset) reply.resetRequested = true;
+        pendingUpdaters.set(frame.identifier, { formId, resetReply: reset ? reply : null });
+      });
+      socket.on("framereceived", ({ payload }) => {
+        const { identifier, message } = JSON.parse(String(payload));
+        const pending = pendingUpdaters.get(identifier);
+        if (!pending || !message?.result) return;
+        pendingUpdaters.delete(identifier);
+        const reply = desktopReplyReset;
+        if (pending.formId !== reply?.formId) return;
+        const newArticlePresent = message.result.data?.formUpdater?.flags?.newArticlePresent ?? null;
+        reply.lastNewArticlePresent = newArticlePresent;
+        if (reply.resetAcknowledged && newArticlePresent === true) reply.draftFlagAfterReset = true;
+        if (pending.resetReply === reply && newArticlePresent === false) {
+          reply.resetAcknowledged = true;
+          desktopFormResets.emit("acknowledged");
+        }
+      });
+    });
     const entryResponse = await fetch(`${zammadOrigin}/?from=wasalx`, { redirect: "manual" });
     assert.equal(entryResponse.status, 302);
     const entryLocation = new URL(entryResponse.headers.get("location") ?? "", entryResponse.url);
@@ -1630,38 +1664,73 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const ticketUpdateOperation = /^ticketUpdate$/iu;
     const isTicketUpdate = (request, url = request.url()) => new URL(url).pathname.endsWith('/graphql')
       && request.method() === 'POST' && ticketUpdateOperation.test(request.postDataJSON()?.operationName ?? '');
-    const submitReplyTicket = async (articleExpected, marker = replyMarker) => {
-      if (articleExpected) {
-        const formId = await page.locator('#ticketArticleReplyForm [name="body"][data-form-id]').getAttribute("data-form-id");
-        assert.ok(formId, "The native desktop reply must belong to a FormKit form");
-      }
-      await Promise.all([
-        page.waitForResponse(response => isTicketUpdate(response.request(), response.url()), { timeout: 60_000 }).then(async (response) => {
-          const data = await response.json();
-          assert.equal(response.status(), 200); assert.ok(!data.errors?.length);
-          assert.ok(!data.data?.ticketUpdate?.errors?.length); assert.ok(data.data?.ticketUpdate?.ticket);
-          assert.equal(response.request().postDataJSON()?.variables?.input?.article != null, articleExpected);
-        }),
-        page.getByRole('button', { name: 'Update', exact: true }).click(),
-      ]);
-      if (articleExpected) await assertReplyReset(marker);
+    const replyPanelDiagnostic = marker => readNativeDiagnostic(page.evaluate((text) => ({
+      panelOpen: Boolean(document.getElementById("ticketArticleReplyForm")),
+      remainingDrafts: [...document.querySelectorAll("[contenteditable]")]
+        .filter(node => node.textContent.includes(text))
+        .map(node => ({
+          inReplyPanel: Boolean(node.closest("#ticketArticleReplyForm")),
+          inHiddenForm: Boolean(node.closest("#wrapper-form-ticket-edit")),
+        })),
+    }), marker));
+    const replyResetDiagnostic = async (marker, phase, reply) => ({
+      phase,
+      updateSent: reply.request.count > 0,
+      request: reply.request.request,
+      nonmatchingUpdateCount: reply.request.nonmatchingCount,
+      nonmatchingUpdate: reply.request.nonmatchingRequest,
+      articleId: reply?.articleId ?? null,
+      resetRequested: reply?.resetRequested ?? false,
+      resetAcknowledged: reply?.resetAcknowledged ?? false,
+      lastNewArticlePresent: reply?.lastNewArticlePresent ?? null,
+      draftFlagAfterReset: reply?.draftFlagAfterReset ?? false,
+      ...await replyPanelDiagnostic(marker),
+    });
+    const submitReplyTicket = async (articleExpected, ticketId = state.ticketId, marker = replyMarker) => {
+      const reply = {};
+      if (articleExpected) desktopReplyReset = reply;
+      const classify = request => {
+        if (!isTicketUpdate(request) || new URL(request.url()).origin !== new URL(zammadOrigin).origin) return null;
+        const article = request.postDataJSON()?.variables?.input?.article;
+        const matched = articleExpected ? article?.body?.includes(marker) === true : article == null;
+        return { matched, articlePresent: article != null };
+      };
+      const collectRequest = observeNativeRequests(page, classify);
+      await withNativeDiagnostic("desktop reply reset", async () => {
+        reply.request = collectRequest();
+        return replyResetDiagnostic(marker, "submit", reply);
+      }, async () => {
+        if (articleExpected) {
+          reply.formId = await page.locator('#ticketArticleReplyForm [name="body"][data-form-id]').getAttribute("data-form-id");
+          assert.ok(reply.formId, "The native desktop reply must belong to a FormKit form");
+        }
+        await Promise.all([
+          page.waitForResponse(response => classify(response.request())?.matched, { timeout: 60_000 }).then(async response => {
+            reply.updateResponded = true;
+            const data = await response.json();
+            assert.equal(response.status(), 200); assert.ok(!data.errors?.length);
+            assert.ok(!data.data?.ticketUpdate?.errors?.length);
+            assert.equal(data.data?.ticketUpdate?.ticket?.internalId, Number(ticketId));
+            assert.equal(response.request().postDataJSON()?.variables?.input?.article != null, articleExpected);
+          }),
+          page.getByRole('button', { name: 'Update', exact: true }).click(),
+        ]);
+      }, false);
     };
-    const assertReplyReset = async (marker = replyMarker) => {
-      await withNativeDiagnostic("desktop reply reset", () => readNativeDiagnostic(page.evaluate((text) => ({
-        panelOpen: Boolean(document.getElementById("ticketArticleReplyForm")),
-        remainingDrafts: [...document.querySelectorAll("[contenteditable]")]
-          .filter(node => node.textContent.includes(text))
-          .map(node => ({
-            inReplyPanel: Boolean(node.closest("#ticketArticleReplyForm")),
-            inHiddenForm: Boolean(node.closest("#wrapper-form-ticket-edit")),
-          })),
-      }), marker)), async () => {
-        // Zammad unmounts the composer when its new-article flag clears.
-        await page.locator('#ticketArticleReplyForm').waitFor({ state: 'detached', timeout: 30_000 });
+    const assertReplyReset = async (marker = replyMarker, phase = "after-save") => {
+      const reply = desktopReplyReset;
+      await withNativeDiagnostic("desktop reply reset", () => replyResetDiagnostic(marker, phase, reply), async () => {
+        // The composer can detach before FormKit's post-save reset finishes.
+        const deadline = performance.now() + 30_000;
+        if (phase === "after-save" && !reply.resetAcknowledged) {
+          await once(desktopFormResets, "acknowledged", { signal: AbortSignal.timeout(30_000) });
+        }
+        await page.locator('#ticketArticleReplyForm').waitFor({ state: 'detached', timeout: Math.max(1, deadline - performance.now()) });
         await page.waitForFunction(marker => ![...document.querySelectorAll('[contenteditable="true"]')]
           .some(node => node.textContent.includes(marker)), marker, { timeout: 30_000 });
         await page.getByRole('button', { name: 'Discard unsaved reply', exact: true }).waitFor({ state: 'hidden', timeout: 30_000 });
         await page.getByText('Discard your unsaved changes', { exact: true }).waitFor({ state: 'hidden', timeout: 30_000 });
+        assert.equal(await page.locator('#ticketArticleReplyForm').count(), 0);
       }, false);
     };
     // The plugin screenshot selected WasalX operations; native fields are rendered
@@ -1678,6 +1747,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const afterReply = await replySnapshot(); const addedReply = afterReply.rows.filter(row => !beforeReply.rows.some(old => old.id === row.id));
     assert.equal(afterReply.state, 'open'); assert.equal(addedReply.length, 1);
     assert.equal(addedReply[0].matches && addedReply[0].pdf, true);
+    desktopReplyReset.articleId = addedReply[0].id;
+    await assertReplyReset();
     const outboundStart = state.requests.length;
     // Only this new article's owned job is invoked, once. No scheduler, retry or unrelated queue execution.
     const communicateReply = async (articleId) => {
@@ -1694,7 +1765,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     await communicateReply(addedReply[0].id);
     assert.equal(state.requests.slice(outboundStart).filter(request => request.method === 'POST'
       && request.path === '/internal/v1/zammad/outbound' && Number(request.body.article_id) === addedReply[0].id).length, 1);
-    await assertReplyReset();
+    await assertReplyReset(replyMarker, "after-delivery");
     // Keep this same mounted form through supported native API close/reopen mirrors.
     for (const stateId of [afterReply.closed_id, afterReply.open_id]) {
       const response = await fetch(`${zammadOrigin}/api/v1/tickets/${state.ticketId}`, {
@@ -1711,10 +1782,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     await page.getByRole('option', { name: /^closed$/iu }).click(); await submitReplyTicket(false);
     const closedReply = await replySnapshot(); assert.equal(closedReply.state, 'closed');
     assert.deepEqual(closedReply.rows.map(row => row.id), afterReply.rows.map(row => row.id));
-    assert.ok(beforeReply.job_ids.every(id => closedReply.job_ids.includes(id))); await assertReplyReset();
+    assert.ok(beforeReply.job_ids.every(id => closedReply.job_ids.includes(id))); await assertReplyReset(replyMarker, "after-state-change");
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: 'Existing shipment SHIP-41', exact: true }).first().waitFor();
-    await assertReplyReset();
+    await assertReplyReset(replyMarker, "after-reload");
     assert.deepEqual((await replySnapshot()).rows.map(row => row.id), closedReply.rows.map(row => row.id));
 
     // Mirror only native ownership fields; this is not a real WasalX bot/provider-engine cycle.
@@ -1822,7 +1893,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
           articlePresent: operationMatched ? payload?.variables?.input?.article != null : null };
       });
       await withNativeDiagnostic('direct reply', async () => ({ articleExpected, ...collectRequest(), form: await collectForm() }),
-        () => submitReplyTicket(articleExpected, directMarker), articleExpected);
+        () => submitReplyTicket(articleExpected, state.directReplyTicketId, directMarker), articleExpected);
     };
     const directMutations = [];
     const recordDirectMutation = request => {
@@ -1838,6 +1909,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       assert.equal(directSaved.state, 'closed'); assert.equal(directSaved.rows.length, 1);
       assert.equal(directSaved.rows[0].matches, true);
       assert.equal(directSaved.rows[0].in_reply_to, `wasalx-article:${directFixture.article_id}`);
+      desktopReplyReset.articleId = directSaved.rows[0].id;
+      await assertReplyReset(directMarker);
       const directOutboundStart = state.requests.length; await communicateReply(directSaved.rows[0].id);
       const directOutputs = () => state.requests.slice(directOutboundStart).filter(request => request.method === 'POST'
         && request.path === '/internal/v1/zammad/outbound' && Number(request.body.ticket_id) === state.directReplyTicketId);
@@ -1861,17 +1934,17 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         await page.getByRole('heading', { name: title, exact: true }).first().waitFor({ timeout: 30_000 });
         await replyState.getByText(new RegExp(`^${nativeLabel}$`, 'iu')).waitFor({ timeout: 30_000 });
         await directBubble.hover(); await directAction.waitFor({ state: botState === 'HUMAN' ? 'visible' : 'hidden', timeout: 30_000 });
-        await assertReplyReset(directMarker);
+        await assertReplyReset(directMarker, "after-state-mirror");
       }
       // Do not reload or open a second composer before this previously blocked state-only save.
       await replyState.click(); await page.getByRole('option', { name: /^closed$/iu }).click(); await submitDirectReply(false);
       const directClosed = await replySnapshot(state.directReplyTicketId, directBody);
       assert.equal(directClosed.state, 'closed'); assert.deepEqual(directClosed.rows, directDelivered.rows);
       assert.deepEqual(directMutations, [{ article: true }, { article: false }]); assert.equal(directOutputs().length, 1);
-      await assertReplyReset(directMarker); await page.reload({ waitUntil: 'domcontentloaded' });
+      await assertReplyReset(directMarker, "after-state-change"); await page.reload({ waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Ticket', exact: true }).click();
       await replyState.waitFor({ state: 'visible', timeout: 30_000 });
-      await replyState.getByText(/^closed$/iu).waitFor({ timeout: 30_000 }); await assertReplyReset(directMarker);
+      await replyState.getByText(/^closed$/iu).waitFor({ timeout: 30_000 }); await assertReplyReset(directMarker, "after-reload");
       assert.deepEqual((await replySnapshot(state.directReplyTicketId, directBody)).rows, directClosed.rows);
     } finally { page.off('request', recordDirectMutation); }
 
