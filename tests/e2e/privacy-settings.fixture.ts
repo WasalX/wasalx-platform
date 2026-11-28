@@ -58,6 +58,15 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
     test("lists requests and holds with role-appropriate privacy access", async ({
       page,
     }) => {
+      const policyWrites: Request[] = [];
+      page.on("request", (request) => {
+        if (
+          request.method() === "PUT" &&
+          new URL(request.url()).pathname === policyPath
+        ) {
+          policyWrites.push(request);
+        }
+      });
       let empty = true;
       for (const path of [requestsPath, holdsPath]) {
         await page.route(`**${path}`, (route) =>
@@ -75,16 +84,12 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         name: t("tenant.settings.sections.privacy"),
         exact: true,
       });
-      const savePolicy = page.getByRole("button", {
-        name: t("tenant.privacy.action.savePolicy"),
-        exact: true,
-      });
       if (!canRead) {
         await expect(tab).toHaveCount(0);
-        await expect(savePolicy).toHaveCount(0);
-        for (const path of [requestsPath, holdsPath]) {
+        for (const path of [policyPath, requestsPath, holdsPath]) {
           expect((await page.request.get(path)).status()).toBe(403);
         }
+        expect(policyWrites).toEqual([]);
         return;
       }
 
@@ -165,11 +170,38 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
       }
       if (!owner) {
         await expect(
-          panel.getByRole("heading", {
-            name: t("tenant.privacy.policy.title"),
+          panel.getByText(t("tenant.privacy.policy.readOnly"), {
+            exact: true,
           }),
         ).toBeVisible();
-        await expect(savePolicy).toHaveCount(0);
+        for (const name of [
+          t("tenant.privacy.policy.resolvedDays"),
+          t("tenant.privacy.policy.mediaDays"),
+          t("tenant.privacy.policy.diagnosticHours"),
+          t("tenant.privacy.policy.exportHours"),
+        ]) {
+          const field = panel.getByRole("spinbutton", { name });
+          await expect(field).toBeVisible();
+          await expect(field).not.toBeEditable();
+        }
+        await expect(
+          panel.getByRole("combobox", {
+            name: t("tenant.privacy.policy.lifecycle"),
+          }),
+        ).toBeDisabled();
+        await expect(
+          panel.getByRole("button", {
+            name: t("tenant.privacy.policy.includeOpenAria"),
+            exact: true,
+          }),
+        ).toBeDisabled();
+        await expect(
+          panel.getByRole("button", {
+            name: t("tenant.privacy.action.savePolicy"),
+            exact: true,
+          }),
+        ).toBeDisabled();
+        expect(policyWrites).toEqual([]);
       }
     });
 

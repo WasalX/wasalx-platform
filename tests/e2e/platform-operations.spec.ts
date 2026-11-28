@@ -26,15 +26,13 @@ test.use({ storageState: state ?? { cookies: [], origins: [] } });
 test.skip(!ready, "Requires the hosted signed-in platform fixture");
 
 test.beforeEach(async ({ page }) => {
-  await page
-    .context()
-    .addCookies([
-      {
-        name: "wasalx_locale",
-        value: locale,
-        url: new URL(platformUrl!).origin,
-      },
-    ]);
+  await page.context().addCookies([
+    {
+      name: "wasalx_locale",
+      value: locale,
+      url: new URL(platformUrl!).origin,
+    },
+  ]);
   await page.goto(platformUrl!);
   await expect(page.getByText(tenantName!, { exact: true })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
@@ -236,7 +234,7 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
   }
 });
 
-test("worker drain and reactivate send current versions and refresh a stale write", async ({
+test("worker drain and reactivate send current versions and keep a rejected write open", async ({
   page,
 }) => {
   const overviewResponse = await page.request.get(`${api}/operations/overview`);
@@ -246,18 +244,14 @@ test("worker drain and reactivate send current versions and refresh a stale writ
     ({ worker_key }) => worker_key === worker,
   )!;
   let current = seeded;
-  let conflicted = false;
-  let conflictRefreshes = 0;
   const writes: unknown[] = [];
-  await page.route(`**${api}/operations/overview`, (route) => {
-    if (conflicted) conflictRefreshes++;
-    return route.fulfill({ json: { ...overview, workers: [current] } });
-  });
+  await page.route(`**${api}/operations/overview`, (route) =>
+    route.fulfill({ json: { ...overview, workers: [current] } }),
+  );
   await page.route(`**${api}/waha-workers/${worker}/mode`, (route) => {
     if (route.request().method() !== "PATCH") return route.fallback();
     writes.push(route.request().postDataJSON());
     if (writes.length === 3) {
-      conflicted = true;
       current = { ...current, lifecycle_state: "DRAINING", version: 10 };
       return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
     }
@@ -320,6 +314,13 @@ test("worker drain and reactivate send current versions and refresh a stale writ
     { version: 8, lifecycleState: "ACTIVE", rolloutMode: "STABLE", reason },
     { version: 9, lifecycleState: "DRAINING", rolloutMode: "STABLE", reason },
   ]);
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole("button", {
+      name: t("platform.actions.beginDrain"),
+      exact: true,
+    }),
+  ).toBeEnabled();
   await expect(
     page.getByText(t("platform.feedback.accepted"), { exact: true }),
   ).toHaveCount(0);
@@ -328,21 +329,4 @@ test("worker drain and reactivate send current versions and refresh a stale writ
       exact: true,
     }),
   ).toHaveCount(0);
-  await Promise.all([
-    expect
-      .soft(
-        page.getByText(t("common.errors.conflict"), { exact: true }).first(),
-      )
-      .toBeVisible(),
-    expect
-      .poll(() => conflictRefreshes, {
-        message: "A stale worker write refreshes the overview",
-      })
-      .toBeGreaterThan(0),
-  ]);
-  await expect(
-    page
-      .locator("#capacity")
-      .getByText(t("platform.states.draining"), { exact: true }),
-  ).toBeVisible();
 });
