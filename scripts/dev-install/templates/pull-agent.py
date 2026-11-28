@@ -36,6 +36,7 @@ COMPOSE_REF = re.compile(
 )
 PRODUCT_PREFIX = "ghcr.io/wasalx/"
 SCHEMA = "ot3.wasalx.d1-handover/v1"
+PULL_NAMESPACE = "wasalx-dev-receipt"
 CONFIG_FIELDS = {"mode", "cosign", "trusted_root", "trusted_root_sha256"}
 MEDIA_TYPES = (
     "application/vnd.oci.image.manifest.v1+json",
@@ -275,7 +276,7 @@ def durable_replace(path, data):
         os.close(fd)
 
 
-def sign_receipt(data, key, directory):
+def sign_receipt(data, key, directory, *, namespace=PULL_NAMESPACE):
     env = command_env(directory)
     public_key = subprocess.check_output(
         ["ssh-keygen", "-y", "-f", key], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -286,9 +287,22 @@ def sign_receipt(data, key, directory):
     key_id = "SHA256:" + base64.b64encode(fingerprint).decode("ascii").rstrip("=")
     data = {**data, "signer": {"key_id": key_id, "alg": "ed25519"}}
     signature = subprocess.check_output(
-        ["ssh-keygen", "-Y", "sign", "-f", key, "-n", "wasalx-dev-receipt"],
+        ["ssh-keygen", "-Y", "sign", "-f", key, "-n", namespace],
         input=json_bytes(data), stderr=subprocess.DEVNULL, timeout=10, env=env)
     return {**data, "signature": base64.b64encode(signature).decode("ascii")}
+
+
+def verify_receipt(data, allowed_signers, directory, *, principal, namespace):
+    unsigned = {key: value for key, value in data.items() if key != "signature"}
+    with tempfile.NamedTemporaryFile(dir=directory) as signature:
+        signature.write(base64.b64decode(data["signature"], validate=True))
+        signature.flush()
+        verified = subprocess.check_output(
+            ["ssh-keygen", "-Y", "verify", "-n", namespace, "-I", principal,
+             "-f", allowed_signers, "-s", signature.name],
+            input=json_bytes(unsigned), stderr=subprocess.DEVNULL, timeout=10, env=command_env(directory))
+    if verified.split()[-1:] != [data["signer"]["key_id"].encode("ascii")]:
+        raise ValueError("receipt key fingerprint mismatch")
 
 
 class Outbox:

@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 from runpy import run_path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -527,11 +528,8 @@ class PullTest(unittest.TestCase):
             record = json.loads(raw)
             self.assertEqual(raw, agent.json_bytes(record))
             self.assertEqual(record["signer"], {"key_id": fingerprint, "alg": "ed25519"})
-            signature = self.work / "signature"
-            signature.write_bytes(base64.b64decode(record.pop("signature"), validate=True))
-            subprocess.run(["ssh-keygen", "-Y", "verify", "-n", "wasalx-dev-receipt", "-I", "wasalx-dev-pull",
-                            "-f", allowed, "-s", signature], input=agent.json_bytes(record),
-                           stdout=subprocess.DEVNULL, check=True)
+            agent.verify_receipt(record, allowed, self.work, principal="wasalx-dev-pull",
+                                 namespace=agent.PULL_NAMESPACE)
         second_record["receipt"]["prev_hash"] = "sha256:" + "0" * 64
         second.write_bytes(agent.json_bytes(second_record))
         with self.assertRaises(ValueError):
@@ -562,19 +560,23 @@ class PullTest(unittest.TestCase):
 
 
 class SealTest(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
+    def prepare(self):
+        temporary = tempfile.TemporaryDirectory(prefix="wasalx-seal-", dir="/tmp")
         self.addCleanup(temporary.cleanup)
-        self.work = Path(temporary.name)
+        self.work = Path(temporary.name).resolve()
+        kit = self.work / "kit"
+        shutil.copytree(HERE / "templates", kit / "templates")
+        for name in ("render.py", "seal-install.py"):
+            shutil.copyfile(HERE / name, kit / name)
+        self.sealer = kit / "seal-install.py"
+        self.local = run_path(str(self.sealer))
         self.job = self.work / "job"
         self.staging = self.job / "staging"
         self.job.mkdir(mode=0o700)
         self.staging.mkdir(mode=0o700)
         self.source = self.work / "source"
         self.source.mkdir(mode=0o700)
-        self.sealer = HERE / "seal-install.py"
-        local = run_path(str(self.sealer))
-        self.native_files = local["NATIVE_STAGE"]
+        self.native_files = self.local["NATIVE_STAGE"]
         self.git("init", "-q")
         for name in ("render.py", *(f"templates/{name}" for name in (*render.SCRIPTS, *render.HOST_SCRIPTS))):
             destination = self.source / "scripts/dev-install" / name
@@ -589,21 +591,22 @@ class SealTest(unittest.TestCase):
         self.lock = lock_directory / "dev-step"
         self.lock.touch()
         self.key = self.work / "seal-key"
-        pull_key = self.work / "pull-key"
-        for path in (self.key, pull_key):
+        self.pull_key = self.work / "pull-key"
+        for path in (self.key, self.pull_key):
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", path], check=True)
+        self.allowed = self.work / "allowed-signers"
+        self.allowed.write_bytes(b"wasalx-dev-pull " + self.pull_key.with_suffix(".pub").read_bytes())
         manifest = RAW.replace(COMMIT.encode(), self.commit.encode()).replace(TREE.encode(), self.tree.encode())
         offer = agent.handover(agent.GitHub(PublicAPI().open), TAG, COMMIT, TREE, agent.content_digest(manifest),
                                {"run_id": 2, "attempt": 4, "census": "PASS"}, PRODUCT_REFS)
         outbox = self.work / "handover-outbox"
-        agent.Outbox(outbox, pull_key).add(offer | {"commit": self.commit, "tree": self.tree})
-        self.verified = next(outbox.glob("*.json")).read_bytes()
+        with patch.object(agent, "stamp", return_value="2000-01-01T00:00:00Z"):
+            agent.Outbox(outbox, self.pull_key).add(offer | {"commit": self.commit, "tree": self.tree})
+        self.verified = (outbox / "00000000000000000001.json").read_bytes()
         (self.job / "verified.json").write_bytes(self.verified)
         for name in self.native_files:
             (self.staging / name).write_bytes(manifest if name == "images-manifest.json" else b"fixture\n")
-        (self.staging / "DEV-SHA256SUMS").write_text("".join(
-            f"{sha256((self.staging / name).read_bytes()).hexdigest()}  {name}\n" for name in self.native_files
-        ))
+        self.stage_checksums()
         original = b"[Service]\n"
         (self.job / "original-dropin.conf").write_bytes(original)
         (self.job / "restore-proof.json").write_bytes(b'{"result":"PASS"}')
@@ -611,10 +614,11 @@ class SealTest(unittest.TestCase):
         (self.job / "host-staging.log").write_bytes(b"2000-01-01T00:00:00Z HOST_STAGING_PASS images=21\n")
         self.host = self.work / "host-identity.json"
         identity = json.loads((HERE / "fixtures/host-identity.example.json").read_bytes())
+        self.record = self.work / "custody/dev-step.run"
         self.host.write_text(json.dumps(identity | {"DEV_STEP_LOCK": str(self.lock), "DISK_STATE": str(self.work),
-                                                    "DEV_STEP_RECORD": str(self.work / "custody/dev-step.run"),
+                                                    "DEV_STEP_RECORD": str(self.record),
                                                     "ORIGINAL_SHA": sha256(original).hexdigest()}))
-        (self.work / "custody").mkdir(mode=0o700)
+        self.record.parent.mkdir(mode=0o700)
         guest = self.work / "guest-identity.json"
         guest.write_bytes((HERE / "fixtures/identity.example.json").read_bytes())
         for path in (guest, self.host):
@@ -622,37 +626,51 @@ class SealTest(unittest.TestCase):
         self.args = [
             sys.executable, "-I", "-B", self.sealer, "--job", self.job, "--source", self.source,
             "--guest-identity", guest, "--host-identity", self.host, "--output", self.output,
-            "--seal-key", self.key, "--run-id", "20000101T000000Z", "--env-sha256", "e" * 64,
-            "--verified-sha256", sha256(self.verified).hexdigest(),
+            "--pull-allowed-signers", self.allowed, "--run-id", "20000101T000000Z",
+            "--env-sha256", "e" * 64,
         ]
+
+    def stage_checksums(self):
+        (self.staging / "DEV-SHA256SUMS").write_text("".join(
+            f"{sha256((self.staging / name).read_bytes()).hexdigest()}  {name}\n" for name in self.native_files
+        ), encoding="ascii")
 
     def git(self, *args):
         return subprocess.check_output(["git", "-C", self.source, "-c", "user.name=Fixture",
                                         "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false",
-                                        *args], stderr=subprocess.DEVNULL, env=os.environ | {
+                                        *args], stderr=subprocess.DEVNULL, env=agent.command_env(self.work) | {
+                                            "GIT_CONFIG_NOSYSTEM": "1",
+                                            "GIT_CONFIG_GLOBAL": "/dev/null",
                                             "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
                                             "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
                                         })
 
-    def invoke(self):
-        return subprocess.run(
-            ["bash", "-c", 'export DEV_STEP_LOCK="$1"; source "$2"; shift 2; dev_step_flock; exec "$@"',
-             "fixture", self.lock, HERE / "templates/dev-step-lock.sh", *self.args],
-            text=True, capture_output=True, timeout=30,
-        )
+    def invoke(self, *, descriptor="locked", key=None, digest=None):
+        args = [*self.args, "--seal-key", key or self.key,
+                "--verified-sha256", digest or sha256(self.verified).hexdigest()]
+        options = dict(text=True, capture_output=True, timeout=30)
+        with self.lock.open("rb") as lock:
+            if descriptor != "unlocked":
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if descriptor == "absent":
+                return subprocess.run(args, **options)
+            fd = lock.fileno()
+            return subprocess.run(
+                ["bash", "-c", 'exec 7<&"$1"; shift; exec "$@"', "fixture", str(fd), *args],
+                pass_fds=(fd,), **options,
+            )
 
     def test_d1_handover_creates_native_packets_and_a_signed_seal(self):
+        self.prepare()
         result = self.invoke()
         self.assertEqual((result.returncode, result.stdout), (0, "STAGED/SEALED\n"), result.stderr)
         seal = json.loads((self.output / "seal.json").read_bytes())
         self.assertEqual((seal["status"], seal["tag"], seal["commit"], seal["tree"]),
                          ("STAGED/SEALED", TAG, self.commit, self.tree))
         self.assertEqual(seal["receipt"]["prev_hash"], agent.content_digest(self.verified))
-        allowed, signature = self.work / "allowed", self.work / "signature"
+        allowed = self.work / "seal-allowed"
         allowed.write_bytes(b"wasalx-dev-seal " + self.key.with_suffix(".pub").read_bytes())
-        signature.write_bytes(base64.b64decode(seal.pop("signature"), validate=True))
-        subprocess.run(["ssh-keygen", "-Y", "verify", "-n", "wasalx-dev-receipt", "-I", "wasalx-dev-seal",
-                        "-f", allowed, "-s", signature], input=agent.json_bytes(seal), check=True)
+        agent.verify_receipt(seal, allowed, self.work, principal="wasalx-dev-seal", namespace="wasalx-dev-seal")
         for name in ("guest", "host", "staging", "evidence"):
             directory = self.output / name
             sums = "DEV-SHA256SUMS" if name == "staging" else "SHA256SUMS"
@@ -662,30 +680,98 @@ class SealTest(unittest.TestCase):
                       (self.output / "host/host.env").read_text())
         self.assertEqual((self.output / "host/overlay-action.sh").read_bytes(),
                          (self.output / "staging/overlay-action.sh").read_bytes())
+        self.assertIn(f"{seal['sha256']['original_dropin']}  original-dropin.conf",
+                      (self.output / "host/SHA256SUMS").read_text().splitlines())
         self.assertNotEqual(self.invoke().returncode, 0)
-        self.assertEqual((self.output / "seal.json").read_bytes(), agent.json_bytes(
-            seal | {"signature": base64.b64encode(signature.read_bytes()).decode("ascii")}))
+        self.assertEqual((self.output / "seal.json").read_bytes(), agent.json_bytes(seal))
 
-    def test_busy_lock_and_corrupt_stage_publish_no_seal(self):
-        with self.lock.open("rb") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            busy = self.invoke()
-        self.assertEqual((busy.returncode, busy.stdout), (75, "HOLD_DEV_STEP_BUSY\n"))
-        self.assertFalse(self.output.exists())
-        (self.staging / "transfer.sh").write_bytes(b"changed after staging\n")
-        rejected = self.invoke()
-        self.assertEqual(rejected.returncode, 1)
-        self.assertIn("HOLD_DEV_INSTALL_SEAL", rejected.stderr)
-        self.assertFalse(self.output.exists())
+    def reject_case(self, case):
+        match case:
+            case "fd absent":
+                return self.invoke(descriptor="absent")
+            case "fd unlocked":
+                return self.invoke(descriptor="unlocked")
+            case "unresolved run":
+                marker = self.lock.stat()
+                self.record.write_text(json.dumps({
+                    "run_id": "20000101T000001Z", "step": "install", "started_at": "2000-01-01T00:00:00Z",
+                    "claim": "1" * 32, "lock_device": marker.st_dev, "lock_inode": marker.st_ino,
+                }), encoding="ascii")
+            case "release manifest":
+                manifest = self.staging / "images-manifest.json"
+                manifest.write_bytes(manifest.read_bytes() + b"\n")
+                self.stage_checksums()
+            case "stage pass":
+                (self.job / "host-staging.log").write_bytes(b"2000-01-01T00:00:00Z HOST_STAGING_HOLD\n")
+            case "original drop-in":
+                (self.job / "original-dropin.conf").write_bytes(b"[Service]\nNice=5\n")
+            case "seal key mode":
+                self.key.chmod(0o640)
+            case "same signing key":
+                return self.invoke(key=self.pull_key)
+            case "installed kit":
+                template = self.sealer.parent / "templates/dispatch.py"
+                template.write_bytes(template.read_bytes() + b"\n# local fixture change\n")
+            case "canonical handover":
+                raw = self.verified + b"\n"
+                (self.job / "verified.json").write_bytes(raw)
+                return self.invoke(digest=sha256(raw).hexdigest())
+            case "handover signature":
+                record = json.loads(self.verified)
+                wrong = agent.sign_receipt({k: v for k, v in record.items() if k != "signature"}, self.key, self.work)
+                raw = agent.json_bytes(record | {"signature": wrong["signature"]})
+                (self.job / "verified.json").write_bytes(raw)
+                return self.invoke(digest=sha256(raw).hexdigest())
+            case "handover digest":
+                return self.invoke(digest="0" * 64)
+            case "stage checksums":
+                (self.staging / "transfer.sh").write_bytes(b"changed after staging\n")
+            case "candidate commit":
+                self.git("commit", "--allow-empty", "-qm", "Different candidate on the same tree")
+            case _:
+                raise AssertionError(case)
+        return self.invoke()
 
-    def test_rejects_changed_handover_and_candidate(self):
-        verified = self.job / "verified.json"
-        verified.write_bytes(self.verified + b"\n")
-        self.assertEqual(self.invoke().returncode, 1)
-        verified.write_bytes(self.verified)
-        self.git("commit", "--allow-empty", "-qm", "Different candidate on the same tree")
-        self.assertEqual(self.invoke().returncode, 1)
-        self.assertFalse(self.output.exists())
+    def test_refusal_keeps_packet_unpublished(self):
+        lock_holds = {
+            "fd absent": "HOLD_DEV_STEP_DESCRIPTOR",
+            "fd unlocked": "HOLD_DEV_STEP_DESCRIPTOR",
+            "unresolved run": "HOLD_DEV_STEP_UNRESOLVED run_id=20000101T000001Z",
+        }
+        for case in (*lock_holds, "release manifest", "stage pass", "original drop-in", "seal key mode",
+                     "same signing key", "installed kit", "canonical handover", "handover signature",
+                     "handover digest", "stage checksums", "candidate commit"):
+            with self.subTest(case=case):
+                self.prepare()
+                result = self.reject_case(case)
+                if case in lock_holds:
+                    self.assertEqual((result.returncode, result.stdout), (75, lock_holds[case] + "\n"), result.stderr)
+                else:
+                    marker = ("HOLD_DEV_SEAL_KEY_CUSTODY" if case == "seal key mode"
+                              else "HOLD_DEV_INSTALL_SEAL: invalid or incomplete D1 inputs")
+                    self.assertEqual((result.returncode, result.stderr), (1, marker + "\n"), result.stdout)
+                self.assertFalse(self.output.exists())
+                self.assertFalse((self.output / "seal.json").exists())
+
+    def test_publish_refuses_replacement_and_reports_visible_packet_after_sync_failure(self):
+        self.prepare()
+        packet = self.work / "temporary-packet"
+        packet.mkdir()
+        (packet / "seal.json").write_bytes(b"fixture")
+        self.output.mkdir()
+        publish = self.local["publish_packet"]
+        with self.assertRaises(FileExistsError):
+            publish(packet, self.output)
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertTrue((packet / "seal.json").exists())
+        self.output.rmdir()
+        stderr = io.StringIO()
+        sync = Mock(side_effect=OSError("fixture fsync failure"))
+        with patch.dict(self.local["DISK"], {"sync_dir": sync}), redirect_stderr(stderr):
+            self.assertEqual(publish(packet, self.output), 1)
+        sync.assert_called_once_with(self.work)
+        self.assertEqual(stderr.getvalue(), "HOLD_DEV_INSTALL_SEAL_PARENT_FSYNC\n")
+        self.assertEqual((self.output / "seal.json").read_bytes(), b"fixture")
 
 
 LIVE_COMMAND = "python3 -I -B scripts/dev-install/test_pull_agent.py --live"

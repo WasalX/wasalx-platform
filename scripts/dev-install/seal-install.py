@@ -2,11 +2,13 @@
 """Render and seal the install packet for an admitted D1 handover."""
 
 import argparse
+import ctypes
 import json
 import os
 from pathlib import Path
 from runpy import run_path
 import subprocess
+import sys
 import tempfile
 
 
@@ -33,6 +35,9 @@ HOST_STAGE = (
     "run-id",
 )
 EVIDENCE = ("host-staging.log", "host-export.json", "restore-proof.json")
+SEAL_NAMESPACE = "wasalx-dev-seal"
+AT_FDCWD = -100
+RENAME_NOREPLACE = 1
 
 
 def private_bytes(path):
@@ -107,6 +112,22 @@ def verify_packet(directory, name):
     return sha256((directory / name).read_bytes())
 
 
+def publish_packet(packet, output):
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise OSError("no-replace rename unavailable")
+    if rename(
+        AT_FDCWD, os.fsencode(packet), AT_FDCWD, os.fsencode(output), RENAME_NOREPLACE
+    ):
+        raise OSError(ctypes.get_errno(), "no-replace publish failed")
+    try:
+        DISK["sync_dir"](output.parent)
+    except OSError:
+        print("HOLD_DEV_INSTALL_SEAL_PARENT_FSYNC", file=sys.stderr)
+        return 1
+    return 0
+
+
 def seal(args):
     for path in (args.job, args.job / "staging", args.output.parent):
         private_directory(path)
@@ -119,30 +140,23 @@ def seal(args):
     RECEIPTS["validate_handover"](offer)
     if raw != RECEIPTS["json_bytes"](offer) or sha256(raw) != args.verified_sha256:
         raise ValueError("D1 handover digest mismatch")
+    HOST["private_file"](args.pull_allowed_signers)
+    RECEIPTS["verify_receipt"](
+        offer,
+        args.pull_allowed_signers,
+        args.job,
+        principal="wasalx-dev-pull",
+        namespace=RECEIPTS["PULL_NAMESPACE"],
+    )
     owner_only(args.host_identity)
     identity = json.loads(args.host_identity.read_bytes())
-    lock = identity["DEV_STEP_LOCK"]
-    record = HOST["dev_step_record_path"](identity)
-    # D1 retains the same descriptor through staging and publication.
-    if not os.path.exists("/proc/self/fd/7"):
-        print("HOLD_DEV_STEP_DESCRIPTOR", flush=True)
+    os.environ["DEV_STEP_LOCK"] = identity["DEV_STEP_LOCK"]
+    os.environ["DEV_STEP_RECORD"] = HOST["dev_step_record_path"](identity)
+    # Check D1's inherited descriptor and durable record in the same process.
+    hold = HOST["dev_step"](argparse.Namespace(operation="check"))
+    if hold:
+        print(hold, flush=True)
         return 75
-    admission = subprocess.run(
-        [
-            "/usr/bin/python3",
-            "-I",
-            "-B",
-            TEMPLATES / "host-maintenance.py",
-            "dev-step",
-            "check",
-        ],
-        env={"DEV_STEP_LOCK": lock, "DEV_STEP_RECORD": record},
-        pass_fds=(7,),
-        check=False,
-        timeout=10,
-    )
-    if admission.returncode:
-        return admission.returncode
     verify_source(args.source, offer)
 
     stage = args.job / "staging"
@@ -157,17 +171,19 @@ def seal(args):
         raise ValueError("release manifest mismatch")
     evidence = {name: private_bytes(args.job / name) for name in EVIDENCE}
     original = private_bytes(args.job / "original-dropin.conf")
-    if (
-        not all(evidence.values())
-        or not any(
-            row.endswith(b" HOST_STAGING_PASS images=21")
-            for row in evidence["host-staging.log"].splitlines()
-        )
-        or sha256(original) != identity["ORIGINAL_SHA"]
+    staged_marker = f" HOST_STAGING_PASS images={offer['counts']['product']}".encode(
+        "ascii"
+    )
+    if not all(evidence.values()) or not any(
+        row.endswith(staged_marker) for row in evidence["host-staging.log"].splitlines()
     ):
         raise ValueError("D1 stage or rollback evidence missing")
+    if sha256(original) != identity["ORIGINAL_SHA"]:
+        raise ValueError("D1 original drop-in digest mismatch")
     owner_only(args.guest_identity)
-    owner_only(args.seal_key)
+    if HOST["private_file"](args.seal_key).st_mode & 0o077:
+        print("HOLD_DEV_SEAL_KEY_CUSTODY", file=sys.stderr)
+        return 1
     for path in args.lease_receipt:
         HOST["private_file"](path)
     run = {
@@ -196,6 +212,8 @@ def seal(args):
         retained = packet / "evidence"
         RENDER["write_packet"](retained, evidence | {"verified.json": raw})
         (host / "original-dropin.conf").write_bytes(original)
+        with (host / "SHA256SUMS").open("ab") as sums:
+            sums.write(f"{sha256(original)}  original-dropin.conf\n".encode("ascii"))
         data = {
             "schema": "ot3.wasalx.dev-install-seal/v1",
             "status": "STAGED/SEALED",
@@ -216,7 +234,9 @@ def seal(args):
                 "original_dropin": sha256(original),
             },
         }
-        signed = RECEIPTS["sign_receipt"](data, args.seal_key, packet)
+        signed = RECEIPTS["sign_receipt"](
+            data, args.seal_key, packet, namespace=SEAL_NAMESPACE
+        )
         if signed["signer"] == offer["signer"]:
             raise ValueError("seal key must differ from pull key")
         for directory in (guest, host, staged, retained):
@@ -228,8 +248,8 @@ def seal(args):
             packet / "seal.json", RECEIPTS["json_bytes"](signed)
         )
         # Make the completed directory the only visible outcome.
-        packet.rename(output)
-        DISK["sync_dir"](output.parent)
+        if status := publish_packet(packet, output):
+            return status
     print("STAGED/SEALED", flush=True)
     return 0
 
@@ -243,6 +263,7 @@ def main():
         "host-identity",
         "output",
         "seal-key",
+        "pull-allowed-signers",
     ):
         parser.add_argument(f"--{name}", type=Path, required=True)
     for name in ("run-id", "env-sha256", "verified-sha256"):

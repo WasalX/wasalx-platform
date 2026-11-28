@@ -357,6 +357,18 @@ ASCII escaping, UTF-8 encoding, and no trailing newline. D1 verifies with namesp
 `wasalx-dev-receipt` and principal `wasalx-dev-pull` using its pinned allowed-signers
 file. Keep the receipt files in sequence.
 
+The nightly PR leg binds the exact PR head and its tree through the anonymous GitHub
+API and independently verifies real GHCR/Sigstore bytes for the recorded main
+publication. The verifier uses the pinned trust root and validates the staged
+manifest, signature and provenance offline. The report agent stages those public
+GHCR bytes once per candidate. Registry credentials stay with the registry on
+redirects to another origin. Staging and offline verification have deadlines
+inside the agent watchdog, so the failing command and its redacted reason appear
+in the service journal. Nightly stages the bytes once for both the live pull
+check and the rehearsal. The release path requires the RC asset and a successful census on the
+latest nightly push run for that tag and commit. The census step checks the installer
+commit, tree and published image commit against the rehearsal log.
+
 ### Seal an admitted D1 candidate
 
 After authenticating the VERIFIED receipt and its chain, D1 stages the signed
@@ -364,9 +376,9 @@ images, verifies the export and restore evidence, and invokes the installed
 sealer. The report unit keeps its unprivileged account and configuration.
 Install the reviewed `seal-install.py`, `render.py` and their templates together
 for the D1 service. Give that service the existing owner-only guest and host
-identity files and a separate owner-only Ed25519 seal key. D1 supplies the
-private environment digest and its new run ID. Keep the files and rendered
-packets in private host storage.
+identity files, the pinned pull allowed-signers file, and a separate owner-only
+Ed25519 seal key. D1 supplies the private environment digest and its new run ID.
+Keep the files and rendered packets in private host storage.
 
 D1 passes a mode-0700 job directory containing:
 
@@ -382,11 +394,13 @@ Run the sealer while retaining descriptor 7 on the canonical DEV step lock
 using `dev_step_flock` from the existing lock helper. The sealer checks that the
 lock is held and any previous DEV run has been resolved. Pass the exact
 candidate checkout in a mode-0700 directory and the verified receipt's SHA-256
-from D1 admission.
+from D1 admission. The sealer also verifies the pull signature against the
+installed allowed-signers file before rendering.
 
 ```sh
 python3 -I -B seal-install.py --job "$JOB" --source "$SOURCE" \
   --guest-identity "$GUEST_IDENTITY" --host-identity "$HOST_IDENTITY" \
+  --pull-allowed-signers "$PULL_ALLOWED_SIGNERS" \
   --verified-sha256 "$VERIFIED_SHA256" --env-sha256 "$ENV_SHA256" \
   --run-id "$RUN_ID" --seal-key "$SEAL_KEY" --output "$PACKET"
 ```
@@ -397,32 +411,25 @@ The sealer derives the packet's staging and receipt paths and image manifest
 digest from the admitted inputs. Pass the same ordered `--lease-receipt`
 arguments as the host renderer if the host identity expects measured receipts.
 
-The sealer publishes the complete directory together with `seal.json`.
-It uses canonical JSON and Ed25519 SSHSIG in the existing receipt namespace.
+The sealer publishes the complete directory together with `seal.json` using a
+no-replace rename. It uses canonical JSON and Ed25519 SSHSIG in the
+`wasalx-dev-seal` namespace.
 The `ot3.wasalx.dev-install-seal/v1` receipt records `STAGED/SEALED`,
 binds the exact VERIFIED receipt in `receipt.prev_hash`, and records the
 candidate, run ID and raw SHA-256 digests of the guest, host, evidence and
-staging checksum lists and of the original drop-in. It is a per-run
-continuation of that VERIFIED receipt. B2 keeps its original numbered outbox.
+staging checksum lists and of the original drop-in. The host checksum list
+also covers the original drop-in. The seal continues the VERIFIED receipt for
+this run. B2 keeps its original numbered outbox.
 
 Before native entry, D1 verifies the seal with the pinned
 `wasalx-dev-seal` signer, matches the receipt and receiving identity to the
 admitted run, and rechecks each receipt-bound checksum list and its members.
 It uses `$PACKET/host` as the install bundle and keeps the approved
 [install entry and lease](#start-the-install-on-dev) for preflight, cutover
-and smoke. An existing packet is preserved for readback.
-
-The nightly PR leg binds the exact PR head and its tree through the anonymous GitHub
-API and independently verifies real GHCR/Sigstore bytes for the recorded main
-publication. The verifier uses the pinned trust root and validates the staged
-manifest, signature and provenance offline. The report agent stages those public
-GHCR bytes once per candidate. Registry credentials stay with the registry on
-redirects to another origin. Staging and offline verification have deadlines
-inside the agent watchdog, so the failing command and its redacted reason appear
-in the service journal. Nightly stages the bytes once for both the live pull
-check and the rehearsal. The release path requires the RC asset and a successful census on the
-latest nightly push run for that tag and commit. The census step checks the installer
-commit, tree and published image commit against the rehearsal log.
+and smoke. An existing packet is preserved for readback. A
+`HOLD_DEV_INSTALL_SEAL_PARENT_FSYNC` exit means the signed packet is visible
+and its parent directory was not confirmed durable. D1 must reconcile that
+packet by readback before proceeding.
 
 ### Re-pin Sigstore after a trusted-root rotation
 
