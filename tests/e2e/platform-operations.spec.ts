@@ -33,6 +33,9 @@ test.beforeEach(async ({ page }) => {
       url: new URL(platformUrl!).origin,
     },
   ]);
+  const start = new Date(createdAt);
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start.getTime() + 60_000);
   await page.goto(platformUrl!);
   await expect(page.getByText(tenantName!, { exact: true })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
@@ -93,9 +96,11 @@ test("tenant search shows an empty list and retries a failed cursor page without
     exact: true,
   });
   await search.fill("No matching workspace");
+  await page.clock.runFor(300);
   await expect(empty).toBeVisible();
   await expect(rows).toHaveCount(1);
   await search.fill("Fixture");
+  await page.clock.runFor(300);
   await expect(rows).toHaveCount(51);
   await more.click();
   const alert = section.getByRole("alert");
