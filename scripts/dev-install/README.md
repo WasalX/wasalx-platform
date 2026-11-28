@@ -327,7 +327,8 @@ credentials. Keep the account out of the Docker group. Discovery and verificatio
 use anonymous public endpoints and a pinned Sigstore trust root.
 
 The timer checks at ten-minute calendar boundaries. D1 owns image blob downloads,
-staging windows and disk admission.
+staging and disk admission. D1 starts when prerequisites pass and logs the
+reason and observed reading when disk admission or the DEV step lock holds work.
 
 The agent publishes one numbered `<20-digit-seq>.json` file per verified tag in
 `handover-outbox` under the unit's `StateDirectory`. The
@@ -368,6 +369,68 @@ check and the rehearsal. The release path requires the RC asset and a successful
 latest nightly push run for that tag and commit. The census step checks the installer
 commit, tree and published image commit against the rehearsal log.
 
+### Seal an admitted D1 candidate
+
+After authenticating the VERIFIED receipt and its chain, D1 stages the signed
+images, verifies the export and restore evidence, and invokes the installed
+sealer. The report unit keeps its unprivileged account and configuration.
+Install the reviewed `seal-install.py`, `render.py` and their templates together
+for the D1 service. Give that service the existing owner-only guest and host
+identity files, the pinned pull allowed-signers file, and a separate owner-only
+Ed25519 seal key. D1 supplies the private environment digest and its new run ID.
+Keep the files and rendered packets in private host storage.
+
+D1 passes a mode-0700 job directory containing:
+
+- `verified.json`, the exact canonical receipt bytes admitted by D1.
+- `staging/DEV-SHA256SUMS`, listing `images-manifest.json`, `transfer.sh`,
+  `guard-closed.py`, and `old-held-readback.py` in that directory.
+- `host-staging.log`, `host-export.json`, `restore-proof.json`, and
+  `original-dropin.conf`, with the export, restore and rollback evidence D1
+  checked under its existing gates. D1 retains custody of transferred source
+  and image blobs and binds them through its export evidence.
+
+Run the sealer while retaining descriptor 7 on the canonical DEV step lock
+using `dev_step_flock` from the existing lock helper. The sealer checks that the
+lock is held and any previous DEV run has been resolved. Pass the exact
+candidate checkout in a mode-0700 directory and the verified receipt's SHA-256
+from D1 admission. The sealer also verifies the pull signature against the
+installed allowed-signers file before rendering.
+
+```sh
+python3 -I -B seal-install.py --job "$JOB" --source "$SOURCE" \
+  --guest-identity "$GUEST_IDENTITY" --host-identity "$HOST_IDENTITY" \
+  --pull-allowed-signers "$PULL_ALLOWED_SIGNERS" \
+  --verified-sha256 "$VERIFIED_SHA256" --env-sha256 "$ENV_SHA256" \
+  --run-id "$RUN_ID" --seal-key "$SEAL_KEY" --output "$PACKET"
+```
+
+Use a fresh absolute output directory under a mode-0700 parent. The candidate
+tree must contain the same render inputs as the installed, approved kit.
+The sealer derives the packet's staging and receipt paths and image manifest
+digest from the admitted inputs. Pass the same ordered `--lease-receipt`
+arguments as the host renderer if the host identity expects measured receipts.
+
+The sealer publishes the complete directory together with `seal.json` using a
+no-replace rename. It uses canonical JSON and Ed25519 SSHSIG in the
+`wasalx-dev-seal` namespace.
+The `ot3.wasalx.dev-install-seal/v1` receipt records `STAGED/SEALED`,
+binds the exact VERIFIED receipt in `receipt.prev_hash`, and records the
+candidate, run ID and raw SHA-256 digests of the guest, host, evidence and
+staging checksum lists and of the original drop-in. The host checksum list
+also covers the original drop-in. The seal continues the VERIFIED receipt for
+this run. B2 keeps its original numbered outbox.
+
+Before native entry, D1 verifies the seal with the pinned
+`wasalx-dev-seal` signer, matches the receipt and receiving identity to the
+admitted run, and rechecks each receipt-bound checksum list and its members.
+It uses `$PACKET/host` as the install bundle and keeps the approved
+[install entry and lease](#start-the-install-on-dev) for preflight, cutover
+and smoke. An existing packet is preserved for readback. A
+`HOLD_DEV_INSTALL_SEAL_PARENT_FSYNC` exit means the signed packet is visible
+and its parent directory was not confirmed durable. D1 must reconcile that
+packet by readback before proceeding.
+
 ### Re-pin Sigstore after a trusted-root rotation
 
 The verifier checks the installed root against the packet's
@@ -396,5 +459,5 @@ failures even when the installed checksum still matches the old pin.
    to that path and recorded hash. Render a new report packet, verify
    `SHA256SUMS`, and have the exact packet and root reviewed and approved.
 3. Install the approved packet and root together, retaining the receipt key and
-   outbox. Under the authorized qualification window, verify the next eligible
-   candidate and confirm D1 accepts the signed receipt before resuming the timer.
+   outbox. After qualification is approved, verify the next eligible candidate
+   and confirm D1 accepts the signed receipt before resuming the timer.
