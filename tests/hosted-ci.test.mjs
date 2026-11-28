@@ -1130,6 +1130,13 @@ test("Application browser CI shards roles and locales and reuses the portal buil
     CI_BROWSER_SHARD: "${{ matrix.suite.shard }}",
   });
   assert.match(run.run, /export WASALX_E2E_SHARD="\$CI_BROWSER_SHARD\/3"/u);
+  const download = application.steps.find(step => step.id === "download-portal-browser");
+  const extract = application.steps.find(step => step.run === "tar -xzf portal-browser.tar.gz");
+  assert(download && extract, "Application shards require the built portal and Chromium");
+  assert(application.steps.indexOf(download) < application.steps.indexOf(extract));
+  assert(application.steps.indexOf(extract) < application.steps.indexOf(run));
+  assert.equal(extract.if, undefined);
+  assert.equal(extract["continue-on-error"], undefined);
   const artifact = build.steps.find(step => step.uses?.startsWith("actions/upload-artifact@")).with.name;
   for (const job of [portal, application]) {
     assert.deepEqual(job.env, build.env);
@@ -2421,6 +2428,13 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert.equal(shardJob["continue-on-error"], undefined);
   const steps = shardJob.steps;
   const part = steps.find(step => step.run === "pnpm run zammad:compat:browser");
+  const pnpm = steps.find(step => step.id === "pnpm" && step.uses === "./.github/actions/ci-pnpm");
+  const build = steps.find(step => step.uses === "./.github/actions/ci-pnpm" && step.with?.task === "build");
+  assert(pnpm && build, "Both Zammad parts import built workspace packages");
+  assert(steps.indexOf(pnpm) < steps.indexOf(build) && steps.indexOf(build) < steps.indexOf(part));
+  assert.equal(build.with["dependency-key"], "${{ steps.pnpm.outputs.dependency-key }}");
+  assert.equal(build.if, undefined);
+  assert.equal(build["continue-on-error"], undefined);
   assert.equal(part.if, undefined);
   assert.equal(part["continue-on-error"], undefined);
   assert.equal(part.env.WASALX_ZAMMAD_COMPATIBILITY_PART, "${{ matrix.part }}");

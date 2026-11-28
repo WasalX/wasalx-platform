@@ -29,7 +29,6 @@ jobs:
       - id: pnpm
         uses: ./.github/actions/ci-pnpm
       - name: Build service prerequisites
-        if: matrix.part == 'browser'
         uses: ./.github/actions/ci-pnpm
         with:
           task: build
