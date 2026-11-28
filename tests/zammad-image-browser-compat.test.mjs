@@ -527,7 +527,7 @@ async function assertCandidateSource(source) {
   assert.equal(source.package_version, catalog.tenantProvisioning.package.version);
 }
 
-async function runNativeChecks({ directory, project, evidenceDirectory, runStep, runRuntimeStep, mailboxFixture, soleGroupProof }) {
+async function runNativeChecks({ directory, evidenceDirectory, runStep, runRuntimeStep, mailboxFixture, soleGroupProof }) {
   await runStep("Stop the browser fixture", 60_000, "stop", "zammad-nginx", "zammad-websocket", "zammad-railsserver");
   await runStep("Start the mailbox TLS fixture", 90_000, "up", "--detach", "--wait", "--wait-timeout", "60", "mailbox-tls-fixture");
   const nativeSource = await readFile(join(process.cwd(), "tests/portal-workspace-native.rb"));
@@ -1506,7 +1506,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
     await assertCandidateSource(soleGroupProof.source);
     if (compatibilityPart === "native") {
-      await runNativeChecks({ directory, project, evidenceDirectory, runStep, runRuntimeStep, mailboxFixture, soleGroupProof });
+      await runNativeChecks({ directory, evidenceDirectory, runStep, runRuntimeStep, mailboxFixture, soleGroupProof });
       return;
     }
 
@@ -3060,7 +3060,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     browser = undefined;
     if (compatibilityPart === "all") {
       // The native checks change service ownership and must follow all browser work.
-      await runNativeChecks({ directory, project, evidenceDirectory, runStep, runRuntimeStep, mailboxFixture, soleGroupProof });
+      await runNativeChecks({ directory, evidenceDirectory, runStep, runRuntimeStep, mailboxFixture, soleGroupProof });
     }
   } catch (error) {
     primaryError = error;
