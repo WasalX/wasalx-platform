@@ -358,6 +358,11 @@ test("CI job timeouts are covered by the measured limits", async () => {
     let p95 = measuredP95(record, id);
     if (job.uses) {
       assert.equal(job.uses, "./" + record.workflow, id);
+      if (id === "zammad-compatibility") {
+        const { jobs: zammad } = parse(await read(record.workflow));
+        assert.equal(zammad.compatibility["timeout-minutes"], Math.ceil(p95 * 1.25), id);
+        assert.equal(zammad["source-checks"]["timeout-minutes"], 3, "Provisional source-checks cap");
+      }
       continue;
     }
     const legs = matrixLegs[id];
@@ -367,10 +372,11 @@ test("CI job timeouts are covered by the measured limits", async () => {
       p95 = Math.max(...legs.map(leg => measuredP95(record.legs[leg], id + "/" + leg)));
       assert.equal(record.p95_minutes, p95, id);
     }
-    // The ci-gate timing sample predates the verdict verifier's API calls.
-    const timeout = id === "ci-gate" ? 3 : Math.ceil(p95 * 1.25);
+    const timeout = Math.ceil(p95 * 1.25);
     const retryBudget = retryBudgets.get("ci.yml/" + id) ?? 0;
-    assert.equal(job["timeout-minutes"], Math.max(timeout, retryBudget), id);
+    // The review step can make two shell API calls and ten bounded Python calls.
+    const reviewBudget = id === "ci-gate" ? 5 : 0;
+    assert.equal(job["timeout-minutes"], Math.max(timeout, retryBudget, reviewBudget), id);
   }
 
   const { publish } = timing.jobs;
@@ -1410,6 +1416,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   assert.equal(step.env.GH_TOKEN, "${{ github.token }}");
   assert.equal(step.env.REVIEW_BASE, "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}");
   assert.equal(step["continue-on-error"], undefined);
+  assert.equal(step.run.match(/timeout --kill-after=1s 20s gh api/gu)?.length, 2);
 
   const directory = await mkdtemp(join(tmpdir(), "wasalx-critical-review-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2395,14 +2402,15 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
   assert.equal(await selected(nonAncestor), "needed=true", "a clean diff against a non-ancestor cannot skip compatibility");
 });
 
-function assertRequiredSidebarHarnessStep(step) {
-  assert.equal(step.if, "matrix.part == 'browser'", "The sidebar harness must run in the browser part");
-  assert(!Object.hasOwn(step, "continue-on-error"), "The sidebar harness step must propagate failures");
+function assertRequiredZammadStep(step) {
+  assert(step, "The Zammad check must exist");
+  assert(!Object.hasOwn(step, "if"), "The Zammad check must use the default step condition");
+  assert(!Object.hasOwn(step, "continue-on-error"), "The Zammad check must propagate failures");
 }
 
 test("Zammad sidebar harness guard rejects skip and error-suppression directives", () => {
-  assert.throws(() => assertRequiredSidebarHarnessStep({ if: "${{ false }}" }), /must run in the browser part/u);
-  assert.throws(() => assertRequiredSidebarHarnessStep({ if: "matrix.part == 'browser'", "continue-on-error": true }), /propagate failures/u);
+  assert.throws(() => assertRequiredZammadStep({ if: "${{ false }}" }), /default step condition/u);
+  assert.throws(() => assertRequiredZammadStep({ "continue-on-error": true }), /propagate failures/u);
 });
 
 test("Zammad compatibility gates CI and reuses the same job on the nightly schedule", async () => {
@@ -2422,28 +2430,35 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert.match(nightly.jobs["zammad-compatibility"].if, /github\.event_name == 'schedule'/u);
   assert(Object.hasOwn(compatibility.on, "workflow_call"));
   assert.deepEqual(compatibility.permissions, { contents: "read" });
-  assert.equal(compatibility.jobs.compatibility["runs-on"], "ubuntu-24.04");
-  const shardJob = compatibility.jobs.compatibility;
-  assert.deepEqual(shardJob.strategy, { "fail-fast": false, matrix: { part: ["browser", "native"] } });
-  assert.equal(shardJob["continue-on-error"], undefined);
-  const steps = shardJob.steps;
-  const part = steps.find(step => step.run === "pnpm run zammad:compat:browser");
-  const pnpm = steps.find(step => step.id === "pnpm" && step.uses === "./.github/actions/ci-pnpm");
-  const build = steps.find(step => step.uses === "./.github/actions/ci-pnpm" && step.with?.task === "build");
-  assert(pnpm && build, "Both Zammad parts import built workspace packages");
-  assert(steps.indexOf(pnpm) < steps.indexOf(build) && steps.indexOf(build) < steps.indexOf(part));
-  assert.equal(build.with["dependency-key"], "${{ steps.pnpm.outputs.dependency-key }}");
-  assert.equal(build.if, undefined);
-  assert.equal(build["continue-on-error"], undefined);
-  assert.equal(part.if, undefined);
-  assert.equal(part["continue-on-error"], undefined);
+  const { compatibility: shards, "source-checks": source } = compatibility.jobs;
+  assert.deepEqual(shards.strategy, { "fail-fast": false, matrix: { part: ["browser", "native"] } });
+  const part = shards.steps.find(step => step.run === "pnpm run zammad:compat:browser");
+  const outbound = source.steps.find(step => runsFile(step.run ?? "", "tests/outbound-media.test.mjs"));
+  assertRequiredZammadStep(part);
+  assertRequiredZammadStep(outbound);
   assert.equal(part.env.WASALX_ZAMMAD_COMPATIBILITY_PART, "${{ matrix.part }}");
+
+  for (const [lane, check] of [[shards, part], [source, outbound]]) {
+    assert.equal(lane["runs-on"], "ubuntu-24.04");
+    assert.equal(lane.needs, undefined);
+    assert.equal(lane.if, undefined);
+    assert.equal(lane["continue-on-error"], undefined);
+    const steps = lane.steps;
+    const pnpm = steps.find(step => step.id === "pnpm" && step.uses === "./.github/actions/ci-pnpm");
+    const build = steps.find(step => step.uses === "./.github/actions/ci-pnpm" && step.with?.task === "build");
+    assertRequiredZammadStep(pnpm);
+    assertRequiredZammadStep(build);
+    assert(steps.indexOf(pnpm) < steps.indexOf(build) && steps.indexOf(build) < steps.indexOf(check),
+      "Zammad tests import built workspace packages");
+    assert.equal(build.with["dependency-key"], "${{ steps.pnpm.outputs.dependency-key }}");
+  }
+  const steps = source.steps;
   const fetch = steps.findIndex(step => /^pnpm run zammad:fetch$/mu.test(step.run ?? ""));
   const install = steps.findIndex(step => step["working-directory"] === ".zammad-addon/tests/zammad-sidebar-component"
     && step.run === "pnpm install --frozen-lockfile");
   const harness = steps.findIndex(step => runsFile(step.run ?? "", "tests/zammad-sidebar-component-harness.test.mjs"));
   assert(fetch >= 0 && fetch < install && install < harness);
-  assertRequiredSidebarHarnessStep(steps[harness]);
+  assertRequiredZammadStep(steps[harness]);
   const manifest = JSON.parse(await read("infra/docker/full/zammad/typecheck-upstream.json"));
   const dockerfile = (await read("infra/docker/Dockerfile.zammad")).replaceAll("\r\n", "\n");
   assert.match(manifest.revision, /^[a-f0-9]{40}$/u);
