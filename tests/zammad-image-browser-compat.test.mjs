@@ -89,32 +89,68 @@ function dockerAsync(directory, project, ...args) {
   return runCompose(directory, project, args, 120_000);
 }
 
-function runCompose(directory, project, args, timeout) {
+async function runCompose(directory, project, args, timeout) {
+  const { stdout } = await runDocker(composeArgs(directory, project, args), timeout);
+  return stdout.trim();
+}
+
+function runDocker(args, timeout) {
   return new Promise((resolve, reject) => {
     const detached = process.platform !== "win32";
-    let timedOut = false;
-    const child = execFile("docker", composeArgs(directory, project, args), {
-      encoding: "utf8", detached, maxBuffer: 8 * 1024 ** 2,
+    const child = execFile("docker", args, {
+      encoding: "utf8", detached, killSignal: "SIGKILL", maxBuffer: 8 * 1024 ** 2,
       env: { ...process.env, WASALX_ZAMMAD_TEST_IMAGE: image },
     }, (error, stdout, stderr) => {
       clearTimeout(timer);
-      if (timedOut) reject(Object.assign(new Error("Docker command timed out"), { code: "ETIMEDOUT", stdout, stderr }));
-      else if (error) reject(error);
-      else resolve(stdout.trim());
+      if (error) reject(error);
+      else resolve({ stdout, stderr });
     });
     child.stdin.end();
     const timer = setTimeout(() => {
-      timedOut = true;
-      if (!child.pid) return;
-      // Compose is a CLI plugin and can keep the output pipes open after Docker exits.
+      // The Compose plugin may still own the output pipes after the CLI dies.
+      reject(Object.assign(new Error("Docker command timed out"), { code: "ETIMEDOUT" }));
       try {
-        if (detached) process.kill(-child.pid, "SIGKILL");
+        if (detached && child.pid) process.kill(-child.pid, "SIGKILL");
         else child.kill("SIGKILL");
-      } catch (error) {
-        if (error.code !== "ESRCH") reject(error);
+      } catch {
+        child.kill("SIGKILL");
+      } finally {
+        child.stdout.destroy();
+        child.stderr.destroy();
       }
     }, timeout);
   });
+}
+
+async function runPredecessorInit(directory, project, args, timeout) {
+  const name = `${project}-predecessor-init`;
+  const deadline = performance.now() + timeout;
+  let failure;
+  try {
+    await runCompose(directory, project, ["run", "--detach", "--name", name, ...args], timeout);
+    const { stdout } = await runDocker(["wait", name], Math.max(1, Math.ceil(deadline - performance.now())));
+    const status = stdout.trim();
+    if (status !== "0") throw Object.assign(new Error("Container exited unsuccessfully"), { code: status });
+  } catch (error) {
+    failure = error;
+    try {
+      const logs = await runDocker(["logs", "--tail", "50", name], 15_000);
+      failure.stderr = [failure.stderr, logs.stdout, logs.stderr].filter(Boolean).join("\n");
+    } catch (logError) {
+      failure.stderr = [failure.stderr, "Predecessor logs unavailable", logError.stderr].filter(Boolean).join("\n");
+    }
+  } finally {
+    try {
+      await runDocker(["rm", "-f", name], 15_000);
+    } catch (error) {
+      if (!/No such container:/u.test(error.stderr ?? "")) {
+        if (!failure) throw error;
+        failure.stderr = [failure.stderr, "Predecessor container removal failed", error.stderr].filter(Boolean).join("\n");
+      }
+    }
+  }
+  if (failure) throw failure;
+  return "";
 }
 
 function rejectedDocker(directory, project, ...args) {
@@ -293,7 +329,7 @@ volumes: { zammad-storage: {}, zammad-backup: {} }
 `;
 }
 
-async function rehearseZammadDatabaseUpgrade(runStep) {
+async function rehearseZammadDatabaseUpgrade(runStep, initializePredecessor) {
   const upgradeDatabase = "zammad_runtime_upgrade";
   const restoreDatabase = "zammad_runtime_restore";
   const backup = "/tmp/zammad-pre-upgrade.dump";
@@ -301,9 +337,12 @@ async function rehearseZammadDatabaseUpgrade(runStep) {
   const newMigration = "20261027130343";
   const ticketTitle = "WasalX database upgrade fixture";
   const postgres = (step, ...args) => runStep(step, 60_000, "exec", "-T", "zammad-postgresql", ...args);
-  const runtime = (step, timeout, service, database, ...args) => runStep(step, timeout,
-    "run", "--rm", "--no-deps", "--no-TTY", "--interactive=false", "--env", `POSTGRESQL_DB=${database}`,
-    "--env", "MEMCACHE_SERVERS=", "--env", "REDIS_URL=redis://zammad-redis:6379/1", service, ...args);
+  const runtimeArgs = (service, database) => [
+    "--no-deps", "--no-TTY", "--interactive=false", "--env", `POSTGRESQL_DB=${database}`,
+    "--env", "MEMCACHE_SERVERS=", "--env", "REDIS_URL=redis://zammad-redis:6379/1", service,
+  ];
+  const runtime = (step, timeout, service, database, ...args) =>
+    runStep(step, timeout, "run", "--rm", ...runtimeArgs(service, database), ...args);
   const hasNewMigration = (step, database) => postgres(step, "psql", "-U", "zammad", "-d", database, "-XAt", "-v", "ON_ERROR_STOP=1", "-c",
     `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = '${newMigration}')`);
   const verifyRuntime = async (service, database, zammadVersion, packageVersion) => {
@@ -320,7 +359,7 @@ async function rehearseZammadDatabaseUpgrade(runStep) {
 
   await runStep("Pull the rc.2 predecessor image", 180_000, "pull", previousService);
   await postgres("Create the upgrade database", "createdb", "-U", "zammad", upgradeDatabase);
-  await runtime("Initialize the 7.1.3 schema", 240_000, previousService, upgradeDatabase);
+  await initializePredecessor("Initialize the 7.1.3 schema", 240_000, runtimeArgs(previousService, upgradeDatabase));
   await runtime("Install WasalX 0.5.90", 120_000, previousService, upgradeDatabase, "wasalx-package-install");
   await runtime("Seed the predecessor ticket", 90_000, previousService, upgradeDatabase, "bundle", "exec", "rails", "runner", `
     UserInfo.current_user_id = 1
@@ -690,10 +729,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     await writeFile(join(directory, "compose.yaml"), stringifyYaml(composeDocument), { mode: 0o600 });
     const privateAuth = JSON.parse(await readFile(join(mailboxFixture.privateDir, "auth.json"), "utf8"));
     const privateControl = (await readFile(join(mailboxFixture.privateDir, "control-token"), "utf8")).trim();
-    const runStep = async (step, timeout, ...args) => {
+    const withStepDiagnostics = async (step, timeout, command) => {
       process.stdout.write(`[Zammad compatibility] ${step} (deadline ${timeout / 1000}s)\n`);
       try {
-        const output = await runCompose(directory, project, args, timeout);
+        const output = await command();
         assert.ok(!output.includes(privateAuth.password) && !output.includes(privateControl), "Fixture secret entered native diagnostics");
         return output;
       } catch (error) {
@@ -705,6 +744,11 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         throw new Error(failure);
       }
     };
+
+    const runStep = (step, timeout, ...args) =>
+      withStepDiagnostics(step, timeout, () => runCompose(directory, project, args, timeout));
+    const initializePredecessor = (step, timeout, args) =>
+      withStepDiagnostics(step, timeout, () => runPredecessorInit(directory, project, args, timeout));
 
     await mkdir(evidenceDirectory, { recursive: true });
     const composeConfiguration = JSON.parse(docker(directory, project, "config", "--format", "json"));
@@ -736,7 +780,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         { timeout: 20_000, killSignal: "SIGKILL" });
       runnerConnected = true;
     }
-    await rehearseZammadDatabaseUpgrade(runStep);
+    await rehearseZammadDatabaseUpgrade(runStep, initializePredecessor);
     await runStep("Initialize the browser fixture schema", 240_000, "run", "--rm", "--no-deps", "zammad-init");
     await runStep("Install the browser fixture's predecessor add-on", 120_000, "run", "--rm", "--no-deps", "zammad-package-predecessor");
     const predecessorState = JSON.parse(docker(

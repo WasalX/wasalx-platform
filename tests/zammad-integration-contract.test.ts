@@ -38,6 +38,43 @@ test("native expected denials reject timeout, signal and unknown process failure
   assert.throws(() => succeeded("fixture", "owned"), /unexpectedly succeeded/u);
 });
 
+test("predecessor init times out even while Docker leaves its output pipes open", { timeout: 1_000 }, async () => {
+  const source = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
+  const start = source.indexOf("async function runCompose(");
+  const end = source.indexOf("\nfunction rejectedDocker(", start);
+  assert.ok(start >= 0 && end > start);
+  const commands: string[][] = [];
+  const kills: [number, string][] = [];
+  const name = "fixture-predecessor-init";
+  const init = runInNewContext(source.slice(start, end) + ";runPredecessorInit", {
+    composeArgs: (_directory: string, _project: string, args: string[]) => args,
+    process: { platform: "linux", env: {}, kill: (pid: number, signal: string) => kills.push([pid, signal]) },
+    performance: { now: () => 0 },
+    image: "fixture",
+    execFile: (_command: string, args: string[], _options: object, callback: (error: null, stdout: string, stderr: string) => void) => {
+      commands.push([...args]);
+      if (args[0] !== "wait") {
+        queueMicrotask(() => callback(null, "", args[0] === "logs" ? "waiting for PostgreSQL" : ""));
+      }
+      return { pid: 7, stdin: { end() {} }, stdout: { destroy() {} }, stderr: { destroy() {} } };
+    },
+    setTimeout: (callback: () => void, timeout: number) => {
+      if (commands.at(-1)?.[0] === "wait" && timeout === 240_000) queueMicrotask(callback);
+    },
+    clearTimeout() {},
+  });
+  await assert.rejects(init("fixture", "fixture", ["--no-deps", "zammad-base-predecessor"], 240_000), {
+    code: "ETIMEDOUT", stderr: "waiting for PostgreSQL",
+  });
+  assert.deepEqual(kills, [[-7, "SIGKILL"]]);
+  assert.deepEqual(commands, [
+    ["run", "--detach", "--name", name, "--no-deps", "zammad-base-predecessor"],
+    ["wait", name],
+    ["logs", "--tail", "50", name],
+    ["rm", "-f", name],
+  ]);
+});
+
 test("the exact-image gate proves rollback and every compiled Zammad extension surface", async () => {
   const gate = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
   assert.match(
