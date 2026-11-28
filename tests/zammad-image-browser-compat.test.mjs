@@ -1965,11 +1965,11 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     };
     const templateEndpoint = `${zammadOrigin}/api/v1/wasalx/tickets/${state.templateTicketId}/templates`;
     const { template } = templateRuntime;
-    const catalog = templateDialog.getByRole('combobox');
+    const templatePicker = templateDialog.getByRole('combobox');
     const chooseTemplate = async (parameterLabel, value) => {
-      await expect(catalog.locator('option')).toHaveCount(2);
-      assert.deepEqual(await catalog.locator('option').evaluateAll(options => options.map(option => option.value)), ['', template.id]);
-      await catalog.selectOption(template.id);
+      await expect(templatePicker.locator('option')).toHaveCount(2);
+      assert.deepEqual(await templatePicker.locator('option').evaluateAll(options => options.map(option => option.value)), ['', template.id]);
+      await templatePicker.selectOption(template.id);
       await templateDialog.getByText(template.components[0].text, { exact: true }).waitFor();
       const parameter = templateDialog.getByRole('textbox', { name: parameterLabel, exact: true });
       assert.equal(await parameter.getAttribute('dir'), 'auto');
