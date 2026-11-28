@@ -61,9 +61,13 @@ test("runtime steps capture failed container logs and force cleanup", { timeout:
         return { pid: 7, stdin: { end() {} }, stdout: { destroy() {} }, stderr: { destroy() {} } };
       },
       setTimeout: (callback: () => void, timeout: number) => {
-        if (commands.at(-1)?.[0] === "wait" && timeout === 240_000) queueMicrotask(callback);
+        const timer = { cancelled: false };
+        if (commands.at(-1)?.[0] === "wait" && timeout === 240_000) {
+          queueMicrotask(() => { if (!timer.cancelled) callback(); });
+        }
+        return timer;
       },
-      clearTimeout() {},
+      clearTimeout(timer: { cancelled: boolean }) { timer.cancelled = true; },
     });
     const completion = run("fixture", "fixture", ["--no-deps", "zammad-package"], 240_000);
     if (status === "0") {
