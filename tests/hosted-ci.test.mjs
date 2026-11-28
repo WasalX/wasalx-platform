@@ -1009,6 +1009,7 @@ test("CI gates integration and infrastructure and runs portal integration files 
   const devPreflightSteps = jobs.checks.steps.filter(step => runsFile(step.run ?? "", devPreflightFile));
   assert.equal(devPreflightSteps.length, 1);
   assert.equal(devPreflightSteps[0].if, "matrix.mode == 'unit' && matrix.shard == 1");
+  assert.match(devPreflightSteps[0].env?.WASALX_DEV_COMPOSE_BINARY ?? "", /^\/.*\/docker-compose$/u);
   assert(!unitFiles.includes(devPreflightFile));
   assert(!portal.steps.some(step => runsFile(step.run ?? "", devPreflightFile)));
   const shardStep = jobs.checks.steps.find(step => runsFile(step.run ?? "", "scripts/hosted-ci.mjs", "unit"));
