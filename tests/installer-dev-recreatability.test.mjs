@@ -21,12 +21,13 @@ test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t =>
   assert.equal(checksums.trim(), `${sha256(composeBytes)}  ${composeFile}\n${sha256(factsBytes)}  ${factsFile}`);
   const live = JSON.parse(composeBytes);
   const { project, compose_version: version, containers, preflight } = JSON.parse(factsBytes);
+  const composeBinary = process.env.WASALX_DEV_COMPOSE_BINARY;
   const renderStart = process.hrtime.bigint();
   const render = spawnSync(
-    "docker",
+    composeBinary ?? "docker",
     [
       "--debug",
-      "compose",
+      ...(composeBinary === undefined ? ["compose"] : []),
       "--env-file",
       ".env.example",
       "--file",

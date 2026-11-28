@@ -188,6 +188,9 @@ def changed_images(rows, paths, *, pull_request=False):
             return rows
         if row["image"] == "foundation-postgres":
             sources.add("scripts/release/test-foundation-postgres.sh")
+        if row["image"] == "foundation-keycloak":
+            sources.update({"scripts/release/test-foundation-keycloak.sh", "compose.full.yaml",
+                            "infra/docker/full/keycloak"})
         inputs[row["image"]] = sources | {dockerfile}
         if row["image"] == "zammad-redis":
             inputs[row["image"]].add("compose.full.yaml")
