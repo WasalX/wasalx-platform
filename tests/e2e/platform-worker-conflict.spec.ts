@@ -45,9 +45,10 @@ test("a stale worker write shows a conflict, reloads the worker and retries with
   )!;
   const version = Number(current.version);
   const writes: { body: unknown; key: string }[] = [];
-  let conflictRefreshes = 0;
+  // Overview reloads, keyed by how many worker writes the server had seen.
+  const refreshes: number[] = [];
   await page.route(`**${overviewPath}`, (route) => {
-    if (writes.length === 1) conflictRefreshes++;
+    refreshes[writes.length] = (refreshes[writes.length] ?? 0) + 1;
     return route.fulfill({ json: { ...overview, workers: [current] } });
   });
   await page.route(`**${modePath}`, (route) => {
@@ -58,6 +59,9 @@ test("a stale worker write shows a conflict, reloads the worker and retries with
       key: request.headers()["idempotency-key"],
     });
     if (writes.length === 1) {
+      return route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } });
+    }
+    if (writes.length === 2) {
       current = { ...current, capacity: 12, version: version + 1 };
       return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
     }
@@ -77,8 +81,15 @@ test("a stale worker write shows a conflict, reloads the worker and retries with
     rolloutMode: "STABLE",
     reason,
   };
+  const failed = page.getByText(t("platform.feedback.failed"), { exact: true });
+  const conflict = page.getByText(t("platform.feedback.conflict"), {
+    exact: true,
+  });
+  const accepted = page.getByText(t("platform.feedback.accepted"), {
+    exact: true,
+  });
   await drain.click();
-  for (const status of [409, 200]) {
+  for (const status of [503, 409, 200]) {
     await dialog
       .getByRole("textbox", {
         name: t("platform.form.operationalReason"),
@@ -97,41 +108,41 @@ test("a stale worker write shows a conflict, reloads the worker and retries with
         .click(),
     ]);
     expect(response.status()).toBe(status);
+    if (status === 503) {
+      await expect(failed.first()).toBeVisible();
+      await expect(conflict).toHaveCount(0);
+      await expect(dialog).toBeVisible();
+    }
     if (status === 409) {
-      expect(writes).toEqual([{ body: submitted, key: expect.any(String) }]);
-      await Promise.all([
-        expect
-          .soft(
-            page
-              .getByText(t("common.errors.conflict"), { exact: true })
-              .first(),
-          )
-          .toBeVisible(),
-        expect
-          .poll(() => conflictRefreshes, {
-            message: "A stale worker write refreshes the overview",
-          })
-          .toBeGreaterThan(0),
-      ]);
+      await expect(conflict.first()).toBeVisible();
+      await expect(failed).toHaveCount(0);
+      await expect
+        .poll(() => refreshes[2] ?? 0, {
+          message: "A stale worker write refreshes the overview",
+        })
+        .toBeGreaterThan(0);
       const capacity = `${formatNumber(0, locale)}/${formatNumber(12, locale)}`;
       await expect(
         page.locator("#capacity").getByText(capacity, { exact: true }),
       ).toBeVisible();
-      await expect(
-        page.getByText(t("platform.feedback.accepted"), { exact: true }),
-      ).toHaveCount(0);
-      if (!(await dialog.isVisible())) await drain.click();
+      await expect(accepted).toHaveCount(0);
+      await expect(dialog).toBeVisible();
     }
   }
+  const key = expect.stringMatching(/^[0-9a-f-]{36}$/u);
   expect(writes).toEqual([
-    { body: submitted, key: expect.stringMatching(/^[0-9a-f-]{36}$/u) },
-    {
-      body: { ...submitted, version: version + 1 },
-      key: expect.stringMatching(/^[0-9a-f-]{36}$/u),
-    },
+    { body: submitted, key },
+    { body: submitted, key },
+    { body: { ...submitted, version: version + 1 }, key },
   ]);
-  expect(writes[1].key).not.toBe(writes[0].key);
+  // A lost response replays its key; a stale write retries under a new one.
+  expect(writes[1].key).toBe(writes[0].key);
+  expect(writes[2].key).not.toBe(writes[1].key);
+  // A plain failure leaves the overview alone.
+  expect(refreshes[1]).toBeUndefined();
   await expect(dialog).toHaveCount(0);
+  await expect(accepted.first()).toBeVisible();
+  await expect(conflict).toHaveCount(0);
   await expect(
     page.getByRole("button", {
       name: t("platform.workers.reactivateLabel", { worker }),

@@ -134,6 +134,8 @@ export const englishPlatformMessages = {
   "platform.feedback.accepted": "The platform operation was accepted and its current state is visible below.",
   "platform.feedback.acceptedRefreshFailed": "The operation was accepted. Current data could not refresh yet; WasalX will retry automatically.",
   "platform.feedback.failed": "The operation could not be confirmed. You can safely try again without starting a duplicate.",
+  "platform.feedback.conflict": "Someone else changed this first. The current version is now shown; review it and submit again.",
+  "platform.feedback.conflictRefreshFailed": "Someone else changed this first, and the current version could not load. Reload the page before you try again.",
   "platform.feedback.usageFailed": "Usage could not be loaded.",
   "platform.feedback.refreshFailed": "Background refresh failed. WasalX will retry automatically.",
   "platform.feedback.supportFailed": "The support request could not be loaded. Its authorization state was not changed.",
