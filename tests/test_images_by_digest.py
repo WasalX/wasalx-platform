@@ -401,6 +401,7 @@ set -- 'example=1.2.3'
             "infra/docker/full/keycloak/wasalx-realm.json": "foundation-keycloak",
             "infra/docker/full/keycloak/mail-fence/AllowedEmailSenderFactory.java": "foundation-keycloak",
             "infra/docker/full/keycloak/apk-add-with-retry.sh": "foundation-keycloak",
+            "infra/docker/full/otel/collector.yaml": "production-otel",
             "tools/dev-secret-sidecar.mjs": "secret-sidecar",
             "infra/docker/Dockerfile.zammad": "zammad",
             "infra/docker/full/zammad/entrypoint.rb": "zammad",
@@ -637,11 +638,22 @@ set -- 'example=1.2.3'
 
     def test_production_observability_source_versions_match_compose(self):
         services = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())["services"]
-        for image, service in (("otel", "otel-collector"), ("alertmanager", "alertmanager")):
+        # Offline CI checks against the peeled upstream tag commits recorded at update time.
+        sources = (
+            ("otel", "otel-collector", "open-telemetry/opentelemetry-collector", ":cmd/builder",
+             {"0.166.0": "4b5ae43f8998fedf783b52917ff0ffb7cad1ed48"}),
+            ("alertmanager", "alertmanager", "prometheus/alertmanager", "",
+             {"0.35.1": "cc2a702d3833dcdb115465827b2820cdef8a0a38"}),
+        )
+        for image, service, repository, subdir, tag_commits in sources:
             with self.subTest(image=image):
                 tag = services[service]["image"].split("@", 1)[0].rsplit(":", 1)[1]
                 version = tag.removeprefix("v")
                 dockerfile = (ROOT / f"Dockerfile.production-{image}").read_text(encoding="utf-8")
+                self.assertIn(version, tag_commits, f"Record the peeled commit for {repository} v{version}")
+                commit = tag_commits[version]
+                git_adds = re.findall(r"(?m)^ADD\s+(https://\S+\.git#\S+)\s+\S+$", dockerfile)
+                self.assertEqual(git_adds, [f"https://github.com/{repository}.git#{commit}{subdir}"])
                 if image == "otel":
                     self.assertIn(f"\n  version: {version}\n", dockerfile)
                     self.assertIn(f"\n  otelcol_version: {version}\n", dockerfile)
@@ -651,6 +663,7 @@ set -- 'example=1.2.3'
                 else:
                     self.assertIn(f"/releases/download/v{version}/alertmanager-web-ui-{version}.tar.gz ", dockerfile)
                     self.assertIn(f"version.Version={version} ", dockerfile)
+                    self.assertIn(f"version.Revision={commit} ", dockerfile)
 
     def test_go_module_transport_is_scoped_to_the_build(self):
         for image in ("alertmanager", "cloudflared", "otel", "prometheus"):

@@ -38,7 +38,7 @@
     },
     "scripts/test-docker-stack.sh": {
       "runner": "docker:smoke",
-      "reason": "not run in CI: requires a full Docker Compose stack and local image builds."
+      "reason": "not run in CI: see DELIVERY.md#deviations for the Docker stack smoke exception."
     }
   }
 }
