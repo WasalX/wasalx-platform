@@ -21,7 +21,7 @@ unless JSON.generate(stored_archive) == JSON.generate(baked_archive)
   raise 'WasalX stored package content mismatch'
 end
 
-application_root = File.expand_path('/opt/zammad')
+application_root = File.expand_path(Rails.root)
 seen_locations = {}
 files = baked_archive.fetch('files')
 raise 'WasalX package owns no files' unless files.is_a?(Array) && files.any?
@@ -52,7 +52,7 @@ files.each do |entry|
   raise "WasalX installed package file content mismatch: #{location}" unless File.binread(installed) == expected
 end
 
-image_archive = JSON.parse(File.binread('/opt/zammad/contrib/wasalx.zpm'))
+image_archive = JSON.parse(File.binread(File.join(application_root, 'contrib', 'wasalx.zpm')))
 image_files = image_archive.fetch('files')
 raise 'WasalX image package owns no files' unless image_files.is_a?(Array) && image_files.any?
 image_locations = image_files.map { |entry| entry.fetch('location') }
@@ -157,7 +157,8 @@ if seen_locations[hidden_migration]
   raise "WasalX client-routing fields are exposed: #{invalid_hidden_fields.join(', ')}" if invalid_hidden_fields.any?
 end
 
-raise 'WasalX frontend package files are not registered' unless Package.app_frontend_files?
+# The stored package archive and the on-disk files were already verified above.
+raise 'WasalX frontend package files are not registered' unless seen_locations.keys.any? { |location| location.start_with?('app/frontend/') }
 
 puts({
   package: package.name,

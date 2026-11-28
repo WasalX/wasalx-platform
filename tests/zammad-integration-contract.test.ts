@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {readFile} from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -90,6 +91,91 @@ test("the immutable package registers through Zammad's native file options", asy
   assert.match(installer, /Package\.install\(file: artifact, write_files: !immutable/u);
   assert.match(installer, /Package\.uninstall\([\s\S]*?remove_files: !immutable/u);
   assert.doesNotMatch(installer, /Package\.define_singleton_method|native package file contract changed/u);
+});
+
+test("package verification uses the installed archive to confirm frontend files", () => {
+  const verifier = path.join(workspace, "infra/docker/full/zammad/verify-package.rb");
+  const probe = String.raw`
+    require 'base64'
+    require 'digest'
+    require 'fileutils'
+    require 'json'
+    require 'tmpdir'
+
+    Package = Struct.new(:name, :version, :state) do
+      def self.find_by!(name:)
+        new(name, ENV.fetch('WASALX_PACKAGE_VERSION'), 'installed')
+      end
+
+      def self._get_bin(_name, _version)
+        File.binread(ENV.fetch('WASALX_ZPM_PATH'))
+      end
+    end
+
+    Permission = Struct.new(:name, :active) do
+      def self.find_by!(name:)
+        new(name, true)
+      end
+    end
+
+    module ObjectManager
+      Attribute = Struct.new(:active) do
+        def self.get(object:, name:)
+          new(true)
+        end
+      end
+    end
+
+    class Ticket
+      def self.column_names
+        %w[
+          wasalx_reference wasalx_group_id wasalx_group_name wasalx_connection_id
+          wasalx_provider wasalx_source_message_id wasalx_correlation_key
+          wasalx_latest_external_message_id wasalx_rule_version wasalx_correlation_status
+          wasalx_delivery_status wasalx_assignment_mode wasalx_default_priority
+          wasalx_sla_policy_id wasalx_business_hours_mode wasalx_business_hours_calendar_id
+        ]
+      end
+
+      module Article
+        Type = Struct.new(:name, :active, :communication) do
+          def self.find_by!(name:)
+            new(name, true, true)
+          end
+        end
+      end
+    end
+
+    Dir.mktmpdir do |root|
+      Rails = Struct.new(:root).new(root)
+      verifier, location = ARGV
+      source = 'synthetic package content'
+      installed = File.join(root, location)
+      FileUtils.mkdir_p(File.dirname(installed))
+      File.write(installed, source)
+      File.chmod(0o644, installed)
+      artifact = File.join(root, 'contrib', 'wasalx.zpm')
+      FileUtils.mkdir_p(File.dirname(artifact))
+      archive = JSON.generate(name: 'wasalx', version: '0.0.1',
+        files: [{ location: location, permission: '644', content: Base64.strict_encode64(source) }])
+      File.binwrite(artifact, archive)
+      ENV['WASALX_PACKAGE_VERSION'] = '0.0.1'
+      ENV['WASALX_PACKAGE_SHA256'] = Digest::SHA256.hexdigest(archive)
+      ENV['WASALX_ZPM_PATH'] = artifact
+      load verifier
+    end
+  `;
+  const verify = (location: string) =>
+    spawnSync("ruby", ["-e", probe, verifier, location], { encoding: "utf8", timeout: 10_000 });
+  const frontend = verify("app/frontend/shared/fixture.ts");
+  assert.ifError(frontend.error);
+  assert.equal(frontend.status, 0, frontend.stderr);
+  assert.equal(JSON.parse(frontend.stdout).frontend_files, true);
+
+  const backend = verify("app/frontend-placeholder/fixture.ts");
+  assert.ifError(backend.error);
+  assert.equal(backend.status, 1, backend.stderr);
+  assert.match(backend.stderr, /WasalX frontend package files are not registered/u);
 });
 
 test("the exact-image gate proves rollback and every compiled Zammad extension surface", async () => {
