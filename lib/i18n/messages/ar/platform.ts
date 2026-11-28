@@ -135,6 +135,8 @@ export const arabicPlatformMessages = {
   "platform.feedback.accepted": "قُبلت عملية المنصة، وحالتها الحالية ظاهرة أدناه.",
   "platform.feedback.acceptedRefreshFailed": "قُبلت العملية، لكن تعذر تحديث البيانات الحالية الآن. سيعيد WasalX المحاولة تلقائيًا.",
   "platform.feedback.failed": "تعذر تأكيد العملية. يمكنك إعادة المحاولة بأمان دون بدء عملية مكررة.",
+  "platform.feedback.conflict": "غيّر شخص آخر هذا العنصر أولًا. تظهر الآن النسخة الحالية؛ راجعها ثم أرسل الطلب مرة أخرى.",
+  "platform.feedback.conflictRefreshFailed": "غيّر شخص آخر هذا العنصر أولًا، وتعذر تحميل النسخة الحالية. أعد تحميل الصفحة قبل المحاولة مرة أخرى.",
   "platform.feedback.usageFailed": "تعذر تحميل الاستخدام.",
   "platform.feedback.refreshFailed": "فشل التحديث في الخلفية. سيعيد WasalX المحاولة تلقائيًا.",
   "platform.feedback.supportFailed": "تعذر تحميل طلب الدعم. لم تتغير حالة التصريح.",
