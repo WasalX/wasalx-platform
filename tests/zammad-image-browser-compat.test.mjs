@@ -85,10 +85,6 @@ function docker(directory, project, ...args) {
   }).trim();
 }
 
-function dockerAsync(directory, project, ...args) {
-  return runCompose(directory, project, args, 120_000);
-}
-
 async function runCompose(directory, project, args, timeout) {
   const { stdout } = await runDocker(composeArgs(directory, project, args), timeout);
   return stdout.trim();
@@ -127,10 +123,11 @@ async function runRuntimeContainer(directory, project, args, timeout) {
   const deadline = performance.now() + timeout;
   let output, failure, removalFailure;
   try {
-    await runCompose(directory, project, ["run", "--detach", "--name", name, ...args], timeout);
+    await runCompose(directory, project,
+      ["run", "--detach", "--name", name, "--no-deps", "--no-TTY", "--interactive=false", ...args], timeout);
     const { stdout } = await runDocker(["wait", name], Math.max(1, Math.ceil(deadline - performance.now())));
     const status = stdout.trim();
-    if (status !== "0") throw Object.assign(new Error("Container exited unsuccessfully"), { code: status });
+    if (status !== "0") throw Object.assign(new Error("Container exited unsuccessfully"), { code: status, status: Number(status) });
     ({ stdout: output } = await runDocker(["logs", name], 15_000));
   } catch (error) {
     failure = error;
@@ -156,14 +153,31 @@ async function runRuntimeContainer(directory, project, args, timeout) {
   return output.trim();
 }
 
-function rejectedDocker(directory, project, ...args) {
+async function withStepDiagnostics(step, timeout, secrets, command) {
+  process.stdout.write(`[Zammad compatibility] ${step} (deadline ${timeout / 1000}s)\n`);
   try {
-    docker(directory, project, ...args);
+    const output = await command();
+    assert.ok(!secrets.some(secret => output.includes(secret)), "Fixture secret entered native diagnostics");
+    return output;
   } catch (error) {
-    if (error?.code === "ETIMEDOUT" || error?.signal || !Number.isInteger(error?.status) || error.status <= 0) throw error;
-    return [error?.message, error?.stdout, error?.stderr].filter(Boolean).join("\n");
+    const output = [error?.stdout, error?.stderr].filter(value => typeof value === "string").join("\n").trim();
+    const diagnostics = [error?.message, output].join("\n");
+    if (secrets.some(secret => diagnostics.includes(secret))) throw new Error(`${step}: fixture diagnostics contained a secret; output suppressed`);
+    const failure = `${step} failed (${error?.code ?? error?.signal ?? "unknown"}):\n${output.slice(-12_000) || "No output captured"}`;
+    process.stderr.write(`${failure}\n`);
+    throw Object.assign(new Error(failure), { status: error?.status });
   }
-  throw new Error(`Docker command unexpectedly succeeded: ${args.join(" ")}`);
+}
+
+async function rejectedDocker(command) {
+  try {
+    await command();
+  } catch (error) {
+    if (error?.code === "ETIMEDOUT" || error?.signal ||
+        !Number.isInteger(error?.status) || error.status <= 0 || error.status >= 128) throw error;
+    return error.message;
+  }
+  throw new Error("Docker command unexpectedly succeeded");
 }
 
 async function availablePort() {
@@ -334,7 +348,7 @@ volumes: { zammad-storage: {}, zammad-backup: {} }
 `;
 }
 
-async function rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep) {
+async function rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep, installPackage) {
   const upgradeDatabase = "zammad_runtime_upgrade";
   const restoreDatabase = "zammad_runtime_restore";
   const backup = "/tmp/zammad-pre-upgrade.dump";
@@ -343,7 +357,7 @@ async function rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep) {
   const ticketTitle = "WasalX database upgrade fixture";
   const postgres = (step, ...args) => runStep(step, 60_000, "exec", "-T", "zammad-postgresql", ...args);
   const runtimeArgs = (service, database) => [
-    "--no-deps", "--no-TTY", "--interactive=false", "--env", `POSTGRESQL_DB=${database}`,
+    "--env", `POSTGRESQL_DB=${database}`,
     "--env", "MEMCACHE_SERVERS=", "--env", "REDIS_URL=redis://zammad-redis:6379/1", service,
   ];
   const runtime = (step, timeout, service, database, ...args) =>
@@ -372,7 +386,7 @@ async function rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep) {
   assert.match(readiness, /accepting connections/u);
   process.stdout.write(`${readiness}\n`);
   await runtime("Initialize the 7.1.3 schema", 240_000, previousService, upgradeDatabase);
-  await runtime("Install WasalX 0.5.90", 120_000, previousService, upgradeDatabase, "wasalx-package-install");
+  await installPackage("Install WasalX 0.5.90", ...runtimeArgs(previousService, upgradeDatabase));
   await runtime("Seed the predecessor ticket", 90_000, previousService, upgradeDatabase, "bundle", "exec", "rails", "runner", `
     UserInfo.current_user_id = 1
     Ticket.create!(title: '${ticketTitle}', group: Group.order(:id).first, customer: User.find(1), created_by_id: 1, updated_by_id: 1)
@@ -381,7 +395,7 @@ async function rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep) {
   await postgres("Dump the pre-upgrade database", "pg_dump", "-U", "zammad", "--format=custom", "--file", backup, upgradeDatabase);
 
   await runtime("Migrate the database to 7.2.3", 240_000, "zammad-init", upgradeDatabase);
-  await runtime("Install the current WasalX package", 120_000, "zammad-package", upgradeDatabase);
+  await installPackage("Install the current WasalX package", ...runtimeArgs("zammad-package", upgradeDatabase));
   assert.equal(await hasNewMigration("Check the upgraded schema", upgradeDatabase), "t");
   await verifyRuntime("zammad-package", upgradeDatabase, "7.2.3", packagePin.packageVersion);
 
@@ -741,26 +755,13 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     await writeFile(join(directory, "compose.yaml"), stringifyYaml(composeDocument), { mode: 0o600 });
     const privateAuth = JSON.parse(await readFile(join(mailboxFixture.privateDir, "auth.json"), "utf8"));
     const privateControl = (await readFile(join(mailboxFixture.privateDir, "control-token"), "utf8")).trim();
-    const withStepDiagnostics = async (step, timeout, command) => {
-      process.stdout.write(`[Zammad compatibility] ${step} (deadline ${timeout / 1000}s)\n`);
-      try {
-        const output = await command();
-        assert.ok(!output.includes(privateAuth.password) && !output.includes(privateControl), "Fixture secret entered native diagnostics");
-        return output;
-      } catch (error) {
-        const output = [error?.stdout, error?.stderr].filter(value => typeof value === "string").join("\n").trim();
-        const diagnostics = [error?.message, output].join("\n");
-        if (diagnostics.includes(privateAuth.password) || diagnostics.includes(privateControl)) throw new Error(`${step}: fixture diagnostics contained a secret; output suppressed`);
-        const failure = `${step} failed (${error?.code ?? error?.signal ?? "unknown"}):\n${output.slice(-12_000) || "No output captured"}`;
-        process.stderr.write(`${failure}\n`);
-        throw new Error(failure);
-      }
-    };
+    const secrets = [privateAuth.password, privateControl];
 
     const runStep = (step, timeout, ...args) =>
-      withStepDiagnostics(step, timeout, () => runCompose(directory, project, args, timeout));
+      withStepDiagnostics(step, timeout, secrets, () => runCompose(directory, project, args, timeout));
     const runRuntimeStep = (step, timeout, ...args) =>
-      withStepDiagnostics(step, timeout, () => runRuntimeContainer(directory, project, args, timeout));
+      withStepDiagnostics(step, timeout, secrets, () => runRuntimeContainer(directory, project, args, timeout));
+    const installPackage = (step, ...args) => runRuntimeStep(step, 120_000, ...args, "wasalx-package-install");
 
     await mkdir(evidenceDirectory, { recursive: true });
     const composeConfiguration = JSON.parse(docker(directory, project, "config", "--format", "json"));
@@ -777,13 +778,13 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     await writeFile(join(evidenceDirectory, "resource-caps.json"), JSON.stringify({ resourceCaps, finiteCap }, null, 2));
 
     const membershipContract = (await readFile(join(process.cwd(), "tests/zammad-membership-contract.rb"))).toString("base64");
-    const membershipProof = await runStep("Run the native membership contract", 60_000, "run", "--rm", "--no-deps", "--entrypoint", "ruby",
+    const membershipProof = await runRuntimeStep("Run the native membership contract", 60_000, "--entrypoint", "ruby",
       "--env", "WASALX_TEST_PACKAGE_ROOT=/opt/zammad", "--env", "WASALX_TEST_NATIVE_ROOT=/opt/zammad",
       "zammad-package", "-e", `require 'base64'; eval(Base64.decode64('${membershipContract}'), TOPLEVEL_BINDING, 'membership-contract.rb')`);
     assert.match(membershipProof, /0 failures, 0 errors, 0 skips/);
 
     const machineContract = (await readFile(join(process.cwd(), "tests/zammad-service-identity-contract.rb"))).toString("base64");
-    const machineProof = await runStep("Run the native service identity contract", 60_000, "run", "--rm", "--no-deps", "--entrypoint", "ruby",
+    const machineProof = await runRuntimeStep("Run the native service identity contract", 60_000, "--entrypoint", "ruby",
       "--env", "WASALX_TEST_PACKAGE_ROOT=/opt/zammad", "zammad-package", "-e",
       `require 'base64'; eval(Base64.decode64('${machineContract}'), TOPLEVEL_BINDING, 'service-identity-contract.rb')`);
     assert.match(machineProof, /0 failures, 0 errors, 0 skips/);
@@ -796,9 +797,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         { timeout: 20_000, killSignal: "SIGKILL" });
       runnerConnected = true;
     }
-    await rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep);
-    await runStep("Initialize the browser fixture schema", 240_000, "run", "--rm", "--no-deps", "zammad-init");
-    await runStep("Install the browser fixture's predecessor add-on", 120_000, "run", "--rm", "--no-deps", "zammad-package-predecessor");
+    await rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep, installPackage);
+    await runRuntimeStep("Initialize the browser fixture schema", 240_000, "zammad-init");
+    await installPackage("Install the browser fixture's predecessor add-on", "zammad-package-predecessor");
     const predecessorState = JSON.parse(docker(
       directory, project, "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", `
         SELECT json_build_object(
@@ -823,7 +824,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       columns: [],
     });
     const migrationGuard = "WasalX migration reference guard";
-    docker(directory, project, "run", "--rm", "--no-deps", "zammad-package-predecessor", "bundle", "exec", "rails", "runner", `
+    await runRuntimeStep("Create the migration-reference guard", 120_000, "zammad-package-predecessor", "bundle", "exec", "rails", "runner", `
       UserInfo.current_user_id = 1
       guard = Trigger.create!(
         name: '${migrationGuard}', active: true, execution_condition_mode: 'selective',
@@ -835,10 +836,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         condition: { 'ticket.wasalx_client_route_matched_by' => { 'operator' => 'is', 'value' => 'EMAIL' } }
       )
     `);
-    const blockedUpgrade = rejectedDocker(directory, project, "run", "--rm", "--no-deps", "zammad-package");
+    const blockedUpgrade = await rejectedDocker(() => installPackage("Attempt upgrade with a referenced attribute", "zammad-package"));
     assert.match(blockedUpgrade, /wasalx_client_route_matched_by/u);
     assert.match(blockedUpgrade, /WasalX migration reference guard/u);
-    const blockedState = JSON.parse(docker(directory, project, "run", "--rm", "--no-deps", "zammad-package", "bundle", "exec", "rails", "runner", `
+    const blockedState = JSON.parse((await runRuntimeStep("Read the blocked upgrade state", 120_000, "zammad-package", "bundle", "exec", "rails", "runner", `
       require 'json'
       names = %w[wasalx_client_routing_version_id wasalx_client_id wasalx_client_route_status wasalx_client_route_matched_by]
       attributes = names.map do |name|
@@ -848,7 +849,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       end
       package = Package.find_by(name: 'wasalx')
       puts JSON.generate(receipt: Package::Migration.exists?(name: 'wasalx', version: '202609020014'), package_version: package&.version, package_state: package&.state, attributes: attributes)
-    `).split("\n").find((line) => line.startsWith("{")) ?? "");
+    `)).split("\n").find((line) => line.startsWith("{")) ?? "");
     assert.equal(blockedState.receipt, false);
     assert.equal(blockedState.package_version, packagePin.packageVersion);
 
@@ -856,26 +857,26 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.deepEqual(blockedState.attributes, [
       "wasalx_client_routing_version_id", "wasalx_client_id", "wasalx_client_route_status", "wasalx_client_route_matched_by",
     ].map((name) => ({ name, active: true, view_shown: true })));
-    docker(directory, project, "run", "--rm", "--no-deps", "zammad-package", "bundle", "exec", "rails", "runner",
+    await runRuntimeStep("Remove the migration-reference guard", 120_000, "zammad-package", "bundle", "exec", "rails", "runner",
       `Trigger.find_by!(name: '${migrationGuard}').destroy!`);
-    docker(directory, project, "run", "--rm", "--no-deps", "zammad-package-predecessor", "bundle", "exec", "rails", "runner", `
+    await runRuntimeStep("Queue a legacy routing job", 120_000, "zammad-package-predecessor", "bundle", "exec", "rails", "runner", `
       WasalxTicketRoutingJob.perform_later({})
       raise 'Disposable routing job was not queued' unless Delayed::Job.where('handler LIKE ?', '%WasalxTicketRoutingJob%').count == 1
     `);
-    const queuedUpgrade = rejectedDocker(directory, project, "run", "--rm", "--no-deps", "zammad-package");
+    const queuedUpgrade = await rejectedDocker(() => installPackage("Attempt upgrade with a queued routing job", "zammad-package"));
     assert.match(queuedUpgrade, /routing jobs must finish before package transition/u);
-    docker(directory, project, "run", "--rm", "--no-deps", "zammad-package-predecessor", "bundle", "exec", "rails", "runner",
+    await runRuntimeStep("Remove the legacy routing job", 120_000, "zammad-package-predecessor", "bundle", "exec", "rails", "runner",
       `Delayed::Job.where('handler LIKE ?', '%WasalxTicketRoutingJob%').delete_all`);
-    docker(directory, project, "run", "--rm", "--no-deps", "zammad-package");
+    await installPackage("Upgrade the browser fixture add-on", "zammad-package");
     // Qualify the initial sole-group callback before any test creates a second group.
     const soleGroupSource = await readFile(join(process.cwd(), "tests/mailbox-admin-sole-group-native.rb"));
-    const soleGroupOutput = await runStep("Verify the native sole-group mailbox behavior", 120_000, "run", "--rm", "--no-deps", "--env", "WASALX_TEST_ISOLATED=1", "zammad-package", "bundle", "exec", "rails", "runner",
+    const soleGroupOutput = await runRuntimeStep("Verify the native sole-group mailbox behavior", 120_000, "--env", "WASALX_TEST_ISOLATED=1", "zammad-package", "bundle", "exec", "rails", "runner",
       `require 'base64'; Module.new.module_eval(Base64.decode64('${soleGroupSource.toString("base64")}'), 'mailbox-admin-sole-group-native.rb')`);
     const soleGroupProof = JSON.parse(soleGroupOutput.split("\n").find(line => line.startsWith('{"mode":"isolated-native-sole-group"')) ?? "");
     assert.deepEqual(soleGroupProof.proof, ["managed-paused-create-and-edit-preserve-nil-sender", "ordinary-native-callback-retained"]);
     await writeFile(join(evidenceDirectory, "portal-native-sole-group-mail.json"), JSON.stringify({ evidenceMode: "simulated", image,
       ...soleGroupProof, testSha256: createHash("sha256").update(soleGroupSource).digest("hex") }, null, 2));
-    const assignmentProof = JSON.parse(docker(directory, project, "run", "--rm", "--no-deps", "zammad-package", "bundle", "exec", "rails", "runner", `
+    const assignmentProof = JSON.parse((await runRuntimeStep("Create the rollback assignment fixture", 120_000, "zammad-package", "bundle", "exec", "rails", "runner", `
       require 'json'
       actor = User.find(1)
       UserInfo.current_user_id = actor.id
@@ -886,10 +887,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       ticket.update_columns(group_id: group_a.id)
       ticket.reload
       puts JSON.generate(ticket_id: ticket.id, group_a_id: group_a.id, group_b_id: group_b.id, group_id: ticket.group_id, revision: ticket.wasalx_assignment_revision)
-    `).split("\n").find((line) => line.startsWith("{")) ?? "");
+    `)).split("\n").find((line) => line.startsWith("{")) ?? "");
     assert.equal(assignmentProof.group_id, assignmentProof.group_a_id);
     assert.equal(Number(assignmentProof.revision), 2);
-    docker(directory, project, "run", "--rm", "--no-deps", "zammad-package-rollback");
+    await installPackage("Roll back the browser fixture add-on", "zammad-package-rollback");
     for (const value of [assignmentProof.ticket_id, assignmentProof.group_a_id, assignmentProof.group_b_id]) {
       assert.ok(Number.isSafeInteger(Number(value)) && Number(value) > 0);
     }
@@ -902,9 +903,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     `).split("\n").find((line) => line.startsWith("{")) ?? "");
     assert.equal(rollbackAssignmentProof.group_id, assignmentProof.group_a_id);
     assert.equal(Number(rollbackAssignmentProof.revision), 4);
-    docker(directory, project, "run", "--rm", "--no-deps", "zammad-package");
-    const zammadIdentityProof = () => JSON.parse(docker(
-      directory, project, "run", "--rm", "--no-deps", "zammad-bootstrap",
+    await installPackage("Reinstall the current browser add-on", "zammad-package");
+    const zammadIdentityProof = async () => JSON.parse((await runRuntimeStep(
+      "Read the browser bootstrap identities", 120_000, "zammad-bootstrap",
       "bundle", "exec", "rails", "runner", `
         require 'json'
         owner = User.find_by!(email: '${bootstrapEmail}')
@@ -936,9 +937,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
               count: Token.where(action: 'api', persistent: true, user_id: owner.id, name: name).count }
           end.sort_by { |token| token[:name] }
         )
-      `).split("\n").find((line) => line.startsWith("{")) ?? "");
-    docker(
-      directory, project, "run", "--rm", "--no-deps",
+      `)).split("\n").find((line) => line.startsWith("{")) ?? "");
+    await runRuntimeStep("Create the legacy browser bootstrap identity", 120_000,
       "-e", `WASALX_ZAMMAD_BOOTSTRAP_EMAIL=${legacyBootstrapEmail}`,
       "-e", "WASALX_ZAMMAD_BOOTSTRAP_NAME=Legacy Compatibility Administrator",
       "-e", `WASALX_ZAMMAD_BOOTSTRAP_PASSWORD=${legacyBootstrapPassword}`,
@@ -948,8 +948,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       "-e", "WASALX_ZAMMAD_AGENT_PASSWORD=",
       "zammad-bootstrap",
     );
-    const legacyIdentityProof = JSON.parse(docker(
-      directory, project, "run", "--rm", "--no-deps", "zammad-bootstrap",
+    const legacyIdentityProof = JSON.parse((await runRuntimeStep(
+      "Read the legacy browser bootstrap identity", 120_000, "zammad-bootstrap",
       "bundle", "exec", "rails", "runner", `
         require 'json'
         owner = User.find_by!(email: '${legacyBootstrapEmail}')
@@ -959,13 +959,13 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         end.sort_by { |token| token[:name] }
         puts JSON.generate(owner_id: owner.id, current_owner_count: User.where(email: '${bootstrapEmail}').count,
           legacy_owner_count: User.where(email: '${legacyBootstrapEmail}').count, managed_tokens: tokens)
-      `).split("\n").find((line) => line.startsWith("{")) ?? "");
+      `)).split("\n").find((line) => line.startsWith("{")) ?? "");
     assert.equal(legacyIdentityProof.current_owner_count, 0);
     assert.equal(legacyIdentityProof.legacy_owner_count, 1);
-    docker(directory, project, "run", "--rm", "--no-deps", "zammad-bootstrap");
-    const firstIdentityProof = zammadIdentityProof();
-    docker(directory, project, "run", "--rm", "--no-deps", "zammad-bootstrap");
-    const secondIdentityProof = zammadIdentityProof();
+    await runRuntimeStep("Convert the legacy browser bootstrap identity", 120_000, "zammad-bootstrap");
+    const firstIdentityProof = await zammadIdentityProof();
+    await runRuntimeStep("Repeat the browser bootstrap", 120_000, "zammad-bootstrap");
+    const secondIdentityProof = await zammadIdentityProof();
     assert.deepEqual(secondIdentityProof, firstIdentityProof);
     assert.notEqual(firstIdentityProof.owner_id, firstIdentityProof.agent_id);
     groupActorExpectations.set(String(firstIdentityProof.owner_id), true);
@@ -1010,18 +1010,18 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         "Authorization.find_by!(provider: 'openid_connect', uid: 'foreign-subject').destroy!",
       ],
     ]) {
-      docker(directory, project, "run", "--rm", "--no-deps", "zammad-bootstrap", "bundle", "exec", "rails", "runner",
+      await runRuntimeStep("Create a browser bootstrap conflict", 120_000, "zammad-bootstrap", "bundle", "exec", "rails", "runner",
         `${setup}; User.find(${firstIdentityProof.owner_id}).update!(firstname: 'Conflict sentinel')`);
       try {
-        assert.throws(() => docker(directory, project, "run", "--rm", "--no-deps", "zammad-bootstrap"),
-          error => `${error.message}\n${error.stderr}\n${error.stdout}`.includes(expected));
-        docker(directory, project, "run", "--rm", "--no-deps", "zammad-bootstrap", "bundle", "exec", "rails", "runner",
+        const rejection = await rejectedDocker(() => runRuntimeStep("Attempt browser bootstrap with an OIDC conflict", 120_000, "zammad-bootstrap"));
+        assert.ok(rejection.includes(expected), rejection);
+        await runRuntimeStep("Verify the browser bootstrap conflict preserved the owner", 120_000, "zammad-bootstrap", "bundle", "exec", "rails", "runner",
           `raise 'Rejected bootstrap changed owner' unless User.find(${firstIdentityProof.owner_id}).firstname == 'Conflict sentinel'`);
       } finally {
-        docker(directory, project, "run", "--rm", "--no-deps", "zammad-bootstrap", "bundle", "exec", "rails", "runner", cleanup);
+        await runRuntimeStep("Remove the browser bootstrap conflict", 120_000, "zammad-bootstrap", "bundle", "exec", "rails", "runner", cleanup);
       }
-      docker(directory, project, "run", "--rm", "--no-deps", "zammad-bootstrap");
-      assert.deepEqual(zammadIdentityProof(), firstIdentityProof);
+      await runRuntimeStep("Recheck bootstrap after clearing the conflict", 120_000, "zammad-bootstrap");
+      assert.deepEqual(await zammadIdentityProof(), firstIdentityProof);
     }
     try {
       await runStep("Start Rails, WebSocket, and Nginx for the browser fixture", 270_000,
@@ -1356,7 +1356,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.match(stagedResponse.headers.get("content-disposition") ?? "", /stage-proof\.txt/u);
     const stagedDeleteResponse = await fetch(stagedUrl, { method: "DELETE", headers: serviceHeaders });
     assert.equal(stagedDeleteResponse.status, 204);
-    const deletedStage = docker(directory, project, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner",
+    const deletedStage = await runStep("Verify the staged upload was removed", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner",
       `require 'json'; puts JSON.generate(present: Store.exists?(${JSON.stringify(seeded.staged_store_id)}))`);
     assert.equal(JSON.parse(deletedStage.split("\n").find((line) => line.startsWith("{")) ?? "").present, false);
     state.links.push({ messageId: existingMessageId, ticketId: seeded.ticket_id, articleId: seeded.article_id });
@@ -1377,7 +1377,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const setNativeLocale = async (login, locale) => {
       assert.ok([bootstrapEmail, agentEmail].includes(login));
       assert.ok(["en-us", "ar"].includes(locale));
-      const result = JSON.parse((await dockerAsync(directory, project, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
+      const result = JSON.parse((await runStep("Set the browser fixture locale", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
         require 'json'; Locale.find_by!(locale: '${locale}', active: true)
         user=User.find_by!(login: '${login}'); user.preferences['locale']='${locale}'; user.save!
         puts JSON.generate(locale:user.reload.preferences['locale'])
@@ -1406,7 +1406,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await setNativeLocale(bootstrapEmail, scenario.locale);
       // Isolated native UI fixture, with machine roles and blank immutable email.
       // Start without grants and add the queue through the real Users form.
-      const machineUiSeed = JSON.parse((await dockerAsync(directory, project, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
+      const machineUiSeed = JSON.parse((await runStep("Create the legacy user UI fixture", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
         require 'json'; owner=User.find_by!(login: '${bootstrapEmail}'); UserInfo.current_user_id=owner.id
         roles=%w[wasalx_service wasalx_privacy].map do |name|
           role=Role.find_or_create_by!(name: "UI proof #{name}") { |r| r.active=true; r.default_at_signup=false; r.created_by_id=owner.id; r.updated_by_id=owner.id }
@@ -1562,7 +1562,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await adminPage.locator(`tr[data-id="${machineUiSeed.id}"]`).click();
       assert.equal(await fullGrant.isChecked(), true);
       await adminPage.screenshot({ path: join(evidenceDirectory, `native-permission-${scenario.name}-after.png`), fullPage: false });
-      const legacyGrantUiProof = JSON.parse((await dockerAsync(directory, project, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
+      const legacyGrantUiProof = JSON.parse((await runStep("Read the legacy user grants", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
         require 'json'; user=User.find(${machineUiSeed.id}); puts JSON.generate(id:user.id,email:user.email,roles:user.role_ids.sort,
           grants:user.group_ids_access_map,admin:user.permissions?('admin'),password:user.password.present?,authorizations:Authorization.where(user_id:user.id).count)
         user.destroy!
@@ -1766,7 +1766,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const replyBody = `مرحباً، استلم فريق الدعم طلبكم. مرفق مستند الاختبار. ${replyMarker}`;
     const replyPdf = Buffer.from('JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAzMDAgMjAwXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iago1IDAgb2JqCjw8IC9MZW5ndGggNjMgPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiA0MCAxNTAgVGQgKFdhc2FsWCBzeW50aGV0aWMgYWxwaGEgZG9jdW1lbnQpIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDAzMTEgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo0MjMKJSVFT0YK', 'base64');
     const replySnapshot = async (ticketId = state.ticketId, expectedBody = replyBody) => {
-      const raw = await dockerAsync(directory, project, 'exec', '-T', 'zammad-railsserver', 'bundle', 'exec', 'rails', 'runner', `
+      const raw = await runStep("Seed browser workflow data", 120_000, "exec", '-T', 'zammad-railsserver', 'bundle', 'exec', 'rails', 'runner', `
         require 'json'; t = Ticket.find(${Number(ticketId)})
         rows = Ticket::Article.where(ticket_id: t.id, internal: false,
           sender_id: Ticket::Article::Sender.find_by!(name: 'Agent').id,
@@ -1834,7 +1834,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const outboundStart = state.requests.length;
     // Only this new article's owned job is invoked, once. No scheduler, retry or unrelated queue execution.
     const communicateReply = async (articleId) => {
-      const communicated = await dockerAsync(directory, project, 'exec', '-T', 'zammad-railsserver', 'bundle', 'exec', 'rails', 'runner', `
+      const communicated = await runStep("Record the direct reply", 120_000, "exec", '-T', 'zammad-railsserver', 'bundle', 'exec', 'rails', 'runner', `
       require 'json'; a = Ticket::Article.find(${Number(articleId)})
       jobs = Delayed::Job.where('handler LIKE ?', '%CommunicateWasalxJob%').to_a.select { |j| j.payload_object.job_data['arguments'] == [a.id] }
       raise 'Owned communication cardinality' unless jobs.length == 1
@@ -1874,7 +1874,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const directMarker = 'WX-NATIVE-DIRECT-RESET'; const directBody = `تم استلام طلبكم. ${directMarker}`;
     const seedDirectTicket = async ({ title, participant, provider, article, createdAt = null }) => {
       const timestamp = createdAt === null ? 'nil' : JSON.stringify(createdAt);
-      const seeded = await dockerAsync(directory, project, 'exec', '-T', 'zammad-railsserver', 'bundle', 'exec', 'rails', 'runner', `
+      const seeded = await runStep("Seed the ticket template fixture", 120_000, "exec", '-T', 'zammad-railsserver', 'bundle', 'exec', 'rails', 'runner', `
         require 'json'; original = Ticket.find(${Number(state.ticketId)})
         t = Ticket.create!(title: ${JSON.stringify(title)}, group_id: original.group_id,
           customer_id: original.customer_id, state_id: Ticket::State.find_by!(name: 'open').id,
@@ -2750,7 +2750,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.deepEqual(observedGroupActors, new Set(groupActorExpectations.keys()));
     assert.ok(state.requests.some((request) => request.path.endsWith(`/messages/${createMessageId}/tickets`)));
     assert.ok(state.requests.some((request) => request.path.endsWith(`/messages/${linkMessageId}/tickets`)));
-    const createdCustomer = docker(directory, project, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner",
+    const createdCustomer = await runStep("Read the browser-created customer", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner",
       `require 'json'; user=User.find_by!(login: '${createCustomerLogin}'); puts JSON.generate(login:user.login,active:user.active,customer:user.permissions?('ticket.customer'))`);
     assert.deepEqual(JSON.parse(createdCustomer.split("\n").find((line) => line.startsWith("{")) ?? ""), {
       login: createCustomerLogin, active: true, customer: true,
@@ -2792,9 +2792,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
        ENV['WASALX_ADMIN_TLS_TRUST_MODE'] = 'trusted'
        Module.new.module_eval(Base64.decode64('${nativeTlsSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'mailbox-driver-tls-native.rb')`, { mode: 0o600 });
     // The host runner UID can differ from the Zammad image's UID.
-    await runStep("Prepare the native diagnostic driver", 30_000, "run", "--rm", "--no-deps", "--user", "0:0", "--entrypoint", "chown",
+    await runRuntimeStep("Prepare the native diagnostic driver", 30_000, "--user", "0:0", "--entrypoint", "chown",
       "--volume", `${nativeScripts}:${nativeMount}:rw`, "zammad-package", "1000:1000", driverPath, mailboxPath);
-    const nativeOutput = await runStep("Run the native diagnostics and trusted mailbox TLS check", 180_000, "run", "--rm", "--no-deps",
+    const nativeOutput = await runRuntimeStep("Run the native diagnostics and trusted mailbox TLS check", 180_000,
       "--volume", `${join(nativeScripts, driverName)}:${driverPath}:ro`,
       "--volume", `${join(nativeScripts, mailboxName)}:${mailboxPath}:ro`,
       "--env", "WASALX_TEST_ISOLATED=1", "--env", `WASALX_NATIVE_MAILBOX_TEST_PATH=${mailboxPath}`,
@@ -2814,7 +2814,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.equal(trustedTls.trust_mode, "trusted");
     assert.equal(trustedTls.check_count, 10);
     assert.ok(trustedTls.proof.every(row => row.result === "PASS"));
-    const untrustedOutput = await runStep("Run the untrusted mailbox TLS check", 120_000, "run", "--rm", "--no-deps", "--env", "WASALX_ADMIN_TLS_TRUST_MODE=untrusted",
+    const untrustedOutput = await runRuntimeStep("Run the untrusted mailbox TLS check", 120_000, "--env", "WASALX_ADMIN_TLS_TRUST_MODE=untrusted",
       "--env", "SSL_CERT_FILE=/run/wasalx-mailbox-fixture/untrusted-ca.crt", "zammad-package", "bundle", "exec", "rails", "runner",
       `require 'base64'
        ENV['WASALX_ADMIN_TEST_OWNER'] = Wasalx::ServiceIdentity.receipt.fetch('human_portal_user_id')

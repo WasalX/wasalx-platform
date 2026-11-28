@@ -22,35 +22,42 @@ test("the WasalX compiler delegates package frontend validation to Zammad", asyn
 
 test("native expected denials reject timeout, signal and unknown process failures", async () => {
   const source = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
-  const start = source.indexOf("function rejectedDocker("), end = source.indexOf("\nasync function availablePort()", start);
+  const start = source.indexOf("async function rejectedDocker("), end = source.indexOf("\nasync function availablePort()", start);
   assert.ok(start >= 0 && end > start);
-  const denied = Object.assign(new Error("migration denied"), { status: 1, signal: null, stderr: "rollback blocked" });
-  for (const error of [denied,
-    Object.assign(new Error("timeout"), { code: "ETIMEDOUT", status: 1, stderr: denied.stderr }),
-    Object.assign(new Error("signal"), { status: 1, signal: "SIGKILL", stderr: denied.stderr }),
-    Object.assign(new Error("spawn"), { code: "ENOENT", status: null, stderr: denied.stderr }),
-    Object.assign(new Error("unknown"), { status: null, signal: null, stderr: denied.stderr }),
+  const rejected = runInNewContext(source.slice(start, end) + ";rejectedDocker");
+  const denied = Object.assign(new Error("rollback blocked"), { status: 1 });
+  assert.match(await rejected(() => Promise.reject(denied)), /rollback blocked/u);
+  for (const error of [
+    Object.assign(new Error("timeout"), { code: "ETIMEDOUT", status: 1 }),
+    Object.assign(new Error("signal"), { status: 1, signal: "SIGKILL" }),
+    Object.assign(new Error("killed container"), { status: 137 }),
+    Object.assign(new Error("spawn"), { code: "ENOENT", status: null }),
+    Object.assign(new Error("unknown"), { status: null }),
   ]) {
-    const rejected = runInNewContext(source.slice(start, end) + ";rejectedDocker", { docker: () => { throw error; } });
-    if (error === denied) assert.match(rejected("fixture", "owned"), /rollback blocked/u);
-    else assert.throws(() => rejected("fixture", "owned"), value => value === error);
+    await assert.rejects(rejected(() => Promise.reject(error)), value => value === error);
   }
-  const succeeded = runInNewContext(source.slice(start, end) + ";rejectedDocker", { docker: () => "" });
-  assert.throws(() => succeeded("fixture", "owned"), /unexpectedly succeeded/u);
+  await assert.rejects(rejected(() => Promise.resolve("")), /unexpectedly succeeded/u);
 });
 
 test("runtime steps capture failed container logs and force cleanup", { timeout: 1_000 }, async () => {
   const source = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
   const start = source.indexOf("async function runCompose(");
-  const end = source.indexOf("\nfunction rejectedDocker(", start);
+  const end = source.indexOf("\nasync function rejectedDocker(", start);
   assert.ok(start >= 0 && end > start);
   const name = "fixture-runtime-container-id";
   for (const status of ["0", "1", undefined]) {
     const commands: string[][] = [];
     const kills: [number, string][] = [];
-    const run = runInNewContext(source.slice(start, end) + ";runRuntimeContainer", {
+    const diagnostics: string[] = [];
+    const { runRuntimeContainer, withStepDiagnostics } =
+      runInNewContext(source.slice(start, end) + ";({ runRuntimeContainer, withStepDiagnostics })", {
+      assert,
       composeArgs: (_directory: string, _project: string, args: string[]) => args,
-      process: { platform: "linux", env: {}, kill: (pid: number, signal: string) => kills.push([pid, signal]) },
+      process: {
+        platform: "linux", env: {}, kill: (pid: number, signal: string) => kills.push([pid, signal]),
+        stdout: { write() {} },
+        stderr: { write: (line: string) => diagnostics.push(line) },
+      },
       performance: { now: () => 0 },
       image: "fixture",
       randomUUID: () => "container-id",
@@ -70,15 +77,20 @@ test("runtime steps capture failed container logs and force cleanup", { timeout:
       },
       clearTimeout(timer: { cancelled: boolean }) { timer.cancelled = true; },
     });
-    const completion = run("fixture", "fixture", ["--no-deps", "zammad-package"], 240_000);
+    const completion = withStepDiagnostics("Install fixture package", 240_000, ["fixture secret"],
+      () => runRuntimeContainer("fixture", "fixture", ["zammad-package-predecessor", "wasalx-package-install"], 240_000));
     if (status === "0") {
       assert.equal(await completion, "fixture stdout");
+      assert.deepEqual(diagnostics, []);
     } else {
-      await assert.rejects(completion, { code: status ?? "ETIMEDOUT", stderr: "fixture stdout\nfixture stderr" });
+      const failure = `Install fixture package failed (${status ?? "ETIMEDOUT"}):\nfixture stdout\nfixture stderr`;
+      await assert.rejects(completion, { message: failure, status: status ? Number(status) : undefined });
+      assert.deepEqual(diagnostics, [`${failure}\n`]);
     }
     assert.deepEqual(kills, status ? [] : [[-7, "SIGKILL"]]);
     assert.deepEqual(commands, [
-      ["run", "--detach", "--name", name, "--no-deps", "zammad-package"],
+      ["run", "--detach", "--name", name, "--no-deps", "--no-TTY", "--interactive=false",
+        "zammad-package-predecessor", "wasalx-package-install"],
       ["wait", name],
       status === "0" ? ["logs", name] : ["logs", "--tail", "50", name],
       ["rm", "-f", name],
@@ -180,14 +192,14 @@ test("package verification uses the installed archive to confirm frontend files"
 
 test("the exact-image gate proves rollback and every compiled Zammad extension surface", async () => {
   const gate = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
-  assert.match(
-    gate,
-    /await runStep\("Install the browser fixture's predecessor add-on",\s*120_000,\s*"run",\s*"--rm",\s*"--no-deps",\s*"zammad-package-predecessor"\);/u,
-  );
-  assert.match(gate, /const blockedUpgrade = rejectedDocker\(directory, project, "run", "--rm", "--no-deps", "zammad-package"\);/u);
-  const installCurrent = gate.indexOf('docker(directory, project, "run", "--rm", "--no-deps", "zammad-package");', gate.indexOf("destroy!"));
-  const rollbackCurrent = gate.indexOf('docker(directory, project, "run", "--rm", "--no-deps", "zammad-package-rollback");', installCurrent);
-  const reinstallCurrent = gate.indexOf('docker(directory, project, "run", "--rm", "--no-deps", "zammad-package");', rollbackCurrent);
+  assert.match(gate, /await installPackage\("Install the browser fixture's predecessor add-on", "zammad-package-predecessor"\);/u);
+  assert.match(gate, /await installPackage\("Install WasalX 0\.5\.90", \.\.\.runtimeArgs\(previousService, upgradeDatabase\)\);/u);
+  assert.match(gate, /const installPackage = \(step, \.\.\.args\) => runRuntimeStep\(step, 120_000, \.\.\.args, "wasalx-package-install"\);/u);
+  assert.doesNotMatch(gate, /(?:docker|runStep)\([^\n]*"run", "--rm"/u);
+  assert.match(gate, /const blockedUpgrade = await rejectedDocker\(\(\) => installPackage\("Attempt upgrade with a referenced attribute", "zammad-package"\)\);/u);
+  const installCurrent = gate.indexOf('await installPackage("Upgrade the browser fixture add-on", "zammad-package");');
+  const rollbackCurrent = gate.indexOf('await installPackage("Roll back the browser fixture add-on", "zammad-package-rollback");', installCurrent);
+  const reinstallCurrent = gate.indexOf('await installPackage("Reinstall the current browser add-on", "zammad-package");', rollbackCurrent);
   assert.ok(installCurrent >= 0 && installCurrent < rollbackCurrent && rollbackCurrent < reinstallCurrent);
   assert.match(gate, /assignmentProof[\s\S]*revision\), 2/u);
   assert.match(gate, /rollbackAssignmentProof[\s\S]*revision\), 4/u);
