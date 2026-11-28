@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 OLDER_IMAGE = "clamav/clamav:1.5.3@sha256:d06c1d6a451d616e1dd79b42f44c8c8c291bba9cf4e75ebc4d0e43c1c6dd87bb"
+MIRROR_IMAGE = "nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236"
 GIB = 1024**3
 DATABASES = ("main.cvd", "daily.cvd", "bytecode.cvd")
 CHECK_CONFIG = """#!/bin/sh
@@ -227,17 +228,19 @@ def main(root):
     assert "@sha256:" in image
     assert scanner["environment"]["CLAMD_CONF_ConcurrentDatabaseReload"] == "no"
     assert scanner["environment"]["CLAMD_CONF_MaxThreads"] == "2"
-    for ref in (OLDER_IMAGE, image):
+    for ref in (OLDER_IMAGE, image, MIRROR_IMAGE):
         docker("pull", "--platform", "linux/amd64", ref)
-    signatures(OLDER_IMAGE, root / "older", DATABASES)
-    signatures(image, root / "newer", ("daily.cvd",))
-    verify_signatures(image, root / "older", DATABASES)
-    verify_signatures(image, root / "newer", ("daily.cvd",))
+    mirror = root / "mirror"
+    mirror.mkdir()
+    signatures(OLDER_IMAGE, mirror / "older", DATABASES)
+    signatures(image, mirror / "newer", ("daily.cvd",))
+    verify_signatures(image, mirror / "older", DATABASES)
+    verify_signatures(image, mirror / "newer", ("daily.cvd",))
     for name in ("main.cvd", "bytecode.cvd"):
-        (root / "newer" / name).hardlink_to(root / "older" / name)
-    older, newer = (daily_version(root / revision) for revision in ("older", "newer"))
+        (mirror / "newer" / name).hardlink_to(mirror / "older" / name)
+    older, newer = (daily_version(mirror / revision) for revision in ("older", "newer"))
     assert newer > older, (older, newer)
-    os.utime(root / "newer" / "daily.cvd", None)
+    os.utime(mirror / "newer" / "daily.cvd", None)
 
     wrapper = root / "check-config"
     wrapper.write_text(CHECK_CONFIG)
@@ -252,7 +255,7 @@ def main(root):
     scanner["environment"].update(
         {
             "CLAMAV_FRESHCLAM_BIN": "/check-freshclam-config",
-            "FRESHCLAM_CONF_PrivateMirror": "http://mirror:8080/current",
+            "FRESHCLAM_CONF_PrivateMirror": "http://mirror/current",
             "FRESHCLAM_CONF_PidFile": "/run/clamav/freshclam.pid",
         }
     )
@@ -263,18 +266,8 @@ def main(root):
                 "services": {
                     "clamav": scanner,
                     "mirror": {
-                        "image": image,
-                        "entrypoint": [
-                            "busybox",
-                            "httpd",
-                            "-f",
-                            "-p",
-                            "8080",
-                            "-h",
-                            "/signatures",
-                        ],
-                        "volumes": [f"{root}:/signatures:ro"],
-                        "healthcheck": {"disable": True},
+                        "image": MIRROR_IMAGE,
+                        "volumes": [f"{mirror}:/usr/share/nginx/html:ro"],
                     },
                 },
                 "networks": {"default": {"internal": True}},
@@ -305,7 +298,7 @@ def main(root):
                 check=check,
             )
 
-        for phase in qualify(compose, root / "current", older, newer):
+        for phase in qualify(compose, mirror / "current", older, newer):
             print(json.dumps({"attempt": attempt, **phase}), flush=True)
 
 
