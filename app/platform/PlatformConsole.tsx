@@ -193,8 +193,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     try {
       await platformRequest(operator, path, { method, body, idempotencyKey });
     } catch (failure) {
-      // Only a versioned write can be stale; other 409s (such as a taken slug) stay plain failures.
-      if (failureStatus(failure) !== 409 || !("version" in body)) {
+      // Every console 409 is a stale write except creation, where it means the workspace name is taken.
+      if (failureStatus(failure) !== 409 || path === "tenants") {
         setFeedback(t("platform.feedback.failed"));
         setBusy(false);
         return false;
@@ -421,7 +421,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
       {modal?.kind === "support" ? <SupportDialog busy={busy} feedback={feedback} tenants={tenants.items} tenantId={modal.tenantId} close={() => setModal(null)} submit={(body) => mutate("support-access", body)} /> : null}
       {modal?.kind === "suspend" ? <SuspendDialog busy={busy} feedback={feedback} tenant={modal.tenant} close={() => setModal(null)} submit={(body) => mutate(`tenants/${modal.tenant.tenant_id}/suspend`, body)} /> : null}
       {modal?.kind === "resume" ? <ResumeDialog busy={busy} feedback={feedback} tenant={modal.tenant} close={() => setModal(null)} submit={(body) => mutate(`tenants/${modal.tenant.tenant_id}/resume`, body)} /> : null}
-      {modal?.kind === "worker" ? <WorkerModeDialog busy={busy} feedback={feedback} worker={overview.workers.find(({ worker_key }) => worker_key === modal.worker.worker_key) ?? modal.worker} close={() => setModal(null)} submit={(body) => mutate(`waha-workers/${encodeURIComponent(modal.worker.worker_key)}/mode`, body, "PATCH")} /> : null}
+      {modal?.kind === "worker" ? <WorkerModeDialog busy={busy} feedback={feedback} worker={{ ...(overview.workers.find(({ worker_key }) => worker_key === modal.worker.worker_key) ?? modal.worker), lifecycle_state: modal.worker.lifecycle_state }} close={() => setModal(null)} submit={(body) => mutate(`waha-workers/${encodeURIComponent(modal.worker.worker_key)}/mode`, body, "PATCH")} /> : null}
     </div>
   );
 }

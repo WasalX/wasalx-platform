@@ -252,6 +252,7 @@ test("worker drain and reactivate send current versions and keep a rejected writ
     if (route.request().method() !== "PATCH") return route.fallback();
     writes.push(route.request().postDataJSON());
     if (writes.length === 3) {
+      current = { ...current, lifecycle_state: "DRAINING", version: 10 };
       return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
     }
     current = {
@@ -314,12 +315,22 @@ test("worker drain and reactivate send current versions and keep a rejected writ
     { version: 9, lifecycleState: "DRAINING", rolloutMode: "STABLE", reason },
   ]);
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    t("platform.feedback.conflict"),
+  );
   await expect(
     dialog.getByRole("button", {
       name: t("platform.actions.beginDrain"),
       exact: true,
     }),
   ).toBeEnabled();
+  // The reload shows the concurrent drain, but the open dialog never turns into Reactivate.
+  await expect(
+    dialog.getByRole("button", {
+      name: t("platform.actions.reactivateWorker"),
+      exact: true,
+    }),
+  ).toHaveCount(0);
   await expect(
     page.getByText(t("platform.feedback.accepted"), { exact: true }),
   ).toHaveCount(0);
@@ -328,4 +339,100 @@ test("worker drain and reactivate send current versions and keep a rejected writ
       exact: true,
     }),
   ).toHaveCount(0);
+});
+
+test("a stale tenant suspension shows a conflict, reloads and retries under a new key", async ({
+  page,
+}) => {
+  const tenant: TenantOperation = {
+    tenant_id: "73000000-0000-4000-8000-000000000099",
+    name: "Fixture suspension workspace",
+    slug: "fixture-suspension-workspace",
+    tenant_state: "ACTIVE",
+    created_at: createdAt,
+    updated_at: createdAt,
+    allowed_actions: ["SUSPEND"],
+  };
+  const writes: { body: unknown; key: string }[] = [];
+  // Tenant list reads, keyed by how many suspend writes the server had seen.
+  const reads: number[] = [];
+  await page.route(
+    (url) => url.pathname === `${api}/operations/tenants`,
+    (route) => {
+      reads[writes.length] = (reads[writes.length] ?? 0) + 1;
+      return route.fulfill({ json: { items: [tenant], limit: 50 } });
+    },
+  );
+  await page.route(`**${api}/tenants/${tenant.tenant_id}/suspend`, (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.fallback();
+    writes.push({
+      body: request.postDataJSON(),
+      key: request.headers()["idempotency-key"],
+    });
+    return writes.length === 1
+      ? route.fulfill({ status: 409, json: { code: "CONFLICT" } })
+      : route.fulfill({ status: 202, json: { ok: true } });
+  });
+  await page.reload();
+  const row = page
+    .locator("#tenants")
+    .getByRole("row")
+    .filter({ has: page.getByText(tenant.name, { exact: true }) });
+  await row
+    .getByRole("button", {
+      name: t("platform.actions.suspendShort"),
+      exact: true,
+    })
+    .click();
+  const dialog = page.getByRole("dialog");
+  const reason = "Fixture suspension review";
+  for (const status of [409, 202]) {
+    await dialog
+      .getByRole("textbox", {
+        name: t("platform.form.suspensionReason"),
+        exact: true,
+      })
+      .fill(reason);
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname ===
+          `${api}/tenants/${tenant.tenant_id}/suspend`,
+      ),
+      dialog
+        .getByRole("button", {
+          name: t("platform.actions.requestSuspension"),
+          exact: true,
+        })
+        .click(),
+    ]);
+    expect(response.status()).toBe(status);
+    if (status === 409) {
+      await expect(dialog.getByRole("alert")).toHaveText(
+        t("platform.feedback.conflict"),
+      );
+      await expect
+        .poll(() => reads[1] ?? 0, {
+          message: "A stale suspension reloads the tenant list",
+        })
+        .toBeGreaterThan(0);
+      await expect(
+        page.getByText(t("platform.feedback.accepted"), { exact: true }),
+      ).toHaveCount(0);
+      await expect(dialog).toBeVisible();
+    }
+  }
+  const key = expect.stringMatching(/^[0-9a-f-]{36}$/u);
+  expect(writes).toEqual([
+    { body: { reason }, key },
+    { body: { reason }, key },
+  ]);
+  expect(writes[1].key).not.toBe(writes[0].key);
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: t("platform.feedback.accepted") }),
+  ).toBeVisible();
 });
