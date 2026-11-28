@@ -191,8 +191,9 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
     assert.deepEqual(splitCases.sort((a, b) => a.id.localeCompare(b.id, "en")), cases,
       `Owner shards must run every ${locale} case exactly once`);
     const admins = { argv, env: { ...env, WASALX_E2E_ROLES: "tenant_admin,supervisor" } };
-    const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard));
-    assert.deepEqual(adminParts.sort((a, b) => a.id.localeCompare(b.id, "en")), discoverBrowserCases(admins),
+    const byId = (a, b) => a.id.localeCompare(b.id, "en");
+    const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
+    assert.deepEqual(adminParts, discoverBrowserCases(admins).sort(byId),
       `Administrator and supervisor shards must run every ${locale} case exactly once`);
     return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
@@ -2243,7 +2244,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "tests/zammad-sidebar-component-harness.test.mjs",
       "scripts/release/simulation-portal-reply-browser.mjs",
       ":(glob)**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", "patches/",
-      ".github/actions/ci-pnpm/", ".github/workflows/ci.yml", ".github/workflows/zammad-compatibility.yml",
+      ".github/actions/ci-pnpm/", ".github/actions/zammad-compat-image/", ".github/workflows/ci.yml", ".github/workflows/zammad-compatibility.yml",
     ].join(" ")],
   ]) {
     const detector = changes.steps.find(step => step.id === id);
