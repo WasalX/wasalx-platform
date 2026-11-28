@@ -153,7 +153,7 @@ For job timeout samples, use successful first attempts from main pushes, merge g
 | Job setup before the first lint or test step | Under 15 seconds. Report misses. |
 | First-attempt green | Track the fraction of eligible exact heads and merge groups green on attempt one. Investigate each failure and retain it in the count. |
 | CI cost | Zero. Changes that would incur charges require owner approval. |
-| Portal page budgets | The page budgets in [DESIGN.md](DESIGN.md#speed): `/app` first-load JavaScript, LCP and INP. Misses become board items. |
+| Portal page budgets | The page budgets in [DESIGN.md](DESIGN.md#speed): `/app` first-load JavaScript, LCP, INP and CLS. Misses become board items. |
 
 In the daily Delivery check, report p50 and p95 changed lines across the last 100 merged PRs per repository. Exclude files marked `linguist-generated`.
 

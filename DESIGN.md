@@ -211,5 +211,6 @@ Page budgets for the portal. A miss becomes a board item.
 | Measure | Budget | How it is measured |
 | --- | --- | --- |
 | `/app` first-load JavaScript | [Gzip and brotli byte limits](tests/app-first-load-js-budget.json) | Union of the client entry's dependencies and the static dependencies of every client reference `/app` renders, read from the production build's asset manifest (`dist/server/__vite_rsc_assets_manifest.js`); gzip level 9, brotli quality 11 (Node zlib); CI reports the measured bytes and enforces both limits in `tests/rendered-html.test.mjs` (#183, #213, #220) |
-| Largest Contentful Paint (LCP) | Under 2.5 s at p75 | On DEV, per screen |
-| Interaction to Next Paint (INP) | Under 200 ms at p75 | On DEV, per screen |
+| Largest Contentful Paint (LCP) | At most 2.5 s | Each signed-in `/app` view on DEV, on desktop and a 390 px phone; lab measurement, median of 5 cold loads, recorded with the commit and image digests |
+| Interaction to Next Paint (INP) | At most 200 ms on the view's main interaction | Each signed-in `/app` view on DEV, on desktop and a 390 px phone; lab measurement, median of 5 cold loads, recorded with the commit and image digests |
+| Cumulative Layout Shift (CLS) | At most 0.1 | Each signed-in `/app` view on DEV, on desktop and a 390 px phone; lab measurement, median of 5 cold loads, recorded with the commit and image digests |
