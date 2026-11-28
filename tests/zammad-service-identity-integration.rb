@@ -18,6 +18,8 @@ original_post = Wasalx::Client.method(:post)
 original_actor = UserInfo.current_user_id
 bootstrap_env_keys = %w[ZAMMAD_SERVICE_TOKEN ZAMMAD_PRIVACY_TOKEN WASALX_SERVICE_IDENTITY_INPUT_PATH]
 original_bootstrap_env = bootstrap_env_keys.to_h { |key| [key, ENV[key]] }
+diagnostic_secrets = ENV.values_at(*%w[ZAMMAD_SERVICE_TOKEN ZAMMAD_PRIVACY_TOKEN WASALX_SERVICE_JWT_SECRET
+                                      WASALX_ZAMMAD_BOOTSTRAP_PASSWORD WASALX_ZAMMAD_AGENT_PASSWORD])
 run_startup = lambda do
   begin
     load ENV.fetch('WASALX_TEST_BOOTSTRAP_PATH', '/usr/local/lib/wasalx/bootstrap-runtime.rb')
@@ -44,6 +46,7 @@ begin
     tokens = guard::LEGACY_SCOPES.to_h { |purpose, scopes| [purpose, Token.create!(user_id: legacy.id, action: 'api', persistent: true,
       name: purpose == 'runtime' ? 'WasalX Service' : 'WasalX Privacy', preferences: { permission: scopes })] }
     secrets = tokens.transform_values(&:token)
+    diagnostic_secrets.concat(secrets.values)
     retired = false
     control_available = true
     policy = { 'mfa_required' => true, 'session_timeout_minutes' => 60, 'policy_version' => 1,
@@ -155,6 +158,7 @@ begin
     assert.call(request.call(:get, '/api/v1/wasalx/service/catalog', tokens['runtime']) == 200, 'Runtime catalog permission failed')
     assert.call(request.call(:get, '/api/v1/wasalx/service/catalog', tokens['privacy']) == 403, 'Privacy token gained runtime authority')
     arbitrary = Token.create!(user_id: owner.id, action: 'api', persistent: true, name: 'WasalX Service', preferences: { permission: ['admin.system'] })
+    diagnostic_secrets << arbitrary.token
     status = request.call(:get, '/api/v1/wasalx/service/catalog', arbitrary)
     assert.call(status == 401, "MFA-required human token returned #{status}, expected 401")
     # Reach machine authorization with a valid synthetic non-MFA policy.
@@ -238,6 +242,16 @@ begin
     proof[:completed_retirement_rechecked] = true
     raise ActiveRecord::Rollback
   end
+rescue StandardError => error
+  frames = Array(error.backtrace_locations)
+  owned_frame = frames.find do |frame|
+    frame.path.match?(%r{(?:\A|/)(?:service-identity-integration\.rb\z|bootstrap-runtime\.rb\z|lib/wasalx/|app/(?:controllers/api/v1|models)/wasalx_)})
+  end
+  locations = [frames.first, owned_frame].compact.uniq.map { |frame| "#{File.basename(frame.path)}:#{frame.lineno}" }
+  message = error.message.lines.first.to_s.chomp
+  diagnostic_secrets.compact.reject(&:empty?).each { |secret| message = message.gsub(secret, '[FILTERED]') }
+  warn "#{error.class}: #{message} (#{locations.join(', ')})"
+  exit 1
 ensure
   Wasalx::Client.define_singleton_method(:post, original_post)
   UserInfo.current_user_id = original_actor

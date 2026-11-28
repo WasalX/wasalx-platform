@@ -237,6 +237,24 @@ test("package verification uses the installed archive to confirm frontend files"
   assert.match(backend.stderr, /WasalX frontend package files are not registered/u);
 });
 
+test("the service identity fixture reports the Ruby failure location and filters credentials", async () => {
+  const source = (await readFile(path.join(workspace, "tests/zammad-service-identity-integration.rb"), "utf8")).replace(/\r\n/gu, "\n");
+  const start = source.lastIndexOf("\nrescue StandardError => error\n");
+  const end = source.indexOf("\nensure\n", start);
+  assert.ok(start >= 0 && end > start, "The service identity fixture must report runner failures");
+  const result = spawnSync("ruby", ["-e", `
+    diagnostic_secrets = ['synthetic-diagnostic-token']
+    fail_request = -> { eval("raise NoMethodError, 'Invalid response synthetic-diagnostic-token'", binding, 'native-transport.rb', 12) }
+    begin
+      eval('fail_request.call', binding, 'service-identity-integration.rb', 34)
+    ${source.slice(start, end)}
+    end
+  `], { encoding: "utf8", timeout: 10_000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stderr.trim(), "NoMethodError: Invalid response [FILTERED] (native-transport.rb:12, service-identity-integration.rb:34)");
+});
+
 test("the exact-image gate proves rollback and every compiled Zammad extension surface", async () => {
   const gate = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
   assert.match(gate, /await installPackage\("Install the browser fixture's predecessor add-on", "zammad-package-predecessor"\);/u);
