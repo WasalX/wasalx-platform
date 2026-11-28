@@ -20,6 +20,8 @@ import { prepareMailboxFixture } from "../scripts/contracts/prepare-mailbox-tls-
 import AxeBuilder from "@axe-core/playwright";
 import { chromium, expect } from "@playwright/test";
 
+const compatibilityPart = process.env.WASALX_ZAMMAD_COMPATIBILITY_PART ?? "all";
+assert(["all", "browser", "native"].includes(compatibilityPart), "Invalid Zammad compatibility part");
 const image = process.env.WASALX_ZAMMAD_TEST_IMAGE;
 const imagePattern = /^[a-z0-9][a-z0-9._/:@-]{1,255}$/iu;
 if (!image || !imagePattern.test(image)) throw new Error("WASALX_ZAMMAD_TEST_IMAGE is required");
@@ -364,6 +366,135 @@ function capturePageErrors(page) {
   page.on("pageerror", (error) => keep({ kind: "pageerror", name: error?.name ?? null,
     message: String(error?.message ?? error).slice(0, 200),
     frame: String(error?.stack ?? "").split(/\r?\n/u).find((line) => line.trim().startsWith("at "))?.trim().slice(0, 200) ?? null }));
+}
+
+async function assertCandidateSource(source) {
+  const expectedCommit = process.env.GITHUB_SHA ?? execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" }).trim();
+  const expectedTree = execFileSync("git", ["rev-parse", `${expectedCommit}^{tree}`], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" }).trim();
+  const catalog = JSON.parse(await readFile(join(process.cwd(), requiredOperatorInput("WASALX_IMAGE_CATALOG")), "utf8"));
+  assert.equal(source.candidate_commit_sha, expectedCommit);
+  assert.equal(source.candidate_tree_sha, expectedTree);
+  assert.equal(source.native_package_sha256, catalog.tenantProvisioning.package.sha256);
+  assert.equal(source.package_version, catalog.tenantProvisioning.package.version);
+}
+
+async function runNativeChecks({ directory, project, evidenceDirectory, privateNative, mailboxFixture, soleGroupProof }) {
+  await dockerAsync(directory, project, "stop", "zammad-nginx", "zammad-websocket", "zammad-railsserver");
+  await dockerAsync(directory, project, "up", "--detach", "--wait", "--wait-timeout", "60", "mailbox-tls-fixture");
+  const nativeSource = await readFile(join(process.cwd(), "tests/portal-workspace-native.rb"));
+  const nativeInitializeSource = await readFile(join(process.cwd(), ".zammad-addon/tests/portal-service-initialize-native.rb"));
+  const nativeIdentitySource = await readFile(join(process.cwd(), ".zammad-addon/tests/portal-service-identity-native.rb"));
+  const nativeTeamSource = await readFile(join(process.cwd(), "tests/team-admin-native.rb"));
+  const nativeIdentityRaceSource = await readFile(join(process.cwd(), ".zammad-addon/tests/portal-service-identity-race-native.rb"));
+  const nativeRaceSource = await readFile(join(process.cwd(), "tests/team-admin-race-native.rb"));
+  const nativeMailboxSource = await readFile(join(process.cwd(), "tests/mailbox-admin-native.rb"));
+  const nativeTlsSource = await readFile(join(process.cwd(), "tests/mailbox-driver-tls-native.rb"));
+  const nativeScripts = join(directory, "native-scripts");
+  const nativeMount = "/run/wasalx-native-scripts";
+  const driverName = "native-diagnostics.rb";
+  const mailboxName = "mailbox-admin-native.rb";
+  const driverPath = `${nativeMount}/${driverName}`;
+  const mailboxPath = `${nativeMount}/${mailboxName}`;
+  await mkdir(nativeScripts, { mode: 0o700 });
+  await writeFile(join(nativeScripts, mailboxName), nativeMailboxSource, { mode: 0o600 });
+  // Linux bounds each argument and environment entry, including encoded Ruby sources.
+  await writeFile(join(nativeScripts, driverName),
+    `require 'base64'; ENV['WASALX_NATIVE_DIAGNOSTIC'] = 'true'
+     Module.new.module_eval(Base64.decode64('${nativeInitializeSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'portal-service-initialize-native.rb')
+     Module.new.module_eval(Base64.decode64('${nativeIdentitySource.toString("base64")}').force_encoding(Encoding::UTF_8), 'portal-service-identity-native.rb')
+     eval(Base64.decode64('${nativeSource.toString("base64")}').force_encoding(Encoding::UTF_8), TOPLEVEL_BINDING, 'portal-workspace-native.rb')
+     saved = JSON.parse(File.read('/var/tmp/portal-workspace-fixture.json'))
+     ENV['WASALX_ADMIN_TEST_MODE'] = 'simulated'
+     ENV['WASALX_ADMIN_TEST_OWNER'] = WasalxMembership.find(saved.fetch('owner')).portal_user_id
+     ENV['WASALX_ADMIN_TEST_MEMBER'] = WasalxMembership.find(saved.fetch('agent')).portal_user_id
+     Module.new.module_eval(Base64.decode64('${nativeIdentityRaceSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'portal-service-identity-race-native.rb')
+     Module.new.module_eval(Base64.decode64('${nativeTeamSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'team-admin-native.rb')
+     Module.new.module_eval(Base64.decode64('${nativeRaceSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'team-admin-race-native.rb')
+     ENV['WASALX_ADMIN_TLS_TRUST_MODE'] = 'trusted'
+     Module.new.module_eval(Base64.decode64('${nativeTlsSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'mailbox-driver-tls-native.rb')`, { mode: 0o600 });
+  // The host runner UID can differ from the Zammad image's UID.
+  await privateNative("run", "--rm", "--no-deps", "--user", "0:0", "--entrypoint", "chown",
+    "--volume", `${nativeScripts}:${nativeMount}:rw`, "zammad-package", "1000:1000", driverPath, mailboxPath);
+  const nativeOutput = await privateNative("run", "--rm", "--no-deps",
+    "--volume", `${join(nativeScripts, driverName)}:${driverPath}:ro`,
+    "--volume", `${join(nativeScripts, mailboxName)}:${mailboxPath}:ro`,
+    "--env", "WASALX_TEST_ISOLATED=1", "--env", `WASALX_NATIVE_MAILBOX_TEST_PATH=${mailboxPath}`,
+    "zammad-package", "bundle", "exec", "rails", "runner", driverPath);
+  assert.match(nativeOutput, /"fixture":"owner-service-initialize"/);
+  assert.match(nativeOutput, /"fixture":"fresh-service-identity"/);
+  const nativeInitializeProof = JSON.parse(nativeOutput.split("\n").find(line => line.startsWith('{"fixture":"owner-service-initialize"')) ?? "");
+  const nativeFreshProof = JSON.parse(nativeOutput.split("\n").find(line => line.startsWith('{"fixture":"fresh-service-identity"')) ?? "");
+  for (const proof of [nativeInitializeProof, nativeFreshProof])
+    for (const [key, value] of Object.entries(proof)) if (key !== "fixture") assert.equal(value, true, key);
+
+  assert.match(nativeOutput, /Service identity two-connection cancellation race passed; committed fixture cleaned\./);
+  assert.match(nativeOutput, /Team administration native regression passed; fixture changes rolled back\./);
+  assert.match(nativeOutput, /Team administration two-connection grant race passed; committed fixture cleaned\./);
+  assert.match(nativeOutput, /Mailbox administration TLS\/native regression passed; database fixture rolled back\./);
+  const trustedTls = JSON.parse(nativeOutput.split("\n").find(line => line.startsWith('{"mode":"SIMULATED","boundary":"NATIVE_MAILBOX_TLS"')) ?? "");
+  assert.equal(trustedTls.trust_mode, "trusted");
+  assert.equal(trustedTls.check_count, 10);
+  assert.ok(trustedTls.proof.every(row => row.result === "PASS"));
+  const untrustedOutput = await privateNative("run", "--rm", "--no-deps", "--env", "WASALX_ADMIN_TLS_TRUST_MODE=untrusted",
+    "--env", "SSL_CERT_FILE=/run/wasalx-mailbox-fixture/untrusted-ca.crt", "zammad-package", "bundle", "exec", "rails", "runner",
+    `require 'base64'
+     ENV['WASALX_ADMIN_TEST_OWNER'] = Wasalx::ServiceIdentity.receipt.fetch('human_portal_user_id')
+     Module.new.module_eval(Base64.decode64('${nativeTlsSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'mailbox-driver-tls-native.rb')`);
+  const untrustedTls = JSON.parse(untrustedOutput.split("\n").find(line => line.startsWith('{"mode":"SIMULATED","boundary":"NATIVE_MAILBOX_TLS"')) ?? "");
+  assert.equal(untrustedTls.trust_mode, "untrusted");
+  assert.equal(untrustedTls.check_count, 4);
+  assert.ok(untrustedTls.proof.every(row => row.result === "PASS"));
+  const nativeProof = JSON.parse(nativeOutput.split("\n").find(line => line.startsWith('{"mode":"isolated-native-diagnostic"')) ?? "");
+  await assertCandidateSource(nativeProof.source);
+  assert.deepEqual(nativeProof.failures, []);
+  await writeFile(join(evidenceDirectory, "portal-service-identity.json"), JSON.stringify({ evidenceMode: "simulated", image, source: nativeProof.source,
+    ownerConversion: nativeInitializeProof, fresh: nativeFreshProof, cancellationRace: { independentConnections: true, cancelFirstFenced: true, admittedEffectPreserved: true,
+      assertion: "Service identity two-connection cancellation race passed; committed fixture cleaned." } }, null, 2));
+  assert.deepEqual(soleGroupProof.source, nativeProof.source);
+  assert.deepEqual([...nativeProof.proof].sort(), [
+    "native-team-read-write-and-channel-boundaries",
+    "article-and-attachment-authorization",
+    "native-receipt-replay-conflict-and-terminal-cancellation",
+    "native-public-article-callback-and-single-delivery-admission",
+    "postgres-concurrent-replay-and-stale-version-fence",
+    "native-email-reply-and-unsupported-channel-in-email-team",
+    "native-assignment-state-and-ineligible-owner",
+    "native-handoff-and-internal-note-boundaries",
+    "native-effect-and-receipt-rollback",
+    "native-shared-group-workflow-and-read-only-replay",
+    "native-ticket-create-options-idempotency-and-absence-fence",
+    "native-ticket-create-cancel-race-and-receipt-rollback",
+    "native-ticket-transfer-create-workflow-and-email-driver",
+    "native-full-article-text-bounds-version-and-policy",
+    "native-ticket-upload-ownership-target-and-selected-set",
+    "native-attachment-only-group-reply-keeps-empty-caption",
+    "native-group-receipt-fences-races-and-savepoints",
+    "native-binary-staging-target-ownership-and-idempotent-retry",
+    "native-portal-preview-reuses-route-and-does-not-admit-effects",
+    "native-portal-cache-one-hour-expiry-and-scoped-cleanup",
+    "native-inline-customer-create-reuse-and-identity-boundaries",
+    "native-inline-customer-uniqueness-savepoint-and-receipt-rollback",
+    "native-inline-customer-create-workflow-is-enforced",
+    "native-privileged-expiry-after-lock-retains-true-denials",
+    "current-membership-and-assurance-denials",
+    "native-backend-health-has-no-operator-content",
+    "wasalx-mail-default-reconciliation-preserves-native-contract",
+    "wasalx-mail-links-through-native-renderer",
+    "native-mailbox-administration-tls",
+    "privacy-exact-friendly-target-current-native-policy-and-selection-race",
+  ].sort());
+  for (const tlsProof of [trustedTls, untrustedTls]) {
+    assert.deepEqual(tlsProof.source, nativeProof.source);
+    await writeFile(join(evidenceDirectory, `portal-native-mail-tls-${tlsProof.trust_mode}.json`), JSON.stringify({ evidenceMode: "simulated", image,
+      ...tlsProof, testSha256: createHash("sha256").update(nativeTlsSource).digest("hex"), certificates: mailboxFixture.certificates.map(({ name, fingerprint256, validTo }) => ({ name, fingerprint256, validTo })) }, null, 2));
+  }
+  await writeFile(join(evidenceDirectory, "portal-native-administration.json"), JSON.stringify({ evidenceMode: "simulated", image, source: nativeProof.source,
+    proof: ["native-team-administration", "native-two-connection-grant-cas", "native-mailbox-administration-tls"],
+    tests: [nativeTeamSource, nativeRaceSource, nativeMailboxSource].map(source => createHash("sha256").update(source).digest("hex")) }, null, 2));
+  await writeFile(join(evidenceDirectory, "portal-native-workspace.json"), JSON.stringify({
+    evidenceMode: "simulated", image, ...nativeProof,
+    testSha256: createHash("sha256").update(nativeSource).digest("hex"),
+  }, null, 2));
 }
 
 test("package upgrade, route, and group workspace operate in the immutable Zammad image", { timeout: 1_800_000 }, async (t) => {
@@ -1209,6 +1340,12 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.equal(JSON.parse(deletedStage.split("\n").find((line) => line.startsWith("{")) ?? "").present, false);
     state.links.push({ messageId: existingMessageId, ticketId: seeded.ticket_id, articleId: seeded.article_id });
     state.links.push({ messageId: closedMessageId, ticketId: seeded.closed_ticket_id, articleId: seeded.closed_article_id });
+
+    await assertCandidateSource(soleGroupProof.source);
+    if (compatibilityPart === "native") {
+      await runNativeChecks({ directory, project, evidenceDirectory, privateNative, mailboxFixture, soleGroupProof });
+      return;
+    }
 
     browser = await chromium.launch({ headless: true });
     const signIn = async (page, username, loginPassword) => {
@@ -2756,128 +2893,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     // The final isolated fixture changes service ownership; no browser work may follow it.
     await browser.close();
     browser = undefined;
-    await dockerAsync(directory, project, "stop", "zammad-nginx", "zammad-websocket", "zammad-railsserver");
-    await dockerAsync(directory, project, "up", "--detach", "--wait", "--wait-timeout", "60", "mailbox-tls-fixture");
-    const nativeSource = await readFile(join(process.cwd(), "tests/portal-workspace-native.rb"));
-    const nativeInitializeSource = await readFile(join(process.cwd(), ".zammad-addon/tests/portal-service-initialize-native.rb"));
-    const nativeIdentitySource = await readFile(join(process.cwd(), ".zammad-addon/tests/portal-service-identity-native.rb"));
-    const nativeTeamSource = await readFile(join(process.cwd(), "tests/team-admin-native.rb"));
-    const nativeIdentityRaceSource = await readFile(join(process.cwd(), ".zammad-addon/tests/portal-service-identity-race-native.rb"));
-    const nativeRaceSource = await readFile(join(process.cwd(), "tests/team-admin-race-native.rb"));
-    const nativeMailboxSource = await readFile(join(process.cwd(), "tests/mailbox-admin-native.rb"));
-    const nativeTlsSource = await readFile(join(process.cwd(), "tests/mailbox-driver-tls-native.rb"));
-    const nativeScripts = join(directory, "native-scripts");
-    const nativeMount = "/run/wasalx-native-scripts";
-    const driverName = "native-diagnostics.rb";
-    const mailboxName = "mailbox-admin-native.rb";
-    const driverPath = `${nativeMount}/${driverName}`;
-    const mailboxPath = `${nativeMount}/${mailboxName}`;
-    await mkdir(nativeScripts, { mode: 0o700 });
-    await writeFile(join(nativeScripts, mailboxName), nativeMailboxSource, { mode: 0o600 });
-    // Linux bounds each argument and environment entry, including encoded Ruby sources.
-    await writeFile(join(nativeScripts, driverName),
-      `require 'base64'; ENV['WASALX_NATIVE_DIAGNOSTIC'] = 'true'
-       Module.new.module_eval(Base64.decode64('${nativeInitializeSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'portal-service-initialize-native.rb')
-       Module.new.module_eval(Base64.decode64('${nativeIdentitySource.toString("base64")}').force_encoding(Encoding::UTF_8), 'portal-service-identity-native.rb')
-       eval(Base64.decode64('${nativeSource.toString("base64")}').force_encoding(Encoding::UTF_8), TOPLEVEL_BINDING, 'portal-workspace-native.rb')
-       saved = JSON.parse(File.read('/var/tmp/portal-workspace-fixture.json'))
-       ENV['WASALX_ADMIN_TEST_MODE'] = 'simulated'
-       ENV['WASALX_ADMIN_TEST_OWNER'] = WasalxMembership.find(saved.fetch('owner')).portal_user_id
-       ENV['WASALX_ADMIN_TEST_MEMBER'] = WasalxMembership.find(saved.fetch('agent')).portal_user_id
-       Module.new.module_eval(Base64.decode64('${nativeIdentityRaceSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'portal-service-identity-race-native.rb')
-       Module.new.module_eval(Base64.decode64('${nativeTeamSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'team-admin-native.rb')
-       Module.new.module_eval(Base64.decode64('${nativeRaceSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'team-admin-race-native.rb')
-       ENV['WASALX_ADMIN_TLS_TRUST_MODE'] = 'trusted'
-       Module.new.module_eval(Base64.decode64('${nativeTlsSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'mailbox-driver-tls-native.rb')`, { mode: 0o600 });
-    // The host runner UID can differ from the Zammad image's UID.
-    await privateNative("run", "--rm", "--no-deps", "--user", "0:0", "--entrypoint", "chown",
-      "--volume", `${nativeScripts}:${nativeMount}:rw`, "zammad-package", "1000:1000", driverPath, mailboxPath);
-    const nativeOutput = await privateNative("run", "--rm", "--no-deps",
-      "--volume", `${join(nativeScripts, driverName)}:${driverPath}:ro`,
-      "--volume", `${join(nativeScripts, mailboxName)}:${mailboxPath}:ro`,
-      "--env", "WASALX_TEST_ISOLATED=1", "--env", `WASALX_NATIVE_MAILBOX_TEST_PATH=${mailboxPath}`,
-      "zammad-package", "bundle", "exec", "rails", "runner", driverPath);
-    assert.match(nativeOutput, /"fixture":"owner-service-initialize"/);
-    assert.match(nativeOutput, /"fixture":"fresh-service-identity"/);
-    const nativeInitializeProof = JSON.parse(nativeOutput.split("\n").find(line => line.startsWith('{"fixture":"owner-service-initialize"')) ?? "");
-    const nativeFreshProof = JSON.parse(nativeOutput.split("\n").find(line => line.startsWith('{"fixture":"fresh-service-identity"')) ?? "");
-    for (const proof of [nativeInitializeProof, nativeFreshProof])
-      for (const [key, value] of Object.entries(proof)) if (key !== "fixture") assert.equal(value, true, key);
-
-    assert.match(nativeOutput, /Service identity two-connection cancellation race passed; committed fixture cleaned\./);
-    assert.match(nativeOutput, /Team administration native regression passed; fixture changes rolled back\./);
-    assert.match(nativeOutput, /Team administration two-connection grant race passed; committed fixture cleaned\./);
-    assert.match(nativeOutput, /Mailbox administration TLS\/native regression passed; database fixture rolled back\./);
-    const trustedTls = JSON.parse(nativeOutput.split("\n").find(line => line.startsWith('{"mode":"SIMULATED","boundary":"NATIVE_MAILBOX_TLS"')) ?? "");
-    assert.equal(trustedTls.trust_mode, "trusted");
-    assert.equal(trustedTls.check_count, 10);
-    assert.ok(trustedTls.proof.every(row => row.result === "PASS"));
-    const untrustedOutput = await privateNative("run", "--rm", "--no-deps", "--env", "WASALX_ADMIN_TLS_TRUST_MODE=untrusted",
-      "--env", "SSL_CERT_FILE=/run/wasalx-mailbox-fixture/untrusted-ca.crt", "zammad-package", "bundle", "exec", "rails", "runner",
-      `require 'base64'
-       ENV['WASALX_ADMIN_TEST_OWNER'] = Wasalx::ServiceIdentity.receipt.fetch('human_portal_user_id')
-       Module.new.module_eval(Base64.decode64('${nativeTlsSource.toString("base64")}').force_encoding(Encoding::UTF_8), 'mailbox-driver-tls-native.rb')`);
-    const untrustedTls = JSON.parse(untrustedOutput.split("\n").find(line => line.startsWith('{"mode":"SIMULATED","boundary":"NATIVE_MAILBOX_TLS"')) ?? "");
-    assert.equal(untrustedTls.trust_mode, "untrusted");
-    assert.equal(untrustedTls.check_count, 4);
-    assert.ok(untrustedTls.proof.every(row => row.result === "PASS"));
-    const nativeProof = JSON.parse(nativeOutput.split("\n").find(line => line.startsWith('{"mode":"isolated-native-diagnostic"')) ?? "");
-    const expectedCommit = process.env.GITHUB_SHA ?? execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" }).trim();
-    const expectedTree = execFileSync("git", ["rev-parse", `${expectedCommit}^{tree}`], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" }).trim();
-    const catalog = JSON.parse(await readFile(join(process.cwd(), requiredOperatorInput("WASALX_IMAGE_CATALOG")), "utf8"));
-    assert.equal(nativeProof.source.candidate_commit_sha, expectedCommit);
-    assert.equal(nativeProof.source.candidate_tree_sha, expectedTree);
-    assert.equal(nativeProof.source.native_package_sha256, catalog.tenantProvisioning.package.sha256);
-    assert.equal(nativeProof.source.package_version, catalog.tenantProvisioning.package.version);
-    assert.deepEqual(nativeProof.failures, []);
-    await writeFile(join(evidenceDirectory, "portal-service-identity.json"), JSON.stringify({ evidenceMode: "simulated", image, source: nativeProof.source,
-      ownerConversion: nativeInitializeProof, fresh: nativeFreshProof, cancellationRace: { independentConnections: true, cancelFirstFenced: true, admittedEffectPreserved: true,
-        assertion: "Service identity two-connection cancellation race passed; committed fixture cleaned." } }, null, 2));
-    assert.deepEqual(soleGroupProof.source, nativeProof.source);
-    assert.deepEqual([...nativeProof.proof].sort(), [
-      "native-team-read-write-and-channel-boundaries",
-      "article-and-attachment-authorization",
-      "native-receipt-replay-conflict-and-terminal-cancellation",
-      "native-public-article-callback-and-single-delivery-admission",
-      "postgres-concurrent-replay-and-stale-version-fence",
-      "native-email-reply-and-unsupported-channel-in-email-team",
-      "native-assignment-state-and-ineligible-owner",
-      "native-handoff-and-internal-note-boundaries",
-      "native-effect-and-receipt-rollback",
-      "native-shared-group-workflow-and-read-only-replay",
-      "native-ticket-create-options-idempotency-and-absence-fence",
-      "native-ticket-create-cancel-race-and-receipt-rollback",
-      "native-ticket-transfer-create-workflow-and-email-driver",
-      "native-full-article-text-bounds-version-and-policy",
-      "native-ticket-upload-ownership-target-and-selected-set",
-      "native-attachment-only-group-reply-keeps-empty-caption",
-      "native-group-receipt-fences-races-and-savepoints",
-      "native-binary-staging-target-ownership-and-idempotent-retry",
-      "native-portal-preview-reuses-route-and-does-not-admit-effects",
-      "native-portal-cache-one-hour-expiry-and-scoped-cleanup",
-      "native-inline-customer-create-reuse-and-identity-boundaries",
-      "native-inline-customer-uniqueness-savepoint-and-receipt-rollback",
-      "native-inline-customer-create-workflow-is-enforced",
-      "native-privileged-expiry-after-lock-retains-true-denials",
-      "current-membership-and-assurance-denials",
-      "native-backend-health-has-no-operator-content",
-      "wasalx-mail-default-reconciliation-preserves-native-contract",
-      "wasalx-mail-links-through-native-renderer",
-      "native-mailbox-administration-tls",
-      "privacy-exact-friendly-target-current-native-policy-and-selection-race",
-    ].sort());
-    for (const tlsProof of [trustedTls, untrustedTls]) {
-      assert.deepEqual(tlsProof.source, nativeProof.source);
-      await writeFile(join(evidenceDirectory, `portal-native-mail-tls-${tlsProof.trust_mode}.json`), JSON.stringify({ evidenceMode: "simulated", image,
-        ...tlsProof, testSha256: createHash("sha256").update(nativeTlsSource).digest("hex"), certificates: mailboxFixture.certificates.map(({ name, fingerprint256, validTo }) => ({ name, fingerprint256, validTo })) }, null, 2));
-    }
-    await writeFile(join(evidenceDirectory, "portal-native-administration.json"), JSON.stringify({ evidenceMode: "simulated", image, source: nativeProof.source,
-      proof: ["native-team-administration", "native-two-connection-grant-cas", "native-mailbox-administration-tls"],
-      tests: [nativeTeamSource, nativeRaceSource, nativeMailboxSource].map(source => createHash("sha256").update(source).digest("hex")) }, null, 2));
-    await writeFile(join(evidenceDirectory, "portal-native-workspace.json"), JSON.stringify({
-      evidenceMode: "simulated", image, ...nativeProof,
-      testSha256: createHash("sha256").update(nativeSource).digest("hex"),
-    }, null, 2));
+    if (compatibilityPart === "all") await runNativeChecks({ directory, project, evidenceDirectory, privateNative, mailboxFixture, soleGroupProof });
   } catch (error) {
     primaryError = error;
   } finally {
