@@ -275,6 +275,22 @@ def durable_replace(path, data):
         os.close(fd)
 
 
+def sign_receipt(data, key, directory):
+    env = command_env(directory)
+    public_key = subprocess.check_output(
+        ["ssh-keygen", "-y", "-f", key], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        timeout=10, env=env).split()
+    if len(public_key) < 2 or public_key[0] != b"ssh-ed25519":
+        raise ValueError("receipt key must be Ed25519")
+    fingerprint = hashlib.sha256(base64.b64decode(public_key[1], validate=True)).digest()
+    key_id = "SHA256:" + base64.b64encode(fingerprint).decode("ascii").rstrip("=")
+    data = {**data, "signer": {"key_id": key_id, "alg": "ed25519"}}
+    signature = subprocess.check_output(
+        ["ssh-keygen", "-Y", "sign", "-f", key, "-n", "wasalx-dev-receipt"],
+        input=json_bytes(data), stderr=subprocess.DEVNULL, timeout=10, env=env)
+    return {**data, "signature": base64.b64encode(signature).decode("ascii")}
+
+
 class Outbox:
     def __init__(self, directory, key):
         self.directory, self.key = directory, key
@@ -299,20 +315,11 @@ class Outbox:
     def add(self, handover):
         if handover["tag"] in self.tags:
             raise ValueError("receipt already exists")
-        public_key = subprocess.check_output(
-            ["ssh-keygen", "-y", "-f", self.key], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=10, env=command_env(self.directory)).split()
-        if len(public_key) < 2 or public_key[0] != b"ssh-ed25519":
-            raise ValueError("receipt key must be Ed25519")
-        fingerprint = hashlib.sha256(base64.b64decode(public_key[1], validate=True)).digest()
-        key_id = "SHA256:" + base64.b64encode(fingerprint).decode("ascii").rstrip("=")
         sequence = self.seq + 1
-        data = {**handover, "receipt": {"seq": sequence, "prev_hash": self.last, "produced_utc": stamp()},
-                "signer": {"key_id": key_id, "alg": "ed25519"}}
-        signature = subprocess.check_output(
-            ["ssh-keygen", "-Y", "sign", "-f", self.key, "-n", "wasalx-dev-receipt"],
-            input=json_bytes(data), stderr=subprocess.DEVNULL, timeout=10, env=command_env(self.directory))
-        data["signature"] = base64.b64encode(signature).decode("ascii")
+        data = sign_receipt(
+            {**handover, "receipt": {"seq": sequence, "prev_hash": self.last, "produced_utc": stamp()}},
+            self.key, self.directory,
+        )
         validate_handover(data)
         raw = json_bytes(data)
         durable_replace(self.directory / f"{sequence:020}.json", raw)

@@ -5,12 +5,14 @@ import argparse
 import base64
 from contextlib import redirect_stderr
 from copy import deepcopy
+import fcntl
 from hashlib import sha256
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import subprocess
 import sys
 import tempfile
@@ -557,6 +559,133 @@ class PullTest(unittest.TestCase):
         self.assertEqual(json.loads((bundle / "pull-config.json").read_bytes()).keys(), agent.CONFIG_FIELDS)
         with self.assertRaises(ValueError):
             render.render_pull({**identity, "mode": "unattended"}, self.work / "bad")
+
+
+class SealTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        self.job = self.work / "job"
+        self.staging = self.job / "staging"
+        self.job.mkdir(mode=0o700)
+        self.staging.mkdir(mode=0o700)
+        self.source = self.work / "source"
+        self.source.mkdir(mode=0o700)
+        self.sealer = HERE / "seal-install.py"
+        local = run_path(str(self.sealer))
+        self.native_files = local["NATIVE_STAGE"]
+        self.git("init", "-q")
+        for name in ("render.py", *(f"templates/{name}" for name in (*render.SCRIPTS, *render.HOST_SCRIPTS))):
+            destination = self.source / "scripts/dev-install" / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes((HERE / name).read_bytes())
+        self.git("add", "scripts")
+        self.git("commit", "-qm", "Candidate render kit")
+        self.commit, self.tree = self.git("rev-parse", "HEAD", "HEAD^{tree}").decode().splitlines()
+        self.output = self.work / "sealed"
+        lock_directory = self.work / "lock"
+        lock_directory.mkdir(mode=0o700)
+        self.lock = lock_directory / "dev-step"
+        self.lock.touch()
+        self.key = self.work / "seal-key"
+        pull_key = self.work / "pull-key"
+        for path in (self.key, pull_key):
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", path], check=True)
+        manifest = RAW.replace(COMMIT.encode(), self.commit.encode()).replace(TREE.encode(), self.tree.encode())
+        offer = agent.handover(agent.GitHub(PublicAPI().open), TAG, COMMIT, TREE, agent.content_digest(manifest),
+                               {"run_id": 2, "attempt": 4, "census": "PASS"}, PRODUCT_REFS)
+        outbox = self.work / "handover-outbox"
+        agent.Outbox(outbox, pull_key).add(offer | {"commit": self.commit, "tree": self.tree})
+        self.verified = next(outbox.glob("*.json")).read_bytes()
+        (self.job / "verified.json").write_bytes(self.verified)
+        for name in self.native_files:
+            (self.staging / name).write_bytes(manifest if name == "images-manifest.json" else b"fixture\n")
+        (self.staging / "DEV-SHA256SUMS").write_text("".join(
+            f"{sha256((self.staging / name).read_bytes()).hexdigest()}  {name}\n" for name in self.native_files
+        ))
+        original = b"[Service]\n"
+        (self.job / "original-dropin.conf").write_bytes(original)
+        (self.job / "restore-proof.json").write_bytes(b'{"result":"PASS"}')
+        (self.job / "host-export.json").write_bytes(b'{"result":"PASS"}')
+        (self.job / "host-staging.log").write_bytes(b"2000-01-01T00:00:00Z HOST_STAGING_PASS images=21\n")
+        self.host = self.work / "host-identity.json"
+        identity = json.loads((HERE / "fixtures/host-identity.example.json").read_bytes())
+        self.host.write_text(json.dumps(identity | {"DEV_STEP_LOCK": str(self.lock), "DISK_STATE": str(self.work),
+                                                    "DEV_STEP_RECORD": str(self.work / "custody/dev-step.run"),
+                                                    "ORIGINAL_SHA": sha256(original).hexdigest()}))
+        (self.work / "custody").mkdir(mode=0o700)
+        guest = self.work / "guest-identity.json"
+        guest.write_bytes((HERE / "fixtures/identity.example.json").read_bytes())
+        for path in (guest, self.host):
+            path.chmod(0o600)
+        self.args = [
+            sys.executable, "-I", "-B", self.sealer, "--job", self.job, "--source", self.source,
+            "--guest-identity", guest, "--host-identity", self.host, "--output", self.output,
+            "--seal-key", self.key, "--run-id", "20000101T000000Z", "--env-sha256", "e" * 64,
+            "--verified-sha256", sha256(self.verified).hexdigest(),
+        ]
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", self.source, "-c", "user.name=Fixture",
+                                        "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false",
+                                        *args], stderr=subprocess.DEVNULL, env=os.environ | {
+                                            "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
+                                            "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
+                                        })
+
+    def invoke(self):
+        return subprocess.run(
+            ["bash", "-c", 'export DEV_STEP_LOCK="$1"; source "$2"; shift 2; dev_step_flock; exec "$@"',
+             "fixture", self.lock, HERE / "templates/dev-step-lock.sh", *self.args],
+            text=True, capture_output=True, timeout=30,
+        )
+
+    def test_d1_handover_creates_native_packets_and_a_signed_seal(self):
+        result = self.invoke()
+        self.assertEqual((result.returncode, result.stdout), (0, "STAGED/SEALED\n"), result.stderr)
+        seal = json.loads((self.output / "seal.json").read_bytes())
+        self.assertEqual((seal["status"], seal["tag"], seal["commit"], seal["tree"]),
+                         ("STAGED/SEALED", TAG, self.commit, self.tree))
+        self.assertEqual(seal["receipt"]["prev_hash"], agent.content_digest(self.verified))
+        allowed, signature = self.work / "allowed", self.work / "signature"
+        allowed.write_bytes(b"wasalx-dev-seal " + self.key.with_suffix(".pub").read_bytes())
+        signature.write_bytes(base64.b64decode(seal.pop("signature"), validate=True))
+        subprocess.run(["ssh-keygen", "-Y", "verify", "-n", "wasalx-dev-receipt", "-I", "wasalx-dev-seal",
+                        "-f", allowed, "-s", signature], input=agent.json_bytes(seal), check=True)
+        for name in ("guest", "host", "staging", "evidence"):
+            directory = self.output / name
+            sums = "DEV-SHA256SUMS" if name == "staging" else "SHA256SUMS"
+            self.assertEqual(seal["sha256"][name], sha256((directory / sums).read_bytes()).hexdigest())
+            subprocess.run(["sha256sum", "-c", "--strict", "--quiet", sums], cwd=directory, check=True)
+        self.assertIn(f"export STAGING={self.output}/staging\n",
+                      (self.output / "host/host.env").read_text())
+        self.assertEqual((self.output / "host/overlay-action.sh").read_bytes(),
+                         (self.output / "staging/overlay-action.sh").read_bytes())
+        self.assertNotEqual(self.invoke().returncode, 0)
+        self.assertEqual((self.output / "seal.json").read_bytes(), agent.json_bytes(
+            seal | {"signature": base64.b64encode(signature.read_bytes()).decode("ascii")}))
+
+    def test_busy_lock_and_corrupt_stage_publish_no_seal(self):
+        with self.lock.open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            busy = self.invoke()
+        self.assertEqual((busy.returncode, busy.stdout), (75, "HOLD_DEV_STEP_BUSY\n"))
+        self.assertFalse(self.output.exists())
+        (self.staging / "transfer.sh").write_bytes(b"changed after staging\n")
+        rejected = self.invoke()
+        self.assertEqual(rejected.returncode, 1)
+        self.assertIn("HOLD_DEV_INSTALL_SEAL", rejected.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_rejects_changed_handover_and_candidate(self):
+        verified = self.job / "verified.json"
+        verified.write_bytes(self.verified + b"\n")
+        self.assertEqual(self.invoke().returncode, 1)
+        verified.write_bytes(self.verified)
+        self.git("commit", "--allow-empty", "-qm", "Different candidate on the same tree")
+        self.assertEqual(self.invoke().returncode, 1)
+        self.assertFalse(self.output.exists())
 
 
 LIVE_COMMAND = "python3 -I -B scripts/dev-install/test_pull_agent.py --live"
