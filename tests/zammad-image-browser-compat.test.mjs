@@ -12,12 +12,13 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 
 import { assertNativeCompatibilityProjectEmpty, settleNativeCompatibility } from "./fixtures/native-compat-cleanup.mjs";
+import { startTicketTemplateFixture } from "./fixtures/zammad-ticket-template-fixture.mjs";
 
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { prepareMailboxFixture } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
 
 import AxeBuilder from "@axe-core/playwright";
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 
 const image = process.env.WASALX_ZAMMAD_TEST_IMAGE;
 const imagePattern = /^[a-z0-9][a-z0-9._/:@-]{1,255}$/iu;
@@ -49,6 +50,8 @@ const stagedUploadId = "15000000-0000-4000-8000-000000000001";
 const staleUploadId = "15000000-0000-4000-8000-000000000002";
 const serviceToken = "wasalx-zammad-compat-service-token";
 const restrictedToken = "wasalx-zammad-compat-restricted-token";
+const templateRecipient = "12125550104";
+const signingSecret = "wasalx-zammad-compat-jwt-secret";
 const modernEntryConfigPath = join(process.cwd(), "infra", "docker", "full", "zammad", "nginx-diagnostic-entry.conf");
 const compatibility = JSON.parse(await readFile(join(process.cwd(), "zammad-package", "compatibility-artifacts.json"), "utf8"));
 const packagePin = JSON.parse(await readFile(new URL("../zammad-addon.json", import.meta.url), "utf8"));
@@ -148,7 +151,7 @@ x-environment: &environment
   WASALX_PORTAL_URL: https://portal.compat.wasalx.invalid
   WASALX_TENANT_ID: ${tenantId}
   WASALX_ZAMMAD_INSTANCE_ID: ${instanceId}
-  WASALX_SERVICE_JWT_SECRET: wasalx-zammad-compat-jwt-secret
+  WASALX_SERVICE_JWT_SECRET: ${signingSecret}
 x-service: &service
   image: \${WASALX_ZAMMAD_TEST_IMAGE}
   environment: *environment
@@ -394,6 +397,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
   const fixtureEndpointAddress = fixtureEndpoint();
   let browser;
   let fixture;
+  let templateRuntime;
   let runnerConnected = false;
   let primaryError;
   const fixtureRequests = [];
@@ -401,12 +405,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
   const groupActorExpectations = new Map();
   const observedGroupActors = new Set();
   const state = { customerId: null, ticketId: null, ticketNumber: null, articleId: null, closedTicketId: null, closedTicketNumber: null, closedArticleId: null, links: [], requests: [], sentMessages: [], liveMessages: [] };
-  const template = { id: "341", name: "order_update", language: "ar", text: "طلب {{1}}",
-    parameterCount: 1, semanticSha256: "a".repeat(64) };
-  const templateDeliveryId = "14000000-0000-4000-8000-000000000098";
+  const templateSends = [];
   const fixtureMessageAt = "2026-08-20T10:00:00.000Z";
   const serviceWindowDuration = 24 * 60 * 60_000;
-  const templateWindowExpiry = new Date(Date.parse(fixtureMessageAt) + serviceWindowDuration).toISOString();
+  let templateWindowExpiry;
   const earlierDeliveryId = "14000000-0000-4000-8000-000000000097";
   try {
     const replyPreviewPath = "/internal/v1/zammad/reply-preview";
@@ -453,28 +455,23 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       }
       else if (request.method === "POST" && ["/internal/v1/zammad/ticket-templates/catalog",
         "/internal/v1/zammad/ticket-templates/send", "/internal/v1/zammad/ticket-templates/status"].includes(url.pathname)) {
+        assert.ok(templateRuntime, "The template API fixture must be ready");
         const payload = JSON.parse(raw);
-        assert.equal(claims.scope, "zammad:outbound");
         assert.equal(String(claims.zammad_user_id), state.templateAgentId);
-        assert.equal(payload.tenant_id, tenantId);
-        assert.equal(payload.connection_id, connectionId);
         assert.equal(payload.ticket_id, state.templateTicketId);
-        assert.equal(payload.group_id, "12125550104");
-        if (url.pathname.endsWith("/catalog")) {
-          value = { window: "CLOSED", templates: [template] };
-        } else if (url.pathname.endsWith("/status")) {
-          assert.equal(payload.request_token, state.templateToken);
-          if (payload.delivery_id !== undefined) assert.equal(payload.delivery_id, templateDeliveryId);
-          value = { delivery: { id: templateDeliveryId, state: state.templateStatus } };
-        } else {
-          assert.match(payload.request_token, /^[a-f0-9-]{36}$/u);
-          assert.equal(payload.template_id, template.id);
-          assert.equal(payload.template_sha256, template.semanticSha256);
-          assert.deepEqual(payload.parameters, ["42"]);
-          state.templateToken = payload.request_token;
-          state.templateStatus = "QUEUED";
-          value = { id: templateDeliveryId, state: "QUEUED" };
+        const result = await templateRuntime.inject({
+          method: "POST", url: url.pathname, payload: raw,
+          headers: {
+            authorization, "content-type": "application/json",
+            ...(request.headers["x-wasalx-zammad-groups"] === undefined ? {} :
+              { "x-wasalx-zammad-groups": request.headers["x-wasalx-zammad-groups"] }),
+          },
+        });
+        if (url.pathname.endsWith("/send")) {
+          templateSends.push({ payload, status: result.statusCode, body: result.json() });
         }
+        response.writeHead(result.statusCode, { "content-type": "application/json" }).end(result.body);
+        return;
       }
       else if (request.method === "POST" && url.pathname === replyPreviewPath) {
         const payload = JSON.parse(raw);
@@ -514,8 +511,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
           provider: "META", bot_state: "HUMAN", service_window_expires_at: templateWindowExpiry,
           // An unrelated older send updates the general panel while the
           // selected template is still queued.
-          delivery_id: state.templateToken ? earlierDeliveryId : null,
-          delivery_state: state.templateToken ? "FAILED_TERMINAL" : null, zammad_article_id: null,
+          delivery_id: templateSends.some(send => send.status === 201) ? earlierDeliveryId : null,
+          delivery_state: templateSends.some(send => send.status === 201) ? "FAILED_TERMINAL" : null, zammad_article_id: null,
         } : {}),
       };
       else if (request.method === "GET" && url.pathname === `/internal/v1/zammad/group-workspace/tickets/${state.ticketId}/message-context`) value = {
@@ -600,6 +597,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const rollbackPackagePath = join(directory, rollbackArtifact.path.split("/").at(-1));
     const mailboxFixture = await prepareMailboxFixture(directory);
     const composeDocument = parseYaml(compose(port, fixtureAddress.port, fixtureEndpointAddress.gateway, predecessorPackagePath, rollbackPackagePath), { merge: true });
+    const platformDbPort = runnerContainer ? 5432 : await availablePort();
+    if (!runnerContainer) composeDocument.services["zammad-postgresql"].ports = [`127.0.0.1:${platformDbPort}:5432`];
     composeDocument.services["mailbox-tls-fixture"] = mailboxFixture.service;
     composeDocument.networks = { default: {}, ...composeDocument.networks, ...mailboxFixture.networks };
     const nativeService = composeDocument.services["zammad-package"];
@@ -1811,6 +1810,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         direct_article.update_columns(message_id: nil, message_id_md5: nil)
         raise 'Empty native Message-ID fixture was not persisted' unless direct_article.reload.message_id.nil?
         puts JSON.generate(id: t.id, article_id: direct_article.id, message_id: direct_article.message_id,
+          customer_id: t.customer_id, number: t.number,
           ticket_created_at: t.reload.created_at.utc.iso8601(3), article_created_at: direct_article.created_at.utc.iso8601(3))
       `);
       const fixture = JSON.parse(seeded.split('\n').find(line => line.startsWith('{')));
@@ -1951,15 +1951,26 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     // Use a fresh META ticket so the preceding closed ticket and its form state stay intact.
     const templateTitle = 'Direct template ticket';
     const templateArticle = 'Direct template request';
-    const templateFixture = await seedDirectTicket({
-      title: templateTitle, participant: '12125550104', provider: 'META', article: templateArticle, createdAt: fixtureMessageAt,
+    await dockerAsync(directory, project, "exec", "-T", "zammad-postgresql", "createdb", "-U", "zammad", "wasalx_ticket_templates");
+    const platformDbHost = runnerContainer ? "zammad-postgresql" : "127.0.0.1";
+    templateRuntime = await startTicketTemplateFixture(t, {
+      adminUrl: `postgresql://zammad:zammad-compat-db@${platformDbHost}:${platformDbPort}/wasalx_ticket_templates`,
+      directory, tenantId, instanceId, connectionId, recipient: templateRecipient, zammadOrigin, serviceToken, signingSecret,
     });
+    templateWindowExpiry = templateRuntime.expiresAt.toISOString();
+    const templateFixture = await seedDirectTicket({
+      title: templateTitle, participant: templateRecipient, provider: 'META', article: templateArticle,
+      createdAt: templateRuntime.receivedAt.toISOString(),
+    });
+    await templateRuntime.seedTicket({ ...templateFixture, article: templateArticle });
+    templateRuntime.advanceToExpiry();
     assert.notEqual(templateFixture.id, directFixture.id);
     state.templateTicketId = templateFixture.id;
     state.templateAgentId = String(firstIdentityProof.agent_id);
-    const templateStart = state.requests.length;
+    const templatePage = await page.context().newPage();
+    await templatePage.clock.setFixedTime(templateRuntime.expiresAt.getTime() + 1);
     const templateTicketUrl = `${zammadOrigin}/desktop/tickets/${state.templateTicketId}`;
-    await page.addInitScript(ticketId => {
+    await templatePage.addInitScript(ticketId => {
       if (location.pathname !== `/desktop/tickets/${ticketId}`) return;
       const probe = { lookups: 0, lastId: null, mountTarget: null };
       window.__wasalxTemplateTargetProbe = probe;
@@ -1974,32 +1985,32 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         return element;
       };
     }, state.templateTicketId);
-    const templateDialog = page.locator('#wasalx-template-dialog');
-    const templateEditor = page.locator('#ticketArticleReplyForm');
+    const templateDialog = templatePage.locator('#wasalx-template-dialog');
+    const templateEditor = templatePage.locator('#ticketArticleReplyForm');
     const templateButton = templateEditor.locator('[data-test-id="wasalx-send-template"]');
-    const templateBubble = page.getByText(templateArticle, { exact: true }).last()
+    const templateBubble = templatePage.getByText(templateArticle, { exact: true }).last()
       .locator("xpath=ancestor::div[contains(@class, 'group/article')][1]");
     const openTemplateComposer = async ({ reply, sidebar, operationsLabel, stateLabel, openState }) => {
       const [panelResponse] = await Promise.all([
-        page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/wasalx/tickets/${state.templateTicketId}/panel`),
-        page.goto(templateTicketUrl, { waitUntil: 'domcontentloaded' }),
+        templatePage.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/wasalx/tickets/${state.templateTicketId}/panel`),
+        templatePage.goto(templateTicketUrl, { waitUntil: 'domcontentloaded' }),
       ]);
       assert.equal(panelResponse.status(), 200, 'the native panel must load the direct template ticket');
       const panel = await panelResponse.json();
       assert.equal(panel.connection.provider, 'META');
       assert.equal(panel.ticket.bot_state, 'HUMAN');
       assert.equal(Date.parse(panel.service_window_expires_at), Date.parse(templateWindowExpiry));
-      await page.getByRole('heading', { name: templateTitle, exact: true }).first().waitFor({ state: 'visible' });
-      const stateField = page.getByRole('combobox', { name: stateLabel, exact: true });
-      if (!(await stateField.isVisible())) await page.getByRole('button', { name: sidebar, exact: true }).click();
+      await templatePage.getByRole('heading', { name: templateTitle, exact: true }).first().waitFor({ state: 'visible' });
+      const stateField = templatePage.getByRole('combobox', { name: stateLabel, exact: true });
+      if (!(await stateField.isVisible())) await templatePage.getByRole('button', { name: sidebar, exact: true }).click();
       await stateField.getByText(openState, { exact: true }).waitFor({ state: 'visible' });
       await templateBubble.hover();
       await templateBubble.getByRole('button', { name: reply, exact: true }).click();
       await withNativeDiagnostic('template composer', async () => ({
-        sidebarMounted: (await page.getByRole('button', { name: operationsLabel, exact: true }).count()) > 0,
+        sidebarMounted: (await templatePage.getByRole('button', { name: operationsLabel, exact: true }).count()) > 0,
         panelAllowsTemplates: panel.connection.provider === 'META' && panel.ticket.bot_state === 'HUMAN'
-          && Date.parse(panel.service_window_expires_at) < Date.now(),
-        ...(await page.evaluate(() => {
+          && Date.parse(panel.service_window_expires_at) < await templatePage.evaluate(() => Date.now()),
+        ...(await templatePage.evaluate(() => {
           const editor = document.querySelector('#ticketArticleReplyForm');
           const messageSelector = '[id$="-wasalxServiceWindowClosed"]';
           const message = editor?.querySelector(messageSelector);
@@ -2021,65 +2032,132 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         })),
       }), async () => {
         await templateEditor.waitFor({ state: 'visible' });
+        await templateEditor.locator('[id$="-wasalxServiceWindowClosed"]').waitFor({ state: 'visible' });
         await templateButton.click();
       }, false);
     };
-    await openTemplateComposer({
-      reply: 'Reply on WhatsApp', sidebar: 'Ticket', operationsLabel: 'WasalX operations',
-      stateLabel: 'State', openState: /^open$/iu,
-    });
-    await templateDialog.getByRole('combobox').selectOption(template.id);
-    await templateDialog.getByText(template.text, { exact: true }).waitFor();
-    assert.equal(await templateDialog.getAttribute('dir'), 'ltr');
-    await templateDialog.getByRole('textbox', { name: 'Template parameter 1' }).fill('42');
-    let templateReceipt;
-    await page.route(`${zammadOrigin}/api/v1/wasalx/tickets/${state.templateTicketId}/templates`, async route => {
-      const response = await route.fetch();
-      templateReceipt = { status: response.status(), body: await response.json() };
-      await route.abort();
-    }, { times: 1 });
-    await withNativeDiagnostic('template lost response', async () => ({
-      templateReceipt,
-      dialogStatus: (await templateDialog.getByRole('status').textContent({ timeout: 1_000 }))?.slice(0, 300) ?? null,
-    }), async () => {
-      await templateDialog.getByRole('button', { name: 'Send template', exact: true }).click();
-      // The add-on lets the agent change the template after a lost response; a 409 replays the earlier receipt.
-      await templateDialog.getByText(
-        'Could not confirm the send. You can change the template or its values and try again.', { exact: true },
-      ).waitFor();
-    }, false);
-    assert.deepEqual(templateReceipt, { status: 202, body: { id: templateDeliveryId, state: 'QUEUED' } });
-    await templateDialog.getByRole('button', { name: 'Close', exact: true }).click();
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole("button", { name: "Ticket", exact: true }).click();
-    await wasalxSidebar.click();
-    await page.getByRole('button', { name: 'Track template delivery', exact: true }).click();
-    await templateDialog.getByText('Queued', { exact: true }).waitFor();
-    state.templateStatus = 'DELIVERED';
-    await templateDialog.getByRole('button', { name: 'Check template delivery status', exact: true }).click();
-    await templateDialog.getByText('Delivered', { exact: true }).waitFor();
-    const exactStatus = state.requests.filter(item => item.path.endsWith('/ticket-templates/status')).at(-1);
-    assert.equal(exactStatus.body.delivery_id, templateDeliveryId);
-    await templateDialog.getByRole('button', { name: 'Close', exact: true }).click();
-
-    await setNativeLocale(agentEmail, 'ar');
+    const templateEndpoint = `${zammadOrigin}/api/v1/wasalx/tickets/${state.templateTicketId}/templates`;
+    const { template } = templateRuntime;
+    const templatePicker = templateDialog.getByRole('combobox');
+    const chooseTemplate = async (parameterLabel, value) => {
+      await expect(templatePicker.locator('option')).toHaveCount(2);
+      assert.deepEqual(await templatePicker.locator('option').evaluateAll(options => options.map(option => option.value)), ['', template.id]);
+      await templatePicker.selectOption(template.id);
+      await templateDialog.getByText(template.components[0].text, { exact: true }).waitFor();
+      const parameter = templateDialog.getByRole('textbox', { name: parameterLabel, exact: true });
+      assert.equal(await parameter.getAttribute('dir'), 'auto');
+      await parameter.fill(value);
+    };
+    const locales = [
+      {
+        locale: 'en-us', dir: 'ltr', reply: 'Reply on WhatsApp', sidebar: 'Ticket', operationsLabel: 'WasalX operations',
+        stateLabel: 'State', openState: /^open$/iu, templateHeading: 'Send WhatsApp template', parameter: 'Template parameter 1',
+        send: 'Send template', close: 'Close', track: 'Track template delivery', refresh: 'Check template delivery status',
+        retry: 'Could not confirm the send. You can change the template or its values and try again.',
+        queued: 'Queued', delivered: 'Delivered', value: '42',
+      },
+      {
+        locale: 'ar', dir: 'rtl', reply: 'الرد عبر واتساب', sidebar: 'تذكرة', operationsLabel: 'عمليات WasalX',
+        stateLabel: 'حالة', openState: 'افتح', templateHeading: 'إرسال قالب واتساب', another: 'إرسال قالب آخر',
+        parameter: 'متغيّر القالب 1', send: 'إرسال القالب', close: 'إغلاق', track: 'متابعة تسليم القالب',
+        refresh: 'تحقّق من حالة تسليم القالب', queued: 'في قائمة الانتظار', delivered: 'تم التسليم', value: '43',
+        retry: 'تعذّر تأكيد الإرسال. يمكنك تغيير القالب أو قيمه والمحاولة مرة أخرى.',
+      },
+    ];
+    const completed = [];
     try {
-      await openTemplateComposer({
-        reply: 'الرد عبر واتساب', sidebar: 'تذكرة',
-        operationsLabel: 'عمليات WasalX', stateLabel: 'حالة', openState: 'افتح',
-      });
-      await templateDialog.getByRole('heading', { name: 'إرسال قالب واتساب', exact: true }).waitFor();
-      assert.equal(await templateDialog.evaluate(dialog => getComputedStyle(dialog).direction), 'rtl');
-      await templateDialog.getByRole('button', { name: 'إرسال قالب آخر', exact: true }).click();
-      await templateDialog.getByRole('combobox').selectOption(template.id);
-      assert.equal(await templateDialog.getByRole('textbox').getAttribute('dir'), 'auto');
-      await page.keyboard.press('Escape');
-      await templateDialog.waitFor({ state: 'hidden' });
+      for (const labels of locales) {
+        await setNativeLocale(agentEmail, labels.locale);
+        await openTemplateComposer(labels);
+        await templateDialog.getByRole('heading', { name: labels.templateHeading, exact: true }).waitFor();
+        assert.equal(await templateDialog.getAttribute('dir'), labels.dir);
+        if (labels.another) await templateDialog.getByRole('button', { name: labels.another, exact: true }).click();
+        await chooseTemplate(labels.parameter, labels.value);
+        const sendButton = templateDialog.getByRole('button', { name: labels.send, exact: true });
+        const closeButton = templateDialog.getByRole('button', { name: labels.close, exact: true });
+        const sendResponse = () => templatePage.waitForResponse(response =>
+          response.url() === templateEndpoint && response.request().method() === 'POST');
+        if (labels.locale === 'en-us') {
+          const [refused] = await Promise.all([sendResponse(), sendButton.click()]);
+          assert.equal(refused.status(), 409);
+          assert.equal(templateSends.at(-1).body.code, 'META_TICKET_TEMPLATE_PAYMENT_RESPONSIBILITY_REQUIRED');
+          assert.deepEqual(await templateRuntime.deliveries(), []);
+          assert.deepEqual(templateRuntime.receipts(), []);
+          await expect(sendButton).toBeEnabled();
+          await templateRuntime.selectPaymentResponsibility();
+        }
+
+        const start = templateSends.length;
+        const before = templateRuntime.receipts();
+        const accepted = [];
+        await templatePage.route(templateEndpoint, async route => {
+          const response = await route.fetch();
+          accepted.push({ status: response.status(), body: await response.json() });
+          await route.abort();
+        }, { times: 2 });
+        const submitWithLostResponse = async () => {
+          await Promise.all([templatePage.waitForEvent('requestfailed', request =>
+            request.url() === templateEndpoint && request.method() === 'POST'), sendButton.click()]);
+          await expect(templateDialog.getByRole('status')).toHaveText(labels.retry);
+          await expect(sendButton).toBeEnabled();
+        };
+        await submitWithLostResponse();
+        await submitWithLostResponse();
+        assert.equal(accepted.length, 2);
+        assert.equal(accepted[0].status, 202);
+        assert.equal(accepted[0].body.state, 'QUEUED');
+        assert.deepEqual(accepted[1], accepted[0]);
+        const attempts = templateSends.slice(start);
+        assert.equal(attempts.length, 2);
+        assert.deepEqual(attempts[0].payload, attempts[1].payload);
+        const deliveries = await templateRuntime.deliveries();
+        assert.equal(deliveries.length, before.length + 1);
+        const deliveryId = accepted[0].body.id;
+        const delivery = deliveries.find(({ id }) => id === deliveryId);
+        assert.equal(delivery.idempotency_key, `ticket-template:${instanceId}:${state.templateTicketId}:${state.templateAgentId}:${attempts[0].payload.request_token}`);
+        assert.deepEqual(templateRuntime.receipts(), before);
+
+        await closeButton.click();
+        await templatePage.reload({ waitUntil: 'domcontentloaded' });
+        await templatePage.getByRole('button', { name: labels.sidebar, exact: true }).click();
+        await templatePage.getByRole('button', { name: labels.operationsLabel, exact: true }).click();
+        await templatePage.getByRole('button', { name: labels.track, exact: true }).click();
+        const dialogStatus = templateDialog.getByRole('status');
+        await expect(dialogStatus).toHaveText(labels.queued);
+        const latestStatusRequest = () => state.requests.filter(item => item.path.endsWith('/ticket-templates/status')).at(-1).body;
+        assert.equal(latestStatusRequest().delivery_id, undefined);
+        assert.equal(latestStatusRequest().request_token, attempts[0].payload.request_token);
+
+        await templateRuntime.drain();
+        const receipts = templateRuntime.receipts();
+        assert.equal(receipts.length, before.length + 1, 'Exactly one provider send across both submissions');
+        const receipt = receipts.at(-1);
+        assert.equal(receipt.type, 'template');
+        assert.equal(receipt.to, templateRecipient);
+        assert.equal(receipt.body.template.name, template.name);
+        assert.equal(receipt.body.template.language.code, template.language);
+        assert.deepEqual(receipt.body.template.components, [{ type: 'body', parameters: [{ type: 'text', text: labels.value }] }]);
+        const sent = (await templateRuntime.deliveries()).find(({ id }) => id === deliveryId);
+        assert.equal(sent.state, 'SENT');
+        assert.equal(sent.attempts, 1);
+        assert.equal(sent.external_message_id, receipt.id);
+
+        await templateRuntime.deliver(receipt);
+        await templateDialog.getByRole('button', { name: labels.refresh, exact: true }).click();
+        await expect(dialogStatus).toHaveText(labels.delivered);
+        assert.equal(latestStatusRequest().delivery_id, deliveryId);
+        assert.equal(latestStatusRequest().request_token, attempts[0].payload.request_token);
+        assert.deepEqual(templateRuntime.receipts(), receipts);
+        await closeButton.click();
+        completed.push({ locale: labels.locale === 'en-us' ? 'en' : 'ar', dir: labels.dir,
+          platformDelivery: 'DELIVERED', providerSends: 1, linkedReceipt: true, replayed: true });
+        t.diagnostic(`ticket template from a closed direct ticket: ${JSON.stringify(completed.at(-1))}`);
+      }
     } finally {
+      await templatePage.close();
       await setNativeLocale(agentEmail, 'en-us');
+      await templateRuntime.close();
     }
-    const templateRequests = state.requests.slice(templateStart).filter(request => request.path.includes('/ticket-templates/'));
-    assert.deepEqual(templateRequests.map(request => request.path.split('/').at(-1)), ['catalog', 'send', 'status', 'status', 'status', 'catalog']);
 
     await page.goto(`${zammadOrigin}/desktop/tickets/${state.ticketId}`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: 'Existing shipment SHIP-41', exact: true }).first().waitFor();
@@ -2660,7 +2738,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       requestPaths: state.requests.map((request) => `${request.method} ${request.path}${request.query}`),
       seriousAccessibilityViolations: 0,
       compiledPlugins: { workspaceRoute: true, ticketSidebar: true, ticketArticleAction: true },
-      ticketTemplate: { catalogAndSend: true, lostResponseRecovered: true, deliveryState: "DELIVERED", arabicDirection: "rtl", provider: "simulated",
+      ticketTemplate: { journeys: completed, provider: "simulated", missingAccountStatus: 409,
         addonSource: packagePin.commit, packageVersion: packagePin.packageVersion, packageSha256: packagePin.packageSha256 },
       legacyNativeUsersQueueGrant: legacyGrantUiProofs[0],
       nativeLocaleViewportAcceptance: { permissionSaves: legacyGrantUiProofs, groups: followLatestProofs },
@@ -2808,6 +2886,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       closeFixture: async () => {
         const closeError = fixture && await new Promise(resolve => fixture.close(resolve));
         await Promise.all(fixtureRequests);
+        await templateRuntime?.close();
         if (closeError) fixtureErrors.push(closeError);
         if (fixtureErrors.length) throw new AggregateError(fixtureErrors, "Control fixture request failed");
       },
