@@ -1,0 +1,32 @@
+name: ClamAV runtime
+
+on:
+  pull_request:
+    paths:
+      - compose.yaml
+      - compose.full.yaml
+      - infra/docker/full/clamav/**
+      - tests/ci-clamav-runtime.py
+      - .github/workflows/clamav-runtime.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clamav-runtime-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  clamav-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Measure two ClamAV starts and refreshes
+        env:
+          HOSTED_KIND: ${{ runner.environment }}
+        run: |
+          test "$HOSTED_KIND" = github-hosted
+          sudo -n python3 -B tests/ci-clamav-runtime.py
