@@ -151,7 +151,7 @@ jobs:
             tests/zammad-sidebar-component-harness.test.mjs \
             scripts/release/simulation-portal-reply-browser.mjs \
             ':(glob)**/package.json' pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches/ \
-            .github/actions/ci-pnpm/ .github/workflows/ci.yml .github/workflows/zammad-compatibility.yml; then
+            .github/actions/ci-pnpm/ .github/actions/zammad-compat-image/ .github/workflows/ci.yml .github/workflows/zammad-compatibility.yml; then
             needed=false
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
@@ -603,7 +603,7 @@ jobs:
     steps: *check-steps
 
   seed-caches:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
+    if: &main-cache-seed github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     # A cache seed failure must leave a successful publication usable.
     continue-on-error: true
     runs-on: ubuntu-24.04
@@ -674,6 +674,24 @@ jobs:
         with:
           path: *ci-chromium-path
           key: ${{ steps.chromium-cache.outputs.cache-primary-key }}
+
+  seed-zammad-cache:
+    if: *main-cache-seed
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-pnpm
+      - uses: ./.github/actions/zammad-compat-image
+        with:
+          seed: 'true'
 
   integration:
     needs: changes
@@ -831,7 +849,7 @@ jobs:
       ${{ !cancelled() && needs.portal-browser-build.result == 'success' &&
       (github.event_name != 'pull_request' || needs.changes.result != 'success' ||
       needs.changes.outputs.application-e2e != 'false') }}
-    name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format(', {0}', matrix.suite.owner_part) || '' }})
+    name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format(', {0}', matrix.suite.owner_part) || '' }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 13
     env: *ci-chromium-env
@@ -845,6 +863,11 @@ jobs:
           - roles: tenant_owner
             owner_part: mobile-tablet
           - roles: 'tenant_admin,supervisor'
+            shard: 1
+          - roles: 'tenant_admin,supervisor'
+            shard: 2
+          - roles: 'tenant_admin,supervisor'
+            shard: 3
           - roles: 'agent,auditor'
     steps:
       - *integration-checkout
@@ -859,7 +882,12 @@ jobs:
           WASALX_E2E_LOCALES: ${{ matrix.locale }}
           WASALX_E2E_ROLES: ${{ matrix.suite.roles }}
           WASALX_E2E_OWNER_PART: ${{ matrix.suite.owner_part }}
-        run: node scripts/run-application-e2e.mjs
+          CI_BROWSER_SHARD: ${{ matrix.suite.shard }}
+        run: |
+          if [[ -n "$CI_BROWSER_SHARD" ]]; then
+            export WASALX_E2E_SHARD="$CI_BROWSER_SHARD/3"
+          fi
+          node scripts/run-application-e2e.mjs
       - name: Verify every synthetic journey screenshot
         id: journey-captures
         if: success() && matrix.suite.roles == 'tenant_owner'
@@ -878,7 +906,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() || cancelled()
         with:
-          name: application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format('-{0}', matrix.suite.owner_part) || '' }}
+          name: application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format('-{0}', matrix.suite.owner_part) || '' }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}
           path: |
             output/playwright/application*/*/report/**
             output/playwright/application*/*/results/**

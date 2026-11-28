@@ -8,6 +8,11 @@ permissions:
 
 jobs:
   compatibility:
+    name: Zammad compatibility (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [browser, native]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -24,20 +29,25 @@ jobs:
       - id: pnpm
         uses: ./.github/actions/ci-pnpm
       - name: Build service prerequisites
+        if: matrix.part == 'browser'
         uses: ./.github/actions/ci-pnpm
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
       - name: Verify control API accepts attachment-only outbound articles
+        if: matrix.part == 'browser'
         run: node --import ./tests/helpers/operator-input-fixtures.mjs --test tests/outbound-media.test.mjs
-      - name: Prepare compatibility fixtures and Chromium
-        run: |
-          pnpm run zammad:fetch
-          pnpm exec playwright install --with-deps chromium
+      - name: Fetch the pinned add-on
+        run: pnpm run zammad:fetch
+      - name: Install Playwright Chromium
+        if: matrix.part == 'browser'
+        run: pnpm exec playwright install --with-deps chromium
       - name: Install pinned sidebar harness dependencies
+        if: matrix.part == 'browser'
         working-directory: .zammad-addon/tests/zammad-sidebar-component
         run: pnpm install --frozen-lockfile
       - name: Test the mounted Zammad sidebar
+        if: matrix.part == 'browser'
         run: node --test tests/zammad-sidebar-component-harness.test.mjs
       - name: Preload the pinned mailbox fixture image
         run: |
@@ -47,32 +57,14 @@ jobs:
             console.log(MAILBOX_FIXTURE_NODE_IMAGE);
           ")
           docker pull "$mailbox_image"
-      - name: Build the full-profile Zammad image
-        run: |
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import { execFileSync } from 'node:child_process';
-          import { appendFileSync, readFileSync } from 'node:fs';
-          import { parse } from 'yaml';
-
-          const { services } = parse(readFileSync('compose.full.yaml', 'utf8'), { merge: true, logLevel: 'error' });
-          const { image, build } = services['zammad-railsserver'];
-          assert.match(image, /^[a-z0-9][a-z0-9._/:@-]{1,255}$/u);
-          assert.match(build.args.ZAMMAD_BASE_IMAGE, /@sha256:[a-f0-9]{64}$/u);
-          const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-          assert.equal(commit, process.env.GITHUB_SHA);
-          const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
-          const args = { ...build.args, COMMIT_SHA: commit, WASALX_CANDIDATE_TREE: tree };
-          execFileSync('docker', ['build', '--file', build.dockerfile, '--tag', image,
-            ...Object.entries(args).flatMap(([key, value]) => ['--build-arg', `${key}=${value}`]),
-            build.context], { stdio: 'inherit' });
-          appendFileSync(process.env.GITHUB_ENV, `WASALX_ZAMMAD_TEST_IMAGE=${image}\n`);
-          NODE
-      - name: Run the existing browser and Rails compatibility tests
+      - uses: ./.github/actions/zammad-compat-image
+      - name: Run the Zammad compatibility part
         env:
+          WASALX_ZAMMAD_COMPATIBILITY_PART: ${{ matrix.part }}
           WASALX_IMAGE_CATALOG: release/installer-images.json
         run: pnpm run zammad:compat:browser
       - name: Upload Zammad agent panel captures
+        if: matrix.part == 'browser'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: zammad-agent-panel-captures
@@ -82,7 +74,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: zammad-compatibility-failure
+          name: zammad-compatibility-failure-${{ matrix.part }}
           path: |
             output/zammad-compat/*/native-*-failure.json
             output/zammad-compat/*/native-*-failure.png
