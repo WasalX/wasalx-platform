@@ -4,7 +4,7 @@
 require 'json'
 require 'securerandom'
 raise 'Isolated native qualification is required' unless ENV['WASALX_TEST_ISOLATED'] == '1'
-assertion = ->(condition, message) { raise message unless condition }
+assertion = ->(condition, message) { abort "Legacy transport assertion failed: #{message}" unless condition }
 pool_missing = lambda do
   ActiveRecord::Base.connection_pool
   false
@@ -19,6 +19,7 @@ users = []
 client_id = nil
 rails_session = nil
 proof = {}
+phase = 'prepare_fixture'
 begin
   UserInfo.current_user_id = 1
   agent = Role.find_by!(name: 'Agent')
@@ -52,6 +53,7 @@ begin
   Sessions.create(client_id, socket_session, { type: 'websocket' })
   payload = { event: 'core_workflow', request_id: 'native-pool-proof', class_name: 'User', screen: 'edit',
     params: { id: user.id, firstname: user.firstname, lastname: user.lastname, email: '', active: true, role_ids: [agent.id] } }
+  phase = 'core_workflow'
   ActiveRecord::Base.remove_connection
   2.times do
     WebsocketServer.onmessage(socket, JSON.generate(payload))
@@ -60,17 +62,17 @@ begin
   end
   proof[:native_event_init_destroy_and_core_workflow] = true
 
+  phase = 'queued_delivery'
   Sessions.send(client_id, { event: 'owned-queue-proof' })
   WebsocketServer.send_to_client
   assertion.call(deliveries.last.any? { |event| event['event'] == 'owned-queue-proof' }, 'Native timer delivery failed after pool removal')
-  sender = Sessions::Event::Base.allocate
-  sender.instance_variable_set(:@clients, clients)
-  sender.instance_variable_set(:@options, {})
-  sender.websocket_send(client_id, { event: 'owned-direct-proof' })
-  assertion.call(deliveries.last.any? { |event| event['event'] == 'owned-direct-proof' }, 'Native event direct delivery failed after pool removal')
+  phase = 'direct_delivery'
+  WebsocketServer.websocket_send(client_id, { event: 'owned-direct-proof' })
+  assertion.call(deliveries.last.any? { |event| event['event'] == 'owned-direct-proof' }, 'Native direct delivery failed after pool removal')
   assertion.call(pool_missing.call, 'Timer/direct guard leaked a database pool')
   proof[:native_timer_queue_and_direct_delivery] = true
 
+  phase = 'pool_ownership'
   borrowed_pool = ActiveRecord::Base.establish_connection
   borrowed_pool.with_connection do |connection|
     assertion.call(Wasalx::MembershipAccess.legacy_allowed?(client_id), 'Existing active connection was denied')
@@ -87,6 +89,7 @@ begin
   ActiveRecord::Base.establish_connection
   proof[:caller_owned_active_and_idle_pool_preserved] = true
 
+  phase = 'revoked_membership'
   member.update!(member_state: 'SUSPENDED')
   ActiveRecord::Base.remove_connection
   count = deliveries.length
@@ -112,6 +115,8 @@ begin
   assertion.call(!Wasalx::MembershipAccess.legacy_allowed?(client_id), 'Automation account gained interactive access')
   assertion.call(pool_missing.call, 'Machine denial leaked its pool')
   proof[:revoked_machine_and_current_control_denials] = true
+rescue StandardError => error
+  abort "Legacy transport failed during #{phase}: #{error.class}"
 ensure
   ActiveRecord::Base.establish_connection if pool_missing.call
   Wasalx::Client.define_singleton_method(:post, original_post)

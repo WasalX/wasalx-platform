@@ -102,7 +102,7 @@ function runDocker(args, timeout) {
       env: { ...process.env, WASALX_ZAMMAD_TEST_IMAGE: image },
     }, (error, stdout, stderr) => {
       clearTimeout(timer);
-      if (error) reject(error);
+      if (error) reject(Object.assign(error, { stdout, stderr }));
       else resolve({ stdout, stderr });
     });
     child.stdin.end();
@@ -799,7 +799,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
     await runStep("Start the database and caches", 120_000, "up", "--detach", "--wait", "--wait-timeout", "90",
       "zammad-postgresql", "zammad-redis", "zammad-memcached");
-    assert.equal(docker(directory, project, "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", "SELECT current_setting('fsync') || '|' || current_setting('synchronous_commit') || '|' || current_setting('full_page_writes')"), "off|off|off", "Disposable PostgreSQL durability settings must be effective");
+    assert.equal(await runStep("Verify disposable PostgreSQL durability settings", 60_000, "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", "SELECT current_setting('fsync') || '|' || current_setting('synchronous_commit') || '|' || current_setting('full_page_writes')"), "off|off|off", "Disposable PostgreSQL durability settings must be effective");
     if (runnerContainer) {
       execFileSync("docker", ["network", "connect", "--alias", "wasalx-fixture", `${project}_default`, runnerContainer],
         { timeout: 20_000, killSignal: "SIGKILL" });
@@ -808,8 +808,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     await rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep, installPackage);
     await runRuntimeStep("Initialize the browser fixture schema", 240_000, "zammad-init");
     await installPackage("Install the browser fixture's predecessor add-on", "zammad-package-predecessor");
-    const predecessorState = JSON.parse(docker(
-      directory, project, "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", `
+    const predecessorState = JSON.parse(await runStep("Read the browser predecessor package state", 60_000,
+      "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", `
         SELECT json_build_object(
           'version', (SELECT version FROM packages WHERE name = 'wasalx'),
           'state', (SELECT state FROM packages WHERE name = 'wasalx'),
@@ -902,7 +902,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     for (const value of [assignmentProof.ticket_id, assignmentProof.group_a_id, assignmentProof.group_b_id]) {
       assert.ok(Number.isSafeInteger(Number(value)) && Number(value) > 0);
     }
-    const rollbackAssignmentProof = JSON.parse(docker(directory, project, "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", `
+    const rollbackAssignmentProof = JSON.parse(await runStep("Verify the rolled-back assignment revision", 60_000,
+      "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", `
       UPDATE tickets SET group_id = ${Number(assignmentProof.group_b_id)} WHERE id = ${Number(assignmentProof.ticket_id)};
       UPDATE tickets SET group_id = ${Number(assignmentProof.group_a_id)} WHERE id = ${Number(assignmentProof.ticket_id)};
       UPDATE tickets SET wasalx_assignment_revision = 0 WHERE id = ${Number(assignmentProof.ticket_id)};

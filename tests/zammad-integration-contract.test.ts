@@ -98,6 +98,40 @@ test("runtime steps capture failed container logs and force cleanup", { timeout:
   }
 });
 
+test("failed Rails commands report both Docker callback streams", async () => {
+  const source = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
+  const start = source.indexOf("async function runCompose(");
+  const end = source.indexOf("\nasync function rejectedDocker(", start);
+  assert.ok(start >= 0 && end > start);
+  const diagnostics: string[] = [];
+  const { runCompose, withStepDiagnostics } =
+    runInNewContext(source.slice(start, end) + ";({ runCompose, withStepDiagnostics })", {
+      composeArgs: () => ["exec", "-T", "zammad-railsserver", "rails", "runner", "fixture"],
+      process: {
+        platform: "linux", env: {},
+        stdout: { write() {} },
+        stderr: { write: (line: string) => diagnostics.push(line) },
+      },
+      image: "fixture",
+      execFile: (_command: string, _args: string[], _options: object, callback: (error: Error, stdout: string, stderr: string) => void) => {
+        const error = Object.assign(new Error("Docker command failed"), { code: 1 });
+        queueMicrotask(() => callback(error, "fixture stdout", "legacy assertion failed"));
+        return { stdin: { end() {} } };
+      },
+      setTimeout,
+      clearTimeout,
+    });
+  const run = () => runCompose("fixture", "fixture", [], 5_000);
+  await assert.rejects(withStepDiagnostics("Verify legacy transport", 5_000, [], run),
+    /Verify legacy transport failed \(1\):\nfixture stdout\nlegacy assertion failed/u);
+  assert.equal(diagnostics.length, 1);
+  assert.match(diagnostics[0], /fixture stdout\nlegacy assertion failed/u);
+
+  await assert.rejects(withStepDiagnostics("Verify legacy transport", 5_000, ["legacy assertion failed"], run),
+    /fixture diagnostics contained a secret; output suppressed/u);
+  assert.equal(diagnostics.length, 1);
+});
+
 test("the package installer enables readiness checks after native migrations", async () => {
   const installer = await readFile(path.join(workspace, "infra/docker/full/zammad/install-package.sh"), "utf8");
   const commands = installer.split(/\r?\n/u).filter(line => line.startsWith("/opt/zammad/bin/") || line.startsWith("export "));
