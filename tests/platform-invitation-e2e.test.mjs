@@ -267,7 +267,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
           const connections = [randomUUID(), randomUUID()];
           const otherGroupId = randomUUID();
           const workerId = randomUUID();
-          const workerOrigin = "https://waha.example.test";
+          const workerOrigin = "http://127.0.0.1:65534";
           const workerSecret = "secret://test-waha-admin";
           const providerSession = "synthetic-group-discovery";
           await withTenantTransaction(resources.admin, async (client) => {
@@ -306,32 +306,32 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
             const { operation } = await accepted.json();
             assert.equal(operation.type, "SYNC_GROUPS");
             assert.equal(operation.state, "QUEUED");
-            const providerCalls = [];
-            const provider = subtest.mock.method(globalThis, "fetch", async (input) => {
-              const url = new URL(String(input));
-              assert.equal(url.origin, workerOrigin);
-              providerCalls.push(url.pathname);
-              if (url.pathname === `/api/sessions/${providerSession}`) {
-                return Response.json({ name: providerSession, status: "WORKING", engine: { engine: "GOWS" } });
-              }
-              if (url.pathname === `/api/sessions/${providerSession}/me`) {
-                return Response.json({ me: { id: "12025550131@c.us" } });
-              }
-              assert.equal(url.pathname, `/api/${providerSession}/groups`);
-              assert.equal(url.searchParams.get("offset"), "0");
-              return Response.json([
+            const providerResponses = new Map([
+              [`GET ${workerOrigin}/api/sessions/${providerSession}`, {
+                name: providerSession, status: "WORKING", engine: { engine: "GOWS" },
+              }],
+              [`GET ${workerOrigin}/api/${providerSession}/groups?limit=100&offset=0`, [
                 { id: "10001@g.us", name: "Alpha group", participants: [] },
                 { id: "10002@g.us", name: "Beta group", participants: [] },
-              ]);
+              ]],
+              [`GET ${workerOrigin}/api/sessions/${providerSession}/me`, { id: "12025550131@c.us" }],
+            ]);
+            const providerCalls = [];
+            const provider = subtest.mock.method(globalThis, "fetch", async (input, init) => {
+              const call = `${init?.method ?? "GET"} ${String(input)}`;
+              providerCalls.push(call);
+              const body = providerResponses.get(call);
+              return body === undefined ? new Response(null, { status: 404 }) : Response.json(body);
             });
+            const resolvedReferences = [];
             const repository = new ConnectionOperationRepository(new Pool({
               connectionString: connectorWorkerUrl, options: "-c role=wasalx_connector_worker", max: 2,
             }));
             try {
               const worker = new ConnectionOperationProcessor(repository, {
                 resolve: async (reference) => {
-                  assert.equal(reference, workerSecret);
-                  return { apiKey: "synthetic-waha-key" };
+                  resolvedReferences.push(reference);
+                  return reference === workerSecret ? { apiKey: "synthetic-waha-key" } : {};
                 },
               }, { publicWebhookBaseUrl: "https://portal.example.test" });
               const drain = await worker.drainTenant(tenantId);
@@ -340,11 +340,11 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
                 "SELECT state, error_code FROM connection_operations WHERE tenant_id=$1 AND id=$2",
                 [tenantId, operation.id],
               );
-              assert.deepEqual(completed.rows, [{ state: "SUCCEEDED", error_code: null }], JSON.stringify(drain));
+              const diagnostics = JSON.stringify({ drain, operations: completed.rows });
+              assert.deepEqual(resolvedReferences, [workerSecret], diagnostics);
+              assert.deepEqual(providerCalls, [...providerResponses.keys()], diagnostics);
+              assert.deepEqual(completed.rows, [{ state: "SUCCEEDED", error_code: null }], diagnostics);
               assert.equal(drain.succeeded, 1);
-              assert.deepEqual(providerCalls, [
-                `/api/sessions/${providerSession}`, `/api/${providerSession}/groups`, `/api/sessions/${providerSession}/me`,
-              ]);
             } finally {
               provider.mock.restore();
               await repository.close();
