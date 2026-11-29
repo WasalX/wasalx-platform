@@ -677,6 +677,42 @@ set -- 'example=1.2.3'
                 self.assertNotIn("GOSUMDB=off", build)
                 self.assertNotIn("GODEBUG", runtime)
 
+    def test_prometheus_retries_go_module_tls_timeouts_with_checksum_verification(self):
+        dockerfile = (ROOT / "Dockerfile.production-prometheus").read_text(encoding="utf-8")
+        self.assertNotRegex(dockerfile, r"\b(?:GOSUMDB|GONOSUMDB|GONOSUMCHECK|GOPRIVATE)\b|-insecure\b")
+        self.assertRegex(dockerfile, r"(?m)^RUN --network=none .*\bgo build\b")
+        fetch = next(line.removeprefix("RUN ") for line in dockerfile.replace("\\\n", " ").splitlines()
+                     if line.startswith("RUN ") and "go get " in line)
+        fixture = r"""
+recovered=0
+go() {
+    printf '%s\n' "$1" >> "$trace"
+    [ "$1" = "$operation" ] || return 0
+    case "$scenario" in
+        temporary) [ "$recovered" = 0 ] || return 0 ;;
+        checksum) printf '%s\n' 'checksum mismatch' >&2 ;;
+    esac
+    printf '%s\n' 'net/http: TLS handshake timeout' >&2
+    return 7
+}
+sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
+"""
+        cases = [
+            ("temporary", "get", 0, ["get", "sleep 1", "get", "list"]),
+            ("exhausted", "list", 7, ["get", "list", "sleep 1", "get", "list", "sleep 2", "get", "list"]),
+            ("checksum", "list", 7, ["get", "list"]),
+        ]
+        for scenario, operation, status, calls in cases:
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                trace = Path(directory) / "calls"
+                result = subprocess.run(
+                    ["sh", "-c", fixture + fetch], capture_output=True, text=True, timeout=10,
+                    env={**os.environ, "TARGETOS": "linux", "TARGETARCH": "amd64", "trace": str(trace),
+                         "scenario": scenario, "operation": operation},
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(trace.read_text().splitlines(), calls)
+
     def test_registry_cache_roles_are_disjoint(self):
         self.assertEqual(len(images.CACHED_IMAGES), 12)
         self.assertLessEqual(images.CACHED_IMAGES, {row["image"] for row in images.catalog()})
