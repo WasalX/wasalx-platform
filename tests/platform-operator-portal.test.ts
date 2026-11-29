@@ -459,7 +459,7 @@ test("platform operator copy is bilingual, locale-selectable, and RTL-safe", () 
   assert.match(componentSource, /dir=\{direction\}/);
   assert.match(componentSource, /className="skip-link" href="#platform-main"/u);
   assert.match(componentSource, /id="platform-main" tabIndex=\{-1\}/u);
-  assert.match(componentSource, /<bdi[^>]+dir="ltr"[^>]*>\{tenant\.tenant_id\}<\/bdi>/);
+  assert.doesNotMatch(componentSource, /\{tenant\.(?:tenant_id|slug)\}<\/bdi>/u);
   assert.match(componentSource, /<bdi[^>]+dir="ltr"[^>]*>\{worker\.worker_key\}<\/bdi>/);
   assert.match(componentSource, /<LocaleSwitcher locale=\{locale\}/u);
   assert.match(localeSwitcherSource, /const localeFocusKey = "wasalx:locale-focus"/u);
