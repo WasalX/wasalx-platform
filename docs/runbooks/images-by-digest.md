@@ -22,11 +22,14 @@ failures or a registry command deadline. The immutable image push also retries
 the exact Docker error "unknown blob" within that same limit, logging each
 failed push attempt and its output. The first read-back after the push also
 retries Docker's missing-manifest error for the exact published digest with the
-same 10 and 20 second backoff. Build, authorization, signature, provenance and
-digest errors fail on the first attempt. Unclassified failures
-also fail immediately. Release tool and infrastructure downloads use curl's
-standard transient retry set with a time budget. Verification failures stop
-before the downloaded bytes are used.
+same 10 and 20 second backoff. Immediately after uploading the Cosign signature
+and attestation, verification uses the same backoff for Cosign's
+`no valid bundles exist in registry` response. If verification fails, the
+publisher reports the digest reference and expected signer and records no
+successful publication receipt. Signer, issuer, provenance, authorization,
+digest and unclassified failures stop immediately. Release tool and
+infrastructure downloads use curl's standard transient retry set with a time
+budget. Verification failures stop before the downloaded bytes are used.
 
 Each package is `ghcr.io/wasalx/<image>`, tagged with the full public commit SHA.
 Each main commit publishes independently. The [main image aliases workflow](../../.github/workflows/main-image-aliases.yml)

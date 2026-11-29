@@ -19,6 +19,10 @@ MISSING_MANIFEST = re.compile(
     r"ERROR: httpReadSeeker: failed open: content at https://([^/\s]+)/v2/"
     r"([^@\s]+)/manifests/(sha256:[0-9a-f]{64}) not found: not found"
 )
+MISSING_BUNDLE = re.compile(
+    r"(?:error(?: during command execution)?: )?no valid bundles exist in registry",
+    re.IGNORECASE,
+)
 TERMINAL = re.compile(
     HTTP_STATUS + r"(?:400|401|403|404|405|409|422)\b"
     r"|\b(?:unauthorized|denied|forbidden|authentication required|invalid credentials|manifest unknown|"
@@ -34,7 +38,8 @@ def last_diagnostic(stderr):
 
 
 def registry_output(*command, timeout=None, delays=(10, 20), capture_stdout=True,
-                    retry_unknown_blob=False, retry_missing_manifest=False, report_failure=None):
+                    retry_unknown_blob=False, retry_missing_manifest=False, retry_missing_bundle=False,
+                    report_failure=None):
     """Use the failure callback in place of printing CLI diagnostics."""
     for attempt in range(len(delays) + 1):
         try:
@@ -56,10 +61,12 @@ def registry_output(*command, timeout=None, delays=(10, 20), capture_stdout=True
             manifest = MISSING_MANIFEST.fullmatch(diagnostic.strip()) if retry_missing_manifest else None
             missing_manifest = manifest is not None and (
                 f"{manifest[1]}/{manifest[2]}@{manifest[3]}" == command[-1])
+            missing_bundle = retry_missing_bundle and MISSING_BUNDLE.fullmatch(reason)
             if attempt == len(delays) or TERMINAL.search(diagnostic):
                 raise
             if not isinstance(error, subprocess.TimeoutExpired) and (
-                    error.returncode <= 0 or not (unknown_blob or missing_manifest or TRANSIENT.search(reason))):
+                    error.returncode <= 0 or not (
+                        unknown_blob or missing_manifest or missing_bundle or TRANSIENT.search(reason))):
                 raise
             if report_failure is None:
                 failure = f"Transient registry transport failure in {command[0]}"
@@ -67,6 +74,8 @@ def registry_output(*command, timeout=None, delays=(10, 20), capture_stdout=True
                     failure = "Image push returned unknown blob"
                 elif missing_manifest:
                     failure = "Published image manifest is not yet visible"
+                elif missing_bundle:
+                    failure = "Cosign registry lookup returned no valid bundles"
                 print(f"{failure}; retrying in {delays[attempt]} seconds.", file=sys.stderr)
             time.sleep(delays[attempt])
         else:
