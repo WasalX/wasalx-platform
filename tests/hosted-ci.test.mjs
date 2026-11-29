@@ -1831,7 +1831,9 @@ test("main pushes only publish and seed caches", async () => {
   const imageSeed = jobs["seed-zammad-cache"];
   assert.equal(imageSeed.if, mainPush);
   assert.equal(imageSeed["continue-on-error"], true);
-  assert.equal(imageSeed["timeout-minutes"], 5);
+  const zammadBuildLimit = jobs["pr-images"]["timeout-minutes"].match(/matrix\.image == 'zammad' && (\d+)/u)?.[1];
+  assert(imageSeed["timeout-minutes"] > Number(zammadBuildLimit),
+    "The Zammad cache seed needs time beyond the cold build allowance to export and save layers");
   assert.equal(imageSeed.needs, undefined);
   assert(!jobs["ci-gate"].needs.includes("seed-zammad-cache"));
   const imageAction = "./.github/actions/zammad-compat-image";
