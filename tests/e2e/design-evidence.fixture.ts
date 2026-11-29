@@ -49,6 +49,19 @@ export async function captureTenantDesign(
     ] as const) {
       await open(page, view);
       if (view !== "overview") await expect(ready[view]).toBeVisible();
+      if (view === "overview") {
+        // The top bar theme and notification buttons draw shared line icons, never text glyphs.
+        for (const button of [
+          page.getByRole("button", {
+            name: messages[theme === "dark" ? "tenant.theme.switchLight" : "tenant.theme.switchDark"],
+            exact: true,
+          }),
+          page.locator(".notification-center > button"),
+        ]) {
+          await expect(button.locator('svg.marketing-icon[aria-hidden="true"]')).toHaveCount(1);
+          await expect(button).toHaveText("");
+        }
+      }
       if (view === "settings") {
         await expect(
           ready.settings.getByRole("textbox", {
