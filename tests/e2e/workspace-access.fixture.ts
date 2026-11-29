@@ -371,7 +371,8 @@ export async function supportScopeJourney(page: Page, testInfo: TestInfo, locale
   expect(labelGap).toBeLessThanOrEqual(16);
 
   const accessibility = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
-  expect(accessibility.violations.map(({ id }) => id)).toEqual([]);
+  // Name each failing node and axe's reason, so a failure shows which target and why.
+  expect(accessibility.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })) }))).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath(`support-scope-${locale}.png`), fullPage: true });
   const saved = page.waitForResponse(response => new URL(response.url()).pathname === "/api/client-routing" && response.request().method() === "POST");
   await editor.getByRole("button", { name: t("routing.editor.create"), exact: true }).click();
