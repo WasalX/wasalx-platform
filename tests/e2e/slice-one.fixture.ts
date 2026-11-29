@@ -335,8 +335,15 @@ export function registerSliceOneJourneys(
       });
     });
 
-    test("creates and simulates a draft, then activates only after refreshing a stale revision", async ({
-      page,
+    const routingTest = test.extend<{ routingPage: Page }>({
+      routingPage: async ({ page }, use) => {
+        await use(page);
+        // Finish live route callbacks before the context disposes their responses.
+        await page.unrouteAll({ behavior: "wait" });
+      },
+    });
+    routingTest("creates and simulates a draft, then activates only after refreshing a stale revision", async ({
+      routingPage: page,
     }) => {
       await page.clock.setFixedTime(clockTime);
       const name = "Synthetic journey draft";
@@ -451,6 +458,13 @@ export function registerSliceOneJourneys(
       await review.click();
       await confirm.click();
       await expect(success).toBeVisible();
+      await expect(
+        page
+          .locator(".bot-version-list")
+          .getByRole("button", { pressed: true })
+          .getByText(t("automation.status.active"), { exact: true }),
+      ).toBeVisible();
+      await expect(page.locator(".routing-detail h2")).toContainText(name);
       expect(writes.map(({ revision }) => revision)).toEqual([2, 1]);
       expect(writes.every(({ key }) => Boolean(key))).toBe(true);
       expect(writes[0].key).not.toBe(writes[1].key);
