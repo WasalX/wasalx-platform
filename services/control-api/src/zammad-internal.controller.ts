@@ -533,10 +533,12 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
       const template=templates.find(item=>item.id===id&&item.semanticSha256===sha256);
       if(!template||parameters.length!==template.parameterCount)throw new ConflictException("The approved template or its parameters changed");
       if(await customerWindowOpen(client,input)!==false)throw new ConflictException("The closed customer-service window changed");
-      const account=(await client.query<{id:string|null}>("SELECT app.lock_meta_ticket_template_account($1,$2) AS id",
-        [input.connectionId,context.account_id])).rows[0]?.id;
+      const account=(await client.query<{retired:boolean}>("SELECT retired FROM app.lock_meta_ticket_template_account_status($1,$2)",
+        [input.connectionId,context.account_id])).rows[0];
       if(!account)throw new ConflictException({code:"META_TICKET_TEMPLATE_PAYMENT_RESPONSIBILITY_REQUIRED",
         message:"Set payment responsibility for this Meta account before sending a template."});
+      if(account.retired)throw new ConflictException({code:"META_TICKET_TEMPLATE_ACCOUNT_RETIRED",
+        message:"This Meta account is retired. Ask a workspace administrator to review account access before sending a template."});
       // The provider renders the approved body. Keep the ticket status free of parameter values.
       const queued=await queueOutboundParts(client,{...queueInput,body:template.name,templateContent:{type:"template",name:template.name,
         languageCode:template.language,bodyParameters:parameters,ticketTemplateId:id,ticketTemplateSha256:sha256}});
