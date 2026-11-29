@@ -8,6 +8,7 @@ import { ServiceAuthService } from "../services/control-api/dist/service-auth.se
 import { ZammadTicketStateController } from "../services/control-api/dist/zammad-ticket-state.controller.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { formatZammadTicketTitle, ZammadClient, ZammadError } from "../services/connector-worker/dist/packages/zammad/src/client.js";
+import { isWithinBusinessHours } from "../services/connector-worker/dist/packages/core/src/business-hours.js";
 
 const tenantId="10000000-0000-4000-8000-000000000001";
 const instanceId="11000000-0000-4000-8000-000000000001";
@@ -244,6 +245,31 @@ test("Zammad create payload applies priority, ownership, SLA-compatible fields, 
     await client.createTicket({title:"ABC1234567 · group",group:"2",customerId:77,body:"Message",reference:"ABC1234567",priority:"3 high",ownerId:19,articlePreferences:{wasalx_origin:"provider",wasalx_external_message_id:"message-1"},metadata:{wasalx_assignment_mode:"fixed_owner",wasalx_default_priority:"high",wasalx_sla_policy_id:"4",wasalx_business_hours_mode:"ZAMMAD_CALENDAR",wasalx_business_hours_calendar_id:"5"}});
   }finally{globalThis.fetch=originalFetch}
   assert.equal(redirect,"error");assert.equal(payload.group_id,2);assert.equal(payload.group,undefined);assert.equal(payload.priority,"3 high");assert.equal(payload.owner_id,19);assert.equal(payload.wasalx_sla_policy_id,"4");assert.equal(payload.wasalx_business_hours_calendar_id,"5");assert.equal(payload.article.origin_by_id,77);assert.deepEqual(payload.article.preferences,{wasalx_origin:"provider",wasalx_external_message_id:"message-1"});
+});
+
+test("Zammad calendars include the last minute of the local day and honor only active, retained holidays", async (t) => {
+  t.mock.method(globalThis, "fetch", async (input) => {
+    assert.equal(new URL(input).pathname, "/api/v1/wasalx/service/catalog");
+    return Response.json({ calendars: [{
+      id: 5, timezone: "America/New_York",
+      business_hours: { sat: { active: true, timeframes: [["23:30", "23:59"]] } },
+      public_holidays: {
+        "2026-02-14": { active: true },
+        "2026-02-21": { active: false },
+        "2026-02-28": { active: true, removed: true },
+      },
+    }] });
+  });
+  const client = new ZammadClient({ baseUrl: "https://zammad.example", token: "synthetic" });
+  const calendar = await client.businessCalendar("5");
+  for (const [instant, expected] of [
+    ["2026-02-08T04:59:00Z", true],
+    ["2026-02-15T04:59:00Z", false],
+    ["2026-02-22T04:59:00Z", true],
+    ["2026-03-01T04:59:00Z", true],
+  ]) {
+    assert.equal(isWithinBusinessHours(calendar, new Date(instant)), expected, instant);
+  }
 });
 
 test("Zammad agent-originated ticket articles retain the acting service author",async()=>{

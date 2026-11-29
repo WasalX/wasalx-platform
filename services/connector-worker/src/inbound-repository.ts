@@ -23,13 +23,13 @@ import { applyMetaPassiveRouting } from './meta-routing.js';
 
 type InboundRow={id:string;tenant_id:string;connection_id:string;provider:"WAHA"|"META";engine:"GOWS"|"NOWEB"|"CLOUD_API";provider_event_id:string;event_type:string;payload:Record<string,unknown>;attempts:number;received_at:string|Date;meta_webhook_app_id:string|null};
 type MetaCredentialRow={provider_session_id:string;opaque_session_id:string;meta_waba_id:string|null;meta_account_proof:unknown;meta_lifecycle:unknown;meta_lifecycle_present:boolean};
-type ContextRow=MetaCredentialRow&{participant_phone:string|null;binding_id:string;external_group_id:string;group_name:string;connection_name:string;connection_phone:string|null;zammad_group_id:string;default_priority:InboundContext["defaultPriority"];assignment_mode:InboundContext["assignmentMode"];fixed_owner_id:string|null;sla_policy_id:string|null;business_hours_mode:InboundContext["businessHoursMode"];business_hours_calendar_id:string|null;acknowledgement_template:string;group_disclosure_enabled:boolean;group_disclosure_message:string|null;max_identifiers:number;agent_prefix:string;media_enabled:boolean;retention_days:number;rule_set_id:string;rule_version:number;zammad_base_url:string;zammad_secret_reference:string;connection_secret_reference:string;provider_base_url:string|null;waha_worker_id:string|null;assignment_fencing_token:string|number|null;assignment_lease_expires_at:string|Date|null;rule_id:string|null;rule_name:string|null;matcher_type:InboundRule["matcherType"]|null;pattern:string|null;matcher_options:Record<string,unknown>|null;priority:number|null;enabled:boolean|null;client_routing_version_id:string|null;client_routing_definition:unknown|null};
+type ContextRow=MetaCredentialRow&{participant_phone:string|null;binding_id:string;external_group_id:string;group_name:string;connection_name:string;connection_phone:string|null;zammad_group_id:string;default_priority:InboundContext["defaultPriority"];assignment_mode:InboundContext["assignmentMode"];fixed_owner_id:string|null;sla_policy_id:string|null;business_hours_mode:InboundContext["businessHoursMode"];business_hours_calendar_id:string|null;after_hours_zammad_group_id:string|null;after_hours_acknowledgement_template:string|null;acknowledgement_template:string;group_disclosure_enabled:boolean;group_disclosure_message:string|null;max_identifiers:number;agent_prefix:string;media_enabled:boolean;retention_days:number;rule_set_id:string;rule_version:number;zammad_base_url:string;zammad_secret_reference:string;connection_secret_reference:string;provider_base_url:string|null;waha_worker_id:string|null;assignment_fencing_token:string|number|null;assignment_lease_expires_at:string|Date|null;rule_id:string|null;rule_name:string|null;matcher_type:InboundRule["matcherType"]|null;pattern:string|null;matcher_options:Record<string,unknown>|null;priority:number|null;enabled:boolean|null;client_routing_version_id:string|null;client_routing_definition:unknown|null};
 type DirectContextRow=MetaCredentialRow&{assignment_id:string;zammad_group_id:string;connection_name:string;connection_phone:string|null;participant_name:string|null;participant_phone:string|null;zammad_base_url:string;zammad_secret_reference:string;connection_secret_reference:string;provider_base_url:string|null;waha_worker_id:string|null;assignment_fencing_token:string|number|null;assignment_lease_expires_at:string|Date|null;media_days:number;client_routing_version_id:string|null;client_routing_definition:unknown|null};
 type WorkspaceMediaRow=MetaCredentialRow&{connection_secret_reference:string;provider_base_url:string|null;waha_worker_id:string|null;assignment_fencing_token:string|number|null;assignment_lease_expires_at:string|Date|null;media_days:number};
 type DirectConversationRow={human_ownership_epoch:string|number;human_pause_started_at:string|Date|null;customer_control:CustomerControlSnapshot|null;zammad_customer_id:number|null;fencing_token:string|number;id:string;flow_version_id:string;state:"BOT"|"ACTION_PENDING"|"HANDOFF_PENDING"|"HUMAN"|"RESOLVED";current_node_id:string;step_count:number;variables:Record<string,string>;zammad_ticket_id:string;zammad_ticket_number:string;last_activity_at:string|Date;client_routing_version_id:string|null;client_route_status:string|null;client_id:string|null;client_route_matched_by:string|null;routing_definition:unknown|null};
 type DirectChoicePromptRow={no_further_attempts?:boolean;external_message_id:string|null;state:string;created_at:string|Date;bot_content:Record<string,unknown>|null;content_redacted_at:string|Date|null};
 type CorrelationRow={id:string;zammad_ticket_id:string;zammad_ticket_number:string;state:"OPEN"|"RESOLVED"|"DETACHED";generation:number};
-type TicketIdentity={id:string;number:string;articleId?:string;feedbackQueued?:boolean};
+type TicketIdentity={id:string;number:string;articleId?:string;feedbackQueued?:boolean;afterHoursAcknowledgementTemplate?:string};
 type ProviderStatusRow={connection_state:string;provider_session_id:string;opaque_session_id:string;provider_state:string|null;provider_state_data:Record<string,unknown>|null;last_provider_status_at:string|Date|null;waha_worker_id:string|null};
 type WahaIdentityContextRow={provider_session_id:string;opaque_session_id:string;waha_worker_id:string;base_url:string;secret_reference:string};
 function metaCredentialContext(row:MetaCredentialRow){return{providerSessionId:row.provider_session_id,phoneNumberId:row.opaque_session_id,wabaId:row.meta_waba_id,proof:row.meta_account_proof,...(row.meta_lifecycle_present?{lifecycle:row.meta_lifecycle}:{})}}
@@ -143,6 +143,7 @@ export class InboundRepository{
              c.name AS connection_name,c.phone_e164 AS connection_phone,b.zammad_group_id,
              b.default_priority,b.assignment_mode,b.fixed_owner_id,b.sla_policy_id,
              b.business_hours_mode,b.business_hours_calendar_id,
+             b.after_hours_zammad_group_id,b.after_hours_acknowledgement_template,
              b.acknowledgement_template,settings.group_disclosure_enabled,
              settings.group_disclosure_message,b.max_identifiers,b.agent_prefix,
              b.media_enabled,
@@ -207,7 +208,7 @@ export class InboundRepository{
     if(!rows[0])return null;
     const first=rows[0];
     const route=pinnedClientRoute(first.client_routing_version_id,first.client_routing_definition,{connectionId:event.connectionId,whatsappGroupId:externalGroupId,entryGroupId:first.zammad_group_id});
-    return{...(first.participant_phone?{participantPhone:first.participant_phone}:{}),bindingId:first.binding_id,groupId:first.external_group_id,groupName:first.group_name,connectionName:first.connection_name,...(first.connection_phone?{connectionPhone:first.connection_phone}:{}),zammadGroup:route?.zammadGroupId??first.zammad_group_id,defaultPriority:first.default_priority,assignmentMode:route?.ownerId?"fixed_owner":first.assignment_mode,fixedOwnerId:route?.ownerId??first.fixed_owner_id,slaPolicyId:first.sla_policy_id,businessHoursMode:first.business_hours_mode,businessHoursCalendarId:first.business_hours_calendar_id,acknowledgementTemplate:first.acknowledgement_template,groupDisclosureEnabled:first.group_disclosure_enabled,groupDisclosureMessage:first.group_disclosure_message,maxIdentifiers:first.max_identifiers,agentPrefix:first.agent_prefix,ruleSetId:first.rule_set_id,ruleVersion:first.rule_version,zammadBaseUrl:first.zammad_base_url,zammadSecretReference:first.zammad_secret_reference,connectionSecretReference:first.connection_secret_reference,providerBaseUrl:first.provider_base_url??undefined,providerSessionId:first.opaque_session_id,...(event.provider==="meta"?{metaCredentialContext:metaCredentialContext(first)}:{}),wahaWorkerId:first.waha_worker_id??undefined,wahaAssignmentFencingToken:first.assignment_fencing_token==null?undefined:Number(first.assignment_fencing_token),wahaAssignmentLeaseExpiresAt:first.assignment_lease_expires_at==null?undefined:new Date(first.assignment_lease_expires_at).toISOString(),mediaEnabled:first.media_enabled,retentionDays:first.retention_days,...(route?{clientRoute:route.decision}:{}),rules:rows.filter(row=>row.rule_id&&row.matcher_type&&row.pattern&&row.priority!=null).map(row=>{const options=row.matcher_options??{};const command=groupCommand(options.groupCommand);return{id:row.rule_id!,name:row.rule_name!,matcherType:row.matcher_type!,pattern:row.pattern!,prefix:typeof options.prefix==="string"?options.prefix:null,digitLength:typeof options.digitLength==="number"?options.digitLength:null,priority:row.priority!,enabled:row.enabled??true,version:first.rule_version,...(options.teamSenderPolicy==="include"||options.teamSenderPolicy==="exclude"?{teamSenderPolicy:options.teamSenderPolicy}:{}),...(command?{groupCommand:command}:{})}})};
+    return{...(first.participant_phone?{participantPhone:first.participant_phone}:{}),bindingId:first.binding_id,groupId:first.external_group_id,groupName:first.group_name,connectionName:first.connection_name,...(first.connection_phone?{connectionPhone:first.connection_phone}:{}),zammadGroup:route?.zammadGroupId??first.zammad_group_id,defaultPriority:first.default_priority,assignmentMode:route?.ownerId?"fixed_owner":first.assignment_mode,fixedOwnerId:route?.ownerId??first.fixed_owner_id,slaPolicyId:first.sla_policy_id,businessHoursMode:first.business_hours_mode,businessHoursCalendarId:first.business_hours_calendar_id,afterHoursZammadGroupId:first.after_hours_zammad_group_id??undefined,afterHoursAcknowledgementTemplate:first.after_hours_acknowledgement_template??undefined,acknowledgementTemplate:first.acknowledgement_template,groupDisclosureEnabled:first.group_disclosure_enabled,groupDisclosureMessage:first.group_disclosure_message,maxIdentifiers:first.max_identifiers,agentPrefix:first.agent_prefix,ruleSetId:first.rule_set_id,ruleVersion:first.rule_version,zammadBaseUrl:first.zammad_base_url,zammadSecretReference:first.zammad_secret_reference,connectionSecretReference:first.connection_secret_reference,providerBaseUrl:first.provider_base_url??undefined,providerSessionId:first.opaque_session_id,...(event.provider==="meta"?{metaCredentialContext:metaCredentialContext(first)}:{}),wahaWorkerId:first.waha_worker_id??undefined,wahaAssignmentFencingToken:first.assignment_fencing_token==null?undefined:Number(first.assignment_fencing_token),wahaAssignmentLeaseExpiresAt:first.assignment_lease_expires_at==null?undefined:new Date(first.assignment_lease_expires_at).toISOString(),mediaEnabled:first.media_enabled,retentionDays:first.retention_days,...(route?{clientRoute:route.decision}:{}),rules:rows.filter(row=>row.rule_id&&row.matcher_type&&row.pattern&&row.priority!=null).map(row=>{const options=row.matcher_options??{};const command=groupCommand(options.groupCommand);return{id:row.rule_id!,name:row.rule_name!,matcherType:row.matcher_type!,pattern:row.pattern!,prefix:typeof options.prefix==="string"?options.prefix:null,digitLength:typeof options.digitLength==="number"?options.digitLength:null,priority:row.priority!,enabled:row.enabled??true,version:first.rule_version,...(options.teamSenderPolicy==="include"||options.teamSenderPolicy==="exclude"?{teamSenderPolicy:options.teamSenderPolicy}:{}),...(command?{groupCommand:command}:{})}})};
   })}
 
   async messageIsWithinAdmissionWindow(event:InboundEvent,providerTimestamp:string){
@@ -777,10 +778,10 @@ export class InboundRepository{
              tenant_id,group_binding_id,normalized_reference,zammad_ticket_id,
              zammad_ticket_number,state,latest_external_message_id,original_external_message_id,generation,
              predecessor_correlation_id,client_routing_version_id,client_route_status,
-             client_id,client_route_matched_by
-           ) VALUES ($1,$2,$3,$4,$5,'OPEN',$6,$6,$7,$8,$9,$10,$11,$12)
+             client_id,client_route_matched_by,after_hours_acknowledgement_template
+           ) VALUES ($1,$2,$3,$4,$5,'OPEN',$6,$6,$7,$8,$9,$10,$11,$12,$13)
            RETURNING id,zammad_ticket_id,zammad_ticket_number,state,generation`,
-          [event.tenantId,context.bindingId,reference,ticket.id,ticket.number,message.messageId,generation,predecessor?.id??null,context.clientRoute?.versionId??null,context.clientRoute?.status??null,context.clientRoute?.clientId??null,context.clientRoute?.matchedBy??null],
+          [event.tenantId,context.bindingId,reference,ticket.id,ticket.number,message.messageId,generation,predecessor?.id??null,context.clientRoute?.versionId??null,context.clientRoute?.status??null,context.clientRoute?.clientId??null,context.clientRoute?.matchedBy??null,ticket.afterHoursAcknowledgementTemplate??null],
         )).rows[0];
         if(!created)throw new Error("Case correlation could not be persisted");
         if(predecessor){
@@ -811,8 +812,8 @@ export class InboundRepository{
         "INSERT INTO message_links (tenant_id,connection_id,external_message_id,zammad_ticket_id,zammad_article_id,direction,quoted_external_message_id) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (connection_id,external_message_id,zammad_ticket_id) DO UPDATE SET zammad_article_id=COALESCE(message_links.zammad_article_id,EXCLUDED.zammad_article_id)",
         [event.tenantId,event.connectionId,message.messageId,correlation.zammad_ticket_id,articleId??null,message.fromMe?"MANUAL_DEVICE":"INBOUND",message.quotedMessageId??null],
       );
-      const group=(await client.query<{whatsapp_group_id:string;original_external_message_id:string|null}>(
-        `SELECT binding.whatsapp_group_id,correlation.original_external_message_id
+      const group=(await client.query<{whatsapp_group_id:string;original_external_message_id:string|null;after_hours_acknowledgement_template:string|null}>(
+        `SELECT binding.whatsapp_group_id,correlation.original_external_message_id,correlation.after_hours_acknowledgement_template
            FROM group_bindings binding
            JOIN whatsapp_groups destination ON destination.tenant_id=binding.tenant_id AND destination.id=binding.whatsapp_group_id
            JOIN case_correlations correlation ON correlation.tenant_id=binding.tenant_id AND correlation.group_binding_id=binding.id
@@ -821,9 +822,11 @@ export class InboundRepository{
         [event.tenantId,context.bindingId,correlation.id,event.connectionId,message.groupId],
       )).rows[0];
       if(!group)throw new Error("Ticket event group context is unavailable");
-      const selection=await loadEffectiveTicketEvent(client,{tenantId:event.tenantId,whatsappGroupId:group.whatsapp_group_id,event:"reference_received"});
+      const selection = await loadEffectiveTicketEvent(client,{tenantId:event.tenantId,whatsappGroupId:group.whatsapp_group_id,event:"reference_received"});
       const receipt=await pinTicketEventExecution(client,{tenantId:event.tenantId,correlationId:correlation.id,event:"reference_received",
         sourceSha256:ticketEventSourceHash("INBOUND",event.connectionId,message.messageId),selection});
+      const afterHoursAcknowledgementTemplate = receipt.mode === "LEGACY" && group.original_external_message_id === message.messageId
+        ? group.after_hours_acknowledgement_template ?? undefined : undefined;
       let feedbackQueued=false;
       if(receipt.state==="PENDING"){
         if(receipt.mode==="LEGACY"){
@@ -846,7 +849,7 @@ export class InboundRepository{
           feedbackQueued=feedback.queued>0;
         }
       }
-      return{id:correlation.zammad_ticket_id,number:correlation.zammad_ticket_number,...(feedbackQueued?{feedbackQueued:true}:{})};
+      return{id:correlation.zammad_ticket_id,number:correlation.zammad_ticket_number,...(afterHoursAcknowledgementTemplate?{afterHoursAcknowledgementTemplate}:{}),...(feedbackQueued?{feedbackQueued:true}:{})};
     });
   }
 
@@ -879,6 +882,7 @@ export class InboundRepository{
     disclosure:string|null,
     reprocessReplyToMessageId?:string,
     commandResponse=false,
+    renderLegacyAcknowledgement?: (ticketIds: readonly string[]) => string,
   ){
     let replyToMessageId=message.messageId;
     if(event.eventType==="quarantine.reprocess"){
@@ -898,11 +902,15 @@ export class InboundRepository{
       const managed=new Set(governed.filter(row=>row.mode!=="LEGACY").map(row=>row.zammad_ticket_id));
       const legacyIds=ticketIds.filter(id=>!managed.has(id));
       let acknowledgementText=text;
-      if(!commandResponse&&managed.size){
-        const numbers=legacyIds.map(id=>governed.find(row=>row.zammad_ticket_id===id)?.zammad_ticket_number);
-        if(numbers.some(value=>value===undefined))throw new Error("Legacy acknowledgement case context is unavailable");
-        acknowledgementText=legacyIds.length?context.acknowledgementTemplate.replaceAll("{{tickets}}",numbers.join(", "))
-          .replaceAll("{{count}}",String(numbers.length)).replaceAll("{{reference}}",numbers.join(", ")):"";
+      if (!commandResponse && managed.size) {
+        if (renderLegacyAcknowledgement) {
+          acknowledgementText = renderLegacyAcknowledgement(legacyIds);
+        } else {
+          const numbers=legacyIds.map(id=>governed.find(row=>row.zammad_ticket_id===id)?.zammad_ticket_number);
+          if(numbers.some(value=>value===undefined))throw new Error("Legacy acknowledgement case context is unavailable");
+          acknowledgementText=legacyIds.length?context.acknowledgementTemplate.replaceAll("{{tickets}}",numbers.join(", "))
+            .replaceAll("{{count}}",String(numbers.length)).replaceAll("{{reference}}",numbers.join(", ")):"";
+        }
       }
       const completeLegacy=async()=>{await client.query(`UPDATE ticket_event_executions execution SET state='APPLIED',completed_at=now()
         FROM case_correlations correlation WHERE execution.tenant_id=$1 AND execution.event='reference_received'

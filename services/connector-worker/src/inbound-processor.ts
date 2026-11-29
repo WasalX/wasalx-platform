@@ -7,14 +7,18 @@ import { MetaDirectIdentityError } from "../../../packages/core/src/meta-direct-
 import type { DirectProviderMessage, ProviderMessage, ProviderMessageMutation } from "../../../packages/connectors/src/types.js";
 import { WahaAdapter, normalizeWahaPhone, type WahaReceiptRejection } from "../../../packages/connectors/src/waha.js";
 import { backoffMs } from "../../../packages/core/src/delivery.js";
+import { isWithinBusinessHours, type BusinessCalendar } from "../../../packages/core/src/business-hours.js";
 import { assertMetaCredentialProof, assertMetaLifecycleAccess, MetaLifecycleError, MetaCredentialMetadataError } from "../../../packages/core/src/meta-account-relation.js";
 import type { ZammadAttachment } from "../../../packages/zammad/src/client.js";
 import { formatZammadTicketTitle, ZammadClient, ZammadError } from "../../../packages/zammad/src/client.js";
 import { normalizeMessage, rulesAllowUnmatchedAssociation, testRules, type RuleMatch, type TriggerRule } from "../../../lib/domain.js";
 import {
+  currentTraceCarrier,
   observeDuration,
+  parseTraceParent,
   recordDeliveryState,
   recordMetric,
+  recordStructuredLog,
   recordWebhook,
 } from "@wasalx/observability";
 import { InboundAssociationError, InboundRepository } from "./inbound-repository.js";
@@ -31,7 +35,13 @@ import {
 import { isBotActionSecretReference, SecretResolutionError, type SecretResolver } from "./secrets.js";
 import type { DirectBotContext, InboundContext, InboundEvent, InboundMediaContext } from "./types.js";
 
+const CALENDAR_TTL_MS = 30_000;
+const MAX_CACHED_CALENDARS = 256;
+
 export class InboundProcessor {
+  private readonly calendars = new Map<string, { expiresAt: number; value: BusinessCalendar | null }>();
+  private readonly pendingCalendars = new Map<string, Promise<BusinessCalendar | null>>();
+
   constructor(
     private readonly repository: InboundRepository,
     private readonly secrets: SecretResolver,
@@ -459,7 +469,8 @@ export class InboundProcessor {
         return feedbackQueued;
       }
 
-      const tickets: Array<{ id: string; number: string; feedbackQueued?:boolean }> = [];
+      let afterHours: Promise<boolean> | undefined;
+      const tickets: Awaited<ReturnType<InboundRepository["correlate"]>>[] = [];
       for (const reference of references) {
         const ticket = await this.repository.correlate(event, context, message, reference, {
           create: async (rawKey) => {
@@ -468,16 +479,29 @@ export class InboundProcessor {
               "find_correlation",
               () => zammad.findByCorrelationKey(correlationKey),
             );
-            if(existing){const article=await observeZammad("find_existing_correlation_article",()=>zammad.findTicketArticlePreference(existing.id,"wasalx_external_message_id",message.messageId));return{id:String(existing.id),number:existing.number,...(article?{articleId:String(article.id)}:{})}}
+            const outsideHours = await (afterHours ??= this.isAfterHours(event, context, message, zammad));
+            const destination = outsideHours && context.afterHoursZammadGroupId
+              ? context.afterHoursZammadGroupId : context.zammadGroup;
+            const assignment = destination !== context.zammadGroup && context.assignmentMode === "fixed_owner"
+              ? { ...context, assignmentMode: "zammad_auto" as const, fixedOwnerId: null } : context;
+            const afterHoursAcknowledgementTemplate = outsideHours && !message.fromMe && !commandRule?.groupCommand
+              ? context.afterHoursAcknowledgementTemplate : undefined;
+            if (existing) {
+              const article = await observeZammad("find_existing_correlation_article", () => zammad.findTicketArticlePreference(
+                existing.id, "wasalx_external_message_id", message.messageId,
+              ));
+              return { id: String(existing.id), number: existing.number, articleId: article ? String(article.id) : undefined,
+                afterHoursAcknowledgementTemplate };
+            }
             const created = await observeZammad("create_ticket",() => zammad.createTicket({
               title:formatZammadTicketTitle({kind:"group",groupName:context.groupName,
                 ruleName:matches.find(match=>match.normalizedValue===reference)?.ruleName,reference}),
-              group: context.zammadGroup,
+              group: destination,
               customerId: customer.id,
               body: messageBody(message),
               reference,
               priority: zammadPriority(context.defaultPriority),
-              ownerId: zammadOwnerId(context),
+              ownerId: zammadOwnerId(assignment),
               articleSender: message.fromMe ? "Agent" : "Customer",
               articlePreferences: providerArticlePreferences(message),
               attachments: preparedMedia ? [preparedMedia.attachment] : undefined,
@@ -490,11 +514,11 @@ export class InboundProcessor {
                 wasalx_latest_external_message_id: message.messageId,
                 wasalx_rule_version: String(context.ruleVersion),
                 wasalx_correlation_status: "OPEN",
-                ...zammadRoutingMetadata(context),
+                ...zammadRoutingMetadata(assignment),
               },
             }));
             const createdArticle=await observeZammad("find_created_article",()=>zammad.findTicketArticlePreference(created.id,"wasalx_external_message_id",message.messageId));
-            return { id: String(created.id), number: created.number, ...(createdArticle?{articleId:String(createdArticle.id)}:{}) };
+            return { id: String(created.id), number: created.number, ...(createdArticle?{articleId:String(createdArticle.id)}:{}), afterHoursAcknowledgementTemplate };
           },
           append: async (ticketId) => {
             const existing=await observeZammad("find_article",()=>zammad.findTicketArticlePreference(
@@ -517,18 +541,22 @@ export class InboundProcessor {
 
       let queued = tickets.some(ticket=>ticket.feedbackQueued===true);
       if (!message.fromMe) {
+        const ticketIds = tickets.map((ticket) => ticket.id);
+        const renderLegacy = (ids: readonly string[]) =>
+          renderTicketAcknowledgements(context.acknowledgementTemplate, tickets.filter((ticket) => ids.includes(ticket.id)));
         const response=commandRule?.groupCommand
           ?await this.runGroupCommand(event,context,message,commandMatch!,commandRule.groupCommand,tickets,{id:String(customer.id),login:customer.login,name:zammadCustomerName(message)},zammad)
-          :renderAcknowledgement(context.acknowledgementTemplate,tickets.map(ticket=>ticket.number));
+          :renderLegacy(ticketIds);
         const acknowledgement=await this.repository.enqueueAcknowledgement(
           event,
           context,
           message,
           response,
-          tickets.map((ticket) => ticket.id),
+          ticketIds,
           context.groupDisclosureEnabled ? context.groupDisclosureMessage : null,
           reprocessReplyToMessageId,
           Boolean(commandRule?.groupCommand),
+          renderLegacy,
         );
         queued ||= acknowledgement!==null;
       }
@@ -613,6 +641,46 @@ export class InboundProcessor {
       }
       return false;
     }
+  }
+
+  private async isAfterHours(event: InboundEvent, context: InboundContext, message: ProviderMessage, zammad: ZammadClient) {
+    if (context.businessHoursMode !== "ZAMMAD_CALENDAR"
+      || (!context.afterHoursZammadGroupId && !context.afterHoursAcknowledgementTemplate)) return false;
+
+    const id = context.businessHoursCalendarId;
+    try {
+      if (!id) throw new Error("Zammad calendar ID is missing");
+      const key = JSON.stringify([event.tenantId, context.zammadBaseUrl, context.zammadSecretReference, id]);
+      const calendar = await this.businessCalendar(key, id, zammad);
+      if (!calendar) throw new Error("Zammad calendar schedule is unavailable");
+      // Initial arrival stays fixed when a queued message crosses a calendar boundary.
+      return !isWithinBusinessHours(calendar, new Date(event.receivedAt ?? message.timestamp));
+    } catch {
+      recordStructuredLog("warn", "inbound.business_hours_unavailable", {
+        trace_id: parseTraceParent(currentTraceCarrier(event.id).traceparent)?.traceId,
+        tenant_id: event.tenantId,
+        event_id: event.id,
+        binding_id: context.bindingId,
+        calendar_id: id,
+      });
+      return false;
+    }
+  }
+
+  private async businessCalendar(key: string, id: string, zammad: ZammadClient) {
+    const cached = this.calendars.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+    const pending = this.pendingCalendars.get(key);
+    if (pending) return pending;
+    const load = zammad.businessCalendar(id).catch(() => null).then((value) => {
+      this.calendars.delete(key);
+      this.calendars.set(key, { expiresAt: Date.now() + CALENDAR_TTL_MS, value });
+      const oldest = this.calendars.keys().next().value;
+      if (this.calendars.size > MAX_CACHED_CALENDARS && oldest !== undefined) this.calendars.delete(oldest);
+      return value;
+    }).finally(() => this.pendingCalendars.delete(key));
+    this.pendingCalendars.set(key, load);
+    return load;
   }
 
   private async runQuotedTicketCommand(event:InboundEvent,leaseId:string,context:InboundContext,message:ProviderMessage){
@@ -996,11 +1064,21 @@ function ticketNumber(value: string) {
   return parsed;
 }
 
-function renderAcknowledgement(template: string, tickets: string[]) {
-  return template
-    .replaceAll("{{tickets}}", tickets.join(", "))
-    .replaceAll("{{count}}", String(tickets.length))
-    .replaceAll("{{reference}}", tickets.join(", "));
+function renderTicketAcknowledgements(
+  defaultTemplate: string,
+  tickets: readonly { number: string; afterHoursAcknowledgementTemplate?: string }[],
+) {
+  const byTemplate = new Map<string | undefined, string[]>();
+  for (const ticket of tickets) {
+    const template = ticket.afterHoursAcknowledgementTemplate;
+    const numbers = byTemplate.get(template);
+    if (numbers) numbers.push(ticket.number);
+    else byTemplate.set(template, [ticket.number]);
+  }
+  return Array.from(byTemplate, ([template, numbers]) => (template ?? defaultTemplate)
+    .replaceAll("{{tickets}}", numbers.join(", "))
+    .replaceAll("{{count}}", String(numbers.length))
+    .replaceAll("{{reference}}", numbers.join(", "))).join("\n\n");
 }
 
 function renderGroupCommand(template:string,variables:Record<string,string>){return template.replace(/\{\{([a-z][a-z0-9_.-]{0,127})\}\}/giu,(_token,key:string)=>{const value=variables[key];if(value===undefined)throw new InboundValidationError(`Group command variable ${key} is unavailable`);return value})}

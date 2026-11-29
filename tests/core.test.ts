@@ -1,8 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { backoffMs } from "../packages/core/src/delivery.ts";
+import { isWithinBusinessHours, type BusinessCalendar } from "../packages/core/src/business-hours.ts";
 import { verifyHmac } from "../packages/core/src/security.ts";
 import { isOwnedSecretReference } from "../packages/core/src/secret-reference.ts";
+
+test("business hours use the local date, split shifts and holidays", () => {
+  const calendar: BusinessCalendar = {
+    timeZone: "America/New_York",
+    workingHours: { sat: [["23:30", "24:00"]], sun: [["01:00", "01:30"], ["03:00", "04:00"]] },
+    holidays: new Set(["2026-03-14"]),
+  };
+  for (const [instant, open] of [
+    ["2026-03-08T04:29:59Z", false],
+    ["2026-03-08T04:30:00Z", true],
+    ["2026-03-08T04:59:59Z", true],
+    ["2026-03-08T05:00:00Z", false],
+    ["2026-03-08T06:01:00Z", true],
+    ["2026-03-08T06:30:00Z", false],
+    ["2026-03-08T07:01:00Z", true],
+    ["2026-03-15T03:31:00Z", false],
+  ] as const) assert.equal(isWithinBusinessHours(calendar, new Date(instant)), open, instant);
+});
 
 test("delivery backoff grows exponentially and is capped",()=>{assert.equal(backoffMs(1,()=>.5),1000);assert.equal(backoffMs(4,()=>.5),8000);assert.equal(backoffMs(20,()=>.5),900000)});
 test("HMAC verification accepts an exact raw-body signature",async()=>{const body='{"event":"message"}';const secret="test-secret";const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);const signed=await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(body));const provided=Array.from(new Uint8Array(signed)).map((b)=>b.toString(16).padStart(2,"0")).join("");assert.deepEqual(await verifyHmac({rawBody:body,secret,provided}),{valid:true})});

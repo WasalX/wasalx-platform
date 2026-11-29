@@ -26,6 +26,8 @@ type BindingInput = {
   slaPolicyId?: string;
   businessHoursMode?: string;
   businessHoursCalendarId?: string;
+  afterHoursZammadGroupId?: string | null;
+  afterHoursAcknowledgementTemplate?: string | null;
   acknowledgementTemplate?: string;
   agentPrefix?: string;
   agentIdentityPlacement?: string;
@@ -57,6 +59,7 @@ type ActivationReadiness = {
   sla_policy_id: string | null;
   business_hours_mode: string | null;
   business_hours_calendar_id: string | null;
+  after_hours_zammad_group_id: string | null;
 };
 
 @Controller("v1/groups")
@@ -97,6 +100,8 @@ export class GroupsController {
               b.sla_policy_id,
               b.business_hours_mode,
               b.business_hours_calendar_id,
+              b.after_hours_zammad_group_id,
+              b.after_hours_acknowledgement_template,
               b.acknowledgement_template,
               b.agent_prefix,
               b.agent_identity_placement,
@@ -166,6 +171,8 @@ export class GroupsController {
               b.sla_policy_id,
               b.business_hours_mode,
               b.business_hours_calendar_id,
+              b.after_hours_zammad_group_id,
+              b.after_hours_acknowledgement_template,
               b.acknowledgement_template,
               b.agent_prefix,
               b.agent_identity_placement,
@@ -266,7 +273,7 @@ export class GroupsController {
   @Requires("group:write")
   async bind(@Req() request: AuthenticatedRequest, @Param("id") id: string, @Headers("idempotency-key") idempotencyKey: string | undefined, @Body() body: BindingInput) {
     assertUuid(id, "Group ID");
-    const input = validateBinding(body);
+    const input = validateBinding(body, id);
     const key=requireOperationKey(idempotencyKey);
     const requestSha256=operationHash({groupId:id,...input});
     return this.database.withTenant(request.principal.tenantId, async (client) => withOperationReceipt(
@@ -291,6 +298,8 @@ export class GroupsController {
                     b.sla_policy_id,
                     b.business_hours_mode,
                     b.business_hours_calendar_id,
+                    b.after_hours_zammad_group_id,
+                    b.after_hours_acknowledgement_template,
                     b.acknowledgement_template,
                     b.agent_prefix,
                     b.agent_identity_placement,
@@ -310,14 +319,25 @@ export class GroupsController {
 
       const previousRevision=previous?.id ? Number(previous.revision) : 0;
       if(previousRevision!==input.expectedRevision)throw new ConflictException("Group configuration changed; refresh before saving it");
-      if(previous){
-        const changedEvents:Array<"reference_received"|"before_agent_reply">=[];
-        if(previous.acknowledgement_template!==input.acknowledgementTemplate)changedEvents.push("reference_received");
-        if(previous.agent_prefix!==input.agentPrefix||previous.agent_identity_placement!==input.agentIdentityPlacement)changedEvents.push("before_agent_reply");
-        for(const event of changedEvents){
-          const selected=await loadEffectiveTicketEvent(client,{tenantId:request.principal.tenantId,whatsappGroupId:id,event});
-          if(selected.mode!=="LEGACY")throw new ConflictException("These message settings are managed by ticket workflows in Automation");
-        }
+      const followsCalendar = input.businessHoursMode === "ZAMMAD_CALENDAR";
+      const afterHoursZammadGroupId = input.afterHoursZammadGroupId === undefined
+        ? (followsCalendar ? previous?.after_hours_zammad_group_id ?? null : null)
+        : input.afterHoursZammadGroupId;
+      const afterHoursAcknowledgementTemplate = input.afterHoursAcknowledgementTemplate === undefined
+        ? (followsCalendar ? previous?.after_hours_acknowledgement_template ?? null : null)
+        : input.afterHoursAcknowledgementTemplate;
+
+      const changedEvents: Array<"reference_received" | "before_agent_reply"> = [];
+      if ((previous && previous.acknowledgement_template !== input.acknowledgementTemplate)
+        || (previous?.after_hours_acknowledgement_template ?? null) !== afterHoursAcknowledgementTemplate) {
+        changedEvents.push("reference_received");
+      }
+      if (previous && (previous.agent_prefix !== input.agentPrefix || previous.agent_identity_placement !== input.agentIdentityPlacement)) {
+        changedEvents.push("before_agent_reply");
+      }
+      for (const event of changedEvents) {
+        const selected = await loadEffectiveTicketEvent(client, { tenantId: request.principal.tenantId, whatsappGroupId: id, event });
+        if (selected.mode !== "LEGACY") throw new ConflictException("These message settings are managed by ticket workflows in Automation");
       }
 
       const result = (
@@ -327,9 +347,10 @@ export class GroupsController {
              default_priority, assignment_mode, fixed_owner_id, sla_policy_id,
              business_hours_mode, business_hours_calendar_id,
              acknowledgement_template, agent_prefix, agent_identity_placement, max_identifiers,
-             media_enabled, retention_days, state
+             media_enabled, retention_days, state,
+             after_hours_zammad_group_id, after_hours_acknowledgement_template
            )
-           SELECT $1, g.id, r.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
+           SELECT $1, g.id, r.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $18, $19
              FROM whatsapp_groups g
              JOIN rule_sets r
                ON r.id = $2
@@ -345,6 +366,8 @@ export class GroupsController {
                  sla_policy_id = EXCLUDED.sla_policy_id,
                  business_hours_mode = EXCLUDED.business_hours_mode,
                  business_hours_calendar_id = EXCLUDED.business_hours_calendar_id,
+                 after_hours_zammad_group_id = EXCLUDED.after_hours_zammad_group_id,
+                 after_hours_acknowledgement_template = EXCLUDED.after_hours_acknowledgement_template,
                  acknowledgement_template = EXCLUDED.acknowledgement_template,
                  agent_prefix = EXCLUDED.agent_prefix,
                  agent_identity_placement = EXCLUDED.agent_identity_placement,
@@ -373,6 +396,8 @@ export class GroupsController {
             input.retentionDays,
             input.state,
             id,
+            afterHoursZammadGroupId,
+            afterHoursAcknowledgementTemplate,
           ],
         )
       ).rows[0];
@@ -404,6 +429,8 @@ export class GroupsController {
           sla_policy_id: input.slaPolicyId,
           business_hours_mode: input.businessHoursMode,
           business_hours_calendar_id: input.businessHoursCalendarId,
+          after_hours_zammad_group_id: afterHoursZammadGroupId,
+          after_hours_acknowledgement_template: afterHoursAcknowledgementTemplate,
           acknowledgement_template: input.acknowledgementTemplate,
           agent_prefix: input.agentPrefix,
           agent_identity_placement: input.agentIdentityPlacement,
@@ -434,9 +461,10 @@ export class GroupsController {
       slaPolicyId: readiness.sla_policy_id,
       businessHoursMode: readiness.business_hours_mode!,
       businessHoursCalendarId: readiness.business_hours_calendar_id,
+      ...(readiness.after_hours_zammad_group_id ? { afterHoursZammadGroupId: readiness.after_hours_zammad_group_id } : {}),
     });
     if (routingBlockers.length) {
-      throw activationBlocked("ZAMMAD_ROUTING_NOT_READY");
+      throw activationBlocked("ZAMMAD_ROUTING_NOT_READY", `Group ${groupId}: ${routingBlockers.join(". ")}`);
     }
   }
 
@@ -448,7 +476,7 @@ export class GroupsController {
   }
 }
 
-function validateBinding(body: BindingInput) {
+function validateBinding(body: BindingInput, groupId: string) {
   if (!body.ruleSetId || !body.zammadGroupId || !body.acknowledgementTemplate || !body.agentPrefix) {
     throw new BadRequestException("Rule set, Zammad group, acknowledgement, and agent prefix are required");
   }
@@ -463,6 +491,16 @@ function validateBinding(body: BindingInput) {
   const businessHoursMode = body.businessHoursMode ?? "ALWAYS";
   const agentIdentityPlacement = body.agentIdentityPlacement ?? "HEADER";
   const businessHoursCalendarId = cleanOptional(body.businessHoursCalendarId, 128, "Business-hours calendar ID");
+  const afterHoursZammadGroupId = body.afterHoursZammadGroupId === undefined ? undefined
+    : cleanOptional(body.afterHoursZammadGroupId, 128, `Group ${groupId}: after-hours Zammad group ID`);
+  const afterHoursAcknowledgementTemplate = body.afterHoursAcknowledgementTemplate === undefined ? undefined
+    : cleanOptional(body.afterHoursAcknowledgementTemplate, 1_000, `Group ${groupId}: after-hours acknowledgement template`, true);
+  if (afterHoursZammadGroupId && !isPositiveZammadId(afterHoursZammadGroupId)) {
+    throw new BadRequestException(`Group ${groupId}: after-hours Zammad group ID must be a positive numeric ID`);
+  }
+  if ((afterHoursZammadGroupId || afterHoursAcknowledgementTemplate) && businessHoursMode !== "ZAMMAD_CALENDAR") {
+    throw new BadRequestException(`Group ${groupId}: after-hours settings require a Zammad calendar`);
+  }
   const zammadGroupId = cleanRequired(body.zammadGroupId, 128, "Zammad group ID");
   const acknowledgementTemplate = cleanRequired(body.acknowledgementTemplate, 1_000, "Acknowledgement template", true);
   const agentPrefix = cleanRequired(body.agentPrefix, 80, "Agent prefix");
@@ -474,7 +512,7 @@ function validateBinding(body: BindingInput) {
   if (!BUSINESS_HOURS_MODES.has(businessHoursMode)) throw new BadRequestException("Business-hours mode is invalid");
   if (!AGENT_IDENTITY_PLACEMENTS.has(agentIdentityPlacement)) throw new BadRequestException("Agent identity placement is invalid");
   if (businessHoursMode === "ZAMMAD_CALENDAR" && !businessHoursCalendarId) {
-    throw new BadRequestException("A Zammad calendar is required for business-hours routing");
+    throw new BadRequestException(`Group ${groupId}: a Zammad calendar is required for business-hours routing`);
   }
   if (businessHoursMode === "ALWAYS" && businessHoursCalendarId) {
     throw new BadRequestException("A calendar is only valid for Zammad-calendar business hours");
@@ -501,7 +539,7 @@ function validateBinding(body: BindingInput) {
     throw new BadRequestException("SLA policy ID must be selected from the Zammad workspace catalog");
   }
   if (businessHoursCalendarId && !isPositiveZammadId(businessHoursCalendarId)) {
-    throw new BadRequestException("Business-hours calendar ID must be selected from the Zammad workspace catalog");
+    throw new BadRequestException(`Group ${groupId}: business-hours calendar ID must be selected from the Zammad workspace catalog`);
   }
 
   return {
@@ -522,6 +560,8 @@ function validateBinding(body: BindingInput) {
     retentionDays: retention,
     state,
     expectedRevision: nonNegativeRevision(body.expectedRevision),
+    afterHoursZammadGroupId,
+    afterHoursAcknowledgementTemplate,
   };
 }
 
@@ -547,7 +587,7 @@ async function activationReadiness(client: PoolClient, tenantId: string, groupId
 const ACTIVATION_READINESS_SQL=`SELECT g.id AS group_id,b.id AS binding_id,c.provider,c.state AS connection_state,
        g.sync_state,g.last_synced_at,route.state AS webhook_route_state,z.state AS zammad_state,
        r.state AS rule_set_state,b.zammad_group_id,b.assignment_mode,b.fixed_owner_id,b.sla_policy_id,
-       b.business_hours_mode,b.business_hours_calendar_id,
+       b.business_hours_mode,b.business_hours_calendar_id,b.after_hours_zammad_group_id,
        (SELECT count(*) FROM group_bindings designated
          WHERE designated.tenant_id=g.tenant_id AND designated.state='ACTIVE'
            AND designated.routing_provider=c.provider AND designated.routing_group_id=g.external_group_id
@@ -584,7 +624,9 @@ function activationBlockerCodes(readiness:ActivationReadiness){
   return [...new Set(codes)];
 }
 
-function activationBlocked(code:string){return new BadRequestException({statusCode:400,code,message:"Group cannot be activated until its live dependencies are ready"})}
+function activationBlocked(code: string, message = "Group cannot be activated until its live dependencies are ready") {
+  return new BadRequestException({ statusCode: 400, code, message });
+}
 
 function assertUuid(value: string, label: string) {
   if (!UUID.test(value)) throw new BadRequestException(`${label} is invalid`);
@@ -598,10 +640,10 @@ function cleanRequired(value: string, maximum: number, label: string, allowMulti
   return result;
 }
 
-function cleanOptional(value: unknown, maximum: number, label: string) {
+function cleanOptional(value: unknown, maximum: number, label: string, allowMultiline = false) {
   if (value === undefined || value === null || value === "") return null;
   if (typeof value !== "string") throw new BadRequestException(`${label} is invalid`);
-  return cleanRequired(value, maximum, label);
+  return cleanRequired(value, maximum, label, allowMultiline);
 }
 
 function hasControlCharacters(value: string, allowMultiline: boolean) {

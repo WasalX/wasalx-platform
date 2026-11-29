@@ -19,6 +19,28 @@ connection provider's customer-service window. Past instants indicate a closed
 window. The field is `null` for group tickets, providers without a window, or
 when the inbound timestamp is unavailable.
 
+## Group business-hours routing
+
+A group binding in `ZAMMAD_CALENDAR` mode can set
+`afterHoursZammadGroupId` and `afterHoursAcknowledgementTemplate`
+independently. Save them with the current `expectedRevision` through the
+group binding API. Omitted settings are retained while the binding follows a
+calendar. An explicit `null` clears a setting.
+
+The worker uses the incoming event's UTC arrival time and the selected Zammad
+calendar's local working hours and holidays. Outside working hours, a newly
+created case goes to the configured after-hours group. A different destination
+uses Zammad's automatic assignment in place of a fixed owner for the original
+destination. Existing cases stay in their current group. The after-hours
+template applies to newly opened cases using legacy reference acknowledgements.
+Automation controls acknowledgements when its workflow is custom or turned off.
+Explicit group commands keep their own responses.
+
+The worker refreshes schedules within 30 seconds through the scoped Zammad
+service catalog. A missing or invalid schedule uses the ordinary route and
+logs the calendar lookup failure with a trace ID. If both fields are unset,
+the worker skips the schedule lookup and Zammad continues to manage SLAs.
+
 ## Zammad display time zone
 
 Set `WASALX_FULL_ZAMMAD_DISPLAY_TIMEZONE` for full Compose or
