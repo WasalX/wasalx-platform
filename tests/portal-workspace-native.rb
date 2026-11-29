@@ -239,7 +239,14 @@ begin
       { 'tenant_owner' => owner, 'tenant_admin' => owner, 'supervisor' => agent, 'agent' => agent }.each do |role, member|
         member.update!(portal_role: role) if member.portal_role != role
         expect_status.call(role, 'in-scope SHOW', 200, call.call('SHOW', { ticket_id: ticket.id.to_s }, member).first)
+        status, listing = call.call('LIST', { limit: 100 }, member)
+        expect_status.call(role, 'LIST', 200, status)
+        ids = listing.fetch('items').map { |row| row.fetch('id') }
+        assert.call(ids.include?(ticket.id.to_s) && !ids.include?(hidden.id.to_s), "#{role} listed tickets outside its team")
         expect_status.call(role, 'out-of-scope SHOW', 403, call.call('SHOW', { ticket_id: hidden.id.to_s }, member).first)
+        expect_status.call(role, 'out-of-scope ARTICLES', 403, call.call('ARTICLES', { ticket_id: hidden.id.to_s }, member).first)
+        content = { ticket_id: hidden.id.to_s, article_id: hidden_article.id.to_s }
+        expect_status.call(role, 'out-of-scope ARTICLE_CONTENT', 403, call.call('ARTICLE_CONTENT', content, member).first)
         operation = new_note_draft.call.merge('ticket_id' => hidden.id.to_s,
           'expected_updated_at' => hidden.reload.updated_at.utc.iso8601(6))
         expect_status.call(role, 'out-of-scope REPLY', 403, call.call('REPLY', operation, member).first)
