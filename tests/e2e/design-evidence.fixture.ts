@@ -184,6 +184,13 @@ export async function captureTenantDesign(
       await expect(page.locator('[data-application-ready="true"]')).toHaveClass(
         `theme-${theme}`,
       );
+      if (view === "overview") {
+        // Initials avatars are interface marks, not copyable values, so they follow the locale sans stack.
+        await expectInterfaceFont(locale, {
+          workspaceAvatar: page.locator(".workspace-avatar"),
+          profileAvatar: page.locator(".profile .avatar"),
+        });
+      }
       if (view === "overview" || view === "cases") {
         // Durations, states and counts use the interface font; mono is only for values an operator copies.
         const counts =
@@ -221,6 +228,7 @@ export async function captureTenantDesign(
         // The search shortcut hint names a key every platform accepts, not the Mac-only Command key.
         const hint = page.locator(".search kbd");
         await expect(hint).toHaveText("Ctrl K");
+        await expectInterfaceFont(locale, { hint });
         // The input can shrink, so it never pushes the hint out of the search box.
         await expect(page.locator(".search input")).toHaveCSS("min-width", "0px");
         if (testInfo.project.name === "mobile-390") {

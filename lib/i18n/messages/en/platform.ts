@@ -181,6 +181,7 @@ export const englishPlatformMessages = {
   "platform.workers.description": "Which sessions each worker holds and when it last checked in.",
   "platform.workers.healthyRatio": "{healthy}/{total} healthy",
   "platform.workers.assigned": "{percent} assigned",
+  "platform.workers.keyLabel": "Worker key",
   "platform.workers.drainLabel": "Drain worker {worker}",
   "platform.workers.reactivateLabel": "Reactivate worker {worker}",
   "platform.workers.empty": "No WAHA workers have registered.",

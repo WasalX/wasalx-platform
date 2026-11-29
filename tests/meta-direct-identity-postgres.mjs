@@ -699,6 +699,14 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
     idempotencyKey:randomUUID(),expectedRevision:0,requestId:'synthetic-ticket-template-payment',
     binding:metaBillingDiagnosticBinding(secretReference,{id:sessionId,opaqueSessionId:phoneNumberId,
       providerStateData:{wabaId,metaAccountProof:proof}},appId),proof});
+   const retireTemplateAccount=async c=>{
+    const deletion=await createJob('TENANT',tenantId,'DELETE',c);
+    await c.query("UPDATE privacy_jobs SET stage='LOCAL' WHERE tenant_id=$1 AND id=$2",[tenantId,deletion.id]);
+    assert.equal((await c.query("UPDATE meta_messaging_accounts SET state='RETIRED',authority_revision=authority_revision+1 WHERE tenant_id=$1 AND provider_account_id=$2",
+      [tenantId,wabaId])).rowCount,1);
+    await c.query("UPDATE privacy_jobs SET state='SUCCEEDED',stage='DONE',completed_at=clock_timestamp(),lease_id=NULL,lease_expires_at=NULL WHERE tenant_id=$1 AND id=$2",
+      [tenantId,deletion.id]);
+   };
    await queueScenario(async c=>{
     // Keep the database's microsecond precision at the exact 24-hour boundary.
     const clock=(await c.query(`SELECT (max(provider_timestamp)+interval '24 hours'-interval '1 microsecond')::text AS before_end,
@@ -706,7 +714,7 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
       FROM normalized_messages WHERE tenant_id=$1 AND connection_id=$2 AND external_group_id=$3`,
       [tenantId,connectionId,phone])).rows[0];
     assert(clock.ends_at);
-    let now=clock.before_end,inventoryReads=0;
+    let now=clock.before_end,inventoryReads=0,wakes=0;
     const query=(sql,values)=>sql==='SELECT app.meta_customer_window_open($1,$2) AS open'
       ? c.query('SELECT app.meta_customer_window_open($1,$2,$3) AS open',[...values,now])
       : c.query(sql,values);
@@ -724,7 +732,7 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
           category:'UTILITY',status,parameter_format:'POSITIONAL',components:[{type:'BODY',text:'Order {{1}}'}]}))};
       })};
     }};
-    const service=new ZammadInternalController(db,signed,{wake:async()=>{}},
+    const service=new ZammadInternalController(db,signed,{wake:async()=>{wakes++}},
       {resolveAccessToken:async()=>templateAccessToken},clients);
     const target={tenant_id:tenantId,connection_id:connectionId,group_id:phone,ticket_id:ticketId};
     await assert.rejects(service.ticketTemplates('Synthetic native claims',{...target,tenant_id:randomUUID()}),{status:401});
@@ -770,6 +778,16 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
     agentId='3';
     assert.equal((await c.query("SELECT count(*)::int AS count FROM audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='delivery.template_queued'",
       [tenantId,queued.id])).rows[0].count,1);
+
+    await retireTemplateAccount(c);
+    const retired={...selection,request_token:randomUUID()};
+    const wakesBeforeRefusal=wakes;
+    await assert.rejects(service.sendTicketTemplate('Synthetic native claims',retired),error=>
+      error.status===409&&error.getResponse().code==='META_TICKET_TEMPLATE_ACCOUNT_RETIRED',
+      'A retired Meta messaging account is refused before queueing');
+    assert.deepEqual(await service.ticketTemplateStatus('Synthetic native claims',retired),{delivery:null});
+    assert.equal(wakes,wakesBeforeRefusal);
+    assert.deepEqual(await service.sendTicketTemplate('Synthetic native claims',selection),queued);
    },apiPool);
    // The real dispatch safety lock under the worker role, RLS and genuine row locks.
    // Each refused case must return NULL; a held lock must block a revision bump.
@@ -827,6 +845,10 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
     const within=async work=>{await holder.query('SAVEPOINT template_lock_case');try{return await work()}finally{await holder.query('ROLLBACK TO SAVEPOINT template_lock_case')}};
     const asAdmin=async work=>{await holder.query('RESET ROLE');await work();await holder.query('SET LOCAL ROLE wasalx_connector_worker')};
     assert.equal(await lock(leaseId,wabaId),'0','The worker can lock the template generation under the original WABA');
+    await within(async()=>{
+     await asAdmin(()=>retireTemplateAccount(holder));
+     assert.equal(await lock(leaseId,wabaId),null,'Retirement also holds previously queued templates at dispatch');
+    });
     // Use a committed safety row for the existing cross-transaction lock cases.
     await asAdmin(async()=>assert.equal((await holder.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,'{wabaId}',to_jsonb($1::text)) WHERE tenant_id=$2 AND id=$3",
       [templateWaba,tenantId,sessionId])).rowCount,1));

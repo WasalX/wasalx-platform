@@ -47,7 +47,7 @@ jobs:
     needs: queue
     name: Publish ${{ matrix.image }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
-    timeout-minutes: ${{ matrix.image == 'connector-worker' && 6 || matrix.image == 'zammad' && 14 || 11 }}
+    timeout-minutes: ${{ matrix.image == 'connector-worker' && 6 || matrix.image == 'zammad' && 14 || 9 }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -120,6 +120,11 @@ jobs:
         env:
           PUBLIC_CONTACT_EMAIL: ${{ matrix.image == 'portal' && vars.PUBLIC_CONTACT_EMAIL || '' }}
         run: python3 scripts/release/images-by-digest.py build --cache write --image "$IMAGE" --output "records/$IMAGE.json"
+      - name: Verify foundation PostgreSQL compatibility
+        if: matrix.image == 'foundation-postgres' && steps.image.outputs.pending == 'false'
+        run: |
+          reference=$(jq -er .reference "records/$IMAGE.json")
+          bash scripts/release/test-foundation-postgres.sh "$reference"
       - if: steps.image.outputs.pending == 'false'
         uses: ./.github/actions/cosign
       - name: Publish, sign, attest and inspect the published digest

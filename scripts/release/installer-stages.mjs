@@ -260,10 +260,11 @@ export function assertDevPreserved(record, rows, released = []) {
     assert.deepEqual(devContainerPreimage(row), record.services.find(({ service }) => service === name), `${name} preserved preimage changed`);
   }
 }
-export async function verifyDevNativePackage(context) {
+export async function verifyDevNativePackage(context, admittedZammadImage) {
   const execute = context.command ?? run;
   const rails = (await devInspect(context)).filter((row) => row.Config.Labels["com.docker.compose.service"] === "zammad-railsserver");
   assert.equal(rails.length, 1); assert.equal(rails[0].State.Running, true);
+  assert.equal(rails[0].Image, admittedZammadImage.Id, "running Zammad differs from the admitted image");
   const script = `ActiveRecord::Base.transaction do
     ActiveRecord::Base.connection.execute('SET TRANSACTION READ ONLY')
     proof = Wasalx::InstalledPackage.verify!
@@ -272,7 +273,8 @@ export async function verifyDevNativePackage(context) {
     markers = Wasalx::ServiceIdentity.handover_evidence?
     raise 'Service identity markers require receipt reconciliation' if markers && !receipt
     puts JSON.generate(proof.merge('receipt_phase' => receipt && receipt['phase'], 'machine_evidence' => markers,
-      'service_identity_authority_verified' => false, 'retained_receipt_reconciliation_required' => !!receipt))
+      'service_identity_authority_verified' => false, 'retained_receipt_reconciliation_required' => !!receipt,
+      'zammad_version' => File.read(Rails.root.join('VERSION')).strip))
   end`;
   const proof = parseRailsJson(await execute("docker", ["exec", rails[0].Id, "/opt/zammad/bin/rails", "runner", script], context.environment));
   assert.equal(proof.candidate_commit_sha, context.candidateSha); assert.equal(proof.candidate_tree_sha, context.candidateTree);
@@ -281,7 +283,10 @@ export async function verifyDevNativePackage(context) {
   assert.ok(proof.receipt_phase === null || ["PREPARED", "BOUND", "COMPLETE"].includes(proof.receipt_phase));
   assert.equal(proof.service_identity_authority_verified, false);
   assert.equal(proof.retained_receipt_reconciliation_required, proof.receipt_phase !== null);
-  return proof;
+  assert.match(proof.zammad_version ?? "", /^\d+\.\d+\.\d+$/u, "running Zammad version is missing or invalid");
+  assert.equal(admittedZammadImage.Config?.Labels?.["org.opencontainers.image.version"],
+    `${proof.zammad_version}-wasalx-${context.nativePackage.version}`, "Zammad image version label differs from running Zammad");
+  return { imageId: rails[0].Image, version: proof.zammad_version };
 }
 async function devPhase(context, record, name, oneShot = false, released = []) {
   const execute = context.command ?? run;
@@ -302,7 +307,7 @@ async function devPhase(context, record, name, oneShot = false, released = []) {
     }
   }
   if (name === "control-api") {
-    // Held DEV replacement preserves the previously activated instance and its seed job.
+    // The retained row describes activation. The running image version is recorded separately.
     const activation = await devReadOnlyQuery(context, `SELECT count(*) FROM zammad_instances WHERE
       id='00000000-0000-4000-8000-000000000003' AND tenant_id='00000000-0000-4000-8000-000000000001'
       AND base_url='http://zammad-nginx:8080' AND version IN ('7.1.3-0000', '7.2.3-0000')
@@ -348,7 +353,7 @@ export async function releaseDevHeld(context, record, service) {
   return 0;
 }
 
-export async function replaceDevHeld(context, record) {
+export async function replaceDevHeld(context, record, admittedZammadImage) {
   assert.notEqual(record.admissionMode, "cold-held", "Cold admission requires the chain-preserving Python held installer");
   const execute = context.command ?? run;
   const before = await devInspect(context);
@@ -375,12 +380,12 @@ export async function replaceDevHeld(context, record) {
     assert.equal(row.HostConfig.ReadonlyRootfs, true);
     assert.deepEqual(devContainerPreimage(row).mounts, record.services.find(({ service }) => service === name).mounts);
   }
-  await verifyDevNativePackage(context);
+  const zammad = await verifyDevNativePackage(context, admittedZammadImage);
   await phase("control-api"); await phase("portal");
   const after = await devInspect(context);
   assertDevPreserved(record, after);
   assertDevReviewAuthRows(record.devReviewAuth, after);
-  return 0;
+  return zammad;
 }
 
 // This is stage execution, not operator acceptance: browser sign-in and
@@ -540,6 +545,7 @@ export async function executeStage(action, context) {
   const admission = context.hostedImages ? (await readBoundArtifacts(context)).manifest : null;
   await verifyDependencies();
   const imageIds = [];
+  let admittedZammadImage;
   for (const [index, image] of plan.entries()) {
     const details = await inspectImage(image.reference);
     // The admitted ID pins the verified config directly or through its manifest.
@@ -552,6 +558,7 @@ export async function executeStage(action, context) {
       }
     } else assert.ok(matchesCandidate(details, candidateSha, candidateTree, image.dockerfile, context.buildContextSha256), `${image.id} requires the build stage`);
     imageIds.push(details.Id);
+    if (image.id === "zammad") admittedZammadImage = details;
   }
   if (action === "release-held") {
     assert.ok(context.devPreimagesFile && context.devPreimagesSha256, "held release requires bound DEV preimages");
@@ -583,6 +590,7 @@ export async function executeStage(action, context) {
         "DEV mutation requires fresh action-time preimages");
       assert.deepEqual((await devInspect(context)).map(devContainerPreimage).sort((a,b)=>a.service.localeCompare(b.service)), devRecord.services);
       assert.deepEqual(await readDevNativeSync(context), devRecord.nativeSync, "DEV native-sync preimage changed before replacement");
+      assert.ok(admittedZammadImage, "DEV replacement requires the admitted Zammad image");
     }
     const { manifest, snapshot } = await readBoundArtifacts(context, {
       replacementTargets: devRecord ? active.filter((name) => !devPreservedServices.includes(name)) : active,
@@ -639,9 +647,9 @@ export async function executeStage(action, context) {
     }
     await fenceReplacementEffects(context, manifest.preimage.transactionId);
     if (devRecord) {
-      const exit = await replaceDevHeld(context, devRecord);
-      if (exit === 0) await recordReplacementAfter(context, snapshot, await inspectOwned(context), targets);
-      return exit;
+      const zammad = await replaceDevHeld(context, devRecord, admittedZammadImage);
+      await recordReplacementAfter(context, snapshot, await inspectOwned(context), targets, zammad);
+      return 0;
     }
     // Let Compose reconcile only changed services. Do not force-recreate healthy
     // databases, identity services or provider sessions; never down/prune volumes.

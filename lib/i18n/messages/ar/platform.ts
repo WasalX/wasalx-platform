@@ -182,6 +182,7 @@ export const arabicPlatformMessages = {
   "platform.workers.description": "الجلسات التي يتولاها كل عامل وآخر مرة أبلغ فيها عن حالته.",
   "platform.workers.healthyRatio": "{healthy}/{total} سليمة",
   "platform.workers.assigned": "مخصص بنسبة {percent}",
+  "platform.workers.keyLabel": "مفتاح العامل",
   "platform.workers.drainLabel": "إيقاف العامل {worker} تدريجياً",
   "platform.workers.reactivateLabel": "إعادة تفعيل العامل {worker}",
   "platform.workers.empty": "لم تُسجّل أي عوامل تشغيل WAHA.",

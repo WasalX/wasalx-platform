@@ -571,6 +571,33 @@ async function verifyConsolePolish(page: Page) {
     updatedAt,
     "The seeded update is not in the page's future",
   ).toBeLessThanOrEqual(await page.evaluate(() => Date.now()));
+  // DESIGN.md Content: the platform console shows a worker key only as a labelled mono reference.
+  expect(worker, "The hosted fixture names its worker key").not.toBe("");
+  const capacity = page.locator("#capacity");
+  const reference = capacity.locator("code", { hasText: worker });
+  await expect(reference, "The worker key is one code reference").toHaveCount(
+    1,
+  );
+  const { label, fontFamily, bareText } = await reference.evaluate((code) => {
+    const section = code.closest("#capacity")!.cloneNode(true) as HTMLElement;
+    section.querySelectorAll("code").forEach((node) => node.remove());
+    return {
+      label: (code.parentElement?.textContent ?? "")
+        .replace(code.textContent ?? "", "")
+        .trim(),
+      fontFamily: getComputedStyle(code).fontFamily,
+      bareText: section.textContent ?? "",
+    };
+  });
+  expect(label, "The worker key reference has its label").toBe(
+    t("platform.workers.keyLabel"),
+  );
+  expect(fontFamily, "The worker key reference is mono").toMatch(
+    /mono|monospace/iu,
+  );
+  expect(bareText, "No bare worker key elsewhere in the list").not.toContain(
+    worker,
+  );
 }
 
 async function verifyStaleDialogPolish(dialog: Locator, conflict: Locator) {

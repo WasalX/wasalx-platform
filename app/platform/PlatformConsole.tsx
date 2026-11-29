@@ -389,7 +389,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                   const reactivate = worker.lifecycle_state !== "ACTIVE";
                   return <article key={worker.worker_key}>
                     <span className={styles.workerEngine}>{worker.engine === "GOWS" ? "G" : "N"}</span>
-                    <span><b><bdi className={styles.identifier} dir="ltr">{worker.worker_key}</bdi></b><small><bdi dir="ltr">{worker.engine}</bdi> · {stateLabel(worker.rollout_mode, t)}</small><small>{worker.last_heartbeat_at ? t("platform.workers.lastHeartbeat", { time: formatRelativeTime(worker.last_heartbeat_at, locale, renderedAt) }) : t("platform.workers.noHeartbeat")}</small></span>
+                    <span><span className={styles.workerKey}>{t("platform.workers.keyLabel")} <code dir="ltr">{worker.worker_key}</code></span><small><bdi dir="ltr">{worker.engine}</bdi> · {stateLabel(worker.rollout_mode, t)}</small><small>{worker.last_heartbeat_at ? t("platform.workers.lastHeartbeat", { time: formatRelativeTime(worker.last_heartbeat_at, locale, renderedAt) }) : t("platform.workers.noHeartbeat")}</small></span>
                     <span className={styles.workerCapacity}><b>{formatNumber(sessions, locale)}/{formatNumber(worker.capacity, locale)}</b><small>{t("platform.workers.assigned", { percent: formatNumber(workerUtilization, locale, { style: "percent", maximumFractionDigits: 0 }) })}</small></span>
                     <Status value={worker.lifecycle_state} />
                     <Status value={worker.health_state} />
