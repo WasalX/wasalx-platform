@@ -99,7 +99,8 @@ export function registerConnectionListJourneys(
     test(`Owner captures connections and Meta signup in ${theme}`, async ({
       page,
     }, testInfo) => {
-      const detailPath = "**/api/connections/12000000-0000-4000-8000-000000000002";
+      const detailPath =
+        "**/api/connections/12000000-0000-4000-8000-000000000002";
       await page.route(detailPath, async (route) => {
         const response = await route.fetch();
         await route.fulfill({
@@ -142,9 +143,12 @@ export function registerConnectionListJourneys(
       const row = rows.filter({
         has: page.getByText(returns, { exact: true }),
       });
-      const actionRequired = row.getByText(messages["tenant.status.actionRequired"], {
-        exact: true,
-      });
+      const actionRequired = row.getByText(
+        messages["tenant.status.actionRequired"],
+        {
+          exact: true,
+        },
+      );
       await actionRequired.scrollIntoViewIfNeeded();
       await expect(actionRequired).toBeInViewport();
       await capture("connections-list");
@@ -208,18 +212,26 @@ export function registerConnectionListJourneys(
       const scroll = panel.locator(".table-scroll");
       await expect(scroll.locator(".table-scroll-cue")).toBeHidden();
       expect(
-        await scroll.evaluate((region) => region.scrollWidth - region.clientWidth),
+        await scroll.evaluate(
+          (region) => region.scrollWidth - region.clientWidth,
+        ),
       ).toBeLessThanOrEqual(1);
       for (const name of [operations, returns]) {
         const row = rowFor(name);
         // Scroll the page only; scrollIntoView would also scroll the table sideways.
         await row.evaluate((element) =>
-          window.scrollTo(0, element.getBoundingClientRect().top + window.scrollY - 120),
+          window.scrollTo(
+            0,
+            element.getBoundingClientRect().top + window.scrollY - 120,
+          ),
         );
         await expect(row.locator(".status")).toBeInViewport({ ratio: 1 });
         await expect(
           row.getByRole("button", {
-            name: messages["tenant.connections.viewNamed"].replace("{name}", name),
+            name: messages["tenant.connections.viewNamed"].replace(
+              "{name}",
+              name,
+            ),
             exact: true,
           }),
         ).toBeInViewport({ ratio: 1 });
@@ -251,9 +263,24 @@ export function registerConnectionListJourneys(
       messages["tenant.notifications.caseAttentionBody"],
     );
 
+    // On desktop the signed-in name shows in full, wrapping instead of truncating.
+    if (testInfo.project.name === "desktop") {
+      const name = page.locator(".profile b");
+      await expect(name).toBeVisible();
+      expect(
+        await name.evaluate((element) =>
+          Math.max(
+            element.scrollWidth - element.clientWidth,
+            element.scrollHeight - element.clientHeight,
+          ),
+        ),
+      ).toBeLessThanOrEqual(1);
+    }
+
     // A working number whose routing is held shows one tone for its badge and its note.
     const held = rowFor(operations);
-    const holdNote = messages["tenant.connection.guidance.metaRoutingHeld.title"];
+    const holdNote =
+      messages["tenant.connection.guidance.metaRoutingHeld.title"];
     await expect(held.getByText(holdNote, { exact: true })).toBeVisible();
     await expect(held.locator(".status")).toHaveText(
       messages["tenant.status.working"],
@@ -271,13 +298,18 @@ export function registerConnectionListJourneys(
       await expect(application).toHaveCSS("color-scheme", theme);
       await expect
         .poll(() =>
-          held.evaluate((row, text) => {
-            const badge = row.querySelector(".status")!;
-            const note = [...row.querySelectorAll("small")].find(
-              (element) => element.textContent === text,
-            )!;
-            return [getComputedStyle(badge).color, getComputedStyle(note).color];
-          }, holdNote).then(([badge, note]) => badge === note),
+          held
+            .evaluate((row, text) => {
+              const badge = row.querySelector(".status")!;
+              const note = [...row.querySelectorAll("small")].find(
+                (element) => element.textContent === text,
+              )!;
+              return [
+                getComputedStyle(badge).color,
+                getComputedStyle(note).color,
+              ];
+            }, holdNote)
+            .then(([badge, note]) => badge === note),
         )
         .toBe(true);
     }
