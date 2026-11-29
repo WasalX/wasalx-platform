@@ -22,7 +22,12 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     page.on("console", (message) => { if (message.type() === "error") browserErrors.push(`console: ${message.text()}`); });
     page.on("request", (request) => requests.push(request.url()));
     page.on("response", (response) => {
-      if (response.url().endsWith("/api/invitations/accept/start")) invitationStarts.push(response);
+      const { pathname } = new URL(response.url());
+      const status = response.status();
+      if (status >= 400 && status < 600) {
+        browserErrors.push(`response: ${status} ${response.request().method()} ${pathname}`);
+      }
+      if (pathname === "/api/invitations/accept/start") invitationStarts.push(response);
     });
 
     for (const state of ["accepted", "accepted_session_pending"]) {
@@ -69,16 +74,25 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       }
     });
 
-    const forbiddenSuspend = await page.evaluate(async (id) => {
-      const response = await fetch(`/api/platform-console/tenants/${id}/suspend`, {
-        method: "POST", headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
-        body: JSON.stringify({ reason: "Must fail without browser CSRF proof" }),
-      });
-      return response.status;
-    }, tenantId);
-    assert.equal(forbiddenSuspend, 403);
+    const suspendPath = `/api/platform-console/tenants/${tenantId}/suspend`;
+    // Wait for the browser response so the error collector sees the deliberate denial.
+    const [forbiddenSuspend] = await Promise.all([
+      page.waitForResponse(
+        (response) => response.url() === `${portalOrigin}${suspendPath}` && response.request().method() === "POST",
+      ),
+      page.evaluate(async (path) => {
+        await fetch(path, {
+          method: "POST", headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
+          body: JSON.stringify({ reason: "Must fail without browser CSRF proof" }),
+        });
+      }, suspendPath),
+    ]);
+    assert.equal(forbiddenSuspend.status(), 403);
     assert.equal((await resources.admin.query("SELECT state FROM tenants WHERE id=$1", [tenantId])).rows[0].state, "ACTIVE");
-    assert.ok(browserErrors.every((error) => error.includes("403 (Forbidden)")), browserErrors.join("\n"));
+    const suspendResponseError = `response: 403 POST ${suspendPath}`;
+    const forbiddenConsoleError = "console: Failed to load resource: the server responded with a status of 403 (Forbidden)";
+    assert.equal(browserErrors.filter((error) => error === suspendResponseError).length, 1, browserErrors.join("\n"));
+    assert.deepEqual(browserErrors.filter((error) => error !== suspendResponseError && error !== forbiddenConsoleError), []);
     browserErrors.length = 0;
 
     const platformAuthorizationCount=resources.identity.authorizations.length;
