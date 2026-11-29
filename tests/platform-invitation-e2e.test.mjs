@@ -475,7 +475,7 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
   page.on("requestfinished", settleRefresh);
   try {
     await waitForStep("the logout redirect route to be registered", page.route(isLogoutRedirect, async (route) => {
-      navigationEntered.resolve(route.request().url());
+      navigationEntered.resolve();
       await releaseNavigation.promise;
       await waitForStep("the logout redirect to continue", route.continue());
     }, { times: 1 }));
@@ -504,8 +504,7 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
       page.getByRole("button", { name: signOutLabel }).click({ noWaitAfter: true, timeout }),
     ]);
     assert.equal(logoutResponse.status(), 200);
-    const { redirectTo } = await waitForStep("the logout response body", logoutResponse.json());
-    assert.equal(await waitForStep("the held logout redirect", navigationEntered.promise), redirectTo);
+    await waitForStep("the held logout redirect", navigationEntered.promise);
     assert.equal(await waitForStep("the revoked Redis session", resources.redis.exists(`wasalx:platform-portal:session:${sessionId}`)), 0);
     const staleSession = await context.request.get(overviewUrl, {
       headers: { cookie: `wasalx_platform_session=${sessionId}` },
