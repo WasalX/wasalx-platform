@@ -955,7 +955,7 @@ function TenantWasalXApp({
             <span className={`pulse ${healthTone}`} />
             <span>
               <b>{coreHealthy ? t("tenant.health.coreOperational") : t("tenant.health.coreAttention")}</b>
-              <small>{zammadState === "WORKING" ? t("tenant.health.oldestPending", { duration: duration((liveData.health?.deliveries as RecordRow|undefined)?.queue_age_seconds, locale) }) : t("tenant.health.caseAttention")}</small>
+              <small>{zammadState === "WORKING" ? t("tenant.health.oldestPending", { duration: duration((liveData.health?.deliveries as RecordRow|undefined)?.queue_age_seconds, locale) }) : t("tenant.notifications.caseAttentionBody")}</small>
               </span>
             </div>
             <div className="profile" role="group" aria-label={t("tenant.profile.signedIn")}>
@@ -1446,7 +1446,7 @@ function Connections({
         </Toolbar>
         {filtered.length ? (
           <WideTable>
-            <table>
+            <table className="stacked-table connection-table">
               <thead>
                 <tr>
                   <th>{t("tenant.connections.connection")}</th>
@@ -1463,7 +1463,7 @@ function Connections({
                     <td>
                       <div className="cell-main">
                         <span className="provider-logo">
-                          {connectionMethod(row.provider, t).slice(0, 1)}
+                          {Array.from(String(row.name))[0]?.toLocaleUpperCase(locale)}
                         </span>
                         <span>
                           <b><bdi>{String(row.name)}</bdi></b>
@@ -1476,9 +1476,10 @@ function Connections({
                       <small>{String(row.provider).toLowerCase() === "meta" ? t("tenant.connections.officialConnection") : t("tenant.connections.linkedAccount")}</small>
                     </td>
                     <td>
-                      <Status value={connectionDisplayState(row)} />
+                      {/* A working number that is not ready yet shows its badge and reason in one warning tone. */}
+                      <Status value={connectionDisplayState(row)} tone={connectionDisplayState(row) === "WORKING" && !connectionIsReady(row) ? "warning" : undefined} />
                       {connectionDisplayState(row) === "WORKING" && !connectionIsReady(row) ? (
-                        <small className="danger-text">{t(String(row.provider).toUpperCase()==="META" && row.meta_routing_configuration_ready!==true
+                        <small className="warning-text">{t(String(row.provider).toUpperCase()==="META" && row.meta_routing_configuration_ready!==true
                           ? row.meta_routing_reason==="CONFIGURATION_REQUIRED" ? "tenant.connection.guidance.metaRoutingRequired.title" : "tenant.connection.guidance.metaRoutingHeld.title"
                           : "tenant.connections.inboundNotVerified")}</small>
                       ) : null}
@@ -1490,8 +1491,8 @@ function Connections({
                         </small>
                       ) : null}
                     </td>
-                    <td>{formatNumber(Number(row.group_count ?? 0), locale)}</td>
-                    <td><RelativeTime value={row.last_event_at} pastOnly/></td>
+                    <td data-label={t("tenant.connections.groups")}>{formatNumber(Number(row.group_count ?? 0), locale)}</td>
+                    <td data-label={t("tenant.connections.lastEvent")}><RelativeTime value={row.last_event_at} pastOnly/></td>
                     <td>
                       <button
                         className="button small"
