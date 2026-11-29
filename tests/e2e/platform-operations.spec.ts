@@ -12,6 +12,7 @@ import type {
 import { formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
+import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast, tokenColor } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 
@@ -488,6 +489,25 @@ async function verifyStaleSuspension(
   await expect(
     page.getByRole("heading", { name: t("platform.hero.title"), exact: true }),
   ).toBeInViewport();
+  const topbar = page.locator("#platform-main > header");
+  await expectInterfaceFont(locale, {
+    "theme button": page.getByRole("button", {
+      name: t(
+        theme === "dark"
+          ? "platform.theme.useLightLabel"
+          : "platform.theme.useDarkLabel",
+      ),
+      exact: true,
+    }),
+    "top bar": topbar.or(topbar.locator("*")),
+    "brand chip": page.getByText(t("platform.brand.badge"), { exact: true }),
+    "brand mark": page.locator("aside").getByText("WX", { exact: true }),
+    avatar: page.locator("aside > div:last-of-type > span:first-child"),
+    eyebrow: page.getByText(t("platform.hero.eyebrow"), { exact: true }),
+    "note mark": page
+      .getByText(t("platform.boundary.title"), { exact: true })
+      .locator("xpath=../../span"),
+  });
   await capture("platform-console");
   await verifyConsolePolish(page);
 
@@ -602,6 +622,12 @@ async function verifyStaleSuspension(
       ).toBeGreaterThanOrEqual(4.5);
       await conflict.scrollIntoViewIfNeeded();
       await verifyStaleDialogPolish(dialog, conflict);
+      await expectInterfaceFont(locale, {
+        "dialog eyebrow": dialog.getByText(
+          t("platform.dialog.lifecycle.eyebrow"),
+          { exact: true },
+        ),
+      });
       await capture("platform-stale-write");
     }
   }
