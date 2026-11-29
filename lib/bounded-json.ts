@@ -25,7 +25,7 @@ function decodeJson(bytes: Uint8Array): unknown {
 }
 
 export async function readOptionalJsonObject(request: Request): Promise<Record<string, unknown>> {
-  if (request.body === null) return {};
+  if (request.body === null) throw new BoundedBodyError(400, "A JSON request body is required");
   const bytes = await readBoundedBody(request, jsonMaximumBytes, jsonTimeoutMs);
   if (bytes.length === 0) return {};
 
