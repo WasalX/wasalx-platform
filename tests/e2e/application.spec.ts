@@ -23,6 +23,7 @@ import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
+import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import {
   consumeExpectedTeamActionError,
@@ -2560,3 +2561,7 @@ test("en deletion receipt status stays truthful and out of URL queries", async (
   test.skip(role !== "tenant_owner");
   await metaDeletionStatusJourney(page, "en", testInfo);
 });
+
+registerSliceOneJourneys("en", role, open, (page, path) =>
+  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+);

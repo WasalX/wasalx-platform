@@ -80,13 +80,21 @@ test("authenticated portal mutations distinguish malformed JSON from an omitted 
   const key = "synthetic-mutation";
   const actor = "operator@example.test";
   const session = { userId: "synthetic-user", tenantId: id, role: "tenant_owner", displayName: actor, csrfToken: "synthetic-csrf" };
+  const fixturesKey = Symbol.for("wasalx.test.portal-mutation-fixtures");
   const dataModule = (source: string) => `data:text/javascript,${encodeURIComponent(source)}`;
-  const sessionStore = dataModule(`export async function loadStoredPortalSession() { return ${JSON.stringify(session)}; }`);
+  const sessionStore = dataModule(`
+    export async function loadStoredPortalSession() {
+      return { ...globalThis[Symbol.for("wasalx.test.portal-mutation-fixtures")].session };
+    }
+  `);
   const effects = dataModule(`
     export const calls = [];
     export async function startNotionRoutingOAuth(...args) {
       calls.push(["notion", ...args]);
-      return { integrationId: ${JSON.stringify(id)}, authorizationUrl: "https://authorization.invalid/" };
+      return {
+        integrationId: globalThis[Symbol.for("wasalx.test.portal-mutation-fixtures")].id,
+        authorizationUrl: "https://authorization.invalid/",
+      };
     }
     export async function retryDelivery(...args) { calls.push(["delivery", ...args]); }
     export async function getPrivacyRequest() { return { request_type: "EXPORT" }; }
@@ -120,6 +128,7 @@ test("authenticated portal mutations distinguish malformed JSON from an omitted 
   const previous = snapshotEnvironment([...managedEnvironment, "PORTAL_FIXTURE_ROLE"]);
   t.mock.method(globalThis, "fetch", async () => assert.fail("Portal mutation tests must keep every request in-process"));
   try {
+    Object.assign(globalThis, { [fixturesKey]: { session, id } });
     process.env.PORTAL_DATA_BACKEND = "control-plane";
     process.env.PORTAL_COOKIE_SECURE = "false";
     process.env.PORTAL_PUBLIC_ORIGIN = origin;
@@ -170,6 +179,7 @@ test("authenticated portal mutations distinguish malformed JSON from an omitted 
     }
   } finally {
     hooks.deregister();
+    Reflect.deleteProperty(globalThis, fixturesKey);
     restoreEnvironment(previous);
   }
 });
