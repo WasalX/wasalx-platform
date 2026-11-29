@@ -138,11 +138,11 @@ test("typed translation interpolates values and Arabic exposes every plural cate
   );
 });
 
-test("native formatters use Gregorian Riyadh time and explicit localized digits", () => {
+test("native formatters use the Gregorian calendar and explicit localized digits", () => {
   const instant = "2026-01-15T12:00:00.000Z";
-  const timeOptions = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
-  assert.equal(formatDateTime(instant, "en", timeOptions), "15:00");
-  assert.equal(formatDateTime(instant, "ar", timeOptions), "١٥:٠٠");
+  const timeOptions = { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" };
+  assert.equal(formatDateTime(instant, "en", timeOptions), "12:00");
+  assert.equal(formatDateTime(instant, "ar", timeOptions), "١٢:٠٠");
   assert.equal(formatNumber(123_456, "en"), "123,456");
   assert.equal(formatNumber(123_456, "ar"), "١٢٣٬٤٥٦");
   assert.match(formatDuration(7_200, "en"), /2 hours/u);
@@ -156,13 +156,21 @@ test("native formatters use Gregorian Riyadh time and explicit localized digits"
   assert.throws(() => formatDuration(-1, "en"), RangeError);
 });
 
-test("explicit UTC and selected zones are honored without changing Riyadh defaults", () => {
+test("default timestamps use the user's time zone and explicit zones are honored", () => {
   const instant = "2026-01-15T12:00:00.000Z";
   const timeOptions = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
-  for (const [locale, defaultTime, utc, tokyo] of [["en", "15:00", "12:00", "21:00"], ["ar", "١٥:٠٠", "١٢:٠٠", "٢١:٠٠"]]) {
-    assert.equal(formatDateTime(instant, locale, timeOptions), defaultTime);
-    assert.equal(formatDateTime(instant, locale, { ...timeOptions, timeZone: "UTC" }), utc);
-    assert.equal(formatDateTime(instant, locale, { ...timeOptions, timeZone: "Asia/Tokyo" }), tokyo);
+  const runtimeZone = process.env.TZ;
+  // Node re-detects the default Intl zone when TZ changes, like a browser in that zone.
+  process.env.TZ = "America/New_York";
+  try {
+    for (const [locale, newYork, utc, tokyo] of [["en", "07:00", "12:00", "21:00"], ["ar", "٠٧:٠٠", "١٢:٠٠", "٢١:٠٠"]]) {
+      assert.equal(formatDateTime(instant, locale, timeOptions), newYork);
+      assert.equal(formatDateTime(instant, locale, { ...timeOptions, timeZone: "UTC" }), utc);
+      assert.equal(formatDateTime(instant, locale, { ...timeOptions, timeZone: "Asia/Tokyo" }), tokyo);
+    }
+  } finally {
+    if (runtimeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = runtimeZone;
   }
   assert.throws(() => formatDateTime(instant, "en", { timeZone: "not-a-time-zone" }), RangeError);
 });
