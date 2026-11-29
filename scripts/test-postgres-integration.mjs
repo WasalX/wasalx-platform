@@ -70,6 +70,7 @@ import { verifyNativeRouting } from "../tests/native-routing-postgres.mjs";
 import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
+import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
 
 const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
 const executed = [];
@@ -486,7 +487,27 @@ try{
     await writeFile(resolve(protectedPrefix,marketingMigration),await readFile(new URL(marketingMigration,controlMigrationsUrl)));
     await migrate(protectedPrefix);
     const notionOAuthUpgrade=await seedNotionOAuthUpgrade(admin);
+    const wahaReceiptMigration = "0210_waha_worker_mode_receipts.sql";
+    for (const file of migrationFiles.filter(file => file > marketingMigration && file <= wahaReceiptMigration)) {
+      await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
+    }
+    await migrate(protectedPrefix);
+    const insertWorkerModeReceipt = `INSERT INTO public.platform_metering_operator_requests
+      (idempotency_key, request_sha256, action, operator_subject)
+      VALUES ($1, repeat('a', 64), 'WAHA_WORKER_MODE', $2) RETURNING *`;
+    const { rows: [legacyReceipt] } = await admin.query(
+      insertWorkerModeReceipt, ["fixture-legacy-worker-mode", "a".repeat(320)],
+    );
     await migrate(controlMigrationsPath);
+    assert.deepEqual(
+      (await admin.query("SELECT * FROM public.platform_metering_operator_requests WHERE id = $1", [legacyReceipt.id])).rows,
+      [legacyReceipt],
+    );
+    await assert.rejects(
+      () => admin.query(insertWorkerModeReceipt, ["fixture-invalid-worker-mode", "fixture\noperator"]),
+      { code: "23514", constraint: "platform_metering_operator_requests_operator_subject_check" },
+    );
+    await admin.query("DELETE FROM public.platform_metering_operator_requests WHERE id = $1", [legacyReceipt.id]);
     assert.deepEqual(await legacyContacts(),previousContacts);
     await timeScenario("notionOAuthUpgrade",()=>verifyNotionOAuthUpgrade(admin,notionOAuthUpgrade,appUrl,cleanupUrl));
     // These identities reuse the existing tenant/connection/session parent key.
@@ -6018,6 +6039,17 @@ const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 if(shouldRun("currentOperatorLocks"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("currentOperatorLocks",()=>verifyCurrentOperatorLocks(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Current operator lock PostgreSQL failed",error)}
 if(shouldRun("nativeMembership"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeMembership",()=>verifyNativeMembership(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native membership PostgreSQL failed",error)}
 if(shouldRun("nativeRouting"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("nativeRouting",()=>verifyNativeRouting(adminUrl)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Native routing PostgreSQL failed",error)}
+if (shouldRun("wahaWorkerModeIdempotency")) {
+  try {
+    const result = await runRegisteredScenario("wahaWorkerModeIdempotency", () =>
+      verifyWahaWorkerModeIdempotency(adminUrl, wahaOperatorUrl.toString()),
+    );
+    console.log(JSON.stringify({ wahaWorkerModeIdempotency: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("WAHA worker mode PostgreSQL failed", error);
+  }
+}
   // Lifecycle rotation retains append-only audit fixtures until the owned database is removed.
   // Run them after shared scheduler inventory assertions so no fixture changes their expected work set.
   for(const [name,verify] of [
