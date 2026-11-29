@@ -135,6 +135,8 @@ export function registerConnectionListJourneys(
       });
       await actionRequired.scrollIntoViewIfNeeded();
       await expect(actionRequired).toBeInViewport();
+      // The sidebar count of connections that need action is a number, not a copyable value.
+      await expectInterfaceFont(locale, { count: page.locator(".sidebar nav em") });
       await capture("connections-list");
 
       await row.getByRole("button").click();
