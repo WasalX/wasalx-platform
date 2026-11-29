@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
+import { expect, type ConsoleMessage, type Locator, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import { uiErrorMessage } from "../../lib/ui-error";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
@@ -14,6 +14,20 @@ export function consumeExpectedSignupDenial(page: Page, message: ConsoleMessage)
   if (index < 0) return false;
   expected!.splice(index, 1);
   return true;
+}
+
+/** Asserts a computed colour equals the design token it resolves to in the element's theme. */
+export async function expectTokenColor(target: Locator, property: "backgroundColor" | "borderTopColor" | "color", token: string) {
+  await target.page().mouse.move(0, 0);
+  const [actual, expected] = await target.evaluate((element, [name, variable]) => {
+    const probe = document.createElement("i");
+    probe.style.color = `var(${variable})`;
+    (element.closest(".theme-dark, .theme-light") ?? document.body).append(probe);
+    const resolved = getComputedStyle(probe).color;
+    probe.remove();
+    return [getComputedStyle(element)[name as "color"], resolved];
+  }, [property, token] as const);
+  expect(actual, `${property} uses ${token}`).toBe(expected);
 }
 
 /** Deliberately mocked provider/browser responses; never live Meta acceptance. */
@@ -119,6 +133,16 @@ export async function metaSignupJourney(
   await dialog.getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
   await expect(dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true })).toBeVisible();
   expect(calls.filter(call => call.path === "attempts")).toHaveLength(1);
+  // DESIGN.md: header, body and footer share one 16 px inset; primary actions are violet; the manual route reads as a link.
+  const inset = await dialog.locator(".modal-head").evaluate(element => getComputedStyle(element).paddingInlineStart);
+  expect(inset).toBe("16px");
+  const setup = dialog.locator('section[aria-labelledby="meta-signup-heading"]');
+  await expect(setup).toHaveCSS("padding-inline-start", inset);
+  await expect(setup).toHaveCSS("padding-inline-end", inset);
+  await expectTokenColor(dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }), "backgroundColor", "--wx-color-accent-solid");
+  const manual = dialog.getByRole("button", { name: t("tenant.metaSignup.manual"), exact: true });
+  await expectTokenColor(manual, "color", "--wx-color-accent");
+  await expect(manual).toHaveCSS("text-decoration-line", "underline");
   await capture?.("meta-signup-start");
   await dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }).focus();
   await page.keyboard.press("Enter");
