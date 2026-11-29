@@ -55,6 +55,8 @@ For `WasalXWahaWorkerUnhealthy`, use the alert's `worker` and `engine` labels to
 
 For `WasalXWahaWorkerCapacityHigh`, compare active session count with the configured capacity of the labeled worker and check spare capacity on healthy workers for that engine. Escalate to WasalX Delivery for capacity changes. Confirm the assigned session load falls below the alert threshold and existing sessions remain healthy.
 
+When a platform console drain or reactivation loses its response, resubmitting the same values in the open dialog reuses its request key and returns the stored result if the change was applied. A version conflict triggers a worker reload. If that reload fails, reload the page before submitting again.
+
 ## Connection action required
 
 For `WasalXConnectionActionRequired`, use the tenant's connection list and safe lifecycle reason to identify the affected connection. Have its authorized administrator complete the requested action and verify the connection returns to `WORKING` before releasing queued work.

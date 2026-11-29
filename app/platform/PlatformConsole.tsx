@@ -114,21 +114,9 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     catch { if (!signal?.aborted) setFeedback(t("platform.feedback.refreshFailed")); }
   }, !signingOut && !busy && modal === null);
   useVisibleRefresh(async (signal) => {
-    const current = supportInspection;
-    if (!current) return;
+    if (!supportInspection) return;
     try {
-      const detail = await platformRequest<PlatformSupportAccessRequest>(operator, `support-access/${current.request.id}`, { signal });
-      const request = { ...detail, tenant_name: current.request.tenant_name };
-      if (request.state !== "APPROVED") {
-        setSupportInspection({ request });
-        return;
-      }
-      try {
-        const supportOverview = await platformRequest<PlatformSupportOverview>(operator, `support-access/${request.id}/overview`, { signal });
-        setSupportInspection({ request, overview: supportOverview });
-      } catch {
-        if (!signal?.aborted) setSupportInspection({ request, overviewUnavailable: true });
-      }
+      await refreshSupportInspection(supportInspection.request, signal);
     } catch { /* The visible drawer keeps its last verified state until the next bounded refresh. */ }
   }, !signingOut && Boolean(supportInspection) && !busy);
 
@@ -186,7 +174,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     }
   }
 
-  async function mutate(path: string, body: Record<string, unknown>, method = "POST") {
+  async function mutate(path: string, body: Record<string, unknown>, method = "POST", refreshConflict?: () => Promise<void>) {
     setBusy(true);
     setFeedback(undefined);
     const operation = `${method}:${path}:${JSON.stringify(body)}`;
@@ -195,22 +183,21 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     try {
       await platformRequest(operator, path, { method, body, idempotencyKey });
     } catch (failure) {
-      // Every console 409 is a stale write except creation, where it means the workspace name is taken.
       if (failureStatus(failure) !== 409 || path === "tenants") {
         setFeedback(t("platform.feedback.failed"));
         setBusy(false);
         return false;
       }
-      // A stale write never succeeds on replay, so the next submit gets a fresh key and the reloaded version.
       operationKeys.current.delete(operation);
-      setFeedback(t("platform.feedback.conflict"));
-      try {
-        await refresh();
-      } catch {
-        setFeedback(t("platform.feedback.conflictRefreshFailed"));
-      } finally {
-        setBusy(false);
+      if (path === "support-access") {
+        setFeedback(t("platform.feedback.supportRequestConflict"));
+      } else {
+        const reloads = await Promise.allSettled([refresh(), refreshConflict?.()]);
+        setFeedback(t(reloads.some((reload) => reload.status === "rejected")
+          ? "platform.feedback.conflictRefreshFailed"
+          : "platform.feedback.conflict"));
       }
+      setBusy(false);
       return false;
     }
     operationKeys.current.delete(operation);
@@ -238,21 +225,27 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     }
   }
 
+  async function refreshSupportInspection(summary: PlatformSupportAccessRequest, signal?: AbortSignal, open = false) {
+    const detail = await platformRequest<PlatformSupportAccessRequest>(operator, `support-access/${summary.id}`, { signal });
+    if (signal?.aborted) return;
+    const request = { ...detail, tenant_name: summary.tenant_name };
+    if (open || request.state !== "APPROVED") setSupportInspection({ request });
+    if (request.state !== "APPROVED") return;
+    try {
+      const overview = await platformRequest<PlatformSupportOverview>(operator, `support-access/${request.id}/overview`, { signal });
+      if (!signal?.aborted) setSupportInspection({ request, overview });
+    } catch (failure) {
+      if (signal?.aborted) return;
+      setSupportInspection({ request, overviewUnavailable: true });
+      if (!open) throw failure;
+    }
+  }
+
   async function inspectSupport(summary: PlatformOverview["support_requests"][number]) {
     setLoadingSupport(summary.id);
     setFeedback(undefined);
     try {
-      const detail = await platformRequest<PlatformSupportAccessRequest>(operator, `support-access/${summary.id}`);
-      const request = { ...detail, tenant_name: summary.tenant_name };
-      setSupportInspection({ request });
-      if (request.state === "APPROVED") {
-        try {
-          const supportOverview = await platformRequest<PlatformSupportOverview>(operator, `support-access/${summary.id}/overview`);
-          setSupportInspection({ request, overview: supportOverview });
-        } catch {
-          setSupportInspection({ request, overviewUnavailable: true });
-        }
-      }
+      await refreshSupportInspection(summary, undefined, true);
     } catch {
       setFeedback(t("platform.feedback.supportFailed"));
     } finally {
@@ -261,7 +254,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   }
 
   async function cancelSupport(request: PlatformSupportAccessRequest) {
-    const accepted = await mutate(`support-access/${request.id}/cancel`, {});
+    const accepted = await mutate(`support-access/${request.id}/cancel`, {}, "POST", () => refreshSupportInspection(request));
     if (accepted) setSupportInspection(null);
   }
 
@@ -421,7 +414,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
       </main>
 
       {usage ? <UsageDrawer key={usage.tenant.id} usage={usage} operator={operator} close={() => setUsage(null)} /> : null}
-      {supportInspection ? <SupportInspectionDrawer inspection={supportInspection} busy={busy} close={() => setSupportInspection(null)} cancel={() => void cancelSupport(supportInspection.request)} /> : null}
+      {supportInspection ? <SupportInspectionDrawer inspection={supportInspection} busy={busy} feedback={feedback} close={() => setSupportInspection(null)} cancel={() => cancelSupport(supportInspection.request)} /> : null}
       {modal?.kind === "meta-routing" ? <MetaRoutingReviewDialog key={`${modal.tenant.tenant_id}:${operator.csrfToken}`} tenant={modal.tenant} operator={operator} close={() => setModal(null)} /> : null}
       {modal?.kind === "meta-transition" ? <MetaTransitionOperator key={`${operator.recoveryScope}:${operator.csrfToken}:${modal.tenant.tenant_id}`} tenantId={modal.tenant.tenant_id} tenantName={modal.tenant.name} recoveryScope={operator.recoveryScope} request={(path, options) => platformRequest(operator, path, options)} close={() => setModal(null)} /> : null}
       {modal?.kind === "workspace" ? <WorkspaceDialog busy={busy} feedback={feedback} close={() => setModal(null)} submit={(body) => mutate("tenants", body)} /> : null}
@@ -654,14 +647,18 @@ function UsageDrawer({ usage, operator, close }: { usage: TenantUsage; operator:
   return <ModalDialog close={close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="usage-title"><aside className={styles.drawer}><header><div><p className={styles.eyebrow}>{t("platform.usage.eyebrow")}</p><h2 id="usage-title" dir="auto">{usage.tenant.name}</h2><p>{formatDateTime(usage.from, locale, { dateStyle: "medium" })} – {formatDateTime(usage.to, locale, { dateStyle: "medium" })}</p></div><button aria-label={t("platform.actions.closeUsage")} onClick={close}>×</button></header><div className={styles.usageSummary}><span><small>{t("platform.usage.estimatedCost")}</small><b className={styles.currencyTotals}>{estimatedByCurrency.size ? [...estimatedByCurrency].map(([currency, estimated]) => <bdi dir="ltr" key={currency}>{formatMicros(estimated, currency, locale)}</bdi>) : t("platform.usage.noPricedCost")}</b></span><span><small>{t("platform.usage.meterFamilies")}</small><b>{formatNumber(usage.usage.length, locale)}</b></span><span><small>{t("platform.usage.advisoryQuotas")}</small><b>{formatNumber(usage.quotas.length, locale)}</b></span></div><div className={styles.usageList}>{usage.usage.map((row) => <article key={`${row.meter}-${row.currency}`}><span><b>{stateLabel(row.meter, t)}</b><small>{t("platform.usage.idempotentEvents", { count: formatNumber(number(row.event_count), locale) })}</small></span><span><b>{formatQuantity(row.quantity, locale)}</b><small>{row.currency === "UNPRICED" ? t("platform.usage.rateMissing") : formatMicros(Number(row.estimated_cost_micros), row.currency, locale)}</small></span></article>)}{!usage.usage.length ? <div className={styles.empty}>{t("platform.usage.empty")}</div> : null}</div><section className={styles.quotaSection}><h3>{t("platform.usage.quotaPosture")}</h3>{usage.quotas.map((quota) => <div key={quota.id}><span><b>{stateLabel(quota.meter, t)}</b><small>{t("platform.usage.observeOnly", { period: stateLabel(quota.period, t) })}</small></span><span><b>{formatQuantity(quota.soft_limit, locale)}</b><small>{quota.hard_limit ? t("platform.usage.hardLimit", { limit: formatQuantity(quota.hard_limit, locale) }) : t("platform.usage.noHardLimit")}</small></span></div>)}{!usage.quotas.length ? <p>{t("platform.usage.noQuotas")}</p> : null}</section><PlatformMetaCosts tenantId={usage.tenant.id} csrfToken={operator.csrfToken}/></aside></ModalDialog>;
 }
 
-function SupportInspectionDrawer({ inspection, busy, close, cancel }: { inspection: SupportInspection; busy: boolean; close: () => void; cancel: () => void }) {
+function SupportInspectionDrawer({ inspection, busy, feedback, close, cancel }: { inspection: SupportInspection; busy: boolean; feedback?: string; close: () => void; cancel: () => Promise<void> }) {
   const { locale, t } = useI18n();
   const renderedAt = useRelativeClock();
   const [confirmCancel, setConfirmCancel] = useState(false);
   const request = inspection.request;
   const cancelable = request.state === "PENDING" || request.state === "APPROVED";
   const overview = inspection.overview;
-  return <ModalDialog close={busy ? () => {} : close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="support-inspection-title"><aside className={styles.drawer}><header><div><h2 id="support-inspection-title" dir="auto">{request.tenant_name ?? t("platform.support.workspaceFallback")}</h2><p>{t("platform.support.requested", { time: formatRelativeTime(request.requested_at, locale, renderedAt) })}</p></div><button disabled={busy} aria-label={t("platform.actions.closeSupport")} onClick={close}>×</button></header><div className={styles.usageSummary}><span><small>{t("platform.support.state")}</small><Status value={request.state} /></span><span><small>{t("platform.support.duration")}</small><b>{formatDuration(number(request.requested_duration_seconds ?? 0), locale)}</b></span><span><small>{t(request.state === "APPROVED" ? "platform.support.accessExpires" : "platform.support.requestExpires")}</small><b>{formatDateTime(request.state === "APPROVED" && request.access_expires_at ? request.access_expires_at : request.request_expires_at, locale, { dateStyle: "medium", timeStyle: "short" })}</b></span></div><section className={styles.detailSection}><h3>{t("platform.support.reason")}</h3><p dir="auto">{request.reason}</p></section>{overview ? <section className={styles.detailSection}><h3>{t("platform.support.authorizedMetadata")}</h3><dl className={styles.detailGrid}><div><dt>{t("platform.support.tenantState")}</dt><dd><Status value={overview.tenant.state} /></dd></div><div><dt>{t("platform.states.zammad")}</dt><dd><Status value={overview.zammad?.state ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.provisioningState")}</dt><dd><Status value={overview.provisioning?.status ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.connections")}</dt><dd>{formatNumber(overview.connections.length, locale)}</dd></div><div><dt>{t("platform.support.deliveries")}</dt><dd>{formatNumber(recordTotal(overview.delivery_summary), locale)}</dd></div><div><dt>{t("platform.support.inboundEvents")}</dt><dd>{formatNumber(recordTotal(overview.inbound_summary), locale)}</dd></div></dl></section> : request.state === "APPROVED" && inspection.overviewUnavailable ? <div className={styles.dialogFeedback} role="alert">{t("platform.support.overviewUnavailable")}</div> : <section className={styles.detailSection}><h3>{t("platform.support.authorization")}</h3><p>{t(request.state === "PENDING" ? "platform.support.awaitingApproval" : "platform.support.inactive")}</p></section>}{confirmCancel ? <InlineConfirmation busy={busy} className={styles.supportConfirmation} aria-labelledby="platform-support-cancel-title" cancel={() => setConfirmCancel(false)}><div><b id="platform-support-cancel-title">{t(request.state === "APPROVED" ? "platform.support.endConfirmTitle" : "platform.support.cancelConfirmTitle")}</b><p>{t(request.state === "APPROVED" ? "platform.support.endConfirmBody" : "platform.support.cancelConfirmBody")}</p></div><div><button type="button" className={styles.secondaryButton} data-inline-confirm-initial-focus disabled={busy} onClick={() => setConfirmCancel(false)}>{t("platform.actions.keepSupport")}</button><button type="button" className={styles.dangerButton} disabled={busy} onClick={cancel}>{busy ? t("platform.actions.submitting") : t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button></div></InlineConfirmation> : <footer className={styles.drawerActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.close")}</button>{cancelable ? <button type="button" className={styles.dangerButton} disabled={busy} onClick={() => setConfirmCancel(true)}>{t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button> : null}</footer>}</aside></ModalDialog>;
+  async function submitCancellation() {
+    await cancel();
+    setConfirmCancel(false);
+  }
+  return <ModalDialog close={busy ? () => {} : close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="support-inspection-title"><aside className={styles.drawer}><header><div><h2 id="support-inspection-title" dir="auto">{request.tenant_name ?? t("platform.support.workspaceFallback")}</h2><p>{t("platform.support.requested", { time: formatRelativeTime(request.requested_at, locale, renderedAt) })}</p></div><button disabled={busy} aria-label={t("platform.actions.closeSupport")} onClick={close}>×</button></header>{feedback ? <div className={styles.dialogFeedback} role="alert">{feedback}</div> : null}<div className={styles.usageSummary}><span><small>{t("platform.support.state")}</small><Status value={request.state} /></span><span><small>{t("platform.support.duration")}</small><b>{formatDuration(number(request.requested_duration_seconds ?? 0), locale)}</b></span><span><small>{t(request.state === "APPROVED" ? "platform.support.accessExpires" : "platform.support.requestExpires")}</small><b>{formatDateTime(request.state === "APPROVED" && request.access_expires_at ? request.access_expires_at : request.request_expires_at, locale, { dateStyle: "medium", timeStyle: "short" })}</b></span></div><section className={styles.detailSection}><h3>{t("platform.support.reason")}</h3><p dir="auto">{request.reason}</p></section>{overview ? <section className={styles.detailSection}><h3>{t("platform.support.authorizedMetadata")}</h3><dl className={styles.detailGrid}><div><dt>{t("platform.support.tenantState")}</dt><dd><Status value={overview.tenant.state} /></dd></div><div><dt>{t("platform.states.zammad")}</dt><dd><Status value={overview.zammad?.state ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.provisioningState")}</dt><dd><Status value={overview.provisioning?.status ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.connections")}</dt><dd>{formatNumber(overview.connections.length, locale)}</dd></div><div><dt>{t("platform.support.deliveries")}</dt><dd>{formatNumber(recordTotal(overview.delivery_summary), locale)}</dd></div><div><dt>{t("platform.support.inboundEvents")}</dt><dd>{formatNumber(recordTotal(overview.inbound_summary), locale)}</dd></div></dl></section> : request.state === "APPROVED" && inspection.overviewUnavailable ? <div className={styles.dialogFeedback} role="alert">{t("platform.support.overviewUnavailable")}</div> : <section className={styles.detailSection}><h3>{t("platform.support.authorization")}</h3><p>{t(request.state === "PENDING" ? "platform.support.awaitingApproval" : "platform.support.inactive")}</p></section>}{confirmCancel && cancelable ? <InlineConfirmation busy={busy} className={styles.supportConfirmation} aria-labelledby="platform-support-cancel-title" cancel={() => setConfirmCancel(false)}><div><b id="platform-support-cancel-title">{t(request.state === "APPROVED" ? "platform.support.endConfirmTitle" : "platform.support.cancelConfirmTitle")}</b><p>{t(request.state === "APPROVED" ? "platform.support.endConfirmBody" : "platform.support.cancelConfirmBody")}</p></div><div><button type="button" className={styles.secondaryButton} data-inline-confirm-initial-focus disabled={busy} onClick={() => setConfirmCancel(false)}>{t("platform.actions.keepSupport")}</button><button type="button" className={styles.dangerButton} disabled={busy} onClick={() => void submitCancellation()}>{busy ? t("platform.actions.submitting") : t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button></div></InlineConfirmation> : <footer className={styles.drawerActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.close")}</button>{cancelable ? <button type="button" className={styles.dangerButton} disabled={busy} onClick={() => setConfirmCancel(true)}>{t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button> : null}</footer>}</aside></ModalDialog>;
 }
 
 async function loadTenantPages(operator: Operator, query: string, state: string, pageCount: number, signal?: AbortSignal) {

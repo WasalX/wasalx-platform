@@ -49,13 +49,13 @@ export class WahaWorkersService implements OnModuleDestroy {
 
   async list() {
     const rows = await this.rows();
-    return rows.map(safeWorker);
+    return rows.map((row) => safeWorker(row));
   }
 
-  async changeMode(workerKey: string, change: WahaWorkerModeChange, operatorSubject: string) {
-    const result = await this.pool.query<WorkerRow>(
-      `SELECT *
-         FROM app.set_waha_worker_mode($1,$2,$3,$4,$5,$6,$7)`,
+  async changeMode(workerKey: string, change: WahaWorkerModeChange, operatorSubject: string, key: string | null) {
+    const result = await this.pool.query<WorkerRow & { observed_at: Date; replayed: boolean }>(
+      `SELECT (worker).*, observed_at, replayed
+         FROM app.set_waha_worker_mode($1,$2,$3,$4,$5,$6,$7,$8)`,
       [
         workerKey,
         change.version,
@@ -64,15 +64,22 @@ export class WahaWorkersService implements OnModuleDestroy {
         change.canarySessionLimit ?? null,
         operatorSubject,
         change.reason,
+        key,
       ],
-    );
+    ).catch((error: unknown) => {
+      if (error && typeof error === "object" && "code" in error && error.code === "23505") {
+        throw new ConflictException("Idempotency key was already used for a different worker mode change");
+      }
+      throw error;
+    });
     const row = result.rows[0];
     if (!row) {
       const exists = (await this.rows()).some((worker) => worker.worker_key === workerKey);
       if (!exists) throw new NotFoundException("WAHA worker not found");
       throw new ConflictException("The WAHA worker changed. Refresh and try again.");
     }
-    const worker = safeWorker(row);
+    const worker = safeWorker(row, row.observed_at.getTime());
+    if (row.replayed) return worker;
     try {
       recordMetric("wasalx_waha_worker_mode_changes_total", 1, {
         engine: worker.engine.toLowerCase(),
@@ -99,7 +106,7 @@ export class WahaWorkersService implements OnModuleDestroy {
   }
 }
 
-function safeWorker(row: WorkerRow) {
+function safeWorker(row: WorkerRow, observedAt = Date.now()) {
   const assignedSessions = Number(row.assigned_sessions);
   const version = Number(row.version);
   if (!Number.isSafeInteger(assignedSessions) || assignedSessions < 0 ||
@@ -108,7 +115,7 @@ function safeWorker(row: WorkerRow) {
   }
   const lastHeartbeatAt = timestamp(row.last_heartbeat_at);
   const heartbeatFresh = lastHeartbeatAt !== undefined &&
-    Date.now() - new Date(lastHeartbeatAt).getTime() <= row.heartbeat_ttl_seconds * 1_000;
+    observedAt - new Date(lastHeartbeatAt).getTime() <= row.heartbeat_ttl_seconds * 1_000;
   const effectiveHealth = row.health_state === "HEALTHY" && !heartbeatFresh
     ? "STALE"
     : row.health_state;

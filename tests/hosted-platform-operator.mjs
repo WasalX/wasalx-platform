@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,11 +12,63 @@ const expected = new Map([
   ["meta-cost-operator.spec.ts", 5],
   ["meta-transition-operator.spec.ts", 5],
   ["meta-deletion-operator.spec.ts", 4],
-  ["platform-operations.spec.ts", 5],
+  ["platform-operations.spec.ts", 8],
   ["platform-worker-conflict.spec.ts", 1],
 ]);
 const projects = ["desktop", "mobile-390"];
 const workerKey = "fixture-operations-worker";
+
+async function verifyWorkerModeReplay(request, portalOrigin, csrfToken, admin) {
+  const replayWorker = "fixture-replay-worker";
+  await admin.query(
+    `INSERT INTO waha_workers (worker_key, engine, base_url, secret_reference, capacity, version)
+     VALUES ($1, 'GOWS', 'https://waha-replay.example.test', 'secret://fixture/replay-worker', 10, 7)`,
+    [replayWorker],
+  );
+  const path = `${portalOrigin}/api/platform-console/waha-workers/${replayWorker}/mode`;
+  const patch = (data, key) => request.patch(path, {
+    data,
+    headers: { origin: portalOrigin, "x-wasalx-platform-csrf": csrfToken, "idempotency-key": key },
+  });
+  const key = randomUUID();
+  const drain = { version: 7, lifecycleState: "DRAINING", rolloutMode: "STABLE", reason: "Fixture worker maintenance" };
+  const first = await patch(drain, key);
+  assert.equal(first.status(), 200);
+  const original = await first.json();
+  assert.equal(original.version, 8);
+  assert.equal(original.lifecycleState, "DRAINING");
+
+  const reactivate = { ...drain, version: original.version, lifecycleState: "ACTIVE" };
+  const nextKey = randomUUID();
+  assert.equal((await patch(drain, nextKey)).status(), 409, "A fresh key still checks the version");
+  const next = await patch(reactivate, nextKey);
+  assert.equal(next.status(), 200, "An unadmitted change leaves no receipt");
+  const current = await next.json();
+  assert.equal(current.version, 9);
+
+  const replay = await patch(drain, key);
+  assert.equal(replay.status(), 200, "The original key replays after the worker changes again");
+  assert.deepEqual(await replay.json(), original);
+  assert.equal((await patch({ ...drain, version: current.version }, key)).status(), 409, "A key cannot change intent");
+  const { rows } = await admin.query(
+    `SELECT (event.safe_metadata->>'version')::integer AS version
+       FROM waha_worker_events event JOIN waha_workers worker ON worker.id = event.waha_worker_id
+      WHERE worker.worker_key = $1 AND event.action = 'worker.mode_changed'
+      ORDER BY version`,
+    [replayWorker],
+  );
+  assert.deepEqual(rows, [{ version: 8 }, { version: 9 }]);
+  const modeFunction = "app.set_waha_worker_mode(text,bigint,text,text,integer,text,text,text)";
+  const privileges = await admin.query(
+    `SELECT has_function_privilege('wasalx_waha_operator_client', $1, 'EXECUTE') AS operator,
+            has_function_privilege('wasalx_waha_registry_client', $1, 'EXECUTE') AS registry,
+            has_function_privilege('wasalx_waha_rollout_gate_client', $1, 'EXECUTE') AS rollout_gate,
+            has_function_privilege('wasalx_app', $1, 'EXECUTE') AS tenant`,
+    [modeFunction],
+  );
+  assert.deepEqual(privileges.rows, [{ operator: true, registry: false, rollout_gate: false, tenant: false }]);
+  await admin.query("DELETE FROM waha_workers WHERE worker_key = $1", [replayWorker]);
+}
 
 async function runRegisteredCases(locale, env, scratch) {
   const args = [
@@ -82,13 +135,16 @@ try {
     phase = "signed session and tenant read";
     const context = await resources.browser.newContext();
     const page = await context.newPage();
-    await signIn(context, page);
+    const session = await signIn(context, page);
     const cookies = (await context.cookies(portalOrigin)).filter(cookie => cookie.name === "wasalx_platform_session");
     assert.equal(cookies.length, 1);
     const statePath = join(scratch, "session.json");
     await writeFile(statePath, JSON.stringify({ cookies, origins: [] }), { flag: "wx", mode: 0o600 });
+    phase = "worker mode replay";
+    await verifyWorkerModeReplay(context.request, portalOrigin, session.value.csrfToken, resources.admin);
     await context.close();
     console.log("Synthetic signed OIDC session and authenticated tenant read passed");
+    console.log("Worker mode replay returned the original response with one audit row per applied change");
 
     phase = "registered cases";
     await runRegisteredCases(locale, {

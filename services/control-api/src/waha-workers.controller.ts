@@ -3,11 +3,13 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   Patch,
   Req,
   UseGuards,
 } from "@nestjs/common";
+import { requireOperationKey } from "./idempotent-operation.js";
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
@@ -36,10 +38,12 @@ export class WahaWorkersController {
     @Req() request: PlatformOperatorRequest,
     @Param("workerKey") rawWorkerKey: string,
     @Body() body: unknown,
+    @Headers("idempotency-key") rawKey?: string,
   ) {
     const workerKey = requireWorkerKey(rawWorkerKey);
     const change = parseModeChange(body);
-    return this.workers.changeMode(workerKey, change, request.platformOperator.subject);
+    const key = rawKey === undefined ? null : requireOperationKey(rawKey);
+    return this.workers.changeMode(workerKey, change, request.platformOperator.subject, key);
   }
 }
 
