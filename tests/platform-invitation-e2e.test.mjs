@@ -473,6 +473,7 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
   const navigationEntered = Promise.withResolvers();
   const releaseNavigation = Promise.withResolvers();
   const postLogoutRequests = [];
+  const mainFrameDocuments = new Map();
   let loggedOut = false;
   let logoutRedirectRequest;
   let logoutRedirectContinued = false;
@@ -486,22 +487,39 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     if (loggedOut && origin === portalOrigin && pathname.startsWith("/api/platform-console/")) {
       postLogoutRequests.push(pathname);
     }
+    if (!request.isNavigationRequest()) return;
+    try {
+      if (request.frame() !== page.mainFrame()) return;
+    } catch {
+      // Playwright can report a navigation before its frame is available.
+      return;
+    }
+    mainFrameDocuments.set(request, {
+      url: `${origin}${pathname}`,
+      afterLogoutRedirect: logoutRedirectStatus === 302 || request.redirectedFrom() === logoutRedirectRequest,
+      status: null,
+    });
   };
-  const trackLogoutRedirectResponse = (response) => {
+  const trackResponse = (response) => {
     if (response.request() === logoutRedirectRequest) logoutRedirectStatus = response.status();
+    const navigation = mainFrameDocuments.get(response.request());
+    if (navigation) navigation.status = response.status();
+  };
+  const holdLogoutRedirect = async (route) => {
+    if (logoutRedirectRequest || !route.request().isNavigationRequest()) return route.fallback();
+    logoutRedirectRequest = route.request();
+    navigationEntered.resolve();
+    await releaseNavigation.promise;
+    await waitForStep("the logout redirect to continue", route.continue());
+    logoutRedirectContinued = true;
   };
   page.on("request", trackRequest);
-  page.on("response", trackLogoutRedirectResponse);
+  page.on("response", trackResponse);
   page.on("requestfailed", settleRefresh);
   page.on("requestfinished", settleRefresh);
   try {
-    await waitForStep("the logout redirect route to be registered", page.route(isLogoutRedirect, async (route) => {
-      logoutRedirectRequest = route.request();
-      navigationEntered.resolve();
-      await releaseNavigation.promise;
-      await waitForStep("the logout redirect to continue", route.continue());
-      logoutRedirectContinued = true;
-    }, { times: 1 }));
+    // Keep Playwright from disabling interception while Chromium follows the logout redirect.
+    await waitForStep("the logout redirect route to be registered", page.route(isLogoutRedirect, holdLogoutRedirect));
     await waitForStep("the overview route to be registered", page.route(overviewUrl, async (route) => {
       refresh = route.request();
       const upstream = await route.fetch({ timeout });
@@ -550,9 +568,18 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
       if (error.name !== "TimeoutError") throw error;
       const mainFrameUrl = new URL(page.mainFrame().url());
       if (mainFrameUrl.search) mainFrameUrl.search = "?redacted";
+      const documents = Array.from(mainFrameDocuments, ([request, document]) => ({
+        ...document,
+        failure: request.failure()?.errorText.replace(/\?\S*/gu, "?redacted") ?? null,
+      }));
+      const platformDocumentSent = documents.some(
+        (document) => document.afterLogoutRedirect && document.url === `${portalOrigin}/platform`,
+      );
       throw new Error(
         `Platform sign-out timed out waiting for /platform. Main-frame URL: ${mainFrameUrl.href}, ` +
-          `logout redirect continued: ${logoutRedirectContinued}, HTTP status: ${logoutRedirectStatus ?? "not observed"}`,
+          `logout redirect continued: ${logoutRedirectContinued}, HTTP status: ${logoutRedirectStatus ?? "not observed"}. ` +
+          `/platform document sent after 302: ${platformDocumentSent}. Main-frame requests: ${JSON.stringify(documents)}. ` +
+          `Platform API requests after logout: ${JSON.stringify(postLogoutRequests)}`,
       );
     }
     assert.deepEqual(postLogoutRequests, [], "Platform requests started after logout");
@@ -561,9 +588,10 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     releaseRefresh.resolve();
     releaseNavigation.resolve();
     page.off("request", trackRequest);
-    page.off("response", trackLogoutRedirectResponse);
+    page.off("response", trackResponse);
     page.off("requestfailed", settleRefresh);
     page.off("requestfinished", settleRefresh);
+    await waitForStep("the logout redirect route to be removed", page.unroute(isLogoutRedirect, holdLogoutRedirect));
   }
 }
 
