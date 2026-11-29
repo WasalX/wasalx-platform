@@ -338,122 +338,137 @@ export function registerSliceOneJourneys(
     test("creates and simulates a draft, then activates only after refreshing a stale revision", async ({
       page,
     }) => {
-      await page.clock.setFixedTime(clockTime);
-      const name = "Synthetic journey draft";
-      let draftId: string | undefined;
-      let stale = true;
-      await page.route(`**${routingPath}`, async (route) => {
-        const response = await route.fetch();
-        expect(response.status()).toBe(201);
-        ({ id: draftId } = await response.json());
-        await route.fulfill({ response });
-      });
-      await page.route(`**${catalogPath}?limit=25`, async (route) => {
-        const response = await route.fetch();
-        const { items, next_cursor } = await response.json();
-        await route.fulfill({
-          response,
-          json: {
-            items: items.map((row: { id: string; revision: number }) =>
-              draftId && stale && row.id === draftId
-                ? { ...row, revision: row.revision + 1 }
-                : row,
-            ),
-            next_cursor,
-          },
-        });
-      });
-      await page.route(
-        (url) =>
-          Boolean(draftId) && url.pathname === `${routingPath}/${draftId}`,
-        async (route) => {
+      try {
+        await page.clock.setFixedTime(clockTime);
+        const name = "Synthetic journey draft";
+        let draftId: string | undefined;
+        let stale = true;
+        await page.route(`**${routingPath}`, async (route) => {
           const response = await route.fetch();
-          const draft = await response.json();
+          expect(response.status()).toBe(201);
+          ({ id: draftId } = await response.json());
+          await route.fulfill({ response });
+        });
+        await page.route(`**${catalogPath}?limit=25`, async (route) => {
+          const response = await route.fetch();
+          const { items, next_cursor } = await response.json();
           await route.fulfill({
             response,
-            json: { ...draft, revision: draft.revision + Number(stale) },
+            json: {
+              items: items.map((row: { id: string; revision: number }) =>
+                draftId && stale && row.id === draftId
+                  ? { ...row, revision: row.revision + 1 }
+                  : row,
+              ),
+              next_cursor,
+            },
           });
-        },
-      );
-
-      await open(page, "routing");
-      await page
-        .getByRole("button", { name: t("routing.versions.new") })
-        .click();
-      await page.getByLabel(t("routing.editor.versionName")).fill(name);
-      await page
-        .getByRole("button", { name: t("routing.editor.create"), exact: true })
-        .click();
-      await expect(
-        page.getByText(t("routing.notice.created"), { exact: true }),
-      ).toBeVisible();
-      if (!draftId) throw new Error("The fixture did not create a draft");
-      await expect(page.locator(".routing-detail h2")).toContainText(name);
-
-      const simulator = page.locator(".routing-simulator");
-      await simulator
-        .getByLabel(t("routing.simulator.email"))
-        .fill("operator@acme.example");
-      await simulator
-        .getByLabel(t("routing.simulator.entryGroup"))
-        .selectOption("2");
-      const simulation = page.waitForRequest(`**${routingPath}/simulate`);
-      await simulator
-        .getByRole("button", { name: t("routing.simulator.test") })
-        .click();
-      expect((await simulation).postDataJSON()).toMatchObject({
-        versionId: draftId,
-      });
-      await expect(simulator.locator(".routing-result")).toContainText(
-        t("routing.simulator.matched", { client: "Acme Logistics" }),
-      );
-
-      const activatePath = `${routingPath}/${draftId}/activate`;
-      const writes: Array<{ revision: number; key: string | undefined }> = [];
-      await page.route(`**${activatePath}`, async (route) => {
-        const request = route.request();
-        writes.push({
-          revision: request.postDataJSON().expectedRevision,
-          key: request.headers()["idempotency-key"],
         });
-        const response = await route.fetch();
-        expect(response.status()).toBe(stale ? 409 : 200);
-        if (stale) expectFailure(page, activatePath, 409);
-        await route.fulfill({ response });
-      });
-      const review = page.getByRole("button", {
-        name: t("routing.detail.review"),
-      });
-      const dialog = page.getByRole("dialog");
-      const confirm = dialog.getByRole("button", {
-        name: t("routing.activation.confirm"),
-      });
-      const success = page.getByText(t("routing.notice.activated"), {
-        exact: true,
-      });
-      await review.click();
-      await confirm.click();
-      await expect(dialog.getByRole("alert")).toHaveText(
-        t("common.errors.conflict"),
-      );
-      await expect(success).toHaveCount(0);
-      await dialog
-        .getByRole("button", { name: t("automation.common.cancel") })
-        .click();
-      stale = false;
-      await page
-        .locator(".routing-workspace > [role=alert]")
-        .getByRole("button", { name: t("automation.common.reload") })
-        .click();
-      await expect(
-        page.locator(".routing-workspace > [role=alert]"),
-      ).toHaveCount(0);
-      await review.click();
-      await confirm.click();
-      await expect(success).toBeVisible();
-      expect(writes.map(({ revision }) => revision)).toEqual([2, 1]);
-      expect(writes.every(({ key }) => Boolean(key))).toBe(true);
-      expect(writes[0].key).not.toBe(writes[1].key);
+        await page.route(
+          (url) =>
+            Boolean(draftId) && url.pathname === `${routingPath}/${draftId}`,
+          async (route) => {
+            const response = await route.fetch();
+            const draft = await response.json();
+            await route.fulfill({
+              response,
+              json: { ...draft, revision: draft.revision + Number(stale) },
+            });
+          },
+        );
+
+        await open(page, "routing");
+        await page
+          .getByRole("button", { name: t("routing.versions.new") })
+          .click();
+        await page.getByLabel(t("routing.editor.versionName")).fill(name);
+        await page
+          .getByRole("button", {
+            name: t("routing.editor.create"),
+            exact: true,
+          })
+          .click();
+        await expect(
+          page.getByText(t("routing.notice.created"), { exact: true }),
+        ).toBeVisible();
+        if (!draftId) throw new Error("The fixture did not create a draft");
+        await expect(page.locator(".routing-detail h2")).toContainText(name);
+
+        const simulator = page.locator(".routing-simulator");
+        await simulator
+          .getByLabel(t("routing.simulator.email"))
+          .fill("operator@acme.example");
+        await simulator
+          .getByLabel(t("routing.simulator.entryGroup"))
+          .selectOption("2");
+        const simulation = page.waitForRequest(`**${routingPath}/simulate`);
+        await simulator
+          .getByRole("button", { name: t("routing.simulator.test") })
+          .click();
+        expect((await simulation).postDataJSON()).toMatchObject({
+          versionId: draftId,
+        });
+        await expect(simulator.locator(".routing-result")).toContainText(
+          t("routing.simulator.matched", { client: "Acme Logistics" }),
+        );
+
+        const activatePath = `${routingPath}/${draftId}/activate`;
+        const writes: Array<{ revision: number; key: string | undefined }> = [];
+        await page.route(`**${activatePath}`, async (route) => {
+          const request = route.request();
+          writes.push({
+            revision: request.postDataJSON().expectedRevision,
+            key: request.headers()["idempotency-key"],
+          });
+          const response = await route.fetch();
+          expect(response.status()).toBe(stale ? 409 : 200);
+          if (stale) expectFailure(page, activatePath, 409);
+          await route.fulfill({ response });
+        });
+        const review = page.getByRole("button", {
+          name: t("routing.detail.review"),
+        });
+        const dialog = page.getByRole("dialog");
+        const confirm = dialog.getByRole("button", {
+          name: t("routing.activation.confirm"),
+        });
+        const success = page.getByText(t("routing.notice.activated"), {
+          exact: true,
+        });
+        await review.click();
+        await confirm.click();
+        await expect(dialog.getByRole("alert")).toHaveText(
+          t("common.errors.conflict"),
+        );
+        await expect(success).toHaveCount(0);
+        await dialog
+          .getByRole("button", { name: t("automation.common.cancel") })
+          .click();
+        stale = false;
+        await page
+          .locator(".routing-workspace > [role=alert]")
+          .getByRole("button", { name: t("automation.common.reload") })
+          .click();
+        await expect(
+          page.locator(".routing-workspace > [role=alert]"),
+        ).toHaveCount(0);
+        await review.click();
+        await confirm.click();
+        await expect(success).toBeVisible();
+        await expect(
+          page
+            .locator(".bot-version-list")
+            .getByRole("button", { pressed: true })
+            .getByText(t("automation.status.active"), { exact: true }),
+        ).toBeVisible();
+        await expect(page.locator(".routing-detail h2")).toContainText(name);
+        expect(writes.map(({ revision }) => revision)).toEqual([2, 1]);
+        expect(writes.every(({ key }) => Boolean(key))).toBe(true);
+        expect(writes[0].key).not.toBe(writes[1].key);
+      } finally {
+        // Finish live route callbacks before the context disposes their responses.
+        await page.unrouteAll({ behavior: "wait" });
+      }
     });
   }
 }
