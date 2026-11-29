@@ -6,6 +6,10 @@ ARG NODE_IMAGE=node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d
 FROM scratch AS typecheck-source
 ADD https://github.com/zammad/zammad.git#d3f316a4002e123dfb0a7b71712d23434c073178:app/frontend /app/frontend/
 
+FROM scratch AS ruby-openssl-source
+# Default OpenSSL extension from the Ruby 3.4.12 shipped by the Zammad base.
+ADD https://github.com/ruby/ruby.git#366f5fdc00cbd2e7997e03b6654d10163ff19bad:ext/openssl /
+
 FROM ${NODE_IMAGE} AS node-toolchain
 RUN npm install --global pnpm@11.25.0 && npm cache clean --force
 WORKDIR /src
@@ -76,14 +80,22 @@ COPY --from=package-build /usr/local /usr/local
 # The application uses copied Ruby 3.4, independently of the fixed system Ruby.
 COPY --chown=1000:1000 --from=package-build /etc/nginx /etc/nginx
 RUN chown -R 1000:1000 /var/lib/nginx
-RUN apk add --no-cache 'openssl-dev=3.6.5-r1' \
+# Both native extensions must use the headers for the shipped libssl and libcrypto.
+RUN --mount=type=bind,from=ruby-openssl-source,target=/tmp/ruby-openssl,rw \
+    apk add --no-cache 'openssl-dev=3.6.5-r1' \
+    && ruby_archdir="$(ruby -rrbconfig -e 'print RbConfig::CONFIG.fetch("archdir")')" \
+    && test -f "${ruby_archdir}/openssl.so" \
+    && cd /tmp/ruby-openssl \
+    && ruby -Ilib -ropenssl/version -e 'abort "OpenSSL source must match the default gem" unless Gem::Specification.find_all_by_name("openssl").any? { |spec| spec.default_gem? && spec.version.to_s == OpenSSL::VERSION }' \
+    && ruby extconf.rb --with-openssl-dir=/usr \
+    && make -j2 \
+    && install -m 0755 openssl.so "${ruby_archdir}/openssl.so" \
     && openssl_gem=/usr/local/bundle/ruby/current/gems/openssl-4.0.2 \
     && cd "${openssl_gem}/ext/openssl" \
     && ruby extconf.rb --with-openssl-dir=/usr \
     && make -j2 \
     && cp openssl.so "${openssl_gem}/lib/openssl.so" \
     && cd / \
-    && ruby -I"${openssl_gem}/lib" -ropenssl -e 'abort unless OpenSSL::OPENSSL_VERSION.start_with?("OpenSSL 3.")' \
     && apk del openssl-dev build-base
 RUN install -d -o 0 -g 0 -m 0755 /usr/local/lib/wasalx
 COPY --chown=1000:1000 --from=package-build /opt/zammad /opt/zammad
@@ -117,7 +129,17 @@ LABEL org.opencontainers.image.title="WasalX Zammad" \
       com.wasalx.zammad.package.sha256="${WASALX_PACKAGE_SHA256}"
 WORKDIR /opt/zammad
 USER 1000:1000
-RUN bundle exec ruby -rresolv -e 'abort "Zammad runtime must load resolv 0.7.2" unless Resolv::VERSION == "0.7.2"'
+RUN <<'SH'
+set -eu
+openssl_probe='
+  abort "Zammad runtime must load OpenSSL 3" unless OpenSSL::OPENSSL_LIBRARY_VERSION.start_with?("OpenSSL 3.")
+  extension = $LOADED_FEATURES.find { |path| path.end_with?("/openssl.so") }
+  puts "Ruby #{RUBY_VERSION} OpenSSL gem #{OpenSSL::VERSION} loads #{OpenSSL::OPENSSL_LIBRARY_VERSION} via #{extension}"
+'
+ruby -ropenssl -e "$openssl_probe"
+bundle exec ruby -ropenssl -rresolv -e "$openssl_probe" \
+  -e 'abort "Zammad runtime must load resolv 0.7.2" unless Resolv::VERSION == "0.7.2"'
+SH
 COPY --chmod=755 infra/docker/full/zammad/entrypoint.rb /usr/local/bin/wasalx-zammad-entrypoint
 COPY --chown=1000:1000 tests/zammad-database-entrypoint.test.rb /tmp/zammad-database-entrypoint.test.rb
 RUN ruby /tmp/zammad-database-entrypoint.test.rb /usr/local/bin/wasalx-zammad-entrypoint \
