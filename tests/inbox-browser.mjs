@@ -175,7 +175,7 @@ try {
     const articleTime = page.locator('[data-article-id="1"] time');
     const expectedArticleTime = await page.evaluate(
       ({ tag, instant }) => new Intl.DateTimeFormat(tag, {
-        dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Riyadh",
+        dateStyle: "medium", timeStyle: "short",
       }).format(new Date(instant)),
       { tag: languageTag(locale), instant: articleCreatedAt },
     );

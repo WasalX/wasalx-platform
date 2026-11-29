@@ -5,6 +5,7 @@ import {englishTenantMessages} from "../../lib/i18n/messages/en/tenant";
 import {arabicTenantMessages} from "../../lib/i18n/messages/ar/tenant";
 import {englishCommonMessages} from "../../lib/i18n/messages/en/common";
 import {arabicCommonMessages} from "../../lib/i18n/messages/ar/common";
+import {formatDateTime} from "../../lib/i18n/format.ts";
 
 test("Meta payment diagnostics preserve access boundaries and show only observed setup",async({page},testInfo)=>{
  const locale=process.env.WASALX_E2E_LOCALE??"en",role=process.env.WASALX_E2E_ROLE??"tenant_owner";
@@ -98,4 +99,34 @@ test("Meta payment diagnostics preserve access boundaries and show only observed
  await testInfo.attach('meta-payment-diagnostic',{body:await section.screenshot(),contentType:'image/png'});
  expect(problems).toEqual([]);
  expect(expectedFailures).toEqual([]);
+});
+
+test.describe("in the user's time zone",()=>{
+ test.use({timezoneId:"America/New_York"});
+ test("Meta payment check time follows the browser time zone",async({page})=>{
+  const locale=process.env.WASALX_E2E_LOCALE==="ar"?"ar":"en";
+  const messages:Record<string,string>=locale==="ar"?{...arabicTenantMessages,...arabicCommonMessages}:{...englishTenantMessages,...englishCommonMessages};
+  const id="12000000-0000-4000-8000-000000000081",checkedAt="2026-10-07T12:00:00.000Z",problems:string[]=[];
+  page.on("pageerror",error=>problems.push(error.message));
+  page.on("console",message=>{if(message.type()==="error")problems.push(message.text());});
+  await page.route("**/api/connections/**",async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path===`/api/connections/${id}/meta/billing-diagnostic`&&route.request().method()==="GET")await route.fulfill({json:{operationId:"diagnostic-zone",state:"SUCCEEDED",current:true,
+    diagnostic:{schemaVersion:1,paymentMethod:"PRESENT",accountOwner:"REPORTED",actualPayer:"UNVERIFIED",customerOwnership:"UNVERIFIED",cardVerified:false,checkedAt,reason:"OBSERVED"}}});
+   else if(path===`/api/connections/${id}/meta/capabilities`)await route.fulfill({json:{eligible:false,state:"CONSENT_REQUIRED",evidence:"local_policy",checkedAt:new Date().toISOString()}});
+   else if(path===`/api/connections/${id}`)await route.fulfill({json:{id,name:"Payment Alpha",provider:"META",state:"PAUSED",provider_session_state:"PAUSED",provider_state:"STOPPED",webhook_state:"PAUSED",disclosure_version:null,
+    latest_operation_type:"PAUSE",latest_operation_state:"SUCCEEDED",last_heartbeat_at:new Date().toISOString(),group_count:0}});
+   else await route.continue();
+  });
+  await installMetaRoutingReadFixture(page);
+  await page.goto(`/app?view=connections&connection=${id}`);
+  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("dir",locale==="ar"?"rtl":"ltr");
+  const section=page.locator("section").filter({has:page.getByRole("heading",{name:messages["tenant.connection.payment.title"],exact:true})});
+  // 12:00 UTC is 08:00 in New York and 15:00 in Riyadh.
+  const newYork=formatDateTime(checkedAt,locale,{dateStyle:"medium",timeStyle:"short",timeZone:"America/New_York"});
+  expect(newYork).not.toBe(formatDateTime(checkedAt,locale,{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Riyadh"}));
+  await expect(section.locator(`time[datetime="${checkedAt}"]`)).toHaveText(newYork);
+  expect(problems).toEqual([]);
+ });
 });

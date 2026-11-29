@@ -16,7 +16,6 @@ async function displayedTime(page: Page, locale: Locale) {
       new Intl.DateTimeFormat(tag, {
         dateStyle: "medium",
         timeStyle: "short",
-        timeZone: "Asia/Riyadh",
       }).format(new Date(instant)),
     { instant: capturedAt, tag: languageTag(locale) },
   );

@@ -132,7 +132,7 @@ test("operator records three explicit local reviews and independently selected m
       await expect(arrangement).toBeFocused();
       for (const [option, period] of [[evening, locale === "ar" ? "م" : "PM"], [morning, locale === "ar" ? "ص" : "AM"]] as const) {
         await arrangement.selectOption(option.id);
-        const formatted = formatDateTime(option.expiresAt, locale);
+        const formatted = formatDateTime(option.expiresAt, locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Riyadh" });
         expect(formatted.endsWith(period)).toBe(true);
         await expect(expiry).toHaveText(formatted);
         await expiry.scrollIntoViewIfNeeded();
