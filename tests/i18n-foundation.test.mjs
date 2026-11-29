@@ -19,6 +19,7 @@ import {
   setDisplayTimeZone,
 } from "../lib/i18n/format.ts";
 import { arabicMessages, englishMessages } from "../lib/i18n/messages/index.ts";
+import { arabicMarketingMessages } from "../lib/i18n/messages/ar/marketing.ts";
 import {
   createTranslator,
   pluralCategory,
@@ -113,6 +114,17 @@ test("English and Arabic dictionaries have exact key parity", () => {
     assert.ok(englishMessages[key].trim(), `English message ${key} must not be empty`);
     assert.ok(arabicMessages[key].trim(), `Arabic message ${key} must not be empty`);
   }
+});
+
+test("product Arabic messages use Modern Standard Arabic, not colloquial words", () => {
+  // Only marketing keeps the Saudi conversational voice (DESIGN.md, #750).
+  const colloquial = ["مو", "وش", "شوف", "يشتغل", "ما ضبط", "اللي", "الحين", "شوي", "عشان", "قدرنا", "كذا", "هالدعوة", "انضمّيت", "قروبات", "إيميل", "الإيميل", "بالإيميل", "للإيميل", "إيميلك"];
+  const pattern = new RegExp(`(?<![\\p{L}\\p{M}])(?:${colloquial.join("|")})(?![\\p{L}\\p{M}])`, "u");
+  assert.ok(pattern.test("رابط الدعوة مو كامل،") && !pattern.test("موعد"));
+  const offenders = Object.entries(arabicMessages)
+    .filter(([key, text]) => !Object.hasOwn(arabicMarketingMessages, key) && pattern.test(text))
+    .map(([key]) => key);
+  assert.deepEqual(offenders, []);
 });
 
 test("typed translation interpolates values and Arabic exposes every plural category", () => {
