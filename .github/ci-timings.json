@@ -16,7 +16,7 @@
     "window_end": "2026-11-28T12:04:33Z",
     "main_push_runs": 20,
     "merge_group_runs": 24,
-    "p95_basis": "Successful first-attempt jobs. The window and event counts above describe the browser and PostgreSQL cohort. The published image receipts use their main-push CI runs, and the image manifest uses successful alias workflow runs. Nearest-rank p95 uses step durations in seconds, pooled across jobs using the same step. Job work subtracts the download duration from the job duration and uses the highest leg p95 for matrix jobs.",
+    "p95_basis": "Successful first-attempt jobs. The window and event counts above describe the browser and PostgreSQL cohort. The published image receipts use their main-push CI runs, and the image manifest uses successful alias workflow runs. Nearest-rank p95 uses step durations in seconds, pooled across jobs using the same step. Job work subtracts the download duration from the job duration and uses the highest leg p95 for matrix jobs. Application E2E job work uses the refreshed browser cohort and includes only jobs with the bounded download step.",
     "steps": {
       "download-portal-browser": {
         "runs": 24,
@@ -166,10 +166,10 @@
         "slowest_leg": "Platform Operator E2E (en)"
       },
       "ci.yml/application-e2e": {
-        "runs": 24,
-        "first_run": 46058246569,
-        "last_run": 46142861934,
-        "p95_minutes": 9.85,
+        "runs": 162,
+        "first_run": 46146376014,
+        "last_run": 46281013917,
+        "p95_minutes": 8.0167,
         "slowest_leg": "Application E2E (en, tenant_admin,supervisor)"
       },
       "ci.yml/integration-coverage": {
