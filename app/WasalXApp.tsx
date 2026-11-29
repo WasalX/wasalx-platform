@@ -1467,7 +1467,7 @@ function Connections({
                         </span>
                         <span>
                           <b><bdi>{String(row.name)}</bdi></b>
-                          <small className="mono" dir="ltr"><bdi>{row.phone ? String(row.phone) : t("tenant.connection.numberPending")}</bdi></small>
+                          <small className={row.phone ? "mono" : undefined} dir={row.phone ? "ltr" : undefined}><bdi>{row.phone ? String(row.phone) : t("tenant.connection.numberPending")}</bdi></small>
                         </span>
                       </div>
                     </td>
