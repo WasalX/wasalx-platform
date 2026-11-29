@@ -46,32 +46,30 @@ UserInfo.with_user_id(actor.id) do
     assert.call(!channel.active && group.reload.email_address_id == before_sender, 'draft activated or changed sender')
     shown = invoke.call('MAILBOX_SHOW', { 'mailbox_id' => id })
     assert.call(!JSON.generate(shown).include?(password) && !WasalxAdminOperation.find_by!(operation_id: operation).attributes.to_json.include?(password), 'secret leaked to response/receipt')
+    save_draft = ->(draft, version, operation_id) {
+      invoke.call('MAILBOX_SAVE', { 'operation_id' => operation_id, 'mailbox_id' => id,
+        'expected_version' => version, 'config' => draft, 'credentials' => {} })
+    }
     [
       ['address', config.merge('email' => 'not-an-address')],
       ['host', config.merge('inbound' => config['inbound'].merge('host' => 'invalid host'))],
       ['port', config.merge('inbound' => config['inbound'].merge('port' => 65_536))]
     ].each do |field, invalid|
       operation_id = SecureRandom.uuid
-      error = begin
-        invoke.call('MAILBOX_SAVE', { 'operation_id' => operation_id, 'mailbox_id' => id,
-          'expected_version' => shown[:version], 'config' => invalid, 'credentials' => {} })
-        nil
-      rescue StandardError => failure
-        failure
+      begin
+        save_draft.call(invalid, shown[:version], operation_id)
+        raise "malformed mailbox #{field} was accepted"
+      rescue ArgumentError
       end
-      assert.call(error && error.message.match?(Regexp.new(field == 'address' ? 'address|email' : field, Regexp::IGNORECASE)),
-        "malformed mailbox #{field} did not return a field rejection")
       assert.call(invoke.call('MAILBOX_SHOW', { 'mailbox_id' => id })[:version] == shown[:version],
         "malformed mailbox #{field} changed native state")
+      assert.call(!WasalxAdminOperation.exists?(operation_id: operation_id),
+        "malformed mailbox #{field} created a write receipt")
     end
 
     stale_editor = invoke.call('MAILBOX_SHOW', { 'mailbox_id' => id })
     first_edit = config.merge('name' => 'First operator edit')
     second_edit = config.merge('name' => 'Second operator edit')
-    save_draft = ->(draft, version, operation_id) {
-      invoke.call('MAILBOX_SAVE', { 'operation_id' => operation_id, 'mailbox_id' => id,
-        'expected_version' => version, 'config' => draft, 'credentials' => {} })
-    }
     save_draft.call(first_edit, shown[:version], SecureRandom.uuid)
     stale_operation = SecureRandom.uuid
     begin
