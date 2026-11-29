@@ -9,7 +9,7 @@ import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { ConnectionOperationProcessor } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-processor.js";
 import { ConnectionOperationRepository } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js";
-import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture, waitFor } from "./support/signed-platform-fixture.mjs";
+import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture } from "./support/signed-platform-fixture.mjs";
 
 test("platform and invitation journeys cross signed OIDC, portal, API, Redis, and PostgreSQL", { timeout: 300_000 }, async (t) => {
   await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn, connectorWorkerUrl }) => {
@@ -95,20 +95,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     assert.deepEqual(browserErrors.filter((error) => error !== suspendResponseError && error !== forbiddenConsoleError), []);
     browserErrors.length = 0;
 
-    const platformAuthorizationCount=resources.identity.authorizations.length;
-    const platformProviderSession=resources.identity.authorizations.at(-1).sessionId;
-    await signOutDuringRefresh(resources, portalOrigin, context, page, firstPlatform.id, "Sign out of platform operations", async () => {
-      await waitFor(() => resources.identity.logouts.length === 1, "platform identity-provider logout");
-      assert.equal(resources.identity.logouts[0].url.searchParams.get("client_id"), "wasalx-platform-portal");
-      assert.equal(resources.identity.logouts[0].url.searchParams.get("post_logout_redirect_uri"), `${portalOrigin}/platform`);
-      assert.equal(resources.identity.logouts[0].sessionId, platformProviderSession);
-      await page.getByRole("heading", { name: "Operational control, without tenant data exposure." }).waitFor();
-      const secondPlatform = await storedSession(context, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
-      assert.notEqual(secondPlatform.id, firstPlatform.id);
-      assert.equal(await resources.redis.exists(`wasalx:platform-portal:session:${firstPlatform.id}`), 0);
-      assert.equal(resources.identity.authorizations.length, platformAuthorizationCount + 1);
-      assert.equal(resources.identity.authorizations.at(-1).hadSession, false);
-    });
+    await signOutDuringRefresh(resources, portalOrigin, context, page, firstPlatform.id, "Sign out of platform operations");
 
     resources.identity.profile = "expired-invitee";
     await page.goto(`${portalOrigin}/invitations/accept#token=${expiredInvitationToken}`);
@@ -189,13 +176,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
         await arabic.addCookies([{ name: "wasalx_locale", value: "ar", url: portalOrigin }]);
         await localized.reload();
         await expect(localized.locator("html")).toHaveAttribute("lang", "ar");
-        const logoutCount = resources.identity.logouts.length;
-        await signOutDuringRefresh(resources, portalOrigin, arabic, localized, session.id, arabicPlatformMessages["platform.actions.signOut"], async () => {
-          await waitFor(() => resources.identity.logouts.length === logoutCount + 1, "Arabic platform identity-provider logout");
-          await expect(localized.getByRole("heading", { name: arabicPlatformMessages["platform.hero.title"] })).toBeVisible();
-          const replacement = await storedSession(arabic, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
-          assert.notEqual(replacement.id, session.id);
-        });
+        await signOutDuringRefresh(resources, portalOrigin, arabic, localized, session.id, arabicPlatformMessages["platform.actions.signOut"]);
       } finally {
         await arabic.close();
       }
@@ -451,8 +432,14 @@ async function withTenantTransaction(client, run) {
   }
 }
 
-async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, signOutLabel, assertPlatformReturn) {
+async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, signOutLabel) {
   const timeout = 10_000;
+  const { authorizations, logouts } = resources.identity;
+  const authorizationCount = authorizations.length;
+  const logoutCount = logouts.length;
+  const previousIdentitySession = authorizations.at(-1)?.sessionId;
+  assert.ok(previousIdentitySession, "Sign-out requires an existing identity session");
+  const sessionPrefix = "wasalx:platform-portal:session:";
   const waitForStep = async (label, pending) => {
     let timer;
     try {
@@ -568,7 +555,7 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     ]);
     assert.equal(logoutResponse.status(), 200);
     await waitForStep("the held logout redirect", navigationEntered.promise);
-    assert.equal(await waitForStep("the revoked Redis session", resources.redis.exists(`wasalx:platform-portal:session:${sessionId}`)), 0);
+    assert.equal(await waitForStep("the revoked Redis session", resources.redis.exists(sessionPrefix + sessionId)), 0);
     const staleSession = await context.request.get(overviewUrl, {
       headers: { cookie: `wasalx_platform_session=${sessionId}` },
       timeout,
@@ -585,7 +572,22 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
       await returnToPlatform;
       assert.deepEqual(postLogoutRequests, [], "Platform requests started after logout");
       await removeLogoutRoute();
-      await assertPlatformReturn();
+      // The fixture signs in again after logout, so verify logout from the session records.
+      assert.equal(logouts.length, logoutCount + 1, "Sign-out should reach the identity provider once");
+      const logout = logouts[logoutCount];
+      assert.equal(logout.url.searchParams.get("client_id"), "wasalx-platform-portal");
+      assert.equal(logout.url.searchParams.get("post_logout_redirect_uri"), `${portalOrigin}/platform`);
+      assert.equal(logout.sessionId, previousIdentitySession);
+      assert.equal(authorizations.length, authorizationCount + 1, "The return should start one fresh authorization");
+      const authorization = authorizations[authorizationCount];
+      assert.equal(authorization.hadSession, false);
+      assert.notEqual(authorization.sessionId, previousIdentitySession);
+      const replacement = await waitForStep(
+        "the replacement platform session",
+        storedSession(context, resources.redis, portalOrigin, "wasalx_platform_session", sessionPrefix),
+      );
+      assert.notEqual(replacement.id, sessionId);
+      assert.equal(await waitForStep("the old Redis session to stay revoked", resources.redis.exists(sessionPrefix + sessionId)), 0);
     } catch (error) {
       if (!platformCommitted && error.name !== "TimeoutError") throw error;
       const documentSnapshot = platformCommitted
