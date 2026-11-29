@@ -341,6 +341,10 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
           assert.equal(opened.headers().location, appPath("/app?view=inbox&ticket=1042"));
           const stale = await post(detach, detachBody);
           assert.equal(stale.status(), 409);
+          if (locale === "en") {
+            await assertConnectionLifecycleRace(admin, context, origin);
+            await assertConnectionPagination(admin, context, origin);
+          }
           continue;
         }
 
@@ -367,9 +371,43 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
         }
 
         assert.equal((await get(`${routing}/catalog?limit=25`)).status(), 200);
+        const connection = `/api/connections/${connectionB}`;
+        const readable = await get(connection);
+        assert.equal(readable.status(), 200);
+        assert.equal((await readable.json()).id, connectionB);
+        for (const [path, permission, data] of [
+          ["/api/connections", "connection:write", {
+            provider: "WAHA", name: "Denied linked device", engine: "GOWS",
+            disclosureAccepted: true, disclosureVersion: "2026-08-09",
+          }],
+          [`${connection}/restart`, "connection:write", {}],
+          [`${connection}/disconnect`, "connection:disconnect", { confirmation: "DISCONNECT" }],
+          ["/api/connections", "connection:write", {
+            provider: "META", name: "Denied official number", accessToken: "synthetic-meta-credential",
+            phoneNumberId: "12025550150", wabaId: "12025550151",
+          }],
+          [`${routing}/integrations/credential`, "bot:write", {
+            provider: "ZOHO", displayName: "Denied data service", authScheme: "BEARER",
+            credential: "synthetic-data-credential", integrationId: null, expectedRevision: null,
+          }],
+          [`${routing}/integrations/notion/start`, "bot:write", {}],
+        ]) {
+          const before = await connectionWriteEvidence(admin);
+          const response = await post(path, data);
+          const after = await connectionWriteEvidence(admin);
+          await denied(response, path, permission);
+          assert.deepEqual(after, before, `${locale} ${role} ${path} wrote tenant state`);
+        }
+        const signup = "/api/connections/meta/signup/attempts";
+        const beforeSignup = await connectionWriteEvidence(admin);
+        const signupResponse = await post(signup, {
+          name: "Denied Meta signup", payerMode: "CUSTOMER", idempotencyKey: randomUUID(),
+        });
+        const afterSignup = await connectionWriteEvidence(admin);
+        assert.equal(signupResponse.status(), 403, `${locale} ${role} ${signup}`);
+        assert.deepEqual(afterSignup, beforeSignup, `${locale} ${role} ${signup} wrote tenant state`);
         for (const path of [routing, `${routing}/${caseId}/activate`, `${routing}/sources/directory/sync`,
-          `${routing}/${caseId}/sources/directory/qualify`, `${routing}/integrations/credential`,
-          `${routing}/integrations/notion/start`, `${routing}/integrations/${caseId}/test`]) {
+          `${routing}/${caseId}/sources/directory/qualify`, `${routing}/integrations/${caseId}/test`]) {
           await denied(await post(path), path, "bot:write");
         }
         if (role === "agent") {
@@ -413,6 +451,108 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
         await context.close();
       }
     }
+  }
+}
+
+async function connectionWriteEvidence(admin) {
+  const tables = [
+    "connections", "provider_sessions", "webhook_routes", "connection_operations",
+    "connection_auth_actions", "meta_signup_attempts", "client_routing_integrations", "client_routing_oauth_states",
+    "client_routing_sync_jobs", "consent_records", "audit_events",
+  ];
+  const { rows: [evidence] } = await admin.query(`SELECT ${tables.map(table =>
+    `(SELECT md5(COALESCE(jsonb_agg(to_jsonb(effect) ORDER BY id), '[]')::text)
+        FROM ${table} effect WHERE tenant_id=$1) AS ${table}`).join(",")}`, [tenantB]);
+  return evidence;
+}
+
+async function assertConnectionPagination(admin, context, origin) {
+  await admin.query(`
+    INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference,created_at)
+    SELECT ('23000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid, $1,
+           'Paged connection '||n, 'WAHA', 'GOWS', 'PAUSED', 'secret://fixture/waha',
+           statement_timestamp()-interval '1 day'
+      FROM generate_series(1,201) AS sequence(n)
+  `, [tenantB]);
+  const page = await context.newPage();
+  try {
+    await page.goto(`${origin}/app?view=connections`);
+    const catalog = page.getByRole("region", { name: "Messaging connections" }).getByRole("table");
+    await catalog.getByText("Paged connection 1", { exact: true }).waitFor();
+    const names = await catalog.locator("tbody td:first-child b > bdi").allTextContents();
+    assert.deepEqual(names, [
+      "BETA-ONLY-CONNECTION",
+      ...Array.from({ length: 201 }, (_, index) => `Paged connection ${201 - index}`),
+    ]);
+  } finally {
+    await page.close();
+  }
+}
+
+async function assertConnectionLifecycleRace(admin, context, origin) {
+  await admin.query("UPDATE connections SET state='PAUSED' WHERE tenant_id=$1 AND id=$2", [tenantB, connectionB]);
+  await admin.query(`
+    INSERT INTO webhook_routes (tenant_id,connection_id,provider,route_token_sha256,hmac_secret_reference)
+    VALUES ($1,$2,'WAHA',repeat('f',64),'secret://'||$1::uuid::text||'/connections/'||$2::uuid::text||'/webhook')
+  `, [tenantB, connectionB]);
+
+  const pages = await Promise.all([context.newPage(), context.newPage()]);
+  const bothSubmitted = Promise.withResolvers();
+  const submitted = [];
+  const detailPath = `/api/connections/${connectionB}`;
+  try {
+    const contenders = await Promise.all(pages.map(async (page, index) => {
+      const action = index === 0 ? "start" : "restart";
+      const path = `${detailPath}/${action}`;
+      await page.clock.install();
+      await page.route(`**${path}`, async route => {
+        assert.equal(route.request().method(), "POST");
+        submitted.push(route.request().headers()["idempotency-key"]);
+        if (submitted.length === pages.length) bothSubmitted.resolve();
+        await bothSubmitted.promise;
+        await route.continue();
+      });
+      await page.goto(`${origin}/app?view=connections&connection=${connectionB}`);
+      const dialog = page.getByRole("dialog", { name: "Connection details" });
+      await dialog.getByRole("heading", { name: "Connection paused", exact: true }).waitFor();
+      const button = dialog.getByRole("button", { name: index === 0 ? "Start" : "Restart", exact: true });
+      return { page, dialog, path, action, button };
+    }));
+    const results = await Promise.all(contenders.map(async contender => {
+      const [response] = await Promise.all([
+        contender.page.waitForResponse(response => new URL(response.url()).pathname === contender.path),
+        contender.button.click(),
+      ]);
+      return { ...contender, response };
+    }));
+    assert.deepEqual(results.map(({ response }) => response.status()).sort(), [202, 409]);
+    const winner = results.find(({ response }) => response.status() === 202);
+    const loser = results.find(({ response }) => response.status() === 409);
+    const accepted = await winner.response.json();
+    assert.equal(accepted.duplicate, false);
+    await loser.dialog.getByRole("alert").getByText("The request could not be confirmed", { exact: true }).waitFor();
+    await loser.page.bringToFront();
+    await loser.page.clock.fastForward(30_100);
+    await loser.dialog.getByRole("heading", { name: "Connecting to WhatsApp", exact: true }).waitFor();
+    const winnerAction = winner.action === "start" ? "Start" : "Restart";
+    await loser.dialog.locator(".connection-detail-operation").getByText(winnerAction, { exact: true }).waitFor();
+    assert.equal(await loser.button.isDisabled(), true);
+    assert.equal(submitted.length, 2);
+    assert.ok(submitted.every(Boolean) && new Set(submitted).size === 2);
+    const { rows } = await admin.query(`
+      SELECT id,operation_type,state,
+             (SELECT count(*)::int FROM audit_events
+               WHERE tenant_id=$1 AND target_type='connection' AND target_id=$2::uuid::text
+                 AND new_value->>'operation_id'=operation.id::text) AS audited
+        FROM connection_operations operation WHERE tenant_id=$1 AND connection_id=$2
+    `, [tenantB, connectionB]);
+    assert.deepEqual(rows, [{
+      id: accepted.operation.id, operation_type: winner.action.toUpperCase(),
+      state: "QUEUED", audited: 1,
+    }]);
+  } finally {
+    bothSubmitted.resolve();
+    await Promise.all(pages.map(page => page.close()));
   }
 }
 
