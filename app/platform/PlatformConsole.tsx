@@ -5,6 +5,7 @@ import { formatCurrency, formatDateTime, formatDuration, formatNumber, formatRel
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import { ScrollRegion } from "../tenant-ui";
 import { LocaleSwitcher } from "../LocaleSwitcher";
+import { MarketingIcon } from "../MarketingIcon";
 import { MetaDeletionReview } from "./MetaDeletionReview";
 import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import { useVisibleRefresh } from "../use-visible-refresh";
@@ -305,7 +306,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
         <div className={styles.operatorCard}>
           <span className={styles.avatar}>{initials(operator.displayName)}</span>
           <span><b dir="auto">{operator.displayName}</b><small>{t("platform.operator.mfaTime", { time: formatDateTime(operator.authenticatedAt * 1_000, locale, { hour: "2-digit", minute: "2-digit" }) })}</small></span>
-          <button aria-label={t("platform.actions.signOut")} disabled={signingOut} onClick={signOut}>↗</button>
+          <button aria-label={t("platform.actions.signOut")} disabled={signingOut} onClick={signOut}><MarketingIcon name="signOut" /></button>
         </div>
       </aside>
 
@@ -344,7 +345,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
           </section>
 
           <section aria-busy={loadingTenants} className={styles.panel} id="tenants">
-            <div className={styles.panelHeader}><div><h2>{t("platform.tenants.title")}</h2><p>{t("platform.tenants.description")}</p></div><span>{t("platform.tenants.count", { count: formatNumber(visibleTenants.length, locale) })}</span></div>
+            <div className={styles.panelHeader}><div><h2>{t("platform.tenants.title")}</h2><p>{t("platform.tenants.description")}</p></div><span>{t(visibleTenants.length === 1 ? "platform.tenants.count.one" : "platform.tenants.count", { count: formatNumber(visibleTenants.length, locale) })}</span></div>
             <div className={styles.toolbar}>
               <label><span className="wx-visually-hidden">{t("platform.tenants.searchLabel")}</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("platform.tenants.searchPlaceholder")} /></label>
               <select aria-label={t("platform.tenants.filterLabel")} value={stateFilter} onChange={(event) => setStateFilter(event.target.value)}>
@@ -358,11 +359,11 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
               aria-describedby="platform-tenant-table-cue"
             >
               <table>
-                <thead><tr><th>{t("platform.tenants.columns.workspace")}</th><th>{t("platform.tenants.columns.lifecycle")}</th><th>{t("platform.tenants.columns.progress")}</th><th>{t("platform.states.zammad")}</th><th>{t("platform.tenants.columns.updated")}</th><th><span className="wx-visually-hidden">{t("platform.tenants.columns.actions")}</span></th></tr></thead>
+                <thead><tr><th>{t("platform.tenants.columns.workspace")}</th><th>{t("platform.tenants.columns.lifecycle")}</th><th>{t("platform.tenants.columns.progress")}</th><th>{t("platform.states.zammad")}</th><th>{t("platform.tenants.columns.updated")}</th><th>{t("platform.tenants.columns.actions")}</th></tr></thead>
                 <tbody>{visibleTenants.map((tenant) => {
                   const allowedActions = new Set(tenant.allowed_actions ?? []);
                   return <tr key={tenant.tenant_id}>
-                    <td><b dir="auto">{tenant.name}</b><small className={styles.identifiers}><bdi dir="ltr">{tenant.slug}</bdi><span aria-hidden="true"> · </span><bdi dir="ltr">{tenant.tenant_id}</bdi></small></td>
+                    <td><b dir="auto">{tenant.name}</b></td>
                     <td><Status value={tenant.status ?? tenant.tenant_state} /></td>
                     <td><Progress tenant={tenant} /></td>
                     <td><b>{tenant.zammad_state ? stateLabel(tenant.zammad_state, t) : t("platform.zammad.notReady")}</b><small>{tenant.zammad_version ?? t("platform.zammad.pinned")}</small></td>

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { InlineConfirmation, ModalDialog } from "./ModalDialog";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
 import { useI18n, useRelativeClock } from "./I18nProvider";
+import { MarketingIcon } from "./MarketingIcon";
 import { formatDateTime, formatDuration, formatPastRelativeTime, formatRelativeTime } from "../lib/i18n/format.ts";
 import { localizedUiError } from "../lib/ui-error.ts";
 
@@ -147,9 +148,10 @@ export function statusPresentation(value: unknown) {
   return [label, tone] as const;
 }
 
-export function Status({ value }: { value: unknown }) {
+export function Status({ value, tone: toneOverride }: { value: unknown; tone?: string }) {
   const { t } = useI18n();
-  const [label, tone] = statusPresentation(value);
+  const [label, presentedTone] = statusPresentation(value);
+  const tone = toneOverride ?? presentedTone;
   return (
     <span className={`status status-${tone}`}>
       <i />
@@ -280,7 +282,7 @@ export function Toolbar({
   return (
     <div className="toolbar">
       <label className="search">
-        <span>⌕</span>
+        <MarketingIcon name="search" />
         <input
           ref={searchRef}
           aria-label={placeholder}
