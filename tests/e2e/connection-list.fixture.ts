@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
@@ -98,6 +98,11 @@ export function registerConnectionListJourneys(
             provider_session_state: "AWAITING_AUTH",
             provider_state: "SCAN_QR_CODE",
             action_reason: null,
+            latest_operation_id: "operation-ready",
+            latest_operation_type: "RESTART",
+            latest_operation_state: "SUCCEEDED",
+            latest_operation_attempts: 1,
+            latest_operation_created_at: "2026-01-01T00:00:00.000Z",
           },
         });
       });
@@ -178,6 +183,30 @@ export function registerConnectionListJourneys(
           return range.getClientRects().length;
         }),
       ).toBe(1);
+      // Facts use at most two columns and the latest operation stacks on phones, so no value is cut.
+      const columns = (target: Locator) =>
+        target.evaluate(
+          (element) =>
+            getComputedStyle(element).gridTemplateColumns.split(" ").length,
+        );
+      expect(
+        await columns(dialog.locator(".connection-detail-facts")),
+      ).toBeLessThanOrEqual(2);
+      const operation = dialog.locator(".connection-detail-operation");
+      if (testInfo.project.name === "mobile-390") {
+        expect(await columns(operation)).toBe(1);
+      }
+      for (const value of await dialog
+        .locator(
+          ".connection-detail-facts dd, .connection-detail-operation > span",
+        )
+        .all()) {
+        expect(
+          await value.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+          ),
+        ).toBe(true);
+      }
       await capture("connection-detail");
 
       // QR and pairing are one method choice: the chosen one shows the selected state.

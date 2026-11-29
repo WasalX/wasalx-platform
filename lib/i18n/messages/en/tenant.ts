@@ -1858,7 +1858,7 @@ export const englishTenantMessages = {
   "tenant.connection.authorization.pairing.codeBody": "Enter this code in WhatsApp while it remains current. WasalX does not store it.",
   "tenant.connection.authorization.pairing.codeLabel": "Pairing code",
   "tenant.connection.authorization.pairing.invalidNumber": "Enter a valid international number, for example +9665XXXXXXXX.",
-  "tenant.connection.authorization.pairing.issued": "Pairing code issued. Enter it in WhatsApp while it remains current.",
+  "tenant.connection.authorization.pairing.issued": "Pairing code issued.",
   "tenant.connection.authorization.pairing.number": "WhatsApp number",
   "tenant.connection.authorization.pairing.numberExample": "+9665XXXXXXXX",
   "tenant.connection.authorization.pairing.request": "Request pairing code",
