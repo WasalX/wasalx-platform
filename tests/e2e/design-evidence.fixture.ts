@@ -248,20 +248,21 @@ export async function captureTenantDesign(
               "a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex='-1'])",
             ),
           ].filter((element) => element.getClientRects().length > 0);
-          const maxScroll = document.documentElement.scrollHeight - innerHeight;
-          const index = focusable.findIndex((element) => {
-            const top = element.getBoundingClientRect().top;
-            return top > innerHeight && top - 8 <= maxScroll;
-          });
-          if (index < 1) return false;
+          const index = focusable.findIndex(
+            (element) => element.getBoundingClientRect().top > innerHeight,
+          );
+          if (index < 1) return `no control below the fold (index ${index} of ${focusable.length})`;
           const target = focusable[index]!;
           target.dataset.focusProbe = "";
+          // Scroll room on a short page (en); the cleanup below removes it before the next capture.
+          document.body.style.paddingBottom = "100vh";
           focusable[index - 1]!.focus({ preventScroll: true });
           // Park the target 8 px below the viewport top, where only scroll padding moves it clear of the bar.
           scrollBy(0, target.getBoundingClientRect().top - 8);
-          return true;
+          const top = target.getBoundingClientRect().top;
+          return Math.abs(top - 8) <= 1 ? "parked" : `target parked at ${top}`;
         });
-        expect(parked).toBe(true);
+        expect(parked).toBe("parked");
         await page.keyboard.press("Tab");
         const probe = page.locator("[data-focus-probe]");
         await expect(probe).toBeFocused();
@@ -272,6 +273,7 @@ export async function captureTenantDesign(
         await probe.evaluate((element) => {
           element.removeAttribute("data-focus-probe");
           element.blur();
+          document.body.style.removeProperty("padding-bottom");
           scrollTo(0, 0);
         });
         await page.setViewportSize({ width: 820, height: 1_180 });
