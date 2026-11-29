@@ -6,16 +6,20 @@
   border-radius: var(--wx-radius-control);
   background: linear-gradient(145deg, var(--wx-color-brand-start), var(--wx-color-brand-end));
   color: var(--wx-color-on-solid);
-  font: var(--wx-weight-semibold) var(--wx-font-size-1) var(--wx-font-mono);
+  font: var(--wx-weight-semibold) var(--wx-font-size-1) var(--wx-font-sans);
   box-shadow: inset 0 0 0 1px var(--wx-color-inset);
 }
 
 .eyebrow {
   margin: 0 0 var(--wx-space-2);
   color: var(--wx-color-accent);
-  font: var(--wx-weight-semibold) var(--wx-font-size-1) var(--wx-font-mono);
+  font: var(--wx-weight-semibold) var(--wx-font-size-1) var(--wx-font-sans);
   letter-spacing: .08em;
   text-transform: uppercase;
+}
+
+[lang="ar"] .eyebrow {
+  letter-spacing: normal;
 }
 
 .primaryButton,
