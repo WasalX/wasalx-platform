@@ -2114,6 +2114,21 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert((await readFile(summary, "utf8")).includes(report.name));
 });
 
+test("main checks the rebuilt foundation PostgreSQL image before publishing it", async () => {
+  const { publish } = parse(await read(".github/workflows/branch-image.yml")).jobs;
+  const { "pr-images": prImages } = parse(await read(".github/workflows/ci.yml")).jobs;
+  const name = "Verify foundation PostgreSQL compatibility";
+  const build = publish.steps.findIndex(step => step.name === "Build without cache imports, export layers and inspect");
+  const compatibility = publish.steps.findIndex(step => step.name === name);
+  const push = publish.steps.findIndex(step => step.name === "Publish, sign, attest and inspect the published digest");
+  assert(build >= 0 && build < compatibility && compatibility < push,
+    "The main build must pass PostgreSQL compatibility before publication");
+  const step = publish.steps[compatibility];
+  assert.equal(step.if, "matrix.image == 'foundation-postgres' && steps.image.outputs.pending == 'false'");
+  assert.equal(step["continue-on-error"], undefined);
+  assert.equal(step.run, prImages.steps.find(step => step.name === name).run);
+});
+
 test("main publication requires a successful queue gate for the exact commit", async t => {
   const { jobs } = parse(await read(".github/workflows/branch-image.yml"));
   const script = jobs.queue.steps.find(step => step.id === "source").run;

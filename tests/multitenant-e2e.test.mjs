@@ -344,14 +344,25 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
           continue;
         }
 
-        const mailboxSave = await post("/api/inbox", {
-          operation: "MAILBOX_SAVE",
-          input: { mailbox_id: "11", operation_id: randomUUID(), expected_version: "1" },
-        });
-        if (role === "auditor") {
-          await denied(mailboxSave, "Inbox MAILBOX_SAVE", "ticket:read");
-        } else {
-          assert.equal(mailboxSave.status(), 403, `${locale} ${role} MAILBOX_SAVE`);
+        if (role === "supervisor") {
+          const page = await context.newPage();
+          for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
+            await page.setViewportSize(viewport);
+            const destination = await page.goto(appPath(openCase), { waitUntil: "domcontentloaded" });
+            assert.equal(destination?.status(), 200);
+            const redirect = await destination.request().redirectedFrom()?.response();
+            assert.equal(redirect?.url(), appPath(openCase));
+            assert.equal(redirect?.status(), 303);
+            assert.equal(page.url(), appPath("/app?view=inbox&ticket=1042"));
+            await page.getByRole("heading", { level: 1, name: locale === "ar" ? "صندوق الوارد" : "Inbox", exact: true }).waitFor();
+          }
+          await page.close();
+        }
+
+        const mailboxSaveInput = { mailbox_id: "11", operation_id: randomUUID(), expected_version: "1" };
+        if (role !== "auditor") {
+          const mailboxSave = await post("/api/inbox", { operation: "MAILBOX_SAVE", input: mailboxSaveInput });
+          assert.equal(mailboxSave.status(), 403, `${locale} ${role} Inbox MAILBOX_SAVE`);
           assert.match((await mailboxSave.json()).error, /Customer email administration is unavailable/u);
         }
 
@@ -375,11 +386,24 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
           await denied(await get(openCase), openCase, "ticket:read");
           for (const [operation, input] of [
             ["LIST", { limit: 50 }],
+            ["SHOW", { ticket_id: "42" }],
+            ["ARTICLES", { ticket_id: "42" }],
+            ["ARTICLE_CONTENT", { ticket_id: "42", article_id: "1" }],
             ["REPLY", { ticket_id: "42", operation_id: randomUUID(), body: "Synthetic reply", internal: true }],
+            ["MAILBOX_SAVE", mailboxSaveInput],
           ]) {
             await denied(await post("/api/inbox", { operation, input }), `Inbox ${operation}`, "ticket:read");
           }
           await denied(await post("/api/inbox/attachment", { ticket_id: "42", article_id: "1", attachment_id: "1" }), "Inbox attachment", "ticket:read");
+          const upload = "/api/inbox/upload";
+          await denied(await context.request.post(appPath(upload), {
+            headers: { origin, "x-wasalx-csrf": session.csrfToken },
+            multipart: {
+              operation: "TICKET_UPLOAD",
+              input: JSON.stringify({ ticket_id: "42", upload_cache_id: randomUUID() }),
+              file: { name: "fixture.txt", mimeType: "text/plain", buffer: Buffer.from("Synthetic attachment") },
+            },
+          }), upload, "ticket:write");
           const command = `/api/bot-flows/conversations/${caseId}/command`;
           await denied(await post(command, { command: "CLOSE", expectedRevision: 1 }), command, "bot:operate");
           const events = "/api/bot-flows/ticket-events";
