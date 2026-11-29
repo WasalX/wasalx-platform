@@ -168,19 +168,26 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     assert.deepEqual(browserErrors, []);
     await context.close();
 
-    await t.test("ar: signing out revokes the platform session while overview refresh is pending", async () => {
-      const arabic = await resources.browser.newContext({ viewport: { width: 390, height: 844 } });
-      try {
-        const localized = await arabic.newPage();
-        const session = await signIn(arabic, localized);
-        await arabic.addCookies([{ name: "wasalx_locale", value: "ar", url: portalOrigin }]);
-        await localized.reload();
-        await expect(localized.locator("html")).toHaveAttribute("lang", "ar");
-        await signOutDuringRefresh(resources, portalOrigin, arabic, localized, session.id, arabicPlatformMessages["platform.actions.signOut"]);
-      } finally {
-        await arabic.close();
-      }
-    });
+    for (const [locale, width, height] of [["en", 390, 844], ["ar", 1280, 720], ["ar", 390, 844]]) {
+      await t.test(`${locale} ${width}px: signing out revokes the platform session while overview refresh is pending`, async () => {
+        const context = await resources.browser.newContext({ viewport: { width, height } });
+        try {
+          const page = await context.newPage();
+          const session = await signIn(context, page);
+          if (locale === "ar") {
+            await context.addCookies([{ name: "wasalx_locale", value: locale, url: portalOrigin }]);
+            await page.reload();
+          }
+          await expect(page.locator("html")).toHaveAttribute("lang", locale);
+          await expect(page.locator("html")).toHaveAttribute("dir", localeMetadata[locale].direction);
+          await signOutDuringRefresh(
+            resources, portalOrigin, context, page, session.id, getMessages(locale)["platform.actions.signOut"],
+          );
+        } finally {
+          await context.close();
+        }
+      });
+    }
     for (const locale of ["en", "ar"]) {
       await t.test(`${locale}: interrupted invitation start recovers and concurrent signed callbacks redeem once`, async (subtest) => {
         const messages = getMessages(locale);

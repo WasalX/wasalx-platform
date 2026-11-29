@@ -359,6 +359,13 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
           await page.close();
         }
 
+        const mailboxSaveInput = { mailbox_id: "11", operation_id: randomUUID(), expected_version: "1" };
+        if (role !== "auditor") {
+          const mailboxSave = await post("/api/inbox", { operation: "MAILBOX_SAVE", input: mailboxSaveInput });
+          assert.equal(mailboxSave.status(), 403, `${locale} ${role} Inbox MAILBOX_SAVE`);
+          assert.match((await mailboxSave.json()).error, /Customer email administration is unavailable/u);
+        }
+
         assert.equal((await get(`${routing}/catalog?limit=25`)).status(), 200);
         for (const path of [routing, `${routing}/${caseId}/activate`, `${routing}/sources/directory/sync`,
           `${routing}/${caseId}/sources/directory/qualify`, `${routing}/integrations/credential`,
@@ -383,6 +390,7 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
             ["ARTICLES", { ticket_id: "42" }],
             ["ARTICLE_CONTENT", { ticket_id: "42", article_id: "1" }],
             ["REPLY", { ticket_id: "42", operation_id: randomUUID(), body: "Synthetic reply", internal: true }],
+            ["MAILBOX_SAVE", mailboxSaveInput],
           ]) {
             await denied(await post("/api/inbox", { operation, input }), `Inbox ${operation}`, "ticket:read");
           }
