@@ -13,7 +13,7 @@ ADD https://github.com/ruby/ruby.git#366f5fdc00cbd2e7997e03b6654d10163ff19bad:ex
 FROM ${NODE_IMAGE} AS node-toolchain
 RUN npm install --global pnpm@11.25.0 && npm cache clean --force
 WORKDIR /src
-ADD https://github.com/WasalX/wasalx-zammad-addon.git#f64ecff58a62fce34d7dd05853dff30caca30d8a /src
+ADD https://github.com/WasalX/wasalx-zammad-addon.git#27af1119547a92ad406d4293f0582cb8a2726609 /src
 COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
 RUN node scripts/build-zammad-package.mjs
 
