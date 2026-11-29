@@ -203,4 +203,5 @@
 .deletionRow { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--wx-space-4); margin:var(--wx-space-4); }
 .deletionForm :is(input,select) { border:1px solid var(--wx-color-border-strong); border-radius:var(--wx-radius-control); padding:var(--wx-space-2); background:var(--wx-color-surface-raised); color:var(--wx-color-text); }
 
-.brand > span { font-family: var(--font-geist-sans), sans-serif; }
+/* Only the Latin wordmark keeps Geist; the WX mark follows the locale sans stack. */
+.brand > span:not(.operatorMark) { font-family: var(--font-geist-sans), sans-serif; }
