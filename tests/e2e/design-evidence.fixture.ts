@@ -240,6 +240,40 @@ export async function captureTenantDesign(
           })
           .click();
         await expect(menu).toHaveCount(0);
+        // WCAG 2.4.11: a control that Tab reaches below the fold is never left under the sticky top bar.
+        const parked = await page.evaluate(() => {
+          scrollTo(0, 0);
+          const focusable = [
+            ...document.querySelectorAll<HTMLElement>(
+              "a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex='-1'])",
+            ),
+          ].filter((element) => element.getClientRects().length > 0);
+          const maxScroll = document.documentElement.scrollHeight - innerHeight;
+          const index = focusable.findIndex((element) => {
+            const top = element.getBoundingClientRect().top;
+            return top > innerHeight && top - 8 <= maxScroll;
+          });
+          if (index < 1) return false;
+          const target = focusable[index]!;
+          target.dataset.focusProbe = "";
+          focusable[index - 1]!.focus({ preventScroll: true });
+          // Park the target 8 px below the viewport top, where only scroll padding moves it clear of the bar.
+          scrollBy(0, target.getBoundingClientRect().top - 8);
+          return true;
+        });
+        expect(parked).toBe(true);
+        await page.keyboard.press("Tab");
+        const probe = page.locator("[data-focus-probe]");
+        await expect(probe).toBeFocused();
+        const [bar, focused] = await Promise.all(
+          [page.locator(".topbar"), probe].map(async (target) => (await target.boundingBox())!),
+        );
+        expect(focused.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+        await probe.evaluate((element) => {
+          element.removeAttribute("data-focus-probe");
+          element.blur();
+          scrollTo(0, 0);
+        });
         await page.setViewportSize({ width: 820, height: 1_180 });
         await expect(page.locator(".sidebar")).toHaveCSS("width", "72px");
         await capture("tenant-shell-collapsed-rail", "tablet-820");
