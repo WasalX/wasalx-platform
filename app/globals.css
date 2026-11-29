@@ -1,6 +1,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }
-html { background-color: var(--wx-color-page); }
+/* scroll-padding (WCAG 2.4.11): focus and script scrolls stop below the sticky top bar; the gap covers the workspace bar's border and growth. */
+html { background-color: var(--wx-color-page); scroll-padding-top: calc(var(--wx-topbar-height) + var(--wx-space-4)); }
 body { font-family: var(--font-sans); font-size: var(--wx-font-size-3); }
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
