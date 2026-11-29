@@ -56,9 +56,10 @@ export async function observeRollbackState(context, rows) {
   return result;
 }
 
-export async function recordReplacementAfter(context, snapshot, rows, targets) {
+export async function recordReplacementAfter(context, snapshot, rows, targets, zammad) {
   const record = { schemaVersion: 1, transactionId: snapshot.transactionId, targets,
     observedAt: new Date().toISOString(), containers: rows,
+    ...(zammad ? { zammad } : {}),
     observation: await observeRollbackState(context, rows) };
   const previous = await readOptionalState(context, "replacement-after");
   if (previous) assert.equal(previous.transactionId, snapshot.transactionId, "replacement postimage transaction changed");

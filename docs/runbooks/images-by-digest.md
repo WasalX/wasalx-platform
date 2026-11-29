@@ -181,6 +181,10 @@ root hashes, publisher, source, catalog, Compose model/plan, loaded immutable ID
 verified output seals, and private preimage transaction/hash. Replacement, smoke
 and held release validate the bound receipt and compare the currently loaded
 image IDs from `docker image inspect` to the admitted IDs before proceeding.
+For a held DEV replacement that preserves its activation row, the replacement
+postimage records the running Zammad image ID and the version read from Rails.
+The stage requires the running container to match the admitted image and the
+Rails version to agree with its OCI version label.
 Rollback uses the same private custody and original safety fences without
 requiring candidate images to remain verifiable. Keep the hosted inventory and
 trusted root present and byte-identical until rollback is no longer needed.
