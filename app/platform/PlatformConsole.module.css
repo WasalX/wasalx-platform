@@ -34,7 +34,7 @@
 .primaryButton,.secondaryButton,.dangerButton,.rowActions button { min-height: var(--wx-control-height); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-control); padding: 0 var(--wx-space-3); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); }
 .primaryButton { border-color: var(--wx-color-text); background: var(--wx-color-text); color: var(--wx-color-page); }
 .secondaryButton,.rowActions button { background: var(--wx-color-surface-raised); color: var(--wx-color-text); }
-.dangerButton { border-color: var(--wx-color-danger); background: var(--wx-color-danger); color: var(--wx-color-on-solid); }
+.dangerButton { border-color: var(--wx-color-danger-solid); background: var(--wx-color-danger-solid); color: var(--wx-color-on-solid); }
 .feedback { margin-bottom: var(--wx-space-4); border: 1px solid color-mix(in srgb,var(--wx-color-accent) 38%,var(--wx-color-border)); border-radius: var(--wx-radius-panel); background: var(--wx-color-accent-wash); padding: var(--wx-space-3); color: var(--wx-color-text-muted); }
 .metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); overflow: hidden; margin-bottom: var(--wx-space-4); border: 1px solid var(--wx-color-border); border-radius: var(--wx-radius-panel); background: var(--wx-color-surface); }
 .metrics article { display: flex; min-width: 0; flex-direction: column; gap: var(--wx-space-2); border-inline-end: 1px solid var(--wx-color-border); padding: var(--wx-space-4); }
