@@ -51,6 +51,7 @@ export async function withSignedPlatformFixture(run) {
     const adminUrl = `postgresql://wasalx:wasalx-local-admin@127.0.0.1:${postgresPort}/wasalx`;
     const appUrl = `postgresql://wasalx_runtime:wasalx-local-app@127.0.0.1:${postgresPort}/wasalx`;
     const platformUrl = `postgresql://wasalx_platform_operations_runtime:platform-test@127.0.0.1:${postgresPort}/wasalx`;
+    const connectorWorkerUrl = `postgresql://wasalx_connector_worker_runtime:connector-worker-test@127.0.0.1:${postgresPort}/wasalx`;
     const redisUrl = `redis://127.0.0.1:${redisPort}`;
     await waitFor(async () => {
       const client = new Client({ connectionString: adminUrl });
@@ -106,7 +107,7 @@ export async function withSignedPlatformFixture(run) {
     resources.redis = new Redis(redisUrl);
     const browserExecutable = await browserPath();
     resources.browser = await chromium.launch({ executablePath: browserExecutable, headless: true });
-    await run({ resources, portalOrigin, browserExecutable, signIn: (context, page) => signInPlatform(resources, portalOrigin, context, page) });
+    await run({ resources, portalOrigin, browserExecutable, connectorWorkerUrl, signIn: (context, page) => signInPlatform(resources, portalOrigin, context, page) });
 
   } finally {
     await resources.browser?.close().catch(() => undefined);
@@ -273,6 +274,9 @@ function identityFor(profile) {
   if (profile === "platform") return { subject: "platform-operator-subject", email: "operator@platform.test", name: "Platform Operator" };
   if (profile === "valid-invitee") return { subject: "valid-invitee-subject", email: "invitee@invitation.test", name: "Valid Invitee" };
   if (profile === "expired-invitee") return { subject: "expired-invitee-subject", email: "expired@invitation.test", name: "Expired Invitee" };
+  if (profile === "race-invitee-en" || profile === "race-invitee-ar") {
+    return { subject: profile, email: `race-${profile.slice(-2)}@invitation.test`, name: "Concurrent Invitee" };
+  }
   return { subject: "wrong-invitee-subject", email: "wrong@invitation.test", name: "Wrong Invitee" };
 }
 

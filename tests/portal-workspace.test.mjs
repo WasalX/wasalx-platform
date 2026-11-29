@@ -56,6 +56,19 @@ test("ticket permissions admit staff without expanding tenant-wide case metadata
   assert.equal(can("auditor", "case:read"), true);
 });
 
+test("mailbox writes deny each non-owner role before native delegation", async (t) => {
+  const { instance, queries } = controller(t);
+  const native = t.mock.method(globalThis, "fetch", async () => assert.fail("denied mailbox write reached Zammad"));
+  for (const role of ["tenant_admin", "supervisor", "agent", "auditor"]) {
+    await assert.rejects(() => instance.execute({ principal: { ...principal, role } }, {
+      operation: "MAILBOX_SAVE", input: { mailbox_id: "11", operation_id: tenantId, expected_version: "1" },
+    }), (error) => error.getStatus() === 403 &&
+      error.message === (role === "auditor" ? "Workspace access is unavailable" : "Customer email administration is unavailable"));
+  }
+  assert.equal(native.mock.callCount(), 0);
+  assert.deepEqual(queries, []);
+});
+
 test("workspace request rejects actor injection, unknown operations and oversized input", () => {
   assert.deepEqual(validateWorkspaceRequest(body), body);
   for (const value of [null, [], { ...body, actor: "admin" }, { operation: "DELETE", input: {} },

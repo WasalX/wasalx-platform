@@ -1,12 +1,18 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect } from "@playwright/test";
 import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
+import { Pool } from "pg";
+import { localeMetadata } from "../lib/i18n/locales.ts";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
+import { getMessages } from "../lib/i18n/messages/index.ts";
+import { ConnectionOperationProcessor } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-processor.js";
+import { ConnectionOperationRepository } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js";
 import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture, waitFor } from "./support/signed-platform-fixture.mjs";
 
 test("platform and invitation journeys cross signed OIDC, portal, API, Redis, and PostgreSQL", { timeout: 300_000 }, async (t) => {
-  await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn }) => {
+  await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn, connectorWorkerUrl }) => {
     const context = await resources.browser.newContext();
     const page = await context.newPage();
     const browserErrors = [];
@@ -77,7 +83,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
 
     const platformAuthorizationCount=resources.identity.authorizations.length;
     const platformProviderSession=resources.identity.authorizations.at(-1).sessionId;
-    await page.getByRole("button",{name:"Sign out of platform operations"}).click();
+    await signOutDuringRefresh(resources, portalOrigin, context, page, firstPlatform.id, "Sign out of platform operations");
     await waitFor(()=>resources.identity.logouts.length===1,"platform identity-provider logout");
     assert.equal(resources.identity.logouts[0].url.searchParams.get("client_id"),"wasalx-platform-portal");
     assert.equal(resources.identity.logouts[0].url.searchParams.get("post_logout_redirect_uri"),`${portalOrigin}/platform`);
@@ -160,9 +166,307 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     assert.deepEqual(browserErrors, []);
     await context.close();
 
+    await t.test("ar: signing out revokes the platform session while overview refresh is pending", async () => {
+      const arabic = await resources.browser.newContext({ viewport: { width: 390, height: 844 } });
+      try {
+        const localized = await arabic.newPage();
+        const session = await signIn(arabic, localized);
+        await arabic.addCookies([{ name: "wasalx_locale", value: "ar", url: portalOrigin }]);
+        await localized.reload();
+        await expect(localized.locator("html")).toHaveAttribute("lang", "ar");
+        const logoutCount = resources.identity.logouts.length;
+        await signOutDuringRefresh(resources, portalOrigin, arabic, localized, session.id, arabicPlatformMessages["platform.actions.signOut"]);
+        await waitFor(() => resources.identity.logouts.length === logoutCount + 1, "Arabic platform identity-provider logout");
+        await expect(localized.getByRole("heading", { name: arabicPlatformMessages["platform.hero.title"] })).toBeVisible();
+        const replacement = await storedSession(arabic, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
+        assert.notEqual(replacement.id, session.id);
+      } finally {
+        await arabic.close();
+      }
+    });
+    for (const locale of ["en", "ar"]) {
+      await t.test(`${locale}: interrupted invitation start recovers and concurrent signed callbacks redeem once`, async (subtest) => {
+        const messages = getMessages(locale);
+        const token = randomBytes(32).toString("base64url");
+        const invitationId = randomUUID();
+        resources.identity.profile = `race-invitee-${locale}`;
+        await resources.admin.query(`
+          INSERT INTO tenant_invitations
+            (id,tenant_id,email,display_name,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256)
+          SELECT $1,tenant_id,$2,'Concurrent Invitee','tenant_admin',$3,expires_at,invited_by,$4,$3
+          FROM tenant_invitations WHERE token_hash=$5
+        `, [invitationId, `race-${locale}@invitation.test`, sha256(token), `parallel-invitation-${locale}`, sha256(invitationToken)]);
+        const contexts = await Promise.all([1280, 390].map(async (width) => {
+          const candidate = await resources.browser.newContext({ viewport: { width, height: 844 }, locale });
+          await candidate.addCookies([{ name: "wasalx_locale", value: locale, url: portalOrigin }]);
+          return candidate;
+        }));
+        const callbacksReady = Promise.withResolvers();
+        try {
+          const pages = await Promise.all(contexts.map((candidate) => candidate.newPage()));
+          const authorizationLocales = [];
+          const callbackStates = new Set();
+          const startResponses = [];
+          for (const candidate of pages) {
+            candidate.on("request", (request) => {
+              const url = new URL(request.url());
+              if (url.origin === resources.identity.origin && url.pathname === "/authorize") authorizationLocales.push(url.searchParams.get("ui_locales"));
+            });
+            candidate.on("response", (response) => {
+              if (new URL(response.url()).pathname === "/api/invitations/accept/start") startResponses.push(response.status());
+            });
+            await candidate.route("**/invitations/callback?*", async (route) => {
+              callbackStates.add(new URL(route.request().url()).searchParams.get("state"));
+              if (callbackStates.size === 2) callbacksReady.resolve();
+              await callbacksReady.promise;
+              await route.continue();
+            });
+            await candidate.route("**/api/invitations/accept/start", (route) => route.fulfill({
+              status: 503, json: { error: "Synthetic start unavailable" },
+            }), { times: 1 });
+          }
+          const inviteUrl = `${portalOrigin}/invitations/accept#token=${token}`;
+          await Promise.all(pages.map((candidate) => candidate.goto(inviteUrl)));
+          await Promise.all(pages.map((candidate) =>
+            expect(candidate.getByRole("heading", { name: messages["invitation.accept.unavailable"] })).toBeVisible()));
+          assert.deepEqual(startResponses, [503, 503]);
+          assert.equal((await resources.admin.query("SELECT state FROM tenant_invitations WHERE id=$1", [invitationId])).rows[0].state, "PENDING");
+          await Promise.all(pages.map((candidate) =>
+            candidate.getByRole("button", { name: messages["invitation.accept.retry"] }).click()));
+          await Promise.all(pages.map((candidate) => candidate.waitForURL((url) =>
+            url.pathname === "/app" || url.pathname === "/invitations/result")));
+          const winners = pages.filter((candidate) => new URL(candidate.url()).pathname === "/app");
+          assert.equal(winners.length, 1);
+          const winner = winners[0];
+          const loser = pages.find((candidate) => candidate !== winner);
+          await expect(winner.getByRole("heading", { name: messages["tenant.title.overview"] })).toBeVisible();
+          await loser.waitForURL("**/invitations/result?state=expired_or_used");
+          await expect(loser.getByRole("heading", { name: messages["invitation.result.expired.title"] })).toBeVisible();
+          for (const candidate of pages) await expect(candidate.locator("html")).toHaveAttribute("lang", locale);
+          assert.deepEqual(authorizationLocales, [locale, locale]);
+          assert.deepEqual(startResponses, [503, 503, 200, 200]);
+          const session = await storedSession(winner.context(), resources.redis, portalOrigin, "wasalx_session", "wasalx:portal:session:");
+          assert.equal(session.value.subject, `race-invitee-${locale}`);
+          assert.equal((await loser.context().cookies(portalOrigin)).some(({ name }) => name === "wasalx_session"), false);
+          assert.deepEqual((await resources.admin.query(`
+            SELECT state,
+              (SELECT count(*)::integer FROM tenant_memberships WHERE tenant_id=$2 AND user_id=i.accepted_by AND role='tenant_admin') AS memberships,
+              (SELECT count(*)::integer FROM audit_events WHERE action='team.invitation_accepted' AND target_id=i.id::text) AS audits
+            FROM tenant_invitations i WHERE id=$1
+          `, [invitationId, tenantId])).rows, [{ state: "ACCEPTED", memberships: 1, audits: 1 }]);
+          const mailboxSave = await winner.request.post(`${portalOrigin}/api/inbox`, {
+            headers: { origin: portalOrigin, "x-wasalx-csrf": session.value.csrfToken },
+            data: { operation: "MAILBOX_SAVE", input: { mailbox_id: "11", operation_id: randomUUID(), expected_version: "1" } },
+          });
+          assert.equal(mailboxSave.status(), 403);
+          assert.match((await mailboxSave.json()).error, /Customer email administration is unavailable/u);
+
+          const noGroups = await winner.request.get(`${portalOrigin}/api/groups`);
+          assert.equal(noGroups.status(), 200);
+          assert.deepEqual(await noGroups.json(), []);
+          const connections = [randomUUID(), randomUUID()];
+          const otherGroupId = randomUUID();
+          const workerId = randomUUID();
+          const workerOrigin = "http://127.0.0.1:65534";
+          const workerSecret = "secret://test-waha-admin";
+          const providerSession = "synthetic-group-discovery";
+          await withTenantTransaction(resources.admin, async (client) => {
+            await client.query(`
+              INSERT INTO connections (id, tenant_id, name, provider, engine, state, secret_reference)
+              VALUES ($1,$3,'First synthetic line','WAHA','GOWS','WORKING','secret://synthetic-first'),
+                     ($2,$3,'Second synthetic line','WAHA','GOWS','WORKING','secret://synthetic-second')
+            `, [...connections, tenantId]);
+            await client.query(`
+              INSERT INTO whatsapp_groups (id, tenant_id, connection_id, external_group_id, display_name)
+              VALUES ($1,$2,$3,'10003@g.us','Gamma group')
+            `, [otherGroupId, tenantId, connections[1]]);
+            await client.query(`
+              INSERT INTO provider_sessions (tenant_id,connection_id,opaque_session_id,state,provider_state,session_storage_reference)
+              VALUES ($1,$2,$3,'WORKING','WORKING','storage://synthetic-discovery')
+            `, [tenantId, connections[0], providerSession]);
+            await client.query(`
+              INSERT INTO webhook_routes (tenant_id,connection_id,provider,route_token_sha256,hmac_secret_reference,state)
+              VALUES ($1,$2,'WAHA',$3,$4,'ACTIVE')
+            `, [tenantId, connections[0], sha256(randomUUID()), `secret://${tenantId}/connections/${connections[0]}/webhook`]);
+            await client.query(`
+              INSERT INTO waha_workers (id,worker_key,engine,base_url,secret_reference,capacity,health_state,last_heartbeat_at)
+              VALUES ($1,$2,'GOWS',$3,$4,5,'HEALTHY',now())
+            `, [workerId, `fixture-gows-${locale}`, workerOrigin, workerSecret]);
+          });
+          try {
+            const connectionList = `${portalOrigin}/api/groups?connection=${connections[0]}`;
+            const emptyConnection = await winner.request.get(connectionList);
+            assert.equal(emptyConnection.status(), 200);
+            assert.deepEqual(await emptyConnection.json(), []);
+            const accepted = await winner.request.post(`${portalOrigin}/api/connections/${connections[0]}/groups/sync`, {
+              headers: { origin: portalOrigin, "x-wasalx-csrf": session.value.csrfToken, "idempotency-key": randomUUID() },
+              data: {},
+            });
+            assert.equal(accepted.status(), 202);
+            const { operation } = await accepted.json();
+            assert.equal(operation.type, "SYNC_GROUPS");
+            assert.equal(operation.state, "QUEUED");
+            const providerGroups = [
+              { JID: "10001@g.us", Name: "Alpha group", ParticipantCount: 0 },
+              { JID: "10002@g.us", Name: "Beta group", ParticipantCount: 0 },
+            ];
+            const providerResponses = new Map([
+              [`GET ${workerOrigin}/api/sessions/${providerSession}`, {
+                name: providerSession, status: "WORKING", engine: { engine: "GOWS" },
+              }],
+              [`GET ${workerOrigin}/api/${providerSession}/groups?limit=100&offset=0&exclude=participants`, providerGroups],
+              [`GET ${workerOrigin}/api/sessions/${providerSession}/me`, { id: "12025550131@c.us" }],
+            ]);
+            const providerCalls = [];
+            const provider = subtest.mock.method(globalThis, "fetch", async (input, init) => {
+              const call = `${init?.method ?? "GET"} ${String(input)}`;
+              providerCalls.push(call);
+              const body = providerResponses.get(call);
+              return body === undefined ? new Response(null, { status: 404 }) : Response.json(body);
+            });
+            const resolvedReferences = [];
+            const repository = new ConnectionOperationRepository(new Pool({
+              connectionString: connectorWorkerUrl, options: "-c role=wasalx_connector_worker", max: 2,
+            }));
+            const previousRecipientScope = process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
+            try {
+              process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = JSON.stringify(providerGroups.map(({ JID }) => JID));
+              const worker = new ConnectionOperationProcessor(repository, {
+                resolve: async (reference) => {
+                  resolvedReferences.push(reference);
+                  return reference === workerSecret ? { apiKey: "synthetic-waha-key" } : {};
+                },
+              }, { publicWebhookBaseUrl: "https://portal.example.test" });
+              const drain = await worker.drainTenant(tenantId);
+              assert.equal(drain.claimed, 1, JSON.stringify(drain));
+              const completed = await resources.admin.query(
+                "SELECT state, error_code FROM connection_operations WHERE tenant_id=$1 AND id=$2",
+                [tenantId, operation.id],
+              );
+              const diagnostics = JSON.stringify({ drain, operations: completed.rows });
+              assert.deepEqual(resolvedReferences, [workerSecret], diagnostics);
+              assert.deepEqual(providerCalls, [...providerResponses.keys()], diagnostics);
+              assert.deepEqual(completed.rows, [{ state: "SUCCEEDED", error_code: null }], diagnostics);
+              assert.equal(drain.succeeded, 1);
+            } finally {
+              if (previousRecipientScope === undefined) delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
+              else process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = previousRecipientScope;
+              provider.mock.restore();
+              await repository.close();
+            }
+            const synced = await winner.request.get(connectionList);
+            assert.equal(synced.status(), 200);
+            const discovered = await synced.json();
+            assert.deepEqual(
+              discovered.map(({ name, external_group_id }) => [name, external_group_id]),
+              providerGroups.map(({ Name, JID }) => [Name, JID]),
+            );
+            const groupIds = [...discovered.map(({ id }) => id), otherGroupId];
+            for (const [query, ids] of [
+              ["?limit=200", groupIds],
+              ["?limit=1", [groupIds[0]]],
+              [`?limit=1&after=${groupIds[0]}`, [groupIds[1]]],
+              [`?limit=200&after=${groupIds[2]}`, []],
+              [`?connection=${connections[1]}`, [groupIds[2]]],
+              ["?q=does-not-exist", []],
+            ]) {
+              const list = await winner.request.get(`${portalOrigin}/api/groups${query}`);
+              assert.equal(list.status(), 200, query);
+              assert.deepEqual((await list.json()).map(({ id }) => id), ids, query);
+            }
+            for (const query of ["?limit=0", "?limit=201", "?after=invalid", "?connection=invalid"]) {
+              assert.equal((await winner.request.get(`${portalOrigin}/api/groups${query}`)).status(), 400, query);
+            }
+          } finally {
+            await withTenantTransaction(resources.admin, async (client) => {
+              await client.query("DELETE FROM connections WHERE tenant_id=$1 AND id=ANY($2::uuid[])", [tenantId, connections]);
+              await client.query("DELETE FROM waha_workers WHERE id=$1", [workerId]);
+            });
+          }
+        } finally {
+          callbacksReady.resolve();
+          await Promise.all(contexts.map((candidate) => candidate.close()));
+        }
+      });
+
+      await t.test(`${locale}: platform authentication errors link to platform sign-in`, async () => {
+        const messages = getMessages(locale);
+        const context = await resources.browser.newContext({ locale });
+        try {
+          await context.addCookies([{ name: "wasalx_locale", value: locale, url: portalOrigin }]);
+          const page = await context.newPage();
+          for (const width of [1280, 390]) {
+            await page.setViewportSize({ width, height: 844 });
+            for (const [reason, detail] of [
+              ["invalid_state", "platform.auth.invalidState"],
+              ["authentication_failed", "platform.auth.verificationFailed"],
+            ]) {
+              await page.goto(`${portalOrigin}/platform/auth/error?reason=${reason}`);
+              const main = page.getByRole("main");
+              await expect(main).toHaveAttribute("dir", localeMetadata[locale].direction);
+              await expect(main.getByRole("heading", { name: messages["platform.auth.failed"] })).toBeVisible();
+              await expect(main.getByText(messages[detail], { exact: true })).toBeVisible();
+              await expect(main.getByRole("link", { name: messages["platform.auth.authenticateAgain"] }))
+                .toHaveAttribute("href", "/platform/auth/login");
+            }
+          }
+          const login = await context.request.get(`${portalOrigin}/platform/auth/login`, { maxRedirects: 0 });
+          assert.equal(login.status(), 307);
+          assert.equal(new URL(login.headers().location).origin, resources.identity.origin);
+        } finally {
+          await context.close();
+        }
+      });
+    }
+
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
   });
 });
+
+async function withTenantTransaction(client, run) {
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
+    await run(client);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
+async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, signOutLabel) {
+  const refreshEntered = Promise.withResolvers();
+  const releaseRefresh = Promise.withResolvers();
+  await page.route("**/api/platform-console/operations/overview", async (route) => {
+    const upstream = await route.fetch();
+    refreshEntered.resolve(upstream.status());
+    await releaseRefresh.promise;
+    await route.fulfill({ response: upstream }).catch((error) => {
+      if (!/closed|cancelled|invalid interception/iu.test(String(error))) throw error;
+    });
+  }, { times: 1 });
+  try {
+    const tenantNavigation = page.locator('nav a[href="#tenants"]');
+    await page.evaluate(() => { window.location.hash = "tenants"; });
+    await expect(tenantNavigation).toHaveAttribute("aria-current", "page");
+    const refreshRequest = page.waitForRequest("**/api/platform-console/operations/overview", { timeout: 10_000 });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await refreshRequest;
+    assert.equal(await refreshEntered.promise, 200);
+    const logout = page.waitForResponse((response) => response.url() === `${portalOrigin}/platform/auth/logout` &&
+      response.request().method() === "POST");
+    await page.getByRole("button", { name: signOutLabel }).click();
+    assert.equal((await logout).status(), 200);
+    assert.equal(await resources.redis.exists(`wasalx:platform-portal:session:${sessionId}`), 0);
+    const staleSession = await context.request.get(`${portalOrigin}/api/platform-console/operations/overview`, {
+      headers: { cookie: `wasalx_platform_session=${sessionId}` },
+    });
+    assert.equal(staleSession.status(), 401);
+  } finally {
+    releaseRefresh.resolve();
+  }
+}
 
 async function assertBasicAxe(page) {
   const result = await new AxeBuilder({ page }).analyze();
