@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { captureDevInstallPreimages, releaseDevHeld, executeStage } from "../scripts/release/installer-stages.mjs";
+import { captureDevInstallPreimages, releaseDevHeld, executeStage, verifyDevNativePackage } from "../scripts/release/installer-stages.mjs";
 import { devHeldServices, devHeldPrerequisites, devPreservedServices, devColdResidents, devValueDigest, assertDevInstallPreimages } from "../scripts/release/installer-stack.mjs";
 import { artifactPath, preimagePath, sha256 } from "../scripts/release/installer-artifacts.mjs";
 
@@ -56,6 +56,37 @@ function heldPrerequisiteFixture(t) {
     } };
   return { context, rows, row, calls };
 }
+
+test("DEV Zammad evidence rejects an image label that disagrees with the running version", async () => {
+  const rails = { Id: "rails", Image: imageId, State: { Running: true },
+    Config: { Labels: { "com.docker.compose.project": "wasalx-live", "com.docker.compose.service": "zammad-railsserver" } } };
+  const proof = { candidate_commit_sha: sha, candidate_tree_sha: tree, package_version: "0.5.90",
+    native_package_sha256: "c".repeat(64), source_files_verified: 1, receipt_phase: null,
+    service_identity_authority_verified: false, retained_receipt_reconciliation_required: false,
+    zammad_version: "7.2.3" };
+  const versionLabel = "org.opencontainers.image.version";
+  const labels = { [versionLabel]: "7.1.3-wasalx-0.5.90" };
+  const admitted = { Id: imageId, Config: { Labels: labels } };
+  let runnerScript;
+  const context = { candidateSha: sha, candidateTree: tree, project: "wasalx-live",
+    nativePackage: { version: proof.package_version, sha256: proof.native_package_sha256 },
+    command: async (name, args) => {
+      assert.equal(name, "docker");
+      if (args[0] === "ps") return rails.Id;
+      if (args[0] === "inspect") return JSON.stringify([rails]);
+      assert.deepEqual(args.slice(0, 4), ["exec", rails.Id, "/opt/zammad/bin/rails", "runner"]);
+      runnerScript = args[4];
+      return JSON.stringify(proof);
+    } };
+
+  await assert.rejects(verifyDevNativePackage(context, admitted), /Zammad image version label differs from running Zammad/u);
+  labels[versionLabel] = "7.2.3-wasalx-0.5.90";
+  assert.deepEqual(await verifyDevNativePackage(context, admitted), { imageId, version: "7.2.3" });
+  assert.ok(runnerScript.includes("Rails.root.join('VERSION')"));
+
+  rails.Image = `sha256:${"e".repeat(64)}`;
+  await assert.rejects(verifyDevNativePackage(context, admitted), /running Zammad differs from the admitted image/u);
+});
 
 test("DEV all-held prerequisite admits its failed preimage and records the dependent", async t => {
   const { context, row, calls } = heldPrerequisiteFixture(t);
