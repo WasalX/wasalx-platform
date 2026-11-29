@@ -1425,6 +1425,13 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       raise 'Native browser fixture preparation changed articles' unless Ticket::Article.where(ticket_id: ticket.id).order(:id).pluck(:id) == fixture_article_ids
       raise 'Native browser fixture preparation removed jobs' unless fixture_job_ids.all? { |id| Delayed::Job.exists?(id) }
       puts JSON.generate(native_denied: native_denied, native_direct: native_direct, native_close: native_close, reply_fixture_state: ticket.state.name, customer_id: customer.id.to_s, ticket_id: ticket.id.to_s, ticket_number: ticket.number.to_s, article_id: article.id.to_s, closed_ticket_id: closed_ticket.id.to_s, closed_ticket_number: closed_ticket.number.to_s, closed_article_id: closed_article.id.to_s, staged_store_id: staged.id.to_s, staged_present: Store.exists?(staged.id), stale_present: Store.exists?(stale.id), service_permissions: service_permissions, cleanup_scheduler_active: scheduler&.active == true, fqdn: Setting.get('fqdn'), http_type: Setting.get('http_type'), client_routing_round_trip: client_routing_round_trip, queue_adapter: ActiveJob::Base.queue_adapter.class.name, postmaster_context_preserved: postmaster_context_preserved, postmaster_article_visible_in_transaction: postmaster_article_visible_in_transaction, postmaster_routing_jobs_in_transaction: postmaster_routing_jobs_in_transaction, postmaster_article_rolled_back: postmaster_article_rolled_back, postmaster_routing_jobs_rolled_back: postmaster_routing_jobs_rolled_back, postmaster_pending_marker_rolled_back: postmaster_pending_marker_rolled_back, committed_context_preserved: committed_context_preserved, committed_article_id: committed_article_id, committed_article_persisted: committed_article.persisted?, later_committed_article_id: later_committed_article.id, committed_pending_status: committed_pending_status, committed_routing_jobs: committed_routing_jobs, committed_job_class: committed_job_class, committed_job_article_id: committed_job_article_id, committed_job_assignment_revision: committed_job_assignment_revision, acknowledgement_job_class: acknowledgement_job_data['job_class'], acknowledgement_job_phase: acknowledgement_job_arguments['phase'], acknowledgement_job_article_id: acknowledgement_job_arguments['article_id'], routing_status: routing_ticket.wasalx_client_route_status, routing_group_id: routing_ticket.group_id.to_s, routing_target_group_id: routing_group.id.to_s, routing_target_owner_id: agent.id.to_s, routing_owner_id: routing_ticket.owner_id.to_i.positive? ? routing_ticket.owner_id.to_s : nil, routing_assignment_revision: routing_ticket.wasalx_assignment_revision, routing_acknowledgement: routing_acknowledgement, routing_acknowledgement_calls: routing_acknowledgement_calls, routing_jobs_after_success: routing_jobs_after_success, routing_history_delta: routing_history_after - routing_history_before, routing_event_buffer_empty: routing_event_buffer_empty, delivery_article_id: delivery_article.id.to_s, delivery_state: delivery_article.preferences['wasalx_delivery_state'], delivery_ticket_state: ticket.wasalx_delivery_status, delivery_calls: delivery_calls, delivery_history_delta: delivery_history_after - delivery_history_before, delivery_event_buffer_empty: delivery_event_buffer_empty, outside_context_overridden: outside_context_overridden, outside_routing_jobs: outside_routing_jobs)
+      calendar = Calendar.create!(name: 'Group calendar compatibility', timezone: 'America/New_York',
+        business_hours: { sat: { active: true, timeframes: [['23:30', '23:45']] } }, public_holidays: {},
+        created_by_id: owner.id, updated_by_id: owner.id)
+      runtime_user = service.user
+      runtime_user.group_ids_access_map = runtime_user.group_ids_access_map.merge(group.id => 'full', routing_group.id => 'full')
+      runtime_user.save!
+      puts JSON.generate(calendar_routing: { calendarId: calendar.id.to_s, normalGroupId: group.id.to_s, afterHoursGroupId: routing_group.id.to_s })
     `);
     const seeded = JSON.parse(seed.split("\n").find((line) => line.startsWith("{")) ?? "");
     assert.equal(seeded.reply_fixture_state, "new");
@@ -2472,6 +2479,15 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
           platformDelivery: 'DELIVERED', providerSends: 1, linkedReceipt: true, replayed: true });
         t.diagnostic(`ticket template from a closed direct ticket: ${JSON.stringify(completed.at(-1))}`);
       }
+      await t.test("Group routing uses New York calendar opening and closing", async () => {
+        const { calendar_routing: calendarRouting } = JSON.parse(
+          seed.split("\\n").find((line) => line.startsWith('{"calendar_routing":')) ?? "",
+        );
+        await templateRuntime.verifyGroupCalendarRouting({
+          ...calendarRouting,
+          externalGroupId: "120363118@g.us",
+        });
+      });
     } finally {
       await templatePage.close();
       await setNativeLocale(agentEmail, 'en-us');

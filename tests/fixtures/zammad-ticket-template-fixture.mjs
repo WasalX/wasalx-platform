@@ -19,6 +19,7 @@ import { metaAccountFundingProof } from "../../packages/core/dist/meta-account-p
 import { verifyMetaCredentialMetadata } from "../../packages/core/dist/meta-account-relation.js";
 import { metaBillingDiagnosticBinding } from "../../packages/core/dist/meta-billing-diagnostic.js";
 import { ConnectionOperationRepository } from "../../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js";
+import { InboundProcessor } from "../../services/connector-worker/dist/services/connector-worker/src/inbound-processor.js";
 import { InboundRepository } from "../../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { bindMetaPrimaryRouting } from "../../services/connector-worker/dist/services/connector-worker/src/meta-routing.js";
 import { DeliveryProcessor } from "../../services/connector-worker/dist/services/connector-worker/src/processor.js";
@@ -554,6 +555,189 @@ export async function startTicketTemplateFixture(
         ),
         true,
       );
+    },
+    async verifyGroupCalendarRouting({
+      externalGroupId,
+      calendarId,
+      normalGroupId,
+      afterHoursGroupId,
+    }) {
+      const wahaConnectionId = randomUUID();
+      const wahaSessionId = randomUUID();
+      const groupId = randomUUID();
+      const ruleFamilyId = randomUUID();
+      const ruleSetId = randomUUID();
+      const name = "Calendar routing fixture";
+      const normalAcknowledgement = "Received";
+      const afterHoursAcknowledgement = "After hours";
+      // Both UTC instants are still Saturday in New York.
+      const firstArrival = "2026-03-08T04:31:00Z";
+      const arrivals = [
+        {
+          instant: firstArrival,
+          groupId: normalGroupId,
+          acknowledgement: normalAcknowledgement,
+        },
+        {
+          instant: "2026-03-08T04:46:00Z",
+          groupId: afterHoursGroupId,
+          acknowledgement: afterHoursAcknowledgement,
+        },
+      ];
+
+      await withFixtureTenant(admin, tenantId, async () => {
+        await admin.query(
+          "UPDATE tenant_settings SET group_disclosure_enabled=false WHERE tenant_id=$1",
+          [tenantId],
+        );
+        await admin.query(
+          `INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference)
+          VALUES($1,$2,$3,'WAHA','GOWS','WORKING','secret://fixture/calendar/waha')`,
+          [wahaConnectionId, tenantId, name],
+        );
+        await admin.query(
+          `INSERT INTO provider_sessions(id,tenant_id,connection_id,opaque_session_id,state,session_storage_reference)
+          VALUES($1,$2,$3,'calendar-waha','WORKING','fixture://calendar/session')`,
+          [wahaSessionId, tenantId, wahaConnectionId],
+        );
+        await admin.query(
+          `SELECT worker_key FROM app.report_waha_worker_heartbeat(
+            'calendar-waha','GOWS','http://waha.example.invalid:3000',
+            'secret://fixture/calendar/worker',100,'STABLE',NULL,300,true,now(),NULL)`,
+        );
+        const assignment = await admin.query(
+          "SELECT worker_key FROM app.acquire_waha_session_assignment($1,'GOWS',interval '5 minutes')",
+          [wahaSessionId],
+        );
+        assert.deepEqual(assignment.rows, [{ worker_key: "calendar-waha" }]);
+        await admin.query(
+          `INSERT INTO webhook_routes(tenant_id,connection_id,provider,route_token_sha256,
+            hmac_secret_reference,state,admission_opened_at)
+          VALUES($1,$2,'WAHA',$3,'secret://fixture/calendar/webhook','ACTIVE',$4)`,
+          [tenantId, wahaConnectionId, sha256(name), firstArrival],
+        );
+        await admin.query(
+          `INSERT INTO whatsapp_groups(id,tenant_id,connection_id,external_group_id,display_name,sync_state,last_synced_at)
+          VALUES($1,$2,$3,$4,$5,'ACTIVE',now())`,
+          [groupId, tenantId, wahaConnectionId, externalGroupId, name],
+        );
+        await admin.query(
+          "INSERT INTO rule_families(id,tenant_id,name,created_by) VALUES($1,$2,$3,$4)",
+          [ruleFamilyId, tenantId, name, userId],
+        );
+        await admin.query(
+          `INSERT INTO rule_sets(id,tenant_id,family_id,name,version,state,revision,snapshot_sha256,created_by,activated_by,activated_at)
+          VALUES($1,$2,$3,$4,1,'ACTIVE',1,$5,$6,$6,now())`,
+          [ruleSetId, tenantId, ruleFamilyId, name, sha256(name), userId],
+        );
+        await admin.query(
+          `INSERT INTO trigger_rules(tenant_id,rule_set_id,name,matcher_type,pattern,matcher_options,priority,enabled)
+          VALUES($1,$2,'Ten digits','exact_length',$3,'{"digitLength":10}',1,true)`,
+          [tenantId, ruleSetId, "\\b\\d{10}\\b"],
+        );
+        await admin.query(
+          `INSERT INTO group_bindings(tenant_id,whatsapp_group_id,rule_set_id,zammad_group_id,
+            default_priority,assignment_mode,business_hours_mode,business_hours_calendar_id,
+            after_hours_zammad_group_id,acknowledgement_template,after_hours_acknowledgement_template,
+            agent_prefix,retention_days,state)
+          VALUES($1,$2,$3,$4,'normal','zammad_auto','ZAMMAD_CALENDAR',$5,$6,$7,$8,'Agent:',30,'ACTIVE')`,
+          [
+            tenantId,
+            groupId,
+            ruleSetId,
+            normalGroupId,
+            calendarId,
+            afterHoursGroupId,
+            normalAcknowledgement + " {{tickets}}",
+            afterHoursAcknowledgement + " {{tickets}}",
+          ],
+        );
+      });
+
+      const routing = new InboundProcessor(inbound, {
+        resolve: async (reference) => {
+          assert.equal(reference, zammadSecretRef);
+          return { token: serviceToken };
+        },
+      });
+      const ticketIds = new Set();
+      const ticketCalendarIds = [];
+      for (const [index, arrival] of arrivals.entries()) {
+        const id = `calendar-boundary-${index}`;
+        const payload = {
+          event: "message",
+          payload: {
+            id,
+            chatId: externalGroupId,
+            participant: "447700900002@c.us",
+            body: `Shipment ${1000000001 + index}`,
+            source: "app",
+            fromMe: false,
+            timestamp: Date.parse(arrival.instant) / 1000,
+          },
+        };
+        await withFixtureTenant(admin, tenantId, () =>
+          admin.query(
+            `INSERT INTO event_inbox(tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status,received_at)
+            VALUES($1,$2,'WAHA',$3,'message',$4,$5,'ACCEPTED',$6)`,
+            [
+              tenantId,
+              wahaConnectionId,
+              id,
+              payload,
+              sha256(JSON.stringify(payload)),
+              arrival.instant,
+            ],
+          ),
+        );
+        const drained = await routing.drainTenant(tenantId);
+        const result = await admin.query(
+          `SELECT event.status, event.safe_error, delivery.zammad_ticket_id, delivery.message_body, delivery.state
+            FROM event_inbox event LEFT JOIN delivery_outbox delivery
+              ON delivery.tenant_id=event.tenant_id AND delivery.connection_id=event.connection_id
+              AND delivery.reply_to_message_id=event.provider_event_id
+            WHERE event.tenant_id=$1 AND event.connection_id=$2 AND event.provider_event_id=$3`,
+          [tenantId, wahaConnectionId, id],
+        );
+        assert.equal(result.rows.length, 1, arrival.instant);
+        const delivery = result.rows[0];
+        assert.equal(
+          delivery.status,
+          "PROCESSED",
+          delivery.safe_error ?? arrival.instant,
+        );
+        assert.deepEqual(drained, { events: 1, acknowledgements: 1 });
+        assert.equal(delivery.state, "QUEUED", arrival.instant);
+        assert.match(delivery.zammad_ticket_id, /^[1-9]\d*$/u);
+        const response = await fetch(
+          `${zammadOrigin}/api/v1/tickets/${delivery.zammad_ticket_id}`,
+          {
+            headers: { Authorization: `Token token=${serviceToken}` },
+            signal: AbortSignal.timeout(15_000),
+          },
+        );
+        assert.equal(response.status, 200, "Read the routed Zammad ticket");
+        const ticket = await response.json();
+        assert.deepEqual(
+          {
+            groupId: String(ticket.group_id),
+            acknowledgement: delivery.message_body,
+          },
+          {
+            groupId: arrival.groupId,
+            acknowledgement: `${arrival.acknowledgement} ${ticket.number}`,
+          },
+          `Group routing at ${arrival.instant}`,
+        );
+        ticketIds.add(ticket.id);
+        ticketCalendarIds.push(String(ticket.wasalx_business_hours_calendar_id));
+      }
+      assert.equal(
+        ticketIds.size,
+        arrivals.length,
+        "Each inbound message opens a new ticket",
+      );
+      assert.deepEqual(ticketCalendarIds, [calendarId, calendarId]);
     },
     async selectPaymentResponsibility() {
       const binding = metaBillingDiagnosticBinding(
