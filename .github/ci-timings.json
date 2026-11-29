@@ -1,12 +1,12 @@
 {
-  "measured_at": "2026-11-28",
+  "measured_at": "2026-11-29",
   "workflow": ".github/workflows/ci.yml",
-  "runs": 284,
-  "first_run": 46001703369,
-  "last_run": 46188837714,
-  "window_start": "2026-11-27T12:48:14Z",
-  "window_end": "2026-11-28T20:54:43Z",
-  "p95_basis": "Successful attempt-one jobs from 150 PR, 60 main-push, 50 merge-group and 24 manual runs. Nearest-rank p95 is pooled or the highest event p95 with at least five observations, whichever is higher. Matrix job runs count the most observed leg and its p95 is the highest leg p95. The Zammad compatibility timing covers the workflow before the source checks were split.",
+  "runs": 317,
+  "first_run": 45945362173,
+  "last_run": 46282951591,
+  "window_start": "2026-11-27T05:21:55Z",
+  "window_end": "2026-11-29T16:15:14Z",
+  "p95_basis": "Nearest-rank p95 of successful attempt-one jobs from main pushes, main merge groups and pull requests. Full unit uses manual dispatches. Each matrix uses the highest leg p95 and counts distinct runs with an observed leg. Application browser shards and Zammad compatibility use the current split jobs. Zammad build legs use runs after the 7.2.3 upgrade landed, and the Zammad cache seed uses runs with the eight-minute cold-seed allowance.",
   "artifact_downloads": {
     "measured_at": "2026-11-28",
     "runs": 44,
@@ -16,7 +16,7 @@
     "window_end": "2026-11-28T12:04:33Z",
     "main_push_runs": 20,
     "merge_group_runs": 24,
-    "p95_basis": "Successful first-attempt jobs. The window and event counts above describe the browser and PostgreSQL cohort. The published image receipts use their main-push CI runs, and the image manifest uses successful alias workflow runs. Nearest-rank p95 uses step durations in seconds, pooled across jobs using the same step. Job work subtracts the download duration from the job duration and uses the highest leg p95 for matrix jobs.",
+    "p95_basis": "Successful first-attempt jobs. The window and event counts above describe the browser and PostgreSQL cohort. The published image receipts use their main-push CI runs, and the image manifest uses successful alias workflow runs. Nearest-rank p95 uses step durations in seconds, pooled across jobs using the same step. Job work subtracts the download duration from the job duration and uses the highest leg p95 for matrix jobs. Application E2E job work uses the refreshed browser cohort and includes only jobs with the bounded download step.",
     "steps": {
       "download-portal-browser": {
         "runs": 24,
@@ -166,10 +166,10 @@
         "slowest_leg": "Platform Operator E2E (en)"
       },
       "ci.yml/application-e2e": {
-        "runs": 24,
-        "first_run": 46058246569,
-        "last_run": 46142861934,
-        "p95_minutes": 9.85,
+        "runs": 162,
+        "first_run": 46146376014,
+        "last_run": 46281013917,
+        "p95_minutes": 8.0167,
         "slowest_leg": "Application E2E (en, tenant_admin,supervisor)"
       },
       "ci.yml/integration-coverage": {
@@ -194,271 +194,298 @@
   },
   "jobs": {
     "changes": {
-      "runs": 199,
-      "first_run": 46001703369,
-      "last_run": 46188837714,
-      "p95_minutes": 0.2167
+      "runs": 200,
+      "first_run": 46132757022,
+      "last_run": 46282951591,
+      "p95_minutes": 0.1833
     },
     "workflow-lint": {
-      "runs": 215,
-      "first_run": 46001703369,
-      "last_run": 46188837714,
+      "runs": 200,
+      "first_run": 46132757022,
+      "last_run": 46282951591,
       "p95_minutes": 0.2333
     },
     "storybook": {
-      "runs": 99,
-      "first_run": 46001703369,
-      "last_run": 46188837714,
-      "p95_minutes": 6.0667
+      "runs": 93,
+      "first_run": 46132757022,
+      "last_run": 46280020167,
+      "p95_minutes": 5.9167
     },
     "privacy": {
       "workflow": ".github/workflows/privacy.yml",
-      "runs": 199,
-      "first_run": 46001703369,
-      "last_run": 46188837714,
-      "p95_minutes": 0.15
+      "runs": 200,
+      "first_run": 46132757022,
+      "last_run": 46282951591,
+      "p95_minutes": 0.1333
     },
     "dependency-review": {
-      "runs": 150,
-      "first_run": 46001703369,
-      "last_run": 46188837714,
+      "runs": 100,
+      "first_run": 46199308168,
+      "last_run": 46282951591,
       "p95_minutes": 0.1
     },
     "dev-install-dryrun": {
-      "runs": 51,
-      "first_run": 46005811497,
-      "last_run": 46188493567,
-      "p95_minutes": 0.7667
+      "runs": 18,
+      "first_run": 46199308168,
+      "last_run": 46252022480,
+      "p95_minutes": 0.85
     },
     "typescript-comparison": {
-      "runs": 88,
-      "first_run": 46054988383,
-      "last_run": 46188837714,
-      "p95_minutes": 4.9833
+      "runs": 81,
+      "first_run": 46200113952,
+      "last_run": 46282951591,
+      "p95_minutes": 5.1
     },
     "checks": {
-      "runs": 199,
-      "first_run": 46001703369,
-      "last_run": 46188837714,
+      "runs": 200,
+      "first_run": 46132757022,
+      "last_run": 46282951591,
       "p95_minutes": 2.2333,
       "legs": {
-        "Collection": { "runs": 199, "p95_minutes": 0.9333 },
-        "Lint": { "runs": 185, "p95_minutes": 1.6 },
-        "Typecheck": { "runs": 199, "p95_minutes": 1.3 },
-        "Unit 1/2": { "runs": 191, "p95_minutes": 1.8 },
-        "Unit 2/2": { "runs": 190, "p95_minutes": 2.2333 }
+        "Collection": { "runs": 200, "p95_minutes": 0.9167 },
+        "Lint": { "runs": 194, "p95_minutes": 1.1 },
+        "Typecheck": { "runs": 197, "p95_minutes": 1.25 },
+        "Unit 1/2": { "runs": 192, "p95_minutes": 1.9167 },
+        "Unit 2/2": { "runs": 193, "p95_minutes": 2.2333 }
       }
     },
     "full-unit": {
-      "runs": 15,
+      "runs": 17,
       "first_run": 46031300682,
-      "last_run": 46165576778,
+      "last_run": 46251562624,
       "p95_minutes": 2.35,
       "legs": {
         "Unit 1/2": { "runs": 15, "p95_minutes": 1.9833 },
-        "Unit 2/2": { "runs": 15, "p95_minutes": 2.35 }
+        "Unit 2/2": { "runs": 16, "p95_minutes": 2.35 }
       }
     },
     "seed-caches": {
-      "runs": 60,
-      "first_run": 46004864405,
-      "last_run": 46187795372,
-      "p95_minutes": 1.8667
+      "runs": 100,
+      "first_run": 45945362173,
+      "last_run": 46277343763,
+      "p95_minutes": 1.5333
+    },
+    "seed-zammad-cache": {
+      "runs": 14,
+      "first_run": 46240648689,
+      "last_run": 46277343763,
+      "p95_minutes": 6.6333
     },
     "integration": {
-      "runs": 138,
-      "first_run": 46005283846,
-      "last_run": 46188837714,
-      "p95_minutes": 2.6667,
+      "runs": 143,
+      "first_run": 46132757022,
+      "last_run": 46282951591,
+      "p95_minutes": 2.5333,
       "legs": {
-        "1": { "runs": 134, "p95_minutes": 2.6667 },
-        "2": { "runs": 138, "p95_minutes": 2.0167 },
-        "3": { "runs": 134, "p95_minutes": 2.6 },
-        "4": { "runs": 134, "p95_minutes": 2.6 }
+        "1": { "runs": 142, "p95_minutes": 2.5 },
+        "2": { "runs": 143, "p95_minutes": 1.9167 },
+        "3": { "runs": 142, "p95_minutes": 2.5167 },
+        "4": { "runs": 142, "p95_minutes": 2.5333 }
       }
     },
     "portal-browser-build": {
-      "runs": 172,
-      "first_run": 46001703369,
-      "last_run": 46188837714,
-      "p95_minutes": 1.3667
+      "runs": 192,
+      "first_run": 46132757022,
+      "last_run": 46282951591,
+      "p95_minutes": 1.1833
     },
     "portal-integration": {
-      "runs": 131,
-      "first_run": 46005811497,
-      "last_run": 46188837714,
-      "p95_minutes": 2.7667
+      "runs": 126,
+      "first_run": 46132757022,
+      "last_run": 46280660875,
+      "p95_minutes": 2.6167
     },
     "application-e2e": {
-      "runs": 152,
-      "first_run": 46001703369,
-      "last_run": 46188837714,
-      "p95_minutes": 10.2333,
+      "runs": 180,
+      "first_run": 46132757022,
+      "last_run": 46281013917,
+      "p95_minutes": 8.0667,
       "legs": {
-        "ar, agent,auditor": { "runs": 152, "p95_minutes": 3.4 },
-        "ar, tenant_admin,supervisor": { "runs": 138, "p95_minutes": 9.5833 },
-        "ar, tenant_owner, desktop": { "runs": 140, "p95_minutes": 6.3 },
-        "ar, tenant_owner, mobile-tablet": { "runs": 135, "p95_minutes": 6.7333 },
-        "en, agent,auditor": { "runs": 150, "p95_minutes": 3.6333 },
-        "en, tenant_admin,supervisor": { "runs": 137, "p95_minutes": 10.2333 },
-        "en, tenant_owner, desktop": { "runs": 139, "p95_minutes": 7.7333 },
-        "en, tenant_owner, mobile-tablet": { "runs": 133, "p95_minutes": 7.6 }
+        "ar, agent,auditor": { "runs": 176, "p95_minutes": 3.3167 },
+        "ar, tenant_admin,supervisor, shard 1/3": { "runs": 111, "p95_minutes": 5.1333 },
+        "ar, tenant_admin,supervisor, shard 2/3": { "runs": 109, "p95_minutes": 4.1167 },
+        "ar, tenant_admin,supervisor, shard 3/3": { "runs": 122, "p95_minutes": 2.3333 },
+        "ar, tenant_owner, desktop": { "runs": 155, "p95_minutes": 6.3833 },
+        "ar, tenant_owner, mobile-tablet": { "runs": 150, "p95_minutes": 6.85 },
+        "en, agent,auditor": { "runs": 173, "p95_minutes": 3.6333 },
+        "en, tenant_admin,supervisor, shard 1/3": { "runs": 111, "p95_minutes": 4.7333 },
+        "en, tenant_admin,supervisor, shard 2/3": { "runs": 109, "p95_minutes": 5.05 },
+        "en, tenant_admin,supervisor, shard 3/3": { "runs": 122, "p95_minutes": 2.2167 },
+        "en, tenant_owner, desktop": { "runs": 149, "p95_minutes": 8.0667 },
+        "en, tenant_owner, mobile-tablet": { "runs": 151, "p95_minutes": 7.45 }
       }
     },
     "platform-operator-e2e": {
-      "runs": 153,
-      "first_run": 46001703369,
-      "last_run": 46188837714,
-      "p95_minutes": 3.8,
+      "runs": 174,
+      "first_run": 46132757022,
+      "last_run": 46281013917,
+      "p95_minutes": 3.0333,
       "legs": {
-        "ar": { "runs": 152, "p95_minutes": 3.8 },
-        "en": { "runs": 153, "p95_minutes": 3.5333 }
+        "ar": { "runs": 173, "p95_minutes": 2.9833 },
+        "en": { "runs": 174, "p95_minutes": 3.0333 }
       }
     },
     "keycloak-identity": {
-      "runs": 114,
-      "first_run": 46005811497,
-      "last_run": 46188493567,
-      "p95_minutes": 3.1667
+      "runs": 115,
+      "first_run": 46132757022,
+      "last_run": 46281013917,
+      "p95_minutes": 3.0333
     },
     "integration-coverage": {
-      "runs": 131,
-      "first_run": 46005811497,
-      "last_run": 46188837714,
-      "p95_minutes": 0.7833
+      "runs": 142,
+      "first_run": 46132757022,
+      "last_run": 46282951591,
+      "p95_minutes": 0.55
     },
     "infra-validate": {
-      "runs": 84,
-      "first_run": 46005283846,
-      "last_run": 46188493567,
-      "p95_minutes": 0.6667
+      "runs": 44,
+      "first_run": 46133638301,
+      "last_run": 46255833562,
+      "p95_minutes": 0.5833
     },
     "images": {
-      "runs": 50,
-      "first_run": 46135998571,
-      "last_run": 46186144841,
-      "p95_minutes": 3.9333,
+      "runs": 100,
+      "first_run": 46132757022,
+      "last_run": 46281013917,
+      "p95_minutes": 3.6667,
       "legs": {
-        "connector-worker": { "runs": 50, "p95_minutes": 2.3167 },
-        "control-api": { "runs": 50, "p95_minutes": 2.4167 },
-        "foundation-keycloak": { "runs": 50, "p95_minutes": 3.5 },
-        "foundation-postgres": { "runs": 50, "p95_minutes": 1.6667 },
-        "identity-policy-activator": { "runs": 50, "p95_minutes": 2.1167 },
-        "invitation-mailer": { "runs": 50, "p95_minutes": 1.9667 },
-        "portal": { "runs": 50, "p95_minutes": 1.9667 },
-        "production-alertmanager": { "runs": 50, "p95_minutes": 1.5667 },
-        "production-cloudflared": { "runs": 50, "p95_minutes": 1.3833 },
-        "production-ingress": { "runs": 50, "p95_minutes": 0.9167 },
-        "production-otel": { "runs": 50, "p95_minutes": 2.8667 },
-        "production-prometheus": { "runs": 50, "p95_minutes": 1.4167 },
-        "secret-sidecar": { "runs": 50, "p95_minutes": 0.9333 },
-        "tenant-provisioner": { "runs": 50, "p95_minutes": 2.0333 },
-        "tenant-workspace-controller": { "runs": 50, "p95_minutes": 2.1333 },
-        "workspace-configurator": { "runs": 50, "p95_minutes": 1.1333 },
-        "workspace-provider": { "runs": 50, "p95_minutes": 1.8167 },
+        "connector-worker": { "runs": 100, "p95_minutes": 2.2833 },
+        "control-api": { "runs": 100, "p95_minutes": 2.3333 },
+        "foundation-keycloak": { "runs": 100, "p95_minutes": 3.6667 },
+        "foundation-postgres": { "runs": 100, "p95_minutes": 1.6667 },
+        "identity-policy-activator": { "runs": 100, "p95_minutes": 1.8667 },
+        "invitation-mailer": { "runs": 100, "p95_minutes": 1.8833 },
+        "portal": { "runs": 100, "p95_minutes": 1.9167 },
+        "production-alertmanager": { "runs": 100, "p95_minutes": 1.4833 },
+        "production-cloudflared": { "runs": 100, "p95_minutes": 1.4 },
+        "production-ingress": { "runs": 100, "p95_minutes": 0.9333 },
+        "production-otel": { "runs": 100, "p95_minutes": 2.7333 },
+        "production-prometheus": { "runs": 100, "p95_minutes": 1.4167 },
+        "secret-sidecar": { "runs": 100, "p95_minutes": 0.9 },
+        "tenant-provisioner": { "runs": 100, "p95_minutes": 2.0333 },
+        "tenant-workspace-controller": { "runs": 100, "p95_minutes": 2.0 },
+        "workspace-configurator": { "runs": 100, "p95_minutes": 1.1333 },
+        "workspace-provider": { "runs": 100, "p95_minutes": 1.75 },
         "zammad": {
-          "runs": 7,
-          "p95_minutes": 3.9333,
-          "measured_at": "2026-11-28",
-          "sample_basis": "Nearest-rank p95 of successful first-attempt Zammad image jobs on add-on pin changes in PRs #315 and #697. PR and merge-group jobs share the image build steps. The timed-out job is excluded from the p95.",
-          "samples": [
-            { "run": 46056125932, "job": 140699711872, "event": "pull_request", "seconds": 228 },
-            { "run": 46060082998, "job": 140712252941, "event": "pull_request", "seconds": 216 },
-            { "run": 46062824720, "job": 140721026820, "event": "pull_request", "seconds": 220 },
-            { "run": 46067623271, "job": 140736741300, "event": "pull_request", "seconds": 236 },
-            { "run": 46070042017, "job": 140744587217, "event": "merge_group", "seconds": 214 },
-            { "run": 46145521972, "job": 140980651234, "event": "pull_request", "seconds": 234 },
-            { "run": 46146948590, "job": 140985060365, "event": "pull_request", "seconds": 196 }
-          ],
-          "timed_out": { "run": 46148913529, "job": 140990982668, "event": "merge_group", "limit_minutes": 4 },
+          "runs": 39,
+          "p95_minutes": 3.2167,
           "base_upgrade": {
             "version": "7.2.3",
             "measured_at": "2026-11-28",
             "sample_basis": "First-attempt image jobs during the 7.2.3 upgrade. Cancelled jobs measure elapsed time, with their completion time unknown. Compatibility build steps exclude standalone image inspection.",
             "image_jobs": [
-              { "run": 46174872829, "job": 141071354550, "event": "pull_request", "conclusion": "success", "seconds": 276, "build_load_seconds": 197 },
-              { "run": 46176009725, "job": 141074766986, "event": "pull_request", "conclusion": "cancelled", "seconds": 305, "build_load_seconds": 225 },
-              { "run": 46178269003, "job": 141081852030, "event": "pull_request", "conclusion": "cancelled", "seconds": 315, "build_load_seconds": 223 }
+              {
+                "run": 46174872829,
+                "job": 141071354550,
+                "event": "pull_request",
+                "conclusion": "success",
+                "seconds": 276,
+                "build_load_seconds": 197
+              },
+              {
+                "run": 46176009725,
+                "job": 141074766986,
+                "event": "pull_request",
+                "conclusion": "cancelled",
+                "seconds": 305,
+                "build_load_seconds": 225
+              },
+              {
+                "run": 46178269003,
+                "job": 141081852030,
+                "event": "pull_request",
+                "conclusion": "cancelled",
+                "seconds": 315,
+                "build_load_seconds": 223
+              }
             ],
             "compatibility_builds": [
-              { "run": 46174872829, "job": 141071353180, "seconds": 160 },
-              { "run": 46178269003, "job": 141081850660, "seconds": 168 }
+              {
+                "run": 46174872829,
+                "job": 141071353180,
+                "seconds": 160
+              },
+              {
+                "run": 46178269003,
+                "job": 141081850660,
+                "seconds": 168
+              }
             ]
           }
         },
-        "zammad-memcached": { "runs": 50, "p95_minutes": 0.6833 },
-        "zammad-nginx": { "runs": 50, "p95_minutes": 0.5333 },
-        "zammad-redis": { "runs": 50, "p95_minutes": 0.6 }
+        "zammad-memcached": { "runs": 100, "p95_minutes": 0.6833 },
+        "zammad-nginx": { "runs": 100, "p95_minutes": 0.55 },
+        "zammad-redis": { "runs": 100, "p95_minutes": 0.5833 }
       }
     },
     "pr-images": {
-      "runs": 91,
-      "first_run": 46001703369,
-      "last_run": 46188837714,
-      "p95_minutes": 4.5,
+      "runs": 72,
+      "first_run": 46199308168,
+      "last_run": 46280020167,
+      "p95_minutes": 3.8833,
       "legs": {
-        "connector-worker": { "runs": 74, "p95_minutes": 2.3 },
-        "control-api": { "runs": 75, "p95_minutes": 2.4333 },
-        "foundation-keycloak": { "runs": 50, "p95_minutes": 3.35 },
-        "foundation-postgres": { "runs": 58, "p95_minutes": 1.7333 },
-        "identity-policy-activator": { "runs": 74, "p95_minutes": 2.0833 },
-        "invitation-mailer": { "runs": 73, "p95_minutes": 2.1167 },
-        "portal": { "runs": 91, "p95_minutes": 2.0667 },
-        "production-alertmanager": { "runs": 59, "p95_minutes": 0.9 },
-        "production-cloudflared": { "runs": 57, "p95_minutes": 1.4 },
-        "production-ingress": { "runs": 60, "p95_minutes": 0.9667 },
-        "production-otel": { "runs": 58, "p95_minutes": 1.5333 },
-        "production-prometheus": { "runs": 61, "p95_minutes": 1.4667 },
-        "secret-sidecar": { "runs": 67, "p95_minutes": 0.9167 },
-        "tenant-provisioner": { "runs": 74, "p95_minutes": 2.1 },
-        "tenant-workspace-controller": { "runs": 74, "p95_minutes": 2.1667 },
-        "workspace-configurator": { "runs": 67, "p95_minutes": 1.2 },
-        "workspace-provider": { "runs": 67, "p95_minutes": 2.0333 },
-        "zammad": { "runs": 47, "p95_minutes": 4.5 },
-        "zammad-memcached": { "runs": 56, "p95_minutes": 0.75 },
-        "zammad-nginx": { "runs": 57, "p95_minutes": 0.55 },
-        "zammad-redis": { "runs": 58, "p95_minutes": 0.6333 }
+        "connector-worker": { "runs": 38, "p95_minutes": 2.25 },
+        "control-api": { "runs": 18, "p95_minutes": 1.2667 },
+        "foundation-keycloak": { "runs": 16, "p95_minutes": 3.8833 },
+        "foundation-postgres": { "runs": 16, "p95_minutes": 1.7667 },
+        "identity-policy-activator": { "runs": 18, "p95_minutes": 1.0333 },
+        "invitation-mailer": { "runs": 18, "p95_minutes": 1.2333 },
+        "portal": { "runs": 61, "p95_minutes": 1.8833 },
+        "production-alertmanager": { "runs": 16, "p95_minutes": 0.7 },
+        "production-cloudflared": { "runs": 16, "p95_minutes": 1.4333 },
+        "production-ingress": { "runs": 17, "p95_minutes": 0.9333 },
+        "production-otel": { "runs": 16, "p95_minutes": 0.7 },
+        "production-prometheus": { "runs": 17, "p95_minutes": 3.5667 },
+        "secret-sidecar": { "runs": 18, "p95_minutes": 0.95 },
+        "tenant-provisioner": { "runs": 17, "p95_minutes": 2.15 },
+        "tenant-workspace-controller": { "runs": 17, "p95_minutes": 2.2167 },
+        "workspace-configurator": { "runs": 26, "p95_minutes": 1.1667 },
+        "workspace-provider": { "runs": 17, "p95_minutes": 1.1333 },
+        "zammad": { "runs": 8, "p95_minutes": 2.95 },
+        "zammad-memcached": { "runs": 16, "p95_minutes": 0.65 },
+        "zammad-nginx": { "runs": 16, "p95_minutes": 1.0667 },
+        "zammad-redis": { "runs": 16, "p95_minutes": 0.7167 }
       }
     },
     "pr-image-results": {
-      "runs": 125,
-      "first_run": 46001703369,
-      "last_run": 46188837714,
-      "p95_minutes": 0.0833
+      "runs": 94,
+      "first_run": 46200113952,
+      "last_run": 46282951591,
+      "p95_minutes": 0.1
     },
     "installer-portal": {
-      "runs": 143,
-      "first_run": 46001703369,
-      "last_run": 46188493567,
-      "p95_minutes": 1.4833
+      "runs": 162,
+      "first_run": 46132757022,
+      "last_run": 46281013917,
+      "p95_minutes": 1.3667
     },
     "publish": {
       "workflow": ".github/workflows/branch-image.yml",
-      "runs": 60,
-      "first_run": 46004864405,
-      "last_run": 46187795372,
-      "p95_minutes": 8.6833,
+      "runs": 100,
+      "first_run": 45945362173,
+      "last_run": 46277343763,
+      "p95_minutes": 10.55,
       "image_legs": {
-        "connector-worker": { "runs": 60, "p95_minutes": 4.6667 },
-        "control-api": { "runs": 60, "p95_minutes": 5.4167 },
-        "foundation-keycloak": { "runs": 60, "p95_minutes": 2.8333 },
-        "foundation-postgres": { "runs": 60, "p95_minutes": 2.0 },
-        "identity-policy-activator": { "runs": 60, "p95_minutes": 4.6 },
-        "invitation-mailer": { "runs": 60, "p95_minutes": 4.65 },
-        "portal": { "runs": 59, "p95_minutes": 4.9833 },
-        "production-alertmanager": { "runs": 60, "p95_minutes": 2.85 },
-        "production-cloudflared": { "runs": 60, "p95_minutes": 1.9167 },
-        "production-ingress": { "runs": 60, "p95_minutes": 1.4833 },
-        "production-otel": { "runs": 60, "p95_minutes": 5.2667 },
-        "production-prometheus": { "runs": 60, "p95_minutes": 7.1667 },
-        "secret-sidecar": { "runs": 59, "p95_minutes": 1.4333 },
-        "tenant-provisioner": { "runs": 60, "p95_minutes": 4.7333 },
-        "tenant-workspace-controller": { "runs": 60, "p95_minutes": 4.75 },
-        "workspace-configurator": { "runs": 60, "p95_minutes": 1.8333 },
-        "workspace-provider": { "runs": 60, "p95_minutes": 4.2667 },
+        "connector-worker": { "runs": 100, "p95_minutes": 4.6667 },
+        "control-api": { "runs": 100, "p95_minutes": 5.2833 },
+        "foundation-keycloak": { "runs": 100, "p95_minutes": 2.85 },
+        "foundation-postgres": { "runs": 100, "p95_minutes": 2.1 },
+        "identity-policy-activator": { "runs": 100, "p95_minutes": 4.6333 },
+        "invitation-mailer": { "runs": 100, "p95_minutes": 4.7667 },
+        "portal": { "runs": 99, "p95_minutes": 4.9833 },
+        "production-alertmanager": { "runs": 99, "p95_minutes": 2.9 },
+        "production-cloudflared": { "runs": 100, "p95_minutes": 1.9333 },
+        "production-ingress": { "runs": 100, "p95_minutes": 1.5167 },
+        "production-otel": { "runs": 100, "p95_minutes": 5.6667 },
+        "production-prometheus": { "runs": 99, "p95_minutes": 7.2 },
+        "secret-sidecar": { "runs": 99, "p95_minutes": 1.45 },
+        "tenant-provisioner": { "runs": 100, "p95_minutes": 4.7333 },
+        "tenant-workspace-controller": { "runs": 100, "p95_minutes": 4.7 },
+        "workspace-configurator": { "runs": 99, "p95_minutes": 1.8333 },
+        "workspace-provider": { "runs": 100, "p95_minutes": 4.3667 },
         "zammad": {
-          "runs": 60,
-          "p95_minutes": 8.6833,
+          "runs": 100,
+          "p95_minutes": 10.55,
           "recent_main_pushes": {
             "measured_at": "2026-11-29",
             "runs": 25,
@@ -496,22 +523,32 @@
             ]
           }
         },
-        "zammad-memcached": { "runs": 60, "p95_minutes": 1.15 },
-        "zammad-nginx": { "runs": 60, "p95_minutes": 0.9667 },
-        "zammad-redis": { "runs": 60, "p95_minutes": 1.05 }
+        "zammad-memcached": { "runs": 100, "p95_minutes": 1.15 },
+        "zammad-nginx": { "runs": 99, "p95_minutes": 1.0 },
+        "zammad-redis": { "runs": 100, "p95_minutes": 1.0833 }
       }
     },
     "zammad-compatibility": {
       "workflow": ".github/workflows/zammad-compatibility.yml",
-      "runs": 95,
-      "first_run": 46005811497,
-      "last_run": 46185901778,
-      "p95_minutes": 23.9667
+      "runs": 39,
+      "first_run": 46197438900,
+      "last_run": 46280020167,
+      "p95_minutes": 24.2,
+      "legs": {
+        "browser": { "runs": 34, "p95_minutes": 24.2 },
+        "native": { "runs": 37, "p95_minutes": 23.1167 }
+      },
+      "source_checks": {
+        "runs": 68,
+        "first_run": 46193399970,
+        "last_run": 46280020167,
+        "p95_minutes": 1.2167
+      }
     },
     "ci-gate": {
-      "runs": 109,
-      "first_run": 46001703369,
-      "last_run": 46186144841,
+      "runs": 101,
+      "first_run": 46132757022,
+      "last_run": 46280660875,
       "p95_minutes": 0.1667
     }
   }
