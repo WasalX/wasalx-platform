@@ -2,7 +2,6 @@ import {requiredOperatorInput} from "../scripts/release/operator-input.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -1738,39 +1737,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: "Asia/Riyadh" });
     const page = await context.newPage();
     capturePageErrors(page);
-    const desktopFormResets = new EventEmitter();
     let desktopReplyReset;
-    page.on("websocket", (socket) => {
-      if (new URL(socket.url()).pathname !== "/cable") return;
-      const pendingUpdaters = new Map();
-      socket.on("framesent", ({ payload }) => {
-        const frame = JSON.parse(String(payload));
-        if (frame.command === "unsubscribe") pendingUpdaters.delete(frame.identifier);
-        if (frame.command !== "message") return;
-        const { operationName, variables } = JSON.parse(frame.data);
-        const formId = variables?.meta?.formId;
-        if (operationName !== "formUpdater" || !formId) return;
-        const reply = desktopReplyReset;
-        const reset = formId === reply?.formId && reply.updateResponded && variables.meta.reset === true;
-        if (reset) reply.resetRequested = true;
-        pendingUpdaters.set(frame.identifier, { formId, resetReply: reset ? reply : null });
-      });
-      socket.on("framereceived", ({ payload }) => {
-        const { identifier, message } = JSON.parse(String(payload));
-        const pending = pendingUpdaters.get(identifier);
-        if (!pending || !message?.result) return;
-        pendingUpdaters.delete(identifier);
-        const reply = desktopReplyReset;
-        if (pending.formId !== reply?.formId) return;
-        const newArticlePresent = message.result.data?.formUpdater?.flags?.newArticlePresent ?? null;
-        reply.lastNewArticlePresent = newArticlePresent;
-        if (reply.resetAcknowledged && newArticlePresent === true) reply.draftFlagAfterReset = true;
-        if (pending.resetReply === reply && newArticlePresent === false) {
-          reply.resetAcknowledged = true;
-          desktopFormResets.emit("acknowledged");
-        }
-      });
-    });
     const entryResponse = await fetch(`${zammadOrigin}/?from=wasalx`, { redirect: "manual" });
     assert.equal(entryResponse.status, 302);
     const entryLocation = new URL(entryResponse.headers.get("location") ?? "", entryResponse.url);
@@ -1983,14 +1950,12 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       nonmatchingUpdateCount: reply.request.nonmatchingCount,
       nonmatchingUpdate: reply.request.nonmatchingRequest,
       articleId: reply?.articleId ?? null,
-      resetRequested: reply?.resetRequested ?? false,
-      resetAcknowledged: reply?.resetAcknowledged ?? false,
-      lastNewArticlePresent: reply?.lastNewArticlePresent ?? null,
-      draftFlagAfterReset: reply?.draftFlagAfterReset ?? false,
+      resetStored: reply.resetStored ?? null,
+      savedDraft: reply.savedDraft ?? null,
       ...await replyPanelDiagnostic(marker),
     });
     const submitReplyTicket = async (articleExpected, ticketId = state.ticketId, marker = replyMarker) => {
-      const reply = {};
+      const reply = { ticketId };
       if (articleExpected) desktopReplyReset = reply;
       const classify = request => {
         if (!isTicketUpdate(request) || new URL(request.url()).origin !== new URL(zammadOrigin).origin) return null;
@@ -2004,12 +1969,11 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         return replyResetDiagnostic(marker, "submit", reply);
       }, async () => {
         if (articleExpected) {
-          reply.formId = await page.locator('#ticketArticleReplyForm [name="body"][data-form-id]').getAttribute("data-form-id");
-          assert.ok(reply.formId, "The native desktop reply must belong to a FormKit form");
+          reply.formId = await page.locator('#ticketArticleReplyForm [name="body"][data-form-id]').getAttribute('data-form-id');
+          assert.ok(reply.formId, 'The native desktop reply must belong to a FormKit form');
         }
         await Promise.all([
           page.waitForResponse(response => classify(response.request())?.matched, { timeout: 60_000 }).then(async response => {
-            reply.updateResponded = true;
             const data = await response.json();
             assert.equal(response.status(), 200); assert.ok(!data.errors?.length);
             assert.ok(!data.data?.ticketUpdate?.errors?.length);
@@ -2023,16 +1987,25 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const assertReplyReset = async (marker = replyMarker, phase = "after-save") => {
       const reply = desktopReplyReset;
       await withNativeDiagnostic("desktop reply reset", () => replyResetDiagnostic(marker, phase, reply), async () => {
-        // The composer can detach before FormKit's post-save reset finishes.
         const deadline = performance.now() + 30_000;
-        if (phase === "after-save" && !reply.resetAcknowledged) {
-          await once(desktopFormResets, "acknowledged", { signal: AbortSignal.timeout(30_000) });
-        }
-        await page.locator('#ticketArticleReplyForm').waitFor({ state: 'detached', timeout: Math.max(1, deadline - performance.now()) });
-        await page.waitForFunction(marker => ![...document.querySelectorAll('[contenteditable="true"]')]
-          .some(node => node.textContent.includes(marker)), marker, { timeout: 30_000 });
-        await page.getByRole('button', { name: 'Discard unsaved reply', exact: true }).waitFor({ state: 'hidden', timeout: 30_000 });
-        await page.getByText('Discard your unsaved changes', { exact: true }).waitFor({ state: 'hidden', timeout: 30_000 });
+        const remaining = () => Math.max(1, deadline - performance.now());
+        // The composer detaches before the form updater stores the cleared draft.
+        await expect.poll(async () => {
+          const response = await page.request.get(`${zammadOrigin}/api/v1/taskbar`, { timeout: Math.min(5_000, remaining()) });
+          assert.equal(response.status(), 200, 'Read the native taskbar for the signed-in operator');
+          const taskbar = (await response.json()).find(item => item.app === 'desktop' && item.key === `Ticket-${reply.ticketId}`);
+          const article = taskbar?.state?.article;
+          reply.savedDraft = taskbar?.state
+            ? Boolean(article?.body || article?.type || article?.articleType || article?.inReplyTo || taskbar.attachments?.length)
+            : null;
+          reply.resetStored = taskbar?.state?.form_id === reply.formId;
+          return (phase !== 'after-save' || reply.resetStored) && reply.savedDraft === false;
+        }, { message: 'The desktop taskbar must store the cleared reply', timeout: remaining() }).toBe(true);
+        await page.locator('#ticketArticleReplyForm').waitFor({ state: 'detached', timeout: remaining() });
+        await page.waitForFunction(marker => ![...document.querySelectorAll('[contenteditable]')]
+          .some(node => node.textContent.includes(marker)), marker, { timeout: remaining() });
+        await page.getByRole('button', { name: 'Discard unsaved reply', exact: true }).waitFor({ state: 'hidden', timeout: remaining() });
+        await page.getByText('Discard your unsaved changes', { exact: true }).waitFor({ state: 'hidden', timeout: remaining() });
         assert.equal(await page.locator('#ticketArticleReplyForm').count(), 0);
       }, false);
     };
