@@ -328,6 +328,20 @@ export function registerTeamActionJourneys(
       }),
     ).toHaveCount(0);
     const dialog = await manageMember(page);
+    // The protection note matches its sibling notices: a line icon and the notice text size.
+    const note = dialog.locator(".team-access-note");
+    await expect(
+      note.locator('svg.marketing-icon[aria-hidden="true"]'),
+    ).toHaveCount(1);
+    const [noteSize, onboardingSize] = await Promise.all(
+      [
+        note.getByText(t("tenant.team.member.protection"), { exact: true }),
+        page.getByText(t("tenant.workspaceAccess.onboarding"), { exact: true }),
+      ].map((target) =>
+        target.evaluate((element) => getComputedStyle(element).fontSize),
+      ),
+    );
+    expect(noteSize).toBe(onboardingSize);
     const roles = dialog.getByRole("combobox", {
       name: t("tenant.team.invite.role"),
     });

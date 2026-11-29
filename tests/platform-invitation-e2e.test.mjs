@@ -450,35 +450,100 @@ async function withTenantTransaction(client, run) {
 }
 
 async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, signOutLabel) {
+  const timeout = 10_000;
+  const waitForStep = async (label, pending) => {
+    let timer;
+    try {
+      return await Promise.race([
+        pending,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Platform sign-out timed out waiting for ${label}`)), timeout);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const overviewUrl = `${portalOrigin}/api/platform-console/operations/overview`;
+  const isLogoutRedirect = (url) =>
+    url.origin === resources.identity.origin && url.pathname === "/protocol/openid-connect/logout";
   const refreshEntered = Promise.withResolvers();
+  const refreshSettled = Promise.withResolvers();
   const releaseRefresh = Promise.withResolvers();
-  await page.route("**/api/platform-console/operations/overview", async (route) => {
-    const upstream = await route.fetch();
-    refreshEntered.resolve(upstream.status());
-    await releaseRefresh.promise;
-    await route.fulfill({ response: upstream }).catch((error) => {
-      if (!/closed|cancelled|invalid interception/iu.test(String(error))) throw error;
-    });
-  }, { times: 1 });
+  const navigationEntered = Promise.withResolvers();
+  const releaseNavigation = Promise.withResolvers();
+  const postLogoutRequests = [];
+  let loggedOut = false;
+  let refresh;
+  const settleRefresh = (request) => {
+    if (request === refresh) refreshSettled.resolve(request.failure());
+  };
+  const trackRequest = (request) => {
+    const { origin, pathname } = new URL(request.url());
+    if (loggedOut && origin === portalOrigin && pathname.startsWith("/api/platform-console/")) {
+      postLogoutRequests.push(pathname);
+    }
+  };
+  page.on("request", trackRequest);
+  page.on("requestfailed", settleRefresh);
+  page.on("requestfinished", settleRefresh);
   try {
+    await waitForStep("the logout redirect route to be registered", page.route(isLogoutRedirect, async (route) => {
+      navigationEntered.resolve();
+      await releaseNavigation.promise;
+      await waitForStep("the logout redirect to continue", route.continue());
+    }, { times: 1 }));
+    await waitForStep("the overview route to be registered", page.route(overviewUrl, async (route) => {
+      refresh = route.request();
+      const upstream = await route.fetch({ timeout });
+      refreshEntered.resolve(upstream.status());
+      await releaseRefresh.promise;
+      await waitForStep("the overview route to fulfill", route.fulfill({ response: upstream })).catch((error) => {
+        if (!/closed|cancelled|invalid interception/iu.test(String(error))) throw error;
+      });
+    }, { times: 1 }));
+
     const tenantNavigation = page.locator('nav a[href="#tenants"]');
-    await page.evaluate(() => { window.location.hash = "tenants"; });
+    await waitForStep("the tenants hash to change", page.evaluate(() => { window.location.hash = "tenants"; }));
     await expect(tenantNavigation).toHaveAttribute("aria-current", "page");
-    const refreshRequest = page.waitForRequest("**/api/platform-console/operations/overview", { timeout: 10_000 });
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await refreshRequest;
-    assert.equal(await refreshEntered.promise, 200);
-    const logout = page.waitForResponse((response) => response.url() === `${portalOrigin}/platform/auth/logout` &&
-      response.request().method() === "POST");
-    await page.getByRole("button", { name: signOutLabel }).click();
-    assert.equal((await logout).status(), 200);
-    assert.equal(await resources.redis.exists(`wasalx:platform-portal:session:${sessionId}`), 0);
-    const staleSession = await context.request.get(`${portalOrigin}/api/platform-console/operations/overview`, {
+    await waitForStep("the first focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
+    assert.equal(await waitForStep("the held overview response", refreshEntered.promise), 200);
+    await waitForStep("the follow-up focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
+    const [logoutResponse] = await Promise.all([
+      page.waitForResponse((response) => {
+        if (response.url() !== `${portalOrigin}/platform/auth/logout` || response.request().method() !== "POST") return false;
+        loggedOut = response.ok();
+        return true;
+      }, { timeout }),
+      page.getByRole("button", { name: signOutLabel }).click({ noWaitAfter: true, timeout }),
+    ]);
+    assert.equal(logoutResponse.status(), 200);
+    await waitForStep("the held logout redirect", navigationEntered.promise);
+    assert.equal(await waitForStep("the revoked Redis session", resources.redis.exists(`wasalx:platform-portal:session:${sessionId}`)), 0);
+    const staleSession = await context.request.get(overviewUrl, {
       headers: { cookie: `wasalx_platform_session=${sessionId}` },
+      timeout,
     });
     assert.equal(staleSession.status(), 401);
-  } finally {
+
     releaseRefresh.resolve();
+    const refreshFailure = await waitForStep("the held overview request to settle", refreshSettled.promise);
+    assert.equal(refreshFailure?.errorText, "net::ERR_ABORTED", "Sign-out should abort the held refresh");
+    // Keep tracking requests until the signed-out document is replaced.
+    const returnToPlatform = page.waitForEvent("framenavigated", {
+      predicate: (frame) => frame === page.mainFrame() && frame.url() === `${portalOrigin}/platform`,
+      timeout,
+    });
+    releaseNavigation.resolve();
+    await returnToPlatform;
+    assert.deepEqual(postLogoutRequests, [], "Platform requests started after logout");
+  } finally {
+    // Unblock the intercepted requests even when a step fails.
+    releaseRefresh.resolve();
+    releaseNavigation.resolve();
+    page.off("request", trackRequest);
+    page.off("requestfailed", settleRefresh);
+    page.off("requestfinished", settleRefresh);
   }
 }
 

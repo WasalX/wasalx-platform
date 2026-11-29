@@ -6,6 +6,7 @@ import type {
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectInterfaceFont } from "./design-evidence.fixture";
+import { computedContrast, tokenColor } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
@@ -482,6 +483,19 @@ async function verifyStaleSuspension(
         page.getByText(t("platform.feedback.accepted"), { exact: true }),
       ).toHaveCount(0);
       await expect(dialog).toBeVisible();
+      // WCAG 1.4.3: the destructive action is white text on the danger-solid fill in both themes.
+      const destructive = dialog.getByRole("button", {
+        name: t("platform.actions.requestSuspension"),
+        exact: true,
+      });
+      await expect(destructive).toHaveCSS(
+        "background-color",
+        await tokenColor(destructive, "--wx-color-danger-solid"),
+      );
+      expect(
+        (await computedContrast(destructive, "color", "self")).ratio,
+        `danger button text contrast in ${theme}`,
+      ).toBeGreaterThanOrEqual(4.5);
       await conflict.scrollIntoViewIfNeeded();
       await expectInterfaceFont(locale, {
         "dialog eyebrow": dialog.getByText(
