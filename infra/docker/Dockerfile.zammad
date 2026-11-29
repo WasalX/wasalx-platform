@@ -81,8 +81,8 @@ COPY --from=package-build /usr/local /usr/local
 COPY --chown=1000:1000 --from=package-build /etc/nginx /etc/nginx
 RUN chown -R 1000:1000 /var/lib/nginx
 # Both native extensions must use the headers for the shipped libssl and libcrypto.
-RUN --mount=type=bind,from=ruby-openssl-source,target=/tmp/ruby-openssl,rw \
-    apk add --no-cache 'openssl-dev=3.6.5-r1' \
+COPY --from=ruby-openssl-source / /tmp/ruby-openssl/
+RUN apk add --no-cache 'openssl-dev=3.6.5-r1' \
     && ruby_archdir="$(ruby -rrbconfig -e 'print RbConfig::CONFIG.fetch("archdir")')" \
     && test -f "${ruby_archdir}/openssl.so" \
     && cd /tmp/ruby-openssl \
@@ -96,6 +96,7 @@ RUN --mount=type=bind,from=ruby-openssl-source,target=/tmp/ruby-openssl,rw \
     && make -j2 \
     && cp openssl.so "${openssl_gem}/lib/openssl.so" \
     && cd / \
+    && rm -rf /tmp/ruby-openssl \
     && apk del openssl-dev build-base
 RUN install -d -o 0 -g 0 -m 0755 /usr/local/lib/wasalx
 COPY --chown=1000:1000 --from=package-build /opt/zammad /opt/zammad
