@@ -177,9 +177,9 @@ test("Zammad ticket template send refuses a missing Meta messaging account witho
     if(sql.includes("FROM delivery_outbox delivery LEFT JOIN delivery_media")||
       sql.includes("FROM ticket_event_executions execution")||sql.includes("FROM direct_native_reply_intents"))return {rows:[]};
     if(sql.includes("app.meta_customer_window_open"))return {rows:[{open:false}]};
-    if(sql.includes("app.lock_meta_ticket_template_account")){
+    if(sql.includes("app.lock_meta_ticket_template_account_status")){
       assert.deepEqual(values,[connectionId,accountId]);
-      return {rows:[{id:null}]};
+      return {rows:[]};
     }
     if(sql.includes("INSERT INTO delivery_outbox")){effects.push("queue");return {rows:[{id:"delivery",state:"QUEUED"}]};}
     if(sql.includes("INSERT INTO audit_events")){effects.push("audit");return {rows:[]};}

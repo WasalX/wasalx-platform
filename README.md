@@ -62,7 +62,10 @@ For a new approved template send after the customer-service window closes, the
 ticket API requires a messaging account for the current Meta connection. If it
 is missing, the API returns HTTP 409 without queuing the send. Set payment
 responsibility for the Meta account in the workspace's connection settings.
-Dispatch still verifies the template and current account under the delivery lease.
+If the account is retired, the API returns HTTP 409 with
+`META_TICKET_TEMPLATE_ACCOUNT_RETIRED` without queuing the send. Ask a workspace
+administrator to review account access. Under the delivery lease, dispatch
+verifies template approval and current account eligibility.
 
 ## WhatsApp marketing preferences
 
