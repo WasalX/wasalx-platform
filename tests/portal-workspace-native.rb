@@ -224,21 +224,31 @@ begin
     end
     media = { ticket_id: hidden.id.to_s, article_id: hidden_article.id.to_s, attachment_id: hidden_article.attachments.first.id.to_s }
     article_count = Ticket::Article.where(ticket_id: hidden.id).count
+    owner = members.fetch('owner')
     agent = members.fetch('agent')
+    expect_status = lambda do |role, probe, expected, actual|
+      next if actual == expected
+
+      # The diagnostic collector redacts exception text, so print only these safe fields.
+      message = "Signed Inbox #{role} #{probe}: expected HTTP #{expected}, got HTTP #{actual}"
+      warn message
+      raise message
+    end
     begin
-      %w[tenant_owner tenant_admin supervisor agent].each do |role|
-        member = role == 'tenant_owner' ? members.fetch('owner') : agent
-        agent.update!(portal_role: role) unless member == members['owner']
-        assert.call(call.call('SHOW', { ticket_id: ticket.id.to_s }, member).first == 200, "#{role} had no in-scope read")
-        assert.call(call.call('SHOW', { ticket_id: hidden.id.to_s }, member).first == 403, "#{role} read an out-of-scope ticket")
+      # Owner and administrator share the Admin + Agent projection and still need a team grant.
+      { 'tenant_owner' => owner, 'tenant_admin' => owner, 'supervisor' => agent, 'agent' => agent }.each do |role, member|
+        member.update!(portal_role: role) if member.portal_role != role
+        expect_status.call(role, 'in-scope SHOW', 200, call.call('SHOW', { ticket_id: ticket.id.to_s }, member).first)
+        expect_status.call(role, 'out-of-scope SHOW', 403, call.call('SHOW', { ticket_id: hidden.id.to_s }, member).first)
         operation = new_note_draft.call.merge('ticket_id' => hidden.id.to_s,
           'expected_updated_at' => hidden.reload.updated_at.utc.iso8601(6))
-        assert.call(call.call('REPLY', operation, member).first == 403, "#{role} replied to an out-of-scope ticket")
-        assert.call(call.call('ATTACHMENT', media, member).first == 403, "#{role} read out-of-scope media")
+        expect_status.call(role, 'out-of-scope REPLY', 403, call.call('REPLY', operation, member).first)
+        expect_status.call(role, 'out-of-scope ATTACHMENT', 403, call.call('ATTACHMENT', media, member).first)
         assert.call(!WasalxTicketOperation.exists?(operation_id: operation.fetch('operation_id')), "#{role} reserved an out-of-scope reply")
       end
     ensure
-      agent.update!(portal_role: 'agent')
+      owner.update!(portal_role: 'tenant_owner') if owner.portal_role != 'tenant_owner'
+      agent.update!(portal_role: 'agent') if agent.portal_role != 'agent'
     end
     assert.call(Ticket::Article.where(ticket_id: hidden.id).count == article_count, 'Out-of-scope reply created an article')
   end
