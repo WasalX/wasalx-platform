@@ -199,7 +199,7 @@ The target set is the primitives in `app/design-system/primitives.tsx` and `prim
 - **Do** show an API error as catalogue text: `operatorFailureMessage` or `apiError` maps its code, with a translated fallback for unknown codes. **Don't** render or rethrow the API's own `error`, `message` or `safe_error` text, which is English only (#358, `tests/api-boundary-safety.test.mjs`).
 - **Do** name a provider on a staff screen (the platform console) only where it labels that provider's figure, such as its capacity or usage counter. **Don't** name internal components there either: no control API, database identities or worker internals (#287).
 - **Do** keep a visible keyboard focus on every interactive element in both themes and in forced colors. **Don't** remove an `outline` without an equivalent that survives forced colors.
-- **Do** keep touch targets at least 44 px on coarse pointers: `@media (any-pointer: coarse)` sets a 44 px minimum on buttons, inputs, selects and text areas; keep that for new controls.
+- **Do** keep touch targets at least 44 px on coarse pointers: `@media (any-pointer: coarse)` sets a 44 px minimum on buttons, inputs, selects and text areas; keep that for new controls. A text-only disclosure `summary` (Client routing's saved setup) is at least 24 px high on every pointer, so it never depends on spacing from the sticky top bar's buttons.
 - **Do** respect `prefers-reduced-motion` (durations drop to 0, spinners and skeletons stop). Motion is 120-200 ms with the enter/exit eases.
 - **Don't** add a hue, a shadow, a radius or a font size outside the tokens. **Don't** use gradients on working surfaces.
 - **Do** show a mockup before any new screen; the Design lead approves it against this file.
