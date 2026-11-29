@@ -356,6 +356,158 @@ test("worker drain and reactivate send current versions and keep a rejected writ
   ).toHaveCount(0);
 });
 
+test("a support creation conflict directs the operator to review existing access", async ({
+  page,
+}) => {
+  await page.route(`**${api}/support-access`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
+  });
+
+  await page
+    .getByRole("button", { name: t("platform.support.newRequest"), exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: t("platform.dialog.support.title"),
+  });
+  await dialog
+    .getByRole("combobox", { name: t("platform.form.workspace") })
+    .selectOption(process.env.WASALX_E2E_PLATFORM_TENANT_ID!);
+  await dialog
+    .getByRole("textbox", { name: t("platform.form.operationalReason") })
+    .fill("Fixture support request");
+  await dialog
+    .getByRole("button", { name: t("platform.actions.sendRequest"), exact: true })
+    .click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    t("platform.feedback.supportRequestConflict"),
+  );
+});
+
+test("a support cancellation conflict reloads the open request", async ({
+  page,
+}) => {
+  const overviewResponse = await page.request.get(`${api}/operations/overview`);
+  expect(overviewResponse.ok()).toBe(true);
+  const overview = (await overviewResponse.json()) as PlatformOverview;
+  const request = {
+    id: "73000000-0000-4000-8000-000000000098",
+    tenant_id: process.env.WASALX_E2E_PLATFORM_TENANT_ID!,
+    tenant_name: tenantName!,
+    state: "PENDING",
+    scope: "OPERATIONAL_METADATA",
+    reason: "Fixture support request",
+    requested_duration_seconds: 900,
+    requested_at: createdAt,
+    request_expires_at: "2026-11-29T12:00:00.000Z",
+    version: 1,
+  };
+  const changed = { ...request, state: "CANCELLED", version: 2 };
+  let conflicted = false;
+  await page.route(`**${api}/operations/overview`, (route) =>
+    route.fulfill({
+      json: { ...overview, support_requests: [conflicted ? changed : request] },
+    }),
+  );
+  await page.route(`**${api}/support-access/${request.id}`, (route) =>
+    route.fulfill({ json: conflicted ? changed : request }),
+  );
+  await page.route(`**${api}/support-access/${request.id}/cancel`, (route) => {
+    conflicted = true;
+    return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
+  });
+
+  await page.clock.runFor(30_100);
+  await page
+    .getByRole("button", {
+      name: t("platform.support.inspectLabel", { tenant: tenantName! }),
+      exact: true,
+    })
+    .click();
+  const drawer = page.getByRole("dialog", { name: tenantName!, exact: true });
+  await expect(
+    drawer.getByText(t("platform.states.pending"), { exact: true }),
+  ).toBeVisible();
+  const cancel = drawer.getByRole("button", {
+    name: t("platform.actions.cancelSupport"),
+    exact: true,
+  });
+  await cancel.click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", {
+      name: t("platform.actions.cancelSupport"),
+      exact: true,
+    })
+    .click();
+
+  await expect(
+    drawer.getByText(t("platform.states.cancelled"), { exact: true }),
+  ).toBeVisible();
+  await expect(drawer.getByRole("alert")).toHaveText(
+    t("platform.feedback.conflict"),
+  );
+  await expect(cancel).toHaveCount(0);
+});
+
+test("a worker conflict followed by a failed reload shows no success notice", async ({
+  page,
+}) => {
+  const overviewPath = `${api}/operations/overview`;
+  let startReload!: () => void;
+  let releaseReload!: () => void;
+  const reloadStarted = new Promise<void>((resolve) => {
+    startReload = resolve;
+  });
+  const reloadReleased = new Promise<void>((resolve) => {
+    releaseReload = resolve;
+  });
+  let writes = 0;
+  await page.route(`**${overviewPath}`, async (route) => {
+    if (!writes) return route.fallback();
+    startReload();
+    await reloadReleased;
+    return route.fulfill({ status: 503, json: { code: "SERVICE_UNAVAILABLE" } });
+  });
+  await page.route(`**${api}/waha-workers/${worker}/mode`, (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    writes++;
+    return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
+  });
+
+  await page
+    .getByRole("button", {
+      name: t("platform.workers.drainLabel", { worker }),
+      exact: true,
+    })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("textbox", { name: t("platform.form.operationalReason") })
+    .fill("Fixture worker maintenance");
+  const alert = dialog.getByRole("alert");
+  await dialog
+    .getByRole("button", {
+      name: t("platform.actions.beginDrain"),
+      exact: true,
+    })
+    .click();
+  try {
+    await reloadStarted;
+    await expect(alert).toHaveCount(0);
+  } finally {
+    releaseReload();
+  }
+  expect(writes).toBe(1);
+  await expect(alert).toHaveText(t("platform.feedback.conflictRefreshFailed"));
+  await expect(
+    page.getByText(t("platform.feedback.accepted"), { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText(t("platform.feedback.acceptedRefreshFailed"), { exact: true }),
+  ).toHaveCount(0);
+});
+
 // #771: the console layout, ids and sign-out read from computed values, never screenshots.
 async function verifyConsolePolish(page: Page) {
   const topbarGap = await page

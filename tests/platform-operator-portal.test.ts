@@ -390,7 +390,7 @@ test("platform page is managed-control-plane only and supports real operator wor
   assert.ok(acceptedFeedback < mutationSource.indexOf("await refresh()", acceptedFeedback));
   assert.match(mutationSource, /failureStatus\(failure\) !== 409 \|\| path === "tenants"\) \{\s*setFeedback\(t\("platform\.feedback\.failed"\)\)/);
   const failurePath = mutationSource.slice(mutationSource.indexOf("!== 409"), mutationSource.lastIndexOf("return false;"));
-  assert.match(failurePath, /operationKeys\.current\.delete\(operation\);\s*setFeedback\(t\("platform\.feedback\.conflict"\)\)[\s\S]*await refresh\(\)/);
+  assert.match(failurePath, /operationKeys\.current\.delete\(operation\);[\s\S]*await Promise\.allSettled\(\[refresh\(\), refreshConflict\?\.\(\)\]\)[\s\S]*"platform\.feedback\.conflictRefreshFailed"[\s\S]*"platform\.feedback\.conflict"/);
   assert.doesNotMatch(failurePath, /platform\.feedback\.accepted/);
   // A reload after a stale worker write keeps the action the dialog opened with.
   assert.match(componentSource, /<WorkerModeDialog[^\n]*lifecycle_state: modal\.worker\.lifecycle_state \}\}/);
