@@ -15,7 +15,7 @@ import tarfile
 import tempfile
 import urllib.request
 
-from image_registry_retry import registry_output
+from image_registry_retry import last_diagnostic, registry_output
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -575,13 +575,19 @@ def inspect_loaded_config(reference, config_digest):
             raise
 
 
-def verify_signatures(reference, *, commit=None):
+def verify_signatures(reference, *, commit=None, retry_missing_bundle=False):
     common = ["--certificate-identity", MAIN_PUBLISHER,
               "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com"]
     if commit is not None:
         common += ["--certificate-github-workflow-sha", commit]
-    registry_output("cosign", "verify", *common, reference)
-    registry_output("cosign", "verify-attestation", *common, "--type", "slsaprovenance", reference)
+    for action, options in (("verify", ()), ("verify-attestation", ("--type", "slsaprovenance"))):
+        try:
+            registry_output("cosign", action, *common, *options, reference, retry_missing_bundle=retry_missing_bundle)
+        except subprocess.CalledProcessError as error:
+            reason = last_diagnostic(error.stderr) or f"exit status {error.returncode}"
+            raise RuntimeError(
+                f"Cosign {action} failed for {reference} with expected signer {MAIN_PUBLISHER}: {reason}"
+            ) from error
 
 
 def publish(receipt_path):
@@ -628,7 +634,7 @@ def publish(receipt_path):
     write(predicate_path, predicate)
     registry_output("cosign", "sign", "--yes", reference)
     registry_output("cosign", "attest", "--yes", "--type", "slsaprovenance", "--predicate", predicate_path, reference)
-    verify_signatures(reference)
+    verify_signatures(reference, retry_missing_bundle=True)
     pull(reference)
     row = next(r for r in catalog() if r["image"] == receipt["image"])
     with tempfile.TemporaryDirectory() as directory:

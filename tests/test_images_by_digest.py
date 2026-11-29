@@ -779,7 +779,48 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             run.assert_called_once()
             sleep.assert_not_called()
 
-    def test_publication_retries_only_push_blob_and_exact_digest_read_back_failures(self):
+    def test_publication_verification_retries_missing_cosign_bundles(self):
+        reference = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
+        common = ("--certificate-identity", images.MAIN_PUBLISHER,
+                  "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com")
+        verify = ("cosign", "verify", *common, reference)
+        attest = ("cosign", "verify-attestation", *common, "--type", "slsaprovenance", reference)
+        diagnostic = (b"Error: no valid bundles exist in registry\n"
+                      b"error during command execution: no valid bundles exist in registry\n")
+        results = [
+            subprocess.CalledProcessError(1, verify, stderr=diagnostic),
+            subprocess.CompletedProcess(verify, 0, stdout=b""),
+            subprocess.CalledProcessError(1, attest, stderr=diagnostic),
+            subprocess.CompletedProcess(attest, 0, stdout=b""),
+        ]
+        with (patch.object(subprocess, "run", side_effect=results) as run,
+              patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
+            images.verify_signatures(reference, retry_missing_bundle=True)
+        self.assertEqual([call.args[0] for call in run.call_args_list], [verify, verify, attest, attest])
+        self.assertEqual(sleep.call_args_list, [mock.call(10), mock.call(10)])
+
+    def test_verification_failure_identifies_the_image_and_expected_signer(self):
+        reference = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
+        missing = "no valid bundles exist in registry"
+        for reason, retry_missing_bundle, delays in [
+            (missing, True, [10, 20]),
+            (missing, False, []),
+            ("certificate identity mismatch", True, []),
+        ]:
+            diagnostic = f"Error: {reason}\n".encode()
+            failure = subprocess.CalledProcessError(1, ("cosign", "verify"), stderr=diagnostic)
+            with (self.subTest(reason=reason, retry_missing_bundle=retry_missing_bundle),
+                  patch.object(subprocess, "run", side_effect=failure) as run,
+                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO()),
+                  self.assertRaises(RuntimeError) as raised):
+                images.verify_signatures(reference, retry_missing_bundle=retry_missing_bundle)
+            self.assertIn(reference, str(raised.exception))
+            self.assertIn(images.MAIN_PUBLISHER, str(raised.exception))
+            self.assertIn(reason, str(raised.exception))
+            self.assertEqual([call.args[0][1] for call in run.call_args_list], ["verify"] * (len(delays) + 1))
+            self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
+
+    def test_publication_retries_push_blob_and_exact_digest_read_back_failures(self):
         commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64
         inspection = {"configDigest": "sha256:" + "2" * 64, "addonLicenses": {}}
         manifest = json.dumps({"mediaType": "application/vnd.oci.image.manifest.v1+json",
@@ -986,7 +1027,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 self.assertEqual(published["workflow"], identity)
                 self.assertTrue(published["verified"])
                 run.assert_any_call("cosign", "verify", "--certificate-identity", identity,
-                                    "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", reference)
+                                    "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", reference,
+                                    retry_missing_bundle=True)
                 self.assertEqual([call for call in run.call_args_list if call.args[:2] == ("docker", "push")],
                                  [mock.call("docker", "push", receipt["reference"], retry_unknown_blob=True)])
 
@@ -1298,8 +1340,9 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             expected = []
             for row in manifest["images"].values():
                 ref = row["pullReference"]
-                expected.extend([mock.call("cosign", "verify", *common, ref),
-                                 mock.call("cosign", "verify-attestation", *common, "--type", "slsaprovenance", ref)])
+                expected.extend([mock.call("cosign", "verify", *common, ref, retry_missing_bundle=False),
+                                 mock.call("cosign", "verify-attestation", *common, "--type", "slsaprovenance", ref,
+                                           retry_missing_bundle=False)])
             self.assertEqual(cosign.call_args_list, expected)
             cosign.reset_mock()
             inspect.return_value = raw + b" "
