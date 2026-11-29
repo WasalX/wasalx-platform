@@ -17,7 +17,13 @@ export function consumeExpectedSignupDenial(page: Page, message: ConsoleMessage)
 }
 
 /** Deliberately mocked provider/browser responses; never live Meta acceptance. */
-export async function metaSignupJourney(page: Page, locale: "en" | "ar", role: string, testInfo: TestInfo) {
+export async function metaSignupJourney(
+  page: Page,
+  locale: "en" | "ar",
+  role: string,
+  testInfo: TestInfo,
+  capture?: (name: string) => Promise<void>,
+) {
   const denials: { url: string; status: 403 | 409 }[] = [];
   expectedDenials.set(page, denials);
   const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
@@ -113,6 +119,7 @@ export async function metaSignupJourney(page: Page, locale: "en" | "ar", role: s
   await dialog.getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
   await expect(dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true })).toBeVisible();
   expect(calls.filter(call => call.path === "attempts")).toHaveLength(1);
+  await capture?.("meta-signup-start");
   await dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }).focus();
   await page.keyboard.press("Enter");
   await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", { origin: "https://www.facebook.com", data: { type: "WA_EMBEDDED_SIGNUP", event: "FINISH", data: { waba_id: "untrusted" } } })));
@@ -123,10 +130,16 @@ export async function metaSignupJourney(page: Page, locale: "en" | "ar", role: s
     callbacks[0]({ authResponse: { code: "synthetic-code-once" } });
     callbacks[0]({ authResponse: { code: "duplicate-code" } });
   });
-  await expect(dialog.getByRole("radio", { name: /12025550143/u })).toBeVisible();
+  const verifiedNumber = dialog.getByRole("radio", { name: /12025550143/u });
+  await expect(verifiedNumber).toBeVisible();
   await expect(dialog.getByRole("button", { name: t("tenant.metaSignup.select"), exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("radio", { name: /12025550144/u })).toBeDisabled();
-  await dialog.getByRole("radio", { name: /12025550143/u }).focus();
+  if (capture) {
+    await verifiedNumber.scrollIntoViewIfNeeded();
+    await capture("meta-signup-return");
+    return;
+  }
+  await verifiedNumber.focus();
   await page.keyboard.press("Space");
   const select = dialog.getByRole("button", { name: t("tenant.metaSignup.select"), exact: true });
   await expect(select).toBeDisabled();
