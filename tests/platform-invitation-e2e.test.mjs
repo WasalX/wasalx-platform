@@ -9,7 +9,7 @@ import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { ConnectionOperationProcessor } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-processor.js";
 import { ConnectionOperationRepository } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js";
-import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture, waitFor } from "./support/signed-platform-fixture.mjs";
+import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture } from "./support/signed-platform-fixture.mjs";
 
 test("platform and invitation journeys cross signed OIDC, portal, API, Redis, and PostgreSQL", { timeout: 300_000 }, async (t) => {
   await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn, connectorWorkerUrl }) => {
@@ -95,19 +95,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     assert.deepEqual(browserErrors.filter((error) => error !== suspendResponseError && error !== forbiddenConsoleError), []);
     browserErrors.length = 0;
 
-    const platformAuthorizationCount=resources.identity.authorizations.length;
-    const platformProviderSession=resources.identity.authorizations.at(-1).sessionId;
-    await signOutDuringRefresh(resources, portalOrigin, context, page, firstPlatform.id, "Sign out of platform operations");
-    await waitFor(()=>resources.identity.logouts.length===1,"platform identity-provider logout");
-    assert.equal(resources.identity.logouts[0].url.searchParams.get("client_id"),"wasalx-platform-portal");
-    assert.equal(resources.identity.logouts[0].url.searchParams.get("post_logout_redirect_uri"),`${portalOrigin}/platform`);
-    assert.equal(resources.identity.logouts[0].sessionId,platformProviderSession);
-    await page.getByRole("heading", { name: "Operational control, without tenant data exposure." }).waitFor();
-    const secondPlatform = await storedSession(context, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
-    assert.notEqual(secondPlatform.id, firstPlatform.id);
-    assert.equal(await resources.redis.exists(`wasalx:platform-portal:session:${firstPlatform.id}`), 0);
-    assert.equal(resources.identity.authorizations.length,platformAuthorizationCount+1);
-    assert.equal(resources.identity.authorizations.at(-1).hadSession,false);
+    await signOutDuringRefresh(resources, portalOrigin, context, page, firstPlatform.id, "en");
 
     resources.identity.profile = "expired-invitee";
     await page.goto(`${portalOrigin}/invitations/accept#token=${expiredInvitationToken}`);
@@ -180,24 +168,24 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     assert.deepEqual(browserErrors, []);
     await context.close();
 
-    await t.test("ar: signing out revokes the platform session while overview refresh is pending", async () => {
-      const arabic = await resources.browser.newContext({ viewport: { width: 390, height: 844 } });
-      try {
-        const localized = await arabic.newPage();
-        const session = await signIn(arabic, localized);
-        await arabic.addCookies([{ name: "wasalx_locale", value: "ar", url: portalOrigin }]);
-        await localized.reload();
-        await expect(localized.locator("html")).toHaveAttribute("lang", "ar");
-        const logoutCount = resources.identity.logouts.length;
-        await signOutDuringRefresh(resources, portalOrigin, arabic, localized, session.id, arabicPlatformMessages["platform.actions.signOut"]);
-        await waitFor(() => resources.identity.logouts.length === logoutCount + 1, "Arabic platform identity-provider logout");
-        await expect(localized.getByRole("heading", { name: arabicPlatformMessages["platform.hero.title"] })).toBeVisible();
-        const replacement = await storedSession(arabic, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
-        assert.notEqual(replacement.id, session.id);
-      } finally {
-        await arabic.close();
-      }
-    });
+    for (const [locale, width] of [["en", 390], ["ar", 1280], ["ar", 390]]) {
+      await t.test(`${locale} ${width}px: signing out revokes the platform session while overview refresh is pending`, async () => {
+        const context = await resources.browser.newContext({
+          viewport: { width, height: width === 390 ? 844 : 720 },
+        });
+        try {
+          const page = await context.newPage();
+          const session = await signIn(context, page);
+          if (locale === "ar") {
+            await context.addCookies([{ name: "wasalx_locale", value: locale, url: portalOrigin }]);
+            await page.reload();
+          }
+          await signOutDuringRefresh(resources, portalOrigin, context, page, session.id, locale);
+        } finally {
+          await context.close();
+        }
+      });
+    }
     for (const locale of ["en", "ar"]) {
       await t.test(`${locale}: interrupted invitation start recovers and concurrent signed callbacks redeem once`, async (subtest) => {
         const messages = getMessages(locale);
@@ -449,7 +437,13 @@ async function withTenantTransaction(client, run) {
   }
 }
 
-async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, signOutLabel) {
+async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, locale) {
+  const messages = getMessages(locale);
+  await expect(page.locator("html")).toHaveAttribute("lang", locale);
+  await expect(page.locator("html")).toHaveAttribute("dir", localeMetadata[locale].direction);
+  const authorizationCount = resources.identity.authorizations.length;
+  const providerSession = resources.identity.authorizations.at(-1).sessionId;
+  const logoutCount = resources.identity.logouts.length;
   const timeout = 10_000;
   const waitForStep = async (label, pending) => {
     let timer;
@@ -524,7 +518,7 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
         loggedOut = response.ok();
         return true;
       }, { timeout }),
-      page.getByRole("button", { name: signOutLabel }).click({ noWaitAfter: true, timeout }),
+      page.getByRole("button", { name: messages["platform.actions.signOut"] }).click({ noWaitAfter: true, timeout }),
     ]);
     assert.equal(logoutResponse.status(), 200);
     await waitForStep("the held logout redirect", navigationEntered.promise);
@@ -565,6 +559,17 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     page.off("requestfailed", settleRefresh);
     page.off("requestfinished", settleRefresh);
   }
+  await expect(page.getByRole("heading", { name: messages["platform.hero.title"] })).toBeVisible();
+  const replacement = await storedSession(context, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
+  assert.notEqual(replacement.id, sessionId);
+  assert.equal(await resources.redis.exists(`wasalx:platform-portal:session:${sessionId}`), 0);
+  assert.equal(resources.identity.logouts.length, logoutCount + 1);
+  const logout = resources.identity.logouts.at(-1);
+  assert.equal(logout.url.searchParams.get("client_id"), "wasalx-platform-portal");
+  assert.equal(logout.url.searchParams.get("post_logout_redirect_uri"), `${portalOrigin}/platform`);
+  assert.equal(logout.sessionId, providerSession);
+  assert.equal(resources.identity.authorizations.length, authorizationCount + 1);
+  assert.equal(resources.identity.authorizations.at(-1).hadSession, false);
 }
 
 async function assertBasicAxe(page) {

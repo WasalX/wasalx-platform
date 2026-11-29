@@ -344,6 +344,17 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
           continue;
         }
 
+        const mailboxSave = await post("/api/inbox", {
+          operation: "MAILBOX_SAVE",
+          input: { mailbox_id: "11", operation_id: randomUUID(), expected_version: "1" },
+        });
+        if (role === "auditor") {
+          await denied(mailboxSave, "Inbox MAILBOX_SAVE", "ticket:read");
+        } else {
+          assert.equal(mailboxSave.status(), 403, `${locale} ${role} MAILBOX_SAVE`);
+          assert.match((await mailboxSave.json()).error, /Customer email administration is unavailable/u);
+        }
+
         assert.equal((await get(`${routing}/catalog?limit=25`)).status(), 200);
         for (const path of [routing, `${routing}/${caseId}/activate`, `${routing}/sources/directory/sync`,
           `${routing}/${caseId}/sources/directory/qualify`, `${routing}/integrations/credential`,
