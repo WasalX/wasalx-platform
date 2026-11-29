@@ -691,6 +691,8 @@ jobs:
           node-version: '24.22.3'
           package-manager-cache: false
       - uses: ./.github/actions/ci-pnpm
+      - name: Fetch the pinned add-on
+        run: pnpm run zammad:fetch
       - uses: ./.github/actions/zammad-compat-image
         with:
           seed: 'true'
