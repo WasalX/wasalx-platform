@@ -935,7 +935,7 @@ jobs:
       - *download-portal-browser
       - *retry-download-portal-browser
       - *extract-portal-browser
-      - name: Run registered cases with a seeded signed-in operator
+      - name: Run registered Playwright cases with a seeded signed-in operator
         env:
           E2E_LOCALE: ${{ matrix.locale }}
           WASALX_E2E_CONTROL_PORT: '14101'
@@ -1000,6 +1000,8 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 1
         with: *download-postgres-scenarios-inputs
+      - name: Mark workload timing boundary
+        run: 'true'
       - name: Require exactly-once scenario coverage
         run: node scripts/postgres-scenario-registry.mjs postgres-scenarios
 
