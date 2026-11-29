@@ -26,19 +26,21 @@ if (fixturePort) {
       record("server-socket-close", { socketId, hadError }),
     );
   });
-  channel("http.server.request.start").subscribe(({ request, socket, response }) => {
-    if (
-      socket.localPort !== fixturePort ||
-      request.method !== "GET" ||
-      request.url !== teamPath
-    )
-      return;
-    const socketId = socket.remotePort;
-    record("server-request", { socketId });
-    response.once("finish", () =>
-      record("server-response", { socketId, status: response.statusCode }),
-    );
-  });
+  channel("http.server.request.start").subscribe(
+    ({ request, socket, response }) => {
+      if (
+        socket.localPort !== fixturePort ||
+        request.method !== "GET" ||
+        request.url !== teamPath
+      )
+        return;
+      const socketId = socket.remotePort;
+      record("server-request", { socketId });
+      response.once("finish", () =>
+        record("server-response", { socketId, status: response.statusCode }),
+      );
+    },
+  );
 }
 
 /**
