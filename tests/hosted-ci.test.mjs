@@ -353,6 +353,12 @@ test("CI job timeouts are covered by the measured limits", async () => {
   }
   assert.deepEqual([...observedDownloads].sort(), Object.keys(downloads.steps).sort());
   assert.deepEqual([...retryBudgets.keys()].sort(), Object.keys(downloads.job_work).sort());
+  const zammadUpgradeJobs = timing.jobs.images.legs.zammad.base_upgrade.image_jobs;
+  assert(zammadUpgradeJobs.some(({ conclusion }) => conclusion === "success"));
+  assert(zammadUpgradeJobs.some(({ conclusion }) => conclusion === "cancelled"));
+  const observedZammadSeconds = zammadUpgradeJobs.map(({ seconds }) => seconds);
+  assert(observedZammadSeconds.every(seconds => Number.isSafeInteger(seconds) && seconds > 0));
+  const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
   for (const [id, job] of measuredJobs) {
     const record = timing.jobs[id];
     let p95 = measuredP95(record, id);
@@ -376,7 +382,11 @@ test("CI job timeouts are covered by the measured limits", async () => {
     const retryBudget = retryBudgets.get("ci.yml/" + id) ?? 0;
     // The review step can make two shell API calls and ten bounded Python calls.
     const reviewBudget = id === "ci-gate" ? 5 : 0;
-    assert.equal(job["timeout-minutes"], Math.max(timeout, retryBudget, reviewBudget), id);
+    const limit = Math.max(timeout, retryBudget, reviewBudget);
+    const expectedLimit = id === "images" || id === "pr-images"
+      ? "${{ matrix.image == 'zammad' && " + zammadTimeout + " || " + limit + " }}"
+      : limit;
+    assert.equal(job["timeout-minutes"], expectedLimit, id);
   }
 
   const { publish } = timing.jobs;

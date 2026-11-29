@@ -76,7 +76,7 @@ value=ActiveRecord::Base.transaction(requires_new:true) do
    socket_sessions=Sessions.list.filter_map{|key,data|key.to_s if data.dig(:user,'id').to_s==machine.id.to_s}.sort
    {'identity'=>guard.digest([current.id,current.active,current.login,current.email,current.preferences,current.role_ids.sort,current.permissions.pluck(:name).sort,current.password.present?]),'tokens'=>guard.digest([token_security.call(runtime),token_security.call(privacy)]),'credentials'=>guard.digest([Authorization.where(user_id:machine.id).pluck(:id).sort,current.two_factor_preferences.pluck(:id).sort]),'databaseSessions'=>database_sessions,'socketSessions'=>socket_sessions}
   end
-  # Installed 7.1.3 Auth::User.new(username) resolves the user without password validation.
+  # Auth::User.new(username) resolves the user identity before password validation.
   before=snapshot.call
   raise 'Native password eligibility guard unavailable' unless Auth::User.instance_method(:can_login?).owner==Wasalx::ServiceIdentity::PasswordAuthentication
   password_denied = Auth::User.new(machine.login).can_login? == false

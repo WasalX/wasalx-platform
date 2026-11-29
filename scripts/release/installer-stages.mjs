@@ -302,9 +302,10 @@ async function devPhase(context, record, name, oneShot = false, released = []) {
     }
   }
   if (name === "control-api") {
+    // Held DEV replacement preserves the previously activated instance and its seed job.
     const activation = await devReadOnlyQuery(context, `SELECT count(*) FROM zammad_instances WHERE
       id='00000000-0000-4000-8000-000000000003' AND tenant_id='00000000-0000-4000-8000-000000000001'
-      AND base_url='http://zammad-nginx:8080' AND version='7.1.3-0000'
+      AND base_url='http://zammad-nginx:8080' AND version IN ('7.1.3-0000', '7.2.3-0000')
       AND service_secret_reference='secret://tenants/00000000-0000-4000-8000-000000000001/zammad/service' AND state='WORKING'`);
     assert.equal(activation, "1", "retained activation row requires reviewed reconciliation");
     assertDevNativeSync(record.nativeSync, await readDevNativeSync(context));
@@ -670,13 +671,16 @@ export async function executeStage(action, context) {
 
 export function createCandidatePlan(catalog, compose) {
   const builtServices = Object.entries(compose.services ?? {}).filter(([, service]) => service.build);
+  const zammadVersion = Object.entries(catalog.tenantProvisioning.zammadImageIds)
+    .find(([, imageId]) => imageId === "zammad")?.[0];
+  assert.ok(zammadVersion, "The installer catalog must name the Zammad runtime version");
   const plan = catalog.images.map((image) => {
     const references = new Set(builtServices
       .filter(([, service]) => dockerfileOf(service) === image.dockerfile.replaceAll("\\", "/"))
       .map(([, service]) => service.image));
     assert.ok(references.size <= 1, `${image.id} has conflicting Compose image references`);
     const fallback = image.id === "zammad"
-      ? `wasalx/zammad:7.1.3-wasalx-${catalog.tenantProvisioning.package.version}`
+      ? `wasalx/zammad:${zammadVersion}-wasalx-${catalog.tenantProvisioning.package.version}`
       : `wasalx/${image.repository}:local`;
     return { id: image.id, dockerfile: image.dockerfile, reference: [...references][0] ?? fallback };
   });

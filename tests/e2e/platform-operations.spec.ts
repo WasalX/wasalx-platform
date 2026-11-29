@@ -172,7 +172,7 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
     deployment: {
       region: "sa-riyadh-1",
       resourceProfile: "small",
-      zammadVersion: "7.1.3",
+      zammadVersion: "7.2.3",
     },
   };
   for (const rejected of [false, true]) {

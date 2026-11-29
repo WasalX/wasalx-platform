@@ -370,7 +370,21 @@
             { "run": 46145521972, "job": 140980651234, "event": "pull_request", "seconds": 234 },
             { "run": 46146948590, "job": 140985060365, "event": "pull_request", "seconds": 196 }
           ],
-          "timed_out": { "run": 46148913529, "job": 140990982668, "event": "merge_group", "limit_minutes": 4 }
+          "timed_out": { "run": 46148913529, "job": 140990982668, "event": "merge_group", "limit_minutes": 4 },
+          "base_upgrade": {
+            "version": "7.2.3",
+            "measured_at": "2026-11-28",
+            "sample_basis": "First-attempt image jobs during the 7.2.3 upgrade. Cancelled jobs measure elapsed time, with their completion time unknown. Compatibility build steps exclude standalone image inspection.",
+            "image_jobs": [
+              { "run": 46174872829, "job": 141071354550, "event": "pull_request", "conclusion": "success", "seconds": 276, "build_load_seconds": 197 },
+              { "run": 46176009725, "job": 141074766986, "event": "pull_request", "conclusion": "cancelled", "seconds": 305, "build_load_seconds": 225 },
+              { "run": 46178269003, "job": 141081852030, "event": "pull_request", "conclusion": "cancelled", "seconds": 315, "build_load_seconds": 223 }
+            ],
+            "compatibility_builds": [
+              { "run": 46174872829, "job": 141071353180, "seconds": 160 },
+              { "run": 46178269003, "job": 141081850660, "seconds": 168 }
+            ]
+          }
         },
         "zammad-memcached": { "runs": 50, "p95_minutes": 0.6833 },
         "zammad-nginx": { "runs": 50, "p95_minutes": 0.5333 },

@@ -411,7 +411,7 @@ test("operator states, provisioning choices, metering totals, and session recove
   const danger = componentSource.indexOf('["FAILED", "UNHEALTHY", "REVOKED", "DENIED"]');
   const success = componentSource.indexOf('["HEALTHY", "ACTIVE", "WORKING", "COMPLETE", "APPROVED"]');
   assert.ok(danger > 0 && danger < success, "UNHEALTHY must be classified before HEALTHY");
-  assert.match(componentSource, /<select dir="ltr" name="zammadVersion" defaultValue="7\.1\.3">/u);
+  assert.match(componentSource, /<select dir="ltr" name="zammadVersion" defaultValue="7\.2\.3">/u);
   assert.doesNotMatch(componentSource, /defaultValue="7\.0\.1"/u);
   assert.match(componentSource, /const estimatedByCurrency = new Map<string, number>\(\)/u);
   assert.match(componentSource, /\[\.\.\.estimatedByCurrency\]\.map/u);

@@ -12,7 +12,7 @@ BEGIN
    WHERE id = '00000000-0000-4000-8000-000000000003'
      AND tenant_id = '00000000-0000-4000-8000-000000000001'
      AND base_url = 'http://zammad-nginx:8080'
-     AND version = '7.1.3-0000'
+     AND version = '7.2.3-0000'
      AND service_secret_reference = 'secret://tenants/00000000-0000-4000-8000-000000000001/zammad/service'
      AND state IN ('PROVISIONING', 'WORKING');
 

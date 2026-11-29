@@ -110,9 +110,13 @@ install_required = installed.nil? || installed.version != expected_version || in
 # Different-version archives are used only by the existing writable compatibility
 # harness, which still exercises native file replacement below.
 immutable = File.binread(artifact) == baked_archive
-native_methods = {}
 if immutable
-  verify_immutable_file = lambda do |location|
+  unless Package.respond_to?(:install_dir) && Package.method(:install_dir).parameters.include?([:key, :write_files]) &&
+         Package.respond_to?(:uninstall_dir) && Package.method(:uninstall_dir).parameters.include?([:key, :remove_files])
+    raise 'Zammad does not support immutable package registration'
+  end
+
+  ownership.each_key do |location|
     path = package_path(application_root, location)
     backup = package_path(application_root, "#{location}.save")
     raise "WasalX immutable package backup exists: #{location}" if File.exist?(backup) || File.symlink?(backup)
@@ -122,19 +126,6 @@ if immutable
     else
       raise "WasalX immutable package stale file exists: #{location}" if File.exist?(path) || File.symlink?(path)
     end
-  end
-  ownership.each_key { |location| verify_immutable_file.call(location) }
-  %i[_write_file _delete_file].each do |name|
-    method = Package.method(name)
-    raise 'WasalX native package file contract changed' unless method.arity == 3
-    if defined?(Rails)
-      source = File.join(application_root, 'app/models/package.rb')
-      unless method.source_location&.first == source &&
-          Digest::SHA256.file(source).hexdigest == 'd677d34ed6154d7a16c16933640af9066460a805f108ca524b6aacdc2d705d44'
-        raise 'WasalX native package file contract changed'
-      end
-    end
-    native_methods[name] = method
   end
 end
 removals = immutable ? [] : (install_required ? ownership.keys : ownership.keys - target_files.keys)
@@ -150,49 +141,20 @@ removal_paths = removals.filter_map do |location|
 end
 removal_paths.each { |path| File.delete(path) }
 
-begin
-  if immutable
-    # One-shot, pinned compatibility adapter; no Zammad core files are changed.
-    # Keep native dependency, duplicate-file, transaction, Store and state logic.
-    Package.define_singleton_method(:_write_file) do |location, permission, data|
-      unless target_files.key?(location) && permission.to_s == '644' && data == target_files.fetch(location)
-        raise 'WasalX unexpected immutable package write'
-      end
-      verify_immutable_file.call(location)
-      true
-    end
-    Package.define_singleton_method(:_delete_file) do |location, permission, data|
-      unless installed_files.key?(location) && permission.to_s == '644' && data == installed_files.fetch(location)
-        raise 'WasalX unexpected immutable package delete'
-      end
-      verify_immutable_file.call(location)
-      true
-    end
-  end
-
-  if installed.nil?
-    installed = Package.install(file: artifact)
-  elsif Gem::Version.new(installed.version) < Gem::Version.new(expected_version)
-    installed = Package.install(file: artifact)
-  elsif installed.version != expected_version
-    # Zammad's reinstall path deliberately keeps the existing package record and
-    # stored artifact. Replace the record through the public package API when an
-    # older image is intentionally restored so verification sees the baked
-    # rollback artifact, while retaining additive database migrations.
-    Package.uninstall(
-      name: installed.name,
-      version: installed.version,
-      migration_not_down: true,
-    )
-    installed = Package.install(file: artifact)
-  elsif installed.state != 'installed'
-    installed = Package.install(file: artifact, reinstall: true)
-  elsif exact_install_mismatch
-    installed = Package.install(file: artifact, reinstall: true)
-  end
-
-ensure
-  native_methods.each { |name, method| Package.define_singleton_method(name, method) }
+# Use Zammad's native options to register archived files already verified above.
+if installed.nil? || Gem::Version.new(installed.version) < Gem::Version.new(expected_version)
+  installed = Package.install(file: artifact, write_files: !immutable)
+elsif installed.version != expected_version
+  # Replace the record on rollback while retaining additive database migrations.
+  Package.uninstall(
+    name: installed.name,
+    version: installed.version,
+    migration_not_down: true,
+    remove_files: !immutable,
+  )
+  installed = Package.install(file: artifact, write_files: !immutable)
+elsif installed.state != 'installed' || exact_install_mismatch
+  installed = Package.install(file: artifact, write_files: !immutable, reinstall: true)
 end
 
 raise 'WasalX stored package content mismatch' unless JSON.generate(JSON.parse(Package._get_bin(installed.name, installed.version))) == JSON.generate(metadata)

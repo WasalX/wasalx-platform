@@ -62,7 +62,7 @@ VALUES (
   '00000000-0000-4000-8000-000000000001',
   'http://zammad-nginx:8080',
   'http://127.0.0.1:8081',
-  '7.1.3-0000',
+  '7.2.3-0000',
   'PROVISIONING',
   'docker://zammad-postgresql/zammad_production',
   'wasalx-qualification',

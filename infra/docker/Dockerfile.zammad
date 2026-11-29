@@ -1,25 +1,30 @@
 # syntax=docker/dockerfile:1.7
 
-ARG ZAMMAD_BASE_IMAGE=ghcr.io/zammad/zammad@sha256:390705d0eefd8a473293c1f9130cb2f40a2484bd629dd3b33aa0e700ee86d13b
+ARG ZAMMAD_BASE_IMAGE=ghcr.io/zammad/zammad@sha256:0aa8ea67e553a34187b9c80d5eab201eb9d3774a30c0ad22a83f22f1037ac100
 ARG NODE_IMAGE=node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d
 
 FROM scratch AS typecheck-source
-ADD https://github.com/zammad/zammad.git#8facd9250f4e1634124965eb0ba79a78a3fcdc19:app/frontend /app/frontend/
+ADD https://github.com/zammad/zammad.git#d3f316a4002e123dfb0a7b71712d23434c073178:app/frontend /app/frontend/
+
+FROM scratch AS ruby-openssl-source
+# Default OpenSSL extension from the Ruby 3.4.12 shipped by the Zammad base.
+ADD https://github.com/ruby/ruby.git#366f5fdc00cbd2e7997e03b6654d10163ff19bad:ext/openssl /
 
 FROM ${NODE_IMAGE} AS node-toolchain
-RUN npm install --global pnpm@10.33.3 && npm cache clean --force
+RUN npm install --global pnpm@11.25.0 && npm cache clean --force
 WORKDIR /src
-ADD https://github.com/WasalX/wasalx-zammad-addon.git#93f397df91ef87dd25d31c4a484eba9c03832629 /src
+ADD https://github.com/WasalX/wasalx-zammad-addon.git#c46a7ea40bc002b3d38ae1fb57ce0a5a2eece7dc /src
 COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
 RUN node scripts/build-zammad-package.mjs
 
 FROM ${ZAMMAD_BASE_IMAGE} AS package-source
-ARG WASALX_PACKAGE_VERSION=0.5.91
-ARG WASALX_PACKAGE_SHA256=d711e150f015376fbe77c1a64c67ff006e19069213c5c53e0d8c7a084d79b9e2
+ARG WASALX_PACKAGE_VERSION=0.5.96
+ARG WASALX_PACKAGE_SHA256=ac7b7e91b892ef6e8e8c7b6a0c54b6f32ec31cbb718f3d88e3ed4d6f2e5ae41c
 USER 0:0
+RUN ruby -rresolv -e 'abort "Zammad base must provide resolv 0.7.2" unless Resolv::VERSION == "0.7.2"'
 COPY --from=node-toolchain /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=node-toolchain /usr/local/bin /usr/local/bin
-COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/wasalx-0.5.91.zpm /tmp/wasalx.zpm
+COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/wasalx-0.5.96.zpm /tmp/wasalx.zpm
 
 COPY --chown=1000:1000 infra/docker/full/zammad/unpack-zpm.mjs /tmp/unpack-zpm.mjs
 COPY --chown=1000:1000 scripts/prepare-zammad-typecheck.mjs /tmp/prepare-zammad-typecheck.mjs
@@ -32,14 +37,14 @@ RUN test -n "${WASALX_PACKAGE_SHA256}" \
 FROM package-source AS package-build
 USER 1000:1000
 WORKDIR /opt/zammad
-RUN --mount=type=cache,id=wasalx-zammad-pnpm-v10,target=/opt/zammad/.local/share/pnpm/store,uid=1000,gid=1000,sharing=locked \
-    pnpm install --frozen-lockfile --production=false
+RUN --mount=type=cache,id=wasalx-zammad-pnpm-v11,target=/opt/zammad/.local/share/pnpm/store,uid=1000,gid=1000,sharing=locked \
+    pnpm install --frozen-lockfile --production=false --store-dir=/opt/zammad/.local/share/pnpm/store
 # The pinned Zammad base already contains its compiled Sprockets/legacy assets.
 # WasalX packages only app/frontend files, so rebuild the Vite bundle that can
 # actually reference those plugins. A full `assets:precompile` needlessly
 # recompiles the entire legacy application and is not required for this package.
 COPY --chown=1000:1000 --from=typecheck-source / /tmp/typecheck-upstream/
-RUN --mount=type=cache,id=wasalx-zammad-pnpm-v10,target=/opt/zammad/.local/share/pnpm/store,uid=1000,gid=1000,sharing=locked \
+RUN --mount=type=cache,id=wasalx-zammad-pnpm-v11,target=/opt/zammad/.local/share/pnpm/store,uid=1000,gid=1000,sharing=locked \
     node /tmp/prepare-zammad-typecheck.mjs restore /opt/zammad /tmp/typecheck-upstream.json /tmp/typecheck-upstream \
     && rm -rf /tmp/typecheck-upstream \
     && NODE_OPTIONS=--max-old-space-size=4096 pnpm lint:ts \
@@ -52,17 +57,7 @@ RUN --mount=type=cache,id=wasalx-zammad-pnpm-v10,target=/opt/zammad/.local/share
 # store from the runtime filesystem copied below.
 RUN rm -rf .pnpm-store
 
-# The application bundle already contains newer locked erb and net-imap gems.
-# Remove the older unused Ruby defaults so they cannot be selected or scanned.
 USER 0:0
-ADD --checksum=sha256:626d044d975ab2daac759bf898416f1b51e2cb8dcd6727c2b5b5b28b97ead2e1 \
-    https://rubygems.org/downloads/resolv-0.7.2.gem /tmp/resolv.gem
-RUN gem unpack /tmp/resolv.gem --target /tmp/resolv-patch \
-    && gem install --local --default --no-document --install-dir /usr/local/lib/ruby/gems/3.4.0 /tmp/resolv.gem \
-    && cp /tmp/resolv-patch/resolv/lib/resolv.rb /usr/local/lib/ruby/3.4.0/resolv.rb \
-    && rm /usr/local/lib/ruby/gems/3.4.0/specifications/default/resolv-0.6.2.gemspec \
-    && ruby -rresolv -e 'abort unless Resolv::VERSION == "0.7.2"' \
-    && rm -rf /tmp/resolv.gem /tmp/resolv-patch
 RUN rm -rf \
       /usr/local/lib/node_modules \
       /usr/local/bin/node \
@@ -70,15 +65,11 @@ RUN rm -rf \
       /usr/local/bin/npx \
       /usr/local/bin/corepack \
       /usr/local/bin/pnpm \
-      /usr/local/bin/pnpx \
-      /usr/local/lib/ruby/gems/3.4.0/gems/net-imap-0.5.8 \
-      /usr/local/lib/ruby/gems/3.4.0/cache/net-imap-0.5.8.gem \
-      /usr/local/lib/ruby/gems/3.4.0/specifications/net-imap-0.5.8.gemspec \
-      /usr/local/lib/ruby/gems/3.4.0/specifications/default/erb-4.0.4.gemspec
+      /usr/local/bin/pnpx
 
 FROM cgr.dev/chainguard/ruby:latest-dev@sha256:81ffd347cb0945b44479dc0d2603803eb465c7984c1f5c8ba93eea58fc8a0c7f
-ARG WASALX_PACKAGE_VERSION=0.5.91
-ARG WASALX_PACKAGE_SHA256=d711e150f015376fbe77c1a64c67ff006e19069213c5c53e0d8c7a084d79b9e2
+ARG WASALX_PACKAGE_VERSION=0.5.96
+ARG WASALX_PACKAGE_SHA256=ac7b7e91b892ef6e8e8c7b6a0c54b6f32ec31cbb718f3d88e3ed4d6f2e5ae41c
 
 USER 0:0
 RUN apk update && apk add --no-cache \
@@ -89,13 +80,28 @@ COPY --from=package-build /usr/local /usr/local
 # The application uses copied Ruby 3.4, independently of the fixed system Ruby.
 COPY --chown=1000:1000 --from=package-build /etc/nginx /etc/nginx
 RUN chown -R 1000:1000 /var/lib/nginx
+# Zammad removes the default gemspec but leaves the Ruby OpenSSL wrapper and extension.
+COPY --from=ruby-openssl-source / /tmp/ruby-openssl/
 RUN apk add --no-cache 'openssl-dev=3.6.5-r1' \
-    && cd /usr/local/bundle/ruby/3.4.0/gems/openssl-4.0.1/ext/openssl \
+    && ruby_archdir="$(ruby -rrbconfig -e 'print RbConfig::CONFIG.fetch("archdir")')" \
+    && test -f "${ruby_archdir}/openssl.so" \
+    && cd /tmp/ruby-openssl \
+    && default_openssl_version="$(ruby --disable-gems -rrbconfig -e 'require File.join(RbConfig::CONFIG.fetch("rubylibdir"), "openssl/version"); print OpenSSL::VERSION')" \
+    && source_openssl_version="$(ruby --disable-gems -r./lib/openssl/version.rb -e 'print OpenSSL::VERSION')" \
+    && if [ "$source_openssl_version" != "$default_openssl_version" ]; then \
+         printf 'OpenSSL source %s must match the installed default wrapper %s\n' "$source_openssl_version" "$default_openssl_version" >&2; \
+         exit 1; \
+       fi \
     && ruby extconf.rb --with-openssl-dir=/usr \
     && make -j2 \
-    && cp openssl.so /usr/local/bundle/ruby/3.4.0/gems/openssl-4.0.1/lib/openssl.so \
+    && install -m 0755 openssl.so "${ruby_archdir}/openssl.so" \
+    && openssl_gem=/usr/local/bundle/ruby/current/gems/openssl-4.0.2 \
+    && cd "${openssl_gem}/ext/openssl" \
+    && ruby extconf.rb --with-openssl-dir=/usr \
+    && make -j2 \
+    && cp openssl.so "${openssl_gem}/lib/openssl.so" \
     && cd / \
-    && ruby -I/usr/local/bundle/ruby/3.4.0/gems/openssl-4.0.1/lib -ropenssl -e 'abort unless OpenSSL::OPENSSL_VERSION.start_with?("OpenSSL 3.")' \
+    && rm -rf /tmp/ruby-openssl \
     && apk del openssl-dev build-base
 RUN install -d -o 0 -g 0 -m 0755 /usr/local/lib/wasalx
 COPY --chown=1000:1000 --from=package-build /opt/zammad /opt/zammad
@@ -111,6 +117,7 @@ ENV AUTOWIZARD_RELATIVE_PATH=tmp/auto_wizard.json \
     WASALX_PACKAGE_SHA256=${WASALX_PACKAGE_SHA256} \
     LANG=C.UTF-8 \
     GEM_HOME=/usr/local/bundle \
+    GEM_PATH=/usr/local/bundle/ruby/current \
     BUNDLE_APP_CONFIG=/usr/local/bundle \
     BUNDLE_DEPLOYMENT=1 \
     BUNDLE_PATH=/usr/local/bundle \
@@ -122,13 +129,23 @@ ARG WASALX_CANDIDATE_TREE=unfrozen
 RUN ruby -rjson -e 'File.write("/usr/local/lib/wasalx/source-identity.json", JSON.generate(commit: ENV.fetch("COMMIT_SHA"), tree: ENV.fetch("WASALX_CANDIDATE_TREE")))' \
     && chmod 0444 /usr/local/lib/wasalx/source-identity.json
 LABEL org.opencontainers.image.title="WasalX Zammad" \
-      org.opencontainers.image.version="7.1.3-wasalx-${WASALX_PACKAGE_VERSION}" \
+      org.opencontainers.image.version="7.2.3-wasalx-${WASALX_PACKAGE_VERSION}" \
       org.opencontainers.image.revision="${COMMIT_SHA}" \
       io.wasalx.source.tree="${WASALX_CANDIDATE_TREE}" \
       com.wasalx.zammad.package.sha256="${WASALX_PACKAGE_SHA256}"
 WORKDIR /opt/zammad
 USER 1000:1000
-RUN bundle exec ruby -rresolv -e 'abort unless Resolv::VERSION == "0.7.2"'
+RUN <<'SH'
+set -eu
+openssl_probe='
+  abort "Zammad runtime must load OpenSSL 3" unless OpenSSL::OPENSSL_LIBRARY_VERSION.start_with?("OpenSSL 3.")
+  extension = $LOADED_FEATURES.find { |path| path.end_with?("/openssl.so") }
+  puts "Ruby #{RUBY_VERSION} OpenSSL gem #{OpenSSL::VERSION} loads #{OpenSSL::OPENSSL_LIBRARY_VERSION} via #{extension}"
+'
+ruby -ropenssl -e "$openssl_probe"
+bundle exec ruby -ropenssl -rresolv -e "$openssl_probe" \
+  -e 'abort "Zammad runtime must load resolv 0.7.2" unless Resolv::VERSION == "0.7.2"'
+SH
 COPY --chmod=755 infra/docker/full/zammad/entrypoint.rb /usr/local/bin/wasalx-zammad-entrypoint
 COPY --chown=1000:1000 tests/zammad-database-entrypoint.test.rb /tmp/zammad-database-entrypoint.test.rb
 RUN ruby /tmp/zammad-database-entrypoint.test.rb /usr/local/bin/wasalx-zammad-entrypoint \

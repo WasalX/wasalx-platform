@@ -1017,7 +1017,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.outputs.images == 'true' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: ${{ matrix.image == 'zammad' && 7 || 5 }}
     strategy:
       fail-fast: false
       max-parallel: 21
@@ -1079,7 +1079,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: ${{ matrix.image == 'zammad' && 7 || 6 }}
     strategy:
       fail-fast: false
       max-parallel: 8
