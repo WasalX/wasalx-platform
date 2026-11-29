@@ -1,8 +1,15 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from "@playwright/test";
 import type {
   PlatformOverview,
   TenantOperation,
 } from "../../app/platform/platform-types";
+import { formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { journeyCapturePath } from "./journey-captures.mjs";
@@ -347,6 +354,114 @@ test("worker drain and reactivate send current versions and keep a rejected writ
   ).toHaveCount(0);
 });
 
+// #771: the console layout, ids and sign-out read from computed values, never screenshots.
+async function verifyConsolePolish(page: Page) {
+  const topbarGap = await page
+    .locator("#platform-main > header")
+    .evaluate((bar) => parseFloat(getComputedStyle(bar).columnGap) || 0);
+  expect(topbarGap, "Top bar items keep a gap").toBeGreaterThan(0);
+
+  const signOut = page.getByRole("button", {
+    name: t("platform.actions.signOut"),
+    exact: true,
+  });
+  await expect(signOut.locator("svg")).toHaveCount(1);
+  await expect(signOut).toHaveText("");
+
+  const table = page.locator("#tenants").getByRole("table");
+  expect(
+    await table.innerText(),
+    "No raw UUID in the workspace table",
+  ).not.toMatch(
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu,
+  );
+  const actionsHeader = table.getByRole("columnheader", {
+    name: t("platform.tenants.columns.actions"),
+    exact: true,
+  });
+  expect(
+    await actionsHeader.evaluate((cell) =>
+      [cell, ...cell.querySelectorAll("*")].every(
+        (element) => element.getBoundingClientRect().width > 1,
+      ),
+    ),
+    "The actions column header is visible",
+  ).toBe(true);
+
+  const seeded = table
+    .locator("tr")
+    .filter({ has: page.getByText(tenantName!, { exact: true }) });
+  const usage = seeded.getByRole("button", {
+    name: t("platform.navigation.usage"),
+    exact: true,
+  });
+  expect(
+    await usage.evaluate((button) => {
+      const style = getComputedStyle(button);
+      return (
+        style.borderTopStyle !== "none" && parseFloat(style.borderTopWidth) >= 1
+      );
+    }),
+    "Row actions look like buttons",
+  ).toBe(true);
+  const time = seeded.locator("time");
+  const [updatedAt, whiteSpace] = await time.evaluate(
+    (element) =>
+      [
+        Date.parse(element.getAttribute("datetime") ?? ""),
+        getComputedStyle(element).whiteSpace,
+      ] as const,
+  );
+  expect(whiteSpace, "Relative times never wrap").toBe("nowrap");
+  expect(
+    updatedAt,
+    "The seeded update is not in the page's future",
+  ).toBeLessThanOrEqual(await page.evaluate(() => Date.now()));
+}
+
+async function verifyStaleDialogPolish(dialog: Locator, conflict: Locator) {
+  const panel = dialog.locator("section").first();
+  const geometry = await panel.evaluate((element) => {
+    const header = element.querySelector(":scope > header")!;
+    return {
+      width: element.getBoundingClientRect().width,
+      header: header.getBoundingClientRect().width,
+      scrolls: element.scrollHeight > element.clientHeight,
+    };
+  });
+  expect(geometry.width, "Dialogs are at most 520 px").toBeLessThanOrEqual(520);
+  // A scrolling dialog's scrollbar is its edge; otherwise the divider runs border to border.
+  if (!geometry.scrolls)
+    expect(geometry.header, "The header divider runs edge to edge").toBeCloseTo(
+      geometry.width - 2,
+      0,
+    );
+
+  const warning = dialog
+    .getByText(t("platform.dialog.suspend.warningTitle"), { exact: true })
+    .locator("xpath=ancestor::div[1]");
+  const [alertBox, warningBox] = await Promise.all([
+    conflict.boundingBox(),
+    warning.boundingBox(),
+  ]);
+  expect(
+    warningBox!.y - (alertBox!.y + alertBox!.height),
+    "The conflict and the advisory keep a gap",
+  ).toBeGreaterThanOrEqual(8);
+  const [alertBorder, warningBorder] = await Promise.all(
+    [conflict, warning].map((box) =>
+      box.evaluate((element) => getComputedStyle(element).borderTopColor),
+    ),
+  );
+  expect(
+    warningBorder,
+    "The advisory is not styled as a second error",
+  ).not.toBe(alertBorder);
+  await expect(warning).not.toContainText(
+    locale === "ar" ? /الدائمة|مسار/u : /durable|workflow|pretend/iu,
+  );
+}
+
 async function verifyStaleSuspension(
   page: Page,
   testInfo: TestInfo,
@@ -373,6 +488,7 @@ async function verifyStaleSuspension(
     page.getByRole("heading", { name: t("platform.hero.title"), exact: true }),
   ).toBeInViewport();
   await capture("platform-console");
+  await verifyConsolePolish(page);
 
   const tenant: TenantOperation = {
     tenant_id: "73000000-0000-4000-8000-000000000099",
@@ -420,6 +536,14 @@ async function verifyStaleSuspension(
     .filter({ has: page.getByText(tenant.name, { exact: true }) });
   const updated = row.locator("time");
   await expect(updated).toHaveAttribute("datetime", tenant.updated_at);
+  // One workspace reads as singular; Arabic uses the count-label form for every count.
+  await expect(page.locator("#tenants > div:first-child > span")).toHaveText(
+    locale === "en"
+      ? "1 workspace"
+      : t("platform.tenants.count", { count: formatNumber(1, locale) }),
+  );
+  await expect(row).not.toContainText(tenant.slug);
+  await expect(row).not.toContainText(tenant.tenant_id);
   await row
     .getByRole("button", {
       name: t("platform.actions.suspendShort"),
@@ -463,6 +587,7 @@ async function verifyStaleSuspension(
       ).toHaveCount(0);
       await expect(dialog).toBeVisible();
       await conflict.scrollIntoViewIfNeeded();
+      await verifyStaleDialogPolish(dialog, conflict);
       await capture("platform-stale-write");
     }
   }
