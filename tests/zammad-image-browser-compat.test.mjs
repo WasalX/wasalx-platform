@@ -2040,9 +2040,11 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       const attributes = ticketPage.locator('#ticketEditAttributeForm');
       const collapseControl = '[aria-controls="ticket-attributes"]';
       const toggle = ticketPage.getByRole('button').and(ticketPage.locator(collapseControl));
-      const field = attributes.getByRole('combobox', { name: stateLabel, exact: true });
+      const stateControl = attributes.getByRole('combobox').and(attributes.locator('[name="state_id"]'));
+      // The native required label adds a CSS asterisk to the computed name.
+      const field = stateControl.and(attributes.getByLabel(stateLabel, { exact: true }));
       await withNativeDiagnostic('desktop ticket state', async (passed) => {
-        if (passed) return {};
+        const accessibility = await readNativeDiagnostic(stateControl.ariaSnapshot({ timeout: 2_000 }));
         const dom = await readNativeDiagnostic(ticketPage.evaluate(selector => ({
           attributesExpanded: document.querySelector(selector)?.getAttribute('aria-expanded') ?? null,
           editAttributeFormPresent: Boolean(document.getElementById('ticketEditAttributeForm')),
@@ -2052,19 +2054,21 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
             inAttributeForm: Boolean(node.closest('#ticketEditAttributeForm')),
             visible: node.getClientRects().length > 0,
             disabled: node.getAttribute('aria-disabled') === 'true',
+            ariaLabel: node.getAttribute('aria-label'),
+            ariaLabelledBy: node.getAttribute('aria-labelledby'),
           })),
         }), collapseControl));
-        const screenshotCaptured = await ticketPage.screenshot({
+        const screenshotCaptured = passed ? undefined : await ticketPage.screenshot({
           path: join(evidenceDirectory, 'native-desktop-ticket-state-failure.png'),
           timeout: 5_000,
         }).then(() => true, () => false);
-        return { sidebar, stateLabel, dom, screenshotCaptured };
+        return { sidebar, stateLabel, accessibility, dom, screenshotCaptured };
       }, async () => {
         await ticketPage.getByRole('button', { name: sidebar, exact: true }).click();
         await toggle.waitFor({ state: 'visible', timeout: 30_000 });
         if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
         await field.waitFor({ state: 'visible', timeout: 30_000 });
-      }, false);
+      });
       return field;
     };
     const replyState = await showDesktopTicketState(page);
@@ -2386,7 +2390,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       },
       {
         locale: 'ar', dir: 'rtl', reply: 'الرد عبر واتساب', sidebar: 'تذكرة', operationsLabel: 'عمليات WasalX',
-        stateLabel: 'حالة', openState: 'افتح', templateHeading: 'إرسال قالب واتساب', another: 'إرسال قالب آخر',
+        stateLabel: 'الحالة', openState: 'مفتوح', templateHeading: 'إرسال قالب واتساب', another: 'إرسال قالب آخر',
         parameter: 'متغيّر القالب 1', send: 'إرسال القالب', close: 'إغلاق', track: 'متابعة تسليم القالب',
         refresh: 'تحقّق من حالة تسليم القالب', queued: 'في قائمة الانتظار', delivered: 'تم التسليم', value: '43',
         retry: 'تعذّر تأكيد الإرسال. يمكنك تغيير القالب أو قيمه والمحاولة مرة أخرى.',
