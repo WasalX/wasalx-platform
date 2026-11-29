@@ -6,8 +6,10 @@ import {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { setDisplayTimeZone } from "../lib/i18n/format.ts";
 import { textDirection, type Locale } from "../lib/i18n/locales.ts";
 import {
   translateMessage,
@@ -18,11 +20,16 @@ import {
 type I18nContextValue = {
   locale: Locale;
   direction: "ltr" | "rtl";
+  timeZone: string | null;
   t: (key: string, values?: TranslationValues) => string;
 };
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 const RelativeClockContext = createContext<number | null>(null);
+const subscribeToTimeZone = () => () => {};
+// The browser's zone. A stored user preference can replace this source later.
+const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const unknownTimeZone = () => null;
 
 export function I18nProvider({
   locale,
@@ -36,6 +43,9 @@ export function I18nProvider({
   children: ReactNode;
 }) {
   const [relativeClock, setRelativeClock] = useState(renderedAt);
+  // null on the server and during hydration, so SSR HTML never carries the server's zone.
+  const timeZone = useSyncExternalStore(subscribeToTimeZone, browserTimeZone, unknownTimeZone);
+  setDisplayTimeZone(timeZone);
 
   useEffect(() => {
     const update = () => setRelativeClock(Date.now());
@@ -48,9 +58,10 @@ export function I18nProvider({
     () => ({
       locale,
       direction: textDirection(locale),
+      timeZone,
       t: (key, values) => translateMessage(messages, key, values),
     }),
-    [locale, messages],
+    [locale, messages, timeZone],
   );
   return (
     <I18nContext.Provider value={value}>

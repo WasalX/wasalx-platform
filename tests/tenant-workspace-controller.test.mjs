@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
-import { wasalxTimeZone } from "../lib/i18n/locales.ts";
+import { wasalxTimeZone } from "../packages/core/src/display-time-zone.ts";
 import { createFakeWorkspaceProviderHandler } from "../tools/fake-workspace-provider.mjs";
 import { HttpWorkspaceProvider } from "../services/tenant-provisioner/dist/controller/provider.js";
 import { KubernetesControllerClient } from "../services/tenant-provisioner/dist/controller/kubernetes.js";

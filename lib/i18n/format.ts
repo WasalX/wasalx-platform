@@ -1,4 +1,4 @@
-import { languageTag, wasalxTimeZone, type Locale } from "./locales.ts";
+import { languageTag, type Locale } from "./locales.ts";
 
 export type DateValue = Date | number | string;
 
@@ -8,16 +8,25 @@ function dateValue(value: DateValue) {
   return result;
 }
 
+// undefined formats in the runtime's zone, which is the user's zone in the browser.
+// null means the user's zone is not known yet (server render and hydration).
+let displayTimeZone: string | null | undefined;
+
+export function setDisplayTimeZone(timeZone: string | null | undefined) {
+  displayTimeZone = timeZone;
+}
+
 export function formatDateTime(
   value: DateValue,
   locale: Locale,
   options?: Intl.DateTimeFormatOptions,
 ) {
+  const date = dateValue(value);
   const selectedOptions = options ?? { dateStyle: "medium", timeStyle: "short" };
-  return new Intl.DateTimeFormat(languageTag(locale), {
-    ...selectedOptions,
-    timeZone: selectedOptions.timeZone ?? wasalxTimeZone,
-  }).format(dateValue(value));
+  const timeZone = selectedOptions.timeZone ?? displayTimeZone;
+  // Render nothing rather than a time in a zone that is not the user's.
+  if (timeZone === null) return "";
+  return new Intl.DateTimeFormat(languageTag(locale), { ...selectedOptions, timeZone }).format(date);
 }
 
 export function formatNumber(

@@ -16,6 +16,7 @@ import {
   formatNumber,
   formatPastRelativeTime,
   formatRelativeTime,
+  setDisplayTimeZone,
 } from "../lib/i18n/format.ts";
 import { arabicMessages, englishMessages } from "../lib/i18n/messages/index.ts";
 import {
@@ -173,6 +174,21 @@ test("default timestamps use the user's time zone and explicit zones are honored
     else process.env.TZ = runtimeZone;
   }
   assert.throws(() => formatDateTime(instant, "en", { timeZone: "not-a-time-zone" }), RangeError);
+});
+
+test("timestamps stay blank until the user's time zone is known", () => {
+  const instant = "2026-01-15T12:00:00.000Z";
+  const timeOptions = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+  setDisplayTimeZone(null);
+  try {
+    assert.equal(formatDateTime(instant, "en", timeOptions), "");
+    assert.equal(formatDateTime(instant, "en", { ...timeOptions, timeZone: "UTC" }), "12:00");
+    assert.throws(() => formatDateTime("not-a-date", "en"), RangeError);
+    setDisplayTimeZone("America/New_York");
+    assert.equal(formatDateTime(instant, "ar", timeOptions), "٠٧:٠٠");
+  } finally {
+    setDisplayTimeZone(undefined);
+  }
 });
 
 test("app code formats dates and numbers through the shared formatter", async () => {
