@@ -279,18 +279,16 @@ test("CI job timeouts are covered by the measured limits", async () => {
   const { jobs } = parse(await read(workflow));
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
-  // The non-gating Zammad cache seed needs its first main-push sample.
-  const measuredJobs = Object.entries(jobs).filter(([id]) => id !== "seed-zammad-cache");
-  assert.deepEqual(Object.keys(timing.jobs).sort(), measuredJobs.map(([id]) => id).sort());
+  assert.deepEqual(Object.keys(timing.jobs).sort(), Object.keys(jobs).sort());
   const images = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
   const matrixLegs = {
     checks: jobs.checks.strategy.matrix.include.map(({ name }) => name),
     "full-unit": jobs["full-unit"].strategy.matrix.include.map(({ name }) => name),
     integration: jobs.integration.strategy.matrix.shard.map(String),
-    // Use the measured unsplit leg as the provisional budget for its three parts.
-    "application-e2e": [...new Set(suite.flatMap(({ roles, owner_part }) =>
-      locale.map(language => [language, roles, owner_part].filter(Boolean).join(", "))))],
+    "application-e2e": suite.flatMap(({ roles, owner_part, shard }) =>
+      locale.map(language => [language, roles, owner_part, shard && "shard " + shard + "/3"]
+        .filter(Boolean).join(", "))),
     "platform-operator-e2e": jobs["platform-operator-e2e"].strategy.matrix.locale,
     images,
     "pr-images": images,
@@ -304,6 +302,17 @@ test("CI job timeouts are covered by the measured limits", async () => {
       const nearestRank = Math.ceil(runs * 0.95);
       assert.equal(p95, Number((seconds[nearestRank - 1] / 60).toFixed(4)), id);
     }
+    return p95;
+  };
+  const checkRunRange = ({ first_run: first, last_run: last, runs }, id) => {
+    assert(Number.isSafeInteger(first) && Number.isSafeInteger(last) && first < last, id);
+    assert(first >= timing.first_run && last <= timing.last_run, id);
+    assert(runs <= timing.runs, id);
+  };
+  const matrixP95 = (record, legs, id) => {
+    assert.deepEqual(Object.keys(record.legs).sort(), [...legs].sort(), id);
+    const p95 = Math.max(...legs.map(leg => measuredP95(record.legs[leg], id + "/" + leg)));
+    assert.equal(record.p95_minutes, p95, id);
     return p95;
   };
   const downloads = timing.artifact_downloads;
@@ -359,32 +368,42 @@ test("CI job timeouts are covered by the measured limits", async () => {
   const observedZammadSeconds = zammadUpgradeJobs.map(({ seconds }) => seconds);
   assert(observedZammadSeconds.every(seconds => Number.isSafeInteger(seconds) && seconds > 0));
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
-  for (const [id, job] of measuredJobs) {
+  for (const [id, job] of Object.entries(jobs)) {
     const record = timing.jobs[id];
-    let p95 = measuredP95(record, id);
+    checkRunRange(record, id);
+    const p95 = measuredP95(record, id);
     if (job.uses) {
       assert.equal(job.uses, "./" + record.workflow, id);
-      if (id === "zammad-compatibility") {
-        const { jobs: zammad } = parse(await read(record.workflow));
-        assert.equal(zammad.compatibility["timeout-minutes"], Math.ceil(p95 * 1.25), id);
-        assert.equal(zammad["source-checks"]["timeout-minutes"], 3, "Provisional source-checks cap");
+      const { jobs: called } = parse(await read(record.workflow));
+      if (id === "privacy") {
+        assert.equal(called["privacy-scan"]["timeout-minutes"], Math.ceil(p95 * 1.25), id);
+      } else if (id === "zammad-compatibility") {
+        matrixP95(record, called.compatibility.strategy.matrix.part, id);
+        assert.equal(called.compatibility["timeout-minutes"], Math.ceil(p95 * 1.25), id);
+        checkRunRange(record.source_checks, id + "/source-checks");
+        const sourceP95 = measuredP95(record.source_checks, id + "/source-checks");
+        assert.equal(called["source-checks"]["timeout-minutes"], Math.ceil(sourceP95 * 1.25), id);
+      } else {
+        assert.equal(id, "publish", "Bind each reusable CI job to its called timeout");
       }
       continue;
     }
     const legs = matrixLegs[id];
     assert.equal(Boolean(job.strategy?.matrix), Boolean(legs), id);
-    if (legs) {
-      assert.deepEqual(Object.keys(record.legs).sort(), [...legs].sort(), id);
-      p95 = Math.max(...legs.map(leg => measuredP95(record.legs[leg], id + "/" + leg)));
-      assert.equal(record.p95_minutes, p95, id);
-    }
-    const timeout = Math.ceil(p95 * 1.25);
+    if (legs) matrixP95(record, legs, id);
+    const separateZammad = id === "images" || id === "pr-images";
+    const defaultP95 = separateZammad
+      ? Math.max(...legs.filter(leg => leg !== "zammad").map(leg => record.legs[leg].p95_minutes))
+      : p95;
+    const timeout = Math.ceil(defaultP95 * 1.25);
     const retryBudget = retryBudgets.get("ci.yml/" + id) ?? 0;
     // The review step can make two shell API calls and ten bounded Python calls.
     const reviewBudget = id === "ci-gate" ? 5 : 0;
     const limit = Math.max(timeout, retryBudget, reviewBudget);
-    const expectedLimit = id === "images" || id === "pr-images"
-      ? "${{ matrix.image == 'zammad' && " + zammadTimeout + " || " + limit + " }}"
+    // The base-upgrade sample preserves the cold-build allowance.
+    const expectedLimit = separateZammad
+      ? "${{ matrix.image == 'zammad' && " +
+        Math.max(zammadTimeout, Math.ceil(record.legs.zammad.p95_minutes * 1.25)) + " || " + limit + " }}"
       : limit;
     assert.equal(job["timeout-minutes"], expectedLimit, id);
   }
@@ -393,16 +412,16 @@ test("CI job timeouts are covered by the measured limits", async () => {
   assert.equal(publish.workflow, ".github/workflows/branch-image.yml");
   const release = parse(await read(publish.workflow)).jobs.publish;
   assert.deepEqual(Object.keys(publish.image_legs).sort(), [...release.strategy.matrix.image].sort());
-  for (const [leg, sample] of Object.entries(publish.image_legs)) measuredP95(sample, "publish/" + leg);
+  const defaultPublishP95 = Math.max(...Object.entries(publish.image_legs)
+    .filter(([image]) => image !== "zammad")
+    .map(([image, sample]) => measuredP95(sample, "publish/" + image)));
   const image = "connector-worker";
-  const p95 = publish.image_legs[image].p95_minutes;
-  const matrixP95 = publish.p95_minutes;
-  assert(Number.isFinite(matrixP95) && Number.isFinite(p95) && p95 > 0 && p95 <= matrixP95);
-  assert(release.strategy.matrix.image.includes(image));
-  const connectorTimeout = Math.ceil(p95 * 1.25);
-  const matrixTimeout = Math.ceil(matrixP95 * 1.25);
-  const zammadPublishP95 = measuredP95(publish.image_legs.zammad.recent_main_pushes, "publish/zammad");
-  const zammadPublishTimeout = Math.ceil(zammadPublishP95 * 1.25);
+  const connectorTimeout = Math.ceil(publish.image_legs[image].p95_minutes * 1.25);
+  const matrixTimeout = Math.ceil(defaultPublishP95 * 1.25);
+  const zammadP95 = measuredP95(publish.image_legs.zammad, "publish/zammad");
+  const priorZammadP95 = measuredP95(publish.image_legs.zammad.recent_main_pushes, "publish/zammad previous sample");
+  assert.equal(publish.p95_minutes, Math.max(defaultPublishP95, zammadP95));
+  const zammadPublishTimeout = Math.ceil(Math.max(zammadP95, priorZammadP95) * 1.25);
   assert.equal(
     release["timeout-minutes"],
     "${{ matrix.image == '" + image + "' && " + connectorTimeout +
