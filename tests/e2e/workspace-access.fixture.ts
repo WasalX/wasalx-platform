@@ -7,6 +7,7 @@ import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.
 import { formatNumber } from "../../lib/i18n/format.ts";
 import type { NativeAccountObservation, TeamAccessData } from "../../lib/control-plane-data.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
+import { fetchTeamPassThrough } from "./team-socket-diagnostics.mjs";
 
 const expectedObservationFailures = new WeakMap<Page, string[]>();
 export function consumeExpectedObservationFailure(page: Page, message: ConsoleMessage) {
@@ -29,7 +30,7 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   const writes: string[] = [];
   page.on("request", request => { if (new URL(request.url()).pathname.startsWith("/api/team") && !["GET", "HEAD"].includes(request.method())) writes.push(request.method()); });
   await page.route("**/api/team", async route => {
-    const response = await route.fetch();
+    const response = await fetchTeamPassThrough(route, page);
     const data = await response.json() as TeamAccessData;
     const member = data.members.find(row => row.user_id === userId)!;
     expect(member.state).toBe("ACTIVE");
