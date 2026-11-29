@@ -8,6 +8,26 @@ const usesMono = (target: Locator) =>
     elements.map((element) => /mono/iu.test(getComputedStyle(element).fontFamily)),
   );
 
+// Interface labels use the sans stack, which is the Arabic font under [lang="ar"], and Arabic letters keep joined (DESIGN.md Typography).
+export async function expectInterfaceFont(locale: "en" | "ar", targets: Record<string, Locator>) {
+  for (const [name, target] of Object.entries(targets)) {
+    const fonts = await target.evaluateAll((elements) =>
+      elements.map((element) => {
+        const style = getComputedStyle(element);
+        return { family: style.fontFamily, spacing: style.letterSpacing };
+      }),
+    );
+    expect(fonts.length, name).toBeGreaterThan(0);
+    for (const font of fonts) {
+      expect(font.family, name).not.toMatch(/mono/iu);
+      if (locale === "ar") {
+        expect(font.family, name).toMatch(/Noto Sans Arabic/u);
+        expect(font.spacing, name).toBe("normal");
+      }
+    }
+  }
+}
+
 export async function captureTenantDesign(
   page: Page,
   testInfo: TestInfo,
