@@ -306,14 +306,15 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
             const { operation } = await accepted.json();
             assert.equal(operation.type, "SYNC_GROUPS");
             assert.equal(operation.state, "QUEUED");
+            const providerGroups = [
+              { JID: "10001@g.us", Name: "Alpha group", ParticipantCount: 0 },
+              { JID: "10002@g.us", Name: "Beta group", ParticipantCount: 0 },
+            ];
             const providerResponses = new Map([
               [`GET ${workerOrigin}/api/sessions/${providerSession}`, {
                 name: providerSession, status: "WORKING", engine: { engine: "GOWS" },
               }],
-              [`GET ${workerOrigin}/api/${providerSession}/groups?limit=100&offset=0`, [
-                { id: "10001@g.us", name: "Alpha group", participants: [] },
-                { id: "10002@g.us", name: "Beta group", participants: [] },
-              ]],
+              [`GET ${workerOrigin}/api/${providerSession}/groups?limit=100&offset=0&exclude=participants`, providerGroups],
               [`GET ${workerOrigin}/api/sessions/${providerSession}/me`, { id: "12025550131@c.us" }],
             ]);
             const providerCalls = [];
@@ -327,7 +328,9 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
             const repository = new ConnectionOperationRepository(new Pool({
               connectionString: connectorWorkerUrl, options: "-c role=wasalx_connector_worker", max: 2,
             }));
+            const previousRecipientScope = process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
             try {
+              process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = JSON.stringify(providerGroups.map(({ JID }) => JID));
               const worker = new ConnectionOperationProcessor(repository, {
                 resolve: async (reference) => {
                   resolvedReferences.push(reference);
@@ -346,15 +349,18 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
               assert.deepEqual(completed.rows, [{ state: "SUCCEEDED", error_code: null }], diagnostics);
               assert.equal(drain.succeeded, 1);
             } finally {
+              if (previousRecipientScope === undefined) delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
+              else process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = previousRecipientScope;
               provider.mock.restore();
               await repository.close();
             }
             const synced = await winner.request.get(connectionList);
             assert.equal(synced.status(), 200);
             const discovered = await synced.json();
-            assert.deepEqual(discovered.map(({ name, external_group_id }) => [name, external_group_id]), [
-              ["Alpha group", "10001@g.us"], ["Beta group", "10002@g.us"],
-            ]);
+            assert.deepEqual(
+              discovered.map(({ name, external_group_id }) => [name, external_group_id]),
+              providerGroups.map(({ Name, JID }) => [Name, JID]),
+            );
             const groupIds = [...discovered.map(({ id }) => id), otherGroupId];
             for (const [query, ids] of [
               ["?limit=200", groupIds],
