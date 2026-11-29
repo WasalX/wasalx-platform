@@ -2511,7 +2511,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await mobilePage.waitForURL((url) => url.pathname.startsWith("/desktop"));
       assert.equal(await mobilePage.evaluate(() => JSON.parse(localStorage.getItem("forceDesktopApp") ?? "false")), true);
       await mobilePage.locator("#user-menu").click();
-      await mobilePage.getByRole("button", { name: "Continue to mobile", exact: true }).click();
+      const avatarMenu = mobilePage.locator("#user-menu-popover");
+      await expect(avatarMenu.getByText("Continue to mobile", { exact: true })).toHaveCount(1);
+      await avatarMenu.getByRole("link", { name: "Continue to mobile", exact: true }).click();
       await mobilePage.waitForURL((url) => url.pathname.startsWith("/mobile"));
       assert.equal(await mobilePage.evaluate(() => JSON.parse(localStorage.getItem("forceDesktopApp") ?? "false")), false);
       await mobilePage.goto(`${zammadOrigin}/mobile/account`, { waitUntil: "domcontentloaded" });

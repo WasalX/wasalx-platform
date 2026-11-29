@@ -1,8 +1,8 @@
 {
   "repository": "WasalX/wasalx-zammad-addon",
-  "commit": "21cfad350f812d63eb5069d9305fe1c6439bfae2",
-  "reference": "WasalX/wasalx-zammad-addon@21cfad350f812d63eb5069d9305fe1c6439bfae2",
-  "packageVersion": "0.5.93",
-  "packageSha256": "ae8b6fd87319ade267be58fe088980ca21be6fa41647271eb4f9e3e5903a22d2",
+  "commit": "c46a7ea40bc002b3d38ae1fb57ce0a5a2eece7dc",
+  "reference": "WasalX/wasalx-zammad-addon@c46a7ea40bc002b3d38ae1fb57ce0a5a2eece7dc",
+  "packageVersion": "0.5.96",
+  "packageSha256": "ac7b7e91b892ef6e8e8c7b6a0c54b6f32ec31cbb718f3d88e3ed4d6f2e5ae41c",
   "upstreamRevision": "d3f316a4002e123dfb0a7b71712d23434c073178"
 }
