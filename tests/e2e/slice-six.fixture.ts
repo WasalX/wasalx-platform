@@ -290,13 +290,23 @@ export function registerSliceSixJourneys(
         active: true,
         timezone: "America/New_York",
       };
+      const afterHoursGroup = {
+        id: "34",
+        name: "Night desk",
+        active: true,
+        serviceIdentityCanCreate: true,
+      };
       const calendarWrites: unknown[] = [];
       await page.route("**/api/zammad/routing-catalogs", async (route) => {
         const upstream = await route.fetch();
         const catalog = await upstream.json();
         await route.fulfill({
           response: upstream,
-          json: { ...catalog, calendars: [...catalog.calendars, calendar] },
+          json: {
+            ...catalog,
+            groups: [...catalog.groups, afterHoursGroup],
+            calendars: [...catalog.calendars, calendar],
+          },
         });
       });
       await page.route(`**${bindingPath}`, async (route) => {
@@ -312,6 +322,8 @@ export function registerSliceSixJourneys(
         calendarWrites.push([
           input.businessHoursMode,
           input.businessHoursCalendarId,
+          input.afterHoursZammadGroupId,
+          input.afterHoursAcknowledgementTemplate,
         ]);
         if (revisions.length === 1)
           return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
@@ -348,13 +360,21 @@ export function registerSliceSixJourneys(
           name: t("tenant.group.configuration.footer.save"),
           exact: true,
         });
+        const businessHours = dialog.locator("#group-business-hours");
+        const afterHoursDestination = dialog.locator(
+          "#group-after-hours-zammad",
+        );
+        const afterHoursAcknowledgement = dialog.locator(
+          "#group-after-hours-acknowledgement",
+        );
         const edit = async () => {
           await configure.click();
           await state.selectOption("DRAFT");
           await name.fill("Slice Six Group Binding");
-          await dialog
-            .locator("#group-business-hours")
-            .selectOption("ZAMMAD_CALENDAR");
+          await businessHours.selectOption("ALWAYS");
+          await expect(afterHoursDestination).toHaveCount(0);
+          await expect(afterHoursAcknowledgement).toHaveCount(0);
+          await businessHours.selectOption("ZAMMAD_CALENDAR");
           await dialog
             .locator("#group-business-hours-calendar")
             .fill(calendar.name);
@@ -365,6 +385,16 @@ export function registerSliceSixJourneys(
             option.getByText(calendar.timezone, { exact: true }),
           ).toBeVisible();
           await option.click();
+          await expect(afterHoursAcknowledgement).toHaveAttribute(
+            "aria-describedby",
+            "group-after-hours-help",
+          );
+          await expect(dialog.locator("#group-after-hours-help")).toHaveText(
+            t("tenant.group.configuration.routing.afterHoursHelp"),
+          );
+          await afterHoursDestination.fill(afterHoursGroup.name);
+          await dialog.getByRole("option", { name: /Night desk/u }).click();
+          await afterHoursAcknowledgement.fill("We are closed now.");
         };
         await edit();
         expectFailure(page, bindingPath, 409);
@@ -404,8 +434,30 @@ export function registerSliceSixJourneys(
         expect(keys[1]).toBeTruthy();
         expect(keys[1]).not.toBe(keys[0]);
         expect(calendarWrites).toEqual([
-          ["ZAMMAD_CALENDAR", calendar.id],
-          ["ZAMMAD_CALENDAR", calendar.id],
+          ["ZAMMAD_CALENDAR", calendar.id, afterHoursGroup.id, "We are closed now."],
+          ["ZAMMAD_CALENDAR", calendar.id, afterHoursGroup.id, "We are closed now."],
+        ]);
+
+        await dialog
+          .getByRole("button", {
+            name: t("tenant.group.routing.clear", {
+              field: t("tenant.group.configuration.routing.afterHoursDestination"),
+            }),
+            exact: true,
+          })
+          .click();
+        await afterHoursAcknowledgement.fill("");
+        await save.click();
+        await expect(
+          dialog.getByText(t("tenant.group.configuration.saved"), {
+            exact: true,
+          }),
+        ).toBeVisible();
+        expect(calendarWrites[2]).toEqual([
+          "ZAMMAD_CALENDAR",
+          calendar.id,
+          null,
+          null,
         ]);
 
         const teamName = "Riyadh Operations";

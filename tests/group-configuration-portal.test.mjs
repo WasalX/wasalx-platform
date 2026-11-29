@@ -40,6 +40,8 @@ test("group configuration drawer exposes the complete v1 binding surface and rec
     "group-assignment",
     "group-fixed-owner",
     "group-sla",
+    "group-after-hours-zammad",
+    "group-after-hours-acknowledgement",
     "group-acknowledgement",
     "group-agent-identity-placement",
     "group-agent-prefix",
