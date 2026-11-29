@@ -759,6 +759,47 @@ try{
   assert.deepEqual(appIdentity.rows,[{
     current_user:"wasalx_runtime",is_superuser:false,bypasses_rls:false,app_member:true,
   }]);
+  const afterHoursTenant = "10000000-0000-4000-8000-000000000001";
+  const afterHoursBinding = "15000000-0000-4000-8000-000000000001";
+  await assert.rejects(
+    () => tenant(afterHoursTenant, () => app.query(
+      "UPDATE group_bindings SET after_hours_zammad_group_id='3' WHERE id=$1", [afterHoursBinding],
+    )),
+    (error) => error.code === "23514" && error.constraint === "group_bindings_after_hours_requires_calendar",
+  );
+  await app.query("BEGIN");
+  try {
+    await app.query("SELECT set_config('app.tenant_id',$1,true)", [afterHoursTenant]);
+    const { rows: [legacy] } = await app.query(
+      "SELECT revision,after_hours_zammad_group_id,after_hours_acknowledgement_template FROM group_bindings WHERE id=$1",
+      [afterHoursBinding],
+    );
+    assert.equal(Number(legacy.revision), 1);
+    assert.equal(legacy.after_hours_zammad_group_id, null);
+    assert.equal(legacy.after_hours_acknowledgement_template, null);
+    const record = "SELECT app.record_group_binding_version($1,$2,NULL,$3)";
+    await app.query(record, [afterHoursBinding, 1, "legacy-hours"]);
+    assert.equal((await app.query(
+      `UPDATE group_bindings SET business_hours_mode='ZAMMAD_CALENDAR',business_hours_calendar_id='5',
+        after_hours_zammad_group_id='3',after_hours_acknowledgement_template='After hours {{tickets}}',revision=2
+        WHERE id=$1 AND revision=1`,
+      [afterHoursBinding],
+    )).rowCount, 1);
+    await app.query(record, [afterHoursBinding, 2, "after-hours"]);
+    const { rows: versions } = await app.query(
+      `SELECT snapshot,(snapshot_sha256=encode(digest(snapshot::text,'sha256'),'hex')) AS hash_valid
+         FROM group_binding_versions WHERE group_binding_id=$1 ORDER BY revision`,
+      [afterHoursBinding],
+    );
+    assert.equal(versions.length, 2);
+    assert.ok(versions.every(({ hash_valid }) => hash_valid));
+    assert.equal(versions[0].snapshot.afterHoursZammadGroupId, undefined);
+    assert.equal(versions[0].snapshot.afterHoursAcknowledgementTemplate, undefined);
+    assert.equal(versions[1].snapshot.afterHoursZammadGroupId, "3");
+    assert.equal(versions[1].snapshot.afterHoursAcknowledgementTemplate, "After hours {{tickets}}");
+  } finally {
+    await app.query("ROLLBACK");
+  }
   const workerIdentity=await connectorWorker.query(`SELECT current_user,session_user,role.rolsuper AS is_superuser,
     role.rolbypassrls AS bypasses_rls,
     pg_has_role(current_user,'wasalx_connector_worker','MEMBER') AS worker_member,

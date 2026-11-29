@@ -59,6 +59,7 @@ export type ZammadRoutingCatalog = {
 
 export type ZammadRoutingSelection = {
   zammadGroupId: string;
+  afterHoursZammadGroupId?: string;
   assignmentMode: string;
   fixedOwnerId: string | null;
   slaPolicyId: string | null;
@@ -105,6 +106,12 @@ export class ZammadRoutingCatalogService {
     else {
       if (!group.active) blockers.push("the selected Zammad group is inactive");
       if (!group.serviceIdentityCanCreate) blockers.push("the WasalX service identity cannot create tickets in the selected Zammad group");
+    }
+    if (selection.afterHoursZammadGroupId) {
+      const afterHoursGroup = catalog.groups.find((item) => item.id === selection.afterHoursZammadGroupId);
+      if (!afterHoursGroup) blockers.push("the selected after-hours Zammad group no longer exists");
+      else if (!afterHoursGroup.active) blockers.push("the selected after-hours Zammad group is inactive");
+      else if (!afterHoursGroup.serviceIdentityCanCreate) blockers.push("the WasalX service identity cannot create tickets in the selected after-hours Zammad group");
     }
     if (selection.assignmentMode === "fixed_owner") {
       const owner = catalog.owners.find((item) => item.id === selection.fixedOwnerId);

@@ -11,6 +11,7 @@ const message={provider:'waha',connectionId:'connection',eventId:'provider-sourc
 function flow(kind,text='Feedback {{case.transition}}',reaction=false){return{schemaVersion:1,kind:'TICKET_EVENT',name:'Case feedback',event:kind,start:'send',maxSteps:4,nodes:[reaction?{id:'send',type:'reaction',emoji:'✅',quote:'ORIGINAL',next:'done'}:{id:'send',type:'send_text',text,quote:'ORIGINAL',next:'done'},{id:'done',type:'end'}]};}
 function database({mode='CUSTOM',kind='reference_received',initial='OPEN',reaction=false}={}){
  const executions=[],deliveries=[],queries=[],links=new Set(),disclosures=[];
+ let correlationExists=initial!=='NONE';
  const state={mode,initial,closed:false,blocked:false,stale:false,eligible:true,commandHeld:false,stored:null,version:'version-old',flow:flow(kind,undefined,reaction)};
  const correlation={id:'correlation',group_binding_id:'binding',zammad_ticket_id:'42',zammad_ticket_number:'1042',normalized_reference:'REF123',state:initial,generation:1,original_external_message_id:'original',whatsapp_group_id:'group',connection_id:'connection',external_group_id:'fixture-0019@example.test',group_name:'Support',provider:'WAHA'};
  const result=rows=>({rows,rowCount:rows.length});
@@ -31,15 +32,15 @@ function database({mode='CUSTOM',kind='reference_received',initial='OPEN',reacti
   if(sql.includes('execution.id AS execution_id'))return result(executions.filter(row=>row.event==='ticket_closed'&&row.state==='PENDING').map(row=>({...correlation,execution_id:row.id,mode:row.mode,flow_version_id:row.flow_version_id,eligible:state.eligible})));
   if(sql.startsWith('UPDATE zammad_ticket_state_events')||sql.trimStart().startsWith('UPDATE zammad_ticket_state_events')){state.stored.processing_state=values[0];state.stored.correlations_updated=values[1];return result([{...state.stored}]);}
   if(sql.includes('INSERT INTO audit_events'))return result([{}]);
-  if(sql.startsWith('SELECT zammad_ticket_id FROM case_correlations'))return result(initial==='NONE'?[]:[correlation]);
+  if(sql.startsWith('SELECT zammad_ticket_id FROM case_correlations'))return result(correlationExists?[correlation]:[]);
   if(sql.includes('SELECT normalized_reference FROM case_correlations'))return result([correlation]);
-  if(sql.includes('SELECT id,zammad_ticket_id,zammad_ticket_number,state,generation'))return result(initial==='NONE'?[]:[correlation]);
+  if(sql.includes('SELECT id,zammad_ticket_id,zammad_ticket_number,state,generation'))return result(correlationExists?[correlation]:[]);
   if(sql.startsWith('SELECT 1 FROM message_links'))return result(links.has(values[2])?[{}]:[]);
   if(sql.includes('SELECT id,generation'))return result([]);
-  if(sql.includes('INSERT INTO case_correlations')){correlation.state='OPEN';return result([correlation]);}
+  if(sql.includes('INSERT INTO case_correlations')){correlationExists=true;correlation.state='OPEN';correlation.after_hours_acknowledgement_template=values[12];if(values[12])correlation.original_external_message_id=values[5];return result([correlation]);}
   if(sql.includes('UPDATE case_correlations')){correlation.state='OPEN';return result([{}]);}
   if(sql.startsWith('INSERT INTO message_links')){links.add(values[2]);return result([{}]);}
-  if(sql.includes('SELECT binding.whatsapp_group_id'))return result([{whatsapp_group_id:'group',original_external_message_id:'original'}]);
+  if(sql.includes('SELECT binding.whatsapp_group_id'))return result([correlation]);
   if(sql.startsWith('SELECT mode,flow_version_id'))return result(state.mode==='LEGACY'?[]:[{mode:state.mode,flow_version_id:state.mode==='CUSTOM'?state.version:null}]);
   if(sql.startsWith('SELECT id,tenant_id,correlation_id'))return result(executions.filter(row=>row.correlation_id===values[1]&&row.event===values[2]&&row.source_sha256===values[3]));
   if(sql.includes('INSERT INTO ticket_event_executions')){const row={id:'execution-'+executions.length,tenant_id:values[0],correlation_id:values[1],event:values[2],source_sha256:values[3],mode:values[4],flow_version_id:values[5],state:'PENDING'};executions.push(row);return result([row]);}
@@ -106,6 +107,35 @@ test('CUSTOM and OFF suppress ordinary ACK but preserve one-time disclosure and 
   assert.equal(db.deliveries.at(-1).body,'External action result');
  }
 });
+test("after-hours opening acknowledgement stays pinned and queues one outbox delivery on replay", async () => {
+  const db = database({ initial: "NONE", mode: "CUSTOM" });
+  const repo = new InboundRepository({ connect: async () => db.client });
+  const template = "After hours {{tickets}}";
+  const first = await repo.correlate(event, context, message, "REF123", {
+    ...actions,
+    create: async () => ({ id: "42", number: "1042", afterHoursAcknowledgementTemplate: template }),
+  });
+  assert.equal(first.afterHoursAcknowledgementTemplate, template);
+  assert.equal(db.deliveries.length, 0);
+  assert.equal(db.executions[0].mode, "LEGACY");
+
+  const replay = await repo.correlate(event, context, message, "REF123", {
+    ...actions,
+    create: async () => assert.fail("A replay must reuse the saved opening"),
+  });
+  assert.equal(replay.afterHoursAcknowledgementTemplate, template);
+  const id = await repo.enqueueAcknowledgement(event, context, message, "After hours 1042", ["42"], null);
+  assert.equal(await repo.enqueueAcknowledgement(event, context, message, "Changed text", ["42"], null), id);
+  assert.deepEqual(db.deliveries.map(({ body, custom }) => ({ body, custom })), [
+    { body: "After hours 1042", custom: false },
+  ]);
+  assert.equal(db.executions[0].state, "APPLIED");
+
+  const followUp = await repo.correlate(event, context, { ...message, messageId: "follow-up" }, "REF123", actions);
+  assert.equal(followUp.afterHoursAcknowledgementTemplate, undefined);
+  assert.equal(db.deliveries.at(-1).body, "Feedback APPENDED");
+});
+
 test('legacy ACK bytes are unchanged and completion happens in its transaction',async()=>{
  const db=database({mode:'LEGACY'}),repo=new InboundRepository({connect:async()=>db.client});
  await repo.correlate(event,context,message,'REF123',actions);assert.equal(db.executions[0].state,'PENDING');

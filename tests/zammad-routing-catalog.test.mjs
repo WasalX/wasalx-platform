@@ -103,6 +103,21 @@ test("activation validation rejects inaccessible groups and stale dependent sele
   assert.deepEqual(reads, [{ actualTenantId: tenantId, refresh: true }]);
 });
 
+test("activation requires ticket creation permission for the after-hours group", async () => {
+  const service = new ZammadRoutingCatalogService({}, {});
+  service.get = async () => ({
+    groups: [
+      { id: "2", active: true, serviceIdentityCanCreate: true },
+      { id: "3", active: true, serviceIdentityCanCreate: false },
+    ],
+    calendars: [{ id: "5", active: true }],
+  });
+  assert.deepEqual(await service.verifySelection(tenantId, {
+    zammadGroupId: "2", afterHoursZammadGroupId: "3", assignmentMode: "zammad_auto",
+    fixedOwnerId: null, slaPolicyId: null, businessHoursMode: "ZAMMAD_CALENDAR", businessHoursCalendarId: "5",
+  }), ["the WasalX service identity cannot create tickets in the selected after-hours Zammad group"]);
+});
+
 test("routing catalog endpoint and portal BFF use tenant permissions and no-store responses", async () => {
   const controller = await readFile(new URL("../services/control-api/src/zammad-routing-catalog.controller.ts", import.meta.url), "utf8");
   const route = await readFile(new URL("../app/api/zammad/routing-catalogs/route.ts", import.meta.url), "utf8");

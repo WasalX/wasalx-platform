@@ -642,6 +642,133 @@ for (const [participant,reprocess] of [["12025550132@c.us",false],["987654321@li
   }finally{globalThis.fetch=originalFetch}
 });
 
+test("new group cases follow the selected Zammad calendar and fall back with a trace", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-03-08T05:00:00Z") });
+  const groupId = "447700900001@g.us";
+  const context = {
+    bindingId: "binding-1", groupId, groupName: "Support", zammadGroup: "2",
+    defaultPriority: "high", assignmentMode: "fixed_owner", fixedOwnerId: "19",
+    slaPolicyId: "4", businessHoursMode: "ZAMMAD_CALENDAR", businessHoursCalendarId: "5",
+    afterHoursZammadGroupId: "3", afterHoursAcknowledgementTemplate: "After hours {{tickets}}",
+    acknowledgementTemplate: "Received {{tickets}}", maxIdentifiers: 20, ruleVersion: 1,
+    zammadBaseUrl: "https://zammad.example", zammadSecretReference: "secret://zammad",
+    rules: [{ id: "ref", name: "Reference", matcherType: "exact_length", digitLength: 10, pattern: "", priority: 1, enabled: true }],
+  };
+  const selected = {
+    id: 5, timezone: "America/New_York",
+    business_hours: { sat: { active: true, timeframes: [["23:30", "23:45"]] } },
+    public_holidays: {},
+  };
+  const decoy = {
+    id: 6, timezone: "UTC",
+    business_hours: { sun: { active: true, timeframes: [["00:00", "23:59"]] } },
+    public_holidays: {},
+  };
+  let calendars = [decoy, selected];
+  let requests = 0;
+  let nextEvent;
+  let customerLogin;
+  let append = false;
+  const created = [], acknowledgements = [], logs = [];
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  t.mock.method(process.stderr, "write", (text, ...args) => {
+    if (!String(text).includes('"event":"inbound.business_hours_unavailable"')) return stderrWrite(text, ...args);
+    logs.push(JSON.parse(String(text)));
+    return true;
+  });
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    const url = new URL(input);
+    switch (url.pathname) {
+      case "/api/v1/wasalx/service/catalog":
+        requests++;
+        assert.equal(init.headers.authorization, "Token token=synthetic");
+        return Response.json({ calendars });
+      case "/api/v1/users/search":
+        customerLogin = url.searchParams.get("query").slice("login:".length);
+        return Response.json([{ id: 7, login: customerLogin, firstname: "Customer", lastname: "" }]);
+      case "/api/v1/users/7":
+        return Response.json({ id: 7, login: customerLogin, firstname: "Customer", lastname: "", mobile: "+447700900002" });
+      case "/api/v1/tickets/search":
+      case "/api/v1/ticket_articles/by_ticket/42":
+        return Response.json([]);
+      case "/api/v1/ticket_articles":
+        return Response.json({ id: 88 });
+      case "/api/v1/tickets":
+        assert.equal(init.method, "POST");
+        created.push(JSON.parse(init.body));
+        return Response.json({ id: 42, number: "1042" });
+      default:
+        assert.fail("Unexpected Zammad request: " + url.pathname);
+    }
+  });
+  const processor = new InboundProcessor({
+    claim: async () => [nextEvent],
+    context: async () => context,
+    normalize: async () => "new",
+    linkZammadCustomer: async () => {},
+    correlate: async (_event, _context, _message, _ref, actions) => {
+      if (!append) return actions.create("correlation");
+      await actions.append("42");
+      return { id: "42", number: "1042" };
+    },
+    enqueueAcknowledgement: async (_event, _context, _message, text) => {
+      acknowledgements.push(text);
+      return "delivery";
+    },
+    complete: async (_event, _lease, status) => assert.equal(status, "PROCESSED"),
+    fail: async (_event, _lease, _retryable, error) => assert.fail(error),
+  }, { resolve: async () => ({ token: "synthetic" }) });
+  async function receive(instant, id) {
+    nextEvent = {
+      id, tenantId: "tenant", connectionId: "connection", provider: "waha",
+      providerEventId: id, eventType: "message", attempts: 1, receivedAt: instant,
+      payload: { event: "message", payload: {
+        id, chatId: groupId, participant: "447700900002@c.us", body: "Order 1234567890",
+        source: "app", fromMe: false, timestamp: Date.parse(instant) / 1_000,
+      } },
+    };
+    assert.deepEqual(await processor.drainTenant("tenant"), { events: 1, acknowledgements: 1 });
+  }
+
+  await receive("2026-03-08T04:31:00Z", "after-open");
+  await receive("2026-03-08T04:46:00Z", "after-close");
+  assert.deepEqual(created.map((ticket) => ticket.group_id), [2, 3]);
+  assert.deepEqual(created.map((ticket) => ticket.owner_id), [19, undefined]);
+  assert.deepEqual(acknowledgements, ["Received 1042", "After hours 1042"]);
+  assert.equal(requests, 1);
+  for (const ticket of created) {
+    assert.equal(ticket.wasalx_business_hours_calendar_id, "5");
+    assert.equal(ticket.wasalx_sla_policy_id, "4");
+  }
+
+  t.mock.timers.setTime(Date.parse("2026-03-08T05:00:30Z"));
+  calendars = [decoy, { id: 5, timezone: selected.timezone }];
+  append = true;
+  await receive("2026-03-08T04:47:00Z", "follow-up");
+  assert.equal(created.length, 2);
+  assert.equal(requests, 1);
+  assert.equal(acknowledgements.at(-1), "Received 1042");
+
+  append = false;
+  await receive("2026-03-08T04:48:00Z", "metadata-only-calendar");
+  assert.equal(requests, 2);
+  assert.equal(created.at(-1).group_id, 2);
+  assert.equal(acknowledgements.at(-1), "Received 1042");
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].event, "inbound.business_hours_unavailable");
+  assert.equal(logs[0].event_id, "metadata-only-calendar");
+  assert.match(logs[0].trace_id, /^[a-f0-9]{32}$/u);
+
+  delete context.afterHoursZammadGroupId;
+  delete context.afterHoursAcknowledgementTemplate;
+  await receive("2026-03-08T04:49:00Z", "after-hours-unset");
+  assert.equal(requests, 2);
+  assert.equal(created.at(-1).group_id, 2);
+  assert.equal(created.at(-1).wasalx_sla_policy_id, "4");
+  assert.equal(acknowledgements.at(-1), "Received 1042");
+  assert.equal(logs.length, 1);
+});
+
 test("manual provider messages appended to existing cases carry the canonical feedback-loop marker",async()=>{
   const event={id:"event-manual",tenantId:"tenant-a",connectionId:"c1",provider:"waha",providerEventId:"evt-manual",eventType:"message",attempts:1,payload:{event:"message.any",payload:{id:"manual-message-1",from:"447700900001@g.us",participant:"447700900007@c.us",body:"Update 1234567890",fromMe:true,source:"app",timestamp:1_700_000_000}}};
   const context={bindingId:"binding-1",groupId:"447700900001@g.us",connectionName:"Operations line",connectionPhone:"+12025550133",zammadGroup:"Operations",acknowledgementTemplate:"{{tickets}}",maxIdentifiers:20,agentPrefix:"Agent",ruleVersion:1,zammadBaseUrl:"https://zammad.example",zammadSecretReference:"secret://zammad",rules:[{id:"rule-1",name:"Ten digits",matcherType:"exact_length",pattern:"",prefix:null,digitLength:10,priority:1,enabled:true,version:1}]};

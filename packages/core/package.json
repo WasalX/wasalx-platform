@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./business-hours": {
+      "types": "./dist/business-hours.d.ts",
+      "default": "./dist/business-hours.js"
+    },
     "./display-time-zone": {
       "types": "./dist/display-time-zone.d.ts",
       "default": "./dist/display-time-zone.js"

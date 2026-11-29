@@ -50,6 +50,23 @@ test("concurrent activation constraint becomes an actionable conflict without hi
   await assert.rejects(() => controller.bind(request, groupId, "bind-other", binding), result => result === error);
 });
 
+test("after-hours settings identify an invalid group row", async () => {
+  const controller = new GroupsController({
+    withTenant: async () => assert.fail("Invalid group settings must never reach the database"),
+  }, readyCatalogs);
+  const binding = { ruleSetId, zammadGroupId: "2", acknowledgementTemplate: "Received", agentPrefix: "Support", expectedRevision: 0 };
+  for (const afterHours of [
+    { afterHoursZammadGroupId: "3" },
+    { businessHoursMode: "ZAMMAD_CALENDAR", businessHoursCalendarId: "5", afterHoursZammadGroupId: "group-name" },
+    { businessHoursMode: "ZAMMAD_CALENDAR", businessHoursCalendarId: "5", afterHoursAcknowledgementTemplate: "bad\u0000value" },
+  ]) {
+    await assert.rejects(
+      () => controller.bind(request, groupId, "invalid-after-hours", { ...binding, ...afterHours }),
+      (error) => error instanceof BadRequestException && error.message.includes(groupId),
+    );
+  }
+});
+
 test("group activation fails closed when any runtime dependency is not ready", async () => {
   const client = {
     async query(sql) {

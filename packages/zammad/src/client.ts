@@ -1,3 +1,5 @@
+import type { BusinessCalendar, CalendarWeekday } from "../../core/src/business-hours.js";
+
 export type ZammadAttachment={filename:string;data:string;"mime-type":string};
 export type ZammadAttachmentContent={bytes:Uint8Array;mimeType:string};
 export type ZammadArticlePreferences={wasalx_origin?:"provider"|"bot";wasalx_external_message_id?:string;wasalx_mutation_event_id?:string;wasalx_mutation_kind?:"EDITED"|"REVOKED";wasalx_mutation_target_message_id?:string;wasalx_bot_delivery_key?:string;wasalx_group_command_key?:string;wasalx_handoff_key?:string};
@@ -28,7 +30,46 @@ export function formatZammadTicketTitle(input:ZammadTicketTitleInput){
 export class ZammadClient{
   private readonly config:Config;
   constructor(config:Config){this.config=config}
-  private async request<T>(path:string,init:RequestInit={}):Promise<T>{await this.config.beforeRequest?.();const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),15_000);try{const response=await fetch(new URL(path,this.config.baseUrl),{...init,headers:{authorization:`Token token=${this.config.token}`,"content-type":"application/json",...init.headers},redirect:"error",signal:controller.signal});if(!response.ok)throw new ZammadError(`Zammad request failed (${response.status})`,response.status===408||response.status===429||response.status>=500,response.status);return response.json() as Promise<T>}catch(error){if(error instanceof ZammadError)throw error;throw new ZammadError("Zammad request timed out or the network was unavailable",true)}finally{clearTimeout(timeout)}}
+  private async request<T>(path: string, init: RequestInit = {}, maxResponseBytes?: number): Promise<T> {
+    await this.config.beforeRequest?.();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const response = await fetch(new URL(path, this.config.baseUrl), {
+        ...init,
+        headers: { authorization: `Token token=${this.config.token}`, "content-type": "application/json", ...init.headers },
+        redirect: "error",
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new ZammadError(`Zammad request failed (${response.status})`,
+          response.status === 408 || response.status === 429 || response.status >= 500, response.status);
+      }
+      if (maxResponseBytes === undefined) return response.json() as Promise<T>;
+      if (!response.body || Number(response.headers.get("content-length")) > maxResponseBytes) {
+        throw new ZammadError("Zammad response size is outside the allowed range", false);
+      }
+      const bytes = await boundedAttachmentBody(response.body, maxResponseBytes);
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as T;
+    } catch (error) {
+      if (error instanceof ZammadError) throw error;
+      throw new ZammadError("Zammad request timed out or the network was unavailable", true);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  async businessCalendar(id: string): Promise<BusinessCalendar> {
+    const catalog = await this.request<unknown>("/api/v1/wasalx/service/catalog", {}, 1_048_576);
+    if (!zammadRecord(catalog) || !Array.isArray(catalog.calendars)) {
+      throw new ZammadError("Zammad calendar catalog is invalid", false);
+    }
+    const record = catalog.calendars.find(
+      (item): item is Record<string, unknown> => zammadRecord(item)
+        && (item.id === id || (typeof item.id === "number" && String(item.id) === id)),
+    );
+    return parseBusinessCalendar(record);
+  }
+
   async routingTargets():Promise<ZammadRoutingTargets>{
     const [currentUser,groups,users]=await Promise.all([this.request<Record<string,unknown>>("/api/v1/users/me"),this.pages("/api/v1/groups"),this.pages("/api/v1/users")]);
     const permissions=zammadGroupPermissions(currentUser.group_ids);const serviceId=zammadPositiveId(currentUser.id);
@@ -156,6 +197,54 @@ export class ZammadClient{
 
 function zammadGroupPermissions(value:unknown){const result=new Map<string,string[]>();if(!zammadRecord(value))return result;for(const[idValue,permissionValue]of Object.entries(value)){const id=zammadPositiveId(idValue);if(id&&Array.isArray(permissionValue))result.set(id,permissionValue.filter((item):item is string=>typeof item==="string"))}return result}
 function zammadPositiveId(value:unknown){const result=String(value??"");return/^[1-9]\d{0,9}$/u.test(result)?result:null}
+const calendarDays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+const calendarTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u;
+
+function parseBusinessCalendar(record: Record<string, unknown> | undefined): BusinessCalendar {
+  const invalid = () => new ZammadError("Zammad calendar schedule is unavailable or invalid", false);
+  if (!record || record.active === false) throw invalid();
+  const { timezone, business_hours, public_holidays } = record;
+  if (typeof timezone !== "string" || !/^[a-z][a-z0-9_+/-]*$/iu.test(timezone)
+    || !zammadRecord(business_hours) || !zammadRecord(public_holidays)) throw invalid();
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: timezone });
+  } catch {
+    throw invalid();
+  }
+
+  const workingHours: BusinessCalendar["workingHours"] = {};
+  for (const [weekday, value] of Object.entries(business_hours)) {
+    if (!calendarDays.includes(weekday as CalendarWeekday) || !zammadRecord(value)
+      || typeof value.active !== "boolean") throw invalid();
+    if (!value.active) continue;
+    if (!Array.isArray(value.timeframes)) throw invalid();
+    workingHours[weekday as CalendarWeekday] = value.timeframes.map((interval) => {
+      if (!Array.isArray(interval) || interval.length !== 2) throw invalid();
+      const [start, end] = interval;
+      if (typeof start !== "string" || typeof end !== "string" || !calendarTime.test(start)
+        || (!calendarTime.test(end) && end !== "24:00")) throw invalid();
+      // Zammad stores the end of a business day as 23:59.
+      const exclusiveEnd = end === "23:59" ? "24:00" : end;
+      if (start >= exclusiveEnd) throw invalid();
+      return [start, exclusiveEnd] as const;
+    });
+  }
+  if (!Object.values(workingHours).some((windows) => windows.length)) throw invalid();
+
+  const holidays = new Set<string>();
+  for (const [day, value] of Object.entries(public_holidays)) {
+    if (value === null) continue;
+    if (!zammadRecord(value) || typeof value.active !== "boolean"
+      || (value.removed != null && typeof value.removed !== "boolean")) throw invalid();
+    if (!value.active || value.removed) continue;
+    const date = new Date(day + "T00:00:00Z");
+    if (!/^\d{4}-\d{2}-\d{2}$/u.test(day) || !Number.isFinite(date.getTime())
+      || date.toISOString().slice(0, 10) !== day) throw invalid();
+    holidays.add(day);
+  }
+  return { timeZone: timezone, workingHours, holidays };
+}
+
 function zammadRecord(value:unknown):value is Record<string,unknown>{return Boolean(value)&&typeof value==="object"&&!Array.isArray(value)}
 
 function safeTitlePart(value:string|null|undefined,fallback:string){
