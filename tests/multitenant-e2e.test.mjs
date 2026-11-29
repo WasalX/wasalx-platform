@@ -454,26 +454,41 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
   }
 }
 
+async function withConnectionFixtureTenant(admin, run) {
+  await admin.query("BEGIN");
+  try {
+    await admin.query("SELECT set_config('app.tenant_id', $1, true)", [tenantB]);
+    const result = await run(admin);
+    await admin.query("COMMIT");
+    return result;
+  } catch (error) {
+    await admin.query("ROLLBACK");
+    throw error;
+  }
+}
+
 async function connectionWriteEvidence(admin) {
   const tables = [
     "connections", "provider_sessions", "webhook_routes", "connection_operations",
     "connection_auth_actions", "meta_signup_attempts", "client_routing_integrations", "client_routing_oauth_states",
     "client_routing_sync_jobs", "consent_records", "audit_events",
   ];
-  const { rows: [evidence] } = await admin.query(`SELECT ${tables.map(table =>
-    `(SELECT md5(COALESCE(jsonb_agg(to_jsonb(effect) ORDER BY id), '[]')::text)
-        FROM ${table} effect WHERE tenant_id=$1) AS ${table}`).join(",")}`, [tenantB]);
+  const { rows: [evidence] } = await withConnectionFixtureTenant(admin, client =>
+    client.query(`SELECT ${tables.map(table =>
+      `(SELECT md5(COALESCE(jsonb_agg(to_jsonb(effect) ORDER BY id), '[]')::text)
+          FROM ${table} effect WHERE tenant_id=$1) AS ${table}`).join(",")}`, [tenantB]),
+  );
   return evidence;
 }
 
 async function assertConnectionPagination(admin, context, origin) {
-  await admin.query(`
+  await withConnectionFixtureTenant(admin, client => client.query(`
     INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference,created_at)
     SELECT ('23000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid, $1,
            'Paged connection '||n, 'WAHA', 'GOWS', 'PAUSED', 'secret://fixture/waha',
            statement_timestamp()-interval '1 day'
       FROM generate_series(1,201) AS sequence(n)
-  `, [tenantB]);
+  `, [tenantB]));
   const page = await context.newPage();
   try {
     await page.goto(`${origin}/app?view=connections`);
@@ -490,11 +505,13 @@ async function assertConnectionPagination(admin, context, origin) {
 }
 
 async function assertConnectionLifecycleRace(admin, context, origin) {
-  await admin.query("UPDATE connections SET state='PAUSED' WHERE tenant_id=$1 AND id=$2", [tenantB, connectionB]);
-  await admin.query(`
-    INSERT INTO webhook_routes (tenant_id,connection_id,provider,route_token_sha256,hmac_secret_reference)
-    VALUES ($1,$2,'WAHA',repeat('f',64),'secret://'||$1::uuid::text||'/connections/'||$2::uuid::text||'/webhook')
-  `, [tenantB, connectionB]);
+  await withConnectionFixtureTenant(admin, async client => {
+    await client.query("UPDATE connections SET state='PAUSED' WHERE tenant_id=$1 AND id=$2", [tenantB, connectionB]);
+    await client.query(`
+      INSERT INTO webhook_routes (tenant_id,connection_id,provider,route_token_sha256,hmac_secret_reference)
+      VALUES ($1,$2,'WAHA',repeat('f',64),'secret://'||$1::uuid::text||'/connections/'||$2::uuid::text||'/webhook')
+    `, [tenantB, connectionB]);
+  });
 
   const pages = await Promise.all([context.newPage(), context.newPage()]);
   const bothSubmitted = Promise.withResolvers();
@@ -539,13 +556,13 @@ async function assertConnectionLifecycleRace(admin, context, origin) {
     assert.equal(await loser.button.isDisabled(), true);
     assert.equal(submitted.length, 2);
     assert.ok(submitted.every(Boolean) && new Set(submitted).size === 2);
-    const { rows } = await admin.query(`
+    const { rows } = await withConnectionFixtureTenant(admin, client => client.query(`
       SELECT id,operation_type,state,
              (SELECT count(*)::int FROM audit_events
                WHERE tenant_id=$1 AND target_type='connection' AND target_id=$2::uuid::text
                  AND new_value->>'operation_id'=operation.id::text) AS audited
         FROM connection_operations operation WHERE tenant_id=$1 AND connection_id=$2
-    `, [tenantB, connectionB]);
+    `, [tenantB, connectionB]));
     assert.deepEqual(rows, [{
       id: accepted.operation.id, operation_type: winner.action.toUpperCase(),
       state: "QUEUED", audited: 1,
