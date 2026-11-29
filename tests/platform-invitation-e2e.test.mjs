@@ -97,17 +97,18 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
 
     const platformAuthorizationCount=resources.identity.authorizations.length;
     const platformProviderSession=resources.identity.authorizations.at(-1).sessionId;
-    await signOutDuringRefresh(resources, portalOrigin, context, page, firstPlatform.id, "Sign out of platform operations");
-    await waitFor(()=>resources.identity.logouts.length===1,"platform identity-provider logout");
-    assert.equal(resources.identity.logouts[0].url.searchParams.get("client_id"),"wasalx-platform-portal");
-    assert.equal(resources.identity.logouts[0].url.searchParams.get("post_logout_redirect_uri"),`${portalOrigin}/platform`);
-    assert.equal(resources.identity.logouts[0].sessionId,platformProviderSession);
-    await page.getByRole("heading", { name: "Operational control, without tenant data exposure." }).waitFor();
-    const secondPlatform = await storedSession(context, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
-    assert.notEqual(secondPlatform.id, firstPlatform.id);
-    assert.equal(await resources.redis.exists(`wasalx:platform-portal:session:${firstPlatform.id}`), 0);
-    assert.equal(resources.identity.authorizations.length,platformAuthorizationCount+1);
-    assert.equal(resources.identity.authorizations.at(-1).hadSession,false);
+    await signOutDuringRefresh(resources, portalOrigin, context, page, firstPlatform.id, "Sign out of platform operations", async () => {
+      await waitFor(() => resources.identity.logouts.length === 1, "platform identity-provider logout");
+      assert.equal(resources.identity.logouts[0].url.searchParams.get("client_id"), "wasalx-platform-portal");
+      assert.equal(resources.identity.logouts[0].url.searchParams.get("post_logout_redirect_uri"), `${portalOrigin}/platform`);
+      assert.equal(resources.identity.logouts[0].sessionId, platformProviderSession);
+      await page.getByRole("heading", { name: "Operational control, without tenant data exposure." }).waitFor();
+      const secondPlatform = await storedSession(context, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
+      assert.notEqual(secondPlatform.id, firstPlatform.id);
+      assert.equal(await resources.redis.exists(`wasalx:platform-portal:session:${firstPlatform.id}`), 0);
+      assert.equal(resources.identity.authorizations.length, platformAuthorizationCount + 1);
+      assert.equal(resources.identity.authorizations.at(-1).hadSession, false);
+    });
 
     resources.identity.profile = "expired-invitee";
     await page.goto(`${portalOrigin}/invitations/accept#token=${expiredInvitationToken}`);
@@ -189,11 +190,12 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
         await localized.reload();
         await expect(localized.locator("html")).toHaveAttribute("lang", "ar");
         const logoutCount = resources.identity.logouts.length;
-        await signOutDuringRefresh(resources, portalOrigin, arabic, localized, session.id, arabicPlatformMessages["platform.actions.signOut"]);
-        await waitFor(() => resources.identity.logouts.length === logoutCount + 1, "Arabic platform identity-provider logout");
-        await expect(localized.getByRole("heading", { name: arabicPlatformMessages["platform.hero.title"] })).toBeVisible();
-        const replacement = await storedSession(arabic, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
-        assert.notEqual(replacement.id, session.id);
+        await signOutDuringRefresh(resources, portalOrigin, arabic, localized, session.id, arabicPlatformMessages["platform.actions.signOut"], async () => {
+          await waitFor(() => resources.identity.logouts.length === logoutCount + 1, "Arabic platform identity-provider logout");
+          await expect(localized.getByRole("heading", { name: arabicPlatformMessages["platform.hero.title"] })).toBeVisible();
+          const replacement = await storedSession(arabic, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
+          assert.notEqual(replacement.id, session.id);
+        });
       } finally {
         await arabic.close();
       }
@@ -449,7 +451,7 @@ async function withTenantTransaction(client, run) {
   }
 }
 
-async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, signOutLabel) {
+async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, signOutLabel, assertPlatformReturn) {
   const timeout = 10_000;
   const waitForStep = async (label, pending) => {
     let timer;
@@ -467,6 +469,13 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
   const overviewUrl = `${portalOrigin}/api/platform-console/operations/overview`;
   const isLogoutRedirect = (url) =>
     url.origin === resources.identity.origin && url.pathname === "/protocol/openid-connect/logout";
+  const isPlatformReturn = (url) =>
+    url.origin === portalOrigin && url.pathname === "/platform" && !url.hash;
+  const redactQuery = (href) => {
+    const url = new URL(href);
+    if (url.search) url.search = "?redacted";
+    return url.href;
+  };
   const refreshEntered = Promise.withResolvers();
   const refreshSettled = Promise.withResolvers();
   const releaseRefresh = Promise.withResolvers();
@@ -474,10 +483,13 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
   const releaseNavigation = Promise.withResolvers();
   const postLogoutRequests = [];
   const mainFrameDocuments = new Map();
+  const navigationsAfterCommit = [];
   let loggedOut = false;
+  let platformCommitted = false;
   let logoutRedirectRequest;
   let logoutRedirectContinued = false;
   let logoutRedirectStatus;
+  let logoutRouteRemovalStarted = false;
   let refresh;
   const settleRefresh = (request) => {
     if (request === refresh) refreshSettled.resolve(request.failure());
@@ -505,6 +517,11 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     const navigation = mainFrameDocuments.get(response.request());
     if (navigation) navigation.status = response.status();
   };
+  const trackNavigation = (frame) => {
+    if (frame !== page.mainFrame()) return;
+    if (platformCommitted) navigationsAfterCommit.push(redactQuery(frame.url()));
+    else if (logoutRedirectRequest && isPlatformReturn(new URL(frame.url()))) platformCommitted = true;
+  };
   const holdLogoutRedirect = async (route) => {
     if (logoutRedirectRequest || !route.request().isNavigationRequest()) return route.fallback();
     logoutRedirectRequest = route.request();
@@ -513,8 +530,13 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     await waitForStep("the logout redirect to continue", route.continue());
     logoutRedirectContinued = true;
   };
+  const removeLogoutRoute = () => {
+    logoutRouteRemovalStarted = true;
+    return waitForStep("the logout redirect route to be removed", page.unroute(isLogoutRedirect, holdLogoutRedirect));
+  };
   page.on("request", trackRequest);
   page.on("response", trackResponse);
+  page.on("framenavigated", trackNavigation);
   page.on("requestfailed", settleRefresh);
   page.on("requestfinished", settleRefresh);
   try {
@@ -557,17 +579,24 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     const refreshFailure = await waitForStep("the held overview request to settle", refreshSettled.promise);
     assert.equal(refreshFailure?.errorText, "net::ERR_ABORTED", "Sign-out should abort the held refresh");
     // The old document is already on /platform#tenants.
-    const returnToPlatform = page.waitForURL(
-      (url) => url.origin === portalOrigin && url.pathname === "/platform" && !url.hash,
-      { waitUntil: "commit", timeout },
-    );
+    const returnToPlatform = page.waitForURL(isPlatformReturn, { waitUntil: "commit", timeout });
     releaseNavigation.resolve();
     try {
       await returnToPlatform;
+      assert.deepEqual(postLogoutRequests, [], "Platform requests started after logout");
+      await removeLogoutRoute();
+      await assertPlatformReturn();
     } catch (error) {
-      if (error.name !== "TimeoutError") throw error;
-      const mainFrameUrl = new URL(page.mainFrame().url());
-      if (mainFrameUrl.search) mainFrameUrl.search = "?redacted";
+      if (!platformCommitted && error.name !== "TimeoutError") throw error;
+      const documentSnapshot = platformCommitted
+        ? await waitForStep(
+          "the returned document snapshot",
+          page.locator("h1:visible").evaluateAll((headings) => ({
+            lang: document.documentElement.getAttribute("lang"),
+            visibleH1: headings.map((heading) => heading.innerText),
+          })),
+        ).catch(() => null)
+        : null;
       const documents = Array.from(mainFrameDocuments, ([request, document]) => ({
         ...document,
         failure: request.failure()?.errorText.replace(/\?\S*/gu, "?redacted") ?? null,
@@ -575,23 +604,29 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
       const platformDocumentSent = documents.some(
         (document) => document.afterLogoutRedirect && document.url === `${portalOrigin}/platform`,
       );
+      const failure = platformCommitted
+        ? "Platform sign-out checks failed after /platform committed."
+        : "Platform sign-out timed out waiting for /platform.";
       throw new Error(
-        `Platform sign-out timed out waiting for /platform. Main-frame URL: ${mainFrameUrl.href}, ` +
+        `${failure} Main-frame URL: ${redactQuery(page.mainFrame().url())}, ` +
           `logout redirect continued: ${logoutRedirectContinued}, HTTP status: ${logoutRedirectStatus ?? "not observed"}. ` +
           `/platform document sent after 302: ${platformDocumentSent}. Main-frame requests: ${JSON.stringify(documents)}. ` +
-          `Platform API requests after logout: ${JSON.stringify(postLogoutRequests)}`,
+          `Platform API requests after logout: ${JSON.stringify(postLogoutRequests)}. ` +
+          `Main-frame navigations after /platform committed: ${JSON.stringify(navigationsAfterCommit)}. ` +
+          `Returned document (html[lang], visible h1 texts): ${JSON.stringify(documentSnapshot)}`,
+        { cause: platformCommitted ? error : undefined },
       );
     }
-    assert.deepEqual(postLogoutRequests, [], "Platform requests started after logout");
   } finally {
     // Unblock the intercepted requests even when a step fails.
     releaseRefresh.resolve();
     releaseNavigation.resolve();
     page.off("request", trackRequest);
     page.off("response", trackResponse);
+    page.off("framenavigated", trackNavigation);
     page.off("requestfailed", settleRefresh);
     page.off("requestfinished", settleRefresh);
-    await waitForStep("the logout redirect route to be removed", page.unroute(isLogoutRedirect, holdLogoutRedirect));
+    if (!logoutRouteRemovalStarted) await removeLogoutRoute();
   }
 }
 
