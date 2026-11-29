@@ -49,7 +49,7 @@ export function tokenColor(control: Locator, token: string) {
   return control.evaluate((node, token) => {
     const probe = document.createElement("i");
     probe.style.color = `var(${token})`;
-    node.append(probe);
+    node.appendChild(probe);
     const color = getComputedStyle(probe).color;
     probe.remove();
     return color;
@@ -60,7 +60,13 @@ export function tokenColor(control: Locator, token: string) {
 export async function expectBorderBoundary(control: Locator, label: string) {
   const border = await computedContrast(control, "border-top-color");
   expect(border.borderStyle, `${label} draws a border`).not.toBe("none");
-  expect(border.borderWidth, `${label} border is at least 1px`).toBeGreaterThanOrEqual(1);
-  expect(border.ratio, `${label} border contrast against its surface`).toBeGreaterThanOrEqual(3);
+  expect(
+    border.borderWidth,
+    `${label} border is at least 1px`,
+  ).toBeGreaterThanOrEqual(1);
+  expect(
+    border.ratio,
+    `${label} border contrast against its surface`,
+  ).toBeGreaterThanOrEqual(3);
   return border;
 }
