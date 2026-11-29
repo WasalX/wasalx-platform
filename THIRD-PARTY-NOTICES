@@ -1,5 +1,5 @@
 Zammad - AGPL-3.0-only; separate pinned upstream service image; the in-process add-on and four AGPL Ruby files are in a separate pinned AGPL repository, outside this proprietary license.
-Keycloak - Apache-2.0; separate identity-service image with custom realm/theme files and patched Jackson/BouncyCastle jars.
+Keycloak - Apache-2.0; separate identity-service image using the upstream Keycloak 26.8.2 distribution and the WasalX mail-fence provider. Compose supplies custom realm and theme files.
 MinIO server and mc - AGPL-3.0; separate object-storage and administration images referenced by Compose.
 Grafana - AGPL-3.0; separate monitoring image referenced by Compose.
 ClamAV - GPL-2.0; separate antivirus image referenced by Compose.
@@ -8,8 +8,8 @@ Redis 8 - AGPL-3.0/RSALv2/SSPLv1 alternative licensing; separate cache/service i
 Elasticsearch 9 - ELv2 distribution with AGPL-3.0/SSPL/ELv2 source alternatives; separate search-service image; distribution terms require confirmation.
 Geist and Geist Mono - SIL OFL-1.1; bundled fonts; original notice is app/fonts/LICENSE.txt.
 Noto Sans Arabic - SIL OFL-1.1; bundled font; original notice is public/fonts/NotoSansArabic-OFL.txt.
-BouncyCastle - Bouncy Castle License; pinned replacement jars in the Keycloak image.
-Jackson - Apache-2.0; pinned replacement jars in the Keycloak image.
+BouncyCastle - Bouncy Castle License; jars bundled with the upstream Keycloak distribution.
+Jackson - Apache-2.0; jars bundled with the upstream Keycloak distribution.
 sharp native Windows x64 package @img/sharp-win32-x64 - Apache-2.0 AND LGPL-3.0-or-later, as recorded in the completed 909-package installed-tree census (zero unknown licences; eight MPL versions). Source/relinking and other-platform/image distribution evidence remains separate.
 WAHA - upstream service images; distribution/tier-specific licensing must be verified before publishing or distributing images.
 WAHA 2026.7.2 ? Apache-2.0 for upstream source definitions reproduced in tests/fixtures/waha/installed-contract.json and tests/fixtures/waha/mutation-contract-subset.json. Upstream: https://github.com/devlikeapro/waha/tree/2026.7.2. Full upstream licence: LICENSES/WAHA-2026.7.2-Apache-2.0.txt; source: https://raw.githubusercontent.com/devlikeapro/waha/2026.7.2/LICENSE. WasalX adaptations: selected OpenAPI paths and schemas, with project-specific synthetic examples. Preserve upstream attribution and identify subsequent modifications. Upstream service-image and commercial-tier terms require their own distribution assessment.
