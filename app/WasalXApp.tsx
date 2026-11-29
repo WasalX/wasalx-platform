@@ -354,6 +354,7 @@ function TenantWasalXApp({
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const mutations = useRef(new Map<string, { fingerprint: string; key: string; pending: boolean; completed: boolean }>());
   const [pendingMutations, setPendingMutations] = useState<ReadonlySet<string>>(new Set());
+  const [signingOut, setSigningOut] = useState(false);
   const toastTimer = useRef<number | null>(null);
   const [connectionModal, setConnectionModal] = useState(false);
   const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(
@@ -530,7 +531,12 @@ function TenantWasalXApp({
     };
     // Short absences re-check silently; the cover appears only after a long absence or when the check reports a change or fails.
     const leave=()=>{awayStartedAt??=Date.now()};
-    const back=()=>{const cover=shouldCoverOnReturn(awayStartedAt,Date.now());awayStartedAt=null;if(cover||!accessCheck.current)verify(cover)};
+    const back = () => {
+      if (signingOut) return;
+      const cover = shouldCoverOnReturn(awayStartedAt, Date.now());
+      awayStartedAt = null;
+      if (cover || !accessCheck.current) verify(cover);
+    };
     const visibility=()=>document.visibilityState==="visible"?back():leave();
     const restore=(event:PageTransitionEvent)=>{if(event.persisted)verify(true)};
     document.addEventListener("visibilitychange",visibility);
@@ -545,7 +551,7 @@ function TenantWasalXApp({
       window.removeEventListener("pagehide",maskShell);
       window.removeEventListener("pageshow",restore);
     };
-  },[verifyWorkspaces,maskShell,runtime]);
+  }, [verifyWorkspaces, maskShell, runtime, signingOut]);
   const userInitials = user.displayName.split(/\s+/u).filter(Boolean).map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "U";
   const initialsFor=(name:string)=>name.split(/\s+/u).filter(Boolean).map(part=>Array.from(part)[0]??"").join("").slice(0,2).toLocaleUpperCase(locale)||"W";
   const workspaceInitials=initialsFor(String(liveData.tenant.name));
@@ -605,7 +611,7 @@ function TenantWasalXApp({
     if (shouldPauseAutomaticRefresh()) return;
     if(!await verifyWorkspaces(signal))return;
     if(await loadDashboard(signal))await loadOpenReviews(signal);
-  }, expiredSessionReturnTo === null && !connectionModal);
+  }, !signingOut && expiredSessionReturnTo === null && !connectionModal);
   const reportedHealth = String(liveData.health?.status ?? "").toLowerCase();
   const zammadState = String((liveData.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase();
   const coreHealthy = (reportedHealth === "operational" || reportedHealth === "healthy" || reportedHealth === "ok") && zammadState === "WORKING";
@@ -702,7 +708,6 @@ function TenantWasalXApp({
     if (!response.ok) throw Object.assign(new Error(t("teamsAdmin.failed")), { status: response.status, code: result.code });
     return result as T;
   }, [mutationHeaders, t]);
-  const [signingOut, setSigningOut] = useState(false);
   const leavingConfirmed = useRef(false);
   // Unsaved settings drafts mark themselves data-unsaved; warn before a reload, tab close or language switch discards them.
   useEffect(() => {
@@ -723,7 +728,7 @@ function TenantWasalXApp({
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const result=await response.json() as {redirectTo?:unknown};
       if(typeof result.redirectTo!=="string")throw operatorLocalFailure(t("common.errors.generic"));
-      window.location.assign(result.redirectTo);
+      window.location.replace(result.redirectTo);
     } catch (problem) {
       leavingConfirmed.current = false;
       setSigningOut(false);

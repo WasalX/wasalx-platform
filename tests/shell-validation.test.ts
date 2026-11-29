@@ -239,7 +239,7 @@ test("tenant shell wires silent re-verification, the gate and the reload on a ch
   const source = await readFile(new URL("../app/WasalXApp.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /addEventListener\("blur",maskShell\)/u, "leaving the window no longer covers the page");
   assert.match(source, /window\.addEventListener\("blur",leave\)/u);
-  assert.match(source, /shouldCoverOnReturn\(awayStartedAt,Date\.now\(\)\)/u);
+  assert.match(source, /shouldCoverOnReturn\(awayStartedAt,\s*Date\.now\(\)\)/u);
   assert.match(source, /gate: runtime === "CONTROL_PLANE" \? \{ pending: \(\) => accessCheck\.current, verified: \(\) => shellVerified\.current \}/u);
   assert.doesNotMatch(source, /window\.fetch\s*=/u, "the shell installs fetch wrappers only through installShellFetch");
   assert.match(source, /message === "workspace_changed"[\s\S]{0,400}window\.location\.reload\(\)/u);
