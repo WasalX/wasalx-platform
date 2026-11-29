@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
+import { computedContrast } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { metaSignupJourney } from "./meta-signup.fixture";
 
@@ -145,6 +146,20 @@ export function registerConnectionListJourneys(
           exact: true,
         }),
       ).toBeVisible();
+      // WCAG 1.4.11: the off switch track reaches 3:1 on its surface, and its thumb 3:1 on the track.
+      const initiation = dialog.getByRole("button", {
+        name: messages["tenant.connection.sendPolicy.initiationToggle"],
+        exact: true,
+      });
+      await expect(initiation).toHaveAttribute("aria-pressed", "false");
+      expect(
+        (await computedContrast(initiation, "background-color")).ratio,
+        `off switch track contrast in ${theme}`,
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        (await computedContrast(initiation.locator("span"), "background-color")).ratio,
+        `off switch thumb contrast in ${theme}`,
+      ).toBeGreaterThanOrEqual(3);
       await capture("connection-detail");
 
       await dialog
