@@ -27,6 +27,7 @@ import { OutboxRepository } from "../../services/connector-worker/dist/services/
 import { Module } from "../../services/control-api/node_modules/@nestjs/common/index.js";
 import { NestFactory } from "../../services/control-api/node_modules/@nestjs/core/index.js";
 import { FastifyAdapter } from "../../services/control-api/node_modules/@nestjs/platform-fastify/index.js";
+import { wahaWebhookSecretReference } from "../../services/control-api/dist/connection-secret-reference.js";
 import { DatabaseService } from "../../services/control-api/dist/database.service.js";
 import { requestMetaCustomerPolicy } from "../../services/control-api/dist/meta-account-policy.js";
 import { MetaCredentialService } from "../../services/control-api/dist/meta-credential.service.js";
@@ -613,8 +614,14 @@ export async function startTicketTemplateFixture(
         await admin.query(
           `INSERT INTO webhook_routes(tenant_id,connection_id,provider,route_token_sha256,
             hmac_secret_reference,state,admission_opened_at)
-          VALUES($1,$2,'WAHA',$3,'secret://fixture/calendar/webhook','ACTIVE',$4)`,
-          [tenantId, wahaConnectionId, sha256(name), firstArrival],
+          VALUES($1,$2,'WAHA',$3,$4,'ACTIVE',$5)`,
+          [
+            tenantId,
+            wahaConnectionId,
+            sha256(name),
+            wahaWebhookSecretReference(tenantId, wahaConnectionId),
+            firstArrival,
+          ],
         );
         await admin.query(
           `INSERT INTO whatsapp_groups(id,tenant_id,connection_id,external_group_id,display_name,sync_state,last_synced_at)
