@@ -419,6 +419,21 @@ async function verifyConsolePolish(page: Page) {
     updatedAt,
     "The seeded update is not in the page's future",
   ).toBeLessThanOrEqual(await page.evaluate(() => Date.now()));
+  // DESIGN.md Content: the worker list names each worker without its raw key.
+  expect(worker, "The hosted fixture names its worker key").not.toBe("");
+  const capacity = page.locator("#capacity");
+  await expect(capacity.locator("article")).not.toHaveCount(0);
+  const workerText = [
+    await capacity.innerText(),
+    ...(await capacity
+      .locator("[aria-label]")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute("aria-label") ?? ""),
+      )),
+  ].join("\n");
+  expect(workerText, "The worker list shows no raw worker key").not.toContain(
+    worker,
+  );
 }
 
 async function verifyStaleDialogPolish(dialog: Locator, conflict: Locator) {
