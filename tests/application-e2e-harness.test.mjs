@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { boundedCommand, fixtureStderr } from "./support/bounded-command.mjs";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
@@ -74,6 +76,64 @@ test("fixture locale and role combinations have separate registry, log and artif
     } console.log(JSON.stringify(paths));`,
   ], { cwd: new URL("../", import.meta.url), encoding: "utf8", env }));
   for (let index = 0; index < 4; index++) assert.equal(new Set(paths.map(item => item[index])).size, 4);
+});
+
+test("Team pass-through logs the failed reused socket and still rejects", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "team-socket-diagnostics-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const moduleUrl = new URL("./e2e/team-socket-diagnostics.mjs", import.meta.url);
+  const result = await boundedCommand(process.execPath, [
+    "--input-type=module", "-e",
+    `import assert from "node:assert/strict";
+      import { once } from "node:events";
+      import { Agent, createServer, get } from "node:http";
+
+      let count = 0;
+      const server = createServer((request, response) => {
+        if (++count === 1) response.end();
+        else request.socket.destroy();
+      });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const { port } = server.address();
+      process.env.WASALX_E2E_TEAM_SOCKET_PORT = String(port);
+      const { fetchTeamPassThrough } = await import(${JSON.stringify(moduleUrl.href)});
+      const url = "http://127.0.0.1:" + port + "/api/team";
+      const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+      const route = {
+        request: () => ({ url: () => url }),
+        fetch: () => new Promise((resolve, reject) => {
+          get(url, { agent }, (response) => {
+            response.resume();
+            response.once("end", () => resolve(response.statusCode));
+          }).once("error", reject);
+        }),
+      };
+      const page = { isClosed: () => false };
+
+      try {
+        const freed = once(agent, "free");
+        assert.equal(await fetchTeamPassThrough(route, page), 200);
+        await freed;
+        await assert.rejects(fetchTeamPassThrough(route, page), { code: "ECONNRESET" });
+        assert.equal(count, 2);
+      } finally {
+        agent.destroy();
+        server.close();
+      }`,
+  ], { cwd: directory });
+  assert.equal(result.code, 0, result.output);
+  const evidence = JSON.parse(result.stderr);
+  assert.equal(evidence.event, "team-pass-through-failed");
+  assert.equal(evidence.pageClosed, false);
+  assert.equal(evidence.clientSockets.length, 1);
+  const [socket] = evidence.clientSockets;
+  assert.equal(socket.reusedSocket, true);
+  assert.ok(Number.isInteger(socket.socketId));
+  assert.equal(
+    evidence.serverEvents.filter((event) => event.event === "server-request" && event.socketId === socket.socketId).length,
+    2,
+  );
 });
 
 test("qualification commands distinguish exit failures from cancelled or unavailable processes", async () => {

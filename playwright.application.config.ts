@@ -121,12 +121,13 @@ export default defineConfig({
     },
   ].filter(project => ownerPart !== "desktop" || project.name === "desktop"),
   webServer: platformUrl ? undefined : {
-    command: `"${process.execPath}" node_modules/vinext/dist/cli.js start -p ${port} -H localhost`,
+    command: `"${process.execPath}" --import ./tests/e2e/team-socket-diagnostics.mjs node_modules/vinext/dist/cli.js start -p ${port} -H localhost`,
     stdout: "pipe",
     env: {
       ...process.env,
       PATH: `${nodeBin}${delimiter}${process.env.PATH ?? ""}`,
       MINIFLARE_REGISTRY_PATH: `.wrangler/e2e-${language}-${role}-registry`,
+      WASALX_E2E_TEAM_SOCKET_PORT: String(port),
       PORTAL_DATA_BACKEND: "fixture",
       PORTAL_COOKIE_SECURE: "false",
       PORTAL_FIXTURE_ROLE: role,
