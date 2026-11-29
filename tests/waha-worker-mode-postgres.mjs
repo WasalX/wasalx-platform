@@ -90,9 +90,10 @@ export async function verifyWahaWorkerModeIdempotency(adminUrl, operatorUrl) {
       });
     await admin.query("BEGIN");
     try {
-      await admin.query("SELECT id FROM waha_workers WHERE id = $1 FOR UPDATE", [
-        worker.id,
-      ]);
+      await admin.query(
+        "SELECT id FROM waha_workers WHERE id = $1 FOR UPDATE",
+        [worker.id],
+      );
       pending = Promise.allSettled([patch(), patch()]);
       // Keep the first receipt uncommitted until the other PATCH waits on its unique key.
       const deadline = performance.now() + 8_000;
@@ -110,7 +111,10 @@ export async function verifyWahaWorkerModeIdempotency(adminUrl, operatorUrl) {
         `);
         contending = rows[0].contending;
       } while (!contending && performance.now() < deadline);
-      assert.ok(contending, "Both PATCH requests must contend for the same receipt");
+      assert.ok(
+        contending,
+        "Both PATCH requests must contend for the same receipt",
+      );
     } finally {
       await admin.query("ROLLBACK");
     }
