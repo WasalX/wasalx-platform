@@ -1412,7 +1412,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       end
       native_close_proof, native_direct_keep_open_proof, native_denied_command_proof = native_compatibility_proofs
       native_close = native_close_proof.call(owner: owner, customer: customer, group: group, service_token: '${serviceToken}', namespace: 'wasalx-native-close-compat')
-      native_direct = native_direct_keep_open_proof.call(owner: owner, customer: customer, group: group, namespace: 'wasalx-native-direct-compat')
+      native_direct = native_direct_keep_open_proof.call(owner: owner, customer: customer, group: group, service_token: '${serviceToken}', namespace: 'wasalx-native-direct-compat')
       native_denied = native_denied_command_proof.call(owner: owner, customer: customer, group: group, service_token: '${serviceToken}', namespace: 'wasalx-native-denied-compat')
       raise 'Native proof changed the browser seed identity' unless [ticket.id, article.id] == seeded_ids
       # The dispatcher Agent article correctly moved this fixture to OPEN.

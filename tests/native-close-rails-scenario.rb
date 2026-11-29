@@ -234,7 +234,8 @@ end
 
 # Actual installed Rails/article transaction and package services. Only the
 # signed Wasalx::Client admission boundary is simulated; no provider is called.
-native_direct_keep_open_proof = lambda do |owner:, customer:, group:, namespace:|
+native_direct_keep_open_proof = lambda do |owner:, customer:, group:, service_token:, namespace:|
+  require 'action_dispatch/testing/integration'
   require 'securerandom'
   require 'time'
   raise 'Native direct actor permission missing' unless owner.active && owner.permissions?('ticket.agent') && owner.group_ids_access('full').map(&:to_i).include?(group.id)
@@ -319,8 +320,16 @@ native_direct_keep_open_proof = lambda do |owner:, customer:, group:, namespace:
     'human_ownership_epoch' => 3, 'conversation_fencing_token' => 11,
     'expected_native_updated_at' => ticket.updated_at.utc.iso8601(6), 'expected_native_state_id' => ticket.state_id.to_s,
     'expected_native_article_id' => Ticket::Article.where(ticket_id: ticket.id).maximum(:id).to_s }
-  close = Service::Ticket::WasalxCustomerClose.new(ticket: ticket, command_id: snapshot.fetch('command_id'), current_user: owner)
-  result = close.execute
+  session = ActionDispatch::Integration::Session.new(Rails.application)
+  session.host!(Setting.get('fqdn'))
+  headers = { 'Authorization' => "Token token=#{service_token}", 'User-Agent' => 'WasalX-native-direct-close-regression' }
+  close_path = "/api/v1/wasalx/tickets/#{ticket.id}/customer-closes/#{snapshot.fetch('command_id')}"
+  request_close = lambda do |method|
+    session.public_send(method, close_path, headers: headers, as: :json)
+    raise "Native customer close #{method} failed: #{session.response.status}" unless session.response.status == 200
+    JSON.parse(session.response.body)
+  end
+  result = request_close.call(:post)
   raise 'Customer close receipt absent' unless result.fetch('state') == 'SUCCEEDED' && result.fetch('customer_id') == customer.id.to_s
   closed_jobs = Delayed::Job.where.not(id: before_jobs).select { |job| job.handler.include?('WasalxTicketStateJob') }
   raise 'Customer close callback job absent' if closed_jobs.empty?
@@ -330,7 +339,7 @@ native_direct_keep_open_proof = lambda do |owner:, customer:, group:, namespace:
   raise 'Native callback lacks exact customer confirmation receipt' unless proof && proof.fetch('customer_close_receipt') == result
   snapshot['native_action_state'] = 'OUTCOME_UNKNOWN'
   before_count = Ticket::Article.where(ticket_id: ticket.id).count
-  raise 'Customer close duplicate receipt changed' unless close.execute == result && close.reconcile == result
+  raise 'Customer close duplicate receipt changed' unless request_close.call(:post) == result && request_close.call(:get) == result
   raise 'Customer close duplicate created article' unless Ticket::Article.where(ticket_id: ticket.id).count == before_count
   { standaloneReplyLock: true, articleRollback: true, durableIntentObservation: true, customerCloseReceipt: true,
     customerCallbackReceipt: true, unknownReceiptNoReplay: true, tickets: owned_tickets, articles: owned_articles,
@@ -438,13 +447,8 @@ native_denied_command_proof = lambda do |owner:, customer:, group:, service_toke
         Ticket::Article.where(ticket_id: ticket.id).count == count && Delayed::Job.order(:id).pluck(:id) == job_ids
       invalid = SecureRandom.uuid
       snapshots[invalid] = snapshots[execution].merge('execution_id' => invalid, 'disposition' => 'UNKNOWN')
-      rejected = false
-      begin
-        Service::Ticket::WasalxQuotedCommand.new(ticket: ticket, execution_id: invalid, current_user: owner).reconcile
-      rescue ArgumentError
-        rejected = true
-      end
-      raise 'Unknown disposition was admitted' unless rejected
+      session.get("/api/v1/wasalx/tickets/#{ticket.id}/quoted-commands/#{invalid}", headers: headers, as: :json)
+      raise "Unknown disposition returned #{session.response.status}, expected 422" unless session.response.status == 422
       raise 'Unknown disposition mutated native state' unless ticket.reload.attributes.slice(*state_fields) == baseline &&
         Ticket::Article.where(ticket_id: ticket.id).count == count && Delayed::Job.order(:id).pluck(:id) == job_ids
     end
