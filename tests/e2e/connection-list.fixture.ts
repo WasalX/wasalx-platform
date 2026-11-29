@@ -85,7 +85,8 @@ export function registerConnectionListJourneys(
     test(`Owner captures connections and Meta signup in ${theme}`, async ({
       page,
     }, testInfo) => {
-      const detailPath = "**/api/connections/12000000-0000-4000-8000-000000000002";
+      const detailPath =
+        "**/api/connections/12000000-0000-4000-8000-000000000002";
       await page.route(detailPath, async (route) => {
         const response = await route.fetch();
         await route.fulfill({
@@ -128,13 +129,19 @@ export function registerConnectionListJourneys(
       const row = rows.filter({
         has: page.getByText(returns, { exact: true }),
       });
-      const actionRequired = row.getByText(messages["tenant.status.actionRequired"], {
-        exact: true,
-      });
+      const actionRequired = row.getByText(
+        messages["tenant.status.actionRequired"],
+        {
+          exact: true,
+        },
+      );
       await actionRequired.scrollIntoViewIfNeeded();
       await expect(actionRequired).toBeInViewport();
       await expectTokenColor(
-        page.getByRole("button", { name: messages["tenant.connections.connect"], exact: true }),
+        page.getByRole("button", {
+          name: messages["tenant.connections.connect"],
+          exact: true,
+        }),
         "backgroundColor",
         "--wx-color-accent-solid",
       );
@@ -151,38 +158,70 @@ export function registerConnectionListJourneys(
         }),
       ).toBeVisible();
       // DESIGN.md caps dialogs at 520 px.
-      expect((await dialog.locator(".connection-detail-shell").boundingBox())!.width).toBeLessThanOrEqual(520);
+      expect(
+        (await dialog.locator(".connection-detail-shell").boundingBox())!.width,
+      ).toBeLessThanOrEqual(520);
       // The authorization state is a status badge whose label stays on one line.
       const authorization = dialog.locator(".connection-detail-authorization");
-      const badge = authorization.locator(".connection-detail-section-head > .status");
+      const badge = authorization.locator(
+        ".connection-detail-section-head > .status",
+      );
       await expect(badge).toHaveText(messages["tenant.status.actionRequired"]);
-      expect(await badge.evaluate((element) => {
-        const range = document.createRange();
-        range.selectNodeContents([...element.childNodes].find((node) => node.nodeType === Node.TEXT_NODE)!);
-        return range.getClientRects().length;
-      })).toBe(1);
+      expect(
+        await badge.evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(
+            [...element.childNodes].find(
+              (node) => node.nodeType === Node.TEXT_NODE,
+            )!,
+          );
+          return range.getClientRects().length;
+        }),
+      ).toBe(1);
       await capture("connection-detail");
 
       // QR and pairing are one method choice: the chosen one shows the selected state.
-      const methods = authorization.locator(".connection-detail-auth-step > .connection-detail-authorization-actions").first();
+      const methods = authorization
+        .locator(
+          ".connection-detail-auth-step > .connection-detail-authorization-actions",
+        )
+        .first();
       const methodButtons = methods.getByRole("button");
       await expect(methodButtons).toHaveCount(2);
       const pairingMethod = methods.getByRole("button", {
         name: messages["tenant.connection.authorization.pairing.useInstead"],
         exact: true,
       });
-      await expect(methodButtons.first()).toHaveAttribute("aria-pressed", "true");
+      await expect(methodButtons.first()).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       await expect(pairingMethod).toHaveAttribute("aria-pressed", "false");
       await pairingMethod.click();
       await expect(pairingMethod).toHaveAttribute("aria-pressed", "true");
-      await expect(methodButtons.first()).toHaveAttribute("aria-pressed", "false");
-      await expectTokenColor(pairingMethod, "borderTopColor", "--wx-color-accent");
+      await expect(methodButtons.first()).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      await expectTokenColor(
+        pairingMethod,
+        "borderTopColor",
+        "--wx-color-accent",
+      );
       if (testInfo.project.name === "mobile-390") {
         // At phone width both choices stack at the full, equal width of their row.
         const widths = await methods.evaluate((element) => {
           const style = getComputedStyle(element);
-          const inner = element.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-          return [inner, ...[...element.children].map((child) => child.getBoundingClientRect().width)].map(Math.round);
+          const inner =
+            element.getBoundingClientRect().width -
+            parseFloat(style.paddingLeft) -
+            parseFloat(style.paddingRight);
+          return [
+            inner,
+            ...[...element.children].map(
+              (child) => child.getBoundingClientRect().width,
+            ),
+          ].map(Math.round);
         });
         expect(new Set(widths).size, widths.join(", ")).toBe(1);
       }
@@ -201,9 +240,16 @@ export function registerConnectionListJourneys(
       const code = dialog.getByText(pairingCode, { exact: true });
       await expect(code).toBeVisible();
       // The code keeps its letter spacing in Arabic, and the instruction is given once.
-      expect(await code.evaluate((element) => parseFloat(getComputedStyle(element).letterSpacing) || 0)).toBeGreaterThan(0);
-      const instruction = locale === "ar" ? "ما دام صالحًا" : "while it remains current";
-      expect((await authorization.innerText()).split(instruction).length - 1).toBe(1);
+      expect(
+        await code.evaluate(
+          (element) => parseFloat(getComputedStyle(element).letterSpacing) || 0,
+        ),
+      ).toBeGreaterThan(0);
+      const instruction =
+        locale === "ar" ? "ما دام صالحًا" : "while it remains current";
+      expect(
+        (await authorization.innerText()).split(instruction).length - 1,
+      ).toBe(1);
       await code.scrollIntoViewIfNeeded();
       await capture("connection-authorization");
 

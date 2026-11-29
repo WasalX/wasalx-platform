@@ -22,7 +22,7 @@ export async function expectTokenColor(target: Locator, property: "backgroundCol
   const [actual, expected] = await target.evaluate((element, [name, variable]) => {
     const probe = document.createElement("i");
     probe.style.color = `var(${variable})`;
-    (element.closest(".theme-dark, .theme-light") ?? document.body).append(probe);
+    (element.closest(".theme-dark, .theme-light") ?? document.body).appendChild(probe);
     const resolved = getComputedStyle(probe).color;
     probe.remove();
     return [getComputedStyle(element)[name as "color"], resolved];
