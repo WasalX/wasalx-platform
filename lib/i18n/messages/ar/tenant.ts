@@ -1859,7 +1859,7 @@ export const arabicTenantMessages = {
   "tenant.connection.authorization.pairing.codeBody": "أدخل هذا الرمز في واتساب ما دام صالحًا. لا يحتفظ به WasalX.",
   "tenant.connection.authorization.pairing.codeLabel": "رمز الاقتران",
   "tenant.connection.authorization.pairing.invalidNumber": "أدخل رقمًا دوليًا صالحًا، مثل +9665XXXXXXXX.",
-  "tenant.connection.authorization.pairing.issued": "صدر رمز الاقتران. أدخله في واتساب ما دام صالحًا.",
+  "tenant.connection.authorization.pairing.issued": "صدر رمز الاقتران.",
   "tenant.connection.authorization.pairing.number": "رقم واتساب",
   "tenant.connection.authorization.pairing.numberExample": "+9665XXXXXXXX",
   "tenant.connection.authorization.pairing.request": "طلب رمز اقتران",

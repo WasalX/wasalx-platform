@@ -387,7 +387,7 @@ function MetaSignupSession({ name, mutationHeaders, busyChanged, created, back, 
     </div>
     <div className={styles.actions}>
       {!((renewed || added) && attempt?.connectionId && !scopeMismatch) ? <button type="button" className="button secondary" disabled={pending} onClick={back}>{t(legacy ? "tenant.metaSignup.legacy.back" : readback ? "tenant.metaSignup.readback.back" : reconnect ? "tenant.metaSignup.reconnect.back" : "tenant.setup.actions.back")}</button> : null}
-      {!reconnect && manual ? <button type="button" className="text-button" disabled={pending || Boolean(attempt && !["AWAITING_AUTHORIZATION", "CANCELLED", "EXPIRED", "FAILED"].includes(attempt.status))}
+      {!reconnect && manual ? <button type="button" className={`text-button ${styles.manual}`} disabled={pending || Boolean(attempt && !["AWAITING_AUTHORIZATION", "CANCELLED", "EXPIRED", "FAILED"].includes(attempt.status))}
         onClick={manual}>{t("tenant.metaSignup.manual")}</button> : null}
     </div>
   </section>;

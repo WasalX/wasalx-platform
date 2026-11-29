@@ -1,10 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
-import { metaSignupJourney } from "./meta-signup.fixture";
+import { expectTokenColor, metaSignupJourney } from "./meta-signup.fixture";
 
 type ConnectionFixture = {
   returnsState: "ACTION_REQUIRED" | "PAUSED";
@@ -114,6 +114,11 @@ export function registerConnectionListJourneys(
             provider_session_state: "AWAITING_AUTH",
             provider_state: "SCAN_QR_CODE",
             action_reason: null,
+            latest_operation_id: "operation-ready",
+            latest_operation_type: "RESTART",
+            latest_operation_state: "SUCCEEDED",
+            latest_operation_attempts: 1,
+            latest_operation_created_at: "2026-01-01T00:00:00.000Z",
           },
         });
       });
@@ -155,6 +160,14 @@ export function registerConnectionListJourneys(
       await expect(actionRequired).toBeInViewport();
       // The sidebar count of connections that need action is a number, not a copyable value.
       await expectInterfaceFont(locale, { count: page.locator(".sidebar nav em") });
+      await expectTokenColor(
+        page.getByRole("button", {
+          name: messages["tenant.connections.connect"],
+          exact: true,
+        }),
+        "backgroundColor",
+        "--wx-color-accent-solid",
+      );
       await capture("connections-list");
 
       await row.getByRole("button").click();
@@ -167,6 +180,51 @@ export function registerConnectionListJourneys(
           exact: true,
         }),
       ).toBeVisible();
+      // DESIGN.md caps dialogs at 520 px.
+      expect(
+        (await dialog.locator(".connection-detail-shell").boundingBox())!.width,
+      ).toBeLessThanOrEqual(520);
+      // The authorization state is a status badge whose label stays on one line.
+      const authorization = dialog.locator(".connection-detail-authorization");
+      const badge = authorization.locator(
+        ".connection-detail-section-head > .status",
+      );
+      await expect(badge).toHaveText(messages["tenant.status.actionRequired"]);
+      expect(
+        await badge.evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(
+            [...element.childNodes].find(
+              (node) => node.nodeType === Node.TEXT_NODE,
+            )!,
+          );
+          return range.getClientRects().length;
+        }),
+      ).toBe(1);
+      // Facts use at most two columns and the latest operation stacks on phones, so no value is cut.
+      const columns = (target: Locator) =>
+        target.evaluate(
+          (element) =>
+            getComputedStyle(element).gridTemplateColumns.split(" ").length,
+        );
+      expect(
+        await columns(dialog.locator(".connection-detail-facts")),
+      ).toBeLessThanOrEqual(2);
+      const operation = dialog.locator(".connection-detail-operation");
+      if (testInfo.project.name === "mobile-390") {
+        expect(await columns(operation)).toBe(1);
+      }
+      for (const value of await dialog
+        .locator(
+          ".connection-detail-facts dd, .connection-detail-operation > span",
+        )
+        .all()) {
+        expect(
+          await value.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+          ),
+        ).toBe(true);
+      }
       const eyebrow = dialog.getByText(messages["tenant.connection.control"], { exact: true });
       await expectInterfaceFont(locale, { eyebrow });
       // WCAG 1.4.11: the off switch track reaches 3:1 on its surface, and its thumb 3:1 on the track.
@@ -185,12 +243,51 @@ export function registerConnectionListJourneys(
       ).toBeGreaterThanOrEqual(3);
       await capture("connection-detail");
 
-      await dialog
-        .getByRole("button", {
-          name: messages["tenant.connection.authorization.pairing.useInstead"],
-          exact: true,
-        })
-        .click();
+      // QR and pairing are one method choice: the chosen one shows the selected state.
+      const methods = authorization
+        .locator(
+          ".connection-detail-auth-step > .connection-detail-authorization-actions",
+        )
+        .first();
+      const methodButtons = methods.getByRole("button");
+      await expect(methodButtons).toHaveCount(2);
+      const pairingMethod = methods.getByRole("button", {
+        name: messages["tenant.connection.authorization.pairing.useInstead"],
+        exact: true,
+      });
+      await expect(methodButtons.first()).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(pairingMethod).toHaveAttribute("aria-pressed", "false");
+      await pairingMethod.click();
+      await expect(pairingMethod).toHaveAttribute("aria-pressed", "true");
+      await expect(methodButtons.first()).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      await expectTokenColor(
+        pairingMethod,
+        "borderTopColor",
+        "--wx-color-accent",
+      );
+      if (testInfo.project.name === "mobile-390") {
+        // At phone width both choices stack at the full, equal width of their row.
+        const widths = await methods.evaluate((element) => {
+          const style = getComputedStyle(element);
+          const inner =
+            element.getBoundingClientRect().width -
+            parseFloat(style.paddingLeft) -
+            parseFloat(style.paddingRight);
+          return [
+            inner,
+            ...[...element.children].map(
+              (child) => child.getBoundingClientRect().width,
+            ),
+          ].map(Math.round);
+        });
+        expect(new Set(widths).size, widths.join(", ")).toBe(1);
+      }
       await dialog
         .getByRole("textbox", {
           name: messages["tenant.connection.authorization.pairing.number"],
@@ -205,6 +302,17 @@ export function registerConnectionListJourneys(
         .click();
       const code = dialog.getByText(pairingCode, { exact: true });
       await expect(code).toBeVisible();
+      // The code keeps its letter spacing in Arabic, and the instruction is given once.
+      expect(
+        await code.evaluate(
+          (element) => parseFloat(getComputedStyle(element).letterSpacing) || 0,
+        ),
+      ).toBeGreaterThan(0);
+      const instruction =
+        locale === "ar" ? "ما دام صالحًا" : "while it remains current";
+      expect(
+        (await authorization.innerText()).split(instruction).length - 1,
+      ).toBe(1);
       await code.scrollIntoViewIfNeeded();
       await expectInterfaceFont(locale, { eyebrow });
       // The pairing code is a value the operator copies, so it stays mono.
