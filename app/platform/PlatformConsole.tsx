@@ -50,6 +50,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const [loadingSupport, setLoadingSupport] = useState<string>();
   const [loadingUsage, setLoadingUsage] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [feedback, setFeedback] = useState<string>();
   const [query, setQuery] = useState("");
   const [stateFilter, setStateFilter] = useState("");
@@ -110,7 +111,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   useVisibleRefresh(async (signal) => {
     try { await refresh(signal); }
     catch { if (!signal?.aborted) setFeedback(t("platform.feedback.refreshFailed")); }
-  }, !busy && modal === null);
+  }, !signingOut && !busy && modal === null);
   useVisibleRefresh(async (signal) => {
     const current = supportInspection;
     if (!current) return;
@@ -128,7 +129,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
         if (!signal?.aborted) setSupportInspection({ request, overviewUnavailable: true });
       }
     } catch { /* The visible drawer keeps its last verified state until the next bounded refresh. */ }
-  }, Boolean(supportInspection) && !busy);
+  }, !signingOut && Boolean(supportInspection) && !busy);
 
   useEffect(() => {
     if (!filterInitialized.current) {
@@ -265,12 +266,17 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
 
   async function signOut() {
     setFeedback(undefined);
+    setSigningOut(true);
     try{
       const response=await fetch("/platform/auth/logout",{method:"POST",headers:{"content-type":"application/json","x-wasalx-platform-csrf":operator.csrfToken},body:"{}"});
       const result=await response.json().catch(()=>({})) as {redirectTo?:unknown};
       if(!response.ok||typeof result.redirectTo!=="string")throw new Error("platform_logout_failed");
-      window.location.assign(result.redirectTo);
-    }catch{setFeedback(t("platform.feedback.failed"))}
+      // The retired console must not be restored with refresh still disabled.
+      window.location.replace(result.redirectTo);
+    } catch {
+      setSigningOut(false);
+      setFeedback(t("platform.feedback.failed"));
+    }
   }
 
   return (
@@ -299,7 +305,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
         <div className={styles.operatorCard}>
           <span className={styles.avatar}>{initials(operator.displayName)}</span>
           <span><b dir="auto">{operator.displayName}</b><small>{t("platform.operator.mfaTime", { time: formatDateTime(operator.authenticatedAt * 1_000, locale, { hour: "2-digit", minute: "2-digit" }) })}</small></span>
-          <button aria-label={t("platform.actions.signOut")} onClick={signOut}>↗</button>
+          <button aria-label={t("platform.actions.signOut")} disabled={signingOut} onClick={signOut}>↗</button>
         </div>
       </aside>
 

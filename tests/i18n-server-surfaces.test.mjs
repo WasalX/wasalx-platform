@@ -145,8 +145,8 @@ test("error boundaries carry only their own catalogue-equal strings in both loca
 
 test("tenant and platform sign-out hand off to the configured OIDC logout endpoint",async()=>{
   const [tenantApp,platformConsole,tenantRoute,platformRoute]=await Promise.all([files.tenantApp,files.platformConsole,files.tenantLogout,files.platformLogout].map(file=>readFile(file,"utf8")));
-  assert.match(tenantApp,/window\.location\.assign\(result\.redirectTo\)/u);
-  assert.match(platformConsole,/window\.location\.assign\(result\.redirectTo\)/u);
+  assert.match(tenantApp,/window\.location\.replace\(result\.redirectTo\)/u);
+  assert.match(platformConsole,/window\.location\.replace\(result\.redirectTo\)/u);
   assert.match(tenantRoute,/oidcLogoutUrl/u);
   assert.match(platformRoute,/platformOidcLogoutUrl/u);
 });
