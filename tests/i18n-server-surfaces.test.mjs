@@ -222,7 +222,7 @@ test("authentication error initial HTML is sourced entirely from bilingual messa
   }
 
   const arabic = createTranslator(getMessages("ar"));
-  assert.match(arabic("auth.error.invalidState"), /نتحقّق/u);
+  assert.match(arabic("auth.error.invalidState"), /تعذّر التحقق من تسجيل دخولك/u);
   assert.match(arabic("auth.error.default"), /عضوية/u);
   assert.match(page,/Object\.hasOwn\(authenticationErrorDetails,reason\)/u);
   assert.match(callback,/providerError\)return failure\(providerError==="server_error"\|\|providerError==="temporarily_unavailable"\?"unavailable":"identity",state\)/u);
