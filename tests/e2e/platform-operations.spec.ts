@@ -41,8 +41,8 @@ test.beforeEach(async ({ page }) => {
       url: new URL(platformUrl!).origin,
     },
   ]);
-  const start = new Date(createdAt);
-  await page.clock.install({ time: start });
+  // The hosted fixture seeds rows at the real time, so the page clock starts there too.
+  await page.clock.install();
   await page.goto(platformUrl!);
   await expect(page.getByText(tenantName!, { exact: true })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", locale);

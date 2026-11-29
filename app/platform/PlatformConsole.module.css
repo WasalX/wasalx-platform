@@ -14,10 +14,10 @@
 .mobileNavigationButton { display: none; }
 .operatorCard { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: var(--wx-space-2); margin-block-start: auto; border-block-start: 1px solid var(--wx-color-border); padding: var(--wx-space-4) var(--wx-space-2) 0; }
 .avatar { display: grid; width: var(--wx-icon-size); height: var(--wx-icon-size); place-items: center; border: 1px solid var(--wx-color-avatar-border); border-radius: 50%; background: var(--wx-color-accent-wash); color: var(--wx-color-accent); font: var(--wx-weight-semibold) var(--wx-font-size-1) var(--wx-font-mono); }
-.operatorCard button,.rowActions button,.textButton { border: 0; background: transparent; color: var(--wx-color-text-muted); }
-.operatorCard button:hover,.rowActions button:hover,.textButton:hover { color: var(--wx-color-text); }
+.operatorCard button,.textButton { border: 0; background: transparent; color: var(--wx-color-text-muted); }
+.operatorCard button:hover,.textButton:hover { color: var(--wx-color-text); }
 .main { min-height: 100vh; margin-inline-start: var(--wx-sidebar-width); }
-.topbar { position: sticky; inset-block-start: 0; z-index: 8; display: flex; height: var(--wx-topbar-height); align-items: center; justify-content: space-between; border-block-end: 1px solid var(--wx-color-border); background: color-mix(in srgb,var(--wx-color-page) 88%,transparent); padding: 0 var(--wx-space-8); backdrop-filter: blur(var(--wx-space-4)); color: var(--wx-color-text-muted); font: var(--wx-font-size-1) var(--wx-font-mono); }
+.topbar { position: sticky; inset-block-start: 0; z-index: 8; display: flex; height: var(--wx-topbar-height); align-items: center; justify-content: space-between; gap: var(--wx-space-4); border-block-end: 1px solid var(--wx-color-border); background: color-mix(in srgb,var(--wx-color-page) 88%,transparent); padding: 0 var(--wx-space-8); backdrop-filter: blur(var(--wx-space-4)); color: var(--wx-color-text-muted); font: var(--wx-font-size-1) var(--wx-font-mono); }
 .topbar>div { display: flex; align-items: center; gap: var(--wx-space-2); }
 .themeButton { min-height: var(--wx-control-height); margin-inline-start: auto; border: 1px solid var(--wx-color-border); border-radius: var(--wx-radius-control); background: var(--wx-color-surface); color: var(--wx-color-text-muted); padding: 0 var(--wx-space-3); font-size: var(--wx-font-size-1); }
 .themeButton:hover { border-color: var(--wx-color-border-strong); color: var(--wx-color-text); }
@@ -31,9 +31,9 @@
 .hero h1 { max-width: 46rem; margin: 0 0 var(--wx-space-2); font-size: var(--wx-font-size-7); line-height: var(--wx-line-height-compact); letter-spacing: -.045em; }
 .hero>div:first-child>p:last-child { max-width: 46rem; margin: 0; color: var(--wx-color-text-muted); line-height: var(--wx-line-height-relaxed); }
 .heroActions,.rowActions,.dialogActions { display: flex; gap: var(--wx-space-2); }
-.primaryButton,.secondaryButton,.dangerButton { min-height: var(--wx-control-height); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-control); padding: 0 var(--wx-space-3); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); }
+.primaryButton,.secondaryButton,.dangerButton,.rowActions button { min-height: var(--wx-control-height); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-control); padding: 0 var(--wx-space-3); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); }
 .primaryButton { border-color: var(--wx-color-text); background: var(--wx-color-text); color: var(--wx-color-page); }
-.secondaryButton { background: var(--wx-color-surface-raised); color: var(--wx-color-text); }
+.secondaryButton,.rowActions button { background: var(--wx-color-surface-raised); color: var(--wx-color-text); }
 .dangerButton { border-color: var(--wx-color-danger); background: var(--wx-color-danger); color: var(--wx-color-on-solid); }
 .feedback { margin-bottom: var(--wx-space-4); border: 1px solid color-mix(in srgb,var(--wx-color-accent) 38%,var(--wx-color-border)); border-radius: var(--wx-radius-panel); background: var(--wx-color-accent-wash); padding: var(--wx-space-3); color: var(--wx-color-text-muted); }
 .metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); overflow: hidden; margin-bottom: var(--wx-space-4); border: 1px solid var(--wx-color-border); border-radius: var(--wx-radius-panel); background: var(--wx-color-surface); }
@@ -62,9 +62,10 @@
 .tableScroll td b,.tableScroll td small { display: block; }
 .tableScroll td b { margin-bottom: var(--wx-space-1); color: var(--wx-color-text); }
 .tableScroll td small { color: var(--wx-color-text-subtle); }
-.identifiers,.identifier { direction: ltr; unicode-bidi: isolate; }
-.rowActions { justify-content: flex-end; }
-.rowActions button { padding: var(--wx-space-2); font-size: var(--wx-font-size-1); }
+.identifier { direction: ltr; unicode-bidi: isolate; }
+.rowActions { flex-wrap: wrap; justify-content: flex-end; }
+.rowActions button { padding: 0 var(--wx-space-2); font-size: var(--wx-font-size-1); white-space: nowrap; }
+.tableScroll td time { white-space: nowrap; }
 .rowActions .dangerAction { color: var(--wx-color-danger); }
 .progress { min-width: 8rem; }
 .progress>span { display: block; overflow: hidden; height: var(--wx-space-1); margin-bottom: var(--wx-space-2); border-radius: var(--wx-radius-control); background: var(--wx-color-surface-selected); }
@@ -97,7 +98,7 @@
 .backdrop { position: fixed; inset: 0; display: grid; width: 100%; max-width: none; height: 100%; height: 100dvh; max-height: none; place-items: safe center; overflow: hidden; border: 0; background: transparent; color: inherit; padding-block: max(var(--wx-space-4),env(safe-area-inset-top)) max(var(--wx-space-4),env(safe-area-inset-bottom)); padding-inline: max(var(--wx-space-4),env(safe-area-inset-left)) max(var(--wx-space-4),env(safe-area-inset-right)); }
 .backdrop:not([open]) { display: none; }
 .backdrop::backdrop { background: var(--wx-color-overlay); backdrop-filter: blur(6px); }
-.dialog,.drawer { overflow: auto; overscroll-behavior: contain; width: min(42rem,100%); max-height: 100%; border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-dialog); background: var(--wx-color-surface); box-shadow: var(--wx-shadow-dialog); scrollbar-gutter: stable; }
+.dialog,.drawer { overflow: auto; overscroll-behavior: contain; width: min(520px,100%); max-height: 100%; border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-dialog); background: var(--wx-color-surface); box-shadow: var(--wx-shadow-dialog); }
 .dialog>header,.drawer>header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--wx-space-4); border-bottom: 1px solid var(--wx-color-border); padding: var(--wx-space-4); }
 .dialog h2,.drawer h2 { margin: 0; font-size: var(--wx-font-size-5); letter-spacing: -.03em; }
 .dialog header>button,.drawer header>button { border: 0; background: transparent; color: var(--wx-color-text-muted); font-size: var(--wx-font-size-6); }
@@ -111,8 +112,9 @@
 .discardConfirmation p { margin: var(--wx-space-1) 0 0; color: var(--wx-color-text-muted); font-size: var(--wx-font-size-1); }
 .discardConfirmation>div:last-child { display: flex; flex: 0 0 auto; gap: var(--wx-space-2); }
 .consentNote,.warningBox { margin: 0 var(--wx-space-4) var(--wx-space-4); background: var(--wx-color-surface-raised); }
-.warningBox { border-color: color-mix(in srgb,var(--wx-color-danger) 34%,var(--wx-color-border)); }
-.warningBox>span { background: color-mix(in srgb,var(--wx-color-danger) 14%,transparent); color: var(--wx-color-danger); }
+.warningBox { margin-block-start: var(--wx-space-4); border-color: color-mix(in srgb,var(--wx-color-warning) 34%,var(--wx-color-border)); }
+.warningBox>span { background: color-mix(in srgb,var(--wx-color-warning) 14%,transparent); color: var(--wx-color-warning); }
+.operatorCard .marketing-icon { inline-size: var(--wx-icon-size-inline); block-size: var(--wx-icon-size-inline); }
 .drawerBackdrop { place-items: stretch end; }
 .drawer { width: min(36rem,100%); height: 100%; max-height: 100%; border-radius: 0; }
 .drawer header p:last-child { margin: var(--wx-space-1) 0 0; color: var(--wx-color-text-muted); font-size: var(--wx-font-size-1); }
