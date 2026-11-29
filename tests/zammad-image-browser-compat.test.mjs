@@ -665,7 +665,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       passed = true;
     } finally {
       try {
-        const state = await collect();
+        const state = await collect(passed);
         const pageErrors = passed ? undefined : nativePageErrors.slice(-10);
         if (!passed || confirm) t.diagnostic(`native ${label} ${JSON.stringify({ passed, ...state, pageErrors })}`);
         if (!passed) {
@@ -2036,12 +2036,40 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         assert.equal(await page.locator('#ticketArticleReplyForm').count(), 0);
       }, false);
     };
-    // The plugin screenshot selected WasalX operations; native fields are rendered
-    // only while the Ticket sidebar is selected. This changes no persisted state.
-    await page.getByRole('button', { name: 'Ticket', exact: true }).click();
-    await page.getByRole('combobox', { name: 'State', exact: true }).waitFor({ state: 'visible', timeout: 30_000 });
+    const showDesktopTicketState = async (ticketPage, { sidebar = 'Ticket', stateLabel = 'State' } = {}) => {
+      const attributes = ticketPage.locator('#ticketEditAttributeForm');
+      const collapseControl = '[aria-controls="ticket-attributes"]';
+      const toggle = ticketPage.getByRole('button').and(ticketPage.locator(collapseControl));
+      const field = attributes.getByRole('combobox', { name: stateLabel, exact: true });
+      await withNativeDiagnostic('desktop ticket state', async (passed) => {
+        if (passed) return {};
+        const dom = await readNativeDiagnostic(ticketPage.evaluate(selector => ({
+          attributesExpanded: document.querySelector(selector)?.getAttribute('aria-expanded') ?? null,
+          editAttributeFormPresent: Boolean(document.getElementById('ticketEditAttributeForm')),
+          wasalxSidebarPresent: Boolean(document.querySelector('[data-wasalx-ticket-sidebar]')),
+          stateFields: [...document.querySelectorAll('[name="state_id"]')].map(node => ({
+            combobox: node.getAttribute('role') === 'combobox',
+            inAttributeForm: Boolean(node.closest('#ticketEditAttributeForm')),
+            visible: node.getClientRects().length > 0,
+            disabled: node.getAttribute('aria-disabled') === 'true',
+          })),
+        }), collapseControl));
+        const screenshotCaptured = await ticketPage.screenshot({
+          path: join(evidenceDirectory, 'native-desktop-ticket-state-failure.png'),
+          timeout: 5_000,
+        }).then(() => true, () => false);
+        return { sidebar, stateLabel, dom, screenshotCaptured };
+      }, async () => {
+        await ticketPage.getByRole('button', { name: sidebar, exact: true }).click();
+        await toggle.waitFor({ state: 'visible', timeout: 30_000 });
+        if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+        await field.waitFor({ state: 'visible', timeout: 30_000 });
+      }, false);
+      return field;
+    };
+    const replyState = await showDesktopTicketState(page);
     const beforeReply = await replySnapshot(); assert.equal(beforeReply.state, 'new');
-    await page.getByRole('combobox', { name: 'State', exact: true }).getByText(/^new$/iu).waitFor({ timeout: 30_000 });
+    await replyState.getByText(/^new$/iu).waitFor({ timeout: 30_000 });
     await articleBubble.hover(); await articleBubble.getByRole('button', { name: 'Reply on WhatsApp', exact: true }).click();
     await page.locator('[contenteditable="true"]').fill(replyBody);
     await page.locator('input[type="file"][multiple]').setInputFiles({ name: 'native-reset-proof.pdf', mimeType: 'application/pdf', buffer: replyPdf });
@@ -2077,10 +2105,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       });
       const value = await response.json(); assert.equal(response.status, 200, JSON.stringify(value.error ? { error: value.error, error_human: value.error_human } : { fixture: 'group-state-mirror', stateId }));
       assert.equal(Number(value.id), Number(state.ticketId)); assert.equal(Number(value.state_id), stateId);
-      await page.getByRole('combobox', { name: 'State', exact: true })
-        .getByText(stateId === afterReply.closed_id ? /^closed$/iu : /^open$/iu).waitFor({ timeout: 30_000 });
+      await replyState.getByText(stateId === afterReply.closed_id ? /^closed$/iu : /^open$/iu).waitFor({ timeout: 30_000 });
     }
-    const replyState = page.getByRole('combobox', { name: 'State', exact: true });
     await replyState.getByText(/^open$/iu).waitFor(); await replyState.click();
     await page.getByRole('option', { name: /^closed$/iu }).click(); await submitReplyTicket(false);
     const closedReply = await replySnapshot(); assert.equal(closedReply.state, 'closed');
@@ -2129,8 +2155,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     state.directBotState = 'HUMAN';
     await page.goto(`${zammadOrigin}/desktop/tickets/${state.directReplyTicketId}`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: 'Direct mounted-form HUMAN', exact: true }).first().waitFor();
-    await page.getByRole('button', { name: 'Ticket', exact: true }).click();
-    await replyState.waitFor({ state: 'visible', timeout: 30_000 });
+    await showDesktopTicketState(page);
     const directBubble = page.getByText('Direct fixture request', { exact: true }).last()
       .locator("xpath=ancestor::div[contains(@class, 'group/article')][1]");
     const directAction = directBubble.getByRole('button', { name: 'Reply on WhatsApp', exact: true });
@@ -2246,8 +2271,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       assert.equal(directClosed.state, 'closed'); assert.deepEqual(directClosed.rows, directDelivered.rows);
       assert.deepEqual(directMutations, [{ article: true }, { article: false }]); assert.equal(directOutputs().length, 1);
       await assertReplyReset(directMarker, "after-state-change"); await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: 'Ticket', exact: true }).click();
-      await replyState.waitFor({ state: 'visible', timeout: 30_000 });
+      await showDesktopTicketState(page);
       await replyState.getByText(/^closed$/iu).waitFor({ timeout: 30_000 }); await assertReplyReset(directMarker, "after-reload");
       assert.deepEqual((await replySnapshot(state.directReplyTicketId, directBody)).rows, directClosed.rows);
     } finally { page.off('request', recordDirectMutation); }
@@ -2306,8 +2330,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       assert.equal(panel.ticket.bot_state, 'HUMAN');
       assert.equal(Date.parse(panel.service_window_expires_at), Date.parse(templateWindowExpiry));
       await templatePage.getByRole('heading', { name: templateTitle, exact: true }).first().waitFor({ state: 'visible' });
-      const stateField = templatePage.getByRole('combobox', { name: stateLabel, exact: true });
-      if (!(await stateField.isVisible())) await templatePage.getByRole('button', { name: sidebar, exact: true }).click();
+      const stateField = await showDesktopTicketState(templatePage, { sidebar, stateLabel });
       await stateField.getByText(openState, { exact: true }).waitFor({ state: 'visible' });
       await templateBubble.hover();
       await templateBubble.getByRole('button', { name: reply, exact: true }).click();
