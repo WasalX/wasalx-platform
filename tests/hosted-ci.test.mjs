@@ -401,9 +401,13 @@ test("CI job timeouts are covered by the measured limits", async () => {
   assert(release.strategy.matrix.image.includes(image));
   const connectorTimeout = Math.ceil(p95 * 1.25);
   const matrixTimeout = Math.ceil(matrixP95 * 1.25);
+  const zammadPublishP95 = measuredP95(publish.image_legs.zammad.recent_main_pushes, "publish/zammad");
+  const zammadPublishTimeout = Math.ceil(zammadPublishP95 * 1.25);
   assert.equal(
     release["timeout-minutes"],
-    "${{ matrix.image == '" + image + "' && " + connectorTimeout + " || " + matrixTimeout + " }}",
+    "${{ matrix.image == '" + image + "' && " + connectorTimeout +
+      " || matrix.image == 'zammad' && " + zammadPublishTimeout + " || " + matrixTimeout + " }}",
+    "publish job limits must match their timing samples",
   );
   assert.match((await read("DELIVERY.md")).split("\n").find(line => line.startsWith("| §4/§8 ")), /main image publication matrix/u);
 });
