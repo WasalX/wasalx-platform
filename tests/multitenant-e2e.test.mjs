@@ -187,6 +187,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       OIDC_REDIRECT_URI: "https://portal.wasalx.test/auth/callback",
     });
     await context.close();
+    await assertSliceOneRoutes(resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
   } catch (error) {
@@ -270,6 +271,114 @@ async function portalSession(context, redis, origin) {
   const raw = await redis.get(`wasalx:portal:session:${cookie.value}`);
   assert.ok(raw);
   return { id: cookie.value, value: JSON.parse(raw) };
+}
+
+async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
+  const caseId = randomUUID(), olderId = randomUUID();
+  const groupId = randomUUID(), familyId = randomUUID(), ruleId = randomUUID(), bindingId = randomUUID();
+  const ownerId = "30000000-0000-4000-8000-000000000003";
+  const secondOwner = randomUUID();
+  // Keep an active owner when the synthetic OIDC subject's Beta membership changes.
+  await admin.query("INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,'fixture-beta-owner','beta-owner@example.test','Beta Fixture Owner')", [secondOwner]);
+  await admin.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner')", [tenantB, secondOwner]);
+  await admin.query(`INSERT INTO whatsapp_groups (id,tenant_id,connection_id,external_group_id,display_name)
+    VALUES ($1,$2,$3,'fixture-0027@example.test','Case fixture group')`, [groupId, tenantB, connectionB]);
+  await admin.query("INSERT INTO rule_families (id,tenant_id,name,created_by) VALUES ($1,$2,'Case fixture rules',$3)", [familyId, tenantB, ownerId]);
+  await admin.query(`INSERT INTO rule_sets (id,tenant_id,family_id,name,version,state,revision,snapshot_sha256,created_by)
+    VALUES ($1,$2,$3,'Case fixture rules',1,'DRAFT',1,repeat('0',64),$4)`, [ruleId, tenantB, familyId, ownerId]);
+  await admin.query(`INSERT INTO group_bindings (id,tenant_id,whatsapp_group_id,rule_set_id,zammad_group_id,
+    default_priority,assignment_mode,acknowledgement_template,agent_prefix,retention_days,state)
+    VALUES ($1,$2,$3,$4,'2','normal','zammad_auto','Case {{reference}}','Agent:',30,'PAUSED')`, [bindingId, tenantB, groupId, ruleId]);
+  await admin.query(`INSERT INTO case_correlations (id,tenant_id,group_binding_id,normalized_reference,
+    zammad_ticket_id,zammad_ticket_number,state,version,updated_at)
+    VALUES ($1,$3,$4,'QA-NEW','42','1042','OPEN',2,'2026-11-28T23:30:00Z'),
+           ($2,$3,$4,'QA-OLDER','41','1041','OPEN',1,'2026-11-28T23:00:00Z')`, [caseId, olderId, tenantB, bindingId]);
+
+  const cases = "/api/cases";
+  const openCase = `${cases}/${caseId}/open`;
+  const detach = `${cases}/${caseId}/detach`;
+  const detachBody = { expectedVersion: 1, confirmation: "START_NEW_CASE" };
+  const routing = "/api/client-routing";
+  const appPath = (path) => `${origin}${path}`;
+  for (const role of ["tenant_owner", "supervisor", "agent", "auditor"]) {
+    assert.equal((await admin.query("UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3", [role, tenantB, ownerId])).rowCount, 1);
+    for (const locale of ["en", "ar"]) {
+      const context = await browser.newContext();
+      try {
+        await context.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+        const login = await context.request.get(appPath(`/auth/login?tenant_id=${tenantB}&return_to=/app`));
+        assert.equal(login.status(), 200, `${locale} ${role} synthetic OIDC sign-in`);
+        assert.match(await login.text(), new RegExp(`<html[^>]*lang="${locale}"`, "u"));
+        const { value: session } = await portalSession(context, redis, origin);
+        assert.equal(session.tenantId, tenantB);
+        assert.equal(session.role, role);
+        const get = (path) => context.request.get(appPath(path), { maxRedirects: 0 });
+        const post = (path, data = {}) => context.request.post(appPath(path), {
+          headers: { origin, "content-type": "application/json", "x-wasalx-csrf": session.csrfToken, "idempotency-key": randomUUID() },
+          data,
+        });
+        const denied = async (response, path, permission) => {
+          assert.equal(response.status(), 403, `${locale} ${role} ${path}`);
+          assert.deepEqual(await response.json(), { error: `Role ${role} lacks ${permission}` });
+        };
+        if (role === "tenant_owner") {
+          const malformed = await post("/api/inbox", '{"operation":');
+          assert.equal(malformed.status(), 400);
+          assert.deepEqual(await malformed.json(), { error: "Invalid workspace request" });
+          assert.equal((await post("/api/inbox", { operation: "LIST", input: [] })).status(), 400);
+          const list = await get(`${cases}?limit=1`);
+          assert.equal(list.status(), 200);
+          assert.deepEqual((await list.json()).map(({ id }) => id), [caseId]);
+          const older = await get(`${cases}?limit=1&before=${caseId}`);
+          assert.equal(older.status(), 200);
+          assert.deepEqual((await older.json()).map(({ id }) => id), [olderId]);
+          const end = await get(`${cases}?limit=200&before=${olderId}`);
+          assert.equal(end.status(), 200);
+          assert.deepEqual(await end.json(), []);
+          assert.equal((await get(`${cases}?limit=201`)).status(), 400);
+          const opened = await get(openCase);
+          assert.equal(opened.status(), 303);
+          assert.equal(opened.headers().location, appPath("/app?view=inbox&ticket=1042"));
+          const stale = await post(detach, detachBody);
+          assert.equal(stale.status(), 409);
+          continue;
+        }
+
+        assert.equal((await get(`${routing}/catalog?limit=25`)).status(), 200);
+        for (const path of [routing, `${routing}/${caseId}/activate`, `${routing}/sources/directory/sync`,
+          `${routing}/${caseId}/sources/directory/qualify`, `${routing}/integrations/credential`,
+          `${routing}/integrations/notion/start`, `${routing}/integrations/${caseId}/test`]) {
+          await denied(await post(path), path, "bot:write");
+        }
+        if (role === "agent") {
+          await denied(await get(cases), cases, "case:read");
+          await denied(await get(openCase), openCase, "case:read");
+        }
+        if (role === "agent" || role === "auditor") {
+          await denied(await post(detach, detachBody), detach, "case:detach");
+        }
+        if (role === "auditor") {
+          const list = await get(cases);
+          assert.equal(list.status(), 200);
+          assert.ok((await list.json()).some(({ id }) => id === caseId));
+          await denied(await get(openCase), openCase, "ticket:read");
+          for (const [operation, input] of [
+            ["LIST", { limit: 50 }],
+            ["REPLY", { ticket_id: "42", operation_id: randomUUID(), body: "Synthetic reply", internal: true }],
+          ]) {
+            await denied(await post("/api/inbox", { operation, input }), `Inbox ${operation}`, "ticket:read");
+          }
+          await denied(await post("/api/inbox/attachment", { ticket_id: "42", article_id: "1", attachment_id: "1" }), "Inbox attachment", "ticket:read");
+          const command = `/api/bot-flows/conversations/${caseId}/command`;
+          await denied(await post(command, { command: "CLOSE", expectedRevision: 1 }), command, "bot:operate");
+          const events = "/api/bot-flows/ticket-events";
+          await denied(await post(events, { event: "reference_received" }), events, "bot:write");
+        }
+      } finally {
+        await context.close();
+      }
+    }
+  }
 }
 
 async function assertBackchannelBoundary(resources, original, first, origin, childEnv) {

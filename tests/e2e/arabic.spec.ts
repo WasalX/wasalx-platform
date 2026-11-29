@@ -22,6 +22,7 @@ import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
+import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import {
   consumeExpectedTeamActionError,
@@ -368,3 +369,7 @@ test("ar deletion receipt status stays truthful and out of URL queries", async (
   test.skip(role !== "tenant_owner");
   await metaDeletionStatusJourney(page, "ar", testInfo);
 });
+
+registerSliceOneJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);

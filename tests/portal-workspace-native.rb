@@ -211,6 +211,48 @@ begin
   assert.call(call.call('SHOW', { ticket_id: plain.id.to_s }).last['can_reply'] == false, 'Unsupported channel became email')
   end
 
+  check.call('signed-inbox-invalid-cursor-and-limit') do
+    assert.call(call.call('LIST', { before: 'invalid', limit: 1 }).first == 400, 'Malformed inbox cursor was accepted')
+    assert.call(call.call('LIST', { limit: 101 }).first == 400, 'Inbox list exceeded its maximum page size')
+  end
+
+  check.call('signed-inbox-read-reply-and-media-deny-other-teams') do
+    hidden_article = UserInfo.with_user_id(customer.id) do
+      Ticket::Article.create!(ticket: hidden, sender: customer_sender, type: note_type, internal: false,
+        content_type: 'text/plain', body: 'Other team request', created_by_id: customer.id, updated_by_id: customer.id,
+        attachments: [{ filename: 'other-team.txt', data: 'Synthetic other team attachment', preferences: { 'Content-Type' => 'text/plain' } }])
+    end
+    media = { ticket_id: hidden.id.to_s, article_id: hidden_article.id.to_s, attachment_id: hidden_article.attachments.first.id.to_s }
+    article_count = Ticket::Article.where(ticket_id: hidden.id).count
+    owner = members.fetch('owner')
+    agent = members.fetch('agent')
+    expect_status = lambda do |role, probe, expected, actual|
+      next if actual == expected
+
+      # The diagnostic collector redacts exception text, so print only these safe fields.
+      message = "Signed Inbox #{role} #{probe}: expected HTTP #{expected}, got HTTP #{actual}"
+      warn message
+      raise message
+    end
+    begin
+      # Owner and administrator share the Admin + Agent projection and still need a team grant.
+      { 'tenant_owner' => owner, 'tenant_admin' => owner, 'supervisor' => agent, 'agent' => agent }.each do |role, member|
+        member.update!(portal_role: role) if member.portal_role != role
+        expect_status.call(role, 'in-scope SHOW', 200, call.call('SHOW', { ticket_id: ticket.id.to_s }, member).first)
+        expect_status.call(role, 'out-of-scope SHOW', 403, call.call('SHOW', { ticket_id: hidden.id.to_s }, member).first)
+        operation = new_note_draft.call.merge('ticket_id' => hidden.id.to_s,
+          'expected_updated_at' => hidden.reload.updated_at.utc.iso8601(6))
+        expect_status.call(role, 'out-of-scope REPLY', 403, call.call('REPLY', operation, member).first)
+        expect_status.call(role, 'out-of-scope ATTACHMENT', 403, call.call('ATTACHMENT', media, member).first)
+        assert.call(!WasalxTicketOperation.exists?(operation_id: operation.fetch('operation_id')), "#{role} reserved an out-of-scope reply")
+      end
+    ensure
+      owner.update!(portal_role: 'tenant_owner') if owner.portal_role != 'tenant_owner'
+      agent.update!(portal_role: 'agent') if agent.portal_role != 'agent'
+    end
+    assert.call(Ticket::Article.where(ticket_id: hidden.id).count == article_count, 'Out-of-scope reply created an article')
+  end
+
   check.call('article-and-attachment-authorization') do
   pointer = { 'article_id' => original_article.id.to_s, 'group_id' => SecureRandom.uuid, 'message_id' => SecureRandom.uuid }
   source_contexts[ticket.id.to_s] = { original_article.id.to_s => pointer }
