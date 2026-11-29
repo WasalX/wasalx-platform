@@ -26,6 +26,8 @@ A group binding in `ZAMMAD_CALENDAR` mode can set
 independently. Save them with the current `expectedRevision` through the
 group binding API. Omitted settings are retained while the binding follows a
 calendar. An explicit `null` clears a setting.
+In the portal's group configuration, both fields appear under Routing when
+Business hours is set to Follow a calendar. Clearing a field saves `null`.
 
 The worker uses the incoming event's UTC arrival time and the selected Zammad
 calendar's local working hours and holidays. Outside working hours, a newly

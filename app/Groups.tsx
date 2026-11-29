@@ -338,6 +338,8 @@ type GroupConfigurationDetail = RecordRow & {
   sla_policy_id?: string | null;
   business_hours_mode?: string | null;
   business_hours_calendar_id?: string | null;
+  after_hours_zammad_group_id?: string | null;
+  after_hours_acknowledgement_template?: string | null;
   ticket_events_managed?: { reference_received: boolean; before_agent_reply: boolean };
   acknowledgement_template?: string | null;
   agent_prefix?: string | null;
@@ -360,6 +362,8 @@ type GroupConfigurationForm = {
   slaPolicyId: string;
   businessHoursMode: "ALWAYS" | "ZAMMAD_CALENDAR";
   businessHoursCalendarId: string;
+  afterHoursZammadGroupId: string;
+  afterHoursAcknowledgementTemplate: string;
   acknowledgementTemplate: string;
   agentPrefix: string;
   agentIdentityPlacement: "HEADER" | "FOOTER" | "OFF";
@@ -421,6 +425,7 @@ function RoutingCatalogSelect({
   disabled,
   optional = false,
   placeholder,
+  describedBy,
 }: {
   id: string;
   label: string;
@@ -430,6 +435,7 @@ function RoutingCatalogSelect({
   disabled: boolean;
   optional?: boolean;
   placeholder: string;
+  describedBy?: string;
 }) {
   const { locale, t } = useI18n();
   const selected = options.find((option) => option.value === value);
@@ -462,6 +468,7 @@ function RoutingCatalogSelect({
           aria-autocomplete="list"
           aria-expanded={open}
           aria-controls={listId}
+          aria-describedby={describedBy}
           aria-activedescendant={open && filtered[activeIndex] ? `${listId}-${filtered[activeIndex].value}` : undefined}
           autoComplete="off"
           dir="auto"
@@ -521,6 +528,8 @@ function groupFormFromDetail(detail: GroupConfigurationDetail): GroupConfigurati
     slaPolicyId: String(detail.sla_policy_id ?? ""),
     businessHoursMode: (detail.business_hours_mode === "ZAMMAD_CALENDAR" ? "ZAMMAD_CALENDAR" : "ALWAYS"),
     businessHoursCalendarId: String(detail.business_hours_calendar_id ?? ""),
+    afterHoursZammadGroupId: String(detail.after_hours_zammad_group_id ?? ""),
+    afterHoursAcknowledgementTemplate: String(detail.after_hours_acknowledgement_template ?? ""),
     acknowledgementTemplate: String(detail.acknowledgement_template ?? "Case {{tickets}} is now being tracked by WasalX."),
     agentPrefix: String(detail.agent_prefix ?? "Support"),
     agentIdentityPlacement: (["HEADER", "FOOTER", "OFF"].includes(String(detail.agent_identity_placement))
@@ -721,6 +730,8 @@ function GroupConfigurationDrawer({
   if (form?.slaPolicyId && routingCatalog && (!selectedSla || !selectedSla.active)) runtimeBlockers.push(t("tenant.group.configuration.blockers.servicePolicyUnavailable"));
   const selectedCalendar = routingCatalog?.calendars.find((calendar) => calendar.id === form?.businessHoursCalendarId);
   if (form?.businessHoursMode === "ZAMMAD_CALENDAR" && routingCatalog && (!selectedCalendar || !selectedCalendar.active)) runtimeBlockers.push(t("tenant.group.configuration.blockers.calendarUnavailable"));
+  const selectedAfterHoursGroup = routingCatalog?.groups.find((group) => group.id === form?.afterHoursZammadGroupId);
+  if (form?.businessHoursMode === "ZAMMAD_CALENDAR" && form.afterHoursZammadGroupId && routingCatalog && (!selectedAfterHoursGroup?.active || !selectedAfterHoursGroup.serviceIdentityCanCreate)) runtimeBlockers.push(t("tenant.group.configuration.blockers.afterHoursDestinationUnavailable"));
   const historyRetentionInvalid=Boolean(historyForm&&(!Number.isInteger(Number(historyForm.retentionDays))||Number(historyForm.retentionDays)<1||Number(historyForm.retentionDays)>3650));
   const historyAgentPrefixInvalid=Boolean(!replyManaged&&historyForm&&historyForm.agentIdentityPlacement!=="OFF"&&(!historyForm.agentPrefix.trim()||[...historyForm.agentPrefix.trim()].length>80));
   const captureOnly=!detail?.binding_state;
@@ -800,6 +811,9 @@ function GroupConfigurationDrawer({
         ...form,
         fixedOwnerId: form.assignmentMode === "fixed_owner" ? form.fixedOwnerId : "",
         businessHoursCalendarId: form.businessHoursMode === "ZAMMAD_CALENDAR" ? form.businessHoursCalendarId : "",
+        // Empty after-hours fields are sent as null so the backend clears them instead of keeping the saved value.
+        afterHoursZammadGroupId: form.businessHoursMode === "ZAMMAD_CALENDAR" && form.afterHoursZammadGroupId ? form.afterHoursZammadGroupId : null,
+        afterHoursAcknowledgementTemplate: form.businessHoursMode === "ZAMMAD_CALENDAR" && form.afterHoursAcknowledgementTemplate.trim() ? form.afterHoursAcknowledgementTemplate : null,
         maxIdentifiers: Number(form.maxIdentifiers),
         retentionDays: Number(form.retentionDays),
         expectedRevision:Number(detail?.binding_revision??0),
@@ -932,6 +946,10 @@ function GroupConfigurationDrawer({
                 <RoutingCatalogSelect id="group-sla" label={t("tenant.group.configuration.routing.servicePolicy")} optional value={form.slaPolicyId} options={(routingCatalog?.slas ?? []).map((sla) => ({ value: sla.id, label: sla.name, description: t("tenant.group.configuration.routing.servicePolicyDescription"), disabled: !sla.active }))} disabled={!canConfigure || catalogLoading || Boolean(catalogError)} onChange={(value) => update("slaPolicyId", value)} placeholder={t("tenant.group.configuration.routing.searchPolicies")} />
                 <label htmlFor="group-business-hours">{t("tenant.group.configuration.routing.businessHours")}<select id="group-business-hours" value={form.businessHoursMode} disabled={!canConfigure} onChange={(event) => update("businessHoursMode", event.target.value as GroupConfigurationForm["businessHoursMode"])}><option value="ALWAYS">{t("tenant.group.configuration.routing.alwaysActive")}</option><option value="ZAMMAD_CALENDAR">{t("tenant.group.configuration.routing.followCalendar")}</option></select></label>
                 {form.businessHoursMode === "ZAMMAD_CALENDAR" ? <RoutingCatalogSelect id="group-business-hours-calendar" label={t("tenant.group.configuration.routing.calendar")} value={form.businessHoursCalendarId} options={(routingCatalog?.calendars ?? []).map((calendar) => ({ value: calendar.id, label: calendar.name, description: calendar.timezone ?? t("tenant.group.configuration.routing.workspaceTimezone"), disabled: !calendar.active }))} disabled={!canConfigure || catalogLoading || Boolean(catalogError)} onChange={(value) => update("businessHoursCalendarId", value)} placeholder={t("tenant.group.configuration.routing.searchCalendars")} /> : null}
+                {form.businessHoursMode === "ZAMMAD_CALENDAR" ? <>
+                  <RoutingCatalogSelect id="group-after-hours-zammad" label={t("tenant.group.configuration.routing.afterHoursDestination")} optional describedBy="group-after-hours-help" value={form.afterHoursZammadGroupId} options={(routingCatalog?.groups ?? []).map((group) => ({ value: group.id, label: group.name, description: t(group.serviceIdentityCanCreate ? "tenant.group.configuration.routing.availableForCases" : "tenant.group.configuration.routing.cannotCreateCases"), disabled: !group.active || !group.serviceIdentityCanCreate }))} disabled={!canConfigure || catalogLoading || Boolean(catalogError)} onChange={(value) => update("afterHoursZammadGroupId", value)} placeholder={t("tenant.group.configuration.routing.searchTeams")} />
+                  <label className="group-config-wide" htmlFor="group-after-hours-acknowledgement">{t("tenant.group.configuration.routing.afterHoursAcknowledgement")}<textarea id="group-after-hours-acknowledgement" dir="auto" value={form.afterHoursAcknowledgementTemplate} maxLength={1000} disabled={!canConfigure || acknowledgementManaged} aria-describedby="group-after-hours-help" onChange={(event) => update("afterHoursAcknowledgementTemplate", event.target.value)} /><small id="group-after-hours-help">{t(acknowledgementManaged ? "tenant.group.configuration.messages.workflowManaged" : "tenant.group.configuration.routing.afterHoursHelp")}</small></label>
+                </> : null}
               </div>
             </section>
 
