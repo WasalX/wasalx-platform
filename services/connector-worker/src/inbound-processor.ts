@@ -39,8 +39,8 @@ const CALENDAR_TTL_MS = 30_000;
 const MAX_CACHED_CALENDARS = 256;
 
 export class InboundProcessor {
-  private readonly calendars = new Map<string, { expiresAt: number; value: BusinessCalendar }>();
-  private readonly pendingCalendars = new Map<string, Promise<BusinessCalendar>>();
+  private readonly calendars = new Map<string, { expiresAt: number; value: BusinessCalendar | null }>();
+  private readonly pendingCalendars = new Map<string, Promise<BusinessCalendar | null>>();
 
   constructor(
     private readonly repository: InboundRepository,
@@ -541,20 +541,22 @@ export class InboundProcessor {
 
       let queued = tickets.some(ticket=>ticket.feedbackQueued===true);
       if (!message.fromMe) {
-        const template = tickets.find((ticket) => ticket.afterHoursAcknowledgementTemplate)?.afterHoursAcknowledgementTemplate;
-        const acknowledgementContext = template ? { ...context, acknowledgementTemplate: template } : context;
+        const ticketIds = tickets.map((ticket) => ticket.id);
+        const renderLegacy = (ids: readonly string[]) =>
+          renderTicketAcknowledgements(context.acknowledgementTemplate, tickets.filter((ticket) => ids.includes(ticket.id)));
         const response=commandRule?.groupCommand
           ?await this.runGroupCommand(event,context,message,commandMatch!,commandRule.groupCommand,tickets,{id:String(customer.id),login:customer.login,name:zammadCustomerName(message)},zammad)
-          :renderAcknowledgement(acknowledgementContext.acknowledgementTemplate,tickets.map(ticket=>ticket.number));
+          :renderLegacy(ticketIds);
         const acknowledgement=await this.repository.enqueueAcknowledgement(
           event,
-          acknowledgementContext,
+          context,
           message,
           response,
-          tickets.map((ticket) => ticket.id),
+          ticketIds,
           context.groupDisclosureEnabled ? context.groupDisclosureMessage : null,
           reprocessReplyToMessageId,
           Boolean(commandRule?.groupCommand),
+          renderLegacy,
         );
         queued ||= acknowledgement!==null;
       }
@@ -650,6 +652,7 @@ export class InboundProcessor {
       if (!id) throw new Error("Zammad calendar ID is missing");
       const key = JSON.stringify([event.tenantId, context.zammadBaseUrl, context.zammadSecretReference, id]);
       const calendar = await this.businessCalendar(key, id, zammad);
+      if (!calendar) throw new Error("Zammad calendar schedule is unavailable");
       // Initial arrival stays fixed when a queued message crosses a calendar boundary.
       return !isWithinBusinessHours(calendar, new Date(event.receivedAt ?? message.timestamp));
     } catch {
@@ -669,7 +672,7 @@ export class InboundProcessor {
     if (cached && cached.expiresAt > Date.now()) return cached.value;
     const pending = this.pendingCalendars.get(key);
     if (pending) return pending;
-    const load = zammad.businessCalendar(id).then((value) => {
+    const load = zammad.businessCalendar(id).catch(() => null).then((value) => {
       this.calendars.delete(key);
       this.calendars.set(key, { expiresAt: Date.now() + CALENDAR_TTL_MS, value });
       const oldest = this.calendars.keys().next().value;
@@ -1061,11 +1064,21 @@ function ticketNumber(value: string) {
   return parsed;
 }
 
-function renderAcknowledgement(template: string, tickets: string[]) {
-  return template
-    .replaceAll("{{tickets}}", tickets.join(", "))
-    .replaceAll("{{count}}", String(tickets.length))
-    .replaceAll("{{reference}}", tickets.join(", "));
+function renderTicketAcknowledgements(
+  defaultTemplate: string,
+  tickets: readonly { number: string; afterHoursAcknowledgementTemplate?: string }[],
+) {
+  const byTemplate = new Map<string | undefined, string[]>();
+  for (const ticket of tickets) {
+    const template = ticket.afterHoursAcknowledgementTemplate;
+    const numbers = byTemplate.get(template);
+    if (numbers) numbers.push(ticket.number);
+    else byTemplate.set(template, [ticket.number]);
+  }
+  return Array.from(byTemplate, ([template, numbers]) => (template ?? defaultTemplate)
+    .replaceAll("{{tickets}}", numbers.join(", "))
+    .replaceAll("{{count}}", String(numbers.length))
+    .replaceAll("{{reference}}", numbers.join(", "))).join("\n\n");
 }
 
 function renderGroupCommand(template:string,variables:Record<string,string>){return template.replace(/\{\{([a-z][a-z0-9_.-]{0,127})\}\}/giu,(_token,key:string)=>{const value=variables[key];if(value===undefined)throw new InboundValidationError(`Group command variable ${key} is unavailable`);return value})}

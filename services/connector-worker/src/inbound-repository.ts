@@ -822,14 +822,11 @@ export class InboundRepository{
         [event.tenantId,context.bindingId,correlation.id,event.connectionId,message.groupId],
       )).rows[0];
       if(!group)throw new Error("Ticket event group context is unavailable");
-      const afterHoursAcknowledgementTemplate = group.original_external_message_id === message.messageId
-        ? group.after_hours_acknowledgement_template ?? undefined : undefined;
-      // An explicit opening acknowledgement owns this feedback event, including on replay.
-      const selection = afterHoursAcknowledgementTemplate
-        ? { mode: "LEGACY" as const, flowVersionId: null }
-        : await loadEffectiveTicketEvent(client,{tenantId:event.tenantId,whatsappGroupId:group.whatsapp_group_id,event:"reference_received"});
+      const selection = await loadEffectiveTicketEvent(client,{tenantId:event.tenantId,whatsappGroupId:group.whatsapp_group_id,event:"reference_received"});
       const receipt=await pinTicketEventExecution(client,{tenantId:event.tenantId,correlationId:correlation.id,event:"reference_received",
         sourceSha256:ticketEventSourceHash("INBOUND",event.connectionId,message.messageId),selection});
+      const afterHoursAcknowledgementTemplate = receipt.mode === "LEGACY" && group.original_external_message_id === message.messageId
+        ? group.after_hours_acknowledgement_template ?? undefined : undefined;
       let feedbackQueued=false;
       if(receipt.state==="PENDING"){
         if(receipt.mode==="LEGACY"){
@@ -885,6 +882,7 @@ export class InboundRepository{
     disclosure:string|null,
     reprocessReplyToMessageId?:string,
     commandResponse=false,
+    renderLegacyAcknowledgement?: (ticketIds: readonly string[]) => string,
   ){
     let replyToMessageId=message.messageId;
     if(event.eventType==="quarantine.reprocess"){
@@ -904,11 +902,15 @@ export class InboundRepository{
       const managed=new Set(governed.filter(row=>row.mode!=="LEGACY").map(row=>row.zammad_ticket_id));
       const legacyIds=ticketIds.filter(id=>!managed.has(id));
       let acknowledgementText=text;
-      if(!commandResponse&&managed.size){
-        const numbers=legacyIds.map(id=>governed.find(row=>row.zammad_ticket_id===id)?.zammad_ticket_number);
-        if(numbers.some(value=>value===undefined))throw new Error("Legacy acknowledgement case context is unavailable");
-        acknowledgementText=legacyIds.length?context.acknowledgementTemplate.replaceAll("{{tickets}}",numbers.join(", "))
-          .replaceAll("{{count}}",String(numbers.length)).replaceAll("{{reference}}",numbers.join(", ")):"";
+      if (!commandResponse && managed.size) {
+        if (renderLegacyAcknowledgement) {
+          acknowledgementText = renderLegacyAcknowledgement(legacyIds);
+        } else {
+          const numbers=legacyIds.map(id=>governed.find(row=>row.zammad_ticket_id===id)?.zammad_ticket_number);
+          if(numbers.some(value=>value===undefined))throw new Error("Legacy acknowledgement case context is unavailable");
+          acknowledgementText=legacyIds.length?context.acknowledgementTemplate.replaceAll("{{tickets}}",numbers.join(", "))
+            .replaceAll("{{count}}",String(numbers.length)).replaceAll("{{reference}}",numbers.join(", ")):"";
+        }
       }
       const completeLegacy=async()=>{await client.query(`UPDATE ticket_event_executions execution SET state='APPLIED',completed_at=now()
         FROM case_correlations correlation WHERE execution.tenant_id=$1 AND execution.event='reference_received'

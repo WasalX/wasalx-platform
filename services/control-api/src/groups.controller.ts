@@ -319,16 +319,6 @@ export class GroupsController {
 
       const previousRevision=previous?.id ? Number(previous.revision) : 0;
       if(previousRevision!==input.expectedRevision)throw new ConflictException("Group configuration changed; refresh before saving it");
-      if(previous){
-        const changedEvents:Array<"reference_received"|"before_agent_reply">=[];
-        if(previous.acknowledgement_template!==input.acknowledgementTemplate)changedEvents.push("reference_received");
-        if(previous.agent_prefix!==input.agentPrefix||previous.agent_identity_placement!==input.agentIdentityPlacement)changedEvents.push("before_agent_reply");
-        for(const event of changedEvents){
-          const selected=await loadEffectiveTicketEvent(client,{tenantId:request.principal.tenantId,whatsappGroupId:id,event});
-          if(selected.mode!=="LEGACY")throw new ConflictException("These message settings are managed by ticket workflows in Automation");
-        }
-      }
-
       const followsCalendar = input.businessHoursMode === "ZAMMAD_CALENDAR";
       const afterHoursZammadGroupId = input.afterHoursZammadGroupId === undefined
         ? (followsCalendar ? previous?.after_hours_zammad_group_id ?? null : null)
@@ -336,6 +326,19 @@ export class GroupsController {
       const afterHoursAcknowledgementTemplate = input.afterHoursAcknowledgementTemplate === undefined
         ? (followsCalendar ? previous?.after_hours_acknowledgement_template ?? null : null)
         : input.afterHoursAcknowledgementTemplate;
+
+      const changedEvents: Array<"reference_received" | "before_agent_reply"> = [];
+      if ((previous && previous.acknowledgement_template !== input.acknowledgementTemplate)
+        || (previous?.after_hours_acknowledgement_template ?? null) !== afterHoursAcknowledgementTemplate) {
+        changedEvents.push("reference_received");
+      }
+      if (previous && (previous.agent_prefix !== input.agentPrefix || previous.agent_identity_placement !== input.agentIdentityPlacement)) {
+        changedEvents.push("before_agent_reply");
+      }
+      for (const event of changedEvents) {
+        const selected = await loadEffectiveTicketEvent(client, { tenantId: request.principal.tenantId, whatsappGroupId: id, event });
+        if (selected.mode !== "LEGACY") throw new ConflictException("These message settings are managed by ticket workflows in Automation");
+      }
 
       const result = (
         await client.query<{ id: string; state: string; revision: string | number }>(
@@ -461,10 +464,7 @@ export class GroupsController {
       ...(readiness.after_hours_zammad_group_id ? { afterHoursZammadGroupId: readiness.after_hours_zammad_group_id } : {}),
     });
     if (routingBlockers.length) {
-      throw new BadRequestException({
-        code: "ZAMMAD_ROUTING_NOT_READY",
-        message: `Group ${groupId}: ${routingBlockers.join(". ")}`,
-      });
+      throw activationBlocked("ZAMMAD_ROUTING_NOT_READY", `Group ${groupId}: ${routingBlockers.join(". ")}`);
     }
   }
 
@@ -624,7 +624,9 @@ function activationBlockerCodes(readiness:ActivationReadiness){
   return [...new Set(codes)];
 }
 
-function activationBlocked(code:string){return new BadRequestException({statusCode:400,code,message:"Group cannot be activated until its live dependencies are ready"})}
+function activationBlocked(code: string, message = "Group cannot be activated until its live dependencies are ready") {
+  return new BadRequestException({ statusCode: 400, code, message });
+}
 
 function assertUuid(value: string, label: string) {
   if (!UUID.test(value)) throw new BadRequestException(`${label} is invalid`);

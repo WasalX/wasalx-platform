@@ -31,9 +31,10 @@ The worker uses the incoming event's UTC arrival time and the selected Zammad
 calendar's local working hours and holidays. Outside working hours, a newly
 created case goes to the configured after-hours group. A different destination
 uses Zammad's automatic assignment in place of a fixed owner for the original
-destination. Existing cases stay in their current group. An after-hours
-acknowledgement replaces the opening reference acknowledgement for the new
-case. Explicit group commands keep their own responses.
+destination. Existing cases stay in their current group. The after-hours
+template applies to newly opened cases using legacy reference acknowledgements.
+Automation controls acknowledgements when its workflow is custom or turned off.
+Explicit group commands keep their own responses.
 
 The worker refreshes schedules within 30 seconds through the scoped Zammad
 service catalog. A missing or invalid schedule uses the ordinary route and

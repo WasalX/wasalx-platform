@@ -108,7 +108,7 @@ test('CUSTOM and OFF suppress ordinary ACK but preserve one-time disclosure and 
  }
 });
 test("after-hours opening acknowledgement stays pinned and queues one outbox delivery on replay", async () => {
-  const db = database({ initial: "NONE", mode: "CUSTOM" });
+  const db = database({ initial: "NONE", mode: "LEGACY" });
   const repo = new InboundRepository({ connect: async () => db.client });
   const template = "After hours {{tickets}}";
   const first = await repo.correlate(event, context, message, "REF123", {
@@ -118,6 +118,7 @@ test("after-hours opening acknowledgement stays pinned and queues one outbox del
   assert.equal(first.afterHoursAcknowledgementTemplate, template);
   assert.equal(db.deliveries.length, 0);
   assert.equal(db.executions[0].mode, "LEGACY");
+  db.state.mode = "CUSTOM";
 
   const replay = await repo.correlate(event, context, message, "REF123", {
     ...actions,
@@ -136,6 +137,20 @@ test("after-hours opening acknowledgement stays pinned and queues one outbox del
   assert.equal(db.deliveries.at(-1).body, "Feedback APPENDED");
 });
 
+test("custom and disabled feedback retain control of after-hours case openings", async () => {
+  for (const mode of ["CUSTOM", "OFF"]) {
+    const db = database({ initial: "NONE", mode });
+    const repo = new InboundRepository({ connect: async () => db.client });
+    const opening = await repo.correlate(event, context, message, "REF123", {
+      ...actions,
+      create: async () => ({ id: "42", number: "1042", afterHoursAcknowledgementTemplate: "After hours" }),
+    });
+    assert.equal(opening.afterHoursAcknowledgementTemplate, undefined);
+    assert.equal(db.executions[0].mode, mode);
+    assert.deepEqual(db.deliveries.map(({ body }) => body), mode === "CUSTOM" ? ["Feedback CREATED"] : []);
+  }
+});
+
 test('legacy ACK bytes are unchanged and completion happens in its transaction',async()=>{
  const db=database({mode:'LEGACY'}),repo=new InboundRepository({connect:async()=>db.client});
  await repo.correlate(event,context,message,'REF123',actions);assert.equal(db.executions[0].state,'PENDING');
@@ -150,6 +165,13 @@ test('mixed managed and legacy cases acknowledge only the legacy case numbers',a
  const repo=new InboundRepository({connect:async()=>db.client});
  await repo.enqueueAcknowledgement(event,context,message,'Cases 1042, 1043 (2)',['42','43'],null);
  assert.equal(db.deliveries[0].body,'Cases 1043 (1)');
+
+ const opening={...message,messageId:"mixed-after-hours"};
+ await repo.enqueueAcknowledgement(event,context,opening,"Unused mixed text",["42","43"],null,undefined,false,(ids)=>{
+   assert.deepEqual(ids,["43"]);
+   return "After hours 1043";
+ });
+ assert.equal(db.deliveries[1].body,"After hours 1043");
 });
 function callback(db){const controller=new ZammadTicketStateController({withTenant:async(_,fn)=>fn(db.client)},{verify:async()=>({tenantId,instanceId})});const at=new Date(Date.now()-1000).toISOString();const body={tenant_id:tenantId,ticket_id:42,ticket_number:'1042',state_id:4,state_name:'closed',state_type_name:'closed',transitioned_at:at,idempotency_key:'native-close-'+at};return()=>controller.ticketState(undefined,body.idempotency_key,'request',body);}
 test('closed callback queues once against original trigger; duplicate does not enqueue',async()=>{

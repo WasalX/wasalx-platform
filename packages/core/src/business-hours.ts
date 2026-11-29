@@ -1,4 +1,5 @@
-export type CalendarWeekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+export type CalendarWeekday =
+  "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 
 export type BusinessCalendar = {
   timeZone: string;

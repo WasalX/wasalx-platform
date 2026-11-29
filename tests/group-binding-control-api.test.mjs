@@ -202,7 +202,15 @@ test("group activation fails closed when the selected Zammad routing target is s
   const controller = new GroupsController({ withTenant: async (_tenant, operation) => operation(client) }, catalogs);
   await assert.rejects(
     () => controller.toggle(request, groupId, "activate-stale", { enabled: true, expectedRevision: 1 }),
-    (error) => error instanceof BadRequestException && error.getResponse()?.code === "ZAMMAD_ROUTING_NOT_READY",
+    (error) => {
+      assert.ok(error instanceof BadRequestException);
+      assert.deepEqual(error.getResponse(), {
+        statusCode: 400,
+        code: "ZAMMAD_ROUTING_NOT_READY",
+        message: `Group ${groupId}: the selected fixed owner is not assigned to the selected Zammad group`,
+      });
+      return true;
+    },
   );
 });
 
@@ -234,6 +242,63 @@ test("binding configuration validates enums, identifiers, and fixed-owner semant
     () => controller.bind(request, groupId, "bind-placement", { ...validBase, agentIdentityPlacement: "SIDE" }),
     (error) => error instanceof BadRequestException && /identity placement is invalid/i.test(error.message),
   );
+});
+
+test("group binding writes after-hours fields with revision and workflow guards", async () => {
+  const previous = {
+    id: "binding-1", revision: "2",
+    acknowledgement_template: "Received", agent_prefix: "Support", agent_identity_placement: "HEADER",
+    after_hours_zammad_group_id: "3", after_hours_acknowledgement_template: "Original",
+  };
+  const binding = {
+    ruleSetId, zammadGroupId: "2", acknowledgementTemplate: "Received", agentPrefix: "Support",
+    businessHoursMode: "ZAMMAD_CALENDAR", businessHoursCalendarId: "5", expectedRevision: 2,
+  };
+  const saves = [];
+  let mode = "LEGACY";
+  let row = previous;
+  const client = { async query(sql, values) {
+    const receipt = operation(sql); if (receipt) return receipt;
+    if (sql.includes("FOR UPDATE OF c,g")) return { rows: [{ wasalx_name: null }] };
+    if (sql.includes("FOR UPDATE OF b")) return { rows: row ? [{ ...row }] : [] };
+    if (sql.includes("FROM ticket_event_bindings")) {
+      assert.deepEqual(values, [tenantId, groupId, "reference_received"]);
+      return { rows: mode === "LEGACY" ? [] : [{ mode, flow_version_id: mode === "CUSTOM" ? "workflow" : null }] };
+    }
+    if (sql.includes("INSERT INTO group_bindings")) {
+      assert.match(sql, /after_hours_zammad_group_id, after_hours_acknowledgement_template/u);
+      assert.match(sql, /SELECT [^\n]*\$18, \$19/u);
+      saves.push(values.slice(17));
+      return { rows: [{ id: previous.id, state: "DRAFT", revision: 3 }] };
+    }
+    if (/record_group_binding_version|UPDATE whatsapp_groups|INSERT INTO audit_events/u.test(sql)) return { rows: [] };
+    assert.fail("Unexpected SQL: " + sql);
+  } };
+  const controller = new GroupsController({ withTenant: async (_tenant, run) => run(client) }, readyCatalogs);
+  const changes = { afterHoursZammadGroupId: "6", afterHoursAcknowledgementTemplate: "Changed" };
+  for (const [name, fields] of [
+    ["kept", {}],
+    ["cleared", { afterHoursZammadGroupId: null, afterHoursAcknowledgementTemplate: null }],
+    ["always", { businessHoursMode: "ALWAYS", businessHoursCalendarId: null }],
+    ["updated", changes],
+  ]) {
+    await controller.bind(request, groupId, `after-hours-${name}`, { ...binding, ...fields });
+  }
+  assert.deepEqual(saves, [["3", "Original"], [null, null], [null, null], ["6", "Changed"]]);
+
+  for (const workflow of ["CUSTOM", "OFF"]) {
+    mode = workflow;
+    await assert.rejects(
+      () => controller.bind(request, groupId, `managed-${workflow}`, { ...binding, ...changes }),
+      (error) => error instanceof ConflictException && /managed by ticket workflows/u.test(error.message),
+    );
+  }
+  row = null;
+  await assert.rejects(
+    () => controller.bind(request, groupId, "managed-new-binding", { ...binding, expectedRevision: 0, ...changes }),
+    (error) => error instanceof ConflictException && /managed by ticket workflows/u.test(error.message),
+  );
+  assert.equal(saves.length, 4);
 });
 
 test("binding configuration stores the tenant alias separately from the provider display name", async () => {

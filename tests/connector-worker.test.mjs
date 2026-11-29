@@ -706,7 +706,11 @@ test("new group cases follow the selected Zammad calendar and fall back with a t
     context: async () => context,
     normalize: async () => "new",
     linkZammadCustomer: async () => {},
-    correlate: async (_event, _context, _message, _ref, actions) => {
+    correlate: async (_event, _context, _message, reference, actions) => {
+      if (reference === "1234567891") {
+        await actions.append("43");
+        return { id: "43", number: "1043" };
+      }
       if (!append) return actions.create("correlation");
       await actions.append("42");
       return { id: "42", number: "1042" };
@@ -718,12 +722,12 @@ test("new group cases follow the selected Zammad calendar and fall back with a t
     complete: async (_event, _lease, status) => assert.equal(status, "PROCESSED"),
     fail: async (_event, _lease, _retryable, error) => assert.fail(error),
   }, { resolve: async () => ({ token: "synthetic" }) });
-  async function receive(instant, id) {
+  async function receive(instant, id, body = "Order 1234567890") {
     nextEvent = {
       id, tenantId: "tenant", connectionId: "connection", provider: "waha",
       providerEventId: id, eventType: "message", attempts: 1, receivedAt: instant,
       payload: { event: "message", payload: {
-        id, chatId: groupId, participant: "447700900002@c.us", body: "Order 1234567890",
+        id, chatId: groupId, participant: "447700900002@c.us", body,
         source: "app", fromMe: false, timestamp: Date.parse(instant) / 1_000,
       } },
     };
@@ -741,11 +745,16 @@ test("new group cases follow the selected Zammad calendar and fall back with a t
     assert.equal(ticket.wasalx_sla_policy_id, "4");
   }
 
+  await receive("2026-03-08T04:47:00Z", "mixed-opening-and-append", "Orders 1234567890 and 1234567891");
+  assert.equal(acknowledgements.at(-1), "After hours 1042\n\nReceived 1043");
+  assert.equal(created.length, 3);
+  assert.equal(requests, 1);
+
   t.mock.timers.setTime(Date.parse("2026-03-08T05:00:30Z"));
   calendars = [decoy, { id: 5, timezone: selected.timezone }];
   append = true;
   await receive("2026-03-08T04:47:00Z", "follow-up");
-  assert.equal(created.length, 2);
+  assert.equal(created.length, 3);
   assert.equal(requests, 1);
   assert.equal(acknowledgements.at(-1), "Received 1042");
 
@@ -759,14 +768,28 @@ test("new group cases follow the selected Zammad calendar and fall back with a t
   assert.equal(logs[0].event_id, "metadata-only-calendar");
   assert.match(logs[0].trace_id, /^[a-f0-9]{32}$/u);
 
+  calendars = [decoy, selected];
+  t.mock.timers.setTime(Date.parse("2026-03-08T05:00:59.999Z"));
+  await receive("2026-03-08T04:49:00Z", "cached-calendar-failure");
+  assert.equal(requests, 2);
+  assert.equal(created.at(-1).group_id, 2);
+  assert.equal(acknowledgements.at(-1), "Received 1042");
+  assert.equal(logs.at(-1).event_id, "cached-calendar-failure");
+
+  t.mock.timers.setTime(Date.parse("2026-03-08T05:01:00Z"));
+  await receive("2026-03-08T04:50:00Z", "catalog-recovered");
+  assert.equal(requests, 3);
+  assert.equal(created.at(-1).group_id, 3);
+  assert.equal(acknowledgements.at(-1), "After hours 1042");
+
   delete context.afterHoursZammadGroupId;
   delete context.afterHoursAcknowledgementTemplate;
-  await receive("2026-03-08T04:49:00Z", "after-hours-unset");
-  assert.equal(requests, 2);
+  await receive("2026-03-08T04:51:00Z", "after-hours-unset");
+  assert.equal(requests, 3);
   assert.equal(created.at(-1).group_id, 2);
   assert.equal(created.at(-1).wasalx_sla_policy_id, "4");
   assert.equal(acknowledgements.at(-1), "Received 1042");
-  assert.equal(logs.length, 1);
+  assert.equal(logs.length, 2);
 });
 
 test("manual provider messages appended to existing cases carry the canonical feedback-loop marker",async()=>{

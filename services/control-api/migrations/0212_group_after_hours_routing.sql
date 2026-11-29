@@ -14,7 +14,8 @@ ALTER TABLE group_bindings
     );
 
 ALTER TABLE case_correlations
-  ADD COLUMN after_hours_acknowledgement_template text;
+  ADD COLUMN after_hours_acknowledgement_template text
+    CHECK (length(after_hours_acknowledgement_template) BETWEEN 1 AND 1000);
 
 CREATE OR REPLACE FUNCTION app.record_group_binding_version(
   binding_id_value uuid,

@@ -767,6 +767,16 @@ try{
     )),
     (error) => error.code === "23514" && error.constraint === "group_bindings_after_hours_requires_calendar",
   );
+  await assert.rejects(
+    () => tenant(afterHoursTenant, () => app.query(
+      `INSERT INTO case_correlations (
+        tenant_id, group_binding_id, normalized_reference, zammad_ticket_id, zammad_ticket_number,
+        state, after_hours_acknowledgement_template
+      ) VALUES ($1,$2,'1234567000','91002','91002','OPEN',repeat('a',1001))`,
+      [afterHoursTenant, afterHoursBinding],
+    )),
+    (error) => error.code === "23514" && error.constraint === "case_correlations_after_hours_acknowledgement_template_check",
+  );
   await app.query("BEGIN");
   try {
     await app.query("SELECT set_config('app.tenant_id',$1,true)", [afterHoursTenant]);
