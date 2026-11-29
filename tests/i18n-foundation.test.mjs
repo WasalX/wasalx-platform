@@ -254,7 +254,7 @@ test("locale endpoint is fail-closed and relative time advances only after hydra
   assert.match(provider, /<RelativeClockContext\.Provider value=\{relativeClock\}>/u);
   assert.match(provider, /export function useRelativeClock\(\)/u);
   assert.doesNotMatch(provider, /renderedAt: relativeClock/u);
-  assert.match(provider, /\[locale, messages\]/u);
+  assert.match(provider, /\[locale, messages, timeZone\]/u);
 });
 
 test("the framework 404 is branded, localized, and safe", async () => {

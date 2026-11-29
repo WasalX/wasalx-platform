@@ -395,7 +395,7 @@ try {
     const messageTime = row(ANCIENT).locator("time");
     const expectedMessageTime = await page.evaluate(
       ({ tag, instant }) => new Intl.DateTimeFormat(tag, {
-        dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Riyadh",
+        dateStyle: "medium", timeStyle: "short",
       }).format(new Date(instant)),
       { tag: languageTag(locale), instant: ancientMessageTime },
     );
