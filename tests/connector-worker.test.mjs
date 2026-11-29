@@ -690,6 +690,7 @@ test("new group cases follow the selected Zammad calendar and fall back with a t
         return Response.json({ id: 7, login: customerLogin, firstname: "Customer", lastname: "", mobile: "+447700900002" });
       case "/api/v1/tickets/search":
       case "/api/v1/ticket_articles/by_ticket/42":
+      case "/api/v1/ticket_articles/by_ticket/43":
         return Response.json([]);
       case "/api/v1/ticket_articles":
         return Response.json({ id: 88 });
