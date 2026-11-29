@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
+import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { expectTokenColor, metaSignupJourney } from "./meta-signup.fixture";
@@ -208,6 +209,8 @@ export function registerConnectionListJourneys(
           ),
         ).toBe(true);
       }
+      const eyebrow = dialog.getByText(messages["tenant.connection.control"], { exact: true });
+      await expectInterfaceFont(locale, { eyebrow });
       // WCAG 1.4.11: the off switch track reaches 3:1 on its surface, and its thumb 3:1 on the track.
       const initiation = dialog.getByRole("button", {
         name: messages["tenant.connection.sendPolicy.initiationToggle"],
@@ -295,6 +298,9 @@ export function registerConnectionListJourneys(
         (await authorization.innerText()).split(instruction).length - 1,
       ).toBe(1);
       await code.scrollIntoViewIfNeeded();
+      await expectInterfaceFont(locale, { eyebrow });
+      // The pairing code is a value the operator copies, so it stays mono.
+      expect(await code.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/mono/iu);
       await capture("connection-authorization");
 
       await metaSignupJourney(page, locale, "tenant_owner", testInfo, capture);

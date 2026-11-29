@@ -196,6 +196,7 @@ The target set is the primitives in `app/design-system/primitives.tsx` and `prim
 ## Do's and Don'ts
 
 - **Do** write all copy through `lib/i18n/messages/{en,ar}`; both catalogues keep the same keys (enforced by the `DictionaryFor` type and `tests/i18n-foundation.test.mjs`).
+- **Do** write product Arabic (the signed-in app, invitation, sign-in, access and error pages) in short Modern Standard Arabic. Only marketing copy (`lib/i18n/messages/ar/marketing.ts`) uses the conversational Saudi voice (#750, checked in `tests/i18n-foundation.test.mjs`).
 - **Do** write operator language: what happened and what to do next. **Don't** show internal or provider names (Zammad, WAHA, GOWS, Keycloak), raw ids, raw JSON, stack traces, HTTP codes or test words (#186).
 - **Do** show an API error as catalogue text: `operatorFailureMessage` or `apiError` maps its code, with a translated fallback for unknown codes. **Don't** render or rethrow the API's own `error`, `message` or `safe_error` text, which is English only (#358, `tests/api-boundary-safety.test.mjs`).
 - **Do** name a provider on a staff screen (the platform console) only where it labels that provider's figure, such as its capacity or usage counter. **Don't** name internal components there either: no control API, database identities or worker internals (#287).
