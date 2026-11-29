@@ -239,7 +239,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
           const winner = winners[0];
           const loser = pages.find((candidate) => candidate !== winner);
           await expect(winner.getByRole("heading", { name: messages["tenant.title.overview"] })).toBeVisible();
-          await expect(loser).toHaveURL("**/invitations/result?state=expired_or_used");
+          await loser.waitForURL("**/invitations/result?state=expired_or_used");
           await expect(loser.getByRole("heading", { name: messages["invitation.result.expired.title"] })).toBeVisible();
           for (const candidate of pages) await expect(candidate.locator("html")).toHaveAttribute("lang", locale);
           assert.deepEqual(authorizationLocales, [locale, locale]);
