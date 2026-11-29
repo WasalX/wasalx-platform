@@ -53,6 +53,8 @@ const serviceToken = "wasalx-zammad-compat-service-token";
 const restrictedToken = "wasalx-zammad-compat-restricted-token";
 const templateRecipient = "12125550104";
 const signingSecret = "wasalx-zammad-compat-jwt-secret";
+// In-process HTTP requests own their executor. Rails test helpers enable nested contexts when loaded.
+const railsIntegrationRunner = ["bundle", "exec", "rails", "runner", "--skip-executor"];
 const modernEntryConfigPath = join(process.cwd(), "infra", "docker", "full", "zammad", "nginx-diagnostic-entry.conf");
 const compatibility = JSON.parse(await readFile(join(process.cwd(), "zammad-package", "compatibility-artifacts.json"), "utf8"));
 const packagePin = JSON.parse(await readFile(new URL("../zammad-addon.json", import.meta.url), "utf8"));
@@ -568,7 +570,7 @@ async function runNativeChecks({ directory, evidenceDirectory, runStep, runRunti
     "--volume", `${join(nativeScripts, driverName)}:${driverPath}:ro`,
     "--volume", `${join(nativeScripts, mailboxName)}:${mailboxPath}:ro`,
     "--env", "WASALX_TEST_ISOLATED=1", "--env", `WASALX_NATIVE_MAILBOX_TEST_PATH=${mailboxPath}`,
-    "zammad-package", "bundle", "exec", "rails", "runner", driverPath);
+    "zammad-package", ...railsIntegrationRunner, driverPath);
   assert.match(nativeOutput, /"fixture":"owner-service-initialize"/);
   assert.match(nativeOutput, /"fixture":"fresh-service-identity"/);
   const nativeInitializeProof = JSON.parse(nativeOutput.split("\n").find(line => line.startsWith('{"fixture":"owner-service-initialize"')) ?? "");
@@ -1177,7 +1179,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     }
 
     const membershipIntegration = (await readFile(join(process.cwd(), "tests/zammad-membership-integration.rb"))).toString("base64");
-    const membershipIntegrationProof = await runStep("Verify Rails membership integration", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner",
+    const membershipIntegrationProof = await runStep("Verify Rails membership integration", 120_000, "exec", "-T", "zammad-railsserver", ...railsIntegrationRunner,
       `require 'base64'; eval(Base64.decode64('${membershipIntegration}'), TOPLEVEL_BINDING, 'membership-integration.rb')`);
     assert.match(membershipIntegrationProof, /"explicit_adoption_without_duplicates":true/);
     assert.match(membershipIntegrationProof, /"role_state_sessions_and_native_groups":true/);
@@ -1196,7 +1198,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
     const machineIntegration = (await readFile(join(process.cwd(), "tests/zammad-service-identity-integration.rb"))).toString("base64");
     const machineIntegrationProof = await runStep("Verify service identity in Rails", 120_000, "exec", "-T", "--env", "WASALX_TEST_ISOLATED=1",
-      "zammad-railsserver", "bundle", "exec", "rails", "runner",
+      "zammad-railsserver", ...railsIntegrationRunner,
       `require 'base64'; eval(Base64.decode64('${machineIntegration}'), TOPLEVEL_BINDING, 'service-identity-integration.rb')`);
     for (const assertion of ["prepared_noninteractive_native_permissions", "atomic_stable_bearer_transfer_and_readback",
       "exact_native_http_scope_and_absence", "reconciliation_current_authority_and_receipt_loss",
@@ -1204,7 +1206,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       assert.ok(machineIntegrationProof.includes(`"${assertion}":true`), assertion);
     }
 
-    const seed = await runStep("Seed the browser fixture", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
+    const seed = await runStep("Seed the browser fixture", 120_000, "exec", "-T", "zammad-railsserver", ...railsIntegrationRunner, `
       require 'json'
       require 'digest'
       original_fqdn = Setting.get('fqdn')

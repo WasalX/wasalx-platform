@@ -175,12 +175,14 @@ begin
     assert.call(request.call(:post, '/api/v1/wasalx/privacy', tokens['privacy'], native_input.merge(job_id: SecureRandom.uuid)) == 403, 'Unknown privacy job admitted')
     proof[:exact_native_http_scope_and_absence] = true
 
-    machine.update!(active: false)
-    deny.call('Replay certified inactive machine') { guard.transition!(input, secrets: secrets) }
-    machine.update!(active: true)
-    machine.roles << admin
-    deny.call('Reconcile certified native Admin drift') { guard.verify_current!(bound, secrets: secrets) }
-    machine.roles.delete(admin)
+    Rails.application.executor.wrap do
+      machine.update!(active: false)
+      deny.call('Replay certified inactive machine') { guard.transition!(input, secrets: secrets) }
+      machine.update!(active: true)
+      machine.roles << admin
+      deny.call('Reconcile certified native Admin drift') { guard.verify_current!(bound, secrets: secrets) }
+      machine.roles.delete(admin)
+    end
     setting = Setting.find_by!(name: guard::SETTING)
     stored = setting.state_current
     [nil, { corrupt: true }].each do |bad|
