@@ -22,6 +22,7 @@ import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
+import { registerSliceSixJourneys } from "./slice-six.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -163,6 +164,9 @@ registerRoutingBotActionJourneys("ar", role, open, (page, path, status) =>
     url: new URL(path, page.url()).href,
     status,
   }),
+);
+registerSliceSixJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
 if (role === "tenant_owner") {
   registerConnectionListJourneys("ar", open);

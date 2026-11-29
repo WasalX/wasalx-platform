@@ -46,6 +46,46 @@ UserInfo.with_user_id(actor.id) do
     assert.call(!channel.active && group.reload.email_address_id == before_sender, 'draft activated or changed sender')
     shown = invoke.call('MAILBOX_SHOW', { 'mailbox_id' => id })
     assert.call(!JSON.generate(shown).include?(password) && !WasalxAdminOperation.find_by!(operation_id: operation).attributes.to_json.include?(password), 'secret leaked to response/receipt')
+    [
+      ['address', config.merge('email' => 'not-an-address')],
+      ['host', config.merge('inbound' => config['inbound'].merge('host' => 'invalid host'))],
+      ['port', config.merge('inbound' => config['inbound'].merge('port' => 65_536))]
+    ].each do |field, invalid|
+      operation_id = SecureRandom.uuid
+      error = begin
+        invoke.call('MAILBOX_SAVE', { 'operation_id' => operation_id, 'mailbox_id' => id,
+          'expected_version' => shown[:version], 'config' => invalid, 'credentials' => {} })
+        nil
+      rescue StandardError => failure
+        failure
+      end
+      assert.call(error && error.message.match?(Regexp.new(field == 'address' ? 'address|email' : field, Regexp::IGNORECASE)),
+        "malformed mailbox #{field} did not return a field rejection")
+      assert.call(invoke.call('MAILBOX_SHOW', { 'mailbox_id' => id })[:version] == shown[:version],
+        "malformed mailbox #{field} changed native state")
+    end
+
+    stale_editor = invoke.call('MAILBOX_SHOW', { 'mailbox_id' => id })
+    first_edit = config.merge('name' => 'First operator edit')
+    second_edit = config.merge('name' => 'Second operator edit')
+    save_draft = ->(draft, version, operation_id) {
+      invoke.call('MAILBOX_SAVE', { 'operation_id' => operation_id, 'mailbox_id' => id,
+        'expected_version' => version, 'config' => draft, 'credentials' => {} })
+    }
+    save_draft.call(first_edit, shown[:version], SecureRandom.uuid)
+    stale_operation = SecureRandom.uuid
+    begin
+      save_draft.call(second_edit, stale_editor[:version], stale_operation)
+      raise 'stale mailbox save was accepted'
+    rescue Wasalx::PortalMailboxAdministration::Conflict
+      current = invoke.call('MAILBOX_SHOW', { 'mailbox_id' => id })
+      assert.call(current.fetch(:config).with_indifferent_access[:name] == first_edit['name'] && current[:version] != stale_editor[:version], 'stale mailbox save overwrote the first draft')
+      assert.call(invoke.call('MAILBOX_RECEIPT', { 'operation_id' => stale_operation, 'kind' => 'MAILBOX_SAVE',
+        'mailbox_id' => id, 'cancel_if_missing' => true })[:state] == 'CANCELLED', 'stale save could not be closed')
+      save_draft.call(second_edit, current[:version], SecureRandom.uuid)
+      shown = invoke.call('MAILBOX_SHOW', { 'mailbox_id' => id })
+      assert.call(shown.fetch(:config).with_indifferent_access[:name] == second_edit['name'] && shown[:version] != current[:version], 'fresh mailbox save did not persist')
+    end
     begin
       invoke.call('MAILBOX_ACTIVATE', { 'operation_id' => SecureRandom.uuid, 'mailbox_id' => id, 'expected_version' => shown[:version] })
       raise 'unverified activation allowed'

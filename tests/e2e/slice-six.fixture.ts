@@ -1,0 +1,807 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { Locale } from "../../lib/i18n/locales";
+import { localeMetadata } from "../../lib/i18n/locales";
+import { getMessages, type MessageKey } from "../../lib/i18n/messages/index";
+import { createTranslator } from "../../lib/i18n/translate";
+import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
+
+const profilePath = "/api/settings";
+const defaultsPath = "/api/group-workspace/settings";
+const bindingPath = "/api/groups/grp_riyadh/binding";
+const historyPath = "/api/group-workspace/groups/grp_riyadh";
+
+export function registerSliceSixJourneys(
+  locale: Locale,
+  role: string,
+  open: (page: Page, view: string) => Promise<void>,
+  expectFailure: (page: Page, path: string, status: number) => void,
+) {
+  const t = createTranslator(getMessages(locale));
+
+  if (role !== "tenant_owner") {
+    test("workspace writes are denied at the server for read-only roles", async ({
+      request,
+    }) => {
+      const headers = { "idempotency-key": "slice-six-role-boundary" };
+      const checks: [string, string][] = [
+        [profilePath, "settings:write"],
+        [defaultsPath, "settings:write"],
+      ];
+      if (role !== "tenant_admin") {
+        checks.push([bindingPath, "group:write"], [historyPath, "group:write"]);
+        const revoke = await request.delete(
+          `${historyPath}/grants/synthetic-grant`,
+          { headers },
+        );
+        expect(revoke.status()).toBe(403);
+        expect(await revoke.json()).toEqual({
+          error: `Role ${role} lacks group:write`,
+        });
+      }
+      for (const [path, permission] of checks) {
+        const response = await request.put(path, {
+          headers,
+          data: { expectedVersion: 1 },
+        });
+        expect(response.status()).toBe(403);
+        expect(await response.json()).toEqual({
+          error: `Role ${role} lacks ${permission}`,
+        });
+      }
+    });
+  }
+
+  if (role === "tenant_admin") {
+    test("auth errors keep the correct sign-in links and a failed language change can be retried", async ({
+      page,
+      request,
+      baseURL,
+    }) => {
+      const response = await request.post("/api/locale", {
+        headers: { origin: new URL(baseURL!).origin },
+        data: { locale: "fr" },
+      });
+      expect(response.status()).toBe(400);
+      expect(await response.json()).toEqual({ code: "LOCALE_INVALID" });
+      expect(response.headers()["set-cookie"]).toBeUndefined();
+
+      const tenantErrors = [
+        ["invalid_state", "auth.error.invalidState", false],
+        ["authentication_failed", "auth.error.default", false],
+        ["identity", "auth.error.identity", true],
+        ["membership", "auth.error.membership", true],
+        ["unavailable", "auth.error.unavailable", false],
+        ["unknown", "auth.error.default", false],
+      ] as const satisfies ReadonlyArray<
+        readonly [string, MessageKey, boolean]
+      >;
+      for (const [reason, detail, promptLogin] of tenantErrors) {
+        await page.goto(`/auth/error?reason=${reason}`);
+        const main = page.getByRole("main");
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        await expect(
+          main.getByRole("heading", { name: t("auth.error.title") }),
+        ).toBeVisible();
+        await expect(main.getByText(t(detail), { exact: true })).toBeVisible();
+        await expect(
+          main.getByRole("link", { name: t("auth.error.action") }),
+        ).toHaveAttribute(
+          "href",
+          `/auth/login?${promptLogin ? "prompt=login&" : ""}return_to=/app`,
+        );
+      }
+      for (const [reason, detail] of [
+        ["invalid_state", "platform.auth.invalidState"],
+        ["authentication_failed", "platform.auth.verificationFailed"],
+      ] as const) {
+        await page.goto(`/platform/auth/error?reason=${reason}`);
+        const main = page.getByRole("main");
+        await expect(main).toHaveAttribute(
+          "dir",
+          localeMetadata[locale].direction,
+        );
+        await expect(
+          main.getByRole("heading", { name: t("platform.auth.failed") }),
+        ).toBeVisible();
+        await expect(main.getByText(t(detail), { exact: true })).toBeVisible();
+        await expect(
+          main.getByRole("link", {
+            name: t("platform.auth.authenticateAgain"),
+          }),
+        ).toHaveAttribute("href", "/platform/auth/login");
+      }
+
+      await page.goto("/auth/error?reason=invalid_state");
+      expectFailure(page, "/api/locale", 503);
+      await page.route(
+        "**/api/locale",
+        (route) => route.fulfill({ status: 503, json: {} }),
+        { times: 1 },
+      );
+      const nextLocale = locale === "en" ? "ar" : "en";
+      const switchTo = page.getByRole("button", {
+        name: localeMetadata[nextLocale].label,
+        exact: true,
+      });
+      await switchTo.click();
+      await expect(
+        page.getByRole("alert").filter({ hasText: t("common.errors.generic") }),
+      ).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      await expect(switchTo).toHaveAttribute("aria-pressed", "false");
+      const retry = page.waitForResponse(
+        (result) =>
+          new URL(result.url()).pathname === "/api/locale" &&
+          result.request().method() === "POST",
+      );
+      await switchTo.click();
+      const accepted = await retry;
+      expect(accepted.status()).toBe(204);
+      expect(accepted.request().postDataJSON()).toEqual({ locale: nextLocale });
+      await expect(page.locator("html")).toHaveAttribute("lang", nextLocale);
+      await expect(page.locator("html")).toHaveAttribute(
+        "dir",
+        localeMetadata[nextLocale].direction,
+      );
+      await expect(page).toHaveURL(/\/auth\/error\?reason=invalid_state$/u);
+    });
+
+    test("Managed Groups distinguishes an empty workspace from zero matches and filters by connection", async ({
+      page,
+      request,
+    }) => {
+      await open(page, "groups");
+      const response = await request.get("/api/groups?limit=200");
+      expect(response.ok()).toBeTruthy();
+      const groups = (await response.json()) as {
+        id: string;
+        name: string;
+        connection_id: string;
+      }[];
+      expect(groups.length).toBeGreaterThan(1);
+      const first = (await (
+        await request.get("/api/groups?limit=1")
+      ).json()) as typeof groups;
+      expect(first).toEqual(groups.slice(0, 1));
+      const next = await request.get(
+        `/api/groups?limit=1&after=${encodeURIComponent(groups[0]!.id)}`,
+      );
+      expect(next.ok()).toBeTruthy();
+      expect(await next.json()).toEqual(groups.slice(1, 2));
+      const end = await request.get(
+        `/api/groups?limit=200&after=${encodeURIComponent(groups.at(-1)!.id)}`,
+      );
+      expect(end.ok()).toBeTruthy();
+      expect(await end.json()).toEqual([]);
+
+      const target = groups.at(-1)!;
+      const list = page
+        .getByRole("table")
+        .filter({
+          has: page.getByRole("columnheader", {
+            name: t("tenant.group.columns.group"),
+            exact: true,
+          }),
+        });
+      await expect(
+        list.getByText(groups[0]!.name, { exact: true }),
+      ).toBeVisible();
+      const filtered = page.waitForResponse(
+        (result) =>
+          new URL(result.url()).pathname === "/api/groups" &&
+          new URL(result.url()).searchParams.get("connection") ===
+            target.connection_id,
+      );
+      await page
+        .getByLabel(t("tenant.group.filterByConnection"))
+        .selectOption(target.connection_id);
+      expect(await (await filtered).json()).toEqual(
+        groups.filter((group) => group.connection_id === target.connection_id),
+      );
+      await expect(list.getByText(target.name, { exact: true })).toBeVisible();
+      await expect(
+        list.getByText(groups[0]!.name, { exact: true }),
+      ).toHaveCount(0);
+
+      const search = page.getByRole("textbox", {
+        name: t("tenant.group.search"),
+      });
+      await search.fill("no-such-qa-group");
+      await expect(
+        list.getByText(t("tenant.group.empty.noMatchTitle")),
+      ).toBeVisible();
+      await search.clear();
+      await page
+        .getByLabel(t("tenant.group.filterByConnection"))
+        .selectOption("all");
+      await expect(
+        list.getByText(groups[0]!.name, { exact: true }),
+      ).toBeVisible();
+      await page.route("**/api/dashboard", async (route) => {
+        const upstream = await route.fetch();
+        const body = await upstream.json();
+        body.data.groups = [];
+        await route.fulfill({ response: upstream, json: body });
+      });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(
+        list.getByText(t("tenant.group.empty.noneTitle")),
+      ).toBeVisible();
+      await expect(
+        list.getByText(t("tenant.group.empty.noMatchTitle")),
+      ).toHaveCount(0);
+    });
+
+    test("group history refreshes a stale version and rotates the write key before saving", async ({
+      page,
+      request,
+    }) => {
+      const initial = await request.get(historyPath);
+      expect(initial.ok()).toBeTruthy();
+      const history = await initial.json();
+      const writes: {
+        version: number;
+        days: number;
+        key: string | undefined;
+      }[] = [];
+      await page.route(`**${historyPath}`, async (route) => {
+        if (route.request().method() === "GET") {
+          return route.fulfill({
+            json: { ...history, version: history.version + writes.length },
+          });
+        }
+        const input = route.request().postDataJSON();
+        writes.push({
+          version: input.expectedVersion,
+          days: input.retentionDays,
+          key: route.request().headers()["idempotency-key"],
+        });
+        if (writes.length === 1)
+          return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
+        return route.fulfill({
+          json: {
+            ...history,
+            version: history.version + 2,
+            retention_days: input.retentionDays,
+          },
+        });
+      });
+      await open(page, "groups");
+      const group = await (await request.get(bindingPath)).json();
+      const name = group.display_name || group.provider_display_name;
+      await page
+        .getByRole("button", {
+          name: t("tenant.group.configureNamed", { name }),
+          exact: true,
+        })
+        .click();
+      const dialog = page.getByRole("dialog");
+      const retention = dialog.locator("#group-history-retention");
+      const days = history.retention_days === 41 ? 42 : 41;
+      await retention.fill(String(days));
+      expectFailure(page, historyPath, 409);
+      await dialog
+        .getByRole("button", {
+          name: t("tenant.group.history.save"),
+          exact: true,
+        })
+        .click();
+      await expect(
+        dialog.getByText(t("tenant.group.history.saved"), { exact: true }),
+      ).toBeVisible();
+      await expect(retention).toHaveValue(String(days));
+      expect(writes).toEqual([
+        { version: history.version, days, key: expect.any(String) },
+        { version: history.version + 1, days, key: expect.any(String) },
+      ]);
+      expect(writes[1]!.key).not.toBe(writes[0]!.key);
+    });
+
+    test("group binding retries after reopening on a stale revision, and history access can be revoked and regranted", async ({
+      page,
+      request,
+    }) => {
+      const initial = await request.get(bindingPath);
+      expect(initial.ok()).toBeTruthy();
+      const binding = await initial.json();
+      const revisions: number[] = [];
+      const keys: string[] = [];
+      const calendar = {
+        id: "33",
+        name: "New York hours",
+        active: true,
+        timezone: "America/New_York",
+      };
+      const calendarWrites: unknown[] = [];
+      await page.route("**/api/zammad/routing-catalogs", async (route) => {
+        const upstream = await route.fetch();
+        const catalog = await upstream.json();
+        await route.fulfill({
+          response: upstream,
+          json: { ...catalog, calendars: [...catalog.calendars, calendar] },
+        });
+      });
+      await page.route(`**${bindingPath}`, async (route) => {
+        const revision = Number(binding.binding_revision ?? 0);
+        if (route.request().method() === "GET") {
+          return route.fulfill({
+            json: { ...binding, binding_revision: revision + revisions.length },
+          });
+        }
+        const input = route.request().postDataJSON();
+        revisions.push(input.expectedRevision);
+        keys.push(route.request().headers()["idempotency-key"] ?? "");
+        calendarWrites.push([
+          input.businessHoursMode,
+          input.businessHoursCalendarId,
+        ]);
+        if (revisions.length === 1)
+          return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
+        return route.fulfill({
+          json: { revision: revision + revisions.length },
+        });
+      });
+      const grantsPath = `${historyPath}/grants`;
+      const team = { subjectType: "TEAM", subjectExternalId: "2" };
+      const headers = (operation: string) => ({
+        "idempotency-key": `slice-six-${operation}-${locale}-${crypto.randomUUID()}`,
+      });
+      const seed = await request.post(grantsPath, {
+        headers: headers("grant"),
+        data: team,
+      });
+      expect(seed.ok()).toBeTruthy();
+      const grant = await seed.json();
+      expect(grant).toMatchObject({
+        duplicate: false,
+        subject_external_id: team.subjectExternalId,
+      });
+      try {
+        await open(page, "groups");
+        const groupName = binding.display_name || binding.provider_display_name;
+        const configure = page.getByRole("button", {
+          name: t("tenant.group.configureNamed", { name: groupName }),
+          exact: true,
+        });
+        const dialog = page.getByRole("dialog");
+        const name = dialog.locator("#group-wasalx-name");
+        const state = dialog.locator("#group-state");
+        const save = dialog.getByRole("button", {
+          name: t("tenant.group.configuration.footer.save"),
+          exact: true,
+        });
+        const edit = async () => {
+          await configure.click();
+          await state.selectOption("DRAFT");
+          await name.fill("Slice Six Group Binding");
+          await dialog
+            .locator("#group-business-hours")
+            .selectOption("ZAMMAD_CALENDAR");
+          await dialog
+            .locator("#group-business-hours-calendar")
+            .fill(calendar.name);
+          const option = dialog.getByRole("option", {
+            name: /New York hours/u,
+          });
+          await expect(
+            option.getByText(calendar.timezone, { exact: true }),
+          ).toBeVisible();
+          await option.click();
+        };
+        await edit();
+        expectFailure(page, bindingPath, 409);
+        await save.click();
+        await expect(
+          dialog.getByText(t("common.errors.conflict"), { exact: true }),
+        ).toBeVisible();
+        await expect(
+          dialog.getByText(t("tenant.group.configuration.saved"), {
+            exact: true,
+          }),
+        ).toHaveCount(0);
+        await expect(name).toHaveValue("Slice Six Group Binding");
+        await dialog
+          .getByRole("button", {
+            name: t("tenant.group.configuration.closeLabel"),
+            exact: true,
+          })
+          .click();
+        await page
+          .getByRole("button", {
+            name: t("tenant.group.configuration.discard.confirm"),
+            exact: true,
+          })
+          .click();
+        await expect(dialog).toHaveCount(0);
+        await edit();
+        await save.click();
+        await expect(
+          dialog.getByText(t("tenant.group.configuration.saved"), {
+            exact: true,
+          }),
+        ).toBeVisible();
+        const revision = Number(binding.binding_revision ?? 0);
+        expect(revisions).toEqual([revision, revision + 1]);
+        expect(keys[0]).toBeTruthy();
+        expect(keys[1]).toBeTruthy();
+        expect(keys[1]).not.toBe(keys[0]);
+        expect(calendarWrites).toEqual([
+          ["ZAMMAD_CALENDAR", calendar.id],
+          ["ZAMMAD_CALENDAR", calendar.id],
+        ]);
+
+        const teamName = "Riyadh Operations";
+        const remove = dialog.getByRole("button", {
+          name: `${t("common.actions.remove")}: ${teamName}`,
+          exact: true,
+        });
+        const deleted = page.waitForResponse(
+          (result) =>
+            new URL(result.url()).pathname === `${grantsPath}/${grant.id}` &&
+            result.request().method() === "DELETE",
+        );
+        await remove.click();
+        expect((await deleted).ok()).toBeTruthy();
+        await expect(remove).toHaveCount(0);
+        await expect(
+          dialog.getByText(t("tenant.group.history.access.revoked"), {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await dialog.locator("#group-history-subject").fill(teamName);
+        await dialog
+          .getByRole("option", { name: new RegExp(teamName, "u") })
+          .click();
+        const added = page.waitForResponse(
+          (result) =>
+            new URL(result.url()).pathname === grantsPath &&
+            result.request().method() === "POST",
+        );
+        await dialog
+          .getByRole("button", {
+            name: t("tenant.group.history.access.add"),
+            exact: true,
+          })
+          .click();
+        const addedResponse = await added;
+        expect(addedResponse.ok()).toBeTruthy();
+        expect(addedResponse.request().postDataJSON()).toEqual(team);
+        const regrant = await addedResponse.json();
+        expect(regrant.id).not.toBe(grant.id);
+        await expect(remove).toBeVisible();
+        const history = await (await request.get(historyPath)).json();
+        expect(history.grants).toEqual([
+          { id: regrant.id, subject_type: "TEAM", subject_external_id: "2" },
+        ]);
+      } finally {
+        const history = await (await request.get(historyPath)).json();
+        for (const row of history.grants.filter(
+          (item: { subject_type: string; subject_external_id: string }) =>
+            item.subject_type === team.subjectType &&
+            item.subject_external_id === team.subjectExternalId,
+        )) {
+          expect(
+            (
+              await request.delete(`${grantsPath}/${row.id}`, {
+                headers: headers("cleanup"),
+              })
+            ).ok(),
+          ).toBeTruthy();
+        }
+      }
+    });
+  }
+
+  if (role === "tenant_owner") {
+    test("mailbox editing validates address and port and reconciles a stale draft before retry", async ({
+      page,
+    }) => {
+      const fixture = adminFixture();
+      const mailbox = fixture.mailboxes[0]!;
+      const writes: { version: string; operationId: string }[] = [];
+      await page.route("**/api/inbox", async (route) => {
+        const { operation, input } = route.request().postDataJSON();
+        if (!(
+          operation.startsWith("MAILBOX_") ||
+          (operation === "TEAM_LIST" && input.limit === 100)
+        )) {
+          return route.fallback();
+        }
+        if (operation === "MAILBOX_SAVE") {
+          writes.push({
+            version: input.expected_version,
+            operationId: input.operation_id,
+          });
+          if (input.expected_version !== mailbox.version) {
+            expectFailure(page, "/api/inbox", 409);
+            return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
+          }
+        }
+        return route.fulfill({ json: fixture.execute(operation, input) });
+      });
+      await open(page, "settings");
+      const region = page.getByRole("region", { name: t("mailboxes.title") });
+      const openMailbox = region
+        .getByRole("button")
+        .filter({ hasText: mailbox.config.email });
+      const address = region.getByRole("textbox", {
+        name: t("mailboxes.address"),
+        exact: true,
+      });
+      const name = region.getByRole("textbox", {
+        name: t("mailboxes.name"),
+        exact: true,
+      });
+      const port = region
+        .getByRole("group", { name: t("mailboxes.inbound"), exact: true })
+        .getByRole("spinbutton", { name: t("mailboxes.port"), exact: true });
+      const save = region.getByRole("button", {
+        name: t("mailboxes.saveDraft"),
+        exact: true,
+      });
+      await openMailbox.click();
+      await expect(name).toHaveValue(mailbox.config.name);
+      await address.fill("invalid-address");
+      await save.click();
+      expect(
+        await address.evaluate(
+          (field: HTMLInputElement) => field.validity.typeMismatch,
+        ),
+      ).toBe(true);
+      expect(writes).toEqual([]);
+      await address.fill(mailbox.config.email);
+      await port.fill("65536");
+      await save.click();
+      expect(
+        await port.evaluate(
+          (field: HTMLInputElement) => field.validity.rangeOverflow,
+        ),
+      ).toBe(true);
+      expect(writes).toEqual([]);
+      await port.fill(String(mailbox.config.inbound.port));
+
+      const originalVersion = mailbox.version;
+      fixture.execute("MAILBOX_SAVE", {
+        operation_id: crypto.randomUUID(),
+        mailbox_id: mailbox.id,
+        expected_version: originalVersion,
+        config: { ...mailbox.config, name: "Other operator's draft" },
+        credentials: {},
+      });
+      const currentVersion = mailbox.version;
+      await name.fill("Reconciled mailbox draft");
+      await save.click();
+      await expect(
+        region.getByRole("alert").filter({ hasText: t("mailboxes.unknown") }),
+      ).toBeVisible();
+      await expect(
+        region.getByText(t("mailboxes.saved"), { exact: true }),
+      ).toHaveCount(0);
+      await expect(save).toBeDisabled();
+      await region
+        .getByRole("button", {
+          name: t("mailboxes.cancelMissing"),
+          exact: true,
+        })
+        .click();
+      await expect(
+        region.getByText(t("mailboxes.cancelled"), { exact: true }),
+      ).toBeVisible();
+      page.once("dialog", (confirmation) => void confirmation.accept());
+      await openMailbox.click();
+      await expect(name).toHaveValue("Other operator's draft");
+      await name.fill("Reconciled mailbox draft");
+      await save.click();
+      await expect(
+        region.getByText(t("mailboxes.saved"), { exact: true }),
+      ).toBeVisible();
+      expect(writes.map(({ version }) => version)).toEqual([
+        originalVersion,
+        currentVersion,
+      ]);
+      expect(writes[1]!.operationId).not.toBe(writes[0]!.operationId);
+      expect(mailbox.config.name).toBe("Reconciled mailbox draft");
+    });
+
+    test("workspace settings recover an unavailable profile and reject invalid name, slug and session", async ({
+      page,
+      request,
+    }) => {
+      const initial = await request.get(profilePath);
+      expect(initial.ok()).toBeTruthy();
+      const profile = await initial.json();
+      await page.route(
+        `**${profilePath}`,
+        (route) => {
+          expectFailure(page, profilePath, 503);
+          return route.fulfill({
+            status: 503,
+            json: { code: "SERVICE_UNAVAILABLE" },
+          });
+        },
+        { times: 1 },
+      );
+      await open(page, "settings");
+      await expect(
+        page
+          .getByRole("alert")
+          .filter({ hasText: t("tenant.settings.errors.unavailable") }),
+      ).toBeVisible();
+      await page
+        .getByRole("button", {
+          name: t("tenant.settings.actions.tryAgain"),
+          exact: true,
+        })
+        .click();
+      const name = page.locator("#workspace-name");
+      const slug = page.locator("#workspace-slug");
+      const save = page
+        .getByRole("tabpanel")
+        .getByRole("button", {
+          name: t("tenant.settings.actions.save"),
+          exact: true,
+        });
+      const discard = page.getByRole("button", {
+        name: t("tenant.settings.actions.discard"),
+        exact: true,
+      });
+      await expect(name).toHaveValue(profile.name);
+      await name.fill("A");
+      await expect(
+        page.getByText(t("tenant.settings.validation.name"), { exact: true }),
+      ).toBeVisible();
+      await expect(save).toBeDisabled();
+      await name.fill(profile.name);
+      await slug.fill("invalid--slug");
+      await expect(
+        page.getByText(t("tenant.settings.validation.slug"), { exact: true }),
+      ).toBeVisible();
+      await expect(save).toBeDisabled();
+      await discard.click();
+      await page
+        .getByRole("tab", {
+          name: t("tenant.settings.sections.security"),
+          exact: true,
+        })
+        .click();
+      await page.locator("#session-timeout").fill("14");
+      await expect(
+        page.getByText(t("tenant.settings.validation.session"), {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(save).toBeDisabled();
+      await discard.click();
+
+      let version = profile.version;
+      let savedName = profile.name;
+      const attempts: { name: string; expectedVersion: number }[] = [];
+      await page.route(`**${profilePath}`, async (route) => {
+        if (route.request().method() === "GET")
+          return route.fulfill({
+            json: { ...profile, name: savedName, version },
+          });
+        const input = route.request().postDataJSON();
+        attempts.push({
+          name: input.name,
+          expectedVersion: input.expectedVersion,
+        });
+        if (input.expectedVersion !== version)
+          return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
+        savedName = input.name;
+        version += 1;
+        return route.fulfill({
+          json: { ...profile, name: savedName, version },
+        });
+      });
+      await page
+        .getByRole("tab", {
+          name: t("tenant.settings.sections.general"),
+          exact: true,
+        })
+        .click();
+      const draft = "Slice Six Settings";
+      await name.fill(draft);
+      version += 1;
+      expectFailure(page, profilePath, 409);
+      await save.click();
+      await expect(
+        page.getByText(t("common.errors.conflict"), { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByText(t("tenant.settings.notice.saved"), { exact: true }),
+      ).toHaveCount(0);
+      await expect(name).toHaveValue(draft);
+      await discard.click();
+      await page.reload();
+      await expect(name).toHaveValue(profile.name);
+      await name.fill(draft);
+      await save.click();
+      await expect(
+        page.getByText(t("tenant.settings.notice.saved"), { exact: true }),
+      ).toBeVisible();
+      expect(attempts).toEqual([
+        { name: draft, expectedVersion: profile.version },
+        { name: draft, expectedVersion: profile.version + 1 },
+      ]);
+    });
+
+    test("group-history defaults persist at both retention bounds", async ({
+      page,
+      request,
+    }) => {
+      const initial = await request.get(defaultsPath);
+      expect(initial.ok()).toBeTruthy();
+      const defaults = await initial.json();
+      const data = {
+        enabled: defaults.group_workspace_enabled,
+        visibility: defaults.group_history_default_visibility,
+      };
+      const write = (expectedVersion: number, retentionDays: number) =>
+        request.put(defaultsPath, {
+          data: { ...data, expectedVersion, retentionDays },
+          headers: {
+            "idempotency-key": `slice-six-defaults-${expectedVersion}`,
+          },
+        });
+      const bounds =
+        defaults.group_history_default_retention_days === 1
+          ? [3650, 1]
+          : [1, 3650];
+      try {
+        await open(page, "settings");
+        await page
+          .getByRole("tab", {
+            name: t("tenant.settings.sections.groupHistory"),
+            exact: true,
+          })
+          .click();
+        const retention = page.locator("#group-history-default-retention");
+        const save = page
+          .getByRole("tabpanel")
+          .getByRole("button", {
+            name: t("tenant.settings.actions.save"),
+            exact: true,
+          });
+        for (const [index, days] of bounds.entries()) {
+          await retention.fill(String(days));
+          const pending = page.waitForResponse(
+            (result) =>
+              new URL(result.url()).pathname === defaultsPath &&
+              result.request().method() === "PUT",
+          );
+          await save.click();
+          const response = await pending;
+          expect(response.ok()).toBeTruthy();
+          expect(response.request().postDataJSON()).toMatchObject({
+            retentionDays: days,
+            expectedVersion: defaults.version + index,
+          });
+          await expect(
+            page.getByText(t("tenant.settings.groupHistory.saved"), {
+              exact: true,
+            }),
+          ).toBeVisible();
+          expect(await (await request.get(defaultsPath)).json()).toMatchObject({
+            group_history_default_retention_days: days,
+          });
+        }
+      } finally {
+        const current = await (await request.get(defaultsPath)).json();
+        if (
+          current.group_history_default_retention_days !==
+          defaults.group_history_default_retention_days
+        ) {
+          expect(
+            (
+              await write(
+                current.version,
+                defaults.group_history_default_retention_days,
+              )
+            ).ok(),
+          ).toBeTruthy();
+        }
+      }
+    });
+  }
+}
