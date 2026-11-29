@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
+import { expectInterfaceFont } from "./design-evidence.fixture";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { metaSignupJourney } from "./meta-signup.fixture";
 
@@ -145,6 +146,8 @@ export function registerConnectionListJourneys(
           exact: true,
         }),
       ).toBeVisible();
+      const eyebrow = dialog.getByText(messages["tenant.connection.control"], { exact: true });
+      await expectInterfaceFont(locale, { eyebrow });
       await capture("connection-detail");
 
       await dialog
@@ -168,6 +171,9 @@ export function registerConnectionListJourneys(
       const code = dialog.getByText(pairingCode, { exact: true });
       await expect(code).toBeVisible();
       await code.scrollIntoViewIfNeeded();
+      await expectInterfaceFont(locale, { eyebrow });
+      // The pairing code is a value the operator copies, so it stays mono.
+      expect(await code.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/mono/iu);
       await capture("connection-authorization");
 
       await metaSignupJourney(page, locale, "tenant_owner", testInfo, capture);
