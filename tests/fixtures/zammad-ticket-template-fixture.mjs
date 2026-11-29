@@ -730,7 +730,9 @@ export async function startTicketTemplateFixture(
           `Group routing at ${arrival.instant}`,
         );
         ticketIds.add(ticket.id);
-        ticketCalendarIds.push(String(ticket.wasalx_business_hours_calendar_id));
+        ticketCalendarIds.push(
+          String(ticket.wasalx_business_hours_calendar_id),
+        );
       }
       assert.equal(
         ticketIds.size,

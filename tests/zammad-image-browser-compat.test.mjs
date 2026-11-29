@@ -1431,7 +1431,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       runtime_user = service.user
       runtime_user.group_ids_access_map = runtime_user.group_ids_access_map.merge(group.id => 'full', routing_group.id => 'full')
       runtime_user.save!
-      puts JSON.generate(calendar_routing: { calendarId: calendar.id.to_s, normalGroupId: group.id.to_s, afterHoursGroupId: routing_group.id.to_s })
+      puts JSON.generate(calendar_routing: {
+        calendarId: calendar.id.to_s, normalGroupId: group.id.to_s,
+        afterHoursGroupId: routing_group.id.to_s, externalGroupId: ticket.wasalx_group_id
+      })
     `);
     const seeded = JSON.parse(seed.split("\n").find((line) => line.startsWith("{")) ?? "");
     assert.equal(seeded.reply_fixture_state, "new");
@@ -2481,12 +2484,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       }
       await t.test("Group routing uses New York calendar opening and closing", async () => {
         const { calendar_routing: calendarRouting } = JSON.parse(
-          seed.split("\\n").find((line) => line.startsWith('{"calendar_routing":')) ?? "",
+          seed.split("\n").find((line) => line.startsWith('{"calendar_routing":')) ?? "",
         );
-        await templateRuntime.verifyGroupCalendarRouting({
-          ...calendarRouting,
-          externalGroupId: "120363118@g.us",
-        });
+        await templateRuntime.verifyGroupCalendarRouting(calendarRouting);
       });
     } finally {
       await templatePage.close();
