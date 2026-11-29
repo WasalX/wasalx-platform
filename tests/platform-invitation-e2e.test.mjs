@@ -474,6 +474,9 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
   const releaseNavigation = Promise.withResolvers();
   const postLogoutRequests = [];
   let loggedOut = false;
+  let logoutRedirectRequest;
+  let logoutRedirectContinued = false;
+  let logoutRedirectStatus;
   let refresh;
   const settleRefresh = (request) => {
     if (request === refresh) refreshSettled.resolve(request.failure());
@@ -484,14 +487,20 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
       postLogoutRequests.push(pathname);
     }
   };
+  const trackLogoutRedirectResponse = (response) => {
+    if (response.request() === logoutRedirectRequest) logoutRedirectStatus = response.status();
+  };
   page.on("request", trackRequest);
+  page.on("response", trackLogoutRedirectResponse);
   page.on("requestfailed", settleRefresh);
   page.on("requestfinished", settleRefresh);
   try {
     await waitForStep("the logout redirect route to be registered", page.route(isLogoutRedirect, async (route) => {
+      logoutRedirectRequest = route.request();
       navigationEntered.resolve();
       await releaseNavigation.promise;
       await waitForStep("the logout redirect to continue", route.continue());
+      logoutRedirectContinued = true;
     }, { times: 1 }));
     await waitForStep("the overview route to be registered", page.route(overviewUrl, async (route) => {
       refresh = route.request();
@@ -529,19 +538,30 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     releaseRefresh.resolve();
     const refreshFailure = await waitForStep("the held overview request to settle", refreshSettled.promise);
     assert.equal(refreshFailure?.errorText, "net::ERR_ABORTED", "Sign-out should abort the held refresh");
-    // Keep tracking requests until the signed-out document is replaced.
-    const returnToPlatform = page.waitForEvent("framenavigated", {
-      predicate: (frame) => frame === page.mainFrame() && frame.url() === `${portalOrigin}/platform`,
-      timeout,
-    });
+    // The old document is already on /platform#tenants.
+    const returnToPlatform = page.waitForURL(
+      (url) => url.origin === portalOrigin && url.pathname === "/platform" && !url.hash,
+      { waitUntil: "commit", timeout },
+    );
     releaseNavigation.resolve();
-    await returnToPlatform;
+    try {
+      await returnToPlatform;
+    } catch (error) {
+      if (error.name !== "TimeoutError") throw error;
+      const mainFrameUrl = new URL(page.mainFrame().url());
+      if (mainFrameUrl.search) mainFrameUrl.search = "?redacted";
+      throw new Error(
+        `Platform sign-out timed out waiting for /platform. Main-frame URL: ${mainFrameUrl.href}, ` +
+          `logout redirect continued: ${logoutRedirectContinued}, HTTP status: ${logoutRedirectStatus ?? "not observed"}`,
+      );
+    }
     assert.deepEqual(postLogoutRequests, [], "Platform requests started after logout");
   } finally {
     // Unblock the intercepted requests even when a step fails.
     releaseRefresh.resolve();
     releaseNavigation.resolve();
     page.off("request", trackRequest);
+    page.off("response", trackLogoutRedirectResponse);
     page.off("requestfailed", settleRefresh);
     page.off("requestfinished", settleRefresh);
   }
