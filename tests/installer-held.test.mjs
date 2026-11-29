@@ -8,6 +8,7 @@ import test from "node:test";
 import { captureDevInstallPreimages, releaseDevHeld, executeStage, verifyDevNativePackage } from "../scripts/release/installer-stages.mjs";
 import { devHeldServices, devHeldPrerequisites, devPreservedServices, devColdResidents, devValueDigest, assertDevInstallPreimages } from "../scripts/release/installer-stack.mjs";
 import { artifactPath, preimagePath, sha256 } from "../scripts/release/installer-artifacts.mjs";
+import { readOptionalState, recordReplacementAfter } from "../scripts/release/installer-rollback-state.mjs";
 
 const sha = "a".repeat(40);
 const tree = "b".repeat(40);
@@ -57,8 +58,8 @@ function heldPrerequisiteFixture(t) {
   return { context, rows, row, calls };
 }
 
-test("DEV Zammad evidence rejects an image label that disagrees with the running version", async () => {
-  const rails = { Id: "rails", Image: imageId, State: { Running: true },
+test("DEV Zammad evidence rejects an image label that disagrees with the running version", async t => {
+  const rails = { Id: "rails", Image: imageId, State: { Running: true }, HostConfig: {},
     Config: { Labels: { "com.docker.compose.project": "wasalx-live", "com.docker.compose.service": "zammad-railsserver" } } };
   const proof = { candidate_commit_sha: sha, candidate_tree_sha: tree, package_version: "0.5.90",
     native_package_sha256: "c".repeat(64), source_files_verified: 1, receipt_phase: null,
@@ -81,8 +82,15 @@ test("DEV Zammad evidence rejects an image label that disagrees with the running
 
   await assert.rejects(verifyDevNativePackage(context, admitted), /Zammad image version label differs from running Zammad/u);
   labels[versionLabel] = "7.2.3-wasalx-0.5.90";
-  assert.deepEqual(await verifyDevNativePackage(context, admitted), { imageId, version: "7.2.3" });
+  const zammad = await verifyDevNativePackage(context, admitted);
   assert.ok(runnerScript.includes("Rails.root.join('VERSION')"));
+
+  const privateDirectory = await mkdtemp(join(tmpdir(), "wasalx-zammad-version-"));
+  t.after(() => rm(privateDirectory, { recursive: true, force: true }));
+  const replacement = { ...context, privateDirectory, model: { services: {} } };
+  await recordReplacementAfter(replacement, { transactionId: sha }, [rails], ["zammad-railsserver"], zammad);
+  const postimage = await readOptionalState(replacement, "replacement-after");
+  assert.deepEqual(postimage.zammad, { imageId, version: "7.2.3" });
 
   rails.Image = `sha256:${"e".repeat(64)}`;
   await assert.rejects(verifyDevNativePackage(context, admitted), /running Zammad differs from the admitted image/u);
