@@ -211,6 +211,38 @@ begin
   assert.call(call.call('SHOW', { ticket_id: plain.id.to_s }).last['can_reply'] == false, 'Unsupported channel became email')
   end
 
+  check.call('signed-inbox-invalid-cursor-and-limit') do
+    assert.call(call.call('LIST', { before: 'invalid', limit: 1 }).first == 400, 'Malformed inbox cursor was accepted')
+    assert.call(call.call('LIST', { limit: 101 }).first == 400, 'Inbox list exceeded its maximum page size')
+  end
+
+  check.call('signed-inbox-read-reply-and-media-deny-other-teams') do
+    hidden_article = UserInfo.with_user_id(customer.id) do
+      Ticket::Article.create!(ticket: hidden, sender: customer_sender, type: note_type, internal: false,
+        content_type: 'text/plain', body: 'Other team request', created_by_id: customer.id, updated_by_id: customer.id,
+        attachments: [{ filename: 'other-team.txt', data: 'Synthetic other team attachment', preferences: { 'Content-Type' => 'text/plain' } }])
+    end
+    media = { ticket_id: hidden.id.to_s, article_id: hidden_article.id.to_s, attachment_id: hidden_article.attachments.first.id.to_s }
+    article_count = Ticket::Article.where(ticket_id: hidden.id).count
+    agent = members.fetch('agent')
+    begin
+      %w[tenant_owner tenant_admin supervisor agent].each do |role|
+        member = role == 'tenant_owner' ? members.fetch('owner') : agent
+        agent.update!(portal_role: role) unless member == members['owner']
+        assert.call(call.call('SHOW', { ticket_id: ticket.id.to_s }, member).first == 200, "#{role} had no in-scope read")
+        assert.call(call.call('SHOW', { ticket_id: hidden.id.to_s }, member).first == 403, "#{role} read an out-of-scope ticket")
+        operation = new_note_draft.call.merge('ticket_id' => hidden.id.to_s,
+          'expected_updated_at' => hidden.reload.updated_at.utc.iso8601(6))
+        assert.call(call.call('REPLY', operation, member).first == 403, "#{role} replied to an out-of-scope ticket")
+        assert.call(call.call('ATTACHMENT', media, member).first == 403, "#{role} read out-of-scope media")
+        assert.call(!WasalxTicketOperation.exists?(operation_id: operation.fetch('operation_id')), "#{role} reserved an out-of-scope reply")
+      end
+    ensure
+      agent.update!(portal_role: 'agent')
+    end
+    assert.call(Ticket::Article.where(ticket_id: hidden.id).count == article_count, 'Out-of-scope reply created an article')
+  end
+
   check.call('article-and-attachment-authorization') do
   pointer = { 'article_id' => original_article.id.to_s, 'group_id' => SecureRandom.uuid, 'message_id' => SecureRandom.uuid }
   source_contexts[ticket.id.to_s] = { original_article.id.to_s => pointer }
