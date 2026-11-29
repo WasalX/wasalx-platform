@@ -64,7 +64,19 @@ test('Account preview preserves both payer intentions, recovers saved reads and 
     await expect(section.getByText(t('compatibilityNotAssessed'),{exact:true})).toBeVisible();
     const count=writes.length;await page.evaluate(id=>{history.pushState({},'',`/app?view=connections&connection=${id}`);dispatchEvent(new PopStateEvent('popstate'));},beta);
     await expect(section.getByText(t('empty'),{exact:true})).toBeVisible();await expect(section.getByLabel(t('currency'),{exact:true})).toHaveValue('');expect(writes).toHaveLength(count);
-    await page.goto(`/app?view=connections&connection=${connection}`);await expect(section.getByText(t('state.BLOCKED'),{exact:true})).toBeVisible();
+    const previewPath = `/api/connections/${connection}/meta/account-transitions`;
+    const [previewResponse] = await Promise.all([
+      page.waitForResponse(
+        response => response.request().method() === 'GET' && new URL(response.url()).pathname === previewPath,
+      ),
+      page.goto(`/app?view=connections&connection=${connection}`),
+    ]);
+    expect(previewResponse.status()).toBe(200);
+    expect(await previewResponse.json()).toMatchObject({
+      currentPlan: { id: current, state: 'BLOCKED', requestedMode: 'WASALX_MANAGED', targetCurrency: 'EUR' },
+    });
+    const restoredPreview = page.locator(`section[aria-labelledby="account-preview-${connection}"]`);
+    await expect(restoredPreview.getByText(t('state.BLOCKED'), { exact: true })).toBeVisible();
   }
   expect(writes.every(write=>write.path.includes('/account-transitions')&&!/resume|execute|register|start/u.test(write.path))).toBe(true);
   expect((await new AxeBuilder({page}).include('section[aria-labelledby^="account-preview-"]').analyze()).violations).toEqual([]);
