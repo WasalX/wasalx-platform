@@ -90,26 +90,6 @@ export function registerSliceSixJourneys(
           `/auth/login?${promptLogin ? "prompt=login&" : ""}return_to=/app`,
         );
       }
-      for (const [reason, detail] of [
-        ["invalid_state", "platform.auth.invalidState"],
-        ["authentication_failed", "platform.auth.verificationFailed"],
-      ] as const) {
-        await page.goto(`/platform/auth/error?reason=${reason}`);
-        const main = page.getByRole("main");
-        await expect(main).toHaveAttribute(
-          "dir",
-          localeMetadata[locale].direction,
-        );
-        await expect(
-          main.getByRole("heading", { name: t("platform.auth.failed") }),
-        ).toBeVisible();
-        await expect(main.getByText(t(detail), { exact: true })).toBeVisible();
-        await expect(
-          main.getByRole("link", {
-            name: t("platform.auth.authenticateAgain"),
-          }),
-        ).toHaveAttribute("href", "/platform/auth/login");
-      }
 
       await page.goto("/auth/error?reason=invalid_state");
       expectFailure(page, "/api/locale", 503);
@@ -464,13 +444,18 @@ export function registerSliceSixJourneys(
         const addedResponse = await added;
         expect(addedResponse.ok()).toBeTruthy();
         expect(addedResponse.request().postDataJSON()).toEqual(team);
-        const regrant = await addedResponse.json();
-        expect(regrant.id).not.toBe(grant.id);
         await expect(remove).toBeVisible();
-        const history = await (await request.get(historyPath)).json();
+        const readback = await request.get(historyPath);
+        expect(readback.ok()).toBeTruthy();
+        const history = await readback.json();
         expect(history.grants).toEqual([
-          { id: regrant.id, subject_type: "TEAM", subject_external_id: "2" },
+          {
+            id: expect.any(String),
+            subject_type: team.subjectType,
+            subject_external_id: team.subjectExternalId,
+          },
         ]);
+        expect(history.grants[0].id).not.toBe(grant.id);
       } finally {
         const history = await (await request.get(historyPath)).json();
         for (const row of history.grants.filter(

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 import { Pool } from "pg";
+import { localeMetadata } from "../lib/i18n/locales.ts";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { ConnectionOperationProcessor } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-processor.js";
@@ -269,30 +270,34 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
           const workerOrigin = "https://waha.example.test";
           const workerSecret = "secret://test-waha-admin";
           const providerSession = "synthetic-group-discovery";
-          await resources.admin.query(`
-            INSERT INTO connections (id, tenant_id, name, provider, engine, state, secret_reference)
-            VALUES ($1,$3,'First synthetic line','WAHA','GOWS','WORKING','secret://synthetic-first'),
-                   ($2,$3,'Second synthetic line','WAHA','GOWS','WORKING','secret://synthetic-second')
-          `, [...connections, tenantId]);
-          try {
-            await resources.admin.query(`
+          await withTenantTransaction(resources.admin, async (client) => {
+            await client.query(`
+              INSERT INTO connections (id, tenant_id, name, provider, engine, state, secret_reference)
+              VALUES ($1,$3,'First synthetic line','WAHA','GOWS','WORKING','secret://synthetic-first'),
+                     ($2,$3,'Second synthetic line','WAHA','GOWS','WORKING','secret://synthetic-second')
+            `, [...connections, tenantId]);
+            await client.query(`
               INSERT INTO whatsapp_groups (id, tenant_id, connection_id, external_group_id, display_name)
               VALUES ($1,$2,$3,'10003@g.us','Gamma group')
             `, [otherGroupId, tenantId, connections[1]]);
-            await resources.admin.query(`
+            await client.query(`
               INSERT INTO provider_sessions (tenant_id,connection_id,opaque_session_id,state,provider_state,session_storage_reference)
               VALUES ($1,$2,$3,'WORKING','WORKING','storage://synthetic-discovery')
             `, [tenantId, connections[0], providerSession]);
-            await resources.admin.query(`
+            await client.query(`
               INSERT INTO webhook_routes (tenant_id,connection_id,provider,route_token_sha256,hmac_secret_reference,state)
               VALUES ($1,$2,'WAHA',$3,$4,'ACTIVE')
             `, [tenantId, connections[0], sha256(randomUUID()), `secret://${tenantId}/connections/${connections[0]}/webhook`]);
-            await resources.admin.query(`
+            await client.query(`
               INSERT INTO waha_workers (id,worker_key,engine,base_url,secret_reference,capacity,health_state,last_heartbeat_at)
               VALUES ($1,$2,'GOWS',$3,$4,5,'HEALTHY',now())
             `, [workerId, `fixture-gows-${locale}`, workerOrigin, workerSecret]);
+          });
+          try {
             const connectionList = `${portalOrigin}/api/groups?connection=${connections[0]}`;
-            assert.deepEqual(await (await winner.request.get(connectionList)).json(), []);
+            const emptyConnection = await winner.request.get(connectionList);
+            assert.equal(emptyConnection.status(), 200);
+            assert.deepEqual(await emptyConnection.json(), []);
             const accepted = await winner.request.post(`${portalOrigin}/api/connections/${connections[0]}/groups/sync`, {
               headers: { origin: portalOrigin, "x-wasalx-csrf": session.value.csrfToken, "idempotency-key": randomUUID() },
               data: {},
@@ -331,7 +336,12 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
               }, { publicWebhookBaseUrl: "https://portal.example.test" });
               const drain = await worker.drainTenant(tenantId);
               assert.equal(drain.claimed, 1, JSON.stringify(drain));
-              assert.equal(drain.succeeded, 1, JSON.stringify(drain));
+              const completed = await resources.admin.query(
+                "SELECT state, error_code FROM connection_operations WHERE tenant_id=$1 AND id=$2",
+                [tenantId, operation.id],
+              );
+              assert.deepEqual(completed.rows, [{ state: "SUCCEEDED", error_code: null }], JSON.stringify(drain));
+              assert.equal(drain.succeeded, 1);
               assert.deepEqual(providerCalls, [
                 `/api/sessions/${providerSession}`, `/api/${providerSession}/groups`, `/api/sessions/${providerSession}/me`,
               ]);
@@ -339,8 +349,6 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
               provider.mock.restore();
               await repository.close();
             }
-            const completed = await resources.admin.query("SELECT state FROM connection_operations WHERE id=$1", [operation.id]);
-            assert.deepEqual(completed.rows, [{ state: "SUCCEEDED" }]);
             const synced = await winner.request.get(connectionList);
             assert.equal(synced.status(), 200);
             const discovered = await synced.json();
@@ -364,12 +372,43 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
               assert.equal((await winner.request.get(`${portalOrigin}/api/groups${query}`)).status(), 400, query);
             }
           } finally {
-            await resources.admin.query("DELETE FROM connections WHERE tenant_id=$1 AND id=ANY($2::uuid[])", [tenantId, connections]);
-            await resources.admin.query("DELETE FROM waha_workers WHERE id=$1", [workerId]);
+            await withTenantTransaction(resources.admin, async (client) => {
+              await client.query("DELETE FROM connections WHERE tenant_id=$1 AND id=ANY($2::uuid[])", [tenantId, connections]);
+              await client.query("DELETE FROM waha_workers WHERE id=$1", [workerId]);
+            });
           }
         } finally {
           callbacksReady.resolve();
           await Promise.all(contexts.map((candidate) => candidate.close()));
+        }
+      });
+
+      await t.test(`${locale}: platform authentication errors link to platform sign-in`, async () => {
+        const messages = getMessages(locale);
+        const context = await resources.browser.newContext({ locale });
+        try {
+          await context.addCookies([{ name: "wasalx_locale", value: locale, url: portalOrigin }]);
+          const page = await context.newPage();
+          for (const width of [1280, 390]) {
+            await page.setViewportSize({ width, height: 844 });
+            for (const [reason, detail] of [
+              ["invalid_state", "platform.auth.invalidState"],
+              ["authentication_failed", "platform.auth.verificationFailed"],
+            ]) {
+              await page.goto(`${portalOrigin}/platform/auth/error?reason=${reason}`);
+              const main = page.getByRole("main");
+              await expect(main).toHaveAttribute("dir", localeMetadata[locale].direction);
+              await expect(main.getByRole("heading", { name: messages["platform.auth.failed"] })).toBeVisible();
+              await expect(main.getByText(messages[detail], { exact: true })).toBeVisible();
+              await expect(main.getByRole("link", { name: messages["platform.auth.authenticateAgain"] }))
+                .toHaveAttribute("href", "/platform/auth/login");
+            }
+          }
+          const login = await context.request.get(`${portalOrigin}/platform/auth/login`, { maxRedirects: 0 });
+          assert.equal(login.status(), 307);
+          assert.equal(new URL(login.headers().location).origin, resources.identity.origin);
+        } finally {
+          await context.close();
         }
       });
     }
@@ -377,6 +416,18 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
   });
 });
+
+async function withTenantTransaction(client, run) {
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
+    await run(client);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
 
 async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, signOutLabel) {
   const refreshEntered = Promise.withResolvers();
