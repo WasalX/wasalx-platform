@@ -175,14 +175,12 @@ export function registerSliceSixJourneys(
       expect(await end.json()).toEqual([]);
 
       const target = groups.at(-1)!;
-      const list = page
-        .getByRole("table")
-        .filter({
-          has: page.getByRole("columnheader", {
-            name: t("tenant.group.columns.group"),
-            exact: true,
-          }),
-        });
+      const list = page.getByRole("table").filter({
+        has: page.getByRole("columnheader", {
+          name: t("tenant.group.columns.group"),
+          exact: true,
+        }),
+      });
       await expect(
         list.getByText(groups[0]!.name, { exact: true }),
       ).toBeVisible();
@@ -635,12 +633,10 @@ export function registerSliceSixJourneys(
         .click();
       const name = page.locator("#workspace-name");
       const slug = page.locator("#workspace-slug");
-      const save = page
-        .getByRole("tabpanel")
-        .getByRole("button", {
-          name: t("tenant.settings.actions.save"),
-          exact: true,
-        });
+      const save = page.getByRole("tabpanel").getByRole("button", {
+        name: t("tenant.settings.actions.save"),
+        exact: true,
+      });
       const discard = page.getByRole("button", {
         name: t("tenant.settings.actions.discard"),
         exact: true,
@@ -757,12 +753,10 @@ export function registerSliceSixJourneys(
           })
           .click();
         const retention = page.locator("#group-history-default-retention");
-        const save = page
-          .getByRole("tabpanel")
-          .getByRole("button", {
-            name: t("tenant.settings.actions.save"),
-            exact: true,
-          });
+        const save = page.getByRole("tabpanel").getByRole("button", {
+          name: t("tenant.settings.actions.save"),
+          exact: true,
+        });
         for (const [index, days] of bounds.entries()) {
           await retention.fill(String(days));
           const pending = page.waitForResponse(
