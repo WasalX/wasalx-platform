@@ -21,6 +21,7 @@ import { registerOperationsScreenshots } from "./operations-screenshots.fixture"
 import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
+import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
@@ -373,3 +374,9 @@ test("ar deletion receipt status stays truthful and out of URL queries", async (
 registerSliceOneJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
+
+if (role === "tenant_owner") {
+  registerConnectionRecoveryJourneys("ar", open, (page, path, status) =>
+    expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+  );
+}

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { languageTag } from "../../lib/i18n/locales";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 import { expectInterfaceFont } from "./design-evidence.fixture";
@@ -9,6 +10,7 @@ import { expectTokenColor, metaSignupJourney } from "./meta-signup.fixture";
 type ConnectionFixture = {
   returnsState: "ACTION_REQUIRED" | "PAUSED";
   caseWorkspaceState?: string;
+  lastEventAt?: string;
 };
 type DashboardResponse = {
   data: {
@@ -49,6 +51,7 @@ export function registerConnectionListJourneys(
           webhook_state: "ACTIVE",
         });
         returnsDesk.state = fixture.returnsState;
+        if (fixture.lastEventAt) returnsDesk.last_event_at = fixture.lastEventAt;
         if (fixture.caseWorkspaceState) {
           body.data.health = {
             ...body.data.health,
@@ -444,6 +447,66 @@ export function registerConnectionListJourneys(
         )
         .toBe(true);
     }
+  });
+
+  test.describe("Connections in the operator's browser time zone", () => {
+    const timeZone = "America/New_York";
+    test.use({ timezoneId: timeZone });
+
+    test("list, health and operation timestamps show the local time across midnight", async ({
+      page,
+    }) => {
+      const heartbeat = "2026-11-28T23:30:00.000Z";
+      const lastEvent = "2026-11-28T23:45:00.000Z";
+      const requested = "2026-11-29T00:15:00.000Z";
+      const format = new Intl.DateTimeFormat(languageTag(locale), {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone,
+      });
+      await page.clock.setFixedTime(new Date("2026-11-29T00:30:00.000Z"));
+      await page.route(
+        "**/api/connections/12000000-0000-4000-8000-000000000002",
+        async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({
+            response,
+            json: {
+              ...(await response.json()),
+              state: "PAUSED",
+              last_heartbeat_at: heartbeat,
+              last_provider_event_at: lastEvent,
+              latest_operation_id: "synthetic-pause",
+              latest_operation_type: "PAUSE",
+              latest_operation_state: "SUCCEEDED",
+              latest_operation_created_at: requested,
+            },
+          });
+        },
+      );
+      const { rows } = await openList(page, {
+        returnsState: "PAUSED",
+        lastEventAt: lastEvent,
+      });
+      const row = rows.filter({ hasText: returns });
+      const listTime = row.locator("time");
+      await expect(listTime).toHaveAttribute("datetime", lastEvent);
+      await expect(listTime).toHaveAttribute("title", format.format(new Date(lastEvent)));
+      await row
+        .getByRole("button", {
+          name: messages["tenant.connections.viewNamed"].replace("{name}", returns),
+        })
+        .click();
+
+      const dialog = page.getByRole("dialog", {
+        name: messages["tenant.connection.detailsLabel"],
+      });
+      for (const instant of [heartbeat, lastEvent, requested]) {
+        const timestamp = dialog.locator(`time[datetime="${instant}"]`);
+        await expect(timestamp).toBeVisible();
+        await expect(timestamp).toHaveAttribute("title", format.format(new Date(instant)));
+      }
+    });
   });
 
   test("Messaging connections shows the empty state with zero connections", async ({

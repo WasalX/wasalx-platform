@@ -18,10 +18,10 @@ import { consumeExpectedDirectSetupDenial, metaDirectConsentJourney } from "./me
 import { consumeExpectedSignupDenial, metaSignupJourney } from "./meta-signup.fixture";
 import { ticketEventWorkflowJourney } from "./ticket-event-workflows.fixture";
 import { registerOperationsScreenshots } from "./operations-screenshots.fixture";
-import type { TeamAccessData } from "../../lib/control-plane-data";
 import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
+import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
@@ -559,34 +559,6 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
   await expectAxeClean(page);
 });
 
-(role === "tenant_owner" ? test : test.skip)("connection catalog reports durable provider readiness instead of an optimistic database state", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop");
-  await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json() as { data: { connections: Array<Record<string, unknown>> } };
-    const connection = body.data.connections.find((row) => row.id === "12000000-0000-4000-8000-000000000001");
-    if (!connection) throw new Error("Operations connection fixture is missing");
-    Object.assign(connection, {
-      state: "WORKING",
-      provider_session_state: "WORKING",
-      provider_state: "STARTING",
-      webhook_state: "ACTIVE",
-      onboarding_working_at: null,
-      last_heartbeat_at: new Date().toISOString(),
-      last_provider_event_at: new Date().toISOString(),
-    });
-    await route.fulfill({ response, json: body });
-  });
-  await open(page, "connections");
-  const refresh = page.waitForResponse((response) => response.url().endsWith("/api/dashboard"));
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await refresh;
-  const row = page.getByRole("row", { name: /Operations line/u });
-  await expect(row).toContainText("Connecting");
-  await page.getByLabel("Filter connections by state").selectOption("CONNECTING");
-  await expect(row).toBeVisible();
-});
-
 test("WAHA group messaging policy follows settings permissions and preserves retry intent", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop");
   let reads = 0;
@@ -659,27 +631,6 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
   expect(mutationKeys).toHaveLength(2);
   expect(mutationKeys[0]).toBeTruthy();
   expect(mutationKeys[1]).toBe(mutationKeys[0]);
-});
-
-(role === "tenant_owner" ? test : test.skip)("data-service privileged step-up returns to the originating Connections page", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop", "one writable desktop role owns step-up routing");
-  await page.route("**/api/client-routing/integrations", async (route) => {
-    await route.fulfill({ json: [] });
-  });
-  await page.route("**/api/client-routing/integrations/credential", async (route) => {
-    await route.fulfill({ status: 403, json: { code: "REAUTHENTICATION_REQUIRED" } });
-  });
-  expectNetworkFailure(page, /\/api\/client-routing\/integrations\/credential$/u);
-
-  await open(page, "connections");
-  await page.getByRole("button", { name: "Add Zoho" }).click();
-  await page.getByLabel("Connection name").fill("Step-up CRM");
-  await page.getByLabel("Access token").fill("fixture-step-up-token");
-  await page.getByRole("button", { name: "Save connection" }).click();
-
-  const verify = page.getByRole("link", { name: "Verify identity" });
-  await expect(verify).toBeVisible();
-  await expect(verify).toHaveAttribute("href", "/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dconnections");
 });
 
 (["tenant_owner", "tenant_admin"].includes(role) ? test : test.skip)("the newest data-service refresh wins when an older refresh is still running", async ({ page }, testInfo) => {
@@ -1425,258 +1376,6 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await expect(opener).toBeFocused();
 });
 
-(role === "tenant_owner" ? test : test.skip)("owner onboarding is keyboard-contained and recovers an idempotent failed request", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop");
-  await open(page);
-  const opener = page.getByRole("button", { name: /Connect number/u });
-  await opener.click();
-  const dialog = page.getByRole("dialog", { name: "Connect a WhatsApp number" });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("heading", { name: "Connect a WhatsApp number" })).toBeFocused();
-  await expectAxeClean(page);
-
-  const continueButton = dialog.getByRole("button", { name: "Continue", exact: true });
-  await page.keyboard.press("Shift+Tab");
-  await expect(continueButton).toBeFocused();
-  await continueButton.focus();
-  await page.keyboard.press("Tab");
-  await expect(dialog.getByRole("button", { name: "Close connection setup" })).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(continueButton).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await expect(opener).toBeFocused();
-
-  let failOnce = true;
-  let holdDashboard = false;
-  let releaseDashboard = () => {};
-  let markDashboardPending = () => {};
-  const dashboardRelease = new Promise<void>((resolve) => { releaseDashboard = resolve; });
-  const dashboardPending = new Promise<void>((resolve) => { markDashboardPending = () => resolve(); });
-  await page.route("**/api/dashboard", async (route) => {
-    if (!holdDashboard) {
-      await route.continue();
-      return;
-    }
-    markDashboardPending();
-    await dashboardRelease;
-    await route.continue();
-  });
-  expectNetworkFailure(page, /\/api\/connections$/u);
-  await page.route("**/api/connections", async (route) => {
-    if (route.request().method() === "POST" && failOnce) {
-      failOnce = false;
-      await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "The fixture worker is temporarily unavailable." }) });
-      return;
-    }
-    await route.continue();
-  });
-
-  await opener.click();
-  await page.getByLabel("Connection name").fill("E2E recovery line");
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await page.getByLabel(/I understand these constraints/u).check();
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Review and start setup" })).toBeVisible();
-  await page.getByRole("button", { name: "Start setup" }).click();
-  await expect(page.getByRole("alert")).toContainText("temporarily unavailable");
-  holdDashboard = true;
-  await page.getByRole("button", { name: "Start setup" }).click();
-  await expect(page.getByRole("heading", { name: "Connection setup started" })).toBeVisible();
-  await dashboardPending;
-  const viewConnection = page.getByRole("button", { name: "View connection" });
-  try {
-    await expect(viewConnection).toBeEnabled();
-    await viewConnection.click();
-    await expect(page.getByRole("heading", { name: "E2E recovery line" })).toBeVisible();
-  } finally {
-    releaseDashboard();
-  }
-  await page.getByRole("button", { name: "Close connection details" }).click();
-});
-
-(role === "tenant_owner" ? test : test.skip)("QR freshness is timed, expired safely, and hidden when the portal session expires", async ({ page }) => {
-
-  const detailPath = /\/api\/connections\/12000000-0000-4000-8000-000000000002$/u;
-  const qrPath = /\/api\/connections\/12000000-0000-4000-8000-000000000002\/auth\/qr$/u;
-  const scanCompletePath = /\/api\/connections\/12000000-0000-4000-8000-000000000002\/auth\/scan-complete$/u;
-  const now = Date.now();
-  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-  let qrRequest = 0;
-  let scanRecorded = false;
-  expectNetworkFailure(page, qrPath);
-  await page.route(detailPath, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        id: "12000000-0000-4000-8000-000000000002",
-        name: "Returns desk",
-        phone: "12025550101",
-        provider: "WAHA",
-        state: "AWAITING_AUTH",
-        group_count: 2,
-        last_heartbeat_at: new Date(now).toISOString(),
-        last_provider_event_at: new Date(now).toISOString(),
-        provider_session_state: "AWAITING_AUTH",
-        provider_state: "SCAN_QR_CODE",
-        worker_id: "wasalx-local-gows",
-        webhook_state: "ACTIVE",
-        latest_operation_id: "operation-ready",
-        latest_operation_type: "RESTART",
-        latest_operation_state: "SUCCEEDED",
-        latest_operation_attempts: 1,
-        latest_operation_created_at: new Date(now).toISOString(),
-        onboarding_qr_ready_at: new Date(now).toISOString(),
-        onboarding_authorization_method: "QR",
-        onboarding_scan_acknowledged_at: scanRecorded ? new Date().toISOString() : null,
-        onboarding_scan_completed_at: null,
-      }),
-    });
-  });
-  await page.route(scanCompletePath, async (route) => {
-    scanRecorded = true;
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        recordedAt: new Date().toISOString(),
-        acknowledgedAt: new Date().toISOString(),
-        providerWorkingAt: null,
-        timingEligible: false,
-        lateAcknowledgement: false,
-        duplicate: false,
-      }),
-    });
-  });
-  await page.route(qrPath, async (route) => {
-    qrRequest += 1;
-    if (qrRequest >= 4) {
-      await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "Sign in is required" }) });
-      return;
-    }
-    const expired = qrRequest === 2;
-    // Anchor freshness to the intercepted provider response, not test startup:
-    // a cold fixture compiler can legitimately consume tens of seconds first.
-    const responseNow = Date.now();
-    const issuedAt = new Date(expired ? responseNow - 25_000 : responseNow).toISOString();
-    const expiresAt = new Date(expired ? responseNow - 5_000 : responseNow + 60_000).toISOString();
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        imageDataUrl: expired ? null : `data:image/png;base64,${png}`,
-        providerState: "SCAN_QR_CODE",
-        issuedAt,
-        expiresAt,
-        sequence: 2,
-        expired,
-      }),
-    });
-  });
-
-  await open(page, "connections");
-  await page.getByRole("button", { name: "View Returns desk connection details" }).click();
-  const dialog = page.getByRole("dialog", { name: "Connection details" });
-  await expect(dialog.getByRole("heading", { name: "Returns desk" })).toBeVisible();
-  await expect(dialog.getByText("Last WhatsApp update", { exact: true })).toBeVisible();
-  await expect(dialog.getByRole("img", { name: "QR code for authorizing this WhatsApp connection" })).toBeVisible();
-  const expandQr = dialog.getByRole("button", { name: "Expand QR code" });
-  await expect(expandQr).toHaveAttribute("aria-expanded", "false");
-  await expandQr.click();
-  const reduceQr = dialog.getByRole("button", { name: "Reduce QR code" });
-  await expect(reduceQr).toHaveAttribute("aria-expanded", "true");
-  await reduceQr.click();
-  expect(qrRequest).toBe(1);
-  await expect(dialog.getByText("Code 2 of 6")).toBeVisible();
-  await expect(dialog.getByText(/Valid for 0:/u)).toBeVisible();
-  await dialog.getByRole("button", { name: "I finished scanning" }).click();
-  await expect(dialog.getByRole("button", { name: "Scan acknowledged" })).toBeDisabled();
-
-  await dialog.getByRole("button", { name: "Refresh QR code" }).click();
-  await expect(dialog.getByText("QR code expired", { exact: true })).toBeVisible();
-  await expect(dialog.getByRole("img", { name: "QR code for authorizing this WhatsApp connection" })).toHaveCount(0);
-  await expect(dialog.getByRole("button", { name: "Restart QR authorization" })).toBeVisible();
-  await expectAxeClean(page);
-
-  // Background refresh must update the existing QR notice, not retain the
-  // prior expired/not-ready message alongside a fresh provider QR.
-  await expect(dialog.getByText(/^QR code refreshed\. It expires at /u)).toBeVisible();
-  await expect(dialog.getByText("A fresh QR code is not ready yet. WasalX will keep checking automatically.")).toHaveCount(0);
-  await expect(dialog.getByRole("img", { name: "QR code for authorizing this WhatsApp connection" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Refresh QR code" }).click();
-  // A 401 must erase the image and surface sign-in recovery.
-  await expect(page.getByRole("heading", { name: "Your session has ended" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", /\/auth\/login\?return_to=/u);
-  await expect(dialog).toHaveCount(0);
-});
-
-(role === "tenant_owner" ? test : test.skip)("connection lifecycle polling reconciles stale provider health and surfaces QR automatically", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop");
-  test.setTimeout(20_000);
-  const now = new Date().toISOString();
-  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-  let detailRequests = 0;
-  let qrRequests = 0;
-  let releaseSlowDetail = () => {};
-  const slowDetail = new Promise<void>((resolve) => { releaseSlowDetail = resolve; });
-  await page.route(/\/api\/connections\/12000000-0000-4000-8000-000000000002$/u, async (route) => {
-    detailRequests += 1;
-    const authorizationReady = detailRequests >= 2;
-    if (!authorizationReady) await slowDetail;
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        id: "12000000-0000-4000-8000-000000000002",
-        name: "Returns desk",
-        provider: "WAHA",
-        engine: "GOWS",
-        state: authorizationReady ? "AWAITING_AUTH" : "CONNECTING",
-        provider_session_state: authorizationReady ? "AWAITING_AUTH" : "FAILED",
-        provider_state: authorizationReady ? "SCAN_QR_CODE" : "FAILED",
-        group_count: 0,
-        webhook_state: "ACTIVE",
-        latest_operation_type: "RESTART",
-        latest_operation_state: authorizationReady ? "SUCCEEDED" : "RUNNING",
-        onboarding_qr_ready_at: authorizationReady ? now : null,
-        onboarding_authorization_method: authorizationReady ? "QR" : null,
-      }),
-    });
-    if (authorizationReady) releaseSlowDetail();
-  });
-  expectNetworkFailure(page, /\/api\/connections\/12000000-0000-4000-8000-000000000002\/auth\/qr$/u);
-  await page.route(/\/api\/connections\/12000000-0000-4000-8000-000000000002\/auth\/qr$/u, async (route) => {
-    qrRequests += 1;
-    if (qrRequests === 1) {
-      await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "Temporary QR failure" }) });
-      return;
-    }
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        imageDataUrl: `data:image/png;base64,${png}`,
-        providerState: "SCAN_QR_CODE",
-        issuedAt: now,
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        sequence: 1,
-        expired: false,
-      }),
-    });
-  });
-
-  await open(page, "connections");
-  await page.getByRole("button", { name: "View Returns desk connection details" }).click();
-  const dialog = page.getByRole("dialog", { name: "Connection details" });
-  await expect(dialog.getByText("Needs attention", { exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole("img", { name: "QR code for authorizing this WhatsApp connection" })).toBeVisible({ timeout: 8_000 });
-  expect(detailRequests).toBeGreaterThanOrEqual(2);
-  expect(qrRequests).toBe(2);
-  await expect(dialog.getByRole("heading", { name: "Connecting to WhatsApp" })).toHaveCount(0);
-  await expectAxeClean(page);
-});
-
 (role === "tenant_owner" ? test : test.skip)("an expired session replaces initial connection loading with sign-in recovery", async ({ page }) => {
 
   const detailPath = /\/api\/connections\/12000000-0000-4000-8000-000000000002$/u;
@@ -1695,128 +1394,6 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await expect(page.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", /\/auth\/login\?return_to=/u);
   await expect(page.getByRole("dialog", { name: "Connection details" })).toHaveCount(0);
   await expect(page.getByText("Loading connection state…")).toHaveCount(0);
-  await expectAxeClean(page);
-});
-
-(role === "tenant_owner" ? test : test.skip)("a working WhatsApp connection still accepts a late scan acknowledgement", async ({ page }) => {
-
-  const now = new Date();
-  const workingAt = new Date(now.getTime() - 30_000).toISOString();
-  let acknowledgedAt: string | null = null;
-  await page.route(/\/api\/connections\/12000000-0000-4000-8000-000000000002$/u, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        id: "12000000-0000-4000-8000-000000000002",
-        name: "Returns desk",
-        phone: "12025550101",
-        provider: "WAHA",
-        state: "WORKING",
-        group_count: 2,
-        last_heartbeat_at: now.toISOString(),
-        last_provider_event_at: workingAt,
-        provider_session_state: "WORKING",
-        provider_state: "WORKING",
-        worker_id: "wasalx-local-gows",
-        worker_ready: true,
-        webhook_state: "ACTIVE",
-        onboarding_qr_ready_at: new Date(now.getTime() - 90_000).toISOString(),
-        onboarding_authorization_method: "QR",
-        onboarding_scan_acknowledged_at: acknowledgedAt,
-        onboarding_scan_completed_at: null,
-        onboarding_working_at: workingAt,
-        onboarding_timing_eligible: false,
-        onboarding_late_acknowledgement: Boolean(acknowledgedAt),
-      }),
-    });
-  });
-  await page.route(/\/api\/connections\/12000000-0000-4000-8000-000000000002\/auth\/scan-complete$/u, async (route) => {
-    acknowledgedAt = new Date().toISOString();
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        recordedAt: acknowledgedAt,
-        acknowledgedAt,
-        scanCompletedAt: null,
-        providerWorkingAt: workingAt,
-        timingEligible: false,
-        lateAcknowledgement: true,
-        duplicate: false,
-      }),
-    });
-  });
-
-  await open(page, "connections");
-  await page.getByRole("button", { name: "View Returns desk connection details" }).click();
-  const dialog = page.getByRole("dialog", { name: "Connection details" });
-  await expect(dialog.getByRole("heading", { name: "Connected" })).toBeVisible();
-  await dialog.getByRole("button", { name: "I finished scanning" }).click();
-  await expect(dialog.getByText("Scan acknowledged. WhatsApp is connected.")).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "I finished scanning" })).toHaveCount(0);
-  await expect(dialog.getByText("The completed scan has been recorded.")).toBeVisible();
-  await expectAxeClean(page);
-});
-
-(role === "tenant_owner" ? test : test.skip)("a pairing-code connection never asks for QR scan acknowledgement", async ({ page }) => {
-
-  const now = new Date().toISOString();
-  await page.route(/\/api\/connections\/12000000-0000-4000-8000-000000000002$/u, async (route) => route.fulfill({
-    status: 200,
-    contentType: "application/json",
-    body: JSON.stringify({
-      id: "12000000-0000-4000-8000-000000000002", name: "Returns desk", provider: "WAHA", state: "WORKING",
-      provider_session_state: "WORKING", provider_state: "WORKING",
-      worker_ready: true,
-      onboarding_qr_ready_at: now, onboarding_authorization_method: "PAIRING_CODE",
-      onboarding_scan_acknowledged_at: null, onboarding_scan_completed_at: null,
-      onboarding_working_at: now, group_count: 0, webhook_state: "ACTIVE",
-    }),
-  }));
-  await open(page, "connections");
-  await page.getByRole("button", { name: "View Returns desk connection details" }).click();
-  const dialog = page.getByRole("dialog", { name: "Connection details" });
-  await expect(dialog.getByText("WhatsApp authorization")).toHaveCount(0);
-  await expect(dialog.getByRole("button", { name: "I finished scanning" })).toHaveCount(0);
-  await expectAxeClean(page);
-});
-
-(role === "tenant_owner" ? test : test.skip)("an ambiguous pairing-code outcome stays visible after the provider state changes", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop");
-  let failed = false;
-  await page.route(/\/api\/connections\/12000000-0000-4000-8000-000000000002$/u, async (route) => route.fulfill({
-    status: 200,
-    contentType: "application/json",
-    body: JSON.stringify({
-      id: "12000000-0000-4000-8000-000000000002", name: "Returns desk", provider: "WAHA", engine: "GOWS",
-      state: failed ? "FAILED" : "AWAITING_AUTH", provider_session_state: failed ? "FAILED" : "AWAITING_AUTH",
-      provider_state: failed ? "FAILED" : "SCAN_QR_CODE", group_count: 0, webhook_state: "ACTIVE",
-    }),
-  }));
-  const safeError = "WhatsApp accepted the request, but WasalX could not finalize its status. Refresh the connection before trying again.";
-  await page.route(/\/api\/connections\/12000000-0000-4000-8000-000000000002\/auth\/pairing-code$/u, async (route) => {
-    failed = true;
-    await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: safeError }) });
-  });
-  expectNetworkFailure(page, /\/api\/connections\/12000000-0000-4000-8000-000000000002\/auth\/pairing-code$/u);
-
-  await open(page, "connections");
-  await page.getByRole("button", { name: "View Returns desk connection details" }).click();
-  const dialog = page.getByRole("dialog", { name: "Connection details" });
-  await dialog.getByRole("button", { name: "Use a pairing code instead" }).click();
-  const phone = dialog.getByRole("textbox", { name: "WhatsApp number" });
-  await phone.fill("+12025550131");
-  await dialog.getByRole("button", { name: "Request pairing code" }).click();
-  const alert = dialog.getByRole("alert");
-  await expect(alert).toContainText("This service is temporarily unavailable.");
-  await expect(alert.getByRole("button", { name: "Retry same request" })).toBeVisible();
-  await phone.fill("");
-  await expect(dialog.locator(".connection-detail-shell")).not.toHaveAttribute("data-unsaved");
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(dialog.getByRole("heading", { name: "Connection failed" })).toBeVisible();
-  await expect(alert).toContainText("This service is temporarily unavailable.");
-  await expect(alert.getByRole("button", { name: "Retry same request" })).toBeVisible();
   await expectAxeClean(page);
 });
 
@@ -2417,43 +1994,6 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expect(page.getByRole("button", { name: "Review" }).first()).toBeVisible();
 });
 
-(role === "tenant_owner" ? test : test.skip)("disconnect confirmation focuses input and Cancel restores trigger without relaxing typed gate", async ({ page }) => {
-  const writes: string[] = [];
-  await page.route("**/api/connections/*/disconnect", async route => {
-    writes.push(route.request().method());
-    await route.abort("blockedbyclient");
-  });
-  await open(page, "connections");
-  await page.getByRole("button", { name: "View Operations line connection details", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Connection details", exact: true });
-  const trigger = dialog.getByRole("button", { name: "Disconnect", exact: true });
-  await expect(trigger).toBeEnabled();
-  await trigger.focus();
-  await page.keyboard.press("Enter");
-  const panel = dialog.locator(".connection-detail-disconnect");
-  const input = panel.getByRole("textbox");
-  const confirm = panel.getByRole("button", { name: "Disconnect WhatsApp", exact: true });
-  await expect(input).toBeFocused();
-  await expect(input).toHaveValue("");
-  await expect(confirm).toBeDisabled();
-  for (const invalid of ["disconnect", "DISCONNEC", " DISCONNECT", "DISCONNECT "]) {
-    await input.fill(invalid);
-    await expect(confirm).toBeDisabled();
-  }
-  await input.fill("DISCONNECT");
-  await expect(confirm).toBeEnabled();
-  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(panel).toHaveCount(0);
-  await expect(trigger).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(input).toBeFocused();
-  await expect(input).toHaveValue("");
-  await expect(confirm).toBeDisabled();
-  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(trigger).toBeFocused();
-  expect(writes).toEqual([]);
-});
-
 // Append to tests/e2e/application.spec.ts. Existing role/open/expect/test only.
 (role === "tenant_owner" ? test : test.skip)("tablet group grant controls and save footer remain unobstructed", { tag: ["@tablet", "@tablet-only"] }, async ({ page }) => {
   const mutations: string[] = [];
@@ -2503,50 +2043,6 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
 });
 
 // Append to tests/e2e/application.spec.ts; existing fixture/open()/role only.
-(role === "tenant_owner" ? test : test.skip)("member number validation explains invalid and normalized duplicate numbers without PATCH", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop");
-  await open(page, "team");
-  const readTeam = () => page.evaluate(async () => {
-    const response = await fetch("/api/team", { cache: "no-store" });
-    if (!response.ok) throw new Error("Team fixture readback failed");
-    return response.json() as Promise<TeamAccessData>;
-  });
-  const before = await readTeam();
-  const member = before.members.find(row => row.role !== "tenant_owner" && !row.is_current_user);
-  expect(member).toBeTruthy();
-  if (!member) throw new Error("Non-owner fixture member missing");
-  const storedNumbers = member.whatsapp_numbers ?? [];
-  if (!Array.isArray(storedNumbers) || !storedNumbers.every(value => typeof value === "string") || typeof member.display_name !== "string") throw new Error("Invalid team fixture shape");
-  const originalNumbers = storedNumbers.join("\n");
-  const patches: string[] = [];
-  await page.route("**/api/team/members/*", async route => {
-    if (route.request().method() === "PATCH") {
-      patches.push(new URL(route.request().url()).pathname);
-      await route.abort("blockedbyclient");
-    } else await route.continue();
-  });
-  const row = page.getByRole("row").filter({ has: page.getByText(member.display_name, { exact: true }) });
-  await expect(row).toHaveCount(1);
-  await row.getByRole("button", { name: "Manage", exact: true }).click();
-  const dialog = page.getByRole("dialog").filter({ has: page.locator("#member-whatsapp") });
-  const numbers = dialog.locator("#member-whatsapp");
-  const save = dialog.getByRole("button", { name: "Save access", exact: true });
-  await expect(numbers).toHaveValue(originalNumbers);
-  await numbers.fill("not-a-number");
-  await save.click();
-  await expect(dialog.getByRole("alert")).toContainText("WhatsApp numbers: enter each number in international format, starting with + and the country code.");
-  expect(patches).toEqual([]);
-  await numbers.fill("+12025550142\n+1 (202) 555-0142");
-  await save.click();
-  await expect(dialog.getByRole("alert")).toContainText("WhatsApp numbers: remove repeated numbers, including differently formatted copies.");
-  await expect(dialog.getByRole("alert")).not.toContainText("international format");
-  expect(patches).toEqual([]);
-  const after = await readTeam();
-  expect(after.members.find(entry => entry.id === member.id)).toEqual(member);
-  await numbers.fill(originalNumbers);
-  await expect(save).toBeDisabled();
-});
-
 (role === "tenant_owner" ? test : test.skip)("ticket event workflows edit publish and bind with pinned versions", async ({ page }, testInfo) => {
   test.skip(!["desktop","mobile-390"].includes(testInfo.project.name));
   await ticketEventWorkflowJourney(page, testInfo, "en");
@@ -2565,3 +2061,9 @@ test("en deletion receipt status stays truthful and out of URL queries", async (
 registerSliceOneJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
+
+if (role === "tenant_owner") {
+  registerConnectionRecoveryJourneys("en", open, (page, path) =>
+    expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+  );
+}
