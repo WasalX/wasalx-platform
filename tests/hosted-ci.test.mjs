@@ -1836,6 +1836,8 @@ test("main pushes only publish and seed caches", async () => {
   assert(!jobs["ci-gate"].needs.includes("seed-zammad-cache"));
   const imageAction = "./.github/actions/zammad-compat-image";
   assert.deepEqual(imageSeed.steps.at(-1), { uses: imageAction, with: { seed: "true" } });
+  assert(imageSeed.steps.slice(0, -1).some(step => step.run === "pnpm run zammad:fetch" && step.if === undefined),
+    "The Zammad cache seed must fetch the pinned add-on before building the image");
   const { jobs: zammad } = parse(await read(".github/workflows/zammad-compatibility.yml"));
   assert(zammad.compatibility.steps.some(step => step.uses === imageAction && !step.with));
   const { runs: { steps: imageSteps } } = parse(await read(".github/actions/zammad-compat-image/action.yml"));
