@@ -158,6 +158,8 @@ export function registerConnectionListJourneys(
       );
       await actionRequired.scrollIntoViewIfNeeded();
       await expect(actionRequired).toBeInViewport();
+      // The sidebar count of connections that need action is a number, not a copyable value.
+      await expectInterfaceFont(locale, { count: page.locator(".sidebar nav em") });
       await expectTokenColor(
         page.getByRole("button", {
           name: messages["tenant.connections.connect"],

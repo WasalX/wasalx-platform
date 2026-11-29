@@ -36,11 +36,12 @@ test("only a complete, matching native identity readback can become a selection"
   assert.throws(() => parse({ ...row, scope_type: "REFERENCE" }, "REFERENCE"));
 });
 test("historic native IDs and customer identity never become public scope labels", () => {
-  const readback = top("privacyScopeReadback"), t = key => key;
+  const readback = top("privacyScopeReadback", { privacyScopeRestricted: top("privacyScopeRestricted") }), t = key => key;
   assert.equal(readback("ZAMMAD_TICKET", "987654321", t), "tenant.privacy.common.restricted");
   assert.equal(readback("ZAMMAD_TICKET", "#0001042", t), "#0001042");
   assert.equal(readback("ZAMMAD_USER", "customer@example.invalid", t), "tenant.privacy.common.restricted");
   assert.equal(readback("REFERENCE", "ORDER1042", t), "ORDER1042");
+  assert.equal(readback("REFERENCE", null, t), "tenant.privacy.common.restricted");
 });
 test("input, mode and unmount invalidation prevent old target responses from becoming current", () => {
   const current = { current: { context: "original", mounted: true } };
