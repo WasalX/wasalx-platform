@@ -161,6 +161,14 @@ function authorizationState(value: unknown, t: TenantTranslator) {
   return t("tenant.connection.notReported");
 }
 
+function authorizationTone(value: unknown) {
+  const state = String(value ?? "").toUpperCase();
+  if (["LAST_VERIFIED", "WORKING"].includes(state)) return "success";
+  if (["FAILED", "STOPPED", "REVOKED"].includes(state)) return "danger";
+  if (["ACTION_REQUIRED", "PAUSED", "SCAN_QR_CODE", "PAIRING_CODE_REQUIRED", "PASSKEY_REQUIRED", "PASSKEY_CONFIRMATION_REQUIRED"].includes(state)) return "warning";
+  return "neutral";
+}
+
 function qrCountdown(milliseconds: number, locale: "en" | "ar") {
   const seconds = Math.max(0, Math.ceil(milliseconds / 1_000));
   return `${formatNumber(Math.floor(seconds / 60), locale, { useGrouping: false })}:${formatNumber(seconds % 60, locale, { minimumIntegerDigits: 2, useGrouping: false })}`;
@@ -1082,7 +1090,7 @@ export function ConnectionDetail({
                     <h3 id="authorization-title">{t("tenant.connection.authorization.title")}</h3>
                     <p>{t("tenant.connection.authorization.body")}</p>
                   </div>
-                  <span>{authorizationState(authorizationHealthState,t)}</span>
+                  <span className={`status status-${authorizationTone(authorizationHealthState)}`}><i />{authorizationState(authorizationHealthState, t)}</span>
                 </div>
                 {!canConfigure ? (
                   <p className="connection-detail-note">
@@ -1167,11 +1175,15 @@ export function ConnectionDetail({
                         </div>
                       </div>
                     ) : null}
-                    <div className="connection-detail-authorization-actions">
+                    <div className="connection-detail-authorization-actions connection-detail-auth-methods">
                       <button
                         className="button"
+                        aria-pressed={!pairingOpen}
                         disabled={!authorizationReady || authorizationPending}
-                        onClick={() => void loadQr()}
+                        onClick={() => {
+                          setPairingOpen(false);
+                          void loadQr();
+                        }}
                       >
                         {authorizationPending
                           ? t("tenant.connection.authorization.qr.refreshing")
@@ -1182,7 +1194,8 @@ export function ConnectionDetail({
                               : t("tenant.connection.authorization.qr.show")}
                       </button>
                       <button
-                        className="button secondary"
+                        className="button"
+                        aria-pressed={pairingOpen}
                         disabled={!authorizationReady || authorizationPending}
                         onClick={() => setPairingOpen((value) => !value)}
                       >
@@ -1218,7 +1231,7 @@ export function ConnectionDetail({
                     {pairingCode ? (
                       <div className="connection-detail-auth-code" role="status" aria-live="polite">
                         <small>{t("tenant.connection.authorization.pairing.codeLabel")}</small>
-                        <code><bdi dir="ltr">{pairingCode}</bdi></code>
+                        <code dir="ltr">{pairingCode}</code>
                         <p>{t("tenant.connection.authorization.pairing.codeBody")}</p>
                       </div>
                     ) : null}
