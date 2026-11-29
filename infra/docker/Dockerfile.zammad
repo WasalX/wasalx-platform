@@ -80,13 +80,18 @@ COPY --from=package-build /usr/local /usr/local
 # The application uses copied Ruby 3.4, independently of the fixed system Ruby.
 COPY --chown=1000:1000 --from=package-build /etc/nginx /etc/nginx
 RUN chown -R 1000:1000 /var/lib/nginx
-# Both native extensions must use the headers for the shipped libssl and libcrypto.
+# Zammad removes the default gemspec but leaves the Ruby OpenSSL wrapper and extension.
 COPY --from=ruby-openssl-source / /tmp/ruby-openssl/
 RUN apk add --no-cache 'openssl-dev=3.6.5-r1' \
     && ruby_archdir="$(ruby -rrbconfig -e 'print RbConfig::CONFIG.fetch("archdir")')" \
     && test -f "${ruby_archdir}/openssl.so" \
     && cd /tmp/ruby-openssl \
-    && ruby -Ilib -ropenssl/version -e 'abort "OpenSSL source must match the default gem" unless Gem::Specification.find_all_by_name("openssl").any? { |spec| spec.default_gem? && spec.version.to_s == OpenSSL::VERSION }' \
+    && default_openssl_version="$(ruby --disable-gems -rrbconfig -e 'require File.join(RbConfig::CONFIG.fetch("rubylibdir"), "openssl/version"); print OpenSSL::VERSION')" \
+    && source_openssl_version="$(ruby --disable-gems -r./lib/openssl/version.rb -e 'print OpenSSL::VERSION')" \
+    && if [ "$source_openssl_version" != "$default_openssl_version" ]; then \
+         printf 'OpenSSL source %s must match the installed default wrapper %s\n' "$source_openssl_version" "$default_openssl_version" >&2; \
+         exit 1; \
+       fi \
     && ruby extconf.rb --with-openssl-dir=/usr \
     && make -j2 \
     && install -m 0755 openssl.so "${ruby_archdir}/openssl.so" \
