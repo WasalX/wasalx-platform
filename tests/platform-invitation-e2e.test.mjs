@@ -438,6 +438,21 @@ async function withTenantTransaction(client, run) {
 async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, signOutLabel) {
   const refreshEntered = Promise.withResolvers();
   const releaseRefresh = Promise.withResolvers();
+  const navigationEntered = Promise.withResolvers();
+  const releaseNavigation = Promise.withResolvers();
+  const postLogoutRequests = [];
+  let loggedOut = false;
+  const trackRequest = (request) => {
+    const { origin, pathname } = new URL(request.url());
+    if (loggedOut && origin === portalOrigin && pathname.startsWith("/api/platform-console/")) {
+      postLogoutRequests.push(pathname);
+    }
+  };
+  await page.route(`${resources.identity.origin}/protocol/openid-connect/logout?*`, async (route) => {
+    navigationEntered.resolve(route.request().url());
+    await releaseNavigation.promise;
+    await route.continue();
+  }, { times: 1 });
   await page.route("**/api/platform-console/operations/overview", async (route) => {
     const upstream = await route.fetch();
     refreshEntered.resolve(upstream.status());
@@ -446,25 +461,43 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
       if (!/closed|cancelled|invalid interception/iu.test(String(error))) throw error;
     });
   }, { times: 1 });
+  page.on("request", trackRequest);
   try {
     const tenantNavigation = page.locator('nav a[href="#tenants"]');
     await page.evaluate(() => { window.location.hash = "tenants"; });
     await expect(tenantNavigation).toHaveAttribute("aria-current", "page");
     const refreshRequest = page.waitForRequest("**/api/platform-console/operations/overview", { timeout: 10_000 });
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await refreshRequest;
+    const refresh = await refreshRequest;
     assert.equal(await refreshEntered.promise, 200);
-    const logout = page.waitForResponse((response) => response.url() === `${portalOrigin}/platform/auth/logout` &&
-      response.request().method() === "POST");
-    await page.getByRole("button", { name: signOutLabel }).click();
-    assert.equal((await logout).status(), 200);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const logout = page.waitForResponse((response) => {
+      if (response.url() !== `${portalOrigin}/platform/auth/logout` || response.request().method() !== "POST") return false;
+      loggedOut = response.ok();
+      return true;
+    });
+    await page.getByRole("button", { name: signOutLabel }).click({ noWaitAfter: true });
+    const logoutResponse = await logout;
+    assert.equal(logoutResponse.status(), 200);
+    const { redirectTo } = await logoutResponse.json();
+    assert.equal(await navigationEntered.promise, redirectTo);
     assert.equal(await resources.redis.exists(`wasalx:platform-portal:session:${sessionId}`), 0);
     const staleSession = await context.request.get(`${portalOrigin}/api/platform-console/operations/overview`, {
       headers: { cookie: `wasalx_platform_session=${sessionId}` },
     });
     assert.equal(staleSession.status(), 401);
+
+    releaseRefresh.resolve();
+    const refreshResponse = await refresh.response();
+    await refreshResponse?.finished();
+    // Let a queued refresh run on the old page while its logout navigation is held.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(postLogoutRequests, [], "Platform requests started after logout");
+    assert.ok(!refreshResponse, "Sign-out should abort the held refresh");
   } finally {
     releaseRefresh.resolve();
+    releaseNavigation.resolve();
+    page.off("request", trackRequest);
   }
 }
 
