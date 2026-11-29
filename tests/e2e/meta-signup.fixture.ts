@@ -4,6 +4,7 @@ import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import { uiErrorMessage } from "../../lib/ui-error";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
+import { computedContrast, expectBorderBoundary } from "./control-contrast";
 
 const expectedDenials = new WeakMap<Page, { url: string; status: 403 | 409 }[]>();
 export function consumeExpectedSignupDenial(page: Page, message: ConsoleMessage) {
@@ -157,7 +158,12 @@ export async function metaSignupJourney(
   const verifiedNumber = dialog.getByRole("radio", { name: /12025550143/u });
   await expect(verifiedNumber).toBeVisible();
   await expect(dialog.getByRole("button", { name: t("tenant.metaSignup.select"), exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole("radio", { name: /12025550144/u })).toBeDisabled();
+  const unavailableNumber = dialog.getByRole("radio", { name: /12025550144/u });
+  await expect(unavailableNumber).toBeDisabled();
+  // WCAG 1.4.11: an enabled number radio shows a 3:1 border, and a disabled one looks different.
+  const enabledBorder = await expectBorderBoundary(verifiedNumber, "enabled number radio");
+  expect((await computedContrast(unavailableNumber, "border-top-color")).foreground, "disabled number radio border")
+    .not.toEqual(enabledBorder.foreground);
   if (capture) {
     await verifiedNumber.scrollIntoViewIfNeeded();
     await capture("meta-signup-return");
