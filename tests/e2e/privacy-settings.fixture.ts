@@ -247,7 +247,6 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
               new Intl.DateTimeFormat(language, {
                 dateStyle: "medium",
                 timeStyle: "short",
-                timeZone: "Asia/Riyadh",
               }).format(new Date(timestamp)),
             { timestamp: createdAt, language: languageTag(locale) },
           );
