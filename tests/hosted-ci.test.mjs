@@ -1124,8 +1124,22 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.deepEqual(operator.needs, application.needs);
   assert.equal(operator.if, application.if);
   assert.deepEqual(operator.strategy.matrix.locale, application.strategy.matrix.locale);
-  assert(!operator.steps.some(step => step.uses?.startsWith("actions/upload-artifact@")));
-  assert(operator.steps.some(step => runsFile(step.run ?? "", "tests/hosted-platform-operator.mjs")));
+  const operatorRun = operator.steps.find(step => runsFile(step.run ?? "", "tests/hosted-platform-operator.mjs"));
+  const operatorCapture = operator.steps.find(step => step.id === "journey-captures");
+  const operatorUploads = operator.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
+  assert(operatorRun && operatorCapture);
+  assert.equal(operatorUploads.length, 1);
+  const [operatorUpload] = operatorUploads;
+  assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorCapture));
+  assert(operator.steps.indexOf(operatorCapture) < operator.steps.indexOf(operatorUpload));
+  assert.equal(operatorCapture.if, undefined);
+  assert.equal(operatorUpload.if, undefined);
+  assert.deepEqual(operatorUpload.with, {
+    name: "application-journey-captures-${{ matrix.locale }}-platform",
+    path: "${{ steps.journey-captures.outputs.paths }}",
+    "if-no-files-found": "error",
+    "retention-days": 7,
+  });
   assert.equal(selection.if, "github.event_name == 'pull_request'");
   assert.equal(jobs.changes.outputs["application-e2e"], "${{ steps.application-e2e.outputs.needed }}");
   assert.match(application.if, /needs\.changes\.outputs\.application-e2e != 'false'/u);
@@ -1348,11 +1362,13 @@ with ZipFile(output) as archive:
 `], { cwd: repository, windowsHide: true });
 });
 
-test("Successful owner fixture shards retain every named journey PNG", async t => {
+test("Successful owner and platform fixture shards retain every named journey PNG", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const steps = jobs["application-e2e"].steps;
   const journeys = steps.find(step => step.name === "Test application fixtures");
   const verify = steps.find(step => step.id === "journey-captures");
+  const platformVerify = jobs["platform-operator-e2e"].steps.find(step => step.id === "journey-captures");
+  assert.deepEqual(platformVerify.env, { CAPTURE_LOCALE: "${{ matrix.locale }}" });
   const uploads = steps.filter(step =>
     step.uses?.startsWith("actions/upload-artifact@") && step.if !== "failure() || cancelled()");
   assert.equal(uploads.length, 1);
@@ -1388,12 +1404,19 @@ test("Successful owner fixture shards retain every named journey PNG", async t =
     const allPaths = journeyCapturePaths(locale);
     assert.deepEqual(viewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
     assert.equal(new Set(allPaths).size, allPaths.length);
-    for (const viewport of viewports) {
-      const paths = journeyCapturePaths(locale, viewport);
+    const platformPaths = ["platform-console", "platform-stale-write"].flatMap(screen =>
+      viewports.flatMap(viewport => ["light", "dark"].map(theme =>
+        `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
+      )),
+    );
+    assert(!platformPaths.some(path => allPaths.includes(path)));
+    for (const shard of [...viewports, "platform"]) {
+      const paths = journeyCapturePaths(locale, shard);
       assert(paths.length > 1);
+      if (shard === "platform") assert.deepEqual(paths.toSorted(), platformPaths.toSorted());
       assert.deepEqual(
         paths.filter(path => responsiveShellPaths.includes(path)).sort(),
-        viewport === "desktop" ? responsiveShellPaths.toSorted() : [],
+        shard === "desktop" ? responsiveShellPaths.toSorted() : [],
       );
       for (const path of paths) {
         await mkdir(join(directory, posix.dirname(path)), { recursive: true });
@@ -1401,15 +1424,16 @@ test("Successful owner fixture shards retain every named journey PNG", async t =
       }
 
       const output = join(directory, "outputs");
-      const env = { CAPTURE_LOCALE: locale, CAPTURE_VIEWPORT: viewport, GITHUB_OUTPUT: output };
-      const complete = runWorkflowScript(verify.run, env, directory);
+      const env = { CAPTURE_LOCALE: locale, CAPTURE_VIEWPORT: shard, GITHUB_OUTPUT: output };
+      const workflow = shard === "platform" ? platformVerify : verify;
+      const complete = runWorkflowScript(workflow.run, env, directory);
       assert.equal(complete.status, 0, complete.stderr);
       assert.equal(await readFile(output, "utf8"), `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`);
 
-      const missing = viewport === "desktop" ? responsiveShellPaths[0] : paths[0];
+      const missing = shard === "desktop" ? responsiveShellPaths[0] : paths[0];
       await rename(join(directory, missing), join(directory, missing.replace(/\.png$/u, "-renamed.png")));
       await rm(output);
-      const partial = runWorkflowScript(verify.run, env, directory);
+      const partial = runWorkflowScript(workflow.run, env, directory);
       assert.equal(partial.status, 1, partial.stderr);
       assert(partial.stderr.includes(missing), partial.stderr);
       await assert.rejects(readFile(output), { code: "ENOENT" });

@@ -1,10 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import type {
   PlatformOverview,
   TenantOperation,
 } from "../../app/platform/platform-types";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
+import { journeyCapturePath } from "./journey-captures.mjs";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
 const t = createTranslator(getMessages(locale));
@@ -346,9 +347,33 @@ test("worker drain and reactivate send current versions and keep a rejected writ
   ).toHaveCount(0);
 });
 
-test("a stale tenant suspension shows a conflict, reloads and retries under a new key", async ({
-  page,
-}) => {
+async function verifyStaleSuspension(
+  page: Page,
+  testInfo: TestInfo,
+  theme: "dark" | "light",
+) {
+  if (theme === "light") {
+    await page
+      .getByRole("button", {
+        name: t("platform.theme.useLightLabel"),
+        exact: true,
+      })
+      .click();
+  }
+  const capture = (name: string) =>
+    page.screenshot({
+      path: journeyCapturePath(name, testInfo.project.name, theme, locale),
+      animations: "disabled",
+      caret: "hide",
+      scale: "css",
+    });
+  await expect(page.locator(`.theme-${theme} #platform-main`)).toBeVisible();
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await expect(
+    page.getByRole("heading", { name: t("platform.hero.title"), exact: true }),
+  ).toBeInViewport();
+  await capture("platform-console");
+
   const tenant: TenantOperation = {
     tenant_id: "73000000-0000-4000-8000-000000000099",
     name: "Fixture suspension workspace",
@@ -425,9 +450,8 @@ test("a stale tenant suspension shows a conflict, reloads and retries under a ne
     ]);
     expect(response.status()).toBe(status);
     if (status === 409) {
-      await expect(dialog.getByRole("alert")).toHaveText(
-        t("platform.feedback.conflict"),
-      );
+      const conflict = dialog.getByRole("alert");
+      await expect(conflict).toHaveText(t("platform.feedback.conflict"));
       await expect
         .poll(() => reads[1] ?? 0, {
           message: "A stale suspension reloads the tenant list",
@@ -438,6 +462,8 @@ test("a stale tenant suspension shows a conflict, reloads and retries under a ne
         page.getByText(t("platform.feedback.accepted"), { exact: true }),
       ).toHaveCount(0);
       await expect(dialog).toBeVisible();
+      await conflict.scrollIntoViewIfNeeded();
+      await capture("platform-stale-write");
     }
   }
   const key = expect.stringMatching(/^[0-9a-f-]{36}$/u);
@@ -452,4 +478,12 @@ test("a stale tenant suspension shows a conflict, reloads and retries under a ne
       .getByRole("status")
       .filter({ hasText: t("platform.feedback.accepted") }),
   ).toBeVisible();
-});
+}
+
+for (const theme of ["dark", "light"] as const) {
+  test(`a stale tenant suspension in ${theme} shows a conflict, reloads and retries under a new key`, async ({
+    page,
+  }, testInfo) => {
+    await verifyStaleSuspension(page, testInfo, theme);
+  });
+}

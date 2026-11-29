@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
+import { journeyCapturePath } from "./journey-captures.mjs";
+import { metaSignupJourney } from "./meta-signup.fixture";
 
 type ConnectionFixture = { returnsState: "ACTION_REQUIRED" | "PAUSED" };
 type DashboardResponse = { data: { connections: Record<string, unknown>[] } };
@@ -77,6 +79,99 @@ export function registerConnectionListJourneys(
         exact: true,
       }),
     };
+  }
+
+  for (const theme of ["dark", "light"] as const) {
+    test(`Owner captures connections and Meta signup in ${theme}`, async ({
+      page,
+    }, testInfo) => {
+      const detailPath = "**/api/connections/12000000-0000-4000-8000-000000000002";
+      await page.route(detailPath, async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: {
+            ...(await response.json()),
+            engine: "GOWS",
+            state: "AWAITING_AUTH",
+            provider_session_state: "AWAITING_AUTH",
+            provider_state: "SCAN_QR_CODE",
+            action_reason: null,
+          },
+        });
+      });
+      const pairingCode = "ABCD-1234";
+      await page.route(`${detailPath}/auth/pairing-code`, (route) =>
+        route.fulfill({ json: { code: pairingCode } }),
+      );
+
+      const { rows } = await openList(page);
+      if (theme === "light") {
+        await page
+          .getByRole("button", {
+            name: messages["tenant.theme.switchLight"],
+            exact: true,
+          })
+          .click();
+      }
+      const application = page.locator('[data-application-ready="true"]');
+      const capture = async (name: string) => {
+        await expect(application).toHaveAttribute("data-locale", locale);
+        await expect(application).toHaveCSS("color-scheme", theme);
+        await page.screenshot({
+          path: journeyCapturePath(name, testInfo.project.name, theme, locale),
+          animations: "disabled",
+          caret: "hide",
+          scale: "css",
+        });
+      };
+      const row = rows.filter({
+        has: page.getByText(returns, { exact: true }),
+      });
+      const actionRequired = row.getByText(messages["tenant.status.actionRequired"], {
+        exact: true,
+      });
+      await actionRequired.scrollIntoViewIfNeeded();
+      await expect(actionRequired).toBeInViewport();
+      await capture("connections-list");
+
+      await row.getByRole("button").click();
+      const dialog = page.getByRole("dialog", {
+        name: messages["tenant.connection.detailsLabel"],
+      });
+      await expect(
+        dialog.getByRole("heading", {
+          name: messages["tenant.connection.health.title"],
+          exact: true,
+        }),
+      ).toBeVisible();
+      await capture("connection-detail");
+
+      await dialog
+        .getByRole("button", {
+          name: messages["tenant.connection.authorization.pairing.useInstead"],
+          exact: true,
+        })
+        .click();
+      await dialog
+        .getByRole("textbox", {
+          name: messages["tenant.connection.authorization.pairing.number"],
+          exact: true,
+        })
+        .fill("+12025550131");
+      await dialog
+        .getByRole("button", {
+          name: messages["tenant.connection.authorization.pairing.request"],
+          exact: true,
+        })
+        .click();
+      const code = dialog.getByText(pairingCode, { exact: true });
+      await expect(code).toBeVisible();
+      await code.scrollIntoViewIfNeeded();
+      await capture("connection-authorization");
+
+      await metaSignupJourney(page, locale, "tenant_owner", testInfo, capture);
+    });
   }
 
   test("Messaging connections shows the empty state with zero connections", async ({

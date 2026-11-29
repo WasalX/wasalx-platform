@@ -941,6 +941,18 @@ jobs:
           WASALX_E2E_CONTROL_PORT: '14101'
           WASALX_E2E_PORTAL_PORT: '14102'
         run: node tests/hosted-platform-operator.mjs "$E2E_LOCALE"
+      - name: Verify every synthetic platform screenshot
+        id: journey-captures
+        env:
+          CAPTURE_LOCALE: ${{ matrix.locale }}
+        run: node tests/e2e/journey-captures.mjs "$CAPTURE_LOCALE" platform
+      - name: Upload synthetic platform screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-journey-captures-${{ matrix.locale }}-platform
+          path: ${{ steps.journey-captures.outputs.paths }}
+          if-no-files-found: error
+          retention-days: 7
 
   keycloak-identity:
     needs: changes

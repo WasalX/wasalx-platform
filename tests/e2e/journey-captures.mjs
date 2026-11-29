@@ -6,7 +6,7 @@ const themes = ["light", "dark"];
 const locales = ["en", "ar"];
 const standardViewports = { desktop: "desktop", "mobile-390": "mobile-390" };
 const standardCapture = { themes, viewports: standardViewports };
-const captures = {
+const applicationCaptures = {
   "workspace-access-ready": standardCapture,
   "tenant-shell": standardCapture,
   "tenant-shell-menu-open": { themes, viewports: { desktop: "mobile-390" } },
@@ -26,7 +26,17 @@ const captures = {
   "client-routing-edit": standardCapture,
   "message-delivery-list": standardCapture,
   "message-delivery-detail": standardCapture,
+  "connections-list": standardCapture,
+  "connection-detail": standardCapture,
+  "connection-authorization": standardCapture,
+  "meta-signup-start": standardCapture,
+  "meta-signup-return": standardCapture,
 };
+const platformCaptures = {
+  "platform-console": standardCapture,
+  "platform-stale-write": standardCapture,
+};
+const captures = { ...applicationCaptures, ...platformCaptures };
 
 export function journeyCapturePath(capture, viewport, theme, locale) {
   const entry = Object.hasOwn(captures, capture) ? captures[capture] : undefined;
@@ -43,12 +53,15 @@ export function journeyCapturePath(capture, viewport, theme, locale) {
 }
 
 export function journeyCapturePaths(locale, shard) {
-  if (shard !== undefined && !Object.hasOwn(standardViewports, shard)) {
+  const platform = shard === "platform";
+  const ownerViewport = platform ? undefined : shard;
+  if (ownerViewport !== undefined && !Object.hasOwn(standardViewports, ownerViewport)) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
-  return Object.entries(captures).flatMap(([capture, { themes, viewports }]) =>
+  const captureSet = platform ? platformCaptures : applicationCaptures;
+  return Object.entries(captureSet).flatMap(([capture, { themes, viewports }]) =>
     Object.entries(viewports).flatMap(([owner, viewport]) =>
-      shard === undefined || shard === owner
+      ownerViewport === undefined || ownerViewport === owner
         ? themes.map((theme) =>
             journeyCapturePath(capture, viewport, theme, locale),
           )
