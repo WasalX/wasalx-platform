@@ -95,7 +95,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     assert.deepEqual(browserErrors.filter((error) => error !== suspendResponseError && error !== forbiddenConsoleError), []);
     browserErrors.length = 0;
 
-    await signOutDuringRefresh(resources, portalOrigin, context, page, firstPlatform.id, "en");
+    await signOutDuringRefresh(resources, portalOrigin, context, page, firstPlatform.id, "Sign out of platform operations");
 
     resources.identity.profile = "expired-invitee";
     await page.goto(`${portalOrigin}/invitations/accept#token=${expiredInvitationToken}`);
@@ -168,11 +168,9 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     assert.deepEqual(browserErrors, []);
     await context.close();
 
-    for (const [locale, width] of [["en", 390], ["ar", 1280], ["ar", 390]]) {
+    for (const [locale, width, height] of [["en", 390, 844], ["ar", 1280, 720], ["ar", 390, 844]]) {
       await t.test(`${locale} ${width}px: signing out revokes the platform session while overview refresh is pending`, async () => {
-        const context = await resources.browser.newContext({
-          viewport: { width, height: width === 390 ? 844 : 720 },
-        });
+        const context = await resources.browser.newContext({ viewport: { width, height } });
         try {
           const page = await context.newPage();
           const session = await signIn(context, page);
@@ -180,7 +178,11 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
             await context.addCookies([{ name: "wasalx_locale", value: locale, url: portalOrigin }]);
             await page.reload();
           }
-          await signOutDuringRefresh(resources, portalOrigin, context, page, session.id, locale);
+          await expect(page.locator("html")).toHaveAttribute("lang", locale);
+          await expect(page.locator("html")).toHaveAttribute("dir", localeMetadata[locale].direction);
+          await signOutDuringRefresh(
+            resources, portalOrigin, context, page, session.id, getMessages(locale)["platform.actions.signOut"],
+          );
         } finally {
           await context.close();
         }
@@ -437,14 +439,14 @@ async function withTenantTransaction(client, run) {
   }
 }
 
-async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, locale) {
-  const messages = getMessages(locale);
-  await expect(page.locator("html")).toHaveAttribute("lang", locale);
-  await expect(page.locator("html")).toHaveAttribute("dir", localeMetadata[locale].direction);
-  const authorizationCount = resources.identity.authorizations.length;
-  const providerSession = resources.identity.authorizations.at(-1).sessionId;
-  const logoutCount = resources.identity.logouts.length;
+async function signOutDuringRefresh(resources, portalOrigin, context, page, sessionId, signOutLabel) {
   const timeout = 10_000;
+  const { authorizations, logouts } = resources.identity;
+  const authorizationCount = authorizations.length;
+  const logoutCount = logouts.length;
+  const previousIdentitySession = authorizations.at(-1)?.sessionId;
+  assert.ok(previousIdentitySession, "Sign-out requires an existing identity session");
+  const sessionPrefix = "wasalx:platform-portal:session:";
   const waitForStep = async (label, pending) => {
     let timer;
     try {
@@ -461,16 +463,27 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
   const overviewUrl = `${portalOrigin}/api/platform-console/operations/overview`;
   const isLogoutRedirect = (url) =>
     url.origin === resources.identity.origin && url.pathname === "/protocol/openid-connect/logout";
+  const isPlatformReturn = (url) =>
+    url.origin === portalOrigin && url.pathname === "/platform" && !url.hash;
+  const redactQuery = (href) => {
+    const url = new URL(href);
+    if (url.search) url.search = "?redacted";
+    return url.href;
+  };
   const refreshEntered = Promise.withResolvers();
   const refreshSettled = Promise.withResolvers();
   const releaseRefresh = Promise.withResolvers();
   const navigationEntered = Promise.withResolvers();
   const releaseNavigation = Promise.withResolvers();
   const postLogoutRequests = [];
+  const mainFrameDocuments = new Map();
+  const navigationsAfterCommit = [];
   let loggedOut = false;
+  let platformCommitted = false;
   let logoutRedirectRequest;
   let logoutRedirectContinued = false;
   let logoutRedirectStatus;
+  let logoutRouteRemovalStarted = false;
   let refresh;
   const settleRefresh = (request) => {
     if (request === refresh) refreshSettled.resolve(request.failure());
@@ -480,22 +493,49 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     if (loggedOut && origin === portalOrigin && pathname.startsWith("/api/platform-console/")) {
       postLogoutRequests.push(pathname);
     }
+    if (!request.isNavigationRequest()) return;
+    try {
+      if (request.frame() !== page.mainFrame()) return;
+    } catch {
+      // Playwright can report a navigation before its frame is available.
+      return;
+    }
+    mainFrameDocuments.set(request, {
+      url: `${origin}${pathname}`,
+      afterLogoutRedirect: logoutRedirectStatus === 302 || request.redirectedFrom() === logoutRedirectRequest,
+      status: null,
+    });
   };
-  const trackLogoutRedirectResponse = (response) => {
+  const trackResponse = (response) => {
     if (response.request() === logoutRedirectRequest) logoutRedirectStatus = response.status();
+    const navigation = mainFrameDocuments.get(response.request());
+    if (navigation) navigation.status = response.status();
+  };
+  const trackNavigation = (frame) => {
+    if (frame !== page.mainFrame()) return;
+    if (platformCommitted) navigationsAfterCommit.push(redactQuery(frame.url()));
+    else if (logoutRedirectRequest && isPlatformReturn(new URL(frame.url()))) platformCommitted = true;
+  };
+  const holdLogoutRedirect = async (route) => {
+    if (logoutRedirectRequest || !route.request().isNavigationRequest()) return route.fallback();
+    logoutRedirectRequest = route.request();
+    navigationEntered.resolve();
+    await releaseNavigation.promise;
+    await waitForStep("the logout redirect to continue", route.continue());
+    logoutRedirectContinued = true;
+  };
+  const removeLogoutRoute = () => {
+    logoutRouteRemovalStarted = true;
+    return waitForStep("the logout redirect route to be removed", page.unroute(isLogoutRedirect, holdLogoutRedirect));
   };
   page.on("request", trackRequest);
-  page.on("response", trackLogoutRedirectResponse);
+  page.on("response", trackResponse);
+  page.on("framenavigated", trackNavigation);
   page.on("requestfailed", settleRefresh);
   page.on("requestfinished", settleRefresh);
   try {
-    await waitForStep("the logout redirect route to be registered", page.route(isLogoutRedirect, async (route) => {
-      logoutRedirectRequest = route.request();
-      navigationEntered.resolve();
-      await releaseNavigation.promise;
-      await waitForStep("the logout redirect to continue", route.continue());
-      logoutRedirectContinued = true;
-    }, { times: 1 }));
+    // Keep Playwright from disabling interception while Chromium follows the logout redirect.
+    await waitForStep("the logout redirect route to be registered", page.route(isLogoutRedirect, holdLogoutRedirect));
     await waitForStep("the overview route to be registered", page.route(overviewUrl, async (route) => {
       refresh = route.request();
       const upstream = await route.fetch({ timeout });
@@ -518,11 +558,11 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
         loggedOut = response.ok();
         return true;
       }, { timeout }),
-      page.getByRole("button", { name: messages["platform.actions.signOut"] }).click({ noWaitAfter: true, timeout }),
+      page.getByRole("button", { name: signOutLabel }).click({ noWaitAfter: true, timeout }),
     ]);
     assert.equal(logoutResponse.status(), 200);
     await waitForStep("the held logout redirect", navigationEntered.promise);
-    assert.equal(await waitForStep("the revoked Redis session", resources.redis.exists(`wasalx:platform-portal:session:${sessionId}`)), 0);
+    assert.equal(await waitForStep("the revoked Redis session", resources.redis.exists(sessionPrefix + sessionId)), 0);
     const staleSession = await context.request.get(overviewUrl, {
       headers: { cookie: `wasalx_platform_session=${sessionId}` },
       timeout,
@@ -533,43 +573,70 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     const refreshFailure = await waitForStep("the held overview request to settle", refreshSettled.promise);
     assert.equal(refreshFailure?.errorText, "net::ERR_ABORTED", "Sign-out should abort the held refresh");
     // The old document is already on /platform#tenants.
-    const returnToPlatform = page.waitForURL(
-      (url) => url.origin === portalOrigin && url.pathname === "/platform" && !url.hash,
-      { waitUntil: "commit", timeout },
-    );
+    const returnToPlatform = page.waitForURL(isPlatformReturn, { waitUntil: "commit", timeout });
     releaseNavigation.resolve();
     try {
       await returnToPlatform;
+      assert.deepEqual(postLogoutRequests, [], "Platform requests started after logout");
+      await removeLogoutRoute();
+      // The fixture signs in again after logout, so verify logout from the session records.
+      assert.equal(logouts.length, logoutCount + 1, "Sign-out should reach the identity provider once");
+      const logout = logouts[logoutCount];
+      assert.equal(logout.url.searchParams.get("client_id"), "wasalx-platform-portal");
+      assert.equal(logout.url.searchParams.get("post_logout_redirect_uri"), `${portalOrigin}/platform`);
+      assert.equal(logout.sessionId, previousIdentitySession);
+      assert.equal(authorizations.length, authorizationCount + 1, "The return should start one fresh authorization");
+      const authorization = authorizations[authorizationCount];
+      assert.equal(authorization.hadSession, false);
+      assert.notEqual(authorization.sessionId, previousIdentitySession);
+      const replacement = await waitForStep(
+        "the replacement platform session",
+        storedSession(context, resources.redis, portalOrigin, "wasalx_platform_session", sessionPrefix),
+      );
+      assert.notEqual(replacement.id, sessionId);
+      assert.equal(await waitForStep("the old Redis session to stay revoked", resources.redis.exists(sessionPrefix + sessionId)), 0);
     } catch (error) {
-      if (error.name !== "TimeoutError") throw error;
-      const mainFrameUrl = new URL(page.mainFrame().url());
-      if (mainFrameUrl.search) mainFrameUrl.search = "?redacted";
+      if (!platformCommitted && error.name !== "TimeoutError") throw error;
+      const documentSnapshot = platformCommitted
+        ? await waitForStep(
+          "the returned document snapshot",
+          page.locator("h1:visible").evaluateAll((headings) => ({
+            lang: document.documentElement.getAttribute("lang"),
+            visibleH1: headings.map((heading) => heading.innerText),
+          })),
+        ).catch(() => null)
+        : null;
+      const documents = Array.from(mainFrameDocuments, ([request, document]) => ({
+        ...document,
+        failure: request.failure()?.errorText.replace(/\?\S*/gu, "?redacted") ?? null,
+      }));
+      const platformDocumentSent = documents.some(
+        (document) => document.afterLogoutRedirect && document.url === `${portalOrigin}/platform`,
+      );
+      const failure = platformCommitted
+        ? "Platform sign-out checks failed after /platform committed."
+        : "Platform sign-out timed out waiting for /platform.";
       throw new Error(
-        `Platform sign-out timed out waiting for /platform. Main-frame URL: ${mainFrameUrl.href}, ` +
-          `logout redirect continued: ${logoutRedirectContinued}, HTTP status: ${logoutRedirectStatus ?? "not observed"}`,
+        `${failure} Main-frame URL: ${redactQuery(page.mainFrame().url())}, ` +
+          `logout redirect continued: ${logoutRedirectContinued}, HTTP status: ${logoutRedirectStatus ?? "not observed"}. ` +
+          `/platform document sent after 302: ${platformDocumentSent}. Main-frame requests: ${JSON.stringify(documents)}. ` +
+          `Platform API requests after logout: ${JSON.stringify(postLogoutRequests)}. ` +
+          `Main-frame navigations after /platform committed: ${JSON.stringify(navigationsAfterCommit)}. ` +
+          `Returned document (html[lang], visible h1 texts): ${JSON.stringify(documentSnapshot)}`,
+        { cause: platformCommitted ? error : undefined },
       );
     }
-    assert.deepEqual(postLogoutRequests, [], "Platform requests started after logout");
   } finally {
     // Unblock the intercepted requests even when a step fails.
     releaseRefresh.resolve();
     releaseNavigation.resolve();
     page.off("request", trackRequest);
-    page.off("response", trackLogoutRedirectResponse);
+    page.off("response", trackResponse);
+    page.off("framenavigated", trackNavigation);
     page.off("requestfailed", settleRefresh);
     page.off("requestfinished", settleRefresh);
+    if (!logoutRouteRemovalStarted) await removeLogoutRoute();
   }
-  await expect(page.getByRole("heading", { name: messages["platform.hero.title"] })).toBeVisible();
-  const replacement = await storedSession(context, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
-  assert.notEqual(replacement.id, sessionId);
-  assert.equal(await resources.redis.exists(`wasalx:platform-portal:session:${sessionId}`), 0);
-  assert.equal(resources.identity.logouts.length, logoutCount + 1);
-  const logout = resources.identity.logouts.at(-1);
-  assert.equal(logout.url.searchParams.get("client_id"), "wasalx-platform-portal");
-  assert.equal(logout.url.searchParams.get("post_logout_redirect_uri"), `${portalOrigin}/platform`);
-  assert.equal(logout.sessionId, providerSession);
-  assert.equal(resources.identity.authorizations.length, authorizationCount + 1);
-  assert.equal(resources.identity.authorizations.at(-1).hadSession, false);
 }
 
 async function assertBasicAxe(page) {

@@ -152,7 +152,7 @@ One neutral zinc ramp, one violet accent, three status colors and two provider m
 - **Label / table** (550, 12 px): table headers, badges, field labels, buttons.
 - **Right-to-left:** no letter-spacing on any text except codes; Arabic letters join.
 - **Display** (750, `--wx-font-size-display` 60 px, -0.04em): the public-page hero only, fluid from 32 px.
-- **Mono** (12 px): only for values an operator may copy (codes, references). Never for raw ids or internal names.
+- **Mono** (12 px): only for values an operator may copy (codes, references). Never for raw ids or internal names. On the platform console, a worker key is such a value: show it in mono with a visible label. Never show a UUID or slug (#779).
 
 **The Scale Rule.** Use only the size tokens (the 7 steps, plus display for the public hero). A public heading may be fluid: `clamp(<token>, <token> + <n>vw, <token>)`. The governance test rejects any raw `px`/`rem` in a font size in any app stylesheet, also inside `clamp()`.
 
@@ -197,7 +197,7 @@ The target set is the primitives in `app/design-system/primitives.tsx` and `prim
 
 - **Do** write all copy through `lib/i18n/messages/{en,ar}`; both catalogues keep the same keys (enforced by the `DictionaryFor` type and `tests/i18n-foundation.test.mjs`).
 - **Do** write product Arabic (the signed-in app, invitation, sign-in, access and error pages) in short Modern Standard Arabic. Only marketing copy (`lib/i18n/messages/ar/marketing.ts`) uses the conversational Saudi voice (#750, checked in `tests/i18n-foundation.test.mjs`).
-- **Do** write operator language: what happened and what to do next. **Don't** show internal or provider names (Zammad, WAHA, GOWS, Keycloak), raw ids, raw JSON, stack traces, HTTP codes or test words (#186).
+- **Do** write operator language: what happened and what to do next. **Don't** show internal or provider names (Zammad, WAHA, GOWS, Keycloak), raw ids, raw JSON, stack traces, HTTP codes or test words (#186). This rule covers tenant-facing screens. On the platform console, worker keys appear as labelled mono references, and engine names (GOWS, NOWEB) may appear as plain text. Never show UUIDs or slugs there (#779).
 - **Do** show an API error as catalogue text: `operatorFailureMessage` or `apiError` maps its code, with a translated fallback for unknown codes. **Don't** render or rethrow the API's own `error`, `message` or `safe_error` text, which is English only (#358, `tests/api-boundary-safety.test.mjs`).
 - **Do** name a provider on a staff screen (the platform console) only where it labels that provider's figure, such as its capacity or usage counter. **Don't** name internal components there either: no control API, database identities or worker internals (#287).
 - **Do** keep a visible keyboard focus on every interactive element in both themes and in forced colors. **Don't** remove an `outline` without an equivalent that survives forced colors.

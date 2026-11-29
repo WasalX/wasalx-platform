@@ -87,6 +87,8 @@
 .workerList b,.supportList b,.usageList b,.quotaSection b { font-size: var(--wx-font-size-1); }
 .workerList small,.supportList small,.usageList small,.quotaSection small { overflow: hidden; color: var(--wx-color-text-muted); font-size: var(--wx-font-size-1); text-overflow: ellipsis; white-space: nowrap; }
 .workerCapacity { text-align: end; }
+.workerKey { overflow: hidden; color: var(--wx-color-text-muted); font-size: var(--wx-font-size-1); text-overflow: ellipsis; white-space: nowrap; }
+.workerKey code { color: var(--wx-color-text); font: var(--wx-weight-semibold) var(--wx-font-size-1) var(--wx-font-mono); }
 .supportList article { grid-template-columns: minmax(0,1fr) auto auto; }
 .supportList article>span:last-child { align-items: flex-end; }
 .supportList time { color: var(--wx-color-text-subtle); font-size: var(--wx-font-size-1); }
