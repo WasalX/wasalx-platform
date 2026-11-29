@@ -173,7 +173,7 @@ test("app source has no fullwidth plus, which has no glyph in the app fonts, and
   assert.match(icon, /plus: "M12 5v14M5 12h14"/u);
   assert.match(icon, /aria-hidden="true"/u);
   for (const [name, source] of Object.entries({ app, rules, team, settings })) assert.match(source, /<MarketingIcon name="plus" ?\/>/u, `${name} uses the shared plus icon`);
-  assert.match(globals, /:is\(\.connect-number-action,\.icon-action,\.nav-icon\)>\.marketing-icon\{inline-size:var\(--wx-icon-size-inline\);block-size:var\(--wx-icon-size-inline\)/u);
+  assert.match(globals, /:is\(\.connect-number-action,\.icon-action,\.nav-icon,\.icon-button\)>\.marketing-icon\{inline-size:var\(--wx-icon-size-inline\);block-size:var\(--wx-icon-size-inline\)/u);
 });
 
 test("every sidebar navigation item has its own shared line icon, never a text glyph", async () => {

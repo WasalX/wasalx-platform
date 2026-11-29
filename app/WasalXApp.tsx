@@ -268,7 +268,7 @@ function NotificationCenter({
         aria-controls="operational-notifications"
         onClick={() => setOpen((value) => !value)}
       >
-        ○{items.length ? <i /> : null}
+        <MarketingIcon name="bell" />{items.length ? <i /> : null}
       </button>
       {open ? (
         <section id="operational-notifications" className="notification-panel" aria-labelledby="operational-notifications-title">
@@ -981,7 +981,7 @@ function TenantWasalXApp({
                 aria-label={theme === "dark" ? t("tenant.theme.switchLight") : t("tenant.theme.switchDark")}
                 onClick={toggleTheme}
               >
-                {theme === "dark" ? "☼" : "◐"}
+                <MarketingIcon name={theme === "dark" ? "sun" : "moon"} />
               </button>
               <NotificationCenter data={dashboardData} navigate={navigate} />
               {canConfigure ? (
