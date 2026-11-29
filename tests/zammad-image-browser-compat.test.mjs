@@ -2296,7 +2296,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const templateButton = templateEditor.locator('[data-test-id="wasalx-send-template"]');
     const templateBubble = templatePage.getByText(templateArticle, { exact: true }).last()
       .locator("xpath=ancestor::div[contains(@class, 'group/article')][1]");
-    const openTemplateComposer = async ({ reply, sidebar, operationsLabel, stateLabel, openState }) => {
+    const openTemplateComposer = async ({ locale, dir, reply, sidebar, operationsLabel, stateLabel, openState, templateHeading }) => {
+      await setNativeLocale(agentEmail, locale);
       const [panelResponse] = await Promise.all([
         templatePage.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/wasalx/tickets/${state.templateTicketId}/panel`),
         templatePage.goto(templateTicketUrl, { waitUntil: 'domcontentloaded' }),
@@ -2340,6 +2341,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         await templateEditor.locator('[id$="-wasalxServiceWindowClosed"]').waitFor({ state: 'visible' });
         await templateButton.click();
       }, false);
+      await templateDialog.getByRole('heading', { name: templateHeading, exact: true }).waitFor();
+      assert.equal(await templateDialog.getAttribute('dir'), dir);
     };
     const templateEndpoint = `${zammadOrigin}/api/v1/wasalx/tickets/${state.templateTicketId}/templates`;
     const { template } = templateRuntime;
@@ -2359,6 +2362,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         stateLabel: 'State', openState: /^open$/iu, templateHeading: 'Send WhatsApp template', parameter: 'Template parameter 1',
         send: 'Send template', close: 'Close', track: 'Track template delivery', refresh: 'Check template delivery status',
         retry: 'Could not confirm the send. You can change the template or its values and try again.',
+        paymentRefusal: 'Set payment responsibility for this Meta account before sending a template.',
         queued: 'Queued', delivered: 'Delivered', value: '42',
       },
       {
@@ -2367,30 +2371,38 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         parameter: 'متغيّر القالب 1', send: 'إرسال القالب', close: 'إغلاق', track: 'متابعة تسليم القالب',
         refresh: 'تحقّق من حالة تسليم القالب', queued: 'في قائمة الانتظار', delivered: 'تم التسليم', value: '43',
         retry: 'تعذّر تأكيد الإرسال. يمكنك تغيير القالب أو قيمه والمحاولة مرة أخرى.',
+        paymentRefusal: 'حدّد الجهة المسؤولة عن الدفع لهذا الحساب على ميتا قبل إرسال قالب.',
       },
     ];
+    const refusalCode = 'META_TICKET_TEMPLATE_PAYMENT_RESPONSIBILITY_REQUIRED';
     const completed = [];
     try {
       for (const labels of locales) {
-        await setNativeLocale(agentEmail, labels.locale);
         await openTemplateComposer(labels);
-        await templateDialog.getByRole('heading', { name: labels.templateHeading, exact: true }).waitFor();
-        assert.equal(await templateDialog.getAttribute('dir'), labels.dir);
+        await chooseTemplate(labels.parameter, labels.value);
+        const sendButton = templateDialog.getByRole('button', { name: labels.send, exact: true });
+        const [refused] = await Promise.all([
+          templatePage.waitForResponse(response =>
+            response.url() === templateEndpoint && response.request().method() === 'POST'),
+          sendButton.click(),
+        ]);
+        assert.equal(refused.status(), 409);
+        assert.equal((await refused.json()).code, refusalCode);
+        assert.equal(templateSends.at(-1).body.code, refusalCode);
+        await expect(templateDialog.getByRole('status')).toHaveText(labels.paymentRefusal);
+        assert.deepEqual(await templateRuntime.deliveries(), []);
+        assert.deepEqual(templateRuntime.receipts(), []);
+        await expect(sendButton).toBeEnabled();
+        await templateDialog.getByRole('button', { name: labels.close, exact: true }).click();
+      }
+      await templateRuntime.selectPaymentResponsibility();
+
+      for (const labels of locales) {
+        await openTemplateComposer(labels);
         if (labels.another) await templateDialog.getByRole('button', { name: labels.another, exact: true }).click();
         await chooseTemplate(labels.parameter, labels.value);
         const sendButton = templateDialog.getByRole('button', { name: labels.send, exact: true });
         const closeButton = templateDialog.getByRole('button', { name: labels.close, exact: true });
-        const sendResponse = () => templatePage.waitForResponse(response =>
-          response.url() === templateEndpoint && response.request().method() === 'POST');
-        if (labels.locale === 'en-us') {
-          const [refused] = await Promise.all([sendResponse(), sendButton.click()]);
-          assert.equal(refused.status(), 409);
-          assert.equal(templateSends.at(-1).body.code, 'META_TICKET_TEMPLATE_PAYMENT_RESPONSIBILITY_REQUIRED');
-          assert.deepEqual(await templateRuntime.deliveries(), []);
-          assert.deepEqual(templateRuntime.receipts(), []);
-          await expect(sendButton).toBeEnabled();
-          await templateRuntime.selectPaymentResponsibility();
-        }
 
         const start = templateSends.length;
         const before = templateRuntime.receipts();
