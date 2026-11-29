@@ -6,8 +6,16 @@ import { computedContrast } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { metaSignupJourney } from "./meta-signup.fixture";
 
-type ConnectionFixture = { returnsState: "ACTION_REQUIRED" | "PAUSED" };
-type DashboardResponse = { data: { connections: Record<string, unknown>[] } };
+type ConnectionFixture = {
+  returnsState: "ACTION_REQUIRED" | "PAUSED";
+  caseWorkspaceState?: string;
+};
+type DashboardResponse = {
+  data: {
+    connections: Record<string, unknown>[];
+    health?: Record<string, unknown>;
+  };
+};
 
 export function registerConnectionListJourneys(
   locale: "en" | "ar",
@@ -41,6 +49,12 @@ export function registerConnectionListJourneys(
           webhook_state: "ACTIVE",
         });
         returnsDesk.state = fixture.returnsState;
+        if (fixture.caseWorkspaceState) {
+          body.data.health = {
+            ...body.data.health,
+            zammad: { state: fixture.caseWorkspaceState },
+          };
+        }
       } else {
         body.data.connections = [];
       }
@@ -87,7 +101,8 @@ export function registerConnectionListJourneys(
     test(`Owner captures connections and Meta signup in ${theme}`, async ({
       page,
     }, testInfo) => {
-      const detailPath = "**/api/connections/12000000-0000-4000-8000-000000000002";
+      const detailPath =
+        "**/api/connections/12000000-0000-4000-8000-000000000002";
       await page.route(detailPath, async (route) => {
         const response = await route.fetch();
         await route.fulfill({
@@ -130,9 +145,12 @@ export function registerConnectionListJourneys(
       const row = rows.filter({
         has: page.getByText(returns, { exact: true }),
       });
-      const actionRequired = row.getByText(messages["tenant.status.actionRequired"], {
-        exact: true,
-      });
+      const actionRequired = row.getByText(
+        messages["tenant.status.actionRequired"],
+        {
+          exact: true,
+        },
+      );
       await actionRequired.scrollIntoViewIfNeeded();
       await expect(actionRequired).toBeInViewport();
       await capture("connections-list");
@@ -194,6 +212,129 @@ export function registerConnectionListJourneys(
       await metaSignupJourney(page, locale, "tenant_owner", testInfo, capture);
     });
   }
+
+  test("Messaging connections keep each row's state and details on screen", async ({
+    page,
+  }, testInfo) => {
+    const { rows } = await openList(page, {
+      returnsState: "ACTION_REQUIRED",
+      caseWorkspaceState: "FAILED",
+    });
+    await expect(rows).toHaveCount(2);
+    const panel = page.getByRole("region", {
+      name: messages["tenant.connections.messagingTitle"],
+      exact: true,
+    });
+    const rowFor = (name: string) =>
+      rows.filter({ has: page.getByText(name, { exact: true }) });
+
+    if (testInfo.project.name === "mobile-390") {
+      // Phones stack each row, so nothing hides behind a sideways scroll.
+      const scroll = panel.locator(".table-scroll");
+      await expect(scroll.locator(".table-scroll-cue")).toBeHidden();
+      expect(
+        await scroll.evaluate(
+          (region) => region.scrollWidth - region.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(1);
+      for (const name of [operations, returns]) {
+        const row = rowFor(name);
+        // Scroll the page only; scrollIntoView would also scroll the table sideways.
+        await row.evaluate((element) =>
+          window.scrollTo(
+            0,
+            element.getBoundingClientRect().top + window.scrollY - 120,
+          ),
+        );
+        await expect(row.locator(".status")).toBeInViewport({ ratio: 1 });
+        await expect(
+          row.getByRole("button", {
+            name: messages["tenant.connections.viewNamed"].replace(
+              "{name}",
+              name,
+            ),
+            exact: true,
+          }),
+        ).toBeInViewport({ ratio: 1 });
+      }
+    }
+
+    // The avatar shows the connection's own initial, not its method's.
+    for (const name of [operations, returns]) {
+      await expect(rowFor(name).locator(".provider-logo")).toHaveText(
+        Array.from(name)[0]!,
+      );
+    }
+
+    // The search field shows the shared line icon, never a text glyph.
+    const search = panel.locator(".search");
+    await expect(search.locator(":scope > svg.marketing-icon")).toHaveCount(1);
+    await expect(search.locator(":scope > svg.marketing-icon")).toHaveCSS(
+      "width",
+      "16px",
+    );
+    await expect(search).not.toContainText("⌕");
+
+    // The footer's second line explains its first instead of repeating it.
+    const health = page.locator(".system-health");
+    await expect(health.locator("b")).toHaveText(
+      messages["tenant.health.coreAttention"],
+    );
+    await expect(health.locator("small")).toHaveText(
+      messages["tenant.notifications.caseAttentionBody"],
+    );
+
+    // On desktop the signed-in name shows in full, wrapping instead of truncating.
+    if (testInfo.project.name === "desktop") {
+      const name = page.locator(".profile b");
+      await expect(name).toBeVisible();
+      expect(
+        await name.evaluate((element) =>
+          Math.max(
+            element.scrollWidth - element.clientWidth,
+            element.scrollHeight - element.clientHeight,
+          ),
+        ),
+      ).toBeLessThanOrEqual(1);
+    }
+
+    // A working number whose routing is held shows one tone for its badge and its note.
+    const held = rowFor(operations);
+    const holdNote =
+      messages["tenant.connection.guidance.metaRoutingHeld.title"];
+    await expect(held.getByText(holdNote, { exact: true })).toBeVisible();
+    await expect(held.locator(".status")).toHaveText(
+      messages["tenant.status.working"],
+    );
+    const application = page.locator('[data-application-ready="true"]');
+    for (const theme of ["dark", "light"] as const) {
+      if (theme === "light") {
+        await page
+          .getByRole("button", {
+            name: messages["tenant.theme.switchLight"],
+            exact: true,
+          })
+          .click();
+      }
+      await expect(application).toHaveCSS("color-scheme", theme);
+      await expect
+        .poll(() =>
+          held
+            .evaluate((row, text) => {
+              const badge = row.querySelector(".status")!;
+              const note = [...row.querySelectorAll("small")].find(
+                (element) => element.textContent === text,
+              )!;
+              return [
+                getComputedStyle(badge).color,
+                getComputedStyle(note).color,
+              ];
+            }, holdNote)
+            .then(([badge, note]) => badge === note),
+        )
+        .toBe(true);
+    }
+  });
 
   test("Messaging connections shows the empty state with zero connections", async ({
     page,
