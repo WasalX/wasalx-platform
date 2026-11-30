@@ -13,8 +13,8 @@ import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zamm
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
 import { reportTimingsWithQuarantine, validateQuarantine } from "../scripts/hosted-ci-timing-reporter.mjs";
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
-import { discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
-import { journeyCapturePaths } from "./e2e/journey-captures.mjs";
+import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
+import { adminCaptureTitle, journeyCapturePaths } from "./e2e/journey-captures.mjs";
 import { operatorCaseProgress } from "./support/operator-case-progress.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 
@@ -195,6 +195,11 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
     const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
     assert.deepEqual(adminParts, discoverBrowserCases(admins).sort(byId),
       `Administrator and supervisor shards must run every ${locale} case exactly once`);
+    const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
+      adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
+    assert.equal(new Set(adminCaptures).size, 24, `Missing ${locale} administrator captures`);
+    assert.deepEqual(journeyCapturePaths(locale, "tenant-admin",
+      adminParts.filter(row => row.id.startsWith(`${locale}/supervisor/`))), []);
     return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
   const runsTofu = /^\s+"\$\{TOFU\[@\]\}" -chdir=infra\/terraform test -no-color$/mu.test(validation)
@@ -1366,7 +1371,7 @@ with ZipFile(output) as archive:
 `], { cwd: repository, windowsHide: true });
 });
 
-test("Successful owner and platform fixture shards retain every named journey PNG", async t => {
+test("Successful owner, administrator and platform fixture shards retain every named journey PNG", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const steps = jobs["application-e2e"].steps;
   const journeys = steps.find(step => step.name === "Test application fixtures");
@@ -1377,27 +1382,23 @@ test("Successful owner and platform fixture shards retain every named journey PN
     step.uses?.startsWith("actions/upload-artifact@") && step.if !== "failure() || cancelled()");
   assert.equal(uploads.length, 1);
   const [upload] = uploads;
-  const ownerSuccess = "success() && matrix.suite.roles == 'tenant_owner'";
   assert(journeys);
   assert(verify);
-  assert.equal(verify.if, ownerSuccess);
-  assert.equal(upload.if, ownerSuccess);
+  assert.equal(verify.if, "success() && (matrix.suite.owner_part || matrix.suite.shard)");
+  assert.equal(upload.if, "success() && steps.journey-captures.outputs.paths != ''");
   assert(steps.indexOf(verify) > steps.indexOf(journeys));
   assert(steps.indexOf(upload) > steps.indexOf(verify));
-  assert.equal(upload.with.name, "application-journey-captures-${{ matrix.locale }}-${{ matrix.suite.owner_part }}");
+  assert.equal(upload.with.name, "application-journey-captures-${{ matrix.locale }}-${{ matrix.suite.owner_part || format('tenant-admin-{0}', matrix.suite.shard) }}");
   assert.equal(upload.with.path, "${{ steps.journey-captures.outputs.paths }}");
   assert.equal(upload.with["if-no-files-found"], "error");
   assert.equal(upload.with["retention-days"], 7);
   assert.deepEqual(verify.env, {
     CAPTURE_LOCALE: "${{ matrix.locale }}",
-    CAPTURE_VIEWPORT: "${{ matrix.suite.owner_part == 'desktop' && 'desktop' || 'mobile-390' }}",
+    CAPTURE_PART: "${{ matrix.suite.shard && format('tenant-admin-{0}', matrix.suite.shard) || (matrix.suite.owner_part == 'desktop' && 'desktop' || 'mobile-390') }}",
   });
 
   const directory = await mkdtemp(join(tmpdir(), "journey-captures-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const script = "tests/e2e/journey-captures.mjs";
-  await mkdir(join(directory, posix.dirname(script)), { recursive: true });
-  await writeFile(join(directory, script), await read(script));
 
   for (const locale of ["en", "ar"]) {
     const viewports = ["desktop", "mobile-390"];
@@ -1428,7 +1429,7 @@ test("Successful owner and platform fixture shards retain every named journey PN
       }
 
       const output = join(directory, "outputs");
-      const env = { CAPTURE_LOCALE: locale, CAPTURE_VIEWPORT: shard, GITHUB_OUTPUT: output };
+      const env = { CAPTURE_LOCALE: locale, CAPTURE_PART: shard, GITHUB_OUTPUT: output, GITHUB_WORKSPACE: repository };
       const workflow = shard === "platform" ? platformVerify : verify;
       const complete = runWorkflowScript(workflow.run, env, directory);
       assert.equal(complete.status, 0, complete.stderr);
@@ -1440,6 +1441,43 @@ test("Successful owner and platform fixture shards retain every named journey PN
       const partial = runWorkflowScript(workflow.run, env, directory);
       assert.equal(partial.status, 1, partial.stderr);
       assert(partial.stderr.includes(missing), partial.stderr);
+      await assert.rejects(readFile(output), { code: "ENOENT" });
+    }
+
+    const adminScreens = ["support-access", "support-access-review", "support-teams",
+      "team-access-members", "team-access-invite", "team-access-invite-email-rejected"];
+    const role = "tenant_admin";
+    const output = join(directory, "admin-outputs");
+    for (const [index, project] of [...viewports, null].entries()) {
+      const shard = index + 1;
+      const part = `tenant-admin-${shard}`;
+      const cases = [{ project: "desktop", title: "Other journey" }];
+      if (project) {
+        for (const theme of ["light", "dark"]) {
+          cases.push({ project, title: `${adminCaptureTitle} in ${theme}` });
+        }
+      }
+      const report = browserReportPath(shard, locale, role);
+      await mkdir(join(directory, posix.dirname(report)), { recursive: true });
+      await writeFile(join(directory, report), JSON.stringify({ shard, locale, role, status: "passed", cases }));
+      const paths = project ? ["light", "dark"].flatMap(theme => adminScreens.map(screen =>
+        `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
+      )) : [];
+      for (const path of paths) {
+        assert(!allPaths.includes(path) && !platformPaths.includes(path));
+        await writeFile(join(directory, path), "synthetic capture");
+      }
+      const env = { CAPTURE_LOCALE: locale, CAPTURE_PART: part, GITHUB_OUTPUT: output, GITHUB_WORKSPACE: repository };
+      const complete = runWorkflowScript(verify.run, env, directory);
+      assert.equal(complete.status, 0, complete.stderr);
+      if (paths.length) {
+        assert.equal(await readFile(output, "utf8"), `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`);
+        await rm(output);
+        await rm(join(directory, paths[0]));
+        const partial = runWorkflowScript(verify.run, env, directory);
+        assert.equal(partial.status, 1, partial.stderr);
+        assert(partial.stderr.includes(paths[0]), partial.stderr);
+      }
       await assert.rejects(readFile(output), { code: "ENOENT" });
     }
   }
