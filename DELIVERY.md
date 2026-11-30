@@ -112,7 +112,7 @@ The `dev` and `stg` deploy gate has two checks. Both environments hold only synt
 
 A passing deploy needs no backup, restore proof, full review list, or production-style packet. If a deploy is held, post the cause and expected fix time within the hour.
 
-- GitHub keeps environment deployment records. The recording workflow writes the source commit, image digests, and any DEV receipt code to the Actions run summary. See the [deployment recording workflow](.github/workflows/deploy.yml).
+- GitHub keeps environment deployment records. The [recording workflow](.github/workflows/deploy.yml) writes the source commit, image digests, and dev result to the Actions run summary.
 - The owner is the `prod` environment's required reviewer and approves each production deployment there. Only that approval gives GO to release a deployment to production.
 - The [dev deployment agent](scripts/dev-install/README.md#unattended-dev-deploys) checks for the newest green main publication and deploys it through the local installer. It records the exact commit, image digests, and terminal outcome for each attempt.
 - Before changing production state, verify the backup is restorable and retain the previous installed state. Run health checks after replacement and record health and recovery evidence for production.

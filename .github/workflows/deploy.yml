@@ -53,10 +53,16 @@ jobs:
           DEV_RECEIPT: ${{ inputs.dev_receipt }}
         run: |
           receipt_code=${DEPLOY_RECEIPT_CODE:-}
+          dev_receipt_id=${DEV_RECEIPT_ID:-}
+          dev_receipt=${DEV_RECEIPT:-}
           if [[ -n "$receipt_code" ]]; then
             [[ "$DEPLOY_ENVIRONMENT" == dev ]] || { echo '::error::Receipt codes require the dev environment'; exit 1; }
             export LC_ALL=C
             [[ "$receipt_code" =~ ^(STAGED|VERIFIED|INSTALL_PASS_HELD|DISCARD_PASS|CLASS_HALTED|HOLD_[A-Z][A-Z0-9_]{0,39})$ ]] || { echo '::error::Invalid DEV receipt code'; exit 1; }
+          fi
+          if [[ -n "$dev_receipt_id$dev_receipt" && "$DEPLOY_ENVIRONMENT" != dev ]]; then
+            echo '::error::Receipts require the dev environment'
+            exit 1
           fi
 
           source scripts/release/image-manifest.sh
@@ -66,16 +72,15 @@ jobs:
               [[ "$DEPLOY_REF" =~ ^[0-9a-fA-F]{40}$ ]] || { echo '::error::DEV requires a 40-hex commit SHA'; exit 1; }
               [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Dispatch DEV from main'; exit 1; }
               commit="${DEPLOY_REF,,}"
-              if [[ -n "$DEV_RECEIPT_ID$DEV_RECEIPT" ]]; then
+              if [[ -n "$dev_receipt_id$dev_receipt" ]]; then
                 [[ -z "$receipt_code" ]]
                 require_main_ancestor "$commit"
-                record_dev_receipt "$commit" "$DEV_RECEIPT_ID" "$DEV_RECEIPT" >> "$GITHUB_STEP_SUMMARY"
+                record_dev_receipt "$commit" "$dev_receipt_id" "$dev_receipt" >> "$GITHUB_STEP_SUMMARY"
                 exit 0
               fi
               download_main_image_manifest "$commit" "$directory"
               ;;
             stg|prod)
-              [[ -z "$DEV_RECEIPT_ID$DEV_RECEIPT" ]] || { echo '::error::Receipts require the dev environment'; exit 1; }
               [[ "$DEPLOY_REF" =~ ^v[A-Za-z0-9_.-]{0,127}$ ]] || { echo '::error::Expected a release tag'; exit 1; }
               if [[ "$DEPLOY_ENVIRONMENT" == stg ]]; then
                 [[ "$DEPLOY_REF" == v*-rc.* ]] || { echo '::error::Staging requires a release candidate tag'; exit 1; }

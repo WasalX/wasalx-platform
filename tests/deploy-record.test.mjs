@@ -17,8 +17,8 @@ test("deploy records only manifests admitted by the selected environment", async
   ]);
   const workflow = parse(source);
   assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
-  const { environment, ref, receipt_code: receiptCode } = workflow.on.workflow_dispatch.inputs;
-  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ["environment", "ref", "receipt_code"]);
+  const { environment, ref, receipt_code: receiptCode, dev_receipt: devReceipt, dev_receipt_id: receiptId } = workflow.on.workflow_dispatch.inputs;
+  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ["environment", "ref", "receipt_code", "dev_receipt_id", "dev_receipt"]);
   assert.equal(environment.type, "choice");
   assert.equal(environment.required, true);
   assert.deepEqual(environment.options, ["dev", "stg", "prod"]);
@@ -26,6 +26,10 @@ test("deploy records only manifests admitted by the selected environment", async
   assert.equal(ref.required, true);
   assert.equal(receiptCode.type, "string");
   assert.equal(receiptCode.required, false);
+  assert.equal(devReceipt.type, "string");
+  assert.equal(devReceipt.required, false);
+  assert.equal(receiptId.type, "string");
+  assert.equal(receiptId.required, false);
 
   assert.deepEqual(workflow.permissions, { contents: "read" });
   assert.deepEqual(Object.keys(workflow.jobs), ["record"]);
@@ -44,6 +48,8 @@ test("deploy records only manifests admitted by the selected environment", async
     DEPLOY_ENVIRONMENT: "${{ inputs.environment }}",
     DEPLOY_REF: "${{ inputs.ref }}",
     DEPLOY_RECEIPT_CODE: "${{ inputs.receipt_code }}",
+    DEV_RECEIPT_ID: "${{ inputs.dev_receipt_id }}",
+    DEV_RECEIPT: "${{ inputs.dev_receipt }}",
   });
   assert.doesNotMatch(step.run, /\$\{\{/u);
   assert.match(step.run, /dev\)\s+\[\[ "\$DEPLOY_REF" =~ \^\[0-9a-fA-F\]\{40\}\$ \]\]/u);
@@ -123,6 +129,8 @@ esac
   const substitution = "v1$(touch substitution-marker)";
   const invalidReceipt = "Invalid DEV receipt code";
   const wrongEnvironment = "Receipt codes require the dev environment";
+  const image = "ghcr.io/wasalx/portal@" + digest;
+  const deployed = { run: 17, attempt: 2, result: "DEPLOYED", images: [image] };
   const scenarios = [
     ["prod refuses an RC tag", "prod", rc, tag(rc), "Production refuses release candidate tags"],
     ["prod refuses an uppercase RC tag", "prod", "v1.2.3-RC.1", tag("v1.2.3-RC.1"), "Production refuses release candidate tags"],
@@ -154,9 +162,11 @@ esac
     ["dev refuses a HOLD stage longer than 40 characters", "dev", commit, main, invalidReceipt, `HOLD_${"A".repeat(41)}`],
     ["stg refuses a receipt code", "stg", rc, tag(rc), wrongEnvironment, "STAGED"],
     ["prod refuses a receipt code", "prod", release, tag(release), wrongEnvironment, "STAGED"],
+    ["dev records an unattended deployment", "dev", commit, main, null, undefined, 0, deployed],
+    ["stg refuses an unattended receipt", "stg", rc, tag(rc), "Receipts require the dev environment", undefined, 1, deployed],
   ];
 
-  for (const [name, environment, ref, dispatchRef, refusal, receiptCode, status = 0] of scenarios) {
+  for (const [name, environment, ref, dispatchRef, refusal, receiptCode, status = 0, receipt] of scenarios) {
     await t.test(name, async () => {
       await Promise.all([writeFile(summary, ""), writeFile(ghCalls, "")]);
       const result = spawnSync(bash, ["--noprofile", "--norc", "-euo", "pipefail", "validate.sh"], {
@@ -167,6 +177,7 @@ esac
           DEPLOY_ENVIRONMENT: environment,
           DEPLOY_REF: ref,
           DEPLOY_RECEIPT_CODE: receiptCode,
+          ...(receipt && { DEV_RECEIPT_ID: commit + "-17-2", DEV_RECEIPT: JSON.stringify(receipt) }),
           GITHUB_REF: dispatchRef,
           GITHUB_REPOSITORY: "fixture/deploy-record",
           GITHUB_STEP_SUMMARY: "summary",
@@ -188,8 +199,15 @@ esac
         assert.equal(existsSync(join(directory, "substitution-marker")), false);
       } else {
         assert.equal(result.status, status, diagnostic);
-        const receipt = receiptCode ? `\nReceipt code \`${receiptCode}\`\n` : "";
-        assert.equal(recorded, `### Image digests for \`${ref}\` (${environment})\n\nSource commit \`${commit}\`\n\n- \`portal\` \`${digest}\`\n${receipt}`);
+        if (receipt) {
+          assert.match(recorded, /dev deployment DEPLOYED/u);
+          assert.ok(recorded.includes(image));
+          assert.ok(recorded.includes(commit));
+          assert.equal(await readFile(ghCalls, "utf8"), `api repos/fixture/deploy-record/compare/${commit}...main --jq .status\n`);
+          return;
+        }
+        const legacyReceipt = receiptCode ? `\nReceipt code \`${receiptCode}\`\n` : "";
+        assert.equal(recorded, `### Image digests for \`${ref}\` (${environment})\n\nSource commit \`${commit}\`\n\n- \`portal\` \`${digest}\`\n${legacyReceipt}`);
       }
     });
   }
