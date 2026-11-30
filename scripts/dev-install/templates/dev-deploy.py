@@ -195,28 +195,39 @@ class Deployment:
         self.finish(candidate, outcome)
 
     def cleanup_work(self):
-        active = json.loads(self.active.read_bytes())["id"] if self.active.exists() else None
-        good = json.loads(self.good.read_bytes()) if self.good.exists() else {"commit": self.baseline}
-        commit = PULL["object_sha"](good["commit"])
-        if active is not None:
+        active = None
+        if self.active.exists():
+            active = json.loads(self.active.read_bytes())["id"]
             PULL["require"](PULL["matches"](CANDIDATE_ID, active))
+        good = {"commit": self.baseline}
+        if self.good.exists():
+            good = json.loads(self.good.read_bytes())
+        commit = PULL["object_sha"](good["commit"])
         folders = [
             path
             for path in self.state.iterdir()
-            if PULL["matches"](CANDIDATE_ID, path.name) and not path.is_symlink() and path.is_dir()
+            if (
+                PULL["matches"](CANDIDATE_ID, path.name)
+                and not path.is_symlink()
+                and path.is_dir()
+            )
         ]
         last_good = good.get("id")
         if last_good is not None:
-            PULL["require"](PULL["matches"](CANDIDATE_ID, last_good) and last_good.startswith(f"{commit}-"))
-        if last_good is None:
-            # Older journals and manual recovery may record only the commit.
-            receipts = (
-                self.records / f"{path.name}.json"
-                for path in folders
-                if path.name.startswith(f"{commit}-")
+            PULL["require"](
+                PULL["matches"](CANDIDATE_ID, last_good) and last_good.startswith(f"{commit}-")
             )
+        else:
+            # Older journals and manual recovery may record only the commit.
+            deployed = []
+            for folder in folders:
+                if not folder.name.startswith(f"{commit}-"):
+                    continue
+                receipt = self.records / f"{folder.name}.json"
+                if receipt.is_file() and json.loads(receipt.read_bytes())["result"] == "DEPLOYED":
+                    deployed.append(folder.name)
             last_good = max(
-                (path.stem for path in receipts if path.is_file() and json.loads(path.read_bytes())["result"] == "DEPLOYED"),
+                deployed,
                 key=lambda identifier: tuple(map(int, identifier.split("-")[1:])),
                 default=None,
             )
