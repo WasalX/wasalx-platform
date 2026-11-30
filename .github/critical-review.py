@@ -33,7 +33,9 @@ ASSERTION = re.compile(
 )
 DISABLE_TEST = re.compile(
     r"(?P<method>\b(?:test(?:\.describe)?|it|describe|t|unittest)\s*"
-    r"(?:\.\s*(?:skip(?:If|Unless)?|only|todo)\b|\[\s*['\"](?:skip|only|todo)['\"]\s*\]))"
+    r"(?:\.\s*(?:skip(?:If|Unless)?|only|todo)\b|\[\s*['\"](?:skip|only|todo)['\"]\s*\])"
+    r"|\b(?:test(?:\s*\.\s*describe)?|describe)\s*\.\s*(?:fixme|fail)(?=\s*\()"
+    r"|\b(?P<python_skip>self\s*\.\s*skipTest)(?=\s*\())"
     r"|\b(?:skip|only|todo)['\"]?\s*:"
 )
 PARTITION = re.compile(
@@ -219,7 +221,7 @@ def patch_lines(file):
     added = [line[1:] for hunk in hunks for line in hunk if line.startswith("+")]
     removed = [line[1:] for hunk in hunks for line in hunk if line.startswith("-")]
     if len(added) != additions or len(removed) != deletions:
-        raise ValueError(f"Incomplete test diff: {file['filename']}")
+        return None
     return added, removed, hunks
 
 
@@ -235,11 +237,12 @@ def test_review_paths(files):
         config = PLAYWRIGHT_CONFIG.fullmatch(path)
         if status == "removed" or not (config or TEST_FILE.search(path) or path.startswith("tests/e2e/")):
             continue
-        # GitHub omits the patch for some changes. Bind that path to the review.
-        if not file.get("patch") or status == "changed":
+        patch = patch_lines(file) if file.get("patch") and status != "changed" else None
+        # Bind the path to the review when GitHub does not supply a complete patch.
+        if patch is None:
             paths.add(path)
             continue
-        added, removed, hunks = patch_lines(file)
+        added, removed, hunks = patch
         old_tests = declarations(removed)
         if any(weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests) for hunk in hunks):
             paths.add(path)
@@ -289,10 +292,26 @@ def expression(source, start):
     return source[start:].strip()
 
 
+def python_skip_guards(source, prefix):
+    prefix = prefix.expandtabs()
+    indent = len(prefix) - len(prefix.lstrip())
+    guards = []
+    for line in reversed(source.expandtabs().splitlines()):
+        content = line.lstrip()
+        width = len(line) - len(content)
+        if width >= indent or not content or content.startswith("#"):
+            continue
+        indent = width
+        if re.match(r"(?:if|elif|else)\b", content):
+            guards.append(content.rstrip())
+    return tuple(guards)
+
+
 def disabled(source):
     for match in DISABLE_TEST.finditer(source):
         row = source.count("\n", 0, match.start())
-        prefix = source[source.rfind("\n", 0, match.start()) + 1:match.start()]
+        line_start = source.rfind("\n", 0, match.start()) + 1
+        prefix = source[line_start:match.start()]
         if prefix.lstrip().startswith(("//", "#", "*")):
             continue
         start = match.end()
@@ -304,7 +323,8 @@ def disabled(source):
                 continue
             start = call.end()
         condition = prefix.strip() if re.match(r"\s*if\b", prefix) else ""
-        yield (condition + match[0], expression(source, start)), row
+        guards = python_skip_guards(source[:line_start], prefix) if match["python_skip"] else ()
+        yield (guards, condition, match[0], expression(source, start)), row
 
 
 def partition_rows(lines, old_tests):

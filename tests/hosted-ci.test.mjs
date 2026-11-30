@@ -1656,6 +1656,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     filename: "tests/support/renamed.mjs", previous_filename: testFile, status: "renamed",
   };
   const withoutPatch = { filename: testFile, status: "modified", additions: 1, deletions: 1 };
+  const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
+  const pythonTest = "tests/test_fixture.py";
+  const skipTest = "self.skipTest('Native Node required')";
   const retryConfig = "playwright.application.config.ts";
   const cases = [
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
@@ -1739,6 +1742,16 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         ["test.skip(!ready, 'Fixture required');"])],
       failure: "comments",
     }],
+    ["adding context to a Python test leaves its guarded skip unchanged", {
+      files: [testHunk(["     if not node:", "         " + skipTest, "+    result = run()"], pythonTest)],
+      failure: "comments",
+    }],
+    ["unchanged Playwright markers and a fail method reference need no review", {
+      files: [testHunk([
+        " test.fixme(!ready);", " test.fail(knownIssue);", "+const annotate = test.fail;", "+assert.ok(result);",
+      ], "tests/e2e/example.spec.ts")],
+      failure: "comments",
+    }],
     ...[
       ["removed assertion", testPatch(["assert.equal(result, 1);"], [])],
       ["removed soft assertion", testPatch(["await expect.soft(locator).toBeVisible();"], [])],
@@ -1754,6 +1767,19 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["changed multiline skip option", testHunk([" const options = { skip:", "-  !enabled,", "+  enabled,", " };"])],
       ["changed multiline skip call", testHunk([" test.skip(", "-  !enabled,", "+  enabled,", "   'reason');"])],
       ["changed inline skip guard", testPatch(["if (!enabled) test.skip();"], ["if (enabled) test.skip();"])],
+      ["Python skipTest added", testPatch([], ["    " + skipTest], pythonTest)],
+      ["Python skipTest reason changed", testPatch(["    " + skipTest], ["    self.skipTest('Other reason')"], pythonTest)],
+      ["Python skipTest inline guard removed", testPatch(
+        ["    if not node: " + skipTest], ["    " + skipTest], pythonTest,
+      )],
+      ["Python skipTest block guard removed", testPatch(
+        ["    if not node:", "        " + skipTest], ["    " + skipTest], pythonTest,
+      )],
+      ["Python skipTest block guard changed", testHunk([
+        "-    if not node:", "+    if not ready:", "         " + skipTest,
+      ], pythonTest)],
+      ...["test.fixme", "test.fail", "test.describe.fixme", "test.describe.fail", "describe.fixme", "describe.fail"]
+        .map(method => [method + " added", testPatch([], [method + "('case', run);"], "tests/e2e/example.spec.ts")]),
       ["skip added to an existing browser test", testPatch([], ['  test.skip(testInfo.project.name !== "desktop");'],
         "tests/e2e/example.spec.ts")],
       ["new browser partition does not exempt a skip in another block", testHunk([
@@ -1776,6 +1802,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["test deleted without a replacement", deletion],
       ["test renamed to a support file", renameToSupport],
       ["test with an omitted GitHub patch", withoutPatch],
+      ["test with a partial GitHub patch", partialPatch],
       ...[
         "tests/admin-browser.mjs", "tests/mailbox-admin-native.rb", "tests/zammad-membership-integration.rb",
         "tests/native-close-rails-scenario.rb", "tests/ci-postgres-runtime.py", "tests/quarantine-real-schema-check.mjs",
@@ -1784,16 +1811,16 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ].flatMap(([name, diff]) => [false, true].map(queue => [
       name + (queue ? " in queue" : " on PR"), { files: [diff], queue, comments: [], expected: missing },
     ])),
-    ["a partial test patch is refused", {
-      files: [{ ...testPatch([], ["assert.ok(result);"]), additions: 2 }], expected: /Incomplete test diff/u,
-    }],
     ...[deletion, renameToSupport, withoutPatch].map(change =>
       ["GO clears " + change.status + " with no replacement or patch", { files: [change] }]),
-    ["an omitted patch still binds the candidate path after a GO", {
-      files: [withoutPatch], comments: [[priorGo]],
-      current: [{ ...file(blob), path: testFile }], earlier: [{ ...file(otherBlob), path: testFile }],
-      expected: stale,
-    }],
+    ["GO clears a partial patch", { files: [partialPatch] }],
+    ...[["omitted", withoutPatch], ["partial", partialPatch]].map(([kind, change]) => [
+      "a test with a " + kind + " patch binds the candidate path after a GO", {
+        files: [change], comments: [[priorGo]],
+        current: [{ ...file(blob), path: testFile }], earlier: [{ ...file(otherBlob), path: testFile }],
+        expected: stale,
+      },
+    ]),
   ];
   for (const [name, input] of cases) await t.test(name, () => run(input));
 
