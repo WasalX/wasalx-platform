@@ -120,8 +120,8 @@
   background: color-mix(in srgb, var(--success) 6%, transparent);
 }
 .resolved {
-  color: var(--accent);
-  background: var(--accent-wash);
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 6%, transparent);
 }
 .detached {
   color: var(--subtle);
