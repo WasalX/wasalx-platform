@@ -42,9 +42,12 @@ After each tick the agent removes candidate work directories and their caches,
 keeping the last healthy candidate and the directory needed by any active recovery.
 
 To clear `RECOVERY_REQUIRED`, pause deploy ticks, retain the journal and prove
-which exact commit is installed and healthy. Atomically set `last-good.json`
-to `{"commit":"<verified commit>"}` in the agent's state directory, then remove
-`active.json` and resume ticks. Keep the terminal receipt.
+which exact candidate is installed and healthy. Copy its matching `id` and
+`commit` from the retained candidate record. Atomically set `last-good.json`
+to `{"id":"<verified candidate id>","commit":"<verified commit>"}` in the agent's
+state directory so cleanup keeps that candidate's work. For a baseline that
+predates the agent and has no candidate directory, set only its verified
+`commit`. Then remove `active.json` and resume ticks. Keep the terminal receipt.
 
 Keep the service, credential configuration and installer command in the
 private deployment configuration. The custody process supplies a short-lived

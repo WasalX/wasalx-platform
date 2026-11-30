@@ -184,6 +184,17 @@ class MainDeploymentTests(unittest.TestCase):
         self.tick([]).assert_not_called()
         self.api.json.assert_not_called()
 
+    def test_manual_recovery_keeps_the_proven_candidate_work(self):
+        self.tick([None, None])
+        receipt = json.loads(self.receipt.read_bytes())
+        self.assertEqual(receipt["result"], "RECOVERY_REQUIRED")
+        proven = {key: receipt[key] for key in ("id", "commit")}
+        self.module["record"](self.subject.good, proven)
+        self.subject.active.unlink()
+        self.tick([]).assert_not_called()
+        self.assertTrue((self.state / self.identifier / "candidate.json").is_file())
+        self.assertEqual(json.loads(self.receipt.read_bytes()), receipt)
+
     def test_transient_evidence_failure_leaves_candidate_for_next_tick(self):
         token = self.state / "token"
         baseline = self.state / "baseline"
@@ -192,10 +203,12 @@ class MainDeploymentTests(unittest.TestCase):
         args = ["dev-deploy", "--driver", str(self.state / "driver"), "--token-file", str(token),
                 "--baseline-file", str(baseline)]
         scope = self.subject.tick.__globals__
+        transport_error = Mock(side_effect=subprocess.CalledProcessError(1, "attestation"))
         failures = [
             {"fetch_manifest": Mock(side_effect=subprocess.CalledProcessError(1, "gh"))},
             {"fetch_manifest": Mock(return_value=RAW),
              "verify_manifest": Mock(side_effect=subprocess.TimeoutExpired("attestation", 1))},
+            {"fetch_manifest": Mock(return_value=RAW), "command": transport_error},
             {"fetch_manifest": Mock(side_effect=scope["PULL"]["RateLimit"](1))},
         ]
         for failure in failures:
@@ -208,6 +221,7 @@ class MainDeploymentTests(unittest.TestCase):
             self.assertFalse(self.subject.active.exists())
             self.assertFalse((self.state / "backoff-until").exists())
             self.assertFalse((self.state / self.identifier).exists())
+        transport_error.assert_called_once()
         self.tick([b"DEV_DEPLOY_HEALTHY"]).assert_called_once()
 
     def test_attestation_data_error_records_gate_failure(self):

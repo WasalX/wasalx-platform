@@ -190,6 +190,7 @@ attest_release_manifest "$manifest" "$FIXTURE_COMMIT"
     { manifest: data, diagnostic: "no attestations matched the source digest", status: 1, expected: 65 },
     { manifest: data, diagnostic: "error from registry: unexpected status code 502", status: 1, expected: 1 },
     { manifest: data, diagnostic: "GET: dial tcp: i/o timeout", status: 1, expected: 1 },
+    { manifest: data, diagnostic: "Get: EOF", status: 1, expected: 1 },
     { manifest: data, diagnostic: "", status: 124, expected: 124 },
     { manifest: JSON.stringify(invalid), diagnostic: "", status: 0, expected: 65 },
   ];
