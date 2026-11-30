@@ -1,3 +1,4 @@
+import {pollFor} from './support/poll-for.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -380,12 +381,8 @@ export async function verifyMetaPrimaryDelivery({admin,db,pool,controller,reques
   void negative.catch(()=>undefined);
   // Observe the real row-lock wait; do not infer serialization from elapsed time.
   let timer;try{await Promise.race([pidReady.promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Primary negative connection readiness timeout')),5000)})])}finally{clearTimeout(timer)}
-  let blocked=false;
-  for(let i=0;i<100&&!blocked;i++){
-   blocked=(await admin.query('SELECT $2::int=ANY(pg_blocking_pids($1)) AS blocked',[pendingPid,workerPid])).rows[0].blocked;
-   if(!blocked)await new Promise(resolve=>setTimeout(resolve,10));
-  }
-  assert.equal(blocked,true,'A concurrent negative waits for the current send admission transaction');
+  await pollFor(async () => (await admin.query('SELECT $2::int=ANY(pg_blocking_pids($1)) AS blocked',[pendingPid,workerPid])).rows[0].blocked,
+   'A concurrent negative waits for the current send admission transaction', 1_000, 10);
  })}catch(error){interleaveErrors.push(error)}finally{if(negative)try{await negative}catch(error){interleaveErrors.push(error)}}
  if(interleaveErrors.length)throw new AggregateError(interleaveErrors,'Primary negative concurrency failure union');
  await worker(async c=>{

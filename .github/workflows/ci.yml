@@ -52,6 +52,17 @@ jobs:
           if [[ -n "$BASE" ]] && git merge-base --is-ancestor "$BASE" HEAD; then
             printf 'sha=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
           fi
+      - name: Require additive service migrations
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          test -n "$BASE"
+          changed=$(git diff --name-only --no-ext-diff --no-renames --diff-filter=CDMRTUXB "$BASE" HEAD -- ':(glob)services/*/migrations/**')
+          if [[ -n "$changed" ]]; then
+            echo 'Existing service migrations must remain unchanged. Add a new migration instead.'
+            printf '%s\n' "$changed"
+            exit 1
+          fi
       - id: infra
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
@@ -894,16 +905,16 @@ jobs:
           node scripts/run-application-e2e.mjs
       - name: Verify every synthetic journey screenshot
         id: journey-captures
-        if: success() && matrix.suite.roles == 'tenant_owner'
+        if: success() && (matrix.suite.owner_part || matrix.suite.shard)
         env:
           CAPTURE_LOCALE: ${{ matrix.locale }}
-          CAPTURE_VIEWPORT: ${{ matrix.suite.owner_part == 'desktop' && 'desktop' || 'mobile-390' }}
-        run: node tests/e2e/journey-captures.mjs "$CAPTURE_LOCALE" "$CAPTURE_VIEWPORT"
+          CAPTURE_PART: ${{ matrix.suite.shard && format('tenant-admin-{0}', matrix.suite.shard) || (matrix.suite.owner_part == 'desktop' && 'desktop' || 'mobile-390') }}
+        run: node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" "$CAPTURE_PART"
       - name: Upload synthetic journey screenshots
-        if: success() && matrix.suite.roles == 'tenant_owner'
+        if: success() && steps.journey-captures.outputs.paths != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: application-journey-captures-${{ matrix.locale }}-${{ matrix.suite.owner_part }}
+          name: application-journey-captures-${{ matrix.locale }}-${{ matrix.suite.owner_part || format('tenant-admin-{0}', matrix.suite.shard) }}
           path: ${{ steps.journey-captures.outputs.paths }}
           if-no-files-found: error
           retention-days: 7
@@ -945,7 +956,7 @@ jobs:
         id: journey-captures
         env:
           CAPTURE_LOCALE: ${{ matrix.locale }}
-        run: node tests/e2e/journey-captures.mjs "$CAPTURE_LOCALE" platform
+        run: node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" platform
       - name: Upload synthetic platform screenshots
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

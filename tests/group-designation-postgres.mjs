@@ -1,7 +1,7 @@
 // Run only from the repository's disposable PostgreSQL integration harness.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {setTimeout as delay} from 'node:timers/promises';
+import {pollFor} from './support/poll-for.mjs';
 import {Client} from 'pg';
 
 
@@ -62,12 +62,11 @@ export async function verifyGroupDesignation(admin,appUrl) {
     assert.equal((await change(clients[0],bindings[0],'ACTIVE')).rowCount,1);
     // First transaction holds the actual unique-index conflict until overlap is proven.
     const pending=change(clients[1],bindings[1],'ACTIVE').then(()=>({unexpected:true}),e=>({code:e.code,constraint:e.constraint}));
-    let overlap=false;
-    for(let n=0;n<100;n++){
-      const r=await admin.query('SELECT $1::int=ANY(pg_blocking_pids($2)) AS blocked',[pids[0],pids[1]]);
-      if(r.rows[0].blocked){overlap=true;break;}await delay(20);
-    }
-    if(!overlap){await clients[0].query('ROLLBACK');await pending;throw new Error('No observed PostgreSQL lock overlap');}
+    let overlap;
+    try {
+      overlap=await pollFor(async () => (await admin.query('SELECT $1::int=ANY(pg_blocking_pids($2)) AS blocked',[pids[0],pids[1]])).rows[0].blocked,
+        'No observed PostgreSQL lock overlap', 2_000, 20);
+    } catch (error) { await clients[0].query('ROLLBACK'); await pending; throw error; }
     await clients[0].query('COMMIT');assertConflict(await pending);await clients[1].query('ROLLBACK');
     const original=await state();
     assert.equal(original.find(r=>r.id===bindings[0]).state,'ACTIVE');

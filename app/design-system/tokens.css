@@ -59,7 +59,7 @@
 }
 
 [lang="ar"] {
-  --wx-font-sans: "Noto Sans Arabic", sans-serif;
+  --wx-font-sans: "Noto Sans Arabic", var(--font-geist-sans, "Geist Sans"), ui-sans-serif, system-ui, sans-serif;
   --font-sans: var(--wx-font-sans);
   font-family: var(--wx-font-sans);
 }

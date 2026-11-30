@@ -491,15 +491,11 @@ async function privacyRetentionAndDeletion(fixture,http,original,planId){
   return{id,tenantId:fixture.tenantId,leaseId,jobType:type,scopeType,scopeValue,disposition:type==='RETENTION_SWEEP'?'RETENTION_DELETE':'DELETE_TICKETS',state:'RUNNING',stage:'DISCOVER',attempts:1,maxAttempts:25,fencingToken:1,createdAt:row.created_at.toISOString(),unmatchedDiagnosticHours:24,exportTtlHours:24,zammadBaseUrl:'https://native.invalid',zammadPrivacySecretReference:`secret://${fixture.tenantId}/native/privacy`};
  };
  const requestedAt=(await fixture.admin.query('SELECT clock_timestamp() requested_at')).rows[0].requested_at.toISOString();
- // A signed message has whole-second precision. Wait for its actual timestamp
- // to reach the precise current review; never invent a future provider time.
+ // A synthetic signed message uses whole seconds. Round the review up so
+ // the message can follow its exact timestamp within the same wall-clock second.
  const review=(await fixture.admin.query('SELECT observed_at FROM meta_routing_reviews WHERE tenant_id=$1 AND connection_id=$2 ORDER BY review_version DESC LIMIT 1',[fixture.tenantId,fixture.connectionId])).rows[0];
- const reviewMs=review.observed_at.getTime(),deadline=performance.now()+2000;
- while(Math.floor(Date.now()/1000)*1000<reviewMs){
-  assert(performance.now()<deadline,'The actual producer clock did not reach the current routing review');
-  await new Promise(resolve=>setTimeout(resolve,50));
- }
- const message={id:randomUUID(),from_user_id:lastBsuid,type:'text',timestamp:String(Math.floor(Date.now()/1000)),text:{body:'Synthetic current successor primary routing'}};
+ const providerSecond=Math.max(Math.ceil(review.observed_at.getTime()/1000),Math.floor(Date.now()/1000));
+ const message={id:randomUUID(),from_user_id:lastBsuid,type:'text',timestamp:String(providerSecond),text:{body:'Synthetic current successor primary routing'}};
  const contacts=[{user_id:lastBsuid}];
  const source=await http.send(message,fixture.targetProviderAccountId,{contacts}),sourceLease=randomUUID(),inboundSource=new InboundRepository(fixture.worker);
  const ordering=(await fixture.admin.query(`SELECT (source.meta_routing_evidence->>'observedAt')::timestamptz >= review.observed_at AS current

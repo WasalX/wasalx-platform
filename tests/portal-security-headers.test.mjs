@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { after, before, test } from "node:test";
+import { pollFor } from "./support/poll-for.mjs";
 
 let origin;
 let server;
@@ -68,12 +69,12 @@ test("trusted HTTPS proxy preserves tenant and platform login without trusting f
   proxy.stdout.on("data", chunk => { output += String(chunk); });
   proxy.stderr.on("data", chunk => { output += String(chunk); });
   try {
-    const deadline = Date.now() + 30_000;
-    while (true) {
-      try { if ((await fetch(`${endpoint}/invitations/accept`)).status === 200) break; } catch { /* server startup */ }
-      assert.ok(Date.now() < deadline && proxy.exitCode === null, output);
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
+    try {
+      await pollFor(async () => {
+        assert.equal(proxy.exitCode, null, output);
+        return (await fetch(`${endpoint}/invitations/accept`).catch(() => null))?.status === 200;
+      }, "Proxy did not become ready", 30_000, 100);
+    } catch (error) { throw new Error("Proxy readiness failed. " + output, { cause: error }); }
     for (const [path, identity] of [["/auth/login", "https://identity.example.test"], ["/platform/auth/login", "https://platform-identity.example.test"]]) {
       for (const host of ["example.test", "evil.example", "evil.example, example.test"]) {
         const response = await fetch(`${endpoint}${path}`, { redirect: "manual", headers: {
@@ -160,18 +161,17 @@ test("Node portal lazily loads every closed ingress route without Worker binding
 });
 
 async function waitForServer() {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (serverExit) throw new Error(`Production server exited before readiness (${JSON.stringify(serverExit)}). ${serverOutput}`);
-    try {
-      const response = await fetch(`${origin}/invitations/accept`);
-      if (response.status === 200) return;
-    } catch (error) {
-      if (error instanceof Error) serverOutput += `\n${error.message}`;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`Production server did not start. ${serverOutput}`);
+  try {
+    await pollFor(async () => {
+      if (serverExit) throw new Error(`Production server exited before readiness (${JSON.stringify(serverExit)}).`);
+      try {
+        return (await fetch(`${origin}/invitations/accept`)).status === 200;
+      } catch (error) {
+        if (error instanceof Error) serverOutput += `\n${error.message}`;
+        return false;
+      }
+    }, "Production server did not become ready", 30_000, 100);
+  } catch (error) { throw new Error("Production server readiness failed. " + serverOutput, { cause: error }); }
 }
 
 async function freePort() {

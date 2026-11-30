@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { boundedCommand, fixtureStderr } from "./support/bounded-command.mjs";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 import { runRoleSuites } from "../scripts/application-e2e-pool.mjs";
@@ -17,7 +18,7 @@ test("two fixture locale lanes run every role once with disjoint ports", async (
     assert.ok(!active.has(port));
     active.set(port, locale); peak = Math.max(peak, active.size);
     calls.push([locale, role, port]);
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await Promise.resolve();
     active.delete(port);
   });
   assert.equal(peak, 4);
@@ -29,7 +30,7 @@ test("two fixture locale lanes run every role once with disjoint ports", async (
 test("parallel role launch failures settle siblings and preserve the full union", async () => {
   const completed = [];
   await assert.rejects(runRoleSuites(["en", "ar"], ["owner", "admin"], 3191, async (locale, role) => {
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await Promise.resolve();
     completed.push(`${locale}/${role}`);
     if (role === "owner") throw new Error(`fixture-${locale}`);
   }), error => {
@@ -45,7 +46,7 @@ test("real platform role sessions remain serial", async () => {
   await runRoleSuites(["en", "ar"], ["owner", "admin"], 65534, async (locale, role, port) => {
     calls.push([locale, role, port]);
     peak = Math.max(peak, ++active);
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await Promise.resolve();
     active--;
   }, false);
   assert.equal(peak, 1);
@@ -63,7 +64,7 @@ test("role pools reject duplicates and invalid ports before launching", async ()
   assert.equal(calls, 0);
 });
 
-test("fixture locale and role combinations have separate registry, log and artifact paths", () => {
+test("fixture locale and role combinations have separate registry, log and artifact paths", async (t) => {
   const env = { ...process.env, WASALX_E2E_LOCALES: "en,ar" };
   delete env.WASALX_E2E_PLATFORM_URL;
   const paths = JSON.parse(execFileSync(process.execPath, [
@@ -72,13 +73,31 @@ test("fixture locale and role combinations have separate registry, log and artif
       process.env.WASALX_E2E_LOCALE=locale; process.env.WASALX_E2E_ROLE=role;
       const {default:config}=await import('./playwright.application.config.ts?'+locale+'-'+role);
       paths.push([config.webServer.env.MINIFLARE_REGISTRY_PATH,config.webServer.env.WRANGLER_LOG_PATH,
-        config.outputDir,config.reporter[1][1].outputFolder]);
+        config.outputDir,config.reporter[1][1].outputFolder,
+        config.reporter.find(([name]) => name === 'json')?.[1].outputFile]);
     } console.log(JSON.stringify(paths));`,
   ], { cwd: new URL("../", import.meta.url), encoding: "utf8", env }));
   for (let index = 0; index < 4; index++) assert.equal(new Set(paths.map(item => item[index])).size, 4);
+  for (const [, , resultsDir, , jsonReport] of paths) assert.equal(jsonReport, join(resultsDir, "report.json"));
+
+  const directory = await mkdtemp(join(tmpdir(), "application-json-report-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  delete env.PLAYWRIGHT_JSON_OUTPUT_FILE;
+  const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
+  const config = fileURLToPath(new URL("../playwright.application.config.ts", import.meta.url));
+  execFileSync(process.execPath, [cli, "test", "--config", config, "--project", "desktop", "--list", "public-site.spec.ts"], {
+    cwd: directory,
+    env: { ...env, WASALX_E2E_LOCALE: "en", WASALX_E2E_ROLE: "tenant_owner" },
+    timeout: 15_000,
+    windowsHide: true,
+  });
+  const reportPath = join(directory, "output", "playwright", "application", "en", "results", "tenant_owner", "report.json");
+  const report = JSON.parse(await readFile(reportPath, "utf8"));
+  assert.deepEqual(report.errors, []);
+  assert(report.suites.some(suite => suite.file === "public-site.spec.ts" && suite.specs.length > 0));
 });
 
-test("Team pass-through logs the failed reused socket and still rejects", async (t) => {
+test("Fixture responses prevent socket reuse and Team pass-through still logs failures", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "team-socket-diagnostics-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const moduleUrl = new URL("./e2e/team-socket-diagnostics.mjs", import.meta.url);
@@ -90,33 +109,40 @@ test("Team pass-through logs the failed reused socket and still rejects", async 
 
       let count = 0;
       const server = createServer((request, response) => {
-        if (++count === 1) response.end();
+        if (++count < 3) response.end();
         else request.socket.destroy();
       });
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
       const { port } = server.address();
+      delete process.env.WASALX_E2E_PLATFORM_URL;
+      delete process.env.WASALX_E2E_REUSE_SERVER;
       process.env.WASALX_E2E_TEAM_SOCKET_PORT = String(port);
       const { fetchTeamPassThrough } = await import(${JSON.stringify(moduleUrl.href)});
-      const url = "http://127.0.0.1:" + port + "/api/team";
+      const origin = "http://127.0.0.1:" + port;
+      const teamUrl = origin + "/api/team";
       const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+      const fetch = (url) => new Promise((resolve, reject) => {
+        get(url, { agent }, (response) => {
+          response.resume();
+          response.once("end", () => resolve({
+            status: response.statusCode,
+            connection: response.headers.connection,
+          }));
+        }).once("error", reject);
+      });
       const route = {
-        request: () => ({ url: () => url }),
-        fetch: () => new Promise((resolve, reject) => {
-          get(url, { agent }, (response) => {
-            response.resume();
-            response.once("end", () => resolve(response.statusCode));
-          }).once("error", reject);
-        }),
+        request: () => ({ url: () => teamUrl }),
+        fetch: () => fetch(teamUrl),
       };
       const page = { isClosed: () => false };
 
       try {
-        const freed = once(agent, "free");
-        assert.equal(await fetchTeamPassThrough(route, page), 200);
-        await freed;
+        const closedResponse = { status: 200, connection: "close" };
+        assert.deepEqual(await fetch(origin + "/api/health"), closedResponse, "fixture responses must prevent socket reuse");
+        assert.deepEqual(await fetchTeamPassThrough(route, page), closedResponse);
         await assert.rejects(fetchTeamPassThrough(route, page), { code: "ECONNRESET" });
-        assert.equal(count, 2);
+        assert.equal(count, 3);
       } finally {
         agent.destroy();
         server.close();
@@ -128,11 +154,11 @@ test("Team pass-through logs the failed reused socket and still rejects", async 
   assert.equal(evidence.pageClosed, false);
   assert.equal(evidence.clientSockets.length, 1);
   const [socket] = evidence.clientSockets;
-  assert.equal(socket.reusedSocket, true);
+  assert.equal(socket.reusedSocket, false);
   assert.ok(Number.isInteger(socket.socketId));
   assert.equal(
     evidence.serverEvents.filter((event) => event.event === "server-request" && event.socketId === socket.socketId).length,
-    2,
+    1,
   );
 });
 

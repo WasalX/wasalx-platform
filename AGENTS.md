@@ -1,7 +1,5 @@
 # WasalX agent instructions
 
-Where this file and the code or configuration disagree, the code wins: fix this file in the same PR.
-
 ## Project facts
 
 - Repos: [WasalX/wasalx-platform](https://github.com/WasalX/wasalx-platform) (trunk `main`) and [WasalX/wasalx-zammad-addon](https://github.com/WasalX/wasalx-zammad-addon). The private [project board](https://github.com/orgs/WasalX/projects/1) holds the Project brief.
@@ -32,19 +30,22 @@ Where this file and the code or configuration disagree, the code wins: fix this 
 
 ## Commands
 
-`corepack enable` and `pnpm install --frozen-lockfile`; then `pnpm run lint`, `pnpm run typecheck`, `pnpm run format:check <paths>`, `pnpm run build`. One test file (fastest): `node --test tests/<file>.test.mjs` after its build prerequisites. Root suite: `pnpm test` (builds the add-on, services and portal; needs Ruby). Full checks run in CI ([Checks](DELIVERY.md#checks)). Local stacks, database, browser and Zammad harness runs: [docs/development.md](docs/development.md).
+`corepack enable` and `pnpm install --frozen-lockfile`. Run `pnpm run lint`, `pnpm run typecheck`, `pnpm run format:check <paths>`, `pnpm test` and `pnpm run build`. After building prerequisites, use `node --test tests/<file>.test.mjs` for one test file. See [development](docs/development.md) for setup and harnesses and [DELIVERY.md](DELIVERY.md#checks) for CI.
+
+Driving the running app: [docs/verification.md](docs/verification.md).
 
 ## Hard limits
 
-1. Tenant data stays isolated. Reason: one organisation must never see another's data. Instead of a cross-tenant query, use shared non-tenant tables or a platform-scoped API. Check: RLS and tenant tests in `pnpm run test:postgres`.
-2. Zammad core is never patched. Reason: patches break on every upgrade. Instead, use package-owned code at verified extension points. Check: the [Zammad compatibility workflow](.github/workflows/zammad-compatibility.yml).
-3. Nothing private enters the public repo: personal names, private hosts and paths, credentials, secrets, real customer or staff data. Reason: the repo and its history are public. Instead, use synthetic fixtures and configuration. Check: `python scripts/public-privacy.py` and the [privacy workflow](.github/workflows/privacy.yml); project agents also run their private pre-push check.
-4. Applied migrations are never edited, and destructive schema changes use expand/contract. Reason: deployed databases already ran them. Instead, add a new migration. Check: migrations are a critical path (one review); a CI check is tracked in #834.
-5. Critical changes merge only after one independent review at the exact head. Reason: they touch production, secrets, personal data or release gates. Fix each finding with a test; the same reviewer re-checks only that push and posts a new verdict. Check: the critical-path verdict step in `ci-gate`.
-6. Tests are never skipped, retried or weakened to get green. Reason: a hidden failure reaches users. Instead, fix the root cause with a test that fails without the fix, a controlled clock and no sleeps; a bug fix shows that test failing before and passing after, and is re-run on `main` after merge. Check: `retries: 0` in the Playwright configs and the quarantine expiry; a CI check for deleted or weakened tests is tracked in #834.
+1. Tenant data stays isolated. For cross-tenant needs, use shared non-tenant tables or a platform-scoped API. Check RLS and isolation with `pnpm run test:postgres`.
+2. Keep Zammad core untouched. Use package-owned code at verified extension points to protect upgrades. Check the [Zammad compatibility workflow](.github/workflows/zammad-compatibility.yml).
+3. Keep personal names, private hosts and paths, credentials, secrets, and real customer or staff data out of public Git history. Use synthetic fixtures and config. Run the private pre-push check and the [privacy workflow](.github/workflows/privacy.yml).
+4. Preserve applied migrations. Add migrations and use expand/contract for destructive changes. CI guards applied migrations.
+5. Critical changes require one independent exact-head review. Test each fix. The same reviewer re-checks a corrective push and posts a new verdict. `ci-gate` enforces the verdict.
+6. Never skip, retry or weaken tests to get green. Use a controlled clock and no sleeps. Show the regression failing before the fix and passing after, then verify on `main`. Check Playwright `retries: 0`, quarantine expiry and the CI guard.
 
 ## Coding rules
 
+- If these instructions disagree with code or configuration, the code wins and this file is fixed in the same PR.
 - One reviewable PR per change, naming its issue, with scope, checks and evidence tied to its head. Keep unrelated changes, secrets, generated artifacts and test evidence out of source commits. Search for something to reuse before adding a module, table, configuration key, workflow or dependency, and say what you searched.
 - Read environment, host and tenant values from configuration. Store business configuration as schema-validated rows, versioned, changed through optimistic concurrency and immutable after activation; reject invalid rows and name the rejected row.
 - Fail closed at tenant, identity, authorization, secret and external-action boundaries. Deny by default on the server and test each role. Validate inputs against their schemas at every trust boundary. Preserve idempotency, durable leases and redacted audit evidence.
@@ -52,6 +53,7 @@ Where this file and the code or configuration disagree, the code wins: fix this 
 - Runtime warnings carry a request or trace ID and identify people and records by ID only.
 - UI work uses Impeccable, checks RTL, and verifies affected operator journeys in a real browser.
 - Trace affected journeys across UI, API, database, workers and integrations, and say whether evidence is simulated, live-provider or deployed. Docs change in the same PR.
+- In Playwright, string `toHaveURL` matches exactly. For patterns, use a regex or `page.waitForURL(glob)`. Run admin writes to tenant tables in a transaction after `SELECT set_config('app.tenant_id', $1, true)`. Inside `page.evaluate`, use `appendChild`.
 
 ## Critical paths
 

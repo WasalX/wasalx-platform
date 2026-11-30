@@ -418,8 +418,8 @@ async function rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep, installPac
 async function readNativeDiagnostic(pending) {
   let timer;
   try {
-    const deadline = new Promise(resolve => {
-      timer = setTimeout(() => resolve(null), 2_000);
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Native diagnostic deadline expired")), 2_000);
       timer.unref();
     });
     return await Promise.race([pending, deadline]);
