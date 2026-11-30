@@ -389,6 +389,8 @@ jobs:
         run: python3 -I -B scripts/dev-install/test_pull_agent.py
       - name: Test sealed dev guest refusals
         run: python3 -I -B scripts/dev-install/test_guest_safety.py
+      - name: Test sealed dev host entries
+        run: python3 -I -B scripts/dev-install/test_native_host.py
       - name: dev-install-dryrun
         run: python3 -I -B scripts/dev-install/test_dryrun.py --container
 
