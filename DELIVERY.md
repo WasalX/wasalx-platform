@@ -112,7 +112,9 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 The `dev` and `stg` deploy gate has two checks. Both environments hold only synthetic data.
 
 1. Verify build provenance with `gh attestation verify` for each image digest to be deployed.
-2. Check for destructive migrations, counting only migrations above the target environment's current revision.
+2. Check migrations above the target environment's current revision against the [reviewed migration ledger](scripts/release/migration-reviewed.json). Admission refuses a pending file that is unlisted, has a different SHA-256, or is marked destructive.
+
+Each control API migration PR adds its ledger entry with the file's SHA-256. The critical-path reviewer attests the destructive flag. CI checks that each file has exactly one matching entry and that every entry names an existing file.
 
 A passing deploy needs no backup, restore proof, full review list, or production-style packet. If a deploy is held, post the cause and expected fix time within the hour.
 

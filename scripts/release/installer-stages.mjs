@@ -101,194 +101,27 @@ export async function assertRepositoryBindMountsReadable(context) {
   assert.equal(failures.length, 0, `repository bind-mount readability refusal: ${failures.join("; ")}`);
 }
 
-
-
-const sqlIdentifier = String.raw`(?:"(?:""|[^"])*"|[A-Z_\u0080-\uffff][A-Z0-9_$\u0080-\uffff]*)`;
-const sqlIdentifierToken = new RegExp(`^${sqlIdentifier}$`, "u");
-const sqlName = id => id.startsWith('"') ? id.slice(1, -1).replaceAll('""', '"') : id.replace(/[A-Z]/gu, letter => letter.toLowerCase());
-
-function routineNameIndex(tokens) {
-  if (tokens[0] !== "CREATE") return -1;
-  const kind = tokens[1] === "OR" && tokens[2] === "REPLACE" ? 3 : 1;
-  return ["FUNCTION", "PROCEDURE"].includes(tokens[kind]) ? kind + 1 : -1;
-}
-
-function callName(tokens, start) {
-  const name = [];
-  for (let i = start; sqlIdentifierToken.test(tokens[i] ?? ""); i += 2) {
-    name.push(sqlName(tokens[i]));
-    if (tokens[i + 1] === "(") return name;
-    if (tokens[i + 1] !== ".") break;
+export function assertReviewedMigrations(migrations, entries, { pendingOnly = false } = {}) {
+  assert.ok(Array.isArray(entries), "invalid reviewed migration ledger");
+  const reviewed = new Map();
+  for (const entry of entries) {
+    const { file, sha256: checksum, destructive } = entry ?? {};
+    assert.ok(typeof file === "string" && /^\d{4}_[a-z0-9_]+\.sql$/u.test(file)
+      && typeof checksum === "string" && /^[0-9a-f]{64}$/u.test(checksum)
+      && typeof destructive === "boolean", `invalid reviewed migration entry: ${file}`);
+    assert.ok(!reviewed.has(file), `duplicate reviewed migration entry: ${file}`);
+    reviewed.set(file, entry);
   }
-  return null;
-}
-
-function calledRoutines(tokens) {
-  const names = [];
-  for (let i = 0; i < tokens.length; i += 1) {
-    if (tokens[i - 1] === "." || ![".", "("].includes(tokens[i + 1])) continue;
-    const name = callName(tokens, i);
-    if (name) names.push(name);
+  for (const { name, checksum_sha256 } of migrations) {
+    const entry = reviewed.get(name);
+    assert.ok(entry, `${name}: unlisted in reviewed migration ledger`);
+    assert.equal(entry.sha256, checksum_sha256, `${name}: reviewed migration SHA-256 mismatch`);
+    if (pendingOnly) assert.ok(!entry.destructive, `${name}: flagged destructive in reviewed migration ledger`);
+    reviewed.delete(name);
   }
-  return names;
-}
-
-// Keep executable bodies available for the scan while masking ordinary SQL literals.
-function migrationStatements(sql, inBody = false) {
-  const token = /\s+|--[^\r\n]*|\/\*|\$\$|\$[a-z_\u0080-\uffff][\w\u0080-\uffff]*\$|[eE]'(?:''|\\[\s\S]|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"|[a-z_\u0080-\uffff][\w$\u0080-\uffff]*|[\s\S]/iy;
-  const statements = [];
-  let tokens = [], body, atomicStart, caseDepth = 0;
-  const holdsCode = () => tokens[0] === "DO" || (routineNameIndex(tokens) >= 0 && tokens.at(-1) === "AS");
-  const finish = () => {
-    if (tokens[0] === "DO") {
-      assert.equal(typeof body, "string", "cannot inspect anonymous migration body");
-      statements.push(...migrationStatements(body, true));
-    } else if (tokens.length) {
-      if (inBody) {
-        if (tokens.includes("EXECUTE")) statements.push({ tokens: ["EXECUTE"] });
-        const start = tokens.findIndex((word, index) =>
-          ["DROP", "TRUNCATE", "DELETE", "ALTER"].includes(word)
-            && (index === 0 || ["BEGIN", "THEN", "ELSE", "LOOP"].includes(tokens[index - 1])));
-        if (start >= 0) tokens = tokens.slice(start);
-      }
-      statements.push({ tokens, body, inBody });
-    }
-    tokens = [];
-    body = undefined;
-  };
-  while (token.lastIndex < sql.length) {
-    const match = token.exec(sql);
-    const [value] = match;
-    if (/^\s|^--/u.test(value)) continue;
-    if (value === "/*") {
-      const comments = /\/\*|\*\//gu;
-      comments.lastIndex = token.lastIndex;
-      let depth = 1;
-      while (depth) {
-        const marker = comments.exec(sql);
-        assert.ok(marker, "unterminated migration comment");
-        depth += marker[0] === "/*" ? 1 : -1;
-      }
-      token.lastIndex = comments.lastIndex;
-    } else if (value.startsWith("$") && value.endsWith("$") && value.length >= 2) {
-      const end = sql.indexOf(value, token.lastIndex);
-      assert.ok(end >= 0, "unterminated migration body");
-      if (atomicStart === undefined) {
-        if (holdsCode()) body = sql.slice(token.lastIndex, end);
-        tokens.push("'literal'");
-      }
-      token.lastIndex = end + value.length;
-    } else if (atomicStart !== undefined) {
-      const word = value.toUpperCase();
-      if (word === "CASE") caseDepth += 1;
-      if (word === "END") {
-        if (caseDepth) caseDepth -= 1;
-        else {
-          body = sql.slice(atomicStart, match.index);
-          atomicStart = undefined;
-        }
-      }
-    } else if (value === ";") {
-      finish();
-    } else {
-      assert.ok(value !== "'" && value !== '"', "unterminated migration literal");
-      if (/^[eE]?'/u.test(value)) {
-        if (holdsCode()) body = value.startsWith("'") ? value.slice(1, -1).replaceAll("''", "'") : null;
-        tokens.push("'literal'");
-      } else {
-        const word = value.startsWith('"') ? value : value.replace(/[a-z]/gu, letter => letter.toUpperCase());
-        if (word === "ATOMIC" && tokens.at(-1) === "BEGIN" && routineNameIndex(tokens) >= 0) atomicStart = token.lastIndex;
-        tokens.push(word);
-      }
-    }
+  if (!pendingOnly) {
+    assert.equal(reviewed.size, 0, `reviewed migration files missing: ${[...reviewed.keys()].join(", ")}`);
   }
-  assert.equal(atomicStart, undefined, "unterminated SQL routine body");
-  finish();
-  return statements;
-}
-
-function destructiveStatements(statements) {
-  const constraintChanges = [];
-  const table = new RegExp(`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${sqlIdentifier}(?: \\. ${sqlIdentifier})*)(?: \\* )? (.*)`, "su");
-  const constraint = new RegExp(`^(ADD|DROP) CONSTRAINT (?:IF EXISTS )?(${sqlIdentifier})(?= |$)(.*)`, "su");
-  const columnChange = new RegExp(`^ALTER (?:COLUMN )?${sqlIdentifier} (?:SET NOT NULL|(?:SET DATA )?TYPE)(?: |$)`, "u");
-  for (const { tokens } of statements) {
-    const statement = tokens.join(" ");
-    if (["DROP", "TRUNCATE", "DELETE", "EXECUTE"].includes(tokens[0])) return tokens[0];
-    if (!["CREATE", "GRANT", "REVOKE", "COMMENT"].includes(tokens[0])
-      && tokens.some((word, index) => word === "DELETE" && tokens[index + 1] === "FROM")) return "DELETE";
-    if (tokens[0] === "ALTER" && tokens.includes("RENAME")) return "RENAME";
-    const relation = table.exec(statement);
-    if (!relation) continue;
-    const actions = relation[2].match(/"(?:""|[^"])*"|[^ ]+/gu) ?? [];
-    let level = 0, action = [];
-    for (const part of [...actions, ","]) {
-      if (part === "(" || part === "[") level += 1;
-      if (part === ")" || part === "]") level -= 1;
-      if (part === "," && level === 0) {
-        const text = action.join(" ");
-        const change = constraint.exec(text);
-        if (change && !/\bCASCADE$/u.test(change[3])) {
-          const qualifiedTable = relation[1].match(new RegExp(sqlIdentifier, "gu")).map(sqlName);
-          constraintChanges.push({ key: JSON.stringify([...qualifiedTable, sqlName(change[2])]), adds: change[1] === "ADD" });
-        } else if (/^DROP(?: |$)/u.test(text)) return "DROP";
-        if (columnChange.test(text)) return "ALTER COLUMN";
-        action = [];
-      } else action.push(part);
-    }
-  }
-  const pending = new Set();
-  for (const { key, adds } of constraintChanges) {
-    if (adds) pending.delete(key);
-    else pending.add(key);
-  }
-  return pending.size ? "DROP CONSTRAINT" : null;
-}
-
-
-export function destructiveMigration(sql) {
-  const routines = [], statements = [];
-  for (const record of migrationStatements(sql)) {
-    const { tokens, body } = record;
-    const index = routineNameIndex(tokens);
-    if (index < 0) {
-      statements.push(record);
-      continue;
-    }
-    const name = callName(tokens, index);
-    assert.ok(name, "cannot inspect migration routine name");
-    const returning = tokens.indexOf("RETURN");
-    const routineStatements = typeof body === "string" ? migrationStatements(body, true) : [];
-    if (returning >= 0) routineStatements.push({ tokens: tokens.slice(returning + 1) });
-    routines.push({
-      name,
-      destructive: body === null || Boolean(destructiveStatements(routineStatements)),
-      calls: routineStatements.flatMap(({ tokens: words }) => calledRoutines(words)),
-    });
-  }
-  const matches = (call, name) => call.at(-1) === name.at(-1)
-    && (call.length === 1 || name.length === 1 || call.join("\0") === name.join("\0"));
-  const callsDestructive = calls => calls.some(call => routines.some(row => row.destructive && matches(call, row.name)));
-  // Calls through another routine in this migration have the same effect.
-  let changed;
-  do {
-    changed = false;
-    for (const row of routines) {
-      if (!row.destructive && callsDestructive(row.calls)) {
-        row.destructive = true;
-        changed = true;
-      }
-    }
-  } while (changed);
-  for (const { tokens, inBody } of statements) {
-    const execute = tokens.indexOf("EXECUTE");
-    if (tokens[0] === "CREATE" && tokens.includes("TRIGGER") && execute >= 0
-        && ["FUNCTION", "PROCEDURE"].includes(tokens[execute + 1])) {
-      if (callsDestructive(calledRoutines(tokens.slice(execute + 2)))) return "destructive trigger routine";
-    } else if ((inBody || tokens.some(word => ["SELECT", "CALL", "PERFORM", "INSERT", "UPDATE"].includes(word)))
-        && callsDestructive(calledRoutines(tokens))) return "destructive routine invocation";
-  }
-  return destructiveStatements(statements);
 }
 
 // Inspect immutable image bytes without application credentials or network access.
@@ -352,17 +185,9 @@ export async function verifyMigrationInputs(context, imageId) {
     assert.ok(ledger.length > 0, "target migration revision is missing");
     assert.deepEqual(ledger, packaged.slice(0, ledger.length).map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })),
       "target migration ledger is not an exact candidate prefix");
-    const reviewed = JSON.parse(await readFile(new URL("./migration-reviewed.json", import.meta.url)));
-    assert.ok(Array.isArray(reviewed) && reviewed.every(entry =>
-      /^\d{4}_[a-z0-9_]+\.sql$/u.test(entry?.file) && /^[0-9a-f]{64}$/u.test(entry.sha256)
-      && typeof entry.reason === "string" && entry.reason.trim()), "invalid reviewed migration list");
-    for (const { name, blob, checksum_sha256 } of packaged.slice(ledger.length)) {
-      // The image verifier hashes the original bytes bound to the candidate Git tree.
-      if (reviewed.some(entry => entry.file === name && entry.sha256 === checksum_sha256)) continue;
-      const sql = await execute("git", ["cat-file", "blob", blob], context.environment);
-      const destructive = destructiveMigration(sql);
-      assert.ok(!destructive, "destructive migration " + name + " (" + destructive + ")");
-    }
+    const reviewed = JSON.parse(await execute("git", ["show",
+      `${context.candidateSha}:scripts/release/migration-reviewed.json`], context.environment));
+    assertReviewedMigrations(packaged.slice(ledger.length), reviewed, { pendingOnly: true });
     return;
   }
   // Check historical bytes, not clean-install/boundary policy (owned by migrate.ts).
