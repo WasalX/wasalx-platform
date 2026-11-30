@@ -418,7 +418,8 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
   assert.match(resolved, /color: var\(--success\);/u, "Resolved uses the success tone, as tenant-ui maps it; violet is for interaction only");
   assert.doesNotMatch(resolved, /accent/u);
   const phone = [...globals.matchAll(/@media\(max-width:760px\)\{(.*)\}/gu)].map((match) => match[1]).join("");
-  assert.match(phone, /\.breadcrumb\{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}\.breadcrumb>:is\(bdi,span\)\{display:none\}/u, "the phone breadcrumb shows only the current page on one line");
+  assert.match(phone, /\.breadcrumb\{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}\.breadcrumb>:is\(bdi,span\)\{position:absolute!important;width:1px!important;height:1px!important;[^}]*clip:rect\(0,0,0,0\)!important;/u, "the phone breadcrumb shows only the current page on one line");
+  assert.doesNotMatch(phone, /\.breadcrumb>[^{]*\{[^}]*display:none/u, "the workspace name stays in the button's accessible name (WCAG 2.5.3)");
   assert.match(phone, /\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*border-bottom:2px solid transparent;[^}]*white-space:nowrap/u, "the phone Settings menu is a one-line tab strip");
   assert.doesNotMatch(globals, /\.settings-nav[^{]*\{display:grid/u, "no Settings menu grid on phones");
   assert.doesNotMatch(globals, /\.profile b \{[^}]*white-space:normal/u, "the signed-in name stays on one line and truncates");
