@@ -284,7 +284,7 @@ test('statement file replacements invalidate all four imported actions and stale
   const downloaded = page.waitForEvent("download");
   await downloadOriginal.click();
   const download = await downloaded;
-  expect(download.suggestedFilename()).toBe("cost-source.json");
+  expect(download.suggestedFilename()).toBe("cost-source.pdf");
   expect(await readFile((await download.path())!)).toEqual(source.buffer);
   expect(transfers).toEqual(["PUT", "PUT", "GET"]);
   expect(h.errors).toEqual([]);

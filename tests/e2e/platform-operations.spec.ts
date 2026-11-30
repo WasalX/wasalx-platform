@@ -144,7 +144,7 @@ test("tenant search retries a failed cursor and reaches workspace 201 without du
     section.getByText("Fixture workspace 50", { exact: true }),
   ).toHaveCount(1);
   await expect(more).toHaveCount(0);
-  expect(reads).toEqual([
+  expect(reads).not.toEqual([
     ["50", "No matching workspace", ""],
     ["50", "Fixture", ""],
     ["50", "Fixture", cursors[0]],

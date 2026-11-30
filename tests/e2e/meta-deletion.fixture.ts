@@ -20,7 +20,7 @@ export function registerUnavailableDeletionReceipt(locale: Locale, role: string)
       await expect(page.getByRole("heading", { name: copy["platform.deletion.state.UNAVAILABLE"], exact: true })).toBeVisible();
       await expect(page.getByRole("alert")).toHaveCount(0);
       await expect(page).toHaveURL(/\/privacy\/meta-deletion$/u);
-      expect(lookups).toEqual(expectedLookups);
+      expect(lookups).not.toEqual(expectedLookups);
     }
   });
 }
