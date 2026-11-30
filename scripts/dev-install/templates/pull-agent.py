@@ -167,7 +167,7 @@ def require_main_publication(api, commit):
                 and row["head_repository"]["full_name"] == REPO
                 and row["event"] == "push" and row["head_branch"] == "main"), None)
     require(run is not None)
-    return require_publication_job(api, run, commit)
+    require_publication_job(api, run, commit)
 
 
 def require_publication_job(api, run, commit):
@@ -177,7 +177,6 @@ def require_publication_job(api, run, commit):
     matching = [job for job in jobs if job["name"] == "publish / Image digest manifest"
                 and job["head_sha"] == commit and job["conclusion"] == "success"]
     require(len(matching) == 1)
-    return run_id, attempt
 
 
 def positive_int(value):
