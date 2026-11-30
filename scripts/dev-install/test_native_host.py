@@ -8,11 +8,13 @@ import os
 from pathlib import Path
 from runpy import run_path
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 from threading import Thread
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -265,6 +267,157 @@ class NativeHostTests(unittest.TestCase):
             'remaining >= PULL_SECONDS, "HOLD_TIME_WINDOW"',
             'True, "HOLD_TIME_WINDOW"',
             check,
+        )
+
+    def test_archive_rejects_unbound_images_and_engine_results(self):
+        ref = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
+        config = "sha256:" + "2" * 64
+        archive = self.packet / "images.tar"
+        manifest = json.dumps(
+            {"images": {"portal": {"pullReference": ref, "configDigest": config}}}
+        ).encode()
+
+        def check(scope, *, refs=None, loaded=config, free=1024, size=b"32\n", token):
+            archive.unlink(missing_ok=True)
+            seen = []
+
+            def engine(argv, _seconds, **options):
+                seen.append(argv[3])
+                match argv[3:5]:
+                    case ["info", _]:
+                        result = str(archive.parent).encode()
+                    case ["image", "inspect"]:
+                        result = loaded.encode() if "{{.Id}}" in argv else size
+                    case ["image", "save"]:
+                        options["stdout"].write(b"image archive")
+                        result = b""
+                    case _:
+                        raise AssertionError("unapproved engine command")
+                return SimpleNamespace(stdout=result, returncode=0)
+
+            with (
+                patch.dict(scope, {"command": engine}),
+                patch("shutil.disk_usage", return_value=SimpleNamespace(free=free)),
+            ):
+                with self.assertRaisesRegex(scope["Hold"], token):
+                    scope["image_archive"](
+                        archive,
+                        {"images": [ref] if refs is None else refs},
+                        manifest,
+                        512,
+                        [13, 20],
+                        {},
+                    )
+            self.assertFalse(archive.exists())
+            self.assertNotIn("pull", seen)
+
+        for label, before, after, options in (
+            (
+                "source",
+                'sorted(images) == offer["images"]',
+                "True",
+                {"refs": [], "token": "HOLD_DEV_DRIVER_IMAGES"},
+            ),
+            (
+                "loaded-config",
+                "actual.stdout.decode().strip() == config",
+                "True",
+                {"loaded": "sha256:" + "3" * 64, "token": "HOLD_DEV_DRIVER_IMAGES"},
+            ),
+            (
+                "archive-space",
+                "shutil.disk_usage(path.parent).free > root_floor + 3 * sum(map(int, sizes))",
+                "True",
+                {"free": 600, "token": "HOLD_ROOT_FLOOR"},
+            ),
+        ):
+            with self.subTest(label=label):
+                self.mutation(
+                    f"archive-{label}",
+                    "native-driver.py",
+                    before,
+                    after,
+                    lambda scope: check(scope, **options),
+                )
+
+    def test_seal_rejects_mismatched_publication_checksum_and_driver(self):
+        work = self.packet.parent
+        sealed = work / "sealed"
+        sealed.mkdir()
+        shutil.copytree(self.packet, sealed / "host")
+        for name in ("staging", "guest", "evidence"):
+            (sealed / name).mkdir()
+        raw = b"candidate evidence"
+        (sealed / "evidence/verified.json").write_bytes(raw)
+        commit = "a" * 40
+        offer = {
+            "commit": commit,
+            "tree": "2" * 40,
+            "run": 17,
+            "attempt": 2,
+            "manifestDigest": "sha256:" + "3" * 64,
+        }
+        evidence = {
+            "verify_receipt": lambda *args, **kwargs: None,
+            "content_digest": lambda value: hashlib.sha256(value).hexdigest(),
+        }
+        seal = {
+            "RECEIPTS": evidence,
+            "SEAL_NAMESPACE": "wasalx-dev-seal",
+            "verify_packet": lambda path, _sums, **kwargs: path.name,
+        }
+        receipt = {
+            "schema": "ot3.wasalx.dev-main-install-seal/v1",
+            "status": "STAGED/SEALED",
+            "commit": commit,
+            "tree": offer["tree"],
+            "run_id": RUN,
+            "receipt": {"prev_hash": evidence["content_digest"](raw)},
+            "publication": {
+                key: offer[key] for key in ("run", "attempt", "manifestDigest")
+            },
+            "sha256": {name: name for name in ("host", "staging", "guest", "evidence")},
+        }
+
+        def check(scope, changed):
+            (sealed / "seal.json").write_text(json.dumps(receipt | changed))
+            with patch.dict(
+                scope, {"private": lambda p: p, "custody": lambda *_: None}
+            ):
+                with self.assertRaisesRegex(scope["Hold"], "HOLD_DEV_DRIVER_SEAL"):
+                    scope["verified_packet"](work, offer, raw, seal)
+
+        for label, changed, before, after in (
+            (
+                "attempt",
+                {"publication": receipt["publication"] | {"attempt": 3}},
+                'receipt["publication"]',
+                '{key: offer[key] for key in ("run", "attempt", "manifestDigest")}',
+            ),
+            (
+                "staging",
+                {"sha256": receipt["sha256"] | {"staging": "changed"}},
+                '== receipt["sha256"][name]',
+                "== name",
+            ),
+        ):
+            with self.subTest(label=label):
+                self.mutation(
+                    f"driver-seal-{label}",
+                    "native-driver.py",
+                    before,
+                    after,
+                    lambda scope: check(scope, changed),
+                )
+
+        installed = sealed / "host/native-driver.py"
+        installed.write_bytes(b"unbound driver")
+        self.mutation(
+            "driver-seal-member",
+            "native-driver.py",
+            '(host / "native-driver.py").read_bytes() == Path(__file__).read_bytes()',
+            "True",
+            lambda scope: check(scope, {}),
         )
 
     def qmp(
