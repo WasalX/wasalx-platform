@@ -101,7 +101,7 @@ components:
 
 # Design System: WasalX
 
-The look-and-feel contract for the WasalX portal. It was derived on 2026-11-22 from main b67ab73: `app/design-system/tokens.css`, `primitives.css`, `primitives.tsx`, `app/globals.css` and the Storybook stories. It describes what ships today, not a redesign. Changes arrive through reviewed pull requests. When this file and the code disagree, the code is the fact and this file is updated.
+The look-and-feel contract for the WasalX portal: what ships, as built from `app/design-system/tokens.css`, `primitives.css`, `primitives.tsx`, `app/globals.css` and the Storybook stories. When this file and the code disagree, the code is the fact and this file is updated.
 
 ## Overview
 

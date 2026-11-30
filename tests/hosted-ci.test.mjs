@@ -433,7 +433,9 @@ test("CI job timeouts are covered by the measured limits", async () => {
       " || matrix.image == 'zammad' && " + zammadPublishTimeout + " || " + matrixTimeout + " }}",
     "publish job limits must match their timing samples",
   );
-  assert.match((await read("DELIVERY.md")).split("\n").find(line => line.startsWith("| §4/§8 ")), /main image publication matrix/u);
+  const timeoutDeviation = (await read("DELIVERY.md")).split("\n")
+    .find(line => line.includes("Measure job durations and cap timeouts from p95 |"));
+  assert.match(timeoutDeviation, /main image publication matrix/u);
 });
 
 test("Storybook selects UI changes and unknown diffs", async (t) => {
