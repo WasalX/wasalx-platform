@@ -1,8 +1,62 @@
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { languageTag } from "../../lib/i18n/locales";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
+
+export function registerAuditPagingJourney(locale: "en" | "ar", role: string) {
+  if (role !== "auditor") return;
+  const timeZone = "America/Los_Angeles";
+  const copy = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
+
+  test.describe("Audit pagination", () => {
+    test.use({ timezoneId: timeZone });
+    test("shows empty activity and reaches row 201 with local timestamps", { tag: "@desktop-only" }, async ({ page }) => {
+      const now = new Date("2026-11-26T03:00:00.000Z");
+      const rows = Array.from({ length: 201 }, (_, index) => ({
+        id: "73000000-0000-4000-8000-" + String(index + 1).padStart(12, "0"),
+        action: "group_workspace.ticket_linked",
+        detail: "Fixture audit entry " + (index + 1),
+        actor_type: "SYSTEM",
+        created_at: new Date(now.getTime() - (index + 1) * 60_000).toISOString(),
+      }));
+      const cursors: (string | null)[][] = [];
+      await page.clock.setFixedTime(now);
+      await page.route(url => url.pathname === "/api/audit", route => {
+        const query = new URL(route.request().url()).searchParams;
+        if (query.get("routine") !== "exclude") return route.fulfill({ json: [] });
+        const id = query.get("cursorId");
+        const offset = id ? rows.findIndex(row => row.id === id) + 1 : 0;
+        cursors.push([id, query.get("cursor")]);
+        return route.fulfill({ json: rows.slice(offset, offset + 100) });
+      });
+
+      await page.goto("/app?view=audit");
+      const scope = page.getByRole("combobox", { name: copy["tenant.audit.scope.label"] });
+      await scope.selectOption("include");
+      await expect(page.getByText(copy["tenant.audit.emptyTitle"], { exact: true })).toBeVisible();
+      await scope.selectOption("exclude");
+      const entries = page.locator(".audit-row");
+      const more = page.getByRole("button", { name: copy["tenant.audit.loadOlder"], exact: true });
+      for (const count of [100, 200]) {
+        await expect(entries).toHaveCount(count);
+        await expect(page.getByText("Fixture audit entry 201", { exact: true })).toHaveCount(0);
+        await more.click();
+      }
+      await expect(entries).toHaveCount(201);
+      await expect(entries.last()).toContainText("Fixture audit entry 201");
+      await expect(more).toHaveCount(0);
+      expect(cursors).toEqual([[null, null], [rows[99].id, rows[99].created_at], [rows[199].id, rows[199].created_at]]);
+
+      const timestamp = rows[200].created_at;
+      const display = new Intl.DateTimeFormat(languageTag(locale), { dateStyle: "medium", timeStyle: "short", timeZone });
+      const time = entries.last().locator("time");
+      await expect(time).toHaveAttribute("datetime", timestamp);
+      await expect(time).toHaveAttribute("title", display.format(new Date(timestamp)));
+    });
+  });
+}
 
 /** Public HTTP fixtures exercise presentation and download; controller projection is tested separately. */
 export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", role: string, info: TestInfo) {

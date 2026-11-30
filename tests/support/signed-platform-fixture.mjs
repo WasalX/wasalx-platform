@@ -1,9 +1,10 @@
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
+import { getMessages } from "../../lib/i18n/messages/index.ts";
 import assert from "node:assert/strict";
 import { fixtureNetwork, fixtureNetworkArgs } from "./ci-fixture-network.mjs";
 import { waitForChildExit } from "./bounded-command.mjs";
 import { pollFor } from "./poll-for.mjs";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { access } from "node:fs/promises";
@@ -132,6 +133,205 @@ export async function withSignedPlatformFixture(run) {
   }
 }
 
+export async function assertSignedSliceFiveJourneys(t, resources, origin) {
+  const { admin, browser, redis, identity } = resources;
+  const roles = ["tenant_owner", "tenant_admin", "supervisor", "agent", "auditor"];
+  const ownerId = "30000000-0000-4000-8000-000000000003";
+  const holdId = randomUUID();
+  await withTenantTransaction(admin, async client => {
+    for (const role of roles.slice(1)) {
+      const id = randomUUID();
+      await client.query(
+        "INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,$2,$3,$4)",
+        [id, "slice-five-" + role, role + "@invitation.test", "Fixture " + role],
+      );
+      await client.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,$3)", [tenantId, id, role]);
+    }
+    await client.query(
+      "INSERT INTO privacy_legal_holds (id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by) VALUES ($1,$2,'REFERENCE','SIGNED-HOLD',$3,'Synthetic retained evidence',$4)",
+      [holdId, tenantId, sha256("SIGNED-HOLD"), ownerId],
+    );
+  });
+
+  const itemId = "82000000-0000-4000-8000-000000000001";
+  const platformRoutes = [
+    ...[
+      "operations/tenants/" + tenantId + "/connections/" + itemId + "/meta-routing-review",
+      ...["prerequisites", "target", "completion"].flatMap(action =>
+        ["", "/resolve"].map(suffix => "operations/tenants/" + tenantId + "/meta/account-transitions/" + itemId + "/review/" + action + suffix),
+      ),
+      "meta-deletion/lookup", "meta-deletion/" + itemId + "/review", "tenants",
+      ...["provisioning/retry", "suspend", "resume"].map(action => "tenants/" + tenantId + "/" + action),
+      "support-access", "support-access/" + itemId + "/cancel", "metering/rates",
+      ...["tariffs", "tariffs/" + itemId + "/activate", "accounts/" + itemId + "/reassess", "statements", "finance-retention",
+        ...["review", "preview", "publish", "reconcile-source", "privacy-review"].map(action => "statements/" + itemId + "/" + action),
+      ].map(path => "meta-costs/tenants/" + tenantId + "/" + path),
+    ].map(path => ["POST", path]),
+    ["PUT", "metering/tenants/" + tenantId + "/quotas/OPEN_CASES"],
+    ["PUT", "meta-costs/tenants/" + tenantId + "/statements/" + itemId + "/source"],
+    ["PATCH", "waha-workers/fixture-operations-worker/mode"],
+  ];
+  const effects = () => admin.query(
+    "SELECT " +
+    "(SELECT to_jsonb(p) FROM retention_policies p WHERE tenant_id=$1) AS policy, " +
+    "(SELECT jsonb_agg(to_jsonb(h) ORDER BY id) FROM privacy_legal_holds h WHERE tenant_id=$1) AS holds, " +
+    "(SELECT count(*) FROM privacy_requests WHERE tenant_id=$1) AS requests, " +
+    "(SELECT count(*) FROM privacy_jobs WHERE tenant_id=$1) AS jobs, " +
+    "(SELECT count(*) FROM bot_flow_operations WHERE tenant_id=$1) AS receipts, " +
+    "(SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND (action LIKE 'privacy.%' OR action='audit.exported')) AS audit",
+    [tenantId],
+  ).then(result => result.rows[0]);
+
+  for (const role of roles) {
+    const tenantContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      identity.profile = role === "tenant_owner" ? "inviter" : "slice-five-" + role;
+      const login = await tenantContext.request.get(origin + "/auth/login?tenant_id=" + tenantId + "&return_to=/app");
+      assert.equal(login.status(), 200);
+      const { value: session } = await storedSession(tenantContext, redis, origin, "wasalx_session", "wasalx:portal:session:");
+      assert.equal(session.tenantId, tenantId);
+      assert.equal(session.role, role);
+      const headers = { origin, "x-wasalx-csrf": session.csrfToken };
+
+      await t.test(role + " cannot write to the platform console with a signed tenant session", async () => {
+        for (const [method, path] of platformRoutes) {
+          const response = await tenantContext.request.fetch(origin + "/api/platform-console/" + path, {
+            method, headers: { ...headers, "idempotency-key": randomUUID() }, data: {},
+          });
+          assert.equal(response.status(), 401, method + " " + path);
+          assert.deepEqual(await response.json(), { error: "Platform sign-in is required" });
+        }
+      });
+
+      if (["supervisor", "agent"].includes(role)) {
+        await t.test(role + " cannot export audit CSV or record an export event", async () => {
+          const before = await effects();
+          const response = await tenantContext.request.get(origin + "/api/audit/export?from=2026-11-25T00:00:00.000Z&to=2026-11-26T00:00:00.000Z&limit=1000");
+          assert.equal(response.status(), 403);
+          assert.equal(response.headers()["content-disposition"], undefined);
+          assert.deepEqual(await effects(), before);
+        });
+      }
+
+      if (role !== "tenant_owner") {
+        await t.test(role + " privacy mutations are denied without a durable effect", async () => {
+          const before = await effects();
+          const policy = {
+            state: "PAUSED", resolvedCaseDays: 91, mediaDays: 91,
+            includeOpenCases: false, unmatchedDiagnosticHours: 24, exportTtlHours: 24,
+            expectedVersion: Number(before.policy.version),
+          };
+          const scope = { scopeType: "REFERENCE", scopeValue: "SIGNED-DENIAL" };
+          const mutations = [
+            ["PUT", "/policy", policy],
+            ["POST", "/holds", { ...scope, reason: "Synthetic unauthorized hold" }],
+            ["POST", "/holds/" + holdId + "/release", {}],
+            ["POST", "/requests", { ...scope, requestType: "DELETE", confirmation: "DELETE" }],
+            ...(role === "tenant_admin" ? [] : [["POST", "/requests", { ...scope, requestType: "EXPORT" }]]),
+          ];
+          for (const [method, path, data] of mutations) {
+            const response = await tenantContext.request.fetch(origin + "/api/privacy" + path, {
+              method, headers: { ...headers, "idempotency-key": randomUUID() }, data,
+            });
+            assert.equal(response.status(), 403, method + " " + path);
+          }
+          assert.deepEqual(await effects(), before);
+        });
+      }
+
+      if (role === "tenant_owner") {
+        await t.test("signed mobile owner creates and releases a hold without submitting blocked deletion", async () => {
+          const page = await tenantContext.newPage();
+          try {
+            const copy = getMessages("en");
+            const reference = "SIGNED-MOBILE-HOLD";
+            await page.clock.setFixedTime(new Date("2026-11-26T12:00:00.000Z"));
+            await page.goto(origin + "/app?view=settings");
+            await page.getByRole("tab", { name: copy["tenant.settings.sections.privacy"], exact: true }).click();
+            await page.getByRole("button", { name: copy["tenant.privacy.action.createHold"], exact: true }).click();
+            const hold = page.getByRole("dialog", { name: copy["tenant.privacy.holdDialog.title"] });
+            await hold.getByRole("combobox").selectOption("REFERENCE");
+            await hold.locator("#privacy-hold-target").fill(reference);
+            await hold.getByRole("textbox", { name: copy["tenant.privacy.table.reason"] }).fill("Synthetic hold evidence");
+            await hold.getByRole("button", { name: copy["tenant.privacy.action.createHold"], exact: true }).click();
+            const row = page.getByRole("row").filter({ hasText: reference });
+            await expect(row).toBeVisible();
+
+            await page.getByRole("button", { name: copy["tenant.privacy.action.requestDeletion"], exact: true }).click();
+            const deletion = page.getByRole("dialog", { name: copy["tenant.privacy.requestDialog.deleteTitle"] });
+            await deletion.locator("#privacy-request-target").fill(reference);
+            const confirmation = deletion.getByRole("textbox", {
+              name: copy["tenant.privacy.requestDialog.confirmationAria"].replace("{phrase}", "DELETE"),
+            });
+            const submit = deletion.getByRole("button", { name: copy["tenant.privacy.action.permanentDelete"], exact: true });
+            await confirmation.fill("DELETE ");
+            await expect(submit).toBeDisabled();
+            await confirmation.fill("DELETE");
+            const before = await effects();
+            const rejected = page.waitForResponse(response =>
+              new URL(response.url()).pathname === "/api/privacy/requests" && response.request().method() === "POST");
+            await submit.click();
+            assert.equal((await rejected).status(), 409);
+            await expect(deletion.getByRole("alert")).toBeVisible();
+            assert.deepEqual(await effects(), before);
+            await deletion.getByRole("button", { name: copy["tenant.privacy.action.cancel"], exact: true }).click();
+            await row.getByRole("button", { name: copy["tenant.privacy.action.release"], exact: true }).click();
+            await page.getByRole("dialog").getByRole("button", { name: copy["tenant.privacy.action.releaseHold"], exact: true }).click();
+            await expect(page.getByText(copy["tenant.privacy.notice.holdReleased"], { exact: true })).toBeVisible();
+            await expect(row.getByRole("button", { name: copy["tenant.privacy.action.release"], exact: true })).toHaveCount(0);
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+          } finally {
+            await page.close();
+          }
+        });
+
+        await t.test("signed privacy target selection returns only the bound display and fingerprint", async () => {
+          const selected = {
+            scope_type: "ZAMMAD_TICKET",
+            display: "#0001042 · Delivery request",
+            selection_sha256: sha256("synthetic-case-1042"),
+          };
+          await withTenantTransaction(admin, async client => {
+            await client.query("UPDATE zammad_instances SET base_url=$2 WHERE tenant_id=$1", [tenantId, identity.origin]);
+            await client.query("UPDATE tenant_settings SET native_membership_sync_enabled=true WHERE tenant_id=$1", [tenantId]);
+            await client.query(
+              "INSERT INTO native_membership_projections (tenant_id,user_id,oidc_subject,email,display_name,role,member_state,revision,zammad_instance_id,native_user_id,applied_revision,sync_state) " +
+              "SELECT $1,u.id,u.oidc_subject,u.email,u.display_name,'tenant_owner','ACTIVE',1,z.id,'42',1,'READY' " +
+              "FROM users u JOIN zammad_instances z ON z.tenant_id=$1 WHERE u.id=$2",
+              [tenantId, ownerId],
+            );
+          });
+          identity.privacyTarget = selected;
+          try {
+            const selection = await tenantContext.request.post(origin + "/api/privacy/target", {
+              headers, data: { scopeType: "ZAMMAD_TICKET", scopeValue: "1042" },
+            });
+            assert.equal(selection.status(), 200);
+            assert.equal(selection.headers()["cache-control"], "private, no-store");
+            assert.deepEqual(await selection.json(), selected);
+          } finally {
+            identity.privacyTarget = undefined;
+          }
+        });
+      }
+    } finally {
+      await tenantContext.close();
+    }
+  }
+}
+
+export async function withTenantTransaction(client, run) {
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
+    await run(client);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
 async function signInPlatform(resources, portalOrigin, context, page) {
   resources.identity.profile = "platform";
   await page.goto(`${portalOrigin}/platform`);
@@ -217,6 +417,30 @@ class IdentityServer {
     const url = new URL(request.url, this.origin);
     if (url.pathname === "/health") return json(response, 200, { status: "ok" });
     if (url.pathname === "/jwks") return json(response, 200, { keys: [this.jwk] });
+    if (this.privacyTarget && request.method === "POST") {
+      const instanceId = "31000000-0000-4000-8000-000000000001";
+      const token = "synthetic-native-privacy-fixture-token";
+      const signingKey = "synthetic-native-privacy-fixture-signing-key";
+      if (url.pathname === "/v1/resolve") {
+        assert.deepEqual(JSON.parse(await body(request)), {
+          reference: "secret://tenants/" + tenantId + "/zammad/service",
+        });
+        return json(response, 200, { instance_id: instanceId, token, jwt_secret: signingKey });
+      }
+      if (url.pathname === "/api/v1/wasalx/portal-workspace") {
+        const envelope = await body(request);
+        const message = JSON.parse(envelope);
+        assert.equal(message.tenant_id, tenantId);
+        assert.equal(message.instance_id, instanceId);
+        assert.equal(message.actor.subject, "inviter-subject");
+        assert.equal(message.operation, "PRIVACY_TARGET");
+        assert.deepEqual(message.input, { scope_type: "ZAMMAD_TICKET", reference: "1042" });
+        assert.equal(request.headers.authorization, "Token token=" + token);
+        const signed = [message.purpose, "POST", url.pathname, request.headers["x-wasalx-timestamp"], envelope].join("\n");
+        assert.equal(request.headers["x-wasalx-signature"], createHmac("sha256", signingKey).update(signed).digest("hex"));
+        return json(response, 200, { ...this.privacyTarget, scope_value: "42" });
+      }
+    }
     if (url.pathname === "/authorize") {
       if (url.searchParams.get("client_id") === "wasalx-platform-portal") {
         assert.equal(url.searchParams.get("prompt"), "login");
@@ -274,6 +498,10 @@ class IdentityServer {
 }
 
 function identityFor(profile) {
+  if (/^slice-five-(tenant_admin|supervisor|agent|auditor)$/u.test(profile)) {
+    const role = profile.slice("slice-five-".length);
+    return { subject: profile, email: role + "@invitation.test", name: "Fixture " + role };
+  }
   if (profile === "inviter") return { subject: "inviter-subject", email: "owner@invitation.test", name: "Invitation Owner" };
   if (profile === "revocation-invitee") return { subject: "revocation-invitee", email: "revocation@invitation.test", name: "Revocation Invitee" };
   if (profile === "platform") return { subject: "platform-operator-subject", email: "operator@platform.test", name: "Platform Operator" };
