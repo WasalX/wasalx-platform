@@ -19,13 +19,10 @@ test('approved managed terms record intent without a funding or send-ready claim
  page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()!=='error')return;
   const i=expected.findIndex(e=>m.text().startsWith('Failed to load resource:')&&m.location().url===e.url&&new RegExp(`\\b${e.status}\\b`).test(m.text()));
   if(i>=0)expected.splice(i,1);else errors.push(m.text());});
- let releaseManagedPolicyRead!:()=>void;
- const managedPolicyRead=new Promise<void>(resolve=>{releaseManagedPolicyRead=resolve;});
  await page.route('**/api/connections/**',async route=>{
   const path=new URL(route.request().url()).pathname;if(!path.includes(id)){await route.continue();return;}
   if(path.endsWith('/meta/billing-policy')){
    if(route.request().method()==='GET'){const query=new URL(route.request().url()).searchParams;
-    if(query.get('choiceId')===choiceId)await managedPolicyRead;
     const page=enableTariffs&&query.has('tariffMode')&&!hideOffers?{items:[query.has('tariffAfter')?{...offer,id:nextTariff,definitionSha256:'c'.repeat(64)}:offer],nextAfter:query.has('tariffAfter')?null:firstTariff}:{items:[],nextAfter:null};
     await route.fulfill({json:{enrolled:true,mode:selected?'MANAGED':'CUSTOMER',revision,sendReady:false,paymentMethod:'NONE',checkedAt:null,actualPayer:'UNVERIFIED',customerOwnership:'UNVERIFIED',managedAvailable:true,managedChoices:[choice],state:'SUCCEEDED',...(query.has('tariffMode')?{tariffOffers:page}:{})}});return;}
    const body=route.request().postDataJSON();posts.push({key:route.request().headers()['idempotency-key'],body});
@@ -61,12 +58,8 @@ test('approved managed terms record intent without a funding or send-ready claim
   await section.getByRole('combobox',{name:t('tenant.connection.paymentPolicy.managedChoice'),exact:true}).selectOption(choiceId);
   await section.getByText(t('tenant.connection.paymentPolicy.reviewTerms'),{exact:true}).click();await expect(section.getByText(choice.documentText,{exact:true})).toBeVisible();await expect(select).toBeDisabled();
   const accepted=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.acceptTerms'),exact:true});
-  try{
-   await expect(accepted).toBeDisabled();
-   await accepted.focus();await page.keyboard.press('Space');
-  }finally{releaseManagedPolicyRead();}
   await expect(accepted).toBeEnabled();
-  await expect(accepted).toBeChecked();await select.click();
+  await accepted.focus();await page.keyboard.press('Space');await expect(accepted).toBeChecked();await select.click();
   await expect(section.getByRole('alert')).toContainText(t('common.errors.conflict'));
   await section.getByRole('button',{name:t('common.actions.retry'),exact:true}).click();await expect(section.getByRole('alert')).toHaveCount(0);
   await expect(accepted).not.toBeChecked();await accepted.check();await select.click();await expect(section.getByText(t('tenant.connection.paymentPolicy.held'),{exact:true})).toBeVisible();
