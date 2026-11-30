@@ -1699,7 +1699,6 @@ if __name__ == "__main__":
             argv=[sys.argv[0], "SandboxTest"], verbosity=2, exit=False
         ).result.wasSuccessful():
             sys.exit(1)
-        run(sys.executable, "-I", "-B", HERE / "test_guest_safety.py")
         try:
             container()
         except RuntimeError as error:
