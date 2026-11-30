@@ -16,8 +16,10 @@ and prove health, including after an interrupted run. The [overlay
 install and discard](#start-the-install-on-dev) supplies the rollback boundary.
 Keep the guard, held-service checks and action-time preimages in that path.
 
-The agent calls the configured local executable as `install <candidate-dir>` or
-`recover <candidate-dir>`. The directory contains `candidate.json` and
+The agent calls the configured local executable as
+`install <candidate-dir> --target dev` or `recover <candidate-dir> --target dev`.
+The adapter requires this target and forwards it to every hosted installer
+stage, including preflight. The directory contains `candidate.json` and
 `images-manifest.json`. The installer binds the exact commit, tree and
 manifest checksum before executing candidate code or loading images. It uses
 stderr for private diagnostics and emits one terminal line on stdout.
@@ -36,6 +38,8 @@ files from `records/` to the App relay in observation order. The relay records
 the deployment and opens a private Bug for Delivery on failure.
 Interrupted runs recover before discovery resumes. If the previous build's
 health cannot be established, the active transaction stays fenced.
+After each tick the agent removes candidate work directories and their caches,
+keeping the last healthy candidate and the directory needed by any active recovery.
 
 To clear `RECOVERY_REQUIRED`, pause deploy ticks, retain the journal and prove
 which exact commit is installed and healthy. Atomically set `last-good.json`
