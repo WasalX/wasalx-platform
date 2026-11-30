@@ -16,8 +16,10 @@ and prove health, including after an interrupted run. The [overlay
 install and discard](#start-the-install-on-dev) supplies the rollback boundary.
 Keep the guard, held-service checks and action-time preimages in that path.
 
-The agent calls the configured local executable as `install <candidate-dir>` or
-`recover <candidate-dir>`. The directory contains `candidate.json` and
+The agent calls the configured local executable as
+`install <candidate-dir> --target dev` or `recover <candidate-dir> --target dev`.
+The adapter requires this target and forwards it to every hosted installer
+stage, including preflight. The directory contains `candidate.json` and
 `images-manifest.json`. The installer binds the exact commit, tree and
 manifest checksum before executing candidate code or loading images. It uses
 stderr for private diagnostics and emits one terminal line on stdout.

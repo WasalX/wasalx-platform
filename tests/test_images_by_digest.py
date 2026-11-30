@@ -848,6 +848,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             ("push exhausted", [failure] * 3, 3, 0, [10, 20], False),
             ("digest becomes visible", [pushed, missing, inspected, *signing], 1, 2, [10], True),
             ("digest remains missing", [pushed, missing, missing, missing], 1, 3, [10, 20], False),
+            ("read-back timeout recovers",
+             [pushed, subprocess.TimeoutExpired(inspect, 20), inspected, *signing], 1, 2, [10], True),
             ("different digest fails immediately", [pushed, wrong_digest], 1, 1, [], False),
         ]
         for name, results, push_count, inspect_count, delays, published in cases:
@@ -871,7 +873,13 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     self.assertFalse(path.with_suffix(".json.predicate.json").exists())
                     self.assertEqual(run.call_count, push_count + inspect_count)
             commands = [call.args[0] for call in run.call_args_list]
-            self.assertEqual(commands[:push_count + inspect_count], [command] * push_count + [inspect] * inspect_count)
+            self.assertEqual(commands[:push_count], [command] * push_count)
+            read_back = mock.call(inspect, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+            self.assertEqual(run.call_args_list[push_count:push_count + inspect_count], [read_back] * inspect_count)
+            self.assertEqual(
+                logs.getvalue().count("Published image manifest is not yet visible; retrying"),
+                results[:-1].count(missing),
+            )
             self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
             push_failures = results.count(failure)
             for attempt in range(1, push_failures + 1):

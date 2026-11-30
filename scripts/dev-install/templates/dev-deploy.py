@@ -181,7 +181,8 @@ class Deployment:
     def invoke(self, action, candidate):
         work = self.state / candidate["id"]
         try:
-            return command([self.driver, action, work], work, 14_400).strip()
+            args = [self.driver, action, work, "--target", "dev"]
+            return command(args, work, 14_400).strip()
         except COMMAND_ERRORS:
             return None
 

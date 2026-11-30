@@ -280,7 +280,7 @@ phase fixture 30s python3 scripts/release/generate-simulation-env.py "$PWD" "$fu
   scripts/contracts/waha-simulation-server.mjs --installer-rehearsal
 stage=(--env-file "$full_env" --project-name "$project" --rehearsal-main "$MAIN_SHA" --local-registry "$registry")
 manifest_hash=$(sha256sum "$work/images-manifest.json" | cut -d ' ' -f 1)
-hosted=(--hosted-images "$work/images-manifest.json" --hosted-images-sha256 "$manifest_hash"
+hosted=(--target dev --hosted-images "$work/images-manifest.json" --hosted-images-sha256 "$manifest_hash"
   --hosted-trusted-root "$TRUSTED_ROOT")
 installer=(node scripts/release/installer-stages.mjs)
 phase fresh-preflight 2m "${installer[@]}" preflight "${stage[@]}" --capture-preimage

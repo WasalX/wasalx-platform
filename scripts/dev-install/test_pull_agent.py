@@ -143,6 +143,19 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertFalse(self.subject.good.exists())
         self.assertFalse(self.subject.active.exists())
 
+    def test_native_adapter_always_receives_the_dev_target(self):
+        candidate = {"id": self.identifier}
+        work = self.state / self.identifier
+        invoke = self.subject.invoke
+        for action in ("install", "recover"):
+            with self.subTest(action=action):
+                run = Mock(return_value=b"DEV_DEPLOY_HEALTHY\n")
+                with patch.dict(invoke.__globals__, {"command": run}):
+                    self.assertEqual(invoke(action, candidate), b"DEV_DEPLOY_HEALTHY")
+                run.assert_called_once_with(
+                    [self.subject.driver, action, work, "--target", "dev"], work, 14_400
+                )
+
     def test_interrupted_install_recovers_before_discovery(self):
         candidate = {"id": self.identifier, "commit": COMMIT, "previousCommit": MOVED}
         self.module["record"](self.subject.active, candidate)
