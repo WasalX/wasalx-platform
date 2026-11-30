@@ -63,7 +63,7 @@ Driving the running app: [docs/verification.md](docs/verification.md).
 
 - Migrations are additive and compatible, tested for existing-data upgrade, tenant isolation, failure recovery and rollback (see hard limit 4).
 - Before changing persistent data, confirm its tenancy and recovery path and verify a restorable backup. Destructive operations on real data need the owner's approval. Tests use synthetic fixtures and disposable infrastructure.
-- Personal data held: staff identity and sessions, customer contacts, messages and media references, privacy records, WhatsApp data-deletion receipts, help-desk and identity-provider data, object storage and backups, data sent to outside processors, and logs. Resolved cases, media and group history are kept 1 to 3,650 days (default 90) per tenant; exports expire within 168 hours. Where each lives, how long it is kept and how it is deleted: [docs/personal-data.md](docs/personal-data.md).
+- Personal data, where it lives, how long it is kept and how it is deleted: [docs/personal-data.md](docs/personal-data.md). Resolved cases, media and group history are kept 1 to 3,650 days (default 90) per tenant; exports expire within 168 hours.
 
 ## Privacy
 

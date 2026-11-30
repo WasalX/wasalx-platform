@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard v1.29.18.
+Follows engineering standard v1.29.27.
 
 WasalX Delivery owns this document, releases, deploys, rollback, and alerts. See [Test policy](#test-policy) for QA and CI ownership.
 
@@ -171,7 +171,7 @@ For job timeout samples, use successful first attempts from main pushes, merge g
 | CI cost | Zero. Changes that would incur charges require owner approval. |
 | Portal page budgets | The page budgets in [DESIGN.md](DESIGN.md#speed): `/app` first-load JavaScript, LCP, INP and CLS. Misses become board items. |
 
-In the daily Delivery check, report p50 and p95 changed lines across the last 100 merged PRs per repository. Exclude files marked `linguist-generated`.
+Keep each PR to one reviewable change. In the daily Delivery check, report p50 and p95 changed lines across the last 100 merged PRs per repository, excluding files marked `linguist-generated`. Keep p95 at or below 1,000 changed lines. If a PR exceeds 1,000 changed lines, explain in its description why it cannot be split. CI warns when a PR exceeds 1,000 changed lines.
 
 The `portal-integration` job enforces the `/app` JavaScript budget. Keep the other performance targets independent of the merge result and address misses through the board.
 
