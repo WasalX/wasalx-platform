@@ -31,11 +31,16 @@ stderr for private diagnostics and emits one terminal line on stdout.
 
 Each result is written atomically to the private state directory as a
 versioned receipt. It includes the source commit, run attempt, any verified
-digest references, and the outcome. The agent emits the retained receipt as
-one JSON line on stdout. The custody process passes it to the App relay, which
-records the deployment and opens a private Bug for Delivery on failure.
+digest references, and the outcome. The custody process passes unacknowledged
+files from `records/` to the App relay in observation order. The relay records
+the deployment and opens a private Bug for Delivery on failure.
 Interrupted runs recover before discovery resumes. If the previous build's
 health cannot be established, the active transaction stays fenced.
+
+To clear `RECOVERY_REQUIRED`, pause deploy ticks, retain the journal and prove
+which exact commit is installed and healthy. Atomically set `last-good.json`
+to `{"commit":"<verified commit>"}` in the agent's state directory, then remove
+`active.json` and resume ticks. Keep the terminal receipt.
 
 Keep the service, credential configuration and installer command in the
 private deployment configuration. The custody process supplies a short-lived

@@ -119,7 +119,7 @@ Each control API migration PR adds its ledger entry with the file's SHA-256. The
 
 A passing deploy needs no backup, restore proof, full review list, or production-style packet. If a deploy is held, post the cause and expected fix time within the hour.
 
-- The custody process gives dev a short-lived Actions read credential and passes its one-line journal receipt to the App relay. The relay opens a private Bug for failed attempts and dispatches the [recording workflow](.github/workflows/deploy.yml) to create the GitHub `dev` deployment with the exact commit, verified digests, and terminal status.
+- The custody process gives dev a short-lived Actions read credential and passes unacknowledged receipt files to the App relay in observation order. The relay opens a private Bug for failed attempts and dispatches the [recording workflow](.github/workflows/deploy.yml) to create the GitHub `dev` deployment with the exact commit, verified digests, and terminal status.
 - The owner is the `prod` environment's required reviewer and approves each production deployment there. Only that approval gives GO to release a deployment to production.
 - The [dev deployment agent](scripts/dev-install/README.md#unattended-dev-deploys) checks for the newest green main publication and deploys it through the local installer. It records the exact commit, image digests, and terminal outcome for each attempt.
 - Before changing production state, verify the backup is restorable and retain the previous installed state. Run health checks after replacement and record health and recovery evidence for production.
@@ -128,7 +128,7 @@ A passing deploy needs no backup, restore proof, full review list, or production
 
 - A Redis minor upgrade can raise the on-disk RDB format. An older Redis image cannot read data written in the newer format. In production, restore a pre-upgrade Redis backup before starting the older image.
 - **dev** — The agent asks the local installer to restore the last good build on failure and requires a healthy readback before it continues. Use the [installer runbook](scripts/dev-install/README.md) to resolve an unverified recovery.
-- **Staging and production** — Redeploy the digests in `images-manifest.json` from the last good release for that environment through its deploy gate. A `prod` dispatch waits for the `prod` reviewer's approval. Use a release candidate tag for `stg` and a stable tag for `prod`. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. Set `environment` to `stg` or `prod` and use the same last good tag for the dispatch ref and the `ref` input. Omit the DEV-only receipt code. Run the health checks. For production, retain the result with the deployment record. See the [release procedure](docs/release.md).
+- **Staging and production** — Redeploy the digests in `images-manifest.json` from the last good release for that environment through its deploy gate. A `prod` dispatch waits for the `prod` reviewer's approval. Use a release candidate tag for `stg` and a stable tag for `prod`. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. Set `environment` to `stg` or `prod` and use the same last good tag for the dispatch ref and the `ref` input. Run the health checks. For production, retain the result with the deployment record. See the [release procedure](docs/release.md).
 
   ```bash
   gh workflow run deploy.yml --ref "$tag" -f environment="$environment" -f ref="$tag"

@@ -10,8 +10,6 @@ from pathlib import Path
 from runpy import run_path
 import subprocess
 import sys
-from time import time
-from urllib.error import URLError
 from zipfile import BadZipFile, ZipFile
 
 
@@ -23,7 +21,7 @@ ATTEMPT = "images-manifest-attempt.json"
 RUNS = "/actions/workflows/ci.yml/runs?status=success&event=push&branch=main&per_page=5"
 LIMIT = 1024 * 1024
 COMMAND_ERRORS = (subprocess.SubprocessError, OSError, ValueError)
-GATE_ERRORS = COMMAND_ERRORS + (KeyError, TypeError, BadZipFile, PULL["Pending"])
+GATE_ERRORS = (ValueError, KeyError, TypeError, BadZipFile, PULL["Pending"])
 
 
 def record(path, data):
@@ -135,8 +133,8 @@ def verify_manifest(work, source, token):
     )
     path = work / ASSET
     PULL["durable_replace"](path, raw)
-    refs = json.loads(
-        command(
+    try:
+        refs = command(
             [
                 "node",
                 KIT / "scripts/dev-install/pull-verify.mjs",
@@ -148,8 +146,9 @@ def verify_manifest(work, source, token):
             work,
             30,
         )
-    )
-    return sorted(refs)
+    except subprocess.CalledProcessError as error:
+        raise ValueError("verified image manifest is invalid") from error
+    return sorted(json.loads(refs))
 
 
 class Deployment:
@@ -170,7 +169,7 @@ class Deployment:
             record(self.good, {"commit": candidate["commit"]})
         if result != "RECOVERY_REQUIRED" and self.active.exists():
             self.active.unlink()
-        print(path.read_text(encoding="utf-8"), flush=True)
+        print(result, flush=True)
 
     def invoke(self, action, candidate):
         work = self.state / candidate["id"]
@@ -265,15 +264,8 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return 0
-            budget = state / "backoff-until"
-            if budget.exists() and time() < int(budget.read_text()):
-                return 0
-            try:
-                Deployment(PULL["GitHub"](), state, args.driver, token, baseline).tick()
-            except PULL["RateLimit"] as error:
-                PULL["durable_replace"](budget, str(error.until).encode())
-                print("RATE_LIMIT", file=sys.stderr, flush=True)
-    except (OSError, ValueError, TypeError, KeyError, PULL["Pending"], URLError):
+            Deployment(PULL["GitHub"](), state, args.driver, token, baseline).tick()
+    except COMMAND_ERRORS + (TypeError, KeyError, PULL["Pending"], PULL["RateLimit"]):
         print("DEV_DISCOVERY_FAILED", file=sys.stderr)
         return 1
     return 0
