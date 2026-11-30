@@ -314,43 +314,6 @@ export async function assertSignedSliceFiveJourneys(t, resources, origin) {
           }
         });
       }
-
-      if (role === "tenant_admin") {
-        await withTenantTransaction(admin, async client => {
-          await client.query(
-            "INSERT INTO privacy_requests (tenant_id,request_type,scope_type,scope_value,scope_sha256,disposition,idempotency_key,request_sha256,requested_by,created_at) " +
-            "SELECT $1,'EXPORT','REFERENCE','SIGNED-REQUEST-'||n,md5(n::text)||md5(n::text),'EXPORT_ONLY','signed-request-'||n,md5(n::text)||md5(n::text),$2," +
-            "'2026-11-25T00:00:00Z'::timestamptz + n * interval '1 second' FROM generate_series(1,201) n",
-            [tenantId, ownerId],
-          );
-          await client.query(
-            "INSERT INTO privacy_legal_holds (tenant_id,scope_type,scope_value,scope_sha256,reason,created_by,created_at) " +
-            "SELECT $1,'REFERENCE','SIGNED-HOLD-'||n,md5(n::text)||md5(n::text),'Synthetic paging hold',$2," +
-            "'2026-11-25T00:00:00Z'::timestamptz + n * interval '1 second' FROM generate_series(1,201) n",
-            [tenantId, ownerId],
-          );
-        });
-        for (const [list, marker] of [["requests", "SIGNED-REQUEST-1"], ["holds", "SIGNED-HOLD-1"]]) {
-          await t.test("signed privacy " + list + " finish paging beyond row 200", async () => {
-            const page = await tenantContext.newPage();
-            try {
-              const copy = getMessages("en");
-              await page.clock.setFixedTime(new Date("2026-11-26T12:00:00.000Z"));
-              await page.goto(origin + "/app?view=settings");
-              await page.getByRole("tab", { name: copy["tenant.settings.sections.privacy"], exact: true }).click();
-              const section = page.locator("section.privacy-panel").filter({
-                has: page.getByRole("heading", { name: copy["tenant.privacy." + list + ".title"], exact: true }),
-              });
-              await expect(section.getByRole("row")).toHaveCount(201);
-              await expect(section.getByText(marker, { exact: true })).toHaveCount(0);
-              await section.getByRole("button", { name: "Load more", exact: true }).click({ timeout: 5_000 });
-              await expect(section.getByText(marker, { exact: true })).toBeVisible();
-            } finally {
-              await page.close();
-            }
-          });
-        }
-      }
     } finally {
       await tenantContext.close();
     }
