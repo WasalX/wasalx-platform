@@ -22,7 +22,7 @@ const tenantB = "20000000-0000-4000-8000-000000000002";
 const connectionA = "11000000-0000-4000-8000-000000000001";
 const connectionB = "22000000-0000-4000-8000-000000000002";
 
-test("one OIDC subject switches between isolated tenant sessions fail closed", { timeout: 240_000 }, async () => {
+test("one OIDC subject switches between isolated tenant sessions fail closed", { timeout: 240_000 }, async (t) => {
   const suffix = `${process.pid}-${Date.now()}`;
   const pgName = `wasalx-mt-pg-${suffix}`;
   const redisName = `wasalx-mt-redis-${suffix}`;
@@ -188,6 +188,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     });
     await context.close();
     await assertSliceOneRoutes(resources, portalOrigin);
+    await assertSignedTeamRoutes(t, resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
   } catch (error) {
@@ -451,6 +452,149 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
         await context.close();
       }
     }
+  }
+}
+
+async function assertSignedTeamRoutes(t, { admin, browser, redis }, origin) {
+  const actor = "30000000-0000-4000-8000-000000000003";
+  await t.test("signed Team read follows both cursors beyond 200 rows to the final page", async () => {
+    const updatedAt = "2026-11-28T00:30:00.000Z";
+    const expiresAt = "2026-12-05T00:15:00.000Z";
+    await admin.query(`
+      INSERT INTO users (oidc_subject,email,display_name)
+      SELECT 'team-page-'||n,'team-page-'||n||'@example.test','Team page '||lpad(n::text,3,'0')
+        FROM generate_series(1,201) AS sequence(n)
+    `);
+    await admin.query(`
+      INSERT INTO tenant_memberships (tenant_id,user_id,role,updated_at)
+      SELECT $1,id,'agent',$2::timestamptz FROM users WHERE oidc_subject LIKE 'team-page-%'
+    `, [tenantA, updatedAt]);
+    await admin.query(`
+      INSERT INTO tenant_invitations
+        (id,tenant_id,email,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256,created_at)
+      SELECT ('23000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,$1,
+             'paged-invite-'||n||'@example.test','agent',lpad(n::text,64,'0'),$2::timestamptz,$3,
+             'team-page-'||n,lpad(n::text,64,'0'),$4::timestamptz
+        FROM generate_series(1,201) AS sequence(n)
+    `, [tenantA, expiresAt, actor, updatedAt]);
+    const context = await browser.newContext();
+    try {
+      const login = await context.request.get(`${origin}/auth/login?tenant_id=${tenantA}&return_to=/app`);
+      assert.equal(login.status(), 200);
+      const { value: session } = await portalSession(context, redis, origin);
+      assert.equal(session.tenantId, tenantA);
+      assert.equal(session.role, "tenant_owner");
+
+      const response = await context.request.get(`${origin}/api/team`);
+      assert.equal(response.status(), 200);
+      const { members, invitations } = await response.json();
+      assert.deepEqual(members.map(({ email }) => email), [
+        "owner@example.test",
+        ...Array.from({ length: 201 }, (_, index) => `team-page-${index + 1}@example.test`),
+      ]);
+      assert.deepEqual(invitations.map(({ email }) => email),
+        Array.from({ length: 201 }, (_, index) => `paged-invite-${201 - index}@example.test`));
+      assert.equal(members.at(-1).updated_at, updatedAt);
+      assert.equal(invitations.at(-1).expires_at, expiresAt);
+    } finally {
+      await context.close();
+    }
+  });
+
+  const { rows: [owner] } = await admin.query(
+    "SELECT id,user_id,version FROM tenant_memberships WHERE tenant_id=$1 AND role='tenant_owner'",
+    [tenantB],
+  );
+  const memberUser = randomUUID();
+  await admin.query(
+    "INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,'team-member','team-member@example.test','Team Fixture Member')",
+    [memberUser],
+  );
+  const { rows: [member] } = await admin.query(
+    "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'agent') RETURNING id,version",
+    [tenantB, memberUser],
+  );
+  const { rows: pending } = await admin.query(`
+    INSERT INTO tenant_invitations
+      (tenant_id,email,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256)
+    VALUES ($1,'pending-owner@example.test','tenant_owner',$2,now()+interval '1 day',$4,'team-owner',$2),
+           ($1,'pending-agent@example.test','agent',$3,now()+interval '1 day',$4,'team-agent',$3)
+    RETURNING id,role,version
+  `, [tenantB, createHash("sha256").update("pending-team-owner").digest("hex"),
+    createHash("sha256").update("pending-team-agent").digest("hex"), owner.user_id]);
+  const tables = [
+    "tenant_memberships", "tenant_invitations", "tenant_invitation_email_outbox",
+    "tenant_settings", "native_membership_projections", "audit_events",
+  ];
+  const readEffects = async () => (await admin.query(`SELECT ${tables.map(table =>
+    `(SELECT md5(COALESCE(jsonb_agg(to_jsonb(effect) ORDER BY to_jsonb(effect)), '[]')::text)
+        FROM ${table} effect WHERE tenant_id=$1) AS ${table}`).join(",")}`, [tenantB])).rows[0];
+
+  for (const role of ["tenant_admin", "supervisor", "agent", "auditor"]) {
+    await t.test(`signed Team writes denied to ${role} leave tenant state unchanged`, async (subtest) => {
+      assert.equal((await admin.query(
+        "UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3",
+        [role, tenantB, actor],
+      )).rowCount, 1);
+      const context = await browser.newContext();
+      try {
+        const login = await context.request.get(`${origin}/auth/login?tenant_id=${tenantB}&return_to=/app`);
+        assert.equal(login.status(), 200);
+        const { value: session } = await portalSession(context, redis, origin);
+        assert.equal(session.tenantId, tenantB);
+        assert.equal(session.role, role);
+
+        const adminRole = role === "tenant_admin";
+        const target = adminRole ? owner : member;
+        const invite = pending.find(({ role }) => role === (adminRole ? "tenant_owner" : "agent"));
+        const invitations = "/api/team/invitations";
+        const targetPath = `/api/team/members/${target.id}`;
+        const access = "/api/team/workspace-access";
+        const workspaceDenial = "Only a workspace owner can link native accounts";
+        const ownerDenial = "Tenant administrators cannot change owner access";
+        const writes = [
+          ["POST", invitations, "team:invite", { email: "denied-invite@example.test", role: invite.role, expiresInDays: 7 }, "Tenant administrators cannot invite owners"],
+          ["POST", `${invitations}/${invite.id}/resend`, "team:invite", { expiresInDays: 7 }, "Tenant administrators cannot manage owner invitations"],
+          ["POST", `${invitations}/${invite.id}/revoke`, "team:invite", { expectedVersion: Number(invite.version) }, "Tenant administrators cannot manage owner invitations"],
+          ["PATCH", targetPath, "team:write", { role: "supervisor", state: "SUSPENDED", expectedVersion: Number(target.version) }, ownerDenial],
+          ["DELETE", targetPath, "team:write", { expectedVersion: Number(target.version) }, ownerDenial],
+          ["POST", access, "team:write", { action: "enable" }, workspaceDenial],
+          ["POST", access, "team:write", { action: "reconcile", userId: memberUser, expectedRevision: 1, prerequisiteChange: "Fixture prerequisite changed" }, workspaceDenial],
+        ];
+        if (adminRole) {
+          writes.push(["PATCH", `/api/team/members/${member.id}`, "team:write",
+            { role: "tenant_owner", state: "ACTIVE", expectedVersion: Number(member.version) }, ownerDenial]);
+        }
+        const write = (method, path, data) => context.request.fetch(`${origin}${path}`, {
+          method, data,
+          headers: { origin, "content-type": "application/json", "x-wasalx-csrf": session.csrfToken, "idempotency-key": randomUUID() },
+        });
+        const before = await readEffects();
+        for (const [method, path, permission, data, adminError] of writes) {
+          const response = await write(method, path, data);
+          const label = `${role} ${method} ${path}`;
+          assert.equal(response.status(), 403, label);
+          assert.equal((await response.json()).error, adminRole ? adminError : `Role ${role} lacks ${permission}`, label);
+          assert.deepEqual(await readEffects(), before, `${label} wrote tenant state`);
+        }
+        if (adminRole) {
+          await subtest.test("signed invitation validation identifies over-length email and unknown role", async () => {
+            const longEmail = `${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`;
+            for (const [field, data, message] of [
+              ["email", { email: longEmail, role: "agent" }, "A valid invitation email is required"],
+              ["role", { email: "invalid-role@example.test", role: "unknown_role" }, "Workspace role is invalid"],
+            ]) {
+              const response = await write("POST", invitations, { ...data, expiresInDays: 7 });
+              assert.equal(response.status(), 400, field);
+              assert.equal((await response.json()).error, message, field);
+              assert.deepEqual(await readEffects(), before, `Rejected ${field} wrote tenant state`);
+            }
+          });
+        }
+      } finally {
+        await context.close();
+      }
+    });
   }
 }
 
