@@ -97,7 +97,7 @@ test("fixture locale and role combinations have separate registry, log and artif
   assert(report.suites.some(suite => suite.file === "public-site.spec.ts" && suite.specs.length > 0));
 });
 
-test("Team pass-through logs the failed reused socket and still rejects", async (t) => {
+test("Fixture responses prevent socket reuse and Team pass-through still logs failures", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "team-socket-diagnostics-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const moduleUrl = new URL("./e2e/team-socket-diagnostics.mjs", import.meta.url);
@@ -109,33 +109,40 @@ test("Team pass-through logs the failed reused socket and still rejects", async 
 
       let count = 0;
       const server = createServer((request, response) => {
-        if (++count === 1) response.end();
+        if (++count < 3) response.end();
         else request.socket.destroy();
       });
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
       const { port } = server.address();
+      delete process.env.WASALX_E2E_PLATFORM_URL;
+      delete process.env.WASALX_E2E_REUSE_SERVER;
       process.env.WASALX_E2E_TEAM_SOCKET_PORT = String(port);
       const { fetchTeamPassThrough } = await import(${JSON.stringify(moduleUrl.href)});
-      const url = "http://127.0.0.1:" + port + "/api/team";
+      const origin = "http://127.0.0.1:" + port;
+      const teamUrl = origin + "/api/team";
       const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+      const fetch = (url) => new Promise((resolve, reject) => {
+        get(url, { agent }, (response) => {
+          response.resume();
+          response.once("end", () => resolve({
+            status: response.statusCode,
+            connection: response.headers.connection,
+          }));
+        }).once("error", reject);
+      });
       const route = {
-        request: () => ({ url: () => url }),
-        fetch: () => new Promise((resolve, reject) => {
-          get(url, { agent }, (response) => {
-            response.resume();
-            response.once("end", () => resolve(response.statusCode));
-          }).once("error", reject);
-        }),
+        request: () => ({ url: () => teamUrl }),
+        fetch: () => fetch(teamUrl),
       };
       const page = { isClosed: () => false };
 
       try {
-        const freed = once(agent, "free");
-        assert.equal(await fetchTeamPassThrough(route, page), 200);
-        await freed;
+        const closedResponse = { status: 200, connection: "close" };
+        assert.deepEqual(await fetch(origin + "/api/health"), closedResponse, "fixture responses must prevent socket reuse");
+        assert.deepEqual(await fetchTeamPassThrough(route, page), closedResponse);
         await assert.rejects(fetchTeamPassThrough(route, page), { code: "ECONNRESET" });
-        assert.equal(count, 2);
+        assert.equal(count, 3);
       } finally {
         agent.destroy();
         server.close();
@@ -147,11 +154,11 @@ test("Team pass-through logs the failed reused socket and still rejects", async 
   assert.equal(evidence.pageClosed, false);
   assert.equal(evidence.clientSockets.length, 1);
   const [socket] = evidence.clientSockets;
-  assert.equal(socket.reusedSocket, true);
+  assert.equal(socket.reusedSocket, false);
   assert.ok(Number.isInteger(socket.socketId));
   assert.equal(
     evidence.serverEvents.filter((event) => event.event === "server-request" && event.socketId === socket.socketId).length,
-    2,
+    1,
   );
 });
 
