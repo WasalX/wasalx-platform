@@ -105,6 +105,8 @@ RUN apk add --no-cache 'openssl-dev=3.6.5-r1' \
     && apk del openssl-dev build-base
 RUN install -d -o 0 -g 0 -m 0755 /usr/local/lib/wasalx
 COPY --chown=1000:1000 --from=package-build /opt/zammad /opt/zammad
+# Zammad ships no Arabic face; the add-on's panel @font-face loads this one.
+COPY --chown=1000:1000 public/fonts/NotoSansArabic-Variable.woff2 public/fonts/NotoSansArabic-OFL.txt /opt/zammad/public/assets/wasalx/
 RUN install -d -o 1000 -g 1000 -m 0755 /opt/zammad/tmp
 COPY --chmod=0755 infra/docker/full/zammad/install-package.sh /usr/local/bin/wasalx-package-install
 COPY --chmod=0644 infra/docker/full/zammad/install-package.rb /usr/local/lib/wasalx/install-package.rb
