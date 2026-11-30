@@ -19,32 +19,66 @@ PULL_SERVICE = "wasalx-dev-pull.service"
 PULL_TIMER = "wasalx-dev-pull.timer"
 SCRIPTS = ("dispatch.py", "probe.py", "receive.py")
 HOST_SCRIPTS = (
-    "dev-guest-phase.sh", "dev-step-lock.sh", "frozen-disk.py", "host-maintenance.py",
-    "install-or-discard.sh", "overlay-action.sh", "probe-up.py", "register.sh", "run-install.sh",
+    "dev-guest-phase.sh",
+    "dev-step-lock.sh",
+    "frozen-disk.py",
+    "host-maintenance.py",
+    "install-or-discard.sh",
+    "overlay-action.sh",
+    "probe-up.py",
+    "register.sh",
+    "run-install.sh",
 )
 HOST_PATHS = (
-    "ALLOW_START", "DEV_STEP_LOCK", "DIR", "DISK_MOUNT_SOURCE", "DISK_STATE", "DROPIN", "ENGINE_FREE", "GUEST_KEY",
-    "GUEST_KNOWN_HOSTS", "GUEST_RUN_SCRIPT", "MARKER_DIRECTORY", "OVERLAY", "POWEROFF_HELPER", "QMP", "STAGING",
-    "STATE_MOUNT_SOURCE", "TOP",
+    "ALLOW_START",
+    "DEV_STEP_LOCK",
+    "DIR",
+    "DISK_MOUNT_SOURCE",
+    "DISK_STATE",
+    "DROPIN",
+    "ENGINE_FREE",
+    "GUEST_KEY",
+    "GUEST_KNOWN_HOSTS",
+    "GUEST_RUN_SCRIPT",
+    "MARKER_DIRECTORY",
+    "OVERLAY",
+    "POWEROFF_HELPER",
+    "QMP",
+    "STAGING",
+    "STATE_MOUNT_SOURCE",
+    "TOP",
 )
 HOST_PATTERNS = {
     "VM": r"[A-Za-z0-9_.@-]+\.service",
-    "VM_USER": r"[a-z_][a-z0-9_-]*", "VM_GROUP": r"[a-z_][a-z0-9_-]*",
+    "VM_USER": r"[a-z_][a-z0-9_-]*",
+    "VM_GROUP": r"[a-z_][a-z0-9_-]*",
     "VM_NAME": r"[a-zA-Z0-9_.-]+",
     "VM_NETDEV": r"[A-Za-z0-9_.:,=+\[\]-]+",
-    "GUEST_HOSTNAME": r"[a-zA-Z0-9_.-]+", "GUEST_USER": r"[a-z_][a-z0-9_-]*",
-    "GUEST_ADDRESS": r"[0-9.]+", "REVIEW_SUFFIX": r"\.[a-zA-Z0-9.-]+",
+    "GUEST_HOSTNAME": r"[a-zA-Z0-9_.-]+",
+    "GUEST_USER": r"[a-z_][a-z0-9_-]*",
+    "GUEST_ADDRESS": r"[0-9.]+",
+    "REVIEW_SUFFIX": r"\.[a-zA-Z0-9.-]+",
     "PORTAL_ORIGIN": r"https://[a-z0-9][a-z0-9.-]+(?::[0-9]+)?",
     "IDENTITY_ORIGIN": r"https://[a-z0-9][a-z0-9.-]+(?::[0-9]+)?",
     "ENGINE_RUN": r"[0-9]{8}T[0-9]{6}(?:\.[0-9]+)?Z",
-    "LEASE_PREFIX": r"[a-z0-9][a-z0-9-]*", "MARKER_PREFIX": r"[a-z0-9][a-z0-9-]*",
+    "LEASE_PREFIX": r"[a-z0-9][a-z0-9-]*",
+    "MARKER_PREFIX": r"[a-z0-9][a-z0-9-]*",
     "TOOLING_SHA": r"[0-9a-f]{40}",
     **dict.fromkeys(("ORIGINAL_SHA", "MANIFEST_SHA", "POWEROFF_SHA"), r"[0-9a-f]{64}"),
-    **dict.fromkeys(("INSTALL_NOT_BEFORE", "INSTALL_CUTOFF", "DISCARD_LIMIT"),
-                    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"),
-    **dict.fromkeys(("TOP_DRIVE", "OVERLAY_DRIVE", "SEED_DRIVE"), r"file=/[a-zA-Z0-9_./,=-]+"),
+    **dict.fromkeys(
+        ("INSTALL_NOT_BEFORE", "INSTALL_CUTOFF", "DISCARD_LIMIT"),
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
+    ),
+    **dict.fromkeys(
+        ("TOP_DRIVE", "OVERLAY_DRIVE", "SEED_DRIVE"), r"file=/[a-zA-Z0-9_./,=-]+"
+    ),
 }
-HOST_NUMBERS = ("ROOT_FLOOR_BYTES", "OVERLAY_FLOOR_BYTES", "VIRTUAL_BYTES", "GUEST_PORT")
+HOST_NUMBERS = (
+    "ROOT_FLOOR_BYTES",
+    "OVERLAY_FLOOR_BYTES",
+    "VIRTUAL_BYTES",
+    "GUEST_PORT",
+)
 PATH_FIELDS = ("probe_home", "original_env", "ssh_key", "ssh_known_hosts")
 PATTERNS = {
     "expected_hostname": r"[a-z0-9][a-z0-9.-]{0,252}",
@@ -58,8 +92,17 @@ PATTERNS = {
 
 def load_identity(path):
     identity = json.loads(path.read_bytes())
-    scalar_fields = {"guest_address", "guest_port", "private_umask", "checkout_umask", "probe_seconds"}
-    if not isinstance(identity, dict) or set(identity) != set(PATH_FIELDS) | PATTERNS.keys() | scalar_fields:
+    scalar_fields = {
+        "guest_address",
+        "guest_port",
+        "private_umask",
+        "checkout_umask",
+        "probe_seconds",
+    }
+    if (
+        not isinstance(identity, dict)
+        or set(identity) != set(PATH_FIELDS) | PATTERNS.keys() | scalar_fields
+    ):
         raise ValueError("invalid identity fields")
     for name in PATH_FIELDS:
         value = identity[name]
@@ -69,7 +112,9 @@ def load_identity(path):
         if str(parsed) != value or ".." in parsed.parts or parsed.anchor != "/":
             raise ValueError(f"noncanonical identity path: {name}")
     for name, pattern in PATTERNS.items():
-        if not isinstance(identity[name], str) or not re.fullmatch(pattern, identity[name]):
+        if not isinstance(identity[name], str) or not re.fullmatch(
+            pattern, identity[name]
+        ):
             raise ValueError(f"invalid identity field: {name}")
     if not isinstance(identity["guest_address"], str):
         raise ValueError("invalid guest address")
@@ -92,15 +137,24 @@ def render(identity, run, bundle):
         if not re.fullmatch(pattern, run[name]):
             raise ValueError(f"invalid run field: {name}")
 
-    files = {name: (TEMPLATES / name).read_text(encoding="utf-8").encode() for name in SCRIPTS}
-    files["packet.json"] = (json.dumps({"identity": identity, "run": run}, indent=2, sort_keys=True) + "\n").encode()
+    files = {
+        name: (TEMPLATES / name).read_text(encoding="utf-8").encode()
+        for name in SCRIPTS
+    }
+    files["packet.json"] = (
+        json.dumps({"identity": identity, "run": run}, indent=2, sort_keys=True) + "\n"
+    ).encode()
     write_packet(bundle, files)
 
 
 def absolute_path(value):
-    return (isinstance(value, str) and re.fullmatch(r"/[a-zA-Z0-9_./-]+", value)
-            and str(PurePosixPath(value)) == value and ".." not in PurePosixPath(value).parts
-            and PurePosixPath(value).anchor == "/")
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"/[a-zA-Z0-9_./-]+", value)
+        and str(PurePosixPath(value)) == value
+        and ".." not in PurePosixPath(value).parts
+        and PurePosixPath(value).anchor == "/"
+    )
 
 
 def render_host(identity, run_id, commit, receipts, bundle):
@@ -108,15 +162,25 @@ def render_host(identity, run_id, commit, receipts, bundle):
     optional = {"DEV_STEP_RECORD", "LEASE_RECEIPT_SHA256S", "LEASE_RECEIPT_POLICY"}
     if isinstance(identity, dict):
         # Older operator inputs still include these retired evidence paths.
-        identity = {key: value for key, value in identity.items()
-                    if key not in {"GUEST_VOLUME_SOURCE", "HOST_EXPORT_RECEIPT", "HOST_STAGING_RECEIPT"}}
+        identity = {
+            key: value
+            for key, value in identity.items()
+            if key
+            not in {
+                "GUEST_VOLUME_SOURCE",
+                "HOST_EXPORT_RECEIPT",
+                "HOST_STAGING_RECEIPT",
+            }
+        }
     if not isinstance(identity, dict) or set(identity) - optional != fields:
         raise ValueError("invalid host identity fields")
     for key in HOST_PATHS:
         if not absolute_path(identity[key]):
             raise ValueError(f"invalid host path: {key}")
     for key, pattern in HOST_PATTERNS.items():
-        if not isinstance(identity[key], str) or not re.fullmatch(pattern, identity[key]):
+        if not isinstance(identity[key], str) or not re.fullmatch(
+            pattern, identity[key]
+        ):
             raise ValueError(f"invalid host field: {key}")
     for key in HOST_NUMBERS:
         if type(identity[key]) is not int or not 0 < identity[key] < 2**63:
@@ -125,50 +189,83 @@ def render_host(identity, run_id, commit, receipts, bundle):
         raise ValueError("invalid guest port")
     ipaddress.IPv4Address(identity["GUEST_ADDRESS"])
     for disk in ("TOP", "OVERLAY"):
-        if (PurePosixPath(identity[disk]).parent != PurePosixPath(identity["DIR"])
-                or identity[f"{disk}_DRIVE"].split(",", 1)[0] != f"file={identity[disk]}"):
+        if (
+            PurePosixPath(identity[disk]).parent != PurePosixPath(identity["DIR"])
+            or identity[f"{disk}_DRIVE"].split(",", 1)[0] != f"file={identity[disk]}"
+        ):
             raise ValueError("unbound VM drive")
     chain = identity["TOP_CHAIN"]
-    if (not isinstance(chain, list) or not chain or not all(absolute_path(path) for path in chain)
-            or chain[0] != identity["TOP"] or len(set(chain)) != len(chain) or identity["OVERLAY"] in chain):
+    if (
+        not isinstance(chain, list)
+        or not chain
+        or not all(absolute_path(path) for path in chain)
+        or chain[0] != identity["TOP"]
+        or len(set(chain)) != len(chain)
+        or identity["OVERLAY"] in chain
+    ):
         raise ValueError("invalid TOP chain")
-    if not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", run_id or "") or not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
+    if not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", run_id or "") or not re.fullmatch(
+        r"[0-9a-f]{40}", commit or ""
+    ):
         raise ValueError("invalid host run identity")
     expected = identity.get("LEASE_RECEIPT_SHA256S", [])
-    if not isinstance(expected, list) or not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
-                                                for value in expected) or len(expected) != len(receipts):
-        raise ValueError("lease receipts require an ordered list of expected SHA-256 hashes")
+    if (
+        not isinstance(expected, list)
+        or not all(
+            isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+            for value in expected
+        )
+        or len(expected) != len(receipts)
+    ):
+        raise ValueError(
+            "lease receipts require an ordered list of expected SHA-256 hashes"
+        )
     raw_receipts = [path.read_bytes() for path in receipts]
     if [hashlib.sha256(raw).hexdigest() for raw in raw_receipts] != expected:
         raise ValueError("lease receipt SHA-256 mismatch")
     maintenance = run_path(str(TEMPLATES / "host-maintenance.py"))
     record_path = maintenance["dev_step_record_path"](identity)
-    if (not absolute_path(record_path)
-            or PurePosixPath(record_path).is_relative_to(PurePosixPath(identity["DEV_STEP_LOCK"]).parent)):
+    if not absolute_path(record_path) or PurePosixPath(record_path).is_relative_to(
+        PurePosixPath(identity["DEV_STEP_LOCK"]).parent
+    ):
         raise ValueError("invalid host path: DEV_STEP_RECORD")
     policy = identity.get("LEASE_RECEIPT_POLICY")
     texts = [raw.decode("utf-8") for raw in raw_receipts]
-    leases = maintenance["lease_budgets"](texts if maintenance["lease_receipts_match"](texts, policy) else [])
+    leases = maintenance["lease_budgets"](
+        texts if maintenance["lease_receipts_match"](texts, policy) else []
+    )
     for key in ("INSTALL_SECONDS", "DISCARD_SECONDS"):
         if not 0 < leases[key] < 2**31:
             raise ValueError(f"invalid lease duration: {key}")
 
     env = {
-        **identity, **leases, "TOP_CHAIN": json.dumps(chain), "REV": commit,
-        "DEV_STEP_RECORD": record_path, "LEASE_RECEIPT_SHA256S": json.dumps(expected),
+        **identity,
+        **leases,
+        "TOP_CHAIN": json.dumps(chain),
+        "REV": commit,
+        "DEV_STEP_RECORD": record_path,
+        "LEASE_RECEIPT_SHA256S": json.dumps(expected),
     }
     if "LEASE_RECEIPT_POLICY" in identity:
         env["LEASE_RECEIPT_POLICY"] = json.dumps(policy, sort_keys=True)
-    files = {name: (TEMPLATES / name).read_text(encoding="utf-8").encode() for name in HOST_SCRIPTS}
+    files = {
+        name: (TEMPLATES / name).read_text(encoding="utf-8").encode()
+        for name in HOST_SCRIPTS
+    }
     files["run-id"] = (run_id + "\n").encode()
-    files["host.env"] = "".join(f"export {key}={shlex.quote(str(value))}\n"
-                                for key, value in sorted(env.items())).encode()
+    files["host.env"] = "".join(
+        f"export {key}={shlex.quote(str(value))}\n"
+        for key, value in sorted(env.items())
+    ).encode()
     write_packet(bundle, files)
 
 
 def render_pull(identity, bundle):
     legacy_trust = {"cosign", "trusted_root", "trusted_root_sha256"}
-    if not isinstance(identity, dict) or set(identity) - legacy_trust != {*PULL_PATHS, "mode"}:
+    if not isinstance(identity, dict) or set(identity) - legacy_trust != {
+        *PULL_PATHS,
+        "mode",
+    }:
         raise ValueError("invalid pull identity fields")
     if identity["mode"] != "report":
         raise ValueError("invalid pull mode or trust pin")
@@ -180,14 +277,22 @@ def render_pull(identity, bundle):
     for field in ("install_dir", "receipt_key"):
         service = service.replace(f"@{field.upper()}@", identity[field])
     files = {
-        "pull-agent.py": (TEMPLATES / "pull-agent.py").read_text(encoding="utf-8").encode(),
+        "pull-agent.py": (TEMPLATES / "pull-agent.py")
+        .read_text(encoding="utf-8")
+        .encode(),
         PULL_SERVICE: service.encode(),
         PULL_TIMER: (TEMPLATES / PULL_TIMER).read_text(encoding="utf-8").encode(),
-        "pull-config.json": (json.dumps(config, indent=2, sort_keys=True) + "\n").encode(),
+        "pull-config.json": (
+            json.dumps(config, indent=2, sort_keys=True) + "\n"
+        ).encode(),
     }
     for name in (
-        "scripts/dev-install/pull-verify.mjs", "scripts/release/installer-hosted-images.mjs", "scripts/installer-evidence.mjs",
-        "scripts/release/installer-hosted-bundles.py", "scripts/release/cosign-pin.json", "release/installer-images.json",
+        "scripts/dev-install/pull-verify.mjs",
+        "scripts/release/installer-hosted-images.mjs",
+        "scripts/installer-evidence.mjs",
+        "scripts/release/installer-hosted-bundles.py",
+        "scripts/release/cosign-pin.json",
+        "release/installer-images.json",
     ):
         files[name] = (ROOT / name).read_bytes()
     write_packet(bundle, files)
@@ -195,7 +300,8 @@ def render_pull(identity, bundle):
 
 def write_packet(bundle, files):
     files["SHA256SUMS"] = "".join(
-        f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in sorted(files.items())
+        f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+        for name, data in sorted(files.items())
     ).encode("ascii")
     os.umask(0o077)
     bundle.mkdir(parents=True, exist_ok=False)
@@ -219,18 +325,50 @@ def main():
         parser.add_argument(f"--{name}")
     args = parser.parse_args()
     if args.host_identity:
-        if not args.run_id or not args.commit or args.tag or args.tree or args.env_sha256:
-            parser.error("host packets require --run-id and --commit and accept raw --lease-receipt inputs")
-        render_host(json.loads(args.host_identity.read_bytes()), args.run_id, args.commit,
-                    args.lease_receipt, args.output)
+        if (
+            not args.run_id
+            or not args.commit
+            or args.tag
+            or args.tree
+            or args.env_sha256
+        ):
+            parser.error(
+                "host packets require --run-id and --commit and accept raw --lease-receipt inputs"
+            )
+        render_host(
+            json.loads(args.host_identity.read_bytes()),
+            args.run_id,
+            args.commit,
+            args.lease_receipt,
+            args.output,
+        )
     elif args.pull_identity:
-        if any((args.run_id, args.lease_receipt, args.tag, args.commit, args.tree, args.env_sha256)):
-            parser.error("run coordinates and lease receipts do not apply to --pull-identity")
+        if any(
+            (
+                args.run_id,
+                args.lease_receipt,
+                args.tag,
+                args.commit,
+                args.tree,
+                args.env_sha256,
+            )
+        ):
+            parser.error(
+                "run coordinates and lease receipts do not apply to --pull-identity"
+            )
         render_pull(json.loads(args.pull_identity.read_bytes()), args.output)
     else:
-        if args.run_id or args.lease_receipt or not all((args.tag, args.commit, args.tree, args.env_sha256)):
-            parser.error("guest packets require --tag, --commit, --tree and --env-sha256")
-        run = {key: getattr(args, key) for key in ("tag", "commit", "tree", "env_sha256")}
+        if (
+            args.run_id
+            or args.lease_receipt
+            or not all((args.tag, args.commit, args.tree, args.env_sha256))
+        ):
+            parser.error(
+                "guest packets require --tag, --commit, --tree and --env-sha256"
+            )
+        run = {
+            key: getattr(args, key) for key in ("tag", "commit", "tree", "env_sha256")
+        }
         render(load_identity(args.identity), run, args.output)
 
 

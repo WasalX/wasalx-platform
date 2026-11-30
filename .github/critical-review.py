@@ -46,9 +46,13 @@ PARTITION = re.compile(
     r"|^\s*test\.skip\((?:!?[^\n]*\.includes\(testInfo\.project\.name\)|"
     r"testInfo\.project\.name\s*[!=]==|!ready,\s*['\"]Requires the hosted signed-in platform fixture)"
 )
-EXPRESSION_TOKEN = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|//[^\n]*|/\*[\s\S]*?\*/|[()\[\]{},;]""")
+EXPRESSION_TOKEN = re.compile(
+    r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|//[^\n]*|/\*[\s\S]*?\*/|[()\[\]{},;]"""
+)
 RETRIES = re.compile(r"\bretries['\"]?\s*:")
-TIMEOUT = re.compile(r"(\b(?:test|testInfo|t)\.setTimeout\s*\(|\btimeout\s*:\s*)([\d_]+)")
+TIMEOUT = re.compile(
+    r"(\b(?:test|testInfo|t)\.setTimeout\s*\(|\btimeout\s*:\s*)([\d_]+)"
+)
 CALL_START = re.compile(r"\s*\(")
 PATCH_HUNK = re.compile(
     r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@[^\n]*\n(.*?)(?=^@@ |\Z)",
@@ -188,14 +192,21 @@ def pr_snapshot(endpoint, number):
         or not 0 <= count <= 3000
     ):
         raise ValueError(f"PR #{number} has no complete changed-file snapshot")
-    return commit_sha(pr["head"]["sha"]), pr["base"]["ref"], commit_sha(pr["base"]["sha"]), count
+    return (
+        commit_sha(pr["head"]["sha"]),
+        pr["base"]["ref"],
+        commit_sha(pr["base"]["sha"]),
+        count,
+    )
 
 
 def changed_files(endpoint, number, head, branch):
     snapshot = pr_snapshot(endpoint, number)
     live_head, live_branch, _, count = snapshot
     if live_head != head or live_branch != branch:
-        raise ValueError(f"PR #{number} no longer matches the event's head or target branch")
+        raise ValueError(
+            f"PR #{number} no longer matches the event's head or target branch"
+        )
     pages = github("--paginate", "--slurp", f"{endpoint}/files?per_page=100")
     files = [file for page in pages for file in page]
     paths = {file["filename"] for file in files}
@@ -245,7 +256,9 @@ def test_review_paths(files, repo):
         if status in {"removed", "renamed"} and TEST_FILE.search(old):
             paths.update({old, path})
         config = PLAYWRIGHT_CONFIG.fullmatch(path)
-        if status == "removed" or not (config or TEST_FILE.search(path) or path.startswith("tests/e2e/")):
+        if status == "removed" or not (
+            config or TEST_FILE.search(path) or path.startswith("tests/e2e/")
+        ):
             continue
         patch = patch_lines(file) if file.get("patch") and status != "changed" else None
         # Bind the path to the review when GitHub does not supply a complete patch.
@@ -254,7 +267,10 @@ def test_review_paths(files, repo):
             continue
         added, removed, hunks = patch
         old_tests = declarations(removed)
-        if any(weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests) for _, hunk in hunks):
+        if any(
+            weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)
+            for _, hunk in hunks
+        ):
             paths.add(path)
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
@@ -270,22 +286,29 @@ def test_review_paths(files, repo):
 
 def assertions(lines):
     return Counter(
-        re.sub(r"\s+", "", line[match.start():])
-        for line in lines if not line.lstrip().startswith(("//", "#", "*"))
+        re.sub(r"\s+", "", line[match.start() :])
+        for line in lines
+        if not line.lstrip().startswith(("//", "#", "*"))
         for match in ASSERTION.finditer(line)
     )
 
 
 def declaration_key(match):
-    return ("test", next(value for value in (
-        match["title"], match["method"], match["bats"], match["tofu"]
-    ) if value is not None))
+    return (
+        "test",
+        next(
+            value
+            for value in (match["title"], match["method"], match["bats"], match["tofu"])
+            if value is not None
+        ),
+    )
 
 
 def declarations(lines):
     return Counter(
         declaration_key(match)
-        for line in lines if not line.lstrip().startswith(("//", "#", "*"))
+        for line in lines
+        if not line.lstrip().startswith(("//", "#", "*"))
         for match in TEST_DECLARATION.finditer(line)
     )
 
@@ -298,7 +321,7 @@ def expression(source, start):
             depth += 1
         elif value in {")", "]", "}", ",", ";"}:
             if depth == 0:
-                return source[start:token.start()].strip()
+                return source[start : token.start()].strip()
             if value in {")", "]", "}"}:
                 depth -= 1
     return source[start:].strip()
@@ -308,8 +331,10 @@ def python_skip(target, owner, name):
     if isinstance(target, ast.Call):
         target = target.func
     return (
-        isinstance(target, ast.Attribute) and target.attr == name
-        and isinstance(target.value, ast.Name) and target.value.id == owner
+        isinstance(target, ast.Attribute)
+        and target.attr == name
+        and isinstance(target.value, ast.Name)
+        and target.value.id == owner
     )
 
 
@@ -320,8 +345,10 @@ def python_skip_markers(source):
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             context = (*context, node.name)
         if (
-            isinstance(node, ast.Call) and python_skip(node, "self", "skipTest")
-            or isinstance(node, ast.Raise) and python_skip(node.exc, "unittest", "SkipTest")
+            isinstance(node, ast.Call)
+            and python_skip(node, "self", "skipTest")
+            or isinstance(node, ast.Raise)
+            and python_skip(node.exc, "unittest", "SkipTest")
         ):
             markers[context, ast.dump(node)] += 1
         if isinstance(node, ast.If):
@@ -345,16 +372,30 @@ def python_skips_changed(repo, file, hunks):
         return True
     try:
         content = base64.b64decode("".join(blob["content"].split()), validate=True)
-        after = [line.removesuffix("\r") for line in content.decode("utf-8").split("\n")]
+        after = [
+            line.removesuffix("\r") for line in content.decode("utf-8").split("\n")
+        ]
         before = []
         end = 0
         # The PR patch uses the merge base, which can differ from the event's base commit.
         for start, hunk in hunks:
-            new = [line[1:].removesuffix("\r") for line in hunk if line.startswith((" ", "+"))]
-            if start < end or start > len(after) or after[start:start + len(new)] != new:
+            new = [
+                line[1:].removesuffix("\r")
+                for line in hunk
+                if line.startswith((" ", "+"))
+            ]
+            if (
+                start < end
+                or start > len(after)
+                or after[start : start + len(new)] != new
+            ):
                 return True
             before.extend(after[end:start])
-            before.extend(line[1:].removesuffix("\r") for line in hunk if line.startswith((" ", "-")))
+            before.extend(
+                line[1:].removesuffix("\r")
+                for line in hunk
+                if line.startswith((" ", "-"))
+            )
             end = start + len(new)
         before.extend(after[end:])
         return bool(
@@ -369,7 +410,7 @@ def disabled(source):
     for match in DISABLE_TEST.finditer(source):
         row = source.count("\n", 0, match.start())
         line_start = source.rfind("\n", 0, match.start()) + 1
-        prefix = source[line_start:match.start()]
+        prefix = source[line_start : match.start()]
         if prefix.lstrip().startswith(("//", "#", "*")):
             continue
         start = match.end()
@@ -394,7 +435,11 @@ def partition_rows(lines, old_tests):
             indent = None
         header = TEST_DECLARATION.search(content)
         if header and (header.start() == 0 or PARTITION.match(content)):
-            indent = width if line.startswith("+") and declaration_key(header) not in old_tests else None
+            indent = (
+                width
+                if line.startswith("+") and declaration_key(header) not in old_tests
+                else None
+            )
         if indent is not None and PARTITION.match(content):
             yield row
 
@@ -413,8 +458,10 @@ def retries_increased(before, after):
         old = list((before_counts - after_counts).elements())
         new = list((after_counts - before_counts).elements())
     return any(
-        prior != value and (
-            not COUNT.fullmatch(prior) or not COUNT.fullmatch(value)
+        prior != value
+        and (
+            not COUNT.fullmatch(prior)
+            or not COUNT.fullmatch(value)
             or int(value.replace("_", "")) > int(prior.replace("_", ""))
         )
         for prior, value in zip(old, new)
@@ -424,8 +471,11 @@ def retries_increased(before, after):
 def timeouts(lines, config):
     return sorted(
         int(number.replace("_", ""))
-        for line in lines for name, number in TIMEOUT.findall(line)
-        if config or name.startswith(("test", "t.")) or re.search(r"\b(?:test|it)\(", line)
+        for line in lines
+        for name, number in TIMEOUT.findall(line)
+        if config
+        or name.startswith(("test", "t."))
+        or re.search(r"\b(?:test|it)\(", line)
     )
 
 
@@ -496,7 +546,11 @@ def check(event_name, event, repository, ref, candidate, base):
     }
     test_paths = test_review_paths(files, repo)
     if test_paths:
-        print("Test changes requiring independent review:", ", ".join(sorted(test_paths)), flush=True)
+        print(
+            "Test changes requiring independent review:",
+            ", ".join(sorted(test_paths)),
+            flush=True,
+        )
         critical.update(test_paths)
     if not critical:
         print(f"PR #{number} changes no listed critical paths.")
