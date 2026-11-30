@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import ts from "typescript";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 
 const root = new URL("../", import.meta.url);
@@ -44,4 +45,29 @@ test("delivery rows and details render only projected hold metadata", async () =
     assert.match(messages, /tenant\.deliveries\.hold\.nextAttempt/);
     assert.match(messages, /tenant\.deliveries\.hold\.expires/);
   }
+});
+
+test("each delivery note shares its badge's tone (#819)", async () => {
+  const [ui, deliveries, css] = await Promise.all([
+    source("app/tenant-ui.tsx"),
+    source("app/Deliveries.tsx"),
+    source("app/globals.css"),
+  ]);
+  const parsed = ts.createSourceFile("tenant-ui.tsx", ui, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const helpers = ["statusPresentation", "deliveryNoteClass"].map((name) =>
+    parsed.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name));
+  assert.ok(helpers.every(Boolean), "the note tone comes from the badge's statusPresentation");
+  const compiled = ts.transpileModule(helpers.map((node) => node.getText(parsed)).join("\n").replace(/^export /gmu, ""), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const [statusPresentation, deliveryNoteClass] = new Function(`${compiled};return [statusPresentation, deliveryNoteClass];`)();
+  const colour = (selector) => css.match(new RegExp(`\\${selector}\\{color:(var\\(--[a-z-]+\\))`, "u"))?.[1];
+  for (const state of ["QUEUED", "HELD", "SENDING", "SENT", "DELIVERED", "READ", "FAILED_RETRYABLE", "FAILED_TERMINAL", "OUTCOME_UNKNOWN", "UNRECOGNIZED"]) {
+    const tone = statusPresentation(state)[1];
+    assert.equal(deliveryNoteClass(state), `delivery-note delivery-note-${tone}`, state);
+    assert.equal(colour(`.delivery-note-${tone}`), colour(`.status-${tone}`), `${state} note and badge share the ${tone} colour`);
+  }
+  // Rows and the drawer give the note and the badge the same state.
+  assert.match(ui, /<small className=\{deliveryNoteClass\(row\.state\)\}>[\s\S]*?<Status value=\{row\.state\} \/>/u);
+  assert.match(deliveries, /<Status value=\{detail\.state\}\/>[\s\S]*?className=\{`connection-detail-operation-error \$\{deliveryNoteClass\(detail\.state\)\}`\}/u);
 });
