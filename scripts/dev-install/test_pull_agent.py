@@ -164,7 +164,10 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertEqual(data["result"], "DEPLOYED")
         self.assertEqual(data["images"], PRODUCT_REFS)
         self.assertEqual(data["manifestDigest"], DIGEST)
-        self.assertEqual(json.loads(self.subject.good.read_bytes()), {"commit": COMMIT, "id": self.identifier})
+        self.assertEqual(
+            json.loads(self.subject.good.read_bytes()),
+            {"commit": COMMIT, "id": self.identifier},
+        )
         self.assertFalse(self.subject.active.exists())
         self.tick([]).assert_not_called()
 
@@ -238,7 +241,10 @@ class MainDeploymentTests(unittest.TestCase):
         self.module["record"](self.receipt, receipt)
         self.tick([]).assert_not_called()
         self.api.json.assert_not_called()
-        self.assertEqual(json.loads(self.subject.good.read_bytes()), {"commit": COMMIT, "id": self.identifier})
+        self.assertEqual(
+            json.loads(self.subject.good.read_bytes()),
+            {"commit": COMMIT, "id": self.identifier},
+        )
         self.assertEqual(json.loads(self.receipt.read_bytes()), receipt)
         self.assertFalse(self.subject.active.exists())
 
@@ -252,6 +258,17 @@ class MainDeploymentTests(unittest.TestCase):
         self.api.json.reset_mock()
         self.tick([]).assert_not_called()
         self.api.json.assert_not_called()
+
+    def test_manual_recovery_keeps_the_proven_candidate_work(self):
+        self.tick([None, None])
+        receipt = json.loads(self.receipt.read_bytes())
+        self.assertEqual(receipt["result"], "RECOVERY_REQUIRED")
+        proven = {key: receipt[key] for key in ("id", "commit")}
+        self.module["record"](self.subject.good, proven)
+        self.subject.active.unlink()
+        self.tick([]).assert_not_called()
+        self.assertTrue((self.state / self.identifier / "candidate.json").is_file())
+        self.assertEqual(json.loads(self.receipt.read_bytes()), receipt)
 
     def test_transient_evidence_failure_leaves_candidate_for_next_tick(self):
         token = self.state / "token"
@@ -268,6 +285,9 @@ class MainDeploymentTests(unittest.TestCase):
             str(baseline),
         ]
         scope = self.subject.tick.__globals__
+        transport_error = Mock(
+            side_effect=subprocess.CalledProcessError(1, "attestation")
+        )
         failures = [
             {
                 "fetch_manifest": Mock(
@@ -280,6 +300,7 @@ class MainDeploymentTests(unittest.TestCase):
                     side_effect=subprocess.TimeoutExpired("attestation", 1)
                 ),
             },
+            {"fetch_manifest": Mock(return_value=RAW), "command": transport_error},
             {"fetch_manifest": Mock(side_effect=scope["PULL"]["RateLimit"](1))},
         ]
         for failure in failures:
@@ -296,13 +317,21 @@ class MainDeploymentTests(unittest.TestCase):
             self.assertFalse(self.subject.active.exists())
             self.assertFalse((self.state / "backoff-until").exists())
             self.assertFalse((self.state / self.identifier).exists())
+        transport_error.assert_called_once()
         self.tick([b"DEV_DEPLOY_HEALTHY"]).assert_called_once()
 
     def test_attestation_data_error_records_gate_failure(self):
         scope = self.subject.tick.__globals__
-        reject = Mock(side_effect=subprocess.CalledProcessError(os.EX_DATAERR, "attestation"))
-        with patch.dict(scope, {"fetch_manifest": Mock(return_value=RAW), "command": reject}), \
-                patch.object(self.subject, "invoke") as install, redirect_stdout(io.StringIO()):
+        reject = Mock(
+            side_effect=subprocess.CalledProcessError(os.EX_DATAERR, "attestation")
+        )
+        with (
+            patch.dict(
+                scope, {"fetch_manifest": Mock(return_value=RAW), "command": reject}
+            ),
+            patch.object(self.subject, "invoke") as install,
+            redirect_stdout(io.StringIO()),
+        ):
             self.subject.tick()
         reject.assert_called_once()
         install.assert_not_called()
