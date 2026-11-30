@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -2753,6 +2753,114 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   }
   for (const file of ["AGENTS.md", "DELIVERY.md"]) assert((await read(file)).includes("(" + path + ")"), file);
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
+});
+
+const codeWins = "the code wins and this file is fixed in the same PR";
+const linkTarget = String.raw`(?:<([^>\n]+)>|([^\s)]+))`;
+const markdownLinks = [
+  new RegExp(String.raw`\]\(\s*${linkTarget}`, "gu"),
+  new RegExp(String.raw`^ {0,3}\[[^\]\n]+\]:\s*${linkTarget}`, "gmu"),
+];
+
+function markdownAnchors(source) {
+  const anchors = new Set();
+  for (const [, atx, setext] of source.matchAll(/^ {0,3}#{1,6}\s+([^\n]+)|^([^\n]+)\n(?:=+|-+)\s*$/gmu)) {
+    const slug = (atx ?? setext).trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}_ -]/gu, "").replaceAll(" ", "-");
+    let anchor = slug;
+    for (let suffix = 1; anchors.has(anchor); suffix++) anchor = slug + "-" + suffix;
+    anchors.add(anchor);
+  }
+  for (const [, anchor] of source.matchAll(/<a\s+[^>]*(?:name|id)=["']([^"']+)["']/giu)) anchors.add(anchor);
+  return anchors;
+}
+
+async function checkAgentInstructions(source, scripts) {
+  assert(Buffer.byteLength(source) <= 8_500, "Agent instructions exceed 8,500 bytes");
+  assert(source.includes(codeWins), "Agent instructions must say that the code wins");
+  for (const [, name] of source.matchAll(/\bpnpm run ([\w:-]+)/gu)) {
+    assert(Object.hasOwn(scripts, name), "Unknown package script: " + name);
+  }
+  for (const pattern of markdownLinks) for (const [, angle, plain] of source.matchAll(pattern)) {
+    const link = angle ?? plain;
+    if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/iu.test(link)) continue;
+    const target = new URL(link, "https://example.invalid/AGENTS.md");
+    const file = join(repository, decodeURIComponent(target.pathname));
+    await assert.doesNotReject(stat(file), "Missing link target: " + link);
+    if (target.hash) {
+      const document = target.pathname === "/AGENTS.md" ? source : await readFile(file, "utf8");
+      assert(markdownAnchors(document).has(decodeURIComponent(target.hash.slice(1))), "Missing link anchor: " + link);
+    }
+  }
+}
+
+test("agent instructions resolve their links, anchors, scripts and size limit", async () => {
+  const { scripts } = JSON.parse(await read("package.json"));
+  await checkAgentInstructions(await read("AGENTS.md"), scripts);
+  const clean = "# Example\n" + codeWins + "\n" +
+    "[self](#example) [docs](DELIVERY.md#checks) [directory][migrations] `pnpm run lint`\n" +
+    "[migrations]: services/control-api/migrations/\n";
+  await checkAgentInstructions(clean, scripts);
+  for (const [bad, expected] of [
+    [clean.replace("DELIVERY.md", "missing.md"), /Missing link target/u],
+    [clean.replace("#checks", "#missing"), /Missing link anchor/u],
+    [clean.replace("run lint", "run missing"), /Unknown package script/u],
+    [clean.replace(codeWins, ""), /code wins/u],
+    [clean + "x".repeat(8_500), /8,500 bytes/u],
+  ]) await assert.rejects(checkAgentInstructions(bad, scripts), expected);
+});
+
+function checkApplicationE2eCommand(script) {
+  const nodeCommands = commands(script).map(words).filter(args => args[0] === "node");
+  assert.deepEqual(nodeCommands, [
+    ["node", "--test", "tests/application-e2e-harness.test.mjs"],
+    ["node", "scripts/run-application-e2e.mjs"],
+  ]);
+}
+
+test("application E2E runs only its explicit harness before Playwright", async () => {
+  const script = JSON.parse(await read("package.json")).scripts["test:e2e"];
+  checkApplicationE2eCommand(script);
+  assert.throws(() => checkApplicationE2eCommand(script.replace(" tests/application-e2e-harness.test.mjs", "")));
+});
+
+test("CI accepts new service migrations and refuses changes to base migrations", async t => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const step = jobs.changes.steps.find(row => row.name === "Require additive service migrations");
+  assert.equal(step.env.BASE, "${{ steps.selector-base.outputs.sha }}");
+  assert.equal(step.if, undefined);
+  const directory = await mkdtemp(join(tmpdir(), "migration-diff-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: directory, encoding: "utf8", windowsHide: true });
+  const commit = (message) => {
+    git("add", "-A");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", message);
+  };
+  const existing = "services/example/migrations/001.sql";
+  const added = "services/example/migrations/002.sql";
+  git("init", "-q");
+  await mkdir(join(directory, posix.dirname(existing)), { recursive: true });
+  await writeFile(join(directory, existing), "SELECT 1;\n");
+  commit("base");
+  const base = git("rev-parse", "HEAD").trim();
+  await writeFile(join(directory, added), "SELECT 2;\n");
+  commit("add");
+  const run = BASE => runWorkflowScript(step.run, { BASE }, directory);
+  assert.equal(run(base).status, 0);
+  assert.equal(run("").status, 1);
+  assert.notEqual(run("missing").status, 0);
+  await writeFile(join(directory, existing), "SELECT 3;\n");
+  commit("edit");
+  const edited = run(base);
+  assert.equal(edited.status, 1);
+  assert(edited.stdout.includes(existing));
+  await writeFile(join(directory, existing), "SELECT 1;\n");
+  commit("restore");
+  git("mv", existing, "moved.sql");
+  commit("rename outside migrations");
+  assert.equal(run(base).status, 1);
+  await rm(join(directory, "moved.sql"));
+  commit("delete");
+  assert.equal(run(base).status, 1);
 });
 
 test("shards cover each file once regardless of inventory order or duplicates", () => {

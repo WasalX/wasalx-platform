@@ -20,7 +20,7 @@
     "test:governance": "node --test    tests/automation-coverage-bridge.test.mjs tests/deployment-image-verification.test.mjs ",
     "test:i18n": "node --experimental-strip-types --test tests/i18n-foundation.test.mjs tests/i18n-key-usage.test.mjs tests/i18n-server-surfaces.test.mjs tests/tenant-shell-i18n.test.mjs tests/automation-cases-i18n.test.mjs tests/workspace-switching.test.mjs",
     "test:client-routing": "pnpm --filter @wasalx/core run build && pnpm --filter @wasalx/control-api run build && pnpm --filter @wasalx/connector-worker run build && node --experimental-strip-types --test tests/client-routing.test.ts tests/client-routing-control-api.test.mjs tests/routing-sync.test.ts",
-    "test:e2e": "pnpm run build:services && node --test  && node scripts/run-application-e2e.mjs",
+    "test:e2e": "pnpm run build:services && node --test tests/application-e2e-harness.test.mjs && node scripts/run-application-e2e.mjs",
     "test:provider-simulation": "pnpm run build:services && node --test    tests/seed-simulation-group.test.mjs tests/owned-work-restoration.test.mjs  ",
     "test:e2e:multitenant": "node --test tests/multitenant-e2e.test.mjs && node --test tests/platform-invitation-e2e.test.mjs",
     "test:unit": "pnpm run zammad:package && pnpm run build:services && node scripts/test-unit.mjs",

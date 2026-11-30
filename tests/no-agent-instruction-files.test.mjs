@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const agentsFile = 'AGE,NTS.md'.replaceAll(',', '');
 const claudeFile = 'CLAU,DE.md'.replaceAll(',', '');
 const claudeInclude = `@${agentsFile}`;
-const folders = ['skills', ...['clau,de', 'co,dex', 'cur,sor', 'gem,ini', 'ai,der', 'roo', 'wind,surf', 'jun,ie', 'ki,ro', 'con,tinue'].map(name => '.' + name.replaceAll(',', ''))];
+const folders = ['skills', ...['clau,de', 'co,dex', 'cur,sor', 'gem,ini', 'ai,der', 'roo', 'wind,surf', 'jun,ie', 'ki,ro', 'con,tinue', 'ag,ents'].map(name => '.' + name.replaceAll(',', ''))];
 const files = [/^agents?(?:\.[\w-]+)?\.md$/i, /^claude(?:\.[\w-]+)?\.md$/i, /^gemini(?:\.[\w-]+)?\.md$/i, /^\.cursorrules$/i, /^copilot-instructions\.md$/i, /^agent-instructions\.md$/i];
 
 export function isAgentInstructionPath(path, claudeContents) {
@@ -45,6 +45,7 @@ test('agent path guard recognizes nested and mixed-case instruction paths', () =
     'GEM,INI.md'.replaceAll(',', ''),
     'nested/' + folders[0] + '/fixture.txt',
     '.github/co,pilot-instructions.md'.replaceAll(',', ''),
+    'nested/.Ag,EnTs/config.json'.replaceAll(',', ''),
     ...folders.filter(name => name.startsWith('.')).map(name => `nested/${name}/config.json`),
   ]) {
     assert.equal(isAgentInstructionPath(path, claudeInclude), true);
@@ -56,6 +57,7 @@ test('agent path guard recognizes nested and mixed-case instruction paths', () =
     'app/page.tsx',
     'tests/no-agent-instruction-files.test.mjs',
     'lib/agent-client.ts',
+    'nested/agents/config.json',
   ]) {
     assert.equal(isAgentInstructionPath(path), false);
   }
