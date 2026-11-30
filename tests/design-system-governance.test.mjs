@@ -141,6 +141,14 @@ test("semantic text and solid-action pairs meet WCAG AA contrast", async () => {
   }
 });
 
+test("placeholders share one rule whose subtle text token meets 4.5:1 on the field surfaces (issue 818)", async () => {
+  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
+  const rules = [];
+  for (const path of files) for (const [rule] of (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/[^{}]*::placeholder\s*\{[^}]*\}/gu)) rules.push(`${path}: ${rule.trim()}`);
+  // The subtle/surface and subtle/surface-raised pairs are checked above in both themes.
+  assert.deepEqual(rules, ["app/globals.css: ::placeholder{color:var(--subtle);opacity:1}"]);
+});
+
 test("every status badge's text meets 4.5:1 on its own tint over every surface in both themes", async () => {
   const tokens = await read("app/design-system/tokens.css");
   const globals = await read("app/globals.css");
