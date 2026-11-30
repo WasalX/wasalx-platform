@@ -1874,14 +1874,16 @@ class SealTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         host, staging = self.output / "host", self.output / "staging"
         env = (host / "host.env").read_text().splitlines()
+        self.assertFalse(any(line.startswith("export NATIVE_DRIVER=") for line in env))
         for variable, name in (
-            ("NATIVE_DRIVER", "native-driver.py"),
+            (None, "native-driver.py"),
             ("ENGINE_FREE", "engine-free.py"),
             ("POWEROFF_HELPER", "qmp-poweroff.py"),
         ):
             with self.subTest(entry=variable):
                 path = host / name
-                self.assertIn(f"export {variable}={path}", env)
+                if variable is not None:
+                    self.assertIn(f"export {variable}={path}", env)
                 self.assertEqual(path.stat().st_mode & 0o777, 0o700)
                 self.assertEqual(path.read_bytes(), (staging / name).read_bytes())
                 digest = sha256(path.read_bytes()).hexdigest()

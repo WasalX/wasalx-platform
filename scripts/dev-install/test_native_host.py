@@ -63,19 +63,53 @@ class NativeHostTests(unittest.TestCase):
         self.assertIn(receipt, result.stderr)
 
     def test_driver_prepare(self):
-        self.refuses(
-            "native-driver.py", ["prepare", self.packet], "HOLD_DEV_DRIVER_ARGUMENTS"
-        )
+        self.driver_action(self.entry("native-driver.py"), "prepare")
 
     def test_driver_install(self):
-        self.refuses(
-            "native-driver.py", ["install", self.packet], "HOLD_DEV_DRIVER_ARGUMENTS"
-        )
+        self.driver_action(self.entry("native-driver.py"), "install")
 
     def test_driver_recover(self):
-        self.refuses(
-            "native-driver.py", ["recover", self.packet], "HOLD_DEV_DRIVER_ARGUMENTS"
+        driver = self.entry("native-driver.py")
+        self.driver_action(driver, "recover")
+        mutant = self.packet.parent / "mutated-driver.py"
+        source = driver.read_text()
+        original = 'args[0] in ("prepare", "install", "recover")'
+        self.assertIn(original, source)
+        mutant.write_text(
+            source.replace(original, 'args[0] in ("prepare", "install")', 1)
         )
+        with self.assertRaises(AssertionError):
+            self.driver_action(mutant, "recover")
+        print("DEV_HOST_MUTATION_RED missing-recover-action", flush=True)
+
+    def driver_action(self, path, action):
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", path, action, self.packet, "--target", "dev"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        expected = "HOLD_DEV_DRIVER_CUSTODY" if os.geteuid() else "HOLD_DEV_DRIVER_WORK"
+        self.assertEqual((result.returncode, result.stderr.strip()), (75, expected))
+
+    def test_driver_terminal_receipts_are_handled_by_agent(self):
+        driver = run_path(str(self.entry("native-driver.py")))
+        agent = run_path(str(HERE / "templates/dev-deploy.py"))
+        self.assertEqual(
+            {action for action, _ in driver["LEASE_RECEIPTS"]}, {"install", "recover"}
+        )
+        for action, receipts in (
+            ("install", agent["INSTALL_RECEIPTS"]),
+            ("recover", agent["RECOVERY_RECEIPTS"]),
+        ):
+            actual = {
+                code.encode("ascii")
+                for (verb, _), code in driver["LEASE_RECEIPTS"].items()
+                if action == verb
+            }
+            self.assertTrue(actual <= receipts.keys(), actual - receipts.keys())
 
     def test_engine_free(self):
         path = self.entry("engine-free.py")
@@ -136,6 +170,330 @@ class NativeHostTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     check(scope)
         print(f"DEV_HOST_MUTATION_RED {name}", flush=True)
+
+    def test_native_recovery_takeover_refusals(self):
+        lock = self.packet.parent / "lock" / "active"
+        lock.parent.mkdir()
+        lock.touch()
+        record = self.packet / "dev-step.run"
+        previous_run = "20000101T010202Z"
+        prefix = "fixture"
+        recovery_unit = f"{prefix}-native-recover-{RUN}.service"
+
+        def attempt(
+            scope,
+            *,
+            entry="native-recovery",
+            step="native-recover",
+            unit=recovery_unit,
+            group=None,
+            run=RUN,
+        ):
+            captured = {
+                "run_id": run,
+                "step": "native-install",
+                "started_at": "2000-01-01T01:02:02Z",
+                "claim": "a" * 32,
+                "lock_device": lock.stat().st_dev,
+                "lock_inode": lock.stat().st_ino,
+            }
+            record.write_text(json.dumps(captured))
+            record.chmod(0o600)
+            args = SimpleNamespace(
+                operation="acquire",
+                run_id=RUN,
+                step=step,
+                entry=entry,
+                inherited="",
+                started_at="2000-01-01T01:02:03Z",
+            )
+            actual_group = f"0::/system.slice/{unit}" if group is None else group
+
+            def path(value):
+                if value == "/proc/self/cgroup":
+                    return SimpleNamespace(read_text=lambda: actual_group + "\n")
+                return Path(value)
+
+            with (
+                patch.dict(scope, {"Path": path}),
+                patch.dict(
+                    os.environ,
+                    {
+                        "DEV_STEP_RECORD": str(record),
+                        "DEV_STEP_LOCK": str(lock),
+                        "LEASE_UNIT": unit,
+                        "LEASE_PREFIX": prefix,
+                    },
+                ),
+                patch("builtins.print"),
+            ):
+                return scope["update_dev_step_record"](
+                    args, lock, lock.stat()
+                ), captured
+
+        source = "host-maintenance.py"
+        scopes = run_path(str(self.entry(source)))
+        good, captured = attempt(scopes["update_dev_step_record"].__globals__)
+        self.assertIsNone(good)
+        self.assertNotEqual(json.loads(record.read_bytes())["claim"], captured["claim"])
+        for label, inputs, before, after, token in (
+            (
+                "step",
+                {"step": "native-install"},
+                'args.step != "native-recover"',
+                "False",
+                "HOLD_DEV_STEP_RECORD",
+            ),
+            (
+                "unit",
+                {"unit": "fixture-rollback.service"},
+                "or lease\n            != f\"{os.environ.get('LEASE_PREFIX')}-native-recover-{args.run_id}.service\"",
+                "or False",
+                "HOLD_DEV_STEP_RECORD",
+            ),
+            (
+                "cgroup",
+                {"group": "0::/other"},
+                'or f"0::/system.slice/{lease}"\n            not in Path("/proc/self/cgroup").read_text().splitlines()',
+                "or False",
+                "HOLD_DEV_STEP_RECORD",
+            ),
+            (
+                "run",
+                {"run": previous_run},
+                'and record["run_id"] == args.run_id\n            and record["step"] in',
+                'and record["step"] in',
+                f"HOLD_DEV_STEP_UNRESOLVED run_id={previous_run}",
+            ),
+            (
+                "direct",
+                {"entry": "direct"},
+                'recovery = args.entry == "native-recovery"',
+                "recovery = True",
+                f"HOLD_DEV_STEP_UNRESOLVED run_id={RUN}",
+            ),
+            (
+                "lease",
+                {"entry": "lease"},
+                'recovery = args.entry == "native-recovery"',
+                "recovery = True",
+                f"HOLD_DEV_STEP_UNRESOLVED run_id={RUN}",
+            ),
+        ):
+            with self.subTest(label=label):
+
+                def check(scope):
+                    actual, prior = attempt(scope, **inputs)
+                    self.assertEqual(actual, token)
+                    self.assertEqual(json.loads(record.read_bytes()), prior)
+
+                self.mutation(f"native-recovery-{label}", source, before, after, check)
+
+    def test_previous_health_requires_both_exact_healthy_containers(self):
+        commit = "a" * 40
+        rows = {
+            name: {
+                "Config": {"Labels": {"org.opencontainers.image.revision": commit}},
+                "State": {"Running": True, "Health": {"Status": "healthy"}},
+            }
+            for name in ("control-api", "portal")
+        }
+        guest = RENDER["load_identity"](HERE / "fixtures/identity.example.json")
+        file = self.packet.parent / "old-held-readback.py"
+        file.write_bytes(RENDER["render_guest_checks"](guest)[file.name])
+        scope = run_path(str(file))
+        scope["verify_health"](rows, commit)
+        source = file.read_text()
+        for label, before, after, change, error in (
+            (
+                "revision",
+                'row["Config"]["Labels"].get("org.opencontainers.image.revision") != commit',
+                "False",
+                lambda data: data["portal"]["Config"]["Labels"].clear(),
+                ValueError,
+            ),
+            (
+                "stopped",
+                'row["State"]["Running"] is not True',
+                "False",
+                lambda data: data["portal"]["State"].update(Running=False),
+                ValueError,
+            ),
+            (
+                "unhealthy",
+                'row["State"]["Health"]["Status"] != "healthy"',
+                "False",
+                lambda data: data["portal"]["State"]["Health"].update(
+                    Status="unhealthy"
+                ),
+                ValueError,
+            ),
+            (
+                "missing",
+                "row = rows[name]",
+                "if name not in rows:\n            continue\n        row = rows[name]",
+                lambda data: data.pop("portal"),
+                KeyError,
+            ),
+        ):
+            with self.subTest(label=label):
+                broken = json.loads(json.dumps(rows))
+                change(broken)
+                with self.assertRaises(error):
+                    scope["verify_health"](broken, commit)
+                self.assertIn(before, source)
+                mutated = {"__file__": str(file)}
+                exec(
+                    compile(source.replace(before, after, 1), str(file), "exec"),
+                    mutated,
+                )
+                with self.assertRaises(AssertionError):
+                    with self.assertRaises(error):
+                        mutated["verify_health"](broken, commit)
+                print(f"DEV_HOST_MUTATION_RED previous-health-{label}", flush=True)
+
+    def shell_entry(self, source, *args, env=None):
+        return subprocess.run(
+            ["bash", "-c", source, "fixture", *args],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            env=env,
+        )
+
+    def test_overlay_requires_exact_native_lease_mode_and_run(self):
+        source = self.entry("overlay-action.sh").read_text()
+        _, marker, tail = source.partition('case "$LEASE_UNIT:$MODE" in')
+        self.assertTrue(marker)
+        gate = marker + tail.partition("esac")[0] + "esac"
+        prelude = 'LEASE_PREFIX=fixture; RUN="$1"; LEASE_UNIT="$2"; MODE="$3"; '
+        for action, admitted in (
+            ("install", {"install", "commit"}),
+            ("recover", {"rollback", "commit"}),
+        ):
+            for mode in ("install", "commit", "rollback", "audit"):
+                with self.subTest(action=action, mode=mode):
+                    unit = f"fixture-native-{action}-{RUN}.service"
+                    if mode in admitted:
+                        self.assertEqual(
+                            self.shell_entry(
+                                prelude + gate, RUN, unit, mode
+                            ).returncode,
+                            0,
+                        )
+                    for run in (
+                        (RUN,) if mode not in admitted else ("20000101T010202Z",)
+                    ):
+
+                        def refused(program):
+                            result = self.shell_entry(
+                                prelude + program, run, unit, mode
+                            )
+                            self.assertEqual(
+                                (result.returncode, result.stdout.strip()),
+                                (75, "HOLD_LEASE_MODE"),
+                            )
+
+                        refused(gate)
+                        with self.assertRaises(AssertionError):
+                            refused(
+                                gate.replace(
+                                    "*) echo HOLD_LEASE_MODE; exit 75 ;;", "*) ;;"
+                                )
+                            )
+                        print(
+                            f"DEV_HOST_MUTATION_RED overlay-{action}-{mode}-{run}",
+                            flush=True,
+                        )
+
+    def test_native_cycle_refuses_unsafe_lease_transitions(self):
+        source = self.entry("native-cycle.sh").read_text()
+        bin_dir = self.packet.parent / "bin"
+        bin_dir.mkdir()
+        launch = bin_dir / "systemd-run"
+        launch.write_text("#!/bin/bash\necho FIXTURE_LEASE_STARTED\n")
+        launch.chmod(0o700)
+        env = os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+        prelude = """
+stat() { echo directory:0:700; }
+grep() { [[ "${*: -1}" == /proc/self/cgroup ]]; }
+lease_runtime() { echo "$FIXTURE_RUNTIME"; }
+systemctl() { echo "$FIXTURE_UNIT_STATE"; }
+dev_step_flock() { :; }
+hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
+"""
+        seams = {
+            'source "$STATE/host.env"': 'source "$STATE/host.env"\nENGINE_FREE=/bin/true',
+            'source "$STATE/dev-step-lock.sh"': ":",
+            '/usr/bin/python3 -I -B "$STATE/host-maintenance.py" lease-runtime': "lease_runtime",
+        }
+        for before, after in seams.items():
+            self.assertIn(before, source)
+            source = source.replace(before, after)
+        (self.packet / "native-started").touch()
+
+        def run(program, args, runtime, unit_state):
+            return self.shell_entry(
+                prelude + program,
+                args[0],
+                self.packet,
+                "a" * 40,
+                *args[1:],
+                env=env
+                | {"FIXTURE_RUNTIME": runtime, "FIXTURE_UNIT_STATE": unit_state},
+            )
+
+        self.assertEqual(
+            run(source, ["recover"], "60", "inactive").stdout.strip(),
+            "FIXTURE_LEASE_STARTED",
+        )
+        self.assertEqual(
+            run(source, ["recover", "--lease"], "60", "inactive").stdout.strip(),
+            "FIXTURE_STEP_CLAIMED",
+        )
+        for token, before, after, args, runtime, unit_state in (
+            (
+                "HOLD_LEASE_RUNTIME",
+                '[[ "$runtime" -gt 0 && "$runtime" -lt 57600 ]]',
+                "true",
+                ["recover"],
+                "0",
+                "inactive",
+            ),
+            (
+                "HOLD_DEV_INSTALL_ALREADY_STARTED",
+                'test ! -e "$STATE/native-started" && test ! -L "$STATE/native-started"',
+                "true",
+                ["install", "--lease"],
+                "60",
+                "inactive",
+            ),
+            (
+                "HOLD_DEV_STEP_BUSY",
+                "inactive | failed) ;;",
+                "inactive | failed | active) ;;",
+                ["recover", "--lease"],
+                "60",
+                "active",
+            ),
+        ):
+            with self.subTest(token=token):
+
+                def refused(program):
+                    result = run(program, args, runtime, unit_state)
+                    self.assertEqual(
+                        (result.returncode, result.stdout.strip()),
+                        (75, token),
+                        result.stderr,
+                    )
+
+                self.assertIn(before, source)
+                refused(source)
+                with self.assertRaises(AssertionError):
+                    refused(source.replace(before, after, 1))
+                print(f"DEV_HOST_MUTATION_RED {token}", flush=True)
 
     def test_driver_refuses_unscoped_targets_and_non_root(self):
         def check(scope):

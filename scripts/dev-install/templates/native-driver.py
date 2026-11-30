@@ -24,6 +24,12 @@ HEX = r"[0-9a-f]{40}"
 DIGEST = r"sha256:[0-9a-f]{64}"
 MAX_LEASE = 16 * 3600
 PULL_SECONDS = 600
+LEASE_RECEIPTS = {
+    ("install", 0): "DEV_DEPLOY_HEALTHY",
+    ("recover", 0): "DEV_DEPLOY_HEALTHY",
+    ("recover", 20): "DEV_DEPLOY_RESTORED",
+    ("recover", 21): "DEV_DEPLOY_UNCHANGED",
+}
 
 
 class Hold(ValueError):
@@ -162,7 +168,7 @@ def unstarted_recovery(seal, previous, env):
             "DEV_STEP_RECORD": seal["HOST"]["dev_step_record_path"](host),
         },
     )
-    return "DEV_DEPLOY_UNCHANGED"
+    return LEASE_RECEIPTS["recover", 21]
 
 
 def checkout(work, url, offer, env):
@@ -417,10 +423,20 @@ def verified_packet(work, offer, raw, seal):
 def run(action, work):
     offer, raw, manifest = candidate(work)
     path = TOOLS / "seal-install.py"
-    custody(path, stat.S_ISREG)
+    deploy = TOOLS / "templates/dev-deploy.py"
+    for member in (
+        path,
+        TOOLS / "render.py",
+        deploy,
+        TOOLS / "templates/pull-agent.py",
+        TOOLS / "templates/host-maintenance.py",
+        TOOLS / "templates/frozen-disk.py",
+        TOOLS / "templates/dev-step-lock.sh",
+    ):
+        custody(member, stat.S_ISREG)
     seal = run_path(str(path))
     env = seal["checkout_env"](work)
-    env["PATH"] = os.environ.get("PATH", env["PATH"])
+    env["PATH"] = f"{run_path(str(deploy))['NODE_BIN']}:{env['PATH']}"
     if not os.path.lexists(work / "sealed"):
         if action == "recover":
             return unstarted_recovery(seal, offer["previousCommit"], env)
@@ -437,12 +453,7 @@ def run(action, work):
         env=env,
         stdout=sys.stderr,
     ).returncode
-    receipt = {
-        ("install", 0): "DEV_DEPLOY_HEALTHY",
-        ("recover", 0): "DEV_DEPLOY_HEALTHY",
-        ("recover", 20): "DEV_DEPLOY_RESTORED",
-        ("recover", 21): "DEV_DEPLOY_UNCHANGED",
-    }.get((action, result))
+    receipt = LEASE_RECEIPTS.get((action, result))
     require(receipt, "HOLD_DEV_DRIVER_LEASE")
     return receipt
 

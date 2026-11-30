@@ -64,7 +64,7 @@ case "$LEASE_UNIT:$MODE" in
 esac
 grep -Fqx "0::/system.slice/$LEASE_UNIT" /proc/self/cgroup
 (cd "$STAGING" && sha256sum --check --strict --quiet DEV-SHA256SUMS)
-for input in overlay-action.sh generation-promotion.sh frozen-disk.py host-maintenance.py host.env dev-guest-phase.sh dev-step-lock.sh probe-up.py run-id; do
+for input in overlay-action.sh generation-promotion.sh frozen-disk.py host-maintenance.py host.env dev-guest-phase.sh dev-step-lock.sh probe-up.py run-id engine-free.py native-cycle.sh; do
     cmp -s -- "$STATE/$input" "$STAGING/$input"
 done
 # shellcheck source=/dev/null
@@ -121,7 +121,7 @@ PY
 
 # Use the existing ACPI helper directly so its timeout cannot force-kill QEMU.
 poweroff_clean() {
-    local drive="$1" since pid deadline state
+    local drive="$1" since pid deadline state stop_helper
     test "$(value ActiveState)" = active
     pid="$(value MainPID)"
     test "$pid" -gt 1
@@ -141,7 +141,17 @@ poweroff_clean() {
     if test "$state" = failed; then
         # QEMU can exit 0 before systemd's ExecStop gets to its QMP socket.
         test ! -e "$QMP"
+        stop_helper="$(value ExecStop | /usr/bin/python3 -I -B -c '
+import re, shlex, sys
+match = re.fullmatch(r"\{ path=(.*?) ; argv\[\]=(.*?) ; ignore_errors=.*? \}", sys.stdin.read().strip())
+assert match, "unrecognized effective ExecStop"
+executable, helper, socket = shlex.split(match[2])
+assert executable == match[1] and socket == sys.argv[1]
+assert re.fullmatch(r"/[a-zA-Z0-9_./-]+", helper) and ".." not in helper.split("/")
+print(helper)
+' "$QMP")"
         journalctl -u "$VM" --since "@$since" --no-pager -o cat > "$STATE/poweroff-$MODE-$since.log"
+        grep -Fq "File \"$stop_helper\"" "$STATE/poweroff-$MODE-$since.log"
         grep -Fq 'FileNotFoundError: [Errno 2] No such file or directory' "$STATE/poweroff-$MODE-$since.log"
         grep -Fq 'Control process exited, code=exited, status=1/FAILURE' "$STATE/poweroff-$MODE-$since.log"
     fi

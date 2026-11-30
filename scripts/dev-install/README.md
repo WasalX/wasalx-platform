@@ -107,13 +107,17 @@ packet to the previous commit and current disk in the accepted generation receip
 ### Unattended dev entry
 
 Install the reviewed repository-shaped kit before enabling the agent. Point its
-`--driver` at the root-only `native-driver.py` from that kit and provide the
-reviewed Node version on the service's PATH. The driver uses the private host
-and guest identity files, Actions-read credential, seal key and pinned seal
-signer. The host identity supplies the existing VM, disk, lock, mount and
-storage floors. The renderer sets the installed driver, engine and poweroff
-paths and calculates `POWEROFF_SHA` from the rendered poweroff helper. Their
-files are included in both signed host checksum lists.
+`--driver` at a root-only executable copy of `native-driver.py` from that kit.
+Use `wasalx-dev-deploy.service` to run the agent as root. The standard kit lives
+at `/opt/wasalx-dev-deploy/platform`, with the reviewed Node distribution under
+the same installation root. The config directory is `/etc/wasalx-dev-deploy`.
+It holds the private host and guest identities, Actions-read credential, seal
+key and pinned signer. Set the unit's `STATE_DIRECTORY` to
+`/var/lib/wasalx-dev-deploy` so the driver and agent use the same candidate
+directories. The host identity supplies the existing VM, disk, lock, mount and
+storage floors. The renderer sets the engine and poweroff paths and calculates
+`POWEROFF_SHA` from the rendered poweroff helper. Both checksum lists include the
+driver and helpers.
 
 The driver takes `{prepare|install|recover} <candidate-directory> --target dev`.
 Preparation stages the exact main checkout and pulls only its verified product
@@ -136,6 +140,9 @@ exists. Otherwise it re-proves the original drive, guard, held services,
 portal and control API and reports `DEV_DEPLOY_RESTORED` or
 `DEV_DEPLOY_UNCHANGED`. An unresolved seal, disk, lock or health proof leaves
 the deployment held. Preserve the packet and lease journal for recovery.
+If the outer tick times out, check the exact native lease and let it finish or
+stop before recovery takes the shared lock. Recover the same candidate and
+verify handback and the resulting revision and health before resuming ticks.
 
 ## Fresh held guest projects
 

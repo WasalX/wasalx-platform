@@ -28,6 +28,7 @@ HOST_STAGE = (
     "generation-promotion.sh",
     "host-maintenance.py",
     "native-cycle.sh",
+    "native-driver.py",
     "host.env",
     "dev-guest-phase.sh",
     "dev-step-lock.sh",

@@ -23,7 +23,6 @@ SCRIPTS = ("dispatch.py", "probe.py", "receive.py", GUEST_ENTRY, *GUEST_CHECKS)
 STAGE_CONFIG = Path("scripts/release/compose-stage-config.json")
 HOST_ENTRIES = {
     "ENGINE_FREE": "engine-free.py",
-    "NATIVE_DRIVER": "native-driver.py",
     "POWEROFF_HELPER": "qmp-poweroff.py",
 }
 HOST_SCRIPTS = (
@@ -34,6 +33,7 @@ HOST_SCRIPTS = (
     "generation-promotion.sh",
     "host-maintenance.py",
     "native-cycle.sh",
+    "native-driver.py",
     "install-or-discard.sh",
     "overlay-action.sh",
     "probe-up.py",
@@ -308,7 +308,7 @@ def render_host(
         for key, value in sorted(env.items())
     ).encode()
     write_packet(bundle, files)
-    for name in HOST_ENTRIES.values():
+    for name in (*HOST_ENTRIES.values(), "native-driver.py"):
         (bundle / name).chmod(0o700)
 
 
