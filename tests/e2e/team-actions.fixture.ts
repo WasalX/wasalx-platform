@@ -7,6 +7,10 @@ import {
   type Route,
 } from "@playwright/test";
 import type { TeamAccessData } from "../../lib/control-plane-data";
+import {
+  formatPastRelativeTime,
+  formatRelativeTime,
+} from "../../lib/i18n/format.ts";
 import { languageTag } from "../../lib/i18n/locales.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
@@ -173,17 +177,29 @@ export function registerTeamActionJourneys(
 
   for (const theme of ["dark", "light"] as const) {
     test(`${adminCaptureTitle} in ${theme}`, async ({ page }, testInfo) => {
-      await page.clock.setFixedTime(new Date(now));
+      const captureTime = Date.parse(now);
+      await page.clock.setFixedTime(captureTime);
+      await page.route("**/api/team", (route) =>
+        route.fulfill({ json: teamData(true) }),
+      );
+      const activeUntil = new Date(captureTime + 6 * 60_000).toISOString();
       await page.route("**/api/support-access", async (route) => {
         const response = await route.fetch();
         const rows = (await response.json()) as Record<string, unknown>[];
         await route.fulfill({
           response,
-          json: rows.map((row) => ({
-            ...row,
-            requested_at: "2026-11-28T11:51:00.000Z",
-            request_expires_at: "2026-11-29T11:00:00.000Z",
-          })),
+          json: rows.map((row) => {
+            const accessExpiresAt = row.access_expires_at ? activeUntil : null;
+            const initialState = accessExpiresAt ? "APPROVED" : "PENDING";
+            // The backend can expire its synthetic seed rows before this snapshot.
+            return {
+              ...row,
+              state: row.state === "EXPIRED" ? initialState : row.state,
+              requested_at: new Date(captureTime - 9 * 60_000).toISOString(),
+              request_expires_at: new Date(captureTime + 23 * 3_600_000).toISOString(),
+              access_expires_at: accessExpiresAt,
+            };
+          }),
         });
       });
       const teams = adminFixture();
@@ -200,7 +216,18 @@ export function registerTeamActionJourneys(
           code: "INVITATION_EMAIL_INVALID",
         });
       });
-      await open(page, "support");
+      const [supportResponse] = await Promise.all([
+        page.waitForResponse("**/api/support-access"),
+        open(page, "support"),
+      ]);
+      expect(await supportResponse.json()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            state: "APPROVED",
+            access_expires_at: activeUntil,
+          }),
+        ]),
+      );
       if (theme === "light") {
         await page.getByRole("button", {
           name: t("tenant.theme.switchLight"),
@@ -208,9 +235,26 @@ export function registerTeamActionJourneys(
         }).click();
       }
       const application = page.locator('[data-application-ready="true"]');
-      const capture = async (name: string) => {
+      const team = application.locator(".team-layout");
+      const accountsReady = team.getByText(
+        t("tenant.workspaceAccess.disabled"),
+        { exact: true },
+      );
+      const capture = async (name: string, view: "support" | "team" = "team") => {
         await expect(application).toHaveAttribute("data-locale", locale);
         await expect(application).toHaveCSS("color-scheme", theme);
+        if (view === "team") {
+          await expect(accountsReady).toBeVisible();
+          await expect(
+            team.getByText(t("tenant.loading.section"), { exact: true }),
+          ).toHaveCount(0);
+          await expect(
+            team.locator(`time[datetime="${member.updated_at}"]`),
+          ).toHaveText(formatPastRelativeTime(member.updated_at, locale, captureTime));
+          await expect(team.locator(".team-invite-meta small")).toHaveText(
+            `${t("tenant.team.invitations.expires")} ${formatRelativeTime(invitation.expires_at, locale, captureTime)}`,
+          );
+        }
         await page.screenshot({
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
@@ -229,8 +273,13 @@ export function registerTeamActionJourneys(
       });
       const pendingLabel = pending.getByText(pendingStatus, { exact: true });
       await pendingLabel.scrollIntoViewIfNeeded();
+      const approvedLabel = page
+        .locator(".support-requests")
+        .getByText(t("tenant.status.approved"), { exact: true });
+      await approvedLabel.scrollIntoViewIfNeeded();
       await expect(pendingLabel).toBeInViewport();
-      await capture("support-access");
+      await expect(approvedLabel).toBeInViewport();
+      await capture("support-access", "support");
       await review.click();
       const reviewDialog = page.getByRole("dialog");
       await expect(
@@ -239,9 +288,11 @@ export function registerTeamActionJourneys(
       await expect(
         reviewDialog.getByText(t("tenant.support.drawer.readOnly"), { exact: true }),
       ).toBeVisible();
-      await capture("support-access-review");
+      await capture("support-access-review", "support");
 
-      await openTeam(page, teamData(true));
+      await open(page, "team");
+      expect(await page.evaluate(() => Date.now())).toBe(captureTime);
+      await expect(accountsReady).toBeVisible();
       const supportTeams = page.getByRole("region", {
         name: t("teamsAdmin.title"),
         exact: true,
@@ -256,16 +307,29 @@ export function registerTeamActionJourneys(
         exact: true,
       });
       await expect(teamName).toHaveValue("Synthetic customer support");
-      await teamName.scrollIntoViewIfNeeded();
+      await selected.evaluate((button) =>
+        button.scrollIntoView({ block: "center", behavior: "instant" }),
+      );
       await expect(selected).toBeInViewport();
       await expect(teamName).toBeInViewport();
       await capture("support-teams");
+      const supportTeamsScroll = await page.evaluate(() => window.scrollY);
 
+      const membersHeading = page.getByRole("heading", {
+        name: t("tenant.team.members.title"),
+        exact: true,
+      });
+      await membersHeading.evaluate((heading) =>
+        heading.scrollIntoView({ block: "center", behavior: "instant" }),
+      );
       const memberName = memberRow(page).getByText(member.display_name, {
         exact: true,
       });
-      await memberName.scrollIntoViewIfNeeded();
+      await expect(membersHeading).toBeInViewport();
       await expect(memberName).toBeInViewport();
+      expect(await page.evaluate(() => window.scrollY)).toBeLessThan(
+        supportTeamsScroll,
+      );
       await capture("team-access-members");
       await page
         .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
