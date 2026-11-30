@@ -1,5 +1,6 @@
 """Require the deciding reviewer's GO on the PR's critical changes."""
 
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,40 @@ import sys
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
+TEST_FILE = re.compile(
+    r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
+    r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
+    r"|^tests/(?:.*(?:-(?:browser|postgres(?:-check)?|real-schema-check)\.mjs|"
+    r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py|hosted-[\w-]+\.mjs|"
+    r"fixtures/native-session-state-contract\.rb)$"
+    r"|^scripts/test-(?:[^/]+\.sh|postgres-integration\.mjs|unit\.mjs)$"
+)
+PLAYWRIGHT_CONFIG = re.compile(r"playwright(?:\.[\w-]+)?\.config\.[cm]?[jt]s")
+TEST_DECLARATION = re.compile(
+    r"\b(?:test|it)(?:\s*\.\s*(?:skip\)|skip|only|todo))?\(\s*"
+    r"(?P<quote>['\"`])(?P<title>(?:\\.|(?!(?P=quote)).)*)(?P=quote)"
+    r"|^\s*(?:def\s+test_(?P<method>\w+)|@test\s+\"(?P<bats>[^\"]+)\"|"
+    r"run\s+\"(?P<tofu>[^\"]+)\")"
+)
+ASSERTION = re.compile(
+    r"\b(?:assert(?:[._]\w+|[A-Z]\w+)?|expect(?:\.(?:soft|poll))?|refute(?:_\w+)?)\s*\("
+    r"|^\s*(?:assert|refute)(?:_\w+)?[ \t]+"
+)
+DISABLE_TEST = re.compile(
+    r"(?P<method>\b(?:test(?:\.describe)?|it|describe|t|unittest)\s*"
+    r"(?:\.\s*(?:skip(?:If|Unless)?|only|todo)\b|\[\s*['\"](?:skip|only|todo)['\"]\s*\]))"
+    r"|\b(?:skip|only|todo)['\"]?\s*:"
+)
+PARTITION = re.compile(
+    r"^\s*\((?:role |[^\n]*\.includes\(role\))[^\n]*\?\s*test\s*:\s*test\.skip\)\("
+    r"|^\s*test\.skip\((?:!?[^\n]*\.includes\(testInfo\.project\.name\)|"
+    r"testInfo\.project\.name\s*[!=]==|!ready,\s*['\"]Requires the hosted signed-in platform fixture)"
+)
+EXPRESSION_TOKEN = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|//[^\n]*|/\*[\s\S]*?\*/|[()\[\]{},;]""")
+RETRIES = re.compile(r"\bretries['\"]?\s*:")
+TIMEOUT = re.compile(r"(\b(?:test|testInfo|t)\.setTimeout\s*\(|\btimeout\s*:\s*)([\d_]+)")
+CALL_START = re.compile(r"\s*\(")
+COUNT = re.compile(r"\d(?:_?\d)*")
 QUEUE_ENTRY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -147,7 +182,7 @@ def pr_snapshot(endpoint, number):
     return commit_sha(pr["head"]["sha"]), pr["base"]["ref"], commit_sha(pr["base"]["sha"]), count
 
 
-def changed_paths(endpoint, number, head, branch):
+def changed_files(endpoint, number, head, branch):
     snapshot = pr_snapshot(endpoint, number)
     live_head, live_branch, _, count = snapshot
     if live_head != head or live_branch != branch:
@@ -173,7 +208,163 @@ def changed_paths(endpoint, number, head, branch):
         for path in paths
     ):
         raise ValueError(f"PR #{number} has an invalid changed-file path")
+    return paths, files
+
+
+def patch_lines(file):
+    additions, deletions = file["additions"], file["deletions"]
+    if type(additions) is not int or type(deletions) is not int:
+        raise ValueError("Invalid test diff counts")
+    hunks = [hunk.split("\n") for hunk in re.split(r"(?m)^@@ [^\n]*\n", file["patch"])[1:]]
+    added = [line[1:] for hunk in hunks for line in hunk if line.startswith("+")]
+    removed = [line[1:] for hunk in hunks for line in hunk if line.startswith("-")]
+    if len(added) != additions or len(removed) != deletions:
+        raise ValueError(f"Incomplete test diff: {file['filename']}")
+    return added, removed, hunks
+
+
+def test_review_paths(files):
+    paths = set()
+    removed_checks = {}
+    new_checks = Counter()
+    for file in files:
+        path, status = file["filename"], file["status"]
+        old = file.get("previous_filename", path)
+        if status in {"removed", "renamed"} and TEST_FILE.search(old):
+            paths.update({old, path})
+        config = PLAYWRIGHT_CONFIG.fullmatch(path)
+        if status == "removed" or not (config or TEST_FILE.search(path) or path.startswith("tests/e2e/")):
+            continue
+        # GitHub omits the patch for some changes. Bind that path to the review.
+        if not file.get("patch") or status == "changed":
+            paths.add(path)
+            continue
+        added, removed, hunks = patch_lines(file)
+        old_tests = declarations(removed)
+        if any(weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests) for hunk in hunks):
+            paths.add(path)
+        removed_checks[path] = old_tests + assertions(removed)
+        new_checks.update(declarations(added) + assertions(added))
+
+    for path, removed in removed_checks.items():
+        if removed - new_checks:
+            paths.add(path)
+        new_checks.subtract(removed)
     return paths
+
+
+def assertions(lines):
+    return Counter(
+        re.sub(r"\s+", "", line[match.start():])
+        for line in lines if not line.lstrip().startswith(("//", "#", "*"))
+        for match in ASSERTION.finditer(line)
+    )
+
+
+def declaration_key(match):
+    return ("test", next(value for value in (
+        match["title"], match["method"], match["bats"], match["tofu"]
+    ) if value is not None))
+
+
+def declarations(lines):
+    return Counter(
+        declaration_key(match)
+        for line in lines if not line.lstrip().startswith(("//", "#", "*"))
+        for match in TEST_DECLARATION.finditer(line)
+    )
+
+
+def expression(source, start):
+    depth = 0
+    for token in EXPRESSION_TOKEN.finditer(source, start):
+        value = token[0]
+        if value in {"(", "[", "{"}:
+            depth += 1
+        elif value in {")", "]", "}", ",", ";"}:
+            if depth == 0:
+                return source[start:token.start()].strip()
+            if value in {")", "]", "}"}:
+                depth -= 1
+    return source[start:].strip()
+
+
+def disabled(source):
+    for match in DISABLE_TEST.finditer(source):
+        row = source.count("\n", 0, match.start())
+        prefix = source[source.rfind("\n", 0, match.start()) + 1:match.start()]
+        if prefix.lstrip().startswith(("//", "#", "*")):
+            continue
+        start = match.end()
+        if match["method"]:
+            call = CALL_START.match(source, start)
+            if not call:
+                # The role partition uses test.skip as a value in a ternary.
+                yield (prefix.strip(), match[0]), row
+                continue
+            start = call.end()
+        condition = prefix.strip() if re.match(r"\s*if\b", prefix) else ""
+        yield (condition + match[0], expression(source, start)), row
+
+
+def partition_rows(lines, old_tests):
+    indent = None
+    for row, line in enumerate(lines):
+        content = line[1:].lstrip()
+        if not content:
+            continue
+        width = len(line) - len(content) - 1
+        if indent is not None and width <= indent:
+            indent = None
+        header = TEST_DECLARATION.search(content)
+        if header and (header.start() == 0 or PARTITION.match(content)):
+            indent = width if line.startswith("+") and declaration_key(header) not in old_tests else None
+        if indent is not None and PARTITION.match(content):
+            yield row
+
+
+def retry_values(source):
+    return [expression(source, match.end()) for match in RETRIES.finditer(source)]
+
+
+def retries_increased(before, after):
+    old, new = retry_values(before), retry_values(after)
+    if len(new) > len(old):
+        return True
+    if len(new) < len(old):
+        # Remove unchanged settings before comparing a hunk that also drops a setting.
+        before_counts, after_counts = Counter(old), Counter(new)
+        old = list((before_counts - after_counts).elements())
+        new = list((after_counts - before_counts).elements())
+    return any(
+        prior != value and (
+            not COUNT.fullmatch(prior) or not COUNT.fullmatch(value)
+            or int(value.replace("_", "")) > int(prior.replace("_", ""))
+        )
+        for prior, value in zip(old, new)
+    )
+
+
+def timeouts(lines, config):
+    return sorted(
+        int(number.replace("_", ""))
+        for line in lines for name, number in TIMEOUT.findall(line)
+        if config or name.startswith(("test", "t.")) or re.search(r"\b(?:test|it)\(", line)
+    )
+
+
+def weakened_hunk(hunk, config, e2e, old_tests):
+    old = "\n".join(line[1:] for line in hunk if line.startswith((" ", "-")))
+    new_lines = [line for line in hunk if line.startswith((" ", "+"))]
+    new = "\n".join(line[1:] for line in new_lines)
+    previous = Counter(marker for marker, _ in disabled(old))
+    partitions = set(partition_rows(new_lines, old_tests)) if e2e else set()
+    current = Counter(marker for marker, row in disabled(new) if row not in partitions)
+    if current - previous or retries_increased(old, new):
+        return True
+    removed = timeouts((line[1:] for line in hunk if line.startswith("-")), config)
+    added = timeouts((line[1:] for line in hunk if line.startswith("+")), config)
+    return any(new < old for old, new in zip(removed, added))
 
 
 def reviewed_commit(repo, number, reviewer_ids):
@@ -223,10 +414,14 @@ def check(event_name, event, repository, ref, candidate, base):
         event_name, event, repository, ref, commit_sha(candidate), commit_sha(base)
     )
     reviewer_ids, patterns = load_policy(repo, base)
-    paths = changed_paths(f"{repo}/pulls/{number}", number, head, branch)
+    paths, files = changed_files(f"{repo}/pulls/{number}", number, head, branch)
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
     }
+    test_paths = test_review_paths(files)
+    if test_paths:
+        print("Test changes requiring independent review:", ", ".join(sorted(test_paths)), flush=True)
+        critical.update(test_paths)
     if not critical:
         print(f"PR #{number} changes no listed critical paths.")
         return

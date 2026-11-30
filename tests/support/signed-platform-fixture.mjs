@@ -1,6 +1,8 @@
 import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
 import { fixtureNetwork, fixtureNetworkArgs } from "./ci-fixture-network.mjs";
+import { waitForChildExit } from "./bounded-command.mjs";
+import { pollFor } from "./poll-for.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -289,23 +291,22 @@ async function body(request) { const chunks = []; for await (const chunk of requ
 function base64url(value) { return Buffer.from(value).toString("base64url"); }
 async function freePort() { const server = createNetServer(); server.listen(0, "127.0.0.1"); await once(server, "listening"); const address = server.address(); assert.ok(address && typeof address === "object"); server.close(); await once(server, "close"); return address.port; }
 async function publishedPort(container, port) { if (fixtureNetwork()) return port; return waitFor(async () => { const output = await command("docker", ["port", container, `${port}/tcp`], true); const match = output.trim().match(/^127\.0\.0\.1:(\d+)$/u); return match ? Number(match[1]) : false; }, `Docker loopback port for ${container}:${port}`); }
-export async function waitFor(operation, label) { const deadline = Date.now() + 90_000; while (Date.now() < deadline) { const result = await operation(); if (result) return result; await new Promise((resolve) => setTimeout(resolve, 250)); } throw new Error(`${label} did not become ready`); }
+export function waitFor(operation, label) { return pollFor(operation, label + " did not become ready", 90_000, 250); }
 async function waitHttp(url, label, process) { await waitFor(async () => { if (process.child.exitCode !== null) throw new Error(`${label} exited early\n${process.logs()}`); try { return (await fetch(url, { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; } }, label); }
 function start(label, executable, args, extraEnv) { const child = spawn(executable, args, { cwd: root, env: { ...process.env, ...extraEnv }, detached: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }); let output = ""; for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (chunk) => { output = `${output}${chunk}`.slice(-40_000); }); return { label, child, logs: () => output }; }
 async function stop(process) {
   if (!process?.child.pid || process.child.exitCode !== null) return;
   if (globalThis.process.platform === "win32") {
-    const exited = once(process.child, "exit");
     await command("taskkill.exe", ["/PID", String(process.child.pid), "/T", "/F"], true);
-    if (process.child.exitCode === null) await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5_000))]);
+    await waitForChildExit(process.child, 5_000);
     assert.notEqual(process.child.exitCode, null, `${process.label} child tree did not stop`);
     return;
   }
   try { globalThis.process.kill(-process.child.pid, "SIGTERM"); } catch { return; }
-  await Promise.race([once(process.child, "exit"), new Promise((resolve) => setTimeout(resolve, 5_000))]);
+  await waitForChildExit(process.child, 5_000);
   if (process.child.exitCode === null) {
     try { globalThis.process.kill(-process.child.pid, "SIGKILL"); } catch { return; }
-    await Promise.race([once(process.child, "exit"), new Promise((resolve) => setTimeout(resolve, 2_000))]);
+    await waitForChildExit(process.child, 2_000);
   }
 }
 async function runProcess(executable, args, extraEnv) { const child = start(executable, executable, args, extraEnv); const [code] = await once(child.child, "exit"); assert.equal(code, 0, child.logs()); }

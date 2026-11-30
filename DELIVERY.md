@@ -70,6 +70,8 @@ Run `pre-commit run --files <paths>` for the same source hooks locally. The Java
 - Revert the offending change if `main` or the merge queue stays red for 30 minutes. Replacements must preserve the original regression coverage. A test file that only detects changes may be removed after two weeks of evidence. Keep authorization, privacy, migration, and concurrency tests.
 - Record known Node unit-test failures in [test-quarantine.json](scripts/test-quarantine.json) with the runner file path, exact test name, owner, and UTC expiry date (`expiresOn`, `YYYY-MM-DD`). The hosted unit reporter labels matching failures and keeps their failing result. A row expires at midnight UTC on its expiry date and fails the unit check.
 - Every test file belongs to a named runner. Keep runner ownership and the coverage inventory current. The [ownership guard](tests/hosted-ci.test.mjs) detects gaps and stale entries.
+- The critical review gate flags deleted or renamed test files, removed tests or assertions, new or changed skip, only, or todo markers, added or increased retries, and lowered explicit test timeouts. A test file with a missing GitHub patch also requires review. You can name replacement coverage in the PR description to help the reviewer.
+- Use a controlled clock for elapsed-time tests and wait for observable service readiness or browser events. Test lint rejects fixed-delay promises and browser sleeps. Fail-fast deadlines can bound a wait.
 - The [source endpoint guard](tests/source-endpoint-literals.test.mjs) runs in the required unit checks. Keep endpoints in configuration. When a source literal is required, record its exact value, path, and reason in the [allowlist](tests/source-endpoint-allowlist.json). The guard scans tracked source, with exemptions for configuration, generated files, tests, comments, reserved addresses and names, hostless URLs, and namespace identifiers.
 - [The integration scenario registry](scripts/postgres-scenario-registry.mjs) assigns each PostgreSQL scenario to one of four shards. Each shard uses a disposable database. CI requires one report per shard and fails on unknown, missing, or duplicate scenarios.
 - Use local services and mocks in tests. Use disposable data and test credentials.
@@ -111,7 +113,9 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 The `dev` and `stg` deploy gate has two checks. Both environments hold only synthetic data.
 
 1. Verify build provenance with `gh attestation verify` for each image digest to be deployed.
-2. Check for destructive migrations, counting only migrations above the target environment's current revision.
+2. Check migrations above the target environment's current revision against the [reviewed migration ledger](scripts/release/migration-reviewed.json). Admission refuses a pending file that is unlisted, has a different SHA-256, or is marked destructive.
+
+Each control API migration PR adds its ledger entry with the file's SHA-256. The critical-path reviewer attests the destructive flag. CI checks that each file has exactly one matching entry and that every entry names an existing file.
 
 A passing deploy needs no backup, restore proof, full review list, or production-style packet. If a deploy is held, post the cause and expected fix time within the hour.
 

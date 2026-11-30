@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
+import { pollFor } from "./support/poll-for.mjs";
 
 const execute = promisify(execFile);
 const image = process.argv[2];
@@ -119,19 +120,13 @@ try {
   const origin = "http://" + published;
   const issuer = origin + "/realms/" + realmName;
   phase = "Keycloak realm readiness";
-  const deadline = Date.now() + 90_000;
-  let discovered;
-  while (Date.now() < deadline) {
+  const discovered = await pollFor(async () => {
     assert.equal(await docker("inspect", "--format", "{{.State.Running}}", containerId), "true");
     const response = await fetch(issuer + "/.well-known/openid-configuration", {
       redirect: "error", signal: AbortSignal.timeout(1000),
     }).catch(() => null);
-    if (response?.ok) {
-      discovered = await response.json();
-      break;
-    }
-    await new Promise(done => setTimeout(done, 500));
-  }
+    return response?.ok && await response.json();
+  }, "Keycloak realm discovery did not become ready", 90_000, 500);
   assert.equal(discovered?.issuer, issuer);
   console.log("Disposable loopback realm discovery passed");
 

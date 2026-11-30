@@ -55,8 +55,12 @@ export async function createMetaCostScenario(options,{paymentMode='MANAGED',roun
   };
   const drain=()=>processor.drainTenant(fixture.tenantId);
   const drainWhenDue=async()=>{
-   const row=(await fixture.tx(fixture.worker,fixture.tenantId,c=>c.query("SELECT min(available_at) due FROM event_inbox WHERE tenant_id=$1 AND status='FAILED_RETRYABLE'",[fixture.tenantId]))).rows[0];
-   if(row?.due){const delay=Math.max(0,new Date(row.due).getTime()-Date.now()+10);assert.ok(delay<=60_000,'Unexpected receipt retry delay');if(delay)await new Promise(resolve=>setTimeout(resolve,delay));}
+   await withFixtureTenant(fixture.admin,fixture.tenantId,async()=>{
+    const row=(await fixture.admin.query("SELECT max(available_at) due FROM event_inbox WHERE tenant_id=$1 AND status='FAILED_RETRYABLE'",[fixture.tenantId])).rows[0];
+    if(!row?.due)return;
+    assert.ok(new Date(row.due).getTime()-Date.now()<=60_000,'Unexpected receipt retry delay');
+    await fixture.admin.query("UPDATE event_inbox SET available_at=now() WHERE tenant_id=$1 AND status='FAILED_RETRYABLE'",[fixture.tenantId]);
+   });
    return drain();
   };
   const begin=async(queueOptions)=>{const queued=await fixture.queue(queueOptions);await fixture.outbox.beginSend(queued.job,queued.lease);await fixture.outbox.admitMetaMessageRequest(queued.job,queued.lease,sha('Synthetic exact final Messages request'),fixture.runtimeCandidate);return{...queued,external:`wamid.synthetic-cost-${randomUUID()}`};};

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess, { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import cosignPin from "../scripts/release/cosign-pin.json" with { type: "json" };
 import { assertLocalRegistry, hostedIssuer, localRegistryReference, verifyHostedImages } from "../scripts/release/installer-hosted-images.mjs";
 import { artifactPath, preimagePath, preserveReplacement, readBoundArtifacts, sha256 } from "../scripts/release/installer-artifacts.mjs";
-import { createCandidatePlan, destructiveMigration, executeStage, run } from "../scripts/release/installer-stages.mjs";
+import { assertReviewedMigrations, createCandidatePlan, executeStage, run } from "../scripts/release/installer-stages.mjs";
 import { localRegistryOverlay } from "../scripts/release/installer-stack.mjs";
 
 const catalog = JSON.parse(await readFile(new URL("../release/installer-images.json", import.meta.url)));
@@ -597,7 +597,7 @@ test("DEV and staging admit only the exact verified digests and safe pending mig
       const migrations = names.map((name, i) => ({ name, blob: String(i + 1).repeat(40), checksum_sha256: String(i + 1).repeat(64) }));
       const applied = [migrations[0]].map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 }));
       let ledger = applied;
-      let pending = "ALTER TABLE customers DROP COLUMN legacy_name;";
+      const reviewed = [{ file: names[0], sha256: migrations[0].checksum_sha256, destructive: true }];
       const fake = context.command;
       Object.assign(context, {
         target, hostedTrustedRoot: undefined,
@@ -606,10 +606,11 @@ test("DEV and staging admit only the exact verified digests and safe pending mig
           if (name === "git" && args[0] === "ls-tree") {
             return migrations.map(row => "100644 blob " + row.blob + "\tservices/control-api/migrations/" + row.name).join("\n");
           }
-          if (name === "git" && args[0] === "cat-file") {
-            assert.equal(args[2], migrations[1].blob, "only a pending migration may be scanned");
-            return pending;
+          if (name === "git" && args[0] === "show") {
+            assert.deepEqual(args, ["show", candidateSha + ":scripts/release/migration-reviewed.json"]);
+            return JSON.stringify(reviewed);
           }
+          assert.notEqual(name, "git", "admission only reads the candidate tree and reviewed migration ledger");
           if (name === "docker" && args[0] === "run") return JSON.stringify(migrations);
           if (name === "docker" && args[0] === "ps" && args.includes("label=com.docker.compose.service=postgres")) return "database";
           if (name === "docker" && args[0] === "exec") {
@@ -628,74 +629,40 @@ test("DEV and staging admit only the exact verified digests and safe pending mig
       await assert.rejects(admit(), /provenance does not cover/u);
       inventory.verifiedProvenance = digests;
       await save();
-      await assert.rejects(admit(), /destructive migration 0002_pending\.sql \(DROP\)/u);
+      await assert.rejects(admit(), /0002_pending\.sql: unlisted in reviewed migration ledger/u);
       await assert.rejects(readFile(artifactPath(context)), { code: "ENOENT" });
       ledger = [];
       await assert.rejects(admit(), /target migration revision is missing/u);
       ledger = [{ ...applied[0], name: names[1] }];
       await assert.rejects(admit(), /ledger is not an exact candidate prefix/u);
       ledger = applied;
-      const reviewedName = "0201_platform_operations_overview_utc.sql";
-      const reviewedSql = await readFile(new URL("../services/control-api/migrations/" + reviewedName, import.meta.url), "utf8");
-      const selectPending = (name, sql) => {
-        pending = sql;
-        const checksum = sha256(sql);
-        migrations[1] = { name, blob: checksum.slice(0, 40), checksum_sha256: checksum };
-      };
-      assert.ok(reviewedSql.endsWith("\n"));
-      selectPending(reviewedName, reviewedSql.slice(0, -1) + " ");
-      await assert.rejects(admit(), /destructive migration 0201_platform_operations_overview_utc\.sql \(EXECUTE\)/u);
-      selectPending("0202_unlisted.sql", reviewedSql);
-      await assert.rejects(admit(), /destructive migration 0202_unlisted\.sql \(EXECUTE\)/u);
-      selectPending(reviewedName, reviewedSql);
+      reviewed.push({ file: names[1], sha256: "3".repeat(64), destructive: false });
+      await assert.rejects(admit(), /0002_pending\.sql: reviewed migration SHA-256 mismatch/u);
+      Object.assign(reviewed[1], { sha256: migrations[1].checksum_sha256, destructive: true });
+      await assert.rejects(admit(), /0002_pending\.sql: flagged destructive in reviewed migration ledger/u);
+      reviewed[1].destructive = false;
       assert.equal(await admit(), 0);
       assert.equal((await readBoundArtifacts(context)).manifest.target, target);
     });
   }
 });
 
-test("migration scan recognizes the release gate's destructive statements and SQL exceptions", async () => {
-  const blocked = [
-    "DROP   TABLE tickets", "truncate table tickets", "delete from tickets",
-    "WITH old AS (DELETE FROM tickets RETURNING id) SELECT id FROM old",
-    "ALTER TABLE ONLY public.tickets DROP legacy_name",
-    "ALTER TABLE tickets RENAME COLUMN legacy_name TO new_name",
-    "ALTER TABLE tickets ADD COLUMN x numeric(12, 2), ALTER COLUMN name SET DATA TYPE text",
-    "ALTER TABLE tickets ALTER COLUMN existing SET NOT NULL",
-    "ALTER TABLE tickets DROP CONSTRAINT name_check; ALTER TABLE other ADD CONSTRAINT name_check CHECK (true)",
-    "DO $migration$ BEGIN DELETE FROM tickets; END; $migration$;",
-    "DO $$ BEGIN IF true THEN DROP TABLE tickets; END IF; END $$;",
-    "ALTER TABLE tickets ALTER COLUMN \"first\nname\" SET NOT NULL;",
-    "DO $$ BEGIN EXECUTE 'DROP TABLE tickets'; END $$;",
-    "DO $$ BEGIN EXECUTE format('TRUNCATE %I', 'tickets'); END $$;",
-    "CREATE FUNCTION wipe() RETURNS void AS $$ BEGIN DELETE FROM tickets; END $$ LANGUAGE plpgsql; SELECT wipe();",
-    "CREATE PROCEDURE app.wipe() LANGUAGE plpgsql AS $$ BEGIN EXECUTE format('TRUNCATE %I', 'tickets'); END $$; CALL app.wipe();",
-    "CREATE FUNCTION wipe() RETURNS void LANGUAGE SQL BEGIN ATOMIC DELETE FROM tickets; END; SELECT wipe();",
-    "CREATE FUNCTION wipe() RETURNS void AS $$ BEGIN DELETE FROM tickets; END $$ LANGUAGE plpgsql; DO $$ BEGIN PERFORM wipe(); END $$;",
-    "CREATE FUNCTION app.wipe() RETURNS trigger AS $$ BEGIN DELETE FROM tickets; RETURN NEW; END $$ LANGUAGE plpgsql;"
-      + " CREATE TRIGGER ticket_wipe BEFORE INSERT ON tickets FOR EACH ROW EXECUTE FUNCTION app.wipe();"
-      + " INSERT INTO tickets VALUES (1);",
-    "CREATE FUNCTION wipe() RETURNS void AS 'BEGIN DELETE FROM tickets; END' LANGUAGE plpgsql;"
-      + " CREATE FUNCTION wrapper() RETURNS void LANGUAGE SQL RETURN wipe(); SELECT wrapper();",
-  ];
-  for (const sql of blocked) assert.ok(destructiveMigration(sql), sql);
-  const allowed = [
-    "ALTER TABLE tickets ADD COLUMN new_name text NOT NULL DEFAULT 'DROP TABLE tickets';",
-    "ALTER TABLE \"tickets\" DROP CONSTRAINT name_check; ALTER TABLE \"tickets\" ADD CONSTRAINT name_check CHECK (true)",
-    "/* DROP TABLE tickets; /* nested */ */ SELECT 'DELETE FROM tickets;';",
-    "CREATE FUNCTION cleanup() RETURNS void AS $body$ BEGIN DELETE FROM tickets; END; $body$ LANGUAGE plpgsql;",
-    "CREATE FUNCTION cleanup() RETURNS void LANGUAGE SQL BEGIN ATOMIC SELECT CASE WHEN true THEN 1 END; DELETE FROM tickets; END;",
-    "ALTER TABLE tickets DROP CONSTRAINT name_check; ALTER TABLE \"tickets\" ADD CONSTRAINT \"name_check\" CHECK (true)",
-  ];
-  for (const sql of allowed) assert.equal(destructiveMigration(sql), null, sql);
-  for (const file of [
-    "0205_whatsapp_marketing_preferences.sql",
-    "0206_notion_oauth_recovery.sql", "0207_ticket_template_delivery.sql",
-  ]) {
-    const sql = await readFile(new URL("../services/control-api/migrations/" + file, import.meta.url), "utf8");
-    assert.equal(destructiveMigration(sql), null, file);
-  }
-  const dynamic = await readFile(new URL("../services/control-api/migrations/0201_platform_operations_overview_utc.sql", import.meta.url), "utf8");
-  assert.equal(destructiveMigration(dynamic), "EXECUTE");
-  assert.throws(() => destructiveMigration("SELECT $unfinished$DROP TABLE tickets;"), /unterminated migration body/u);
+test("the reviewed migration ledger covers every committed control API migration", async () => {
+  const directory = new URL("../services/control-api/migrations/", import.meta.url);
+  const names = (await readdir(directory)).filter(name => name.endsWith(".sql"));
+  const migrations = await Promise.all(names.map(async name => ({
+    name, checksum_sha256: sha256(await readFile(new URL(name, directory))),
+  })));
+  const reviewed = JSON.parse(await readFile(new URL("../scripts/release/migration-reviewed.json", import.meta.url)));
+  assertReviewedMigrations(migrations, reviewed);
+});
+
+test("reviewed migration coverage rejects missing files, duplicates and invalid flags", () => {
+  const entry = { file: "0001_fixture.sql", sha256: sha256("SELECT 1;\n"), destructive: true };
+  const migrations = [{ name: entry.file, checksum_sha256: entry.sha256 }];
+  assertReviewedMigrations(migrations, [entry]);
+  assert.throws(() => assertReviewedMigrations([], [entry]), /reviewed migration files missing: 0001_fixture\.sql/u);
+  assert.throws(() => assertReviewedMigrations(migrations, [entry, entry]), /duplicate reviewed migration entry: 0001_fixture\.sql/u);
+  assert.throws(() => assertReviewedMigrations(migrations, [{ ...entry, destructive: "false" }]),
+    /invalid reviewed migration entry: 0001_fixture\.sql/u);
 });

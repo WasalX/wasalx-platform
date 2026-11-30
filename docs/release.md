@@ -20,9 +20,10 @@ criteria below.
    repository each have zero open high or critical CodeQL and Dependabot alerts.
 4. **Proven as an RC.** `release.yml` publishes the RC in the `stg` GitHub
    environment. Deploy its digests to staging using the [non-production
-   admission checks](runbooks/images-by-digest.md#non-production-admission)
-   and use [`deploy.yml`](../.github/workflows/deploy.yml) to record the staging
-   tag. Use the [unattended dev deployment record](../scripts/dev-install/README.md#unattended-dev-deploys)
+   admission checks](runbooks/images-by-digest.md#non-production-admission),
+   including the [reviewed migration ledger](../DELIVERY.md#deploys) for pending
+   migrations. Use [`deploy.yml`](../.github/workflows/deploy.yml) to record the
+   staging tag and the [unattended dev deployment record](../scripts/dev-install/README.md#unattended-dev-deploys)
    for the same commit and digests. Require passing smoke, the held-service
    proofs, and verified rollback. Complete a 24-hour soak with no new blocking
    findings.

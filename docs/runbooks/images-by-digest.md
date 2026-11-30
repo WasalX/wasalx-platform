@@ -205,10 +205,11 @@ pinned. Omit `--hosted-trusted-root` on these targets.
 Admission reads the existing control API migration ledger in a read-only
 transaction. The ledger must identify an exact, nonempty prefix of the migrations
 in the admitted control API image. Admission checks only later migration files.
-A [reviewed exception](../../scripts/release/migration-reviewed.json) applies
-only to the recorded filename and SHA-256 of the exact migration bytes.
-A missing or inconsistent revision, or a destructive pending migration, holds
-admission. Replacement rechecks the ledger before applying changes.
+The candidate's [reviewed migration ledger](../../scripts/release/migration-reviewed.json)
+records each filename, SHA-256, and destructive flag. Admission is held if the
+revision is missing or inconsistent, or if a pending file is unlisted, has a
+SHA-256 mismatch, or is marked destructive. Replacement rechecks the ledger
+before applying changes.
 A first staging install without a migration ledger is refused until a fresh-install rule is defined.
 
 ### Pre-staged registry installs
