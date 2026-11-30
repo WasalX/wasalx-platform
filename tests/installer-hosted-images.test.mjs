@@ -654,6 +654,17 @@ test("migration scan recognizes the release gate's destructive statements and SQ
     "DO $migration$ BEGIN DELETE FROM tickets; END; $migration$;",
     "DO $$ BEGIN IF true THEN DROP TABLE tickets; END IF; END $$;",
     "ALTER TABLE tickets ALTER COLUMN \"first\nname\" SET NOT NULL;",
+    "DO $$ BEGIN EXECUTE 'DROP TABLE tickets'; END $$;",
+    "DO $$ BEGIN EXECUTE format('TRUNCATE %I', 'tickets'); END $$;",
+    "CREATE FUNCTION wipe() RETURNS void AS $$ BEGIN DELETE FROM tickets; END $$ LANGUAGE plpgsql; SELECT wipe();",
+    "CREATE PROCEDURE app.wipe() LANGUAGE plpgsql AS $$ BEGIN EXECUTE format('TRUNCATE %I', 'tickets'); END $$; CALL app.wipe();",
+    "CREATE FUNCTION wipe() RETURNS void LANGUAGE SQL BEGIN ATOMIC DELETE FROM tickets; END; SELECT wipe();",
+    "CREATE FUNCTION wipe() RETURNS void AS $$ BEGIN DELETE FROM tickets; END $$ LANGUAGE plpgsql; DO $$ BEGIN PERFORM wipe(); END $$;",
+    "CREATE FUNCTION app.wipe() RETURNS trigger AS $$ BEGIN DELETE FROM tickets; RETURN NEW; END $$ LANGUAGE plpgsql;"
+      + " CREATE TRIGGER ticket_wipe BEFORE INSERT ON tickets FOR EACH ROW EXECUTE FUNCTION app.wipe();"
+      + " INSERT INTO tickets VALUES (1);",
+    "CREATE FUNCTION wipe() RETURNS void AS 'BEGIN DELETE FROM tickets; END' LANGUAGE plpgsql;"
+      + " CREATE FUNCTION wrapper() RETURNS void LANGUAGE SQL RETURN wipe(); SELECT wrapper();",
   ];
   for (const sql of blocked) assert.ok(destructiveMigration(sql), sql);
   const allowed = [
@@ -666,11 +677,13 @@ test("migration scan recognizes the release gate's destructive statements and SQ
   ];
   for (const sql of allowed) assert.equal(destructiveMigration(sql), null, sql);
   for (const file of [
-    "0201_platform_operations_overview_utc.sql", "0205_whatsapp_marketing_preferences.sql",
+    "0205_whatsapp_marketing_preferences.sql",
     "0206_notion_oauth_recovery.sql", "0207_ticket_template_delivery.sql",
   ]) {
     const sql = await readFile(new URL("../services/control-api/migrations/" + file, import.meta.url), "utf8");
     assert.equal(destructiveMigration(sql), null, file);
   }
+  const dynamic = await readFile(new URL("../services/control-api/migrations/0201_platform_operations_overview_utc.sql", import.meta.url), "utf8");
+  assert.equal(destructiveMigration(dynamic), "EXECUTE");
   assert.throws(() => destructiveMigration("SELECT $unfinished$DROP TABLE tickets;"), /unterminated migration body/u);
 });

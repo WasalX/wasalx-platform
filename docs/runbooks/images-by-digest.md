@@ -207,6 +207,7 @@ transaction. The ledger must identify an exact, nonempty prefix of the migration
 in the admitted control API image. Admission checks only later migration files.
 A missing or inconsistent revision, or a destructive pending migration, holds
 admission. Replacement rechecks the ledger before applying changes.
+A first staging install without a migration ledger is refused until a fresh-install rule is defined.
 
 ### Pre-staged registry installs
 

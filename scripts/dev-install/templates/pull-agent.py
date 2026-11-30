@@ -23,6 +23,7 @@ REPO = "WasalX/wasalx-platform"
 API = f"https://api.github.com/repos/{REPO}"
 RELEASES = "/releases?per_page=5"
 ASSET = "images-manifest.json"
+RELEASE_AUTHOR = "github-actions[bot]"
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # Keep this grammar identical to the D1 consumer's RC tag grammar.
@@ -55,10 +56,6 @@ TOOLS = ROOT / "scripts/dev-install"
 
 class Pending(Exception):
     """Public evidence has yet to qualify this release."""
-
-
-class TrustedRootMismatch(Exception):
-    """The installed Sigstore trusted root does not match the packet."""
 
 
 class RateLimit(Exception):
@@ -341,22 +338,10 @@ def command_env(work):
             "DOCKER_CONFIG": str(work / "docker"), "SSH_ASKPASS_REQUIRE": "never"}
 
 
-def verify(manifest, commit, tree, config=None, *, staged=False):
-    if not staged:
-        return json.loads(subprocess.check_output(
-            ["node", TOOLS / "pull-verify.mjs", manifest, commit, tree, "--verified-provenance"],
-            stdin=subprocess.DEVNULL, env=command_env(manifest.parent), timeout=30))
-
-    # The verifier also checks the exact root bytes it passes to Cosign.
-    root_digest = content_digest(Path(config["trusted_root"]).read_bytes())
-    if root_digest != f"sha256:{config['trusted_root_sha256']}":
-        raise TrustedRootMismatch
-    tools = ["node", TOOLS / "pull-verify.mjs", manifest, commit, tree, config["cosign"],
-             config["trusted_root"], config["trusted_root_sha256"]]
-    tools.append("--staged")
-    # The verifier reports redacted diagnostics on stderr and writes only references to stdout.
+def verify(manifest, commit, tree):
     return json.loads(subprocess.check_output(
-        tools, stdin=subprocess.DEVNULL, env=command_env(manifest.parent), timeout=300))
+        ["node", TOOLS / "pull-verify.mjs", manifest, commit, tree, "--verified-provenance"],
+        stdin=subprocess.DEVNULL, env=command_env(manifest.parent), timeout=30))
 
 
 def compose_refs(api, commit, product_refs):
@@ -459,6 +444,8 @@ def tick(api, outbox, state):
             break
     else:
         return
+    author = release.get("author")
+    require(isinstance(author, dict) and author.get("login") == RELEASE_AUTHOR and author.get("type") == "Bot")
     if api.remaining is not None and api.remaining < 13:
         raise RateLimit(max(api.reset, int(time.time()) + 600))
     commit = tag_commit(api, tag)

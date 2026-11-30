@@ -102,25 +102,63 @@ export async function assertRepositoryBindMountsReadable(context) {
 }
 
 
-// Mask SQL literals and comments before looking for executable migration statements.
-function migrationStatements(sql, anonymous = false) {
-  const token = /\s+|--[^\r\n]*|\/\*|\$\$|\$[a-z_][\w]*\$|[eE]'(?:''|\\[\s\S]|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"|[a-z_][\w$]*|[\s\S]/iy;
+
+const sqlIdentifier = String.raw`(?:"(?:""|[^"])*"|[A-Z_\u0080-\uffff][A-Z0-9_$\u0080-\uffff]*)`;
+const sqlIdentifierToken = new RegExp(`^${sqlIdentifier}$`, "u");
+const sqlName = id => id.startsWith('"') ? id.slice(1, -1).replaceAll('""', '"') : id.replace(/[A-Z]/gu, letter => letter.toLowerCase());
+
+function routineNameIndex(tokens) {
+  if (tokens[0] !== "CREATE") return -1;
+  const kind = tokens[1] === "OR" && tokens[2] === "REPLACE" ? 3 : 1;
+  return ["FUNCTION", "PROCEDURE"].includes(tokens[kind]) ? kind + 1 : -1;
+}
+
+function callName(tokens, start) {
+  const name = [];
+  for (let i = start; sqlIdentifierToken.test(tokens[i] ?? ""); i += 2) {
+    name.push(sqlName(tokens[i]));
+    if (tokens[i + 1] === "(") return name;
+    if (tokens[i + 1] !== ".") break;
+  }
+  return null;
+}
+
+function calledRoutines(tokens) {
+  const names = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i - 1] === "." || ![".", "("].includes(tokens[i + 1])) continue;
+    const name = callName(tokens, i);
+    if (name) names.push(name);
+  }
+  return names;
+}
+
+// Keep executable bodies available for the scan while masking ordinary SQL literals.
+function migrationStatements(sql, inBody = false) {
+  const token = /\s+|--[^\r\n]*|\/\*|\$\$|\$[a-z_\u0080-\uffff][\w\u0080-\uffff]*\$|[eE]'(?:''|\\[\s\S]|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"|[a-z_\u0080-\uffff][\w$\u0080-\uffff]*|[\s\S]/iy;
   const statements = [];
-  let statement = [], anonymousBody, routineBody = false, caseDepth = 0;
+  let tokens = [], body, atomicStart, caseDepth = 0;
+  const holdsCode = () => tokens[0] === "DO" || (routineNameIndex(tokens) >= 0 && tokens.at(-1) === "AS");
   const finish = () => {
-    if (anonymous) {
-      const start = statement.findIndex((word, index) =>
-        ["DROP", "TRUNCATE", "DELETE", "ALTER"].includes(word)
-          && (index === 0 || ["BEGIN", "THEN", "ELSE", "LOOP"].includes(statement[index - 1])));
-      if (start >= 0) statement = statement.slice(start);
+    if (tokens[0] === "DO") {
+      assert.equal(typeof body, "string", "cannot inspect anonymous migration body");
+      statements.push(...migrationStatements(body, true));
+    } else if (tokens.length) {
+      if (inBody) {
+        if (tokens.includes("EXECUTE")) statements.push({ tokens: ["EXECUTE"] });
+        const start = tokens.findIndex((word, index) =>
+          ["DROP", "TRUNCATE", "DELETE", "ALTER"].includes(word)
+            && (index === 0 || ["BEGIN", "THEN", "ELSE", "LOOP"].includes(tokens[index - 1])));
+        if (start >= 0) tokens = tokens.slice(start);
+      }
+      statements.push({ tokens, body, inBody });
     }
-    if (statement.length) statements.push(statement);
-    if (anonymousBody !== undefined) statements.push(...migrationStatements(anonymousBody, true));
-    statement = [];
-    anonymousBody = undefined;
+    tokens = [];
+    body = undefined;
   };
   while (token.lastIndex < sql.length) {
-    const [value] = token.exec(sql);
+    const match = token.exec(sql);
+    const [value] = match;
     if (/^\s|^--/u.test(value)) continue;
     if (value === "/*") {
       const comments = /\/\*|\*\//gu;
@@ -135,48 +173,48 @@ function migrationStatements(sql, anonymous = false) {
     } else if (value.startsWith("$") && value.endsWith("$") && value.length >= 2) {
       const end = sql.indexOf(value, token.lastIndex);
       assert.ok(end >= 0, "unterminated migration body");
-      if (statement[0] === "DO") anonymousBody = sql.slice(token.lastIndex, end);
+      if (atomicStart === undefined) {
+        if (holdsCode()) body = sql.slice(token.lastIndex, end);
+        tokens.push("'literal'");
+      }
       token.lastIndex = end + value.length;
-      statement.push("'literal'");
-    } else if (routineBody) {
+    } else if (atomicStart !== undefined) {
       const word = value.toUpperCase();
       if (word === "CASE") caseDepth += 1;
       if (word === "END") {
         if (caseDepth) caseDepth -= 1;
-        else routineBody = false;
+        else {
+          body = sql.slice(atomicStart, match.index);
+          atomicStart = undefined;
+        }
       }
     } else if (value === ";") {
       finish();
     } else {
       assert.ok(value !== "'" && value !== '"', "unterminated migration literal");
       if (/^[eE]?'/u.test(value)) {
-        if (statement[0] === "DO") {
-          assert.ok(value.startsWith("'"), "unsupported escape string in anonymous migration body");
-          anonymousBody = value.slice(1, -1).replaceAll("''", "'");
-        }
-        statement.push("'literal'");
+        if (holdsCode()) body = value.startsWith("'") ? value.slice(1, -1).replaceAll("''", "'") : null;
+        tokens.push("'literal'");
       } else {
-        const word = value.startsWith('"') ? value : value.toUpperCase();
-        if (word === "ATOMIC" && statement.at(-1) === "BEGIN"
-          && /^CREATE (?:OR REPLACE )?(?:FUNCTION|PROCEDURE) /u.test(statement.join(" "))) routineBody = true;
-        statement.push(word);
+        const word = value.startsWith('"') ? value : value.replace(/[a-z]/gu, letter => letter.toUpperCase());
+        if (word === "ATOMIC" && tokens.at(-1) === "BEGIN" && routineNameIndex(tokens) >= 0) atomicStart = token.lastIndex;
+        tokens.push(word);
       }
     }
   }
-  assert.ok(!routineBody, "unterminated SQL routine body");
+  assert.equal(atomicStart, undefined, "unterminated SQL routine body");
   finish();
   return statements;
 }
 
-export function destructiveMigration(sql) {
+function destructiveStatements(statements) {
   const constraintChanges = [];
-  const identifier = String.raw`(?:"(?:""|[^"])*"|[A-Z_][A-Z0-9_$]*)`;
-  const table = new RegExp(`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${identifier}(?: \\. ${identifier})*)(?: \\* )? (.*)`, "su");
-  const constraint = new RegExp(`^(ADD|DROP) CONSTRAINT (?:IF EXISTS )?(${identifier})(?= |$)(.*)`, "su");
-  const columnChange = new RegExp(`^ALTER (?:COLUMN )?${identifier} (?:SET NOT NULL|(?:SET DATA )?TYPE)(?: |$)`, "u");
-  for (const tokens of migrationStatements(sql)) {
+  const table = new RegExp(`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${sqlIdentifier}(?: \\. ${sqlIdentifier})*)(?: \\* )? (.*)`, "su");
+  const constraint = new RegExp(`^(ADD|DROP) CONSTRAINT (?:IF EXISTS )?(${sqlIdentifier})(?= |$)(.*)`, "su");
+  const columnChange = new RegExp(`^ALTER (?:COLUMN )?${sqlIdentifier} (?:SET NOT NULL|(?:SET DATA )?TYPE)(?: |$)`, "u");
+  for (const { tokens } of statements) {
     const statement = tokens.join(" ");
-    if (/^(?:DROP|TRUNCATE|DELETE)(?: |$)/u.test(statement)) return tokens[0];
+    if (["DROP", "TRUNCATE", "DELETE", "EXECUTE"].includes(tokens[0])) return tokens[0];
     if (!["CREATE", "GRANT", "REVOKE", "COMMENT"].includes(tokens[0])
       && tokens.some((word, index) => word === "DELETE" && tokens[index + 1] === "FROM")) return "DELETE";
     if (tokens[0] === "ALTER" && tokens.includes("RENAME")) return "RENAME";
@@ -191,9 +229,8 @@ export function destructiveMigration(sql) {
         const text = action.join(" ");
         const change = constraint.exec(text);
         if (change && !/\bCASCADE$/u.test(change[3])) {
-          const name = id => id.startsWith('"') ? id.slice(1, -1).replaceAll('""', '"') : id.toLowerCase();
-          const qualifiedTable = relation[1].match(new RegExp(identifier, "gu")).map(name);
-          constraintChanges.push({ key: JSON.stringify([...qualifiedTable, name(change[2])]), adds: change[1] === "ADD" });
+          const qualifiedTable = relation[1].match(new RegExp(sqlIdentifier, "gu")).map(sqlName);
+          constraintChanges.push({ key: JSON.stringify([...qualifiedTable, sqlName(change[2])]), adds: change[1] === "ADD" });
         } else if (/^DROP(?: |$)/u.test(text)) return "DROP";
         if (columnChange.test(text)) return "ALTER COLUMN";
         action = [];
@@ -206,6 +243,52 @@ export function destructiveMigration(sql) {
     else pending.add(key);
   }
   return pending.size ? "DROP CONSTRAINT" : null;
+}
+
+
+export function destructiveMigration(sql) {
+  const routines = [], statements = [];
+  for (const record of migrationStatements(sql)) {
+    const { tokens, body } = record;
+    const index = routineNameIndex(tokens);
+    if (index < 0) {
+      statements.push(record);
+      continue;
+    }
+    const name = callName(tokens, index);
+    assert.ok(name, "cannot inspect migration routine name");
+    const returning = tokens.indexOf("RETURN");
+    const routineStatements = typeof body === "string" ? migrationStatements(body, true) : [];
+    if (returning >= 0) routineStatements.push({ tokens: tokens.slice(returning + 1) });
+    routines.push({
+      name,
+      destructive: body === null || Boolean(destructiveStatements(routineStatements)),
+      calls: routineStatements.flatMap(({ tokens: words }) => calledRoutines(words)),
+    });
+  }
+  const matches = (call, name) => call.at(-1) === name.at(-1)
+    && (call.length === 1 || name.length === 1 || call.join("\0") === name.join("\0"));
+  const callsDestructive = calls => calls.some(call => routines.some(row => row.destructive && matches(call, row.name)));
+  // Calls through another routine in this migration have the same effect.
+  let changed;
+  do {
+    changed = false;
+    for (const row of routines) {
+      if (!row.destructive && callsDestructive(row.calls)) {
+        row.destructive = true;
+        changed = true;
+      }
+    }
+  } while (changed);
+  for (const { tokens, inBody } of statements) {
+    const execute = tokens.indexOf("EXECUTE");
+    if (tokens[0] === "CREATE" && tokens.includes("TRIGGER") && execute >= 0
+        && ["FUNCTION", "PROCEDURE"].includes(tokens[execute + 1])) {
+      if (callsDestructive(calledRoutines(tokens.slice(execute + 2)))) return "destructive trigger routine";
+    } else if ((inBody || tokens.some(word => ["SELECT", "CALL", "PERFORM", "INSERT", "UPDATE"].includes(word)))
+        && callsDestructive(calledRoutines(tokens))) return "destructive routine invocation";
+  }
+  return destructiveStatements(statements);
 }
 
 // Inspect immutable image bytes without application credentials or network access.

@@ -82,7 +82,8 @@ prove|preflight)
     grep -Fqx 'GUEST_CHECKOUT=PASS exact_commit_tree_clean=true' "$state/transfer-checkout.log"
     "${ssh_guest[@]}" "sudo -n env $bootstrap_mode /usr/bin/python3 -I -B $GUEST_RUN_SCRIPT --preflight" \
       </dev/null | tee "$state/guest-preflight.log"
-    grep -Fqx 'NATIVE_PREFLIGHT=PASS stock_bind_mount_readability=true running_dev_state=true' "$state/guest-preflight.log"
+    test "$(grep -Fxc 'NATIVE_PREFLIGHT=PASS stock_bind_mount_readability=true running_dev_state=true' "$state/guest-preflight.log")" -eq 1 ||
+      { echo 'Native preflight must produce exactly one success line.' >&2; exit 75; }
     keycloak_bootstrap_binding "$state/guest-preflight.log" before >/dev/null ||
       { echo 'Keycloak bootstrap does not target the current Keycloak container.' >&2; exit 75; }
   fi

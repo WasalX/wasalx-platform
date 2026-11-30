@@ -56,6 +56,7 @@ RAW = json.dumps({"schemaVersion": 1, "repository": agent.REPO, "platform": "lin
                   "commit": COMMIT, "tree": TREE, "publicationComplete": True, "pending": {},
                   "images": IMAGES, "verifiedProvenance": [PRODUCT_DIGEST]}).encode()
 DIGEST = "sha256:" + sha256(RAW).hexdigest()
+RELEASE_AUTHOR = {"login": "github-actions[bot]", "type": "Bot"}
 
 
 class Reply(io.BytesIO):
@@ -68,6 +69,7 @@ class PublicAPI:
     def __init__(self):
         self.requests = []
         self.tag = TAG
+        self.author = RELEASE_AUTHOR
         self.status = "ahead"
         self.raw = RAW
         self.digest = DIGEST
@@ -101,7 +103,7 @@ class PublicAPI:
         if path == "/releases":
             if request.get_header("If-none-match"):
                 raise HTTPError(request.full_url, 304, "", headers, None)
-            value = [{"tag_name": self.tag, "prerelease": True, "draft": False, "assets": [
+            value = [{"tag_name": self.tag, "prerelease": True, "draft": False, "author": self.author, "assets": [
                 {"name": agent.ASSET, "state": "uploaded", "digest": self.digest}]}]
         elif path == f"/git/ref/tags/{self.tag}":
             value = {"ref": f"refs/tags/{self.tag}", "object": {"sha": "3" * 40, "type": "tag"}}
@@ -377,7 +379,7 @@ class PullTest(unittest.TestCase):
         ):
             with self.subTest(label=label):
                 self.assertIsNone(agent.release_asset({"assets": assets}))
-        release = {"tag_name": TAG, "prerelease": True, "draft": False, "assets": [asset]}
+        release = {"tag_name": TAG, "prerelease": True, "draft": False, "author": RELEASE_AUTHOR, "assets": [asset]}
         for change in ({"prerelease": False}, {"draft": True}, {"assets": []}):
             with (self.subTest(change=change),
                   patch.object(agent, "cache_releases", return_value=[release | change]),
@@ -482,6 +484,17 @@ class PullTest(unittest.TestCase):
             self.tick()
         self.assertIn(b"hosted source commit mismatch", result.exception.stderr)
         self.assertEqual(self.records(), [])
+
+    def test_handover_refuses_a_release_by_another_author(self):
+        with patch.object(agent, "verify") as verify:
+            for author in ({"login": "other-release[bot]", "type": "Bot"}, {"login": "operator", "type": "User"}, None):
+                with self.subTest(author=author), self.assertRaises(agent.Pending):
+                    (self.work / "releases.json").unlink(missing_ok=True)
+                    self.fake.author = author
+                    self.tick()
+            verify.assert_not_called()
+        self.assertEqual(self.records(), [])
+        self.assertFalse(any("/releases/download/" in req.full_url for req in self.fake.requests))
 
     def test_handover_refuses_a_release_asset_without_provenance_coverage(self):
         manifest = json.loads(self.fake.raw)
@@ -1059,10 +1072,11 @@ def live():
         reason = "anonymous API did not bind the publication to main"
         tree = agent.main_tree(api, commit)
         reason = "cannot prepare the pinned Sigstore root"
-        config = {"cosign": args.cosign, "trusted_root": args.trust,
-                  "trusted_root_sha256": sha256(args.trust.read_bytes()).hexdigest()}
+        trust_sha = sha256(args.trust.read_bytes()).hexdigest()
         command, reason = "node scripts/dev-install/pull-verify.mjs", "cannot verify the main publication signatures"
-        refs = agent.verify(args.manifest, commit, tree, config, staged=True)
+        refs = json.loads(subprocess.check_output(
+            ["node", HERE / "pull-verify.mjs", args.manifest, commit, tree, args.cosign, args.trust, trust_sha, "--staged"],
+            stdin=subprocess.DEVNULL, env=agent.command_env(args.manifest.parent), timeout=300))
         command, reason = LIVE_COMMAND, "cannot validate the publication's Compose image references"
         compose = agent.compose_refs(api, commit, refs)
         print(f"PR_TOOLING={args.candidate} SIGNED_MAIN_PUBLICATION={commit} PRODUCT={len(refs)} COMPOSE={len(compose)} ANONYMOUS_API_GHCR_SIGSTORE=PASS")
@@ -1080,7 +1094,7 @@ def live():
         reason += " (network request failed or timed out)"
     except OSError as error:
         reason += f" (OS error {error.errno})"
-    except (agent.Pending, agent.TrustedRootMismatch, ValueError, TypeError, KeyError):
+    except (agent.Pending, ValueError, TypeError, KeyError):
         pass
     print(f"command={command} exit={exit_code} reason={reason}", file=sys.stderr)
     return exit_code
