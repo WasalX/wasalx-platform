@@ -55,11 +55,11 @@ export async function createMetaCostScenario(options,{paymentMode='MANAGED',roun
   };
   const drain=()=>processor.drainTenant(fixture.tenantId);
   const drainWhenDue=async()=>{
-   await fixture.tx(fixture.admin,fixture.tenantId,async c=>{
-    const row=(await c.query("SELECT max(available_at) due FROM event_inbox WHERE tenant_id=$1 AND status='FAILED_RETRYABLE'",[fixture.tenantId])).rows[0];
+   await withFixtureTenant(fixture.admin,fixture.tenantId,async()=>{
+    const row=(await fixture.admin.query("SELECT max(available_at) due FROM event_inbox WHERE tenant_id=$1 AND status='FAILED_RETRYABLE'",[fixture.tenantId])).rows[0];
     if(!row?.due)return;
     assert.ok(new Date(row.due).getTime()-Date.now()<=60_000,'Unexpected receipt retry delay');
-    await c.query("UPDATE event_inbox SET available_at=now() WHERE tenant_id=$1 AND status='FAILED_RETRYABLE'",[fixture.tenantId]);
+    await fixture.admin.query("UPDATE event_inbox SET available_at=now() WHERE tenant_id=$1 AND status='FAILED_RETRYABLE'",[fixture.tenantId]);
    });
    return drain();
   };

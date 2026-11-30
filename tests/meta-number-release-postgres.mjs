@@ -121,7 +121,7 @@ export async function verifyMetaNumberRelease(adminUrl,appUrl,workerConfig,clean
       const key=expiryKind==='CREDENTIAL'?'expiresAt':'dataAccessExpiresAt';
       const current=()=>tenantQuery(tenants[0],"SELECT app.meta_primary_delivery_eligible($1,$2,$3,$4,$5,$6) AS eligible",[expiring.id,row.id,phone,wabaId,appId,{mode:'LIVE',graphOrigin:'https://graph.facebook.com',graphVersion:'v24.0'}]).then(r=>r.rows[0].eligible);
       assert.equal(await current(),true,expiryKind);
-      const expired=await admin.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,ARRAY['metaAccountProof','credentialMetadata',$1],'1'::jsonb,false) WHERE id=$2 AND tenant_id=$3",[key,row.id,tenants[0]]);
+      const expired=await withFixtureTenant(admin,tenants[0],()=>admin.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,ARRAY['metaAccountProof','credentialMetadata',$1],'1'::jsonb,false) WHERE id=$2 AND tenant_id=$3",[key,row.id,tenants[0]]));
       assert.equal(expired.rowCount,1);
       assert.equal(await current(),false,expiryKind+' expiry cannot grant new primary replies');
     }

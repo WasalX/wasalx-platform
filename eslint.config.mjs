@@ -72,7 +72,7 @@ const eslintConfig = defineConfig([
           message: "Wait for a browser assertion or event.",
         },
         {
-          selector: "NewExpression[callee.name='Promise'] CallExpression:matches([callee.name='setTimeout'], [callee.property.name='setTimeout'], [callee.property.value='setTimeout']):not(:has(CallExpression[callee.name=/^(reject|fail)$/], CallExpression[callee.name='finish'] > Identifier.arguments[name='reject']))",
+          selector: "NewExpression[callee.name='Promise'] CallExpression:matches([callee.name='setTimeout'], [callee.object.name=/^(globalThis|global|window)$/]:matches([callee.property.name='setTimeout'], [callee.property.value='setTimeout'])):not(:has(CallExpression[callee.name=/^(reject|fail)$/], CallExpression[callee.name='finish'] > Identifier.arguments[name='reject']))",
           message: "Wait for a condition or advance the test clock. A rejecting deadline is allowed.",
         },
         {

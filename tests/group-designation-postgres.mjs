@@ -62,8 +62,9 @@ export async function verifyGroupDesignation(admin,appUrl) {
     assert.equal((await change(clients[0],bindings[0],'ACTIVE')).rowCount,1);
     // First transaction holds the actual unique-index conflict until overlap is proven.
     const pending=change(clients[1],bindings[1],'ACTIVE').then(()=>({unexpected:true}),e=>({code:e.code,constraint:e.constraint}));
+    let overlap;
     try {
-      await pollFor(async () => (await admin.query('SELECT $1::int=ANY(pg_blocking_pids($2)) AS blocked',[pids[0],pids[1]])).rows[0].blocked,
+      overlap=await pollFor(async () => (await admin.query('SELECT $1::int=ANY(pg_blocking_pids($2)) AS blocked',[pids[0],pids[1]])).rows[0].blocked,
         'No observed PostgreSQL lock overlap', 2_000, 20);
     } catch (error) { await clients[0].query('ROLLBACK'); await pending; throw error; }
     await clients[0].query('COMMIT');assertConflict(await pending);await clients[1].query('ROLLBACK');

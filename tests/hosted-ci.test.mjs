@@ -1474,6 +1474,7 @@ test("test lint rejects fixed sleeps and accepts controlled clocks and failure d
     ["import { setTimeout as delay } from 'node:timers/promises'; await delay(100);", "no-restricted-imports"],
     ["import timers from 'node:timers/promises'; await timers.setTimeout(100);", "no-restricted-syntax"],
     ["await new Promise((_, reject) => setTimeout(() => reject(Error()), 100));", undefined],
+    ["await new Promise(resolve => { const socket = {}; socket.setTimeout(100, () => socket.destroy()); resolve(); });", undefined],
     ["const t = {}; t.mock.timers.tick(100); await Promise.resolve();", undefined],
   ]) {
     const [{ messages }] = await eslint.lintText(source, { filePath: "tests/no-sleep-fixture.mjs" });
