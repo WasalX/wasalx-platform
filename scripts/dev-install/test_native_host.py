@@ -3,6 +3,7 @@
 
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 from threading import Thread
 from types import SimpleNamespace
@@ -659,6 +661,147 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
             'True, "HOLD_TIME_WINDOW"',
             check,
         )
+
+    def test_classic_export_proves_the_admitted_archive(self):
+        self.check_archive_roundtrip(containerd=False)
+
+    def test_containerd_export_proves_the_admitted_archive(self):
+        self.check_archive_roundtrip(containerd=True)
+
+    def check_archive_roundtrip(self, *, containerd):
+        def digest(raw):
+            return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+        def entry_path(value):
+            return "blobs/sha256/" + value.removeprefix("sha256:")
+
+        want_config = b'{"architecture":"amd64","os":"linux"}'
+        config_digest = digest(want_config)
+        media = "application/vnd.oci.image.manifest.v1+json"
+        want_manifest = json.dumps(
+            {
+                "schemaVersion": 2,
+                "mediaType": media,
+                "config": {"digest": config_digest, "size": len(want_config)},
+                "layers": [],
+            }
+        ).encode()
+        registry_digest = digest(want_manifest)
+        reference = f"ghcr.io/wasalx/portal@{registry_digest}"
+        manifest = self.packet / "images-manifest.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "images": {
+                        "portal": {
+                            "pullReference": reference,
+                            "configDigest": config_digest,
+                        }
+                    }
+                }
+            )
+        )
+        archive = self.packet / "images.tar"
+        actual_id = registry_digest if containerd else config_digest
+        scope = {"__file__": str(self.entry("native-driver.py"))}
+        exec(
+            compile(
+                self.entry("native-driver.py").read_text(), "native-driver.py", "exec"
+            ),
+            scope,
+        )
+        guest = run_path(str(HERE / "templates/guest-run.py"))["load_candidate_images"]
+
+        def make_archive(stream, fault):
+            descriptors = (
+                []
+                if fault == "reference"
+                else [
+                    {
+                        "mediaType": media,
+                        "digest": registry_digest,
+                        "size": len(want_manifest),
+                        "annotations": {"io.containerd.image.name": reference},
+                    }
+                ]
+            )
+            members = {
+                "index.json": json.dumps(
+                    {"schemaVersion": 2, "manifests": descriptors}
+                ).encode(),
+                "manifest.json": json.dumps(
+                    [
+                        {
+                            "Config": entry_path(config_digest),
+                            "RepoTags": None,
+                            "Layers": [],
+                        }
+                    ]
+                ).encode(),
+                entry_path(registry_digest): want_manifest
+                + (b" " if fault == "manifest" else b""),
+                entry_path(config_digest): want_config
+                + (b" " if fault == "config" else b""),
+            }
+            with tarfile.open(fileobj=stream, mode="w") as result:
+                for name, raw in members.items():
+                    member = tarfile.TarInfo(name)
+                    member.size = len(raw)
+                    result.addfile(member, io.BytesIO(raw))
+
+        for fault in (None, "config", "manifest", "reference"):
+            with self.subTest(fault=fault):
+                archive.unlink(missing_ok=True)
+
+                def engine(argv, _seconds, **options):
+                    if argv[3] == "info":
+                        raw = str(self.packet).encode()
+                    elif argv[4] == "inspect":
+                        raw = actual_id.encode() if "{{.Id}}" in argv else b"32\n"
+                    elif argv[4] == "save":
+                        self.assertIn(reference, argv)
+                        self.assertNotIn(config_digest, argv)
+                        make_archive(options["stdout"], fault)
+                        raw = b""
+                    else:
+                        self.fail(f"Unexpected Docker command: {argv[3:5]}")
+                    return SimpleNamespace(stdout=raw, returncode=0)
+
+                def prepare():
+                    scope["image_archive"](
+                        archive,
+                        {"images": [reference]},
+                        manifest.read_bytes(),
+                        512,
+                        [13, 20],
+                        {},
+                    )
+
+                with (
+                    patch.dict(scope, {"command": engine, "TOOLS": HERE}),
+                    patch(
+                        "shutil.disk_usage", return_value=SimpleNamespace(free=10_000)
+                    ),
+                    patch.object(
+                        subprocess,
+                        "run",
+                        return_value=SimpleNamespace(
+                            stdout=f"Loaded image ID: {actual_id}\n",
+                        ),
+                    ) as load,
+                ):
+                    if fault is None:
+                        prepare()
+                        guest(archive, manifest)
+                        load.assert_called_once()
+                    else:
+                        with self.assertRaisesRegex(
+                            scope["Hold"], "HOLD_DEV_DRIVER_IMAGES"
+                        ):
+                            prepare()
+                        with self.assertRaises(ValueError):
+                            guest(archive, manifest)
+                        load.assert_not_called()
 
     def test_archive_rejects_unbound_images_and_engine_results(self):
         ref = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
