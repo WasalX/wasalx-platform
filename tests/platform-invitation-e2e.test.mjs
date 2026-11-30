@@ -9,7 +9,7 @@ import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { ConnectionOperationProcessor } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-processor.js";
 import { ConnectionOperationRepository } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js";
-import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture } from "./support/signed-platform-fixture.mjs";
+import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture, withTenantTransaction } from "./support/signed-platform-fixture.mjs";
 
 test("platform and invitation journeys cross signed OIDC, portal, API, Redis, and PostgreSQL", { timeout: 300_000 }, async (t) => {
   await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn, connectorWorkerUrl }) => {
@@ -519,18 +519,6 @@ async function assertSignedInvitationRevocation(t, resources, origin) {
     }
   } finally {
     await ownerContext.close();
-  }
-}
-
-async function withTenantTransaction(client, run) {
-  await client.query("BEGIN");
-  try {
-    await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
-    await run(client);
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
   }
 }
 

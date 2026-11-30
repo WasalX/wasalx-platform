@@ -1,4 +1,6 @@
 import {expect,test,type Page,type Route,type Locator} from '@playwright/test';
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import AxeBuilder from '@axe-core/playwright';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
@@ -228,6 +230,65 @@ test('statement file replacements invalidate all four imported actions and stale
  await h.statement.getByLabel(t('cost.statement.retentionFile'),{exact:true}).setInputFiles(file(retention));await expect(h.statement.getByRole('button',{name:t('cost.statement.approveRetention'),exact:true})).toBeEnabled();
  await h.dialog.getByLabel(t('cost.from'),{exact:true}).fill('2026-09-01T00:00');await expect(h.statement.getByRole('button',{name:t('cost.statement.approveRetention'),exact:true})).toHaveCount(0);
  expect(h.writes).toHaveLength(0);expect(h.errors).toEqual([]);await info.attach(`cost-imports-${locale}-${info.project.name}`,{body:await page.screenshot(),contentType:'image/png'});
+
+ await test.step("Cancel, recover a stale upload, and download the original statement", async () => {
+  const source = file({ statement: "synthetic" }, "statement.json");
+  const original = {
+   originalSha256: createHash("sha256").update(source.buffer).digest("hex"),
+   originalByteSize: source.buffer.length,
+   originalMime: source.mimeType,
+  };
+  const detailPath = root() + "/statements/" + statementId;
+  const sourcePath = detailPath + "/source";
+  const transfers: string[] = [];
+  const detailVersions: number[] = [];
+  let version = 3;
+  let sourceState = "RESERVED";
+  await page.route(url => url.pathname === detailPath, route => {
+   detailVersions.push(version);
+   return route.fulfill({ json: { ...statementDetail(), ...original, sourceState, version } });
+  });
+  await page.route(url => url.pathname === sourcePath, route => {
+   const request = route.request();
+   transfers.push(request.method());
+   if (request.method() === "GET") return route.fulfill({ body: source.buffer, contentType: source.mimeType });
+   expect(request.method()).toBe("PUT");
+   expect(request.postDataBuffer()).toEqual(source.buffer);
+   expect(request.headers()["content-type"]).toBe(source.mimeType);
+   expect(request.headers()["x-wasalx-platform-csrf"]).toBeTruthy();
+   if (version++ === 3) {
+    h.expected.push({ url: request.url(), status: 409 });
+    return route.fulfill({ status: 409, json: { error: "Statement version changed" } });
+   }
+   sourceState = "READY";
+   return route.fulfill({ json: { id: statementId, state: sourceState } });
+  });
+  await h.dialog.getByLabel(t("cost.from"), { exact: true }).fill(from.slice(0, 16));
+  const select = h.statement.getByRole("combobox", { name: t("cost.statement.version"), exact: true });
+  await select.selectOption("");
+  await select.selectOption(statementId);
+  const upload = h.statement.getByLabel(t("cost.statement.original"), { exact: true });
+  const chooser = page.waitForEvent("filechooser");
+  await upload.click();
+  await (await chooser).setFiles([]);
+  await expect(upload).toHaveValue("");
+  expect(transfers).toEqual([]);
+  await upload.setInputFiles(source);
+  await expect(h.statement.getByRole("alert")).toHaveText(t("cost.statement.transferUnknown"));
+  await expect.poll(() => detailVersions.at(-1)).toBe(4);
+  expect(transfers).toEqual(["PUT"]);
+  await upload.setInputFiles([]);
+  await upload.setInputFiles(source);
+  const downloadOriginal = h.statement.getByRole("button", { name: t("cost.statement.downloadOriginal"), exact: true });
+  await expect(downloadOriginal).toBeEnabled();
+  const downloaded = page.waitForEvent("download");
+  await downloadOriginal.click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toBe("cost-source.json");
+  expect(await readFile((await download.path())!)).toEqual(source.buffer);
+  expect(transfers).toEqual(["PUT", "PUT", "GET"]);
+  expect(h.errors).toEqual([]);
+ });
 });
 
 for(const kind of ['tariff','statement'] as const)test(`operator ${kind} uncertainty retains the original parent path body and key across scope changes`,async({page})=>{
