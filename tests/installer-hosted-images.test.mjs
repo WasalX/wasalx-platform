@@ -635,7 +635,19 @@ test("DEV and staging admit only the exact verified digests and safe pending mig
       ledger = [{ ...applied[0], name: names[1] }];
       await assert.rejects(admit(), /ledger is not an exact candidate prefix/u);
       ledger = applied;
-      pending = "ALTER TABLE customers ADD COLUMN display_name text;";
+      const reviewedName = "0201_platform_operations_overview_utc.sql";
+      const reviewedSql = await readFile(new URL("../services/control-api/migrations/" + reviewedName, import.meta.url), "utf8");
+      const selectPending = (name, sql) => {
+        pending = sql;
+        const checksum = sha256(sql);
+        migrations[1] = { name, blob: checksum.slice(0, 40), checksum_sha256: checksum };
+      };
+      assert.ok(reviewedSql.endsWith("\n"));
+      selectPending(reviewedName, reviewedSql.slice(0, -1) + " ");
+      await assert.rejects(admit(), /destructive migration 0201_platform_operations_overview_utc\.sql \(EXECUTE\)/u);
+      selectPending("0202_unlisted.sql", reviewedSql);
+      await assert.rejects(admit(), /destructive migration 0202_unlisted\.sql \(EXECUTE\)/u);
+      selectPending(reviewedName, reviewedSql);
       assert.equal(await admit(), 0);
       assert.equal((await readBoundArtifacts(context)).manifest.target, target);
     });

@@ -352,7 +352,13 @@ export async function verifyMigrationInputs(context, imageId) {
     assert.ok(ledger.length > 0, "target migration revision is missing");
     assert.deepEqual(ledger, packaged.slice(0, ledger.length).map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })),
       "target migration ledger is not an exact candidate prefix");
-    for (const { name, blob } of expected.slice(ledger.length)) {
+    const reviewed = JSON.parse(await readFile(new URL("./migration-reviewed.json", import.meta.url)));
+    assert.ok(Array.isArray(reviewed) && reviewed.every(entry =>
+      /^\d{4}_[a-z0-9_]+\.sql$/u.test(entry?.file) && /^[0-9a-f]{64}$/u.test(entry.sha256)
+      && typeof entry.reason === "string" && entry.reason.trim()), "invalid reviewed migration list");
+    for (const { name, blob, checksum_sha256 } of packaged.slice(ledger.length)) {
+      // The image verifier hashes the original bytes bound to the candidate Git tree.
+      if (reviewed.some(entry => entry.file === name && entry.sha256 === checksum_sha256)) continue;
       const sql = await execute("git", ["cat-file", "blob", blob], context.environment);
       const destructive = destructiveMigration(sql);
       assert.ok(!destructive, "destructive migration " + name + " (" + destructive + ")");

@@ -1,0 +1,7 @@
+[
+  {
+    "file": "0201_platform_operations_overview_utc.sql",
+    "sha256": "f31603a52e72b0cb7a5064759f2dfc0c3215cf15b4d6a1a43a73e10335a22b0a",
+    "reason": "recreates one function definition (UTC month cutoff); no data or schema removal"
+  }
+]
