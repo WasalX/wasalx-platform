@@ -2,26 +2,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { discoverOidcMemberships, oidcConfiguration } from "../lib/oidc.ts";
-import { DatabaseService } from "../services/control-api/dist/database.service.js";
-
-test("signed membership discovery traverses a full page with tied workspace names", async () => {
-  const rows = Array.from({ length: 201 }, (_, i) => ({
-    tenant_name: "Workspace",
-    tenant_id: "81000000-0000-4000-8000-" + String(i + 1).padStart(12, "0"),
-  }));
-  const queries = [];
-  const pool = {
-    query: async (_sql, params) => {
-      queries.push(params);
-      return { rows: params[2] === null ? rows : rows.slice(200) };
-    },
-  };
-  assert.deepEqual(await DatabaseService.prototype.resolveOidcMemberships.call({ pool }, "fixture-subject"), rows);
-  assert.deepEqual(queries, [
-    ["fixture-subject", null, null, 201],
-    ["fixture-subject", rows[199].tenant_name, rows[199].tenant_id, 201],
-  ]);
-});
 
 test("workspace discovery returns only authenticated membership metadata", async () => {
   const previous = { ...process.env };

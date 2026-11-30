@@ -1,6 +1,5 @@
 import { ConflictException, Injectable, NotFoundException, OnModuleDestroy } from "@nestjs/common";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
-import { MAX_LIST_PAGE_SIZE } from "@wasalx/core/list-page";
 import { metaDirectIdentityChangeEvidence,metaDirectTransitionEvidence } from "@wasalx/core/meta-direct-identity";
 import { acceptCoexistence, type CoexistenceIngressInput } from "./meta-coexistence-ingress.js";
 import type { MetaRoutingEvidence } from "@wasalx/core/meta-routing";
@@ -48,20 +47,7 @@ export class DatabaseService implements OnModuleDestroy {
   }
   async resolveClientRoutingWebhookRoute(routeHash:string){const result=await this.pool.query<ClientRoutingWebhookRoute>("SELECT * FROM app.resolve_client_routing_webhook_route($1)",[routeHash]);return result.rows[0]??null}
   async enqueueClientRoutingWebhook(route:ClientRoutingWebhookRoute,eventSha256:string){return this.withTenant(route.tenant_id,async client=>(await client.query<{job_id:string;duplicate:boolean}>("SELECT * FROM app.enqueue_client_routing_webhook_sync($1,$2)",[route.source_state_id,eventSha256])).rows[0]!) }
-  async resolveOidcMemberships(subject: string) {
-    const memberships: OidcMembership[] = [];
-    let boundary: OidcMembership | undefined;
-    do {
-      const page: { rows: OidcMembership[] } = await this.pool.query<OidcMembership>(
-        "SELECT * FROM app.resolve_oidc_memberships($1,$2,$3,$4)",
-        [subject, boundary?.tenant_name ?? null, boundary?.tenant_id ?? null, MAX_LIST_PAGE_SIZE + 1],
-      );
-      const visible = page.rows.slice(0, MAX_LIST_PAGE_SIZE);
-      for (const membership of visible) memberships.push(membership);
-      boundary = page.rows.length > MAX_LIST_PAGE_SIZE ? visible.at(-1) : undefined;
-    } while (boundary);
-    return memberships;
-  }
+  async resolveOidcMemberships(subject:string){const result=await this.pool.query<OidcMembership>("SELECT * FROM app.resolve_oidc_memberships($1)",[subject]);return result.rows}
   async acceptWebhookEvent(route:WebhookRoute,input:{providerEventId:string;eventType:string;payload:unknown;payloadSha256:string;routeKey:string;providerSessionKey:string;providerEngine:string;metaRoutingEvidence?:MetaRoutingEvidence;metaTestRecipientLink?:MetaTestRecipientLink;marketingPreference?:ReturnType<typeof parseMetaMarketingPreferences>[number]&{accountId:string}},verifiedAppId?:string){return this.withTenant(route.tenant_id,async client=>{
     const appId=verifiedAppId??process.env.META_APP_ID;
     const tenant=(await client.query<{active:boolean}>("SELECT app.lock_current_active_tenant_for_event_admission() AS active")).rows[0];
