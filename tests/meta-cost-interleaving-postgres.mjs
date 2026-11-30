@@ -1,3 +1,4 @@
+import {pollFor} from './support/poll-for.mjs';
 import assert from 'node:assert/strict';
 import {Client} from 'pg';
 import {randomUUID} from 'node:crypto';
@@ -59,12 +60,8 @@ export async function verifyMetaCostActivationInterleaving(options){
   pending=assessment.query('SELECT app.operator_meta_cost($1,$2,$3,$4,$5,$6,$7) value',
    ['META_COST_REASSESS',f.tenantId,f.accountId,{purpose:'UPSTREAM_REFERENCE',items:[{deliveryId:effect.job.id,expectedHeadId:before.id,selectorEvidence:f.selector}]},randomUUID(),'synthetic-mfa-operator','barrier-assessment'])
    .then(value=>({value}),error=>({error}));
-  let blocked=false;
-  for(let i=0;i<200&&!blocked;i++){
-   blocked=(await observer.query('SELECT $2::integer=ANY(pg_blocking_pids($1::integer)) blocked',[reassessPid,activatePid])).rows[0].blocked;
-   if(!blocked)await new Promise(resolve=>setTimeout(resolve,25));
-  }
-  assert.equal(blocked,true,'Actual reassessment waits for the account tariff transaction');
+  await pollFor(async () => (await observer.query('SELECT $2::integer=ANY(pg_blocking_pids($1::integer)) blocked',[reassessPid,activatePid])).rows[0].blocked,
+   'Actual reassessment waits for the account tariff transaction', 5_000, 25);
   await activation.query('COMMIT');const settled=await pending;if(settled.error)throw settled.error;await assessment.query('COMMIT');
   const after=(await f.heads(effect.job.id)).find(row=>row.purpose==='UPSTREAM_REFERENCE');assert.equal(after.tariff_version_id,draft.id);assert.match(after.amount,/^0\.1250*$/u);
   assert.equal((await f.usage()).totals.find(row=>row.purpose==='UPSTREAM_REFERENCE').quantity,1);

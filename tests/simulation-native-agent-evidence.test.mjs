@@ -26,9 +26,10 @@ test('business collector binds actual observation before checkpoint without repl
  await assert.rejects(collectNativeBusinessContexts({contexts:[context],testIds:['one'],observe:async()=>({one:{}}),verifyContext:async()=>nativeAgentBinding(actor,{width:1440,height:1000},'tenant'),checkpoint:async row=>assert.equal(row.verifiedContext,undefined,'must not persist a qualified mismatched pass'),phase:'native'}));
 });
 
-test('current collector completion window includes the actual identity readback',async()=>{
+test('current collector completion window includes the actual identity readback',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:Date.UTC(2030,0,1)});
  const context={contextId:'zammad_agent-en-mobile',surface:'mobile',viewport};let verifiedAt;
- const rows=await collectNativeBusinessContexts({contexts:[context],testIds:['one'],observe:async()=>({one:{uiObserved:true}}),verifyContext:async()=>{await new Promise(resolve=>setTimeout(resolve,12));verifiedAt=new Date().toISOString();return nativeAgentBinding(actor,viewport,'tenant')},checkpoint:async()=>{},phase:'native'});
+ const rows=await collectNativeBusinessContexts({contexts:[context],testIds:['one'],observe:async()=>({one:{uiObserved:true}}),verifyContext:async()=>{t.mock.timers.tick(12);verifiedAt=new Date().toISOString();return nativeAgentBinding(actor,viewport,'tenant')},checkpoint:async()=>{},phase:'native'});
  assert(Date.parse(rows[0].finishedAt)>=Date.parse(verifiedAt));assert(Date.parse(rows[0].startedAt)<=Date.parse(verifiedAt));
 });
 
