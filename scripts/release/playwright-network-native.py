@@ -103,6 +103,7 @@ def cleanup_owned(intent_path, invocation, project, parent, image_id, log=None):
         "names": names,
         "socketRoot": "/srv/wasalx-fast/tmp/nw-" + invocation[:12],
     }
+
     def read(args):
         return subprocess.check_output(["docker", *args], text=True, timeout=30)
 
