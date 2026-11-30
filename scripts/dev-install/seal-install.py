@@ -22,10 +22,12 @@ HOST = run_path(str(TEMPLATES / "host-maintenance.py"))
 DISK = run_path(str(TEMPLATES / "frozen-disk.py"))
 NATIVE_STAGE = ("images-manifest.json",)
 HOST_STAGE = (
+    *RENDER["HOST_ENTRIES"].values(),
     "overlay-action.sh",
     "frozen-disk.py",
     "generation-promotion.sh",
     "host-maintenance.py",
+    "native-cycle.sh",
     "host.env",
     "dev-guest-phase.sh",
     "dev-step-lock.sh",
@@ -362,6 +364,7 @@ def seal(args):
             args.lease_receipt,
             host,
             guest_sha256=guest_digest,
+            installed=output / "host",
         )
         files.update({name: (host / name).read_bytes() for name in HOST_STAGE})
         files.update(

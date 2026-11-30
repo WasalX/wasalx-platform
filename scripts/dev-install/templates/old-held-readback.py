@@ -76,11 +76,23 @@ def verify_held(rows, never_started=False):
         raise ValueError("dev mailer restart policy changed")
 
 
+def verify_health(rows, commit):
+    for name in ("control-api", "portal"):
+        row = rows[name]
+        if (
+            row["Config"]["Labels"].get("org.opencontainers.image.revision") != commit
+            or row["State"]["Running"] is not True
+            or row["State"]["Health"]["Status"] != "healthy"
+        ):
+            raise ValueError("dev build identity or health mismatch")
+
+
 if __name__ == "__main__":
     try:
-        verify_held(
-            containers(), never_started=os.environ.get("EXPECT_NEVER_STARTED") == "1"
-        )
+        rows = containers()
+        verify_held(rows, never_started=os.environ.get("EXPECT_NEVER_STARTED") == "1")
+        if commit := os.environ.get("EXPECTED_DEV_COMMIT"):
+            verify_health(rows, commit)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         raise SystemExit("HOLD_DEV_GUEST_SERVICES") from None
     print("OLD_HELD_READBACK=PASS")

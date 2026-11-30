@@ -501,7 +501,22 @@ def update_dev_step_record(args, lock, lock_stat):
             and lease
             == f"{os.environ.get('LEASE_PREFIX')}-{args.step}-{args.run_id}.service"
         )
-        if record and not reserved:
+        recovery = args.entry == "native-recovery"
+        if recovery and (
+            args.step != "native-recover"
+            or lease
+            != f"{os.environ.get('LEASE_PREFIX')}-native-recover-{args.run_id}.service"
+            or f"0::/system.slice/{lease}"
+            not in Path("/proc/self/cgroup").read_text().splitlines()
+        ):
+            return "HOLD_DEV_STEP_RECORD"
+        recoverable = (
+            recovery
+            and record
+            and record["run_id"] == args.run_id
+            and record["step"] in ("native-install", "native-recover")
+        )
+        if record and not (reserved or recoverable):
             return f"HOLD_DEV_STEP_UNRESOLVED run_id={record['run_id']}"
         if not UTC_STAMP.fullmatch(args.started_at):
             return "HOLD_DEV_STEP_CLOCK"
@@ -575,7 +590,7 @@ def main():
     acquire.add_argument("step")
     acquire.add_argument("inherited")
     acquire.add_argument("started_at")
-    acquire.add_argument("entry", choices=("direct", "lease"))
+    acquire.add_argument("entry", choices=("direct", "lease", "native-recovery"))
     for name in ("handback", "local-handback", "terminal"):
         subcommand = operation.add_parser(name)
         subcommand.add_argument("run_id")

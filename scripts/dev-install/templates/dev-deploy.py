@@ -21,6 +21,7 @@ ASSET = PULL["ASSET"]
 ATTEMPT = "images-manifest-attempt.json"
 RUNS = "/actions/workflows/ci.yml/runs?status=success&event=push&branch=main&per_page=5"
 LIMIT = 1024 * 1024
+NATIVE_TIMEOUT = 18 * 3600
 CANDIDATE_ID = r"[0-9a-f]{40}-[1-9][0-9]*-[1-9][0-9]*"
 COMMAND_ERRORS = (subprocess.SubprocessError, OSError, ValueError)
 GATE_ERRORS = (ValueError, KeyError, TypeError, BadZipFile, PULL["Pending"])
@@ -34,7 +35,7 @@ def command(args, work, timeout, *, env=None):
     return subprocess.check_output(
         args,
         cwd=work,
-        env=PULL["command_env"](work) | (env or {}),
+        env=PULL["command_env"](work) | {"PATH": os.environ["PATH"]} | (env or {}),
         stdin=subprocess.DEVNULL,
         timeout=timeout,
     )
@@ -182,7 +183,7 @@ class Deployment:
         work = self.state / candidate["id"]
         try:
             args = [self.driver, action, work, "--target", "dev"]
-            return command(args, work, 14_400).strip()
+            return command(args, work, NATIVE_TIMEOUT).strip()
         except COMMAND_ERRORS:
             return None
 

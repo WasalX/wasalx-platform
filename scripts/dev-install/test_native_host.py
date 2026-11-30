@@ -3,13 +3,17 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from runpy import run_path
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import unittest
+from unittest.mock import patch
 
 
 HERE = Path(__file__).resolve().parent
@@ -79,7 +83,294 @@ class NativeHostTests(unittest.TestCase):
         path = self.entry("qmp-poweroff.py")
         self.assertEqual(self.env["POWEROFF_HELPER"], str(path))
         self.assertEqual(self.env["POWEROFF_SHA"], self.checksums[path.name])
-        self.refuses(path.name, ["relative.sock"], "HOLD_DEV_CLEAN_SHUTDOWN")
+        self.refuses(path.name, ["relative.sock", "2"], "HOLD_DEV_CLEAN_SHUTDOWN")
+
+    def mutation(self, name, file, before, after, check):
+        source = self.entry(file).read_text()
+        self.assertIn(before, source)
+        for candidate, should_pass in (
+            (source, True),
+            (source.replace(before, after, 1), False),
+        ):
+            scope = {"__file__": str(self.packet / file)}
+            exec(compile(candidate, file, "exec"), scope)
+            if should_pass:
+                check(scope)
+            else:
+                with self.assertRaises(AssertionError):
+                    check(scope)
+        print(f"DEV_HOST_MUTATION_RED {name}", flush=True)
+
+    def test_driver_refuses_unscoped_targets_and_non_root(self):
+        def check(scope):
+            main = scope["main"]
+            with (
+                patch("os.geteuid", return_value=0),
+                patch.dict(scope, {"run": lambda *_: "REACHED_NATIVE_ACTION"}),
+                patch("builtins.print"),
+            ):
+                self.assertEqual(main(["install", str(self.packet)]), 75)
+                self.assertEqual(
+                    main(["recover", str(self.packet), "--target", "wrong"]), 75
+                )
+                self.assertEqual(
+                    main(["unknown", str(self.packet), "--target", "dev"]), 75
+                )
+                self.assertEqual(
+                    main(["prepare", str(self.packet), "--target", "dev"]), 0
+                )
+
+        self.mutation(
+            "driver-target",
+            "native-driver.py",
+            'and args[2:] == ["--target", "dev"]',
+            "and True",
+            check,
+        )
+        self.mutation(
+            "driver-action",
+            "native-driver.py",
+            'and args[0] in ("prepare", "install", "recover")',
+            "and True",
+            check,
+        )
+
+        def unprivileged(scope):
+            with (
+                patch("os.geteuid", return_value=1000),
+                patch.dict(scope, {"run": lambda *_: "REACHED_NATIVE_ACTION"}),
+                patch("builtins.print"),
+            ):
+                self.assertEqual(
+                    scope["main"](["install", str(self.packet), "--target", "dev"]), 75
+                )
+
+        self.mutation(
+            "driver-root",
+            "native-driver.py",
+            'require(os.geteuid() == 0, "HOLD_DEV_DRIVER_CUSTODY")',
+            "pass",
+            unprivileged,
+        )
+
+    def test_candidate_binding_refusals(self):
+        commit = "a" * 40
+        work = self.packet.parent / f"{commit}-17-2"
+        work.mkdir()
+        raw = b'{"images":{}}'
+        (work / "images-manifest.json").write_bytes(raw)
+        metadata = {
+            "id": work.name,
+            "version": 1,
+            "commit": commit,
+            "previousCommit": "b" * 40,
+            "tree": "c" * 40,
+            "run": 17,
+            "attempt": 2,
+            "manifestDigest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+        }
+
+        def check(scope, changed, token):
+            offer = work / "candidate.json"
+            offer.write_text(json.dumps(metadata | changed))
+            with patch.dict(
+                scope,
+                {
+                    "STATE": work.parent,
+                    "custody": lambda *_: None,
+                    "private": lambda p: p,
+                },
+            ):
+                with self.assertRaisesRegex(scope["Hold"], token):
+                    scope["candidate"](work)
+                offer.write_text(json.dumps(metadata))
+                self.assertEqual(scope["candidate"](work)[0], metadata)
+
+        for name, change, before, after, token in (
+            (
+                "id",
+                {"id": f"{commit}-17-1"},
+                'offer["id"] == work.name == coordinates',
+                "work.name == coordinates",
+                "HOLD_DEV_DRIVER_CANDIDATE",
+            ),
+            (
+                "digest",
+                {"manifestDigest": "sha256:" + "0" * 64},
+                'offer["manifestDigest"] == "sha256:" + hashlib.sha256(manifest).hexdigest()',
+                "True",
+                "HOLD_DEV_DRIVER_MANIFEST",
+            ),
+            (
+                "tree",
+                {"tree": "mismatch"},
+                "re.fullmatch(HEX, offer[key])",
+                "True",
+                "HOLD_DEV_DRIVER_CANDIDATE",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.mutation(
+                    name,
+                    "native-driver.py",
+                    before,
+                    after,
+                    lambda scope: check(scope, change, token),
+                )
+
+    def test_engine_memory_and_coordinate(self):
+        def check(scope, run, meminfo, refusal):
+            admit = scope["admit"]
+            with self.assertRaisesRegex(ValueError, refusal):
+                admit(run, meminfo)
+            admit(RUN, "MemAvailable: 8388608 kB\n")
+
+        self.mutation(
+            "engine-low-memory",
+            "engine-free.py",
+            "int(available) < LEASE_MEMORY_KIB",
+            "False",
+            lambda scope: check(
+                scope, RUN, "MemAvailable: 8388607 kB\n", "insufficient"
+            ),
+        )
+        self.mutation(
+            "engine-invalid-run",
+            "engine-free.py",
+            r'if not re.fullmatch(r"[0-9]{8}T[0-9]{6}(?:\.[0-9]+)?Z", run):',
+            "if False:",
+            lambda scope: check(
+                scope, "invalid", "MemAvailable: 8388608 kB\n", "run ID"
+            ),
+        )
+
+    def qmp(
+        self, scope, *, greeting=None, caps=None, ack=None, shutdown=None, peer=None
+    ):
+        path = self.packet / "qmp.sock"
+        path.unlink(missing_ok=True)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.settimeout(3)
+            listener.bind(str(path))
+            listener.listen()
+            commands = []
+
+            def serve():
+                with listener.accept()[0] as channel, channel.makefile("rb") as stream:
+                    channel.settimeout(3)
+
+                    def send(message):
+                        channel.sendall(json.dumps(message).encode() + b"\n")
+
+                    send(greeting if greeting is not None else {"QMP": {}})
+                    if line := stream.readline():
+                        commands.append(json.loads(line)["execute"])
+                        send(
+                            caps
+                            if caps is not None
+                            else {"id": "qmp_capabilities", "return": {}}
+                        )
+                    if line := stream.readline():
+                        commands.append(json.loads(line)["execute"])
+                        send(
+                            ack
+                            if ack is not None
+                            else {"id": "system_powerdown", "return": {}}
+                        )
+                        send(
+                            shutdown
+                            if shutdown is not None
+                            else {
+                                "event": "SHUTDOWN",
+                                "data": {"guest": True, "reason": "guest-shutdown"},
+                            }
+                        )
+
+            def guarded_serve():
+                try:
+                    serve()
+                except BrokenPipeError:
+                    pass
+
+            server = Thread(target=guarded_serve)
+            server.start()
+            try:
+                scope["poweroff"](path, peer or os.getpid())
+            finally:
+                server.join(4)
+            return commands
+
+    def test_qmp_requires_peer_greeting_acknowledgments_and_guest_exit(self):
+        file = "qmp-poweroff.py"
+        good = run_path(str(self.entry(file)))
+        self.assertEqual(self.qmp(good), ["qmp_capabilities", "system_powerdown"])
+        for name, before, after, bad, token in (
+            (
+                "qmp-peer",
+                'struct.unpack("3i", peer)[0] != pid',
+                "False",
+                {"peer": os.getpid() + 1},
+                "peer",
+            ),
+            (
+                "qmp-greeting",
+                'not isinstance(read().get("QMP"), dict)',
+                "not isinstance((read(), {})[1], dict)",
+                {"greeting": {}},
+                "greeting",
+            ),
+            (
+                "qmp-capabilities",
+                'reply.get("id") != "qmp_capabilities" or "return" not in reply',
+                "False",
+                {"caps": {"id": "wrong"}},
+                "capabilities",
+            ),
+            (
+                "qmp-ack",
+                'reply.get("id") != "system_powerdown" or "return" not in reply',
+                "False",
+                {"ack": {"id": "wrong"}},
+                "acknowledged",
+            ),
+            (
+                "qmp-shutdown",
+                'data.get("guest") is not True',
+                "False",
+                {
+                    "shutdown": {
+                        "event": "SHUTDOWN",
+                        "data": {
+                            "guest": False,
+                            "reason": "guest-shutdown",
+                        },
+                    }
+                },
+                "shutdown was not",
+            ),
+            (
+                "qmp-shutdown-reason",
+                'data.get("reason") != "guest-shutdown"',
+                "False",
+                {
+                    "shutdown": {
+                        "event": "SHUTDOWN",
+                        "data": {
+                            "guest": True,
+                            "reason": "host-qmp-quit",
+                        },
+                    }
+                },
+                "shutdown was not",
+            ),
+        ):
+            with self.subTest(name=name):
+
+                def check(scope):
+                    with self.assertRaisesRegex(ValueError, token):
+                        self.qmp(scope, **bad)
+
+                self.mutation(name, file, before, after, check)
 
 
 if __name__ == "__main__":

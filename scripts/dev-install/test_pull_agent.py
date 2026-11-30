@@ -217,7 +217,9 @@ class MainDeploymentTests(unittest.TestCase):
                 with patch.dict(invoke.__globals__, {"command": run}):
                     self.assertEqual(invoke(action, candidate), b"DEV_DEPLOY_HEALTHY")
                 run.assert_called_once_with(
-                    [self.subject.driver, action, work, "--target", "dev"], work, 14_400
+                    [self.subject.driver, action, work, "--target", "dev"],
+                    work,
+                    self.module["NATIVE_TIMEOUT"],
                 )
 
     def test_interrupted_install_recovers_before_discovery(self):
@@ -1865,6 +1867,30 @@ class SealTest(unittest.TestCase):
             "export GUEST_RUN_SCRIPT=/var/lib/wasalx-dev-install/20000101-000000/guest-run.py",
             (self.output / "host/host.env").read_text().splitlines(),
         )
+
+    def test_seal_binds_the_installed_host_entries(self):
+        self.prepare()
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        host, staging = self.output / "host", self.output / "staging"
+        env = (host / "host.env").read_text().splitlines()
+        for variable, name in (
+            ("NATIVE_DRIVER", "native-driver.py"),
+            ("ENGINE_FREE", "engine-free.py"),
+            ("POWEROFF_HELPER", "qmp-poweroff.py"),
+        ):
+            with self.subTest(entry=variable):
+                path = host / name
+                self.assertIn(f"export {variable}={path}", env)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(path.read_bytes(), (staging / name).read_bytes())
+                digest = sha256(path.read_bytes()).hexdigest()
+                self.assertIn(f"{digest}  {name}", (host / "SHA256SUMS").read_text())
+                self.assertIn(
+                    f"{digest}  {name}", (staging / "DEV-SHA256SUMS").read_text()
+                )
+        digest = sha256((host / "qmp-poweroff.py").read_bytes()).hexdigest()
+        self.assertIn(f"export POWEROFF_SHA={digest}", env)
 
     def test_rendered_guard_refuses_changed_rules(self):
         with tempfile.TemporaryDirectory() as work:

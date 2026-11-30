@@ -104,6 +104,37 @@ reuses the signed installer packet, source and staging checks. The main seal
 records the publication coordinates. For subsequent runs the receiver binds the
 packet to the previous commit and current disk in the accepted generation receipt.
 
+### Unattended dev entry
+
+Install the reviewed repository-shaped kit before enabling the agent. Point its
+`--driver` at the root-only `native-driver.py` from that kit and provide the
+reviewed Node version on the service's PATH. The driver uses the private host
+and guest identity files, Actions-read credential, seal key and pinned seal
+signer. The host identity supplies the existing VM, disk, lock, mount and
+storage floors. The renderer sets the installed driver, engine and poweroff
+paths and calculates `POWEROFF_SHA` from the rendered poweroff helper. Their
+files are included in both signed host checksum lists.
+
+The driver takes `{prepare|install|recover} <candidate-directory> --target dev`.
+Preparation stages the exact main checkout and pulls only its verified product
+image digests into the local engine. It saves the matching config IDs for
+offline guest load. It does not start a lease or restart a service. Install
+verifies the packet with the pinned signer before starting the bounded native
+lease. The lease holds the shared dev step lock across the overlay replacement,
+held checks, generation promotion and handback.
+
+The resource check requires the lease's 8 GiB memory allowance to be available on
+the host. The poweroff helper verifies the QMP peer against the running VM PID
+and waits for the guest's shutdown event. The host also requires a clean VM
+exit before it freezes or switches a disk.
+
+The agent records `DEV_DEPLOY_HEALTHY` after the promoted generation is accepted
+and the lock is handed back. Recovery re-proves the accepted generation if it
+exists. Otherwise it re-proves the original drive, guard, held services,
+portal and control API and reports `DEV_DEPLOY_RESTORED` or
+`DEV_DEPLOY_UNCHANGED`. An unresolved seal, disk, lock or health proof leaves
+the deployment held. Preserve the packet and lease journal for recovery.
+
 ## Fresh held guest projects
 
 Use a new `wasalx-dev-*` project with no existing containers, volumes, or networks.

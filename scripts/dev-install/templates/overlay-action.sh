@@ -56,9 +56,12 @@ test "$(value Group)" = "$VM_GROUP"
 test "$(value Restart)" = no
 value ReadWritePaths | tr ' ' '\n' | grep -Fqx "$DIR"
 test -f "$ALLOW_START"
-if test "$MODE" != rollback || test "$LEASE_UNIT" != "$LEASE_PREFIX-install-$RUN.service"; then
-    test "$LEASE_UNIT" = "$LEASE_PREFIX-$MODE-$RUN.service"
-fi
+case "$LEASE_UNIT:$MODE" in
+    "$LEASE_PREFIX-$MODE-$RUN.service:$MODE"|"$LEASE_PREFIX-install-$RUN.service:rollback"|\
+    "$LEASE_PREFIX-native-install-$RUN.service:install"|"$LEASE_PREFIX-native-install-$RUN.service:commit"|\
+    "$LEASE_PREFIX-native-recover-$RUN.service:rollback"|"$LEASE_PREFIX-native-recover-$RUN.service:commit") ;;
+    *) echo HOLD_LEASE_MODE; exit 75 ;;
+esac
 grep -Fqx "0::/system.slice/$LEASE_UNIT" /proc/self/cgroup
 (cd "$STAGING" && sha256sum --check --strict --quiet DEV-SHA256SUMS)
 for input in overlay-action.sh generation-promotion.sh frozen-disk.py host-maintenance.py host.env dev-guest-phase.sh dev-step-lock.sh probe-up.py run-id; do
@@ -100,6 +103,7 @@ assert not any(arg.split('=',1)[0].lstrip('-') in {
 } for arg in argv)
 assert argv[argv.index('-name')+1]==os.environ['VM_NAME']
 assert os.environ['VM_NETDEV'] in argv
+assert argv.count('-qmp')==1 and argv[argv.index('-qmp')+1].split(',',1)[0]=='unix:'+os.environ['QMP']
 expected=Path(os.environ['STATE'])/'original-qemu-argv.json'
 if expected.exists():
     baseline=json.loads(expected.read_text())
@@ -124,7 +128,7 @@ poweroff_clean() {
     check_drive "$drive"
     test -S "$QMP"
     since="$(date -u +%s)"
-    /usr/bin/python3 -B "$POWEROFF_HELPER" "$QMP"
+    /usr/bin/python3 -I -B "$POWEROFF_HELPER" "$QMP" "$pid"
     deadline=$((SECONDS+30))
     while :; do
         state="$(value ActiveState)"
@@ -138,7 +142,6 @@ poweroff_clean() {
         # QEMU can exit 0 before systemd's ExecStop gets to its QMP socket.
         test ! -e "$QMP"
         journalctl -u "$VM" --since "@$since" --no-pager -o cat > "$STATE/poweroff-$MODE-$since.log"
-        grep -Fq "$POWEROFF_HELPER" "$STATE/poweroff-$MODE-$since.log"
         grep -Fq 'FileNotFoundError: [Errno 2] No such file or directory' "$STATE/poweroff-$MODE-$since.log"
         grep -Fq 'Control process exited, code=exited, status=1/FAILURE' "$STATE/poweroff-$MODE-$since.log"
     fi
@@ -161,7 +164,7 @@ boot() {
 }
 
 guest_phase() {
-    /bin/bash "$STATE/dev-guest-phase.sh" "$1" "$STATE"
+    /bin/bash "$STATE/dev-guest-phase.sh" "$1" "$STATE" "${2:-}"
 }
 
 frozen_check() {
@@ -268,14 +271,15 @@ if [ "$MODE" = commit ]; then
     grep -Fq "$REV held_smoke=PASS fence=PASS release=HELD" "$STATE/install.done"
 fi
 accepted=0
-if [ "$MODE" = commit ] || [ "$MODE" = rollback ]; then
+if { [ "$MODE" = commit ] || [ "$MODE" = rollback ]; } &&
+    [[ -e "$DISK_STATE/frozen-top.json" || -L "$DISK_STATE/frozen-top.json" ]]; then
     disk generation-accepted "$RUN" && accepted=1 || { result=$?; test "$result" = 1; }
 fi
 if [ "$accepted" = 1 ]; then
     test "$MODE" = commit
     check_drive "$NEXT_DRIVE"
     guest_phase prove
-    guest_phase smoke
+    guest_phase smoke "$REV"
     step prune-retired disk prune-retired "$RUN"
     step overlay-retain disk archive-overlay "$OVERLAY" "$COMMIT_KEPT" "$STATE/overlay-retain.json"
     stamp lease pass
@@ -330,6 +334,10 @@ stop_overlay() {
 }
 
 rollback_health() {
+    if [[ -n "${DEV_NATIVE_PREVIOUS:-}" ]]; then
+        guest_phase baseline "$DEV_NATIVE_PREVIOUS"
+        return
+    fi
     stamp https-readiness start
     /usr/bin/python3 -I -B "$STATE/probe-up.py" | tee "$STATE/rollback-portal.log" || return 76
     grep -Fqx 'PORTAL_HTTPS_READY=PASS' "$STATE/rollback-portal.log" || return 76
@@ -355,6 +363,34 @@ recover_previous() {
     check_drive "$TOP_DRIVE"
     step failed-generation-cleanup disk discard-generation "$RUN"
     printf 'ROLLBACK_PASS %s overlay_retained=%s\n' "$(date -u +%FT%TZ)" "$retained"
+}
+
+recover_before_armed() {
+    local phase
+    if [[ -e "$STATE/installed-dropin.sha256" || -L "$STATE/installed-dropin.sha256" ]]; then
+        restore_definition
+    fi
+    check_hash "$ORIGINAL_SHA" "$DROPIN"
+    check_drive "$TOP_DRIVE"
+    phase="$(disk phase)"
+    if [[ "$(value MainPID)" == 0 ]]; then
+        test "$(value ExecMainCode)" = 1
+        test "$(value ExecMainStatus)" = 0
+        case "$phase" in
+            sealed)
+                step mode-restore disk restore-mode "$RUN"
+                step writable-top-clear disk begin-writable "$RUN"
+                step top-boot boot "$TOP_DRIVE"
+                step writable-top-proof disk finish-writable "$RUN"
+                ;;
+            uninitialized|writable) step top-boot boot "$TOP_DRIVE" ;;
+            *) echo HOLD_RECOVERY_REQUIRED; exit 75 ;;
+        esac
+    else
+        [[ "$phase" == uninitialized || "$phase" == writable ]]
+    fi
+    rollback_health
+    check_drive "$TOP_DRIVE"
 }
 
 case "$MODE" in
@@ -388,6 +424,9 @@ install)
     test "$(value ActiveState)" = active
     top_pid="$(value MainPID)"
     test "$top_pid" -gt 1
+    if [[ -n "${DEV_NATIVE_PREVIOUS:-}" ]]; then
+        step running-top-health guest_phase baseline "$DEV_NATIVE_PREVIOUS"
+    fi
     step running-top-guard-and-preflight guest_phase preflight
     test "$(value MainPID)" = "$top_pid"
     test "$(date -u +%s)" -lt "$install_cutoff" || { echo HOLD_TIME_WINDOW; exit 75; }
@@ -444,14 +483,19 @@ PY
     # Then verify-hosted -> original preimage -> candidate env -> preload ->
     # admit-hosted -> action-time preimage + replace -> held smoke -> fence proofs.
     step overlay-guard-and-install guest_phase install
-    step held-smoke guest_phase smoke
+    step held-smoke guest_phase smoke "$REV"
     check_drive "$OVERLAY_DRIVE"
     step terminal-frozen-proof frozen_check verify
     printf 'DEV_OVERLAY_DONE %s %s held_smoke=PASS fence=PASS release=HELD\n' "$(date -u +%FT%TZ)" "$REV" | tee "$STATE/install.done"
     stamp lease pass
     ;;
 rollback)
-    recover_previous "$ROLLBACK_KEPT"
+    if [[ -n "${DEV_NATIVE_PREVIOUS:-}" && ! -e "$STATE/overlay-verification-armed" &&
+          ! -L "$STATE/overlay-verification-armed" ]]; then
+        recover_before_armed
+    else
+        recover_previous "$ROLLBACK_KEPT"
+    fi
     stamp lease pass
     ;;
 commit)
