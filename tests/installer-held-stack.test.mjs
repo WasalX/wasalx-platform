@@ -202,7 +202,7 @@ test("DEV preflight overlay only runs a local notice", async () => {
 test("installer prints a sanitized reason for a failure before the stage loop", () => {
   const path = fileURLToPath(new URL("./missing-installer-env", import.meta.url));
   const args = ["scripts/release/installer-stages.mjs", "replace", "--env-file", path,
-    "--project-name", "wasalx-live", "--hosted-images", path];
+    "--project-name", "wasalx-live", "--target", "dev", "--hosted-images", path];
   const result = spawnSync(process.execPath, ["--", ...args], { cwd: repositoryRoot, encoding: "utf8", timeout: 10000, windowsHide: true });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 1);

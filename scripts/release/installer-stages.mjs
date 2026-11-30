@@ -844,7 +844,7 @@ async function main() {
   let rollbackSafetyFile; let rollbackSafetySha256;
   let hostedImages; let hostedImagesSha256; let hostedTrustedRoot;
   let rehearsalMain;
-  let staging = false;
+  let installTarget;
   let localRegistry;
   let devSkipPublicWebhookPreflight = false;
   let devFreshHeld = false; let devSimulator = false;
@@ -859,8 +859,9 @@ async function main() {
         else { assert.equal(hostedTrustedRoot, undefined); hostedTrustedRoot = value; }
       }
     } else if (extra[i] === "--target") {
-      assert.ok(!staging && extra[++i] === "stg", "explicit target must be stg");
-      staging = true;
+      assert.equal(installTarget, undefined, "--target can be provided only once");
+      installTarget = extra[++i];
+      assert.ok(["dev", "stg"].includes(installTarget), "--target must be dev or stg");
     } else if (extra[i] === "--local-registry") {
       assert.equal(localRegistry, undefined);
       localRegistry = extra[++i];
@@ -906,6 +907,7 @@ async function main() {
       else { assert.equal(captureDevPreimagesFile, undefined); captureDevPreimagesFile = value; }
     } else rest.push(extra[i]);
   }
+  assert.ok(!hostedImages || installTarget, "hosted install requires --target dev or stg");
   const guestFiles = devGuestComposeFiles({ project, rehearsalMain, devFreshHeld, devSimulator });
   assert.ok(!devFreshHeld || (["replace", "smoke"].includes(action) && !devPreimagesFile && !captureDevPreimagesFile),
     "fresh held mode requires replace or smoke without existing DEV preimages");
@@ -913,11 +915,11 @@ async function main() {
     "simulator replacement requires --dev-fresh-held");
   const overlay = devWebhookPreflightOverlay({ project, rehearsalMain, devSkipPublicWebhookPreflight });
   assert.equal(Boolean(hostedImages), Boolean(hostedImagesSha256), "hosted inventory hash required");
-  const target = hostedImages ? (staging ? "stg" : project === "wasalx-live" ? "dev" : undefined) : undefined;
-  assert.ok(!staging || hostedImages || action === "preflight", "staging requires hosted images");
-  assert.ok(!staging || project !== "wasalx-live", "staging cannot use the live DEV project");
+  assert.ok(!installTarget || hostedImages || action === "preflight", "--target requires hosted images");
+  assert.ok(installTarget !== "stg" || project !== "wasalx-live", "staging cannot use the live DEV project");
+  assert.ok(installTarget !== "stg" || !rehearsalMain, "--target stg cannot use --rehearsal-main");
   assert.ok(!hostedTrustedRoot || hostedImages, "trusted Sigstore root requires hosted images");
-  assert.ok(!hostedImages || target || hostedTrustedRoot, "separate trusted Sigstore root required");
+  assert.ok(!hostedImages || !rehearsalMain || hostedTrustedRoot, "separate trusted Sigstore root required");
   assert.ok(!["verify-hosted", "admit-hosted"].includes(action) || hostedImages, "hosted admission inventory required");
   assert.ok(!hostedImages || !["build", "qualify"].includes(action), "hosted admission requires separate stages");
   assert.equal(Boolean(rollbackSafetyFile), Boolean(rollbackSafetySha256), "rollback safety digest binding is required");
@@ -946,6 +948,8 @@ async function main() {
   const imageSource = rehearsalMain ? rehearsalImageSource(project, rehearsalMain, args => run("git", args, process.env)) : undefined;
   assert.ok(!imageSource || (["preflight", "preload-hosted", "admit-hosted", "replace", "smoke"].includes(action)
     && !devPreimagesFile && !captureDevPreimagesFile && (action === "preflight" || hostedImages)), "invalid rehearsal stage");
+  // The disposable GitHub Actions rehearsal uses signed bundles and starts with an empty database.
+  const target = hostedImages && !imageSource ? installTarget : undefined;
   let devRecord;
   if (devPreimagesFile) {
     const bytes = await readFile(devPreimagesFile);
