@@ -23,6 +23,7 @@ import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fi
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
+import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import {
@@ -166,6 +167,9 @@ registerRoutingBotActionJourneys("ar", role, open, (page, path, status) =>
     url: new URL(path, page.url()).href,
     status,
   }),
+);
+registerSliceFourJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
 registerSliceSixJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
