@@ -55,18 +55,26 @@ test.beforeEach(async ({ page }) => {
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
 });
 
-test("tenant search shows an empty list and retries a failed cursor page without duplicates", async ({
+test("tenant search retries a failed cursor and reaches workspace 201 without duplicates", async ({
   page,
 }) => {
-  const tenants: TenantOperation[] = Array.from({ length: 51 }, (_, index) => ({
-    tenant_id: `73000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
-    name: `Fixture workspace ${index + 1}`,
-    slug: `fixture-workspace-${index + 1}`,
-    tenant_state: "ACTIVE",
-    created_at: createdAt,
-    updated_at: createdAt,
-  }));
-  const cursor = "fixture-next-page";
+  const tenants: TenantOperation[] = Array.from(
+    { length: 201 },
+    (_, index) => ({
+      tenant_id: `73000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+      name: `Fixture workspace ${index + 1}`,
+      slug: `fixture-workspace-${index + 1}`,
+      tenant_state: "ACTIVE",
+      created_at: createdAt,
+      updated_at: createdAt,
+    }),
+  );
+  const cursors = [
+    "fixture-page-2",
+    "fixture-page-3",
+    "fixture-page-4",
+    "fixture-page-5",
+  ];
   const reads: string[][] = [];
   let failNextPage = true;
   await page.route(
@@ -80,18 +88,23 @@ test("tenant search shows an empty list and retries a failed cursor page without
       reads.push([params.get("limit") ?? "", query, after]);
       if (query === "No matching workspace")
         return route.fulfill({ json: { items: [], limit: 50 } });
-      if (!after)
-        return route.fulfill({
-          json: { items: tenants.slice(0, 50), next_cursor: cursor, limit: 50 },
-        });
-      if (failNextPage) {
+      const index = after ? cursors.indexOf(after) + 1 : 0;
+      expect(Boolean(index)).toBe(Boolean(after));
+      if (index === 1 && failNextPage) {
         failNextPage = false;
         return route.fulfill({
           status: 503,
           json: { code: "SERVICE_UNAVAILABLE" },
         });
       }
-      return route.fulfill({ json: { items: tenants.slice(49), limit: 50 } });
+      const start = index * 50;
+      return route.fulfill({
+        json: {
+          items: tenants.slice(index === 1 ? start - 1 : start, start + 50),
+          next_cursor: cursors[index],
+          limit: 50,
+        },
+      });
     },
   );
 
@@ -120,10 +133,12 @@ test("tenant search shows an empty list and retries a failed cursor page without
     .getByRole("button", { name: t("platform.error.retry"), exact: true })
     .click();
   await expect(more).toBeEnabled();
-  await more.click();
-  await expect(rows).toHaveCount(52);
+  for (const count of [101, 151, 201, 202]) {
+    await more.click();
+    await expect(rows).toHaveCount(count);
+  }
   await expect(
-    section.getByText("Fixture workspace 51", { exact: true }),
+    section.getByText("Fixture workspace 201", { exact: true }),
   ).toBeVisible();
   await expect(
     section.getByText("Fixture workspace 50", { exact: true }),
@@ -132,9 +147,9 @@ test("tenant search shows an empty list and retries a failed cursor page without
   expect(reads).toEqual([
     ["50", "No matching workspace", ""],
     ["50", "Fixture", ""],
-    ["50", "Fixture", cursor],
+    ["50", "Fixture", cursors[0]],
     ["50", "Fixture", ""],
-    ["50", "Fixture", cursor],
+    ...cursors.map((cursor) => ["50", "Fixture", cursor]),
   ]);
 });
 
@@ -365,7 +380,10 @@ test("a support creation conflict directs the operator to review existing access
   });
 
   await page
-    .getByRole("button", { name: t("platform.support.newRequest"), exact: true })
+    .getByRole("button", {
+      name: t("platform.support.newRequest"),
+      exact: true,
+    })
     .click();
   const dialog = page.getByRole("dialog", {
     name: t("platform.dialog.support.title"),
@@ -377,7 +395,10 @@ test("a support creation conflict directs the operator to review existing access
     .getByRole("textbox", { name: t("platform.form.operationalReason") })
     .fill("Fixture support request");
   await dialog
-    .getByRole("button", { name: t("platform.actions.sendRequest"), exact: true })
+    .getByRole("button", {
+      name: t("platform.actions.sendRequest"),
+      exact: true,
+    })
     .click();
   await expect(dialog.getByRole("alert")).toHaveText(
     t("platform.feedback.supportRequestConflict"),
@@ -467,7 +488,10 @@ test("a worker conflict followed by a failed reload shows no success notice", as
     if (!writes) return route.fallback();
     startReload();
     await reloadReleased;
-    return route.fulfill({ status: 503, json: { code: "SERVICE_UNAVAILABLE" } });
+    return route.fulfill({
+      status: 503,
+      json: { code: "SERVICE_UNAVAILABLE" },
+    });
   });
   await page.route(`**${api}/waha-workers/${worker}/mode`, (route) => {
     if (route.request().method() !== "PATCH") return route.fallback();
@@ -504,7 +528,9 @@ test("a worker conflict followed by a failed reload shows no success notice", as
     page.getByText(t("platform.feedback.accepted"), { exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByText(t("platform.feedback.acceptedRefreshFailed"), { exact: true }),
+    page.getByText(t("platform.feedback.acceptedRefreshFailed"), {
+      exact: true,
+    }),
   ).toHaveCount(0);
 });
 

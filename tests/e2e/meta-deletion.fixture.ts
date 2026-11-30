@@ -1,7 +1,29 @@
-import { expect,type Page,type TestInfo } from "@playwright/test";
+import { expect,test,type Page,type TestInfo } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import type { Locale } from "../../lib/i18n/locales.ts";
+
+export function registerUnavailableDeletionReceipt(locale: Locale, role: string) {
+  if (role !== "agent") return;
+  const copy = getMessages(locale);
+  test("invalid and unknown deletion receipt codes show the same safe status", { tag: "@desktop-only" }, async ({ page }) => {
+    const code = "b".repeat(64);
+    const lookups: unknown[] = [];
+    await page.route("**/api/meta-deletion/status", route => {
+      lookups.push(route.request().postDataJSON());
+      return route.fulfill({ json: { state: "UNAVAILABLE" } });
+    });
+
+    for (const [fragment, expectedLookups] of [["invalid-code", []], [code, [{ code }]]] as const) {
+      await page.goto("about:blank");
+      await page.goto("/privacy/meta-deletion#" + fragment);
+      await expect(page.getByRole("heading", { name: copy["platform.deletion.state.UNAVAILABLE"], exact: true })).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await expect(page).toHaveURL(/\/privacy\/meta-deletion$/u);
+      expect(lookups).toEqual(expectedLookups);
+    }
+  });
+}
 
 // UI fixture only. It does not prove an actual Meta callback or delete outcome.
 export async function metaDeletionStatusJourney(page:Page,locale:Locale,testInfo:TestInfo) {

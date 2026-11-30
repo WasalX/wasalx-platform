@@ -51,6 +51,8 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
   const owner = role === "tenant_owner";
 
   test.describe("Privacy and retention", () => {
+    if (role === "tenant_admin")
+      test.use({ timezoneId: "America/Los_Angeles" });
     test.beforeEach(async ({ page }) => {
       await page.clock.setFixedTime(new Date("2026-11-26T12:00:00.000Z"));
     });
@@ -208,7 +210,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
     if (canExport) {
       test(
         "inspects and recovers exports from the requests table",
-        { tag: "@desktop-only" },
+        { tag: owner ? "@desktop-only" : [] },
         async ({ page }) => {
           await page.goto("/app?view=settings");
           await expect(
@@ -253,6 +255,14 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
           await expect(
             detail.getByText(localTime, { exact: true }),
           ).toBeVisible();
+          if (!owner) {
+            const utc = new Intl.DateTimeFormat(languageTag(locale), {
+              dateStyle: "medium",
+              timeStyle: "short",
+              timeZone: "UTC",
+            }).format(new Date(createdAt));
+            expect(localTime).not.toBe(utc);
+          }
           await detail
             .getByRole("button", {
               name: t("tenant.privacy.action.close"),

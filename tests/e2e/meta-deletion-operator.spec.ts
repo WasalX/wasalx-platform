@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
+import { languageTag } from "../../lib/i18n/locales.ts";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
 const copy = getMessages(locale);
@@ -24,7 +25,8 @@ const decision = {
   evidenceSha256: createHash("sha256").update(evidence).digest("hex"),
 };
 
-test.use({ storageState });
+const timezoneId = "America/Los_Angeles";
+test.use({ storageState, timezoneId });
 
 for (const scenario of [
   {
@@ -139,6 +141,12 @@ for (const scenario of [
         exact: false,
       }),
     ).toBeVisible();
+    const displayTime = new Intl.DateTimeFormat(languageTag(locale), {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: timezoneId,
+    }).format(new Date(original.receivedAt));
+    await expect(panel.locator("article")).toContainText(displayTime);
     expect(reads).toBe(1);
     await panel
       .getByRole("button", {
@@ -227,5 +235,54 @@ for (const scenario of [
       copy["platform.deletion.state.HELD"],
     );
     expect(writes).toBe(1);
+
+    if (scenario.result === 201) {
+      await test.step("Load deletion receipts through row 201", async () => {
+        const receipts = Array.from({ length: 201 }, (_, index) => ({
+          ...original,
+          id: "64000000-0000-4000-8000-" + String(index + 1).padStart(12, "0"),
+          state: index === 200 ? "NEEDS_INFORMATION" : original.state,
+        }));
+        const cursors: (string | null)[] = [];
+        await page.route(
+          (url) => url.pathname === listPath,
+          (route) => {
+            const cursor = new URL(route.request().url()).searchParams.get(
+              "cursor",
+            );
+            cursors.push(cursor);
+            const offset = cursor
+              ? receipts.findIndex((row) => row.id === cursor) + 1
+              : 0;
+            expect(Boolean(offset)).toBe(Boolean(cursor));
+            return route.fulfill({
+              json: {
+                items: receipts.slice(offset, offset + 100),
+                nextCursor: receipts[offset + 100]
+                  ? receipts[offset + 99].id
+                  : null,
+                refusalAvailable: false,
+              },
+            });
+          },
+        );
+        await refresh.click();
+        const articles = panel.locator("article");
+        const more = panel.getByRole("button", {
+          name: copy["platform.deletion.more"],
+          exact: true,
+        });
+        for (const count of [100, 200]) {
+          await expect(articles).toHaveCount(count);
+          await more.click();
+        }
+        await expect(articles).toHaveCount(201);
+        await expect(articles.last()).toContainText(
+          copy["platform.deletion.state.NEEDS_INFORMATION"],
+        );
+        await expect(more).toHaveCount(0);
+        expect(cursors).toEqual([null, receipts[99].id, receipts[199].id]);
+      });
+    }
   });
 }
