@@ -1,6 +1,6 @@
 # Personal data
 
-Where WasalX holds personal data, how long it is kept and how it is deleted. Moved from [AGENTS.md](../AGENTS.md) "Data safety", which keeps the summary.
+Where WasalX holds personal data, how long it is kept and how it is deleted. [AGENTS.md](../AGENTS.md) "Data safety" keeps the summary.
 
 ## What is held
 

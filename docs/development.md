@@ -1,6 +1,6 @@
 # Development commands
 
-Moved from [AGENTS.md](../AGENTS.md) to keep agent context small. Release checks run in CI; see [Checks](../DELIVERY.md#checks).
+How to set up, run and test WasalX locally. Release checks run in CI; see [Checks](../DELIVERY.md#checks).
 
 - Set up with a supported Node.js version and the pnpm version pinned in [package.json](../package.json). Run `corepack enable` and `pnpm install --frozen-lockfile`.
 - Use `pnpm run docker:up` for the fixture-backed local stack. Supply the required development values from [.env.example](../.env.example) in a local environment. The stack includes PostgreSQL, Redis, the secret sidecar, the control API, and workers. Use `pnpm run docker:down` to stop it.
