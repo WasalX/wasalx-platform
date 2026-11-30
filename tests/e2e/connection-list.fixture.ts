@@ -397,7 +397,7 @@ export function registerConnectionListJourneys(
       messages["tenant.notifications.caseAttentionBody"],
     );
 
-    // On desktop the signed-in name fits on its one line, in Geist also in Arabic.
+    // On desktop the signed-in name shows in full, wrapping instead of truncating.
     if (testInfo.project.name === "desktop") {
       const name = page.locator(".profile b");
       await expect(name).toBeVisible();

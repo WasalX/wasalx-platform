@@ -422,7 +422,7 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
   assert.doesNotMatch(phone, /\.breadcrumb>[^{]*\{[^}]*display:none/u, "the workspace name stays in the button's accessible name (WCAG 2.5.3)");
   assert.match(phone, /\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*border-bottom:2px solid transparent;[^}]*white-space:nowrap/u, "the phone Settings menu is a one-line tab strip");
   assert.doesNotMatch(globals, /\.settings-nav[^{]*\{display:grid/u, "no Settings menu grid on phones");
-  assert.doesNotMatch(globals, /\.profile b \{[^}]*white-space:normal/u, "the signed-in name stays on one line and truncates");
+  assert.match(globals, /\.profile b \{[^}]*-webkit-line-clamp:2;[^}]*white-space:normal; \}/u, "on desktop the signed-in name wraps and shows in full");
   assert.match(globals, /\.sidebar nav em \{[^}]*min-inline-size:calc\(var\(--wx-font-size-1\) \+ 2 \* var\(--wx-space-1\)\);[^}]*line-height:1;/u, "the Connections count is at least as wide as it is tall");
   assert.match(globals, /\.input-prefix\{display:flex;align-items:center;/u);
   assert.match(globals, /\.settings-fields \.input-prefix input\{height:34px;border:0\}/u, "the slug input has no border inside its group");
