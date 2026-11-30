@@ -5,8 +5,8 @@ readonly ZAMMAD_VERSION="7.0.3"
 readonly ZAMMAD_REVISION="3c049340467b9e7b83a96facf427f2a8e119da54"
 readonly ZAMMAD_DOCKERFILE_SHA256="4a97ca1711dbde582ff4b426e189c1973d8473ca33163462942cc949c2435612"
 readonly ZAMMAD_REPOSITORY="https://github.com/zammad/zammad.git"
-readonly WASALX_PACKAGE_VERSION="0.5.98"
-readonly WASALX_PACKAGE_SHA256="fe5f64b4cd721e643b9cf5eda7348346c62ba44f01fb40f66ed786da52cba287"
+readonly WASALX_PACKAGE_VERSION="0.5.99"
+readonly WASALX_PACKAGE_SHA256="aea0fdc7b5004164fb3a34d479a3c9970ef078b0e5684eae256ad36dced36429"
 
 # The rc.2 installer supports the package model shared by Zammad 7.0.3 and 7.1.3.
 readonly WASALX_INSTALLER_COMMIT="0c01af34ff72cf925a044476056d5e0640569760"

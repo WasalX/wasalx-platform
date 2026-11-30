@@ -148,7 +148,13 @@ jobs:
       - id: zammad
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
+          EVENT: ${{ github.event_name }}
         run: |
+          # Qualify changes to the calling workflow in the merge queue.
+          workflow_paths=()
+          if [[ "$EVENT" != pull_request ]]; then
+            workflow_paths+=(.github/workflows/ci.yml)
+          fi
           needed=true
           if [[ -n "$BASE" ]] && git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
             compose.full.yaml .dockerignore infra/docker/Dockerfile.zammad infra/docker/full/zammad/ \
@@ -162,7 +168,8 @@ jobs:
             tests/zammad-sidebar-component-harness.test.mjs \
             scripts/release/simulation-portal-reply-browser.mjs \
             ':(glob)**/package.json' pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches/ \
-            .github/actions/ci-pnpm/ .github/actions/zammad-compat-image/ .github/workflows/ci.yml .github/workflows/zammad-compatibility.yml; then
+            .github/actions/ci-pnpm/ .github/actions/zammad-compat-image/ .github/workflows/zammad-compatibility.yml \
+            "${workflow_paths[@]}"; then
             needed=false
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"

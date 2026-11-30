@@ -1640,6 +1640,26 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
   const skipTest = "self.skipTest('Native Node required')";
+  const pythonChange = (changes, tail = []) => {
+    const lines = ["     pass", ...changes];
+    const hunk = testHunk(lines, pythonTest);
+    const oldCount = lines.length - hunk.additions;
+    const newCount = lines.length - hunk.deletions;
+    const source = [
+      "def test_fixture(self):",
+      ...lines.filter(line => !line.startsWith("-")).map(line => line.slice(1)),
+      ...tail,
+      "",
+    ].join("\n");
+    return {
+      files: [{
+        ...hunk, sha: blob, patch: ["@@ -2," + oldCount + " +2," + newCount + " @@", ...lines].join("\n"),
+      }],
+      override: {
+        [origin + "/git/blobs/" + blob]: { sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64") },
+      },
+    };
+  };
   const retryConfig = "playwright.application.config.ts";
   const cases = [
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
@@ -1724,19 +1744,44 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       failure: "comments",
     }],
     ["adding context to a Python test leaves its guarded skip unchanged", {
-      files: [testHunk(["     if not node:", "         " + skipTest, "+    result = run()"], pythonTest)],
+      ...pythonChange(["     if not node:", "         " + skipTest, "+    result = run()"]),
       failure: "comments",
     }],
     ["unchanged Playwright markers and a fail method reference need no review", {
       files: [testHunk([
-        " test.fixme(!ready);", " test.fail(knownIssue);", "+const annotate = test.fail;", "+assert.ok(result);",
+        " test.fixme(!ready);", " test.fail(knownIssue);", " const annotate = test.fail;", "+assert.ok(result);",
       ], "tests/e2e/example.spec.ts")],
       failure: "comments",
     }],
     ...[
+      ["removed Python assertion", pythonChange(["-    self.assertEqual(result, 1)"])],
+      ["Python skipTest added", pythonChange(["+    " + skipTest])],
+      ["Python skipTest reason changed", pythonChange([
+        "-    " + skipTest, "+    self.skipTest('Other reason')",
+      ])],
+      ["Python skipTest inline guard removed", pythonChange([
+        "-    if not node: " + skipTest, "+    " + skipTest,
+      ])],
+      ["Python skipTest block guard removed", pythonChange([
+        "-    if not node:", "-        " + skipTest, "+    " + skipTest,
+      ])],
+      ["Python skipTest block guard changed", pythonChange([
+        "-    if not node:", "+    if not ready:", "         " + skipTest,
+      ])],
+      ...["raise unittest.SkipTest", "raise unittest.SkipTest('Fixture unavailable')"]
+        .map(statement => [statement + " added", pythonChange(["+    " + statement])]),
+      ["Python skip guard outside the patch", pythonChange([
+        "-    if not node:", "+    if ready:", "         prepare()", "         check()", "         log()",
+      ], ["        " + skipTest])],
+      ...["else:", "elif cached:"].map(branch => ["Python skip in " + branch, pythonChange([
+        "-    if node:", "+    if ready:", "         prepare()", "     " + branch, "         " + skipTest,
+      ])]),
+    ].flatMap(([name, input]) => [false, true].map(queue => [
+      name + (queue ? " in queue" : " on PR"), { ...input, queue, comments: [], expected: missing },
+    ])),
+    ...[
       ["removed assertion", testPatch(["assert.equal(result, 1);"], [])],
       ["removed soft assertion", testPatch(["await expect.soft(locator).toBeVisible();"], [])],
-      ["removed Python assertion", testPatch(["    self.assertEqual(result, 1)"], [], "tests/test_fixture.py")],
       ["removed repeated assertion", testPatch(["assert.ok(result);", "assert.ok(result);"], ["assert.ok(result);"])],
       ["removed test declared without inline assertions", testPatch(["test('old case', helper);"], [])],
       ["removed case alongside a genuinely new test", testPatch(["test('old case', helper);"], ["test('new case', helper);"])],
@@ -1748,17 +1793,18 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["changed multiline skip option", testHunk([" const options = { skip:", "-  !enabled,", "+  enabled,", " };"])],
       ["changed multiline skip call", testHunk([" test.skip(", "-  !enabled,", "+  enabled,", "   'reason');"])],
       ["changed inline skip guard", testPatch(["if (!enabled) test.skip();"], ["if (enabled) test.skip();"])],
-      ["Python skipTest added", testPatch([], ["    " + skipTest], pythonTest)],
-      ["Python skipTest reason changed", testPatch(["    " + skipTest], ["    self.skipTest('Other reason')"], pythonTest)],
-      ["Python skipTest inline guard removed", testPatch(
-        ["    if not node: " + skipTest], ["    " + skipTest], pythonTest,
-      )],
-      ["Python skipTest block guard removed", testPatch(
-        ["    if not node:", "        " + skipTest], ["    " + skipTest], pythonTest,
-      )],
-      ["Python skipTest block guard changed", testHunk([
-        "-    if not node:", "+    if not ready:", "         " + skipTest,
-      ], pythonTest)],
+      ...[
+        "test['fixme']('case', run);",
+        'test["fail"]("case", run);',
+        "test.fail.only('case', run);",
+        "testInfo.fixme();",
+        "testInfo.fail();",
+        "testInfo.skip();",
+        "test.info().fail();",
+        "const pending = test.fixme;",
+        "const expectedFailure = test.fail;",
+        "(ready ? test : test.fixme)('case', run);",
+      ].map(statement => [statement + " added", testPatch([], [statement], "tests/e2e/example.spec.ts")]),
       ...["test.fixme", "test.fail", "test.describe.fixme", "test.describe.fail", "describe.fixme", "describe.fail"]
         .map(method => [method + " added", testPatch([], [method + "('case', run);"], "tests/e2e/example.spec.ts")]),
       ["skip added to an existing browser test", testPatch([], ['  test.skip(testInfo.project.name !== "desktop");'],
@@ -2519,7 +2565,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "tests/zammad-sidebar-component-harness.test.mjs",
       "scripts/release/simulation-portal-reply-browser.mjs",
       ":(glob)**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", "patches/",
-      ".github/actions/ci-pnpm/", ".github/actions/zammad-compat-image/", ".github/workflows/ci.yml", ".github/workflows/zammad-compatibility.yml",
+      ".github/actions/ci-pnpm/", ".github/actions/zammad-compat-image/", ".github/workflows/zammad-compatibility.yml", ".github/workflows/ci.yml",
     ].join(" ")],
   ]) {
     const detector = changes.steps.find(step => step.id === id);
@@ -2536,6 +2582,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
 }
 ${detector.run}`, {
         GITHUB_OUTPUT: outputFile.replaceAll("\\", "/"), DIFF_PATHS: diffPaths, DIFF_STATUS: String(status), BASE: baseRef,
+        EVENT: "merge_group",
       });
       assert.equal(result.status, 0, result.error?.message ?? result.stderr);
       assert.equal((await readFile(outputFile, "utf8")).trim(), `needed=${needed}`);
@@ -2608,6 +2655,7 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const { run, env } = jobs.changes.steps.find(step => step.id === "zammad");
   const selector = jobs.changes.steps.find(step => step.id === "selector-base");
+  assert.equal(env.EVENT, "${{ github.event_name }}");
   assert.equal(env.BASE, "${{ steps.selector-base.outputs.sha }}");
   assert.equal(selector.env.BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}");
   const directory = await mkdtemp(join(tmpdir(), "zammad-compatibility-selection-"));
@@ -2619,15 +2667,15 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const base = git("rev-parse", "HEAD").trim();
   const output = join(directory, "selection");
-  const runSelector = async (script, baseRef) => {
+  const runSelector = async (script, baseRef, event) => {
     await writeFile(output, "");
-    const result = runWorkflowScript(script, { BASE: baseRef, GITHUB_OUTPUT: output.replaceAll("\\", "/") }, directory);
+    const result = runWorkflowScript(script, { BASE: baseRef, EVENT: event, GITHUB_OUTPUT: output.replaceAll("\\", "/") }, directory);
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     return (await readFile(output, "utf8")).trim();
   };
-  const selected = async baseRef => {
-    const resolved = await runSelector(selector.run, baseRef);
-    return runSelector(run, resolved.replace(/^sha=/u, ""));
+  const selected = async (baseRef, event = "pull_request") => {
+    const resolved = await runSelector(selector.run, baseRef, event);
+    return runSelector(run, resolved.replace(/^sha=/u, ""), event);
   };
   for (const [path, expected] of [
     ["services/control-api/src/ticket-reply-target.ts", true],
@@ -2646,6 +2694,8 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     ["tests/zammad-sidebar-component-harness.test.mjs", true],
     [".github/actions/zammad-compat-image/action.yml", true],
     ["tests/support/ci-fixture-network.mjs", true],
+    [".github/workflows/zammad-compatibility.yml", true],
+    [".github/workflows/ci.yml", false],
     ["docs/release.md", false],
   ]) {
     await mkdir(join(directory, posix.dirname(path)), { recursive: true });
@@ -2653,9 +2703,10 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     git("add", "--", path);
     git("commit", "--quiet", "-m", "Change one input");
     assert.equal(await selected("HEAD^1"), 'needed=' + expected, path);
+    assert.equal(await selected("HEAD^1", "merge_group"), 'needed=' + (expected || path === ".github/workflows/ci.yml"), path);
   }
-  assert.equal(await selected(base), "needed=true", "the group includes affected changes before its final commit");
-  assert.equal(await selected(git("rev-parse", "HEAD^1").trim()), "needed=false", "a docs-only group skips compatibility");
+  assert.equal(await selected(base, "merge_group"), "needed=true", "the group includes affected changes before its final commit");
+  assert.equal(await selected(git("rev-parse", "HEAD^1").trim(), "merge_group"), "needed=false", "a docs-only group skips compatibility");
   assert.equal(await selected(""), "needed=true", "a missing base cannot skip compatibility");
   assert.equal(await selected("0".repeat(40)), "needed=true", "an unresolvable base cannot skip compatibility");
   const nonAncestor = git("commit-tree", git("rev-parse", "HEAD^{tree}").trim(), "-p", base, "-m", "Other branch").trim();

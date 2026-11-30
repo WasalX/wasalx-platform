@@ -7,7 +7,7 @@ Bash, GNU coreutils and GNU grep - GPL-3.0-or-later; OS build/runtime tools inst
 Redis 8 - AGPL-3.0/RSALv2/SSPLv1 alternative licensing; separate cache/service images; license selection requires owner confirmation.
 Elasticsearch 9 - ELv2 distribution with AGPL-3.0/SSPL/ELv2 source alternatives; separate search-service image; distribution terms require confirmation.
 Geist and Geist Mono - SIL OFL-1.1; bundled fonts; original notice is app/fonts/LICENSE.txt.
-Noto Sans Arabic - SIL OFL-1.1; bundled font; original notice is public/fonts/NotoSansArabic-OFL.txt.
+Noto Sans Arabic - SIL OFL-1.1; bundled font, also copied with its notice into the Zammad image for the add-on panel; original notice is public/fonts/NotoSansArabic-OFL.txt.
 BouncyCastle - Bouncy Castle License; jars bundled with the upstream Keycloak distribution.
 Jackson - Apache-2.0; jars bundled with the upstream Keycloak distribution.
 sharp native Windows x64 package @img/sharp-win32-x64 - Apache-2.0 AND LGPL-3.0-or-later, as recorded in the completed 909-package installed-tree census (zero unknown licences; eight MPL versions). Source/relinking and other-platform/image distribution evidence remains separate.
