@@ -17,6 +17,7 @@ import { discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
 import { journeyCapturePaths } from "./e2e/journey-captures.mjs";
 import { operatorCaseProgress } from "./support/operator-case-progress.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
+import { pollFor } from "./support/poll-for.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const read = file => readFile(join(repository, file), "utf8");
@@ -1482,6 +1483,16 @@ test("test lint rejects fixed sleeps and accepts controlled clocks and failure d
   }
 });
 
+test("a thrown readiness probe fails without being retried", { timeout: 2_000 }, async () => {
+  const failure = new Error("service exited early");
+  let probes = 0;
+  await assert.rejects(pollFor(() => {
+    if (++probes === 1) throw failure;
+    return true;
+  }, "service did not become ready", 10_000, 1), error => error === failure);
+  assert.equal(probes, 1);
+});
+
 test("critical review uses the base policy and checks PR and queue verdicts", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
@@ -1591,16 +1602,21 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const apiError = /Critical review gate failed/u;
   const moved = /no longer matches the event's head or target branch/u;
   const testFile = "tests/fixture.test.mjs";
-  const testPatch = (before, after, filename = testFile) => ({
-    filename, status: "modified", additions: after.length, deletions: before.length,
-    patch: ["@@ -1 +1 @@", ...before.map(line => "-" + line), ...after.map(line => "+" + line)].join("\n"),
+  const testHunk = (lines, filename = testFile) => ({
+    filename, status: "modified",
+    additions: lines.filter(line => line.startsWith("+")).length,
+    deletions: lines.filter(line => line.startsWith("-")).length,
+    patch: ["@@ -1 +1 @@", ...lines].join("\n"),
   });
-  const replacement = "tests/replacement.test.mjs";
-  const deletion = [
-    { filename: testFile, status: "removed" },
-    { ...testPatch([], ["assert.equal(result, 1);"], replacement), status: "added" },
-  ];
-  const replacementBody = "Test replacement: `" + testFile + "` -> `" + replacement + "`";
+  const testPatch = (before, after, filename) => testHunk(
+    [...before.map(line => "-" + line), ...after.map(line => "+" + line)], filename,
+  );
+  const deletion = { filename: testFile, status: "removed" };
+  const renameToSupport = {
+    filename: "tests/support/renamed.mjs", previous_filename: testFile, status: "renamed",
+  };
+  const withoutPatch = { filename: testFile, status: "modified", additions: 1, deletions: 1 };
+  const retryConfig = "playwright.application.config.ts";
   const cases = [
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
     ["webhook ingress change missing a verdict", { comments: [], expected: missing }],
@@ -1659,6 +1675,25 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         "tests/e2e/example.spec.ts")],
       failure: "comments",
     }],
+    ["a new partition does not consume the existing block's unchanged skip", {
+      files: [testHunk([
+        '+test("new test", async () => {',
+        '+  test.skip(testInfo.project.name !== "desktop");',
+        '+});',
+        ' test("existing test", async () => {',
+        '   test.skip(testInfo.project.name !== "desktop");',
+        ' });',
+      ], "tests/e2e/example.spec.ts")],
+      failure: "comments",
+    }],
+    ["a test declaration can move with its coverage", {
+      files: [testPatch(["test('moved case', run);"], []),
+        testPatch([], ['test("moved case", run);'], "tests/e2e/example.fixture.ts")],
+      failure: "comments",
+    }],
+    ["retry reductions do not require a verdict", {
+      files: [testPatch(["  retries: 2,"], ["  retries: 1,"], retryConfig)], failure: "comments",
+    }],
     ["removing a timeout after an existing skip preserves the skip marker", {
       files: [testPatch(["test.skip(!ready, 'Fixture required');test.setTimeout(90_000);"],
         ["test.skip(!ready, 'Fixture required');"])],
@@ -1669,29 +1704,56 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["removed soft assertion", testPatch(["await expect.soft(locator).toBeVisible();"], [])],
       ["removed Python assertion", testPatch(["    self.assertEqual(result, 1)"], [], "tests/test_fixture.py")],
       ["removed repeated assertion", testPatch(["assert.ok(result);", "assert.ok(result);"], ["assert.ok(result);"])],
+      ["removed test declared without inline assertions", testPatch(["test('old case', helper);"], [])],
+      ["removed case alongside a genuinely new test", testPatch(["test('old case', helper);"], ["test('new case', helper);"])],
       ["skip", testPatch(["test('case', run);"], ["test.skip('case', run);"])],
+      ["suite skip", testPatch([], ["describe.skip('suite', run);"])],
+      ["skip option with a reason", testPatch(["test('case', run);"], ["test('case', {skip: 'flaky'}, run);"])],
+      ["skip option with an expression", testPatch([], ["test('case', {skip: !!process.env.CI}, run);"])],
+      ["changed skip option condition", testPatch(["test('case', {skip: !enabled}, run);"], ["test('case', {skip: enabled}, run);"])],
+      ["changed multiline skip option", testHunk([" const options = { skip:", "-  !enabled,", "+  enabled,", " };"])],
+      ["changed multiline skip call", testHunk([" test.skip(", "-  !enabled,", "+  enabled,", "   'reason');"])],
+      ["changed inline skip guard", testPatch(["if (!enabled) test.skip();"], ["if (enabled) test.skip();"])],
       ["skip added to an existing browser test", testPatch([], ['  test.skip(testInfo.project.name !== "desktop");'],
         "tests/e2e/example.spec.ts")],
+      ["new browser partition does not exempt a skip in another block", testHunk([
+        '+test("new test", async () => {',
+        '+  test.skip(testInfo.project.name !== "desktop");',
+        '+});',
+        ' test("existing test", async () => {',
+        '+  test.skip(testInfo.project.name !== "desktop");',
+        ' });',
+      ], "tests/e2e/example.spec.ts")],
       ["only", testPatch([], ["test.describe.only('case', run);"])],
       ["todo", testPatch([], ["test.todo('case');"])],
+      ["todo option with a reason", testPatch(["test('case', run);"], ["test('case', {todo: 'pending'}, run);"])],
       ["lowered timeout", testPatch(["test.setTimeout(8_000);"], ["test.setTimeout(4_000);"])],
-      ["lowered retries", testPatch(["  retries: 2,"], ["  retries: 1,"], "playwright.application.config.ts")],
+      ["increased retries", testPatch(["  retries: 0,"], ["  retries: 2,"], retryConfig)],
+      ["new retries", testPatch([], ["  retries: 0,"], retryConfig)],
+      ["new dynamic retries", testPatch([], ["  retries: process.env.CI ? 2 : 0,"], retryConfig)],
+      ["increased retries offset by a decrease elsewhere", testPatch(["  retries: 0,", "  retries: 2,"],
+        ["  retries: 2,", "  retries: 0,"], retryConfig)],
+      ["test deleted without a replacement", deletion],
+      ["test renamed to a support file", renameToSupport],
+      ["test with an omitted GitHub patch", withoutPatch],
+      ...[
+        "tests/admin-browser.mjs", "tests/mailbox-admin-native.rb", "tests/zammad-membership-integration.rb",
+        "tests/native-close-rails-scenario.rb", "tests/ci-postgres-runtime.py", "tests/quarantine-real-schema-check.mjs",
+        "tests/hosted-keycloak-identity.mjs", "tests/fixtures/native-session-state-contract.rb", "scripts/test-docker-stack.sh",
+      ].map(filename => ["deletion of " + filename, { filename, status: "removed" }]),
     ].flatMap(([name, diff]) => [false, true].map(queue => [
       name + (queue ? " in queue" : " on PR"), { files: [diff], queue, comments: [], expected: missing },
     ])),
     ["a partial test patch is refused", {
       files: [{ ...testPatch([], ["assert.ok(result);"]), additions: 2 }], expected: /Incomplete test diff/u,
     }],
-    ["an unnamed test replacement is refused even with a GO", {
-      files: deletion, expected: /Name the changed test replacement/u,
+    ...[deletion, renameToSupport, withoutPatch].map(change =>
+      ["GO clears " + change.status + " with no replacement or patch", { files: [change] }]),
+    ["an omitted patch still binds the candidate path after a GO", {
+      files: [withoutPatch], comments: [[priorGo]],
+      current: [{ ...file(blob), path: testFile }], earlier: [{ ...file(otherBlob), path: testFile }],
+      expected: stale,
     }],
-    ["a named replacement must be changed in the PR", {
-      files: [deletion[0]], body: replacementBody, expected: /Name the changed test replacement/u,
-    }],
-    ["a named replacement still requires review", {
-      files: deletion, body: replacementBody, comments: [], expected: missing,
-    }],
-    ["a named replacement is allowed after review", { files: deletion, body: "Summary\r\n" + replacementBody + "\r\n" }],
   ];
   for (const [name, input] of cases) await t.test(name, () => run(input));
 
