@@ -8,54 +8,41 @@ permissions:
   contents: read
 
 jobs:
-  python-drift:
+  python:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: a9240201e0f5f7186ffd651863945100564d46eb
+          ref: b2a37ffb20c85a7c6323e55fc6d81061b6e23471
           persist-credentials: false
-      - name: Format Python files changed on main
-        shell: bash
+      - name: Check Ruff on the exact replacement tree
         env:
           PRE_COMMIT_VERSION: '4.6.2'
+        shell: bash
         run: |
-          files=(
-            .github/critical-review.py
-            scripts/dev-install/templates/pull-agent.py
-            scripts/dev-install/test_pull_agent.py
-            scripts/release/images-by-digest.py
-          )
-          cfg="$RUNNER_TEMP/ruff-format-config.yaml"
-          sed '/^        args: \[--check\]$/d' .pre-commit-config.yaml > "$cfg"
+          git rev-parse HEAD HEAD^{tree}
           pc=(pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit run --color never)
-          status=0
-          "${pc[@]}" ruff-format --config "$cfg" --files "${files[@]}" || status=$?
-          (( status <= 1 ))
-          "${pc[@]}" ruff-format --files "${files[@]}"
-          python3 -I -B - "${files[@]}" <<'PY'
-          import ast
+          "${pc[@]}" ruff-check --all-files
+          "${pc[@]}" ruff-format --all-files
+      - name: Prove the SMTP fixture rejects numeric true
+        shell: bash
+        run: |
+          fixture=tests/simulation-invitation-recipients.test.py
+          python3 -I -B "$fixture"
+          script=scripts/release/simulation-invitation-mail/prepare-invitation-smtps.py
+          python3 -I -B - "$script" <<'PY'
           from pathlib import Path
-          import subprocess
           import sys
 
-          for path in sys.argv[1:]:
-              before = subprocess.check_output(["git", "show", "HEAD:" + path]).decode()
-              after = Path(path).read_text(encoding="utf-8")
-              assert ast.dump(ast.parse(before, type_comments=True)) == ast.dump(
-                  ast.parse(after, type_comments=True)
-              ), path
-              print(path)
+          path = Path(sys.argv[1])
+          source = path.read_text()
+          guard = '.get("internal") is True,'
+          assert source.count(guard) == 1
+          path.write_text(source.replace(guard, '.get("internal") == True,'))
           PY
-          out="$RUNNER_TEMP/python-drift"
-          mkdir -p "$out"
-          git rev-parse HEAD HEAD^{tree} > "$out/identity.txt"
-          git diff --binary -- "${files[@]}" > "$out/format.patch"
-          (cd "$out" && sha256sum format.patch > SHA256SUMS)
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: python-main-drift
-          path: ${{ runner.temp }}/python-drift/
-          if-no-files-found: error
-          retention-days: 1
+          status=0
+          python3 -I -B "$fixture" > "$RUNNER_TEMP/smtp-guard-result.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/smtp-guard-result.txt"
+          [[ "$status" == 1 ]]
+          [[ $(grep -c 'AssertionError: AssertionError not raised' "$RUNNER_TEMP/smtp-guard-result.txt") == 2 ]]
