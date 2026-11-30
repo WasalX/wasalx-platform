@@ -160,19 +160,12 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     if (!active) return;
     const controller = new AbortController();
     const fence = detailFence.current;
-    const loadFocus = document.activeElement;
     const timer = window.setTimeout(() => {
       setDetail(null); setArticles([]);
       if (!selectedId) { setOpening(false); return; }
       setOpening(true);
       void loadDetail(selectedId, controller.signal).then(() => {
-        window.requestAnimationFrame(() => {
-          if (controller.signal.aborted) return;
-          // The operator may have moved to the composer before the heading focus runs.
-          const focused = document.activeElement;
-          if (focused && focused !== document.body && focused !== loadFocus) return;
-          heading.current?.focus({ preventScroll: true });
-        });
+        window.requestAnimationFrame(() => { if (!controller.signal.aborted) heading.current?.focus({ preventScroll: true }); });
       }).catch(() => {
         if (!controller.signal.aborted) setError(t("inbox.failed"));
       }).finally(() => { if (!controller.signal.aborted) setOpening(false); });
