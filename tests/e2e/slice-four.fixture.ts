@@ -132,6 +132,10 @@ export function registerSliceFourJourneys(
               },
             );
           }
+          const catalog =
+            view === "automation"
+              ? page.locator(".bot-version-list")
+              : page.locator(".plugin-list");
           const loadMore = page.getByRole("button", {
             name: t(more),
             exact: true,
@@ -143,17 +147,17 @@ export function registerSliceFourJourneys(
           populated = true;
           await open(page, view);
           await expect(
-            page.getByText(`${prefix} ${limit}`, { exact: true }),
+            catalog.getByText(`${prefix} ${limit}`, { exact: true }),
           ).toBeVisible();
           await expect(
-            page.getByText(`${prefix} ${limit + 1}`, { exact: true }),
+            catalog.getByText(`${prefix} ${limit + 1}`, { exact: true }),
           ).toHaveCount(0);
           await loadMore.click();
           await expect(
-            page.getByText(`${prefix} ${limit + 1}`, { exact: true }),
+            catalog.getByText(`${prefix} ${limit + 1}`, { exact: true }),
           ).toBeVisible();
           await expect(
-            page.getByText(`${prefix} 1`, { exact: true }),
+            catalog.getByText(`${prefix} 1`, { exact: true }),
           ).toBeVisible();
           await expect(loadMore).toHaveCount(0);
           expect(cursors).toEqual([cursor]);
