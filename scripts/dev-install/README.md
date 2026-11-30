@@ -31,15 +31,17 @@ stderr for private diagnostics and emits one terminal line on stdout.
 
 Each result is written atomically to the private state directory as a
 versioned receipt. It includes the source commit, run attempt, any verified
-digest references, and the outcome. The deployment reporter uses these
-receipts to record deployments and open a Bug for Delivery on failure.
+digest references, and the outcome. The agent emits the retained receipt as
+one JSON line on stdout. The custody process passes it to the App relay, which
+records the deployment and opens a private Bug for Delivery on failure.
 Interrupted runs recover before discovery resumes. If the previous build's
 health cannot be established, the active transaction stays fenced.
 
 Keep the service, credential configuration and installer command in the
-private deployment configuration. The agent uses an Actions read credential
-for the manifest and OCI attestation checks. The local installer receives
-only the candidate files.
+private deployment configuration. The custody process supplies a short-lived
+Actions read credential for the manifest and OCI attestation checks. All
+GitHub writes go through the relay. The local installer receives only the
+candidate files.
 
 ## Installer dry run
 

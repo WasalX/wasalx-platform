@@ -94,23 +94,27 @@ class MainDeploymentTests(unittest.TestCase):
         verify = Mock(return_value=PRODUCT_REFS)
         if not gate_ok:
             verify.side_effect = ValueError("unverified")
+        self.output = io.StringIO()
         with patch.dict(scope, {"fetch_manifest": Mock(return_value=RAW), "verify_manifest": verify}), \
-                patch.object(self.subject, "invoke", side_effect=responses) as install, redirect_stdout(io.StringIO()):
+                patch.object(self.subject, "invoke", side_effect=responses) as install, redirect_stdout(self.output):
             self.subject.tick()
         return install
 
     def test_success_records_exact_images_and_does_not_redeploy(self):
         self.assertEqual(self.tick([b"DEV_DEPLOY_HEALTHY"]).call_args.args[0], "install")
         data = json.loads(self.receipt.read_bytes())
+        self.assertEqual(self.output.getvalue().splitlines(), [self.receipt.read_text(encoding="utf-8")])
         self.assertEqual(data["result"], "DEPLOYED")
         self.assertEqual(data["images"], PRODUCT_REFS)
         self.assertEqual(data["manifestDigest"], DIGEST)
         self.assertEqual(json.loads(self.subject.good.read_bytes()), {"commit": COMMIT})
         self.assertFalse(self.subject.active.exists())
         self.tick([]).assert_not_called()
+        self.assertEqual(self.output.getvalue(), "")
 
     def test_gate_failure_never_invokes_installer(self):
         self.tick([], gate_ok=False).assert_not_called()
+        self.assertEqual(self.output.getvalue().splitlines(), [self.receipt.read_text(encoding="utf-8")])
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "GATE_FAILED")
         self.assertFalse(self.subject.good.exists())
 
@@ -133,7 +137,9 @@ class MainDeploymentTests(unittest.TestCase):
         self.tick([None, None])
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "RECOVERY_REQUIRED")
         self.assertTrue(self.subject.active.exists())
+        self.api.json.reset_mock()
         self.tick([]).assert_not_called()
+        self.api.json.assert_not_called()
 
     def test_archive_binds_manifest_bytes_and_selected_attempt(self):
         manifest = json.loads(RAW)

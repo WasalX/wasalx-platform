@@ -115,11 +115,11 @@ The `dev` and `stg` deploy gate has two checks. Both environments hold only synt
 1. Verify build provenance with `gh attestation verify` for each image digest to be deployed.
 2. Check migrations above the target environment's current revision against the [reviewed migration ledger](scripts/release/migration-reviewed.json). Admission refuses a pending file that is unlisted, has a different SHA-256, or is marked destructive.
 
-Each control API migration PR adds its ledger entry with the file's SHA-256. The critical-path reviewer attests the destructive flag. CI checks that each file has exactly one matching entry and that every entry names an existing file.
+Each control API migration PR adds its ledger entry with the file's SHA-256. The critical-path reviewer attests the destructive flag. Destructive means the migration drops, truncates or deletes rows, or irreversibly rewrites existing values. CI checks that each file has exactly one matching entry and that every entry names an existing file.
 
 A passing deploy needs no backup, restore proof, full review list, or production-style packet. If a deploy is held, post the cause and expected fix time within the hour.
 
-- The [recording workflow](.github/workflows/deploy.yml) creates a GitHub `dev` deployment for the exact attempted commit, stores its verified image digests, and records the terminal outcome as a deployment status.
+- The custody process gives dev a short-lived Actions read credential and passes its one-line journal receipt to the App relay. The relay opens a private Bug for failed attempts and dispatches the [recording workflow](.github/workflows/deploy.yml) to create the GitHub `dev` deployment with the exact commit, verified digests, and terminal status.
 - The owner is the `prod` environment's required reviewer and approves each production deployment there. Only that approval gives GO to release a deployment to production.
 - The [dev deployment agent](scripts/dev-install/README.md#unattended-dev-deploys) checks for the newest green main publication and deploys it through the local installer. It records the exact commit, image digests, and terminal outcome for each attempt.
 - Before changing production state, verify the backup is restorable and retain the previous installed state. Run health checks after replacement and record health and recovery evidence for production.

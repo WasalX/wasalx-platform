@@ -170,7 +170,7 @@ class Deployment:
             record(self.good, {"commit": candidate["commit"]})
         if result != "RECOVERY_REQUIRED" and self.active.exists():
             self.active.unlink()
-        print(result, flush=True)
+        print(path.read_text(encoding="utf-8"), flush=True)
 
     def invoke(self, action, candidate):
         work = self.state / candidate["id"]
@@ -272,7 +272,7 @@ def main():
                 Deployment(PULL["GitHub"](), state, args.driver, token, baseline).tick()
             except PULL["RateLimit"] as error:
                 PULL["durable_replace"](budget, str(error.until).encode())
-                print("RATE_LIMIT", flush=True)
+                print("RATE_LIMIT", file=sys.stderr, flush=True)
     except (OSError, ValueError, TypeError, KeyError, PULL["Pending"], URLError):
         print("DEV_DISCOVERY_FAILED", file=sys.stderr)
         return 1
