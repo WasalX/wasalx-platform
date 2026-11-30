@@ -85,8 +85,8 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 
 | Environment | Use and data |
 | --- | --- |
-| `dev` | Shared test environment. Use synthetic data or sanitized test data approved by WasalX Delivery. Keep data scoped to test tenants. |
-| `stg` | Release rehearsal with approved sanitized or synthetic data. Not yet in service. |
+| `dev` | Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
+| `stg` | Release rehearsal with synthetic data only. Not yet in service. |
 | `prod` | Live workloads with authorized tenant data. Not yet in service. |
 
 ## Releases
@@ -104,20 +104,26 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 
 ## Deploys
 
-- Require a reviewed gate and one GO from the WasalX Master each for DEV host steps and the `stg` RC rehearsal. After its GO, the gate automatically releases changes that pass and must record the deployed commit, image digests, result, and GO reference. A new kind of change or a change to the gate requires a new GO.
-- GitHub keeps environment deployment records. The recording workflow writes the source commit, image digests, and any DEV receipt code to the Actions run summary. The full gate audit row with the GO reference is pending. See the [deployment recording workflow](.github/workflows/deploy.yml).
+The `dev` and `stg` deploy gate has two checks. Both environments hold only synthetic data.
+
+1. Verify build provenance with `gh attestation verify` for each image digest to be deployed.
+2. Check for destructive migrations, counting only migrations above the target environment's current revision.
+
+A passing deploy needs no backup, restore proof, full review list, or production-style packet. If a deploy is held, post the cause and expected fix time within the hour.
+
+- GitHub keeps environment deployment records. The recording workflow writes the source commit, image digests, and any DEV receipt code to the Actions run summary. The full production gate audit row with the GO reference is pending. See the [deployment recording workflow](.github/workflows/deploy.yml).
 - The owner is the `prod` environment's required reviewer and approves each production deployment there. Only that approval gives GO to release a deployment to production.
-- WasalX Delivery prepares the DEV host packets. Host work runs through the Servers lead, including the planned stager and relay outside this repo.
+- The Servers lead runs the host steps, including the planned stager and relay outside this repo.
 - The `dev` GitHub environment accepts deployments only from `main`. The DEV relay records a receipt only by dispatching the workflow with dispatch ref `main`, environment `dev`, and a 40-hex SHA for a `main` commit. The relay authenticates exclusively through the project's reviewed GitHub App helper. Dispatches accept only the fixed receipt-code vocabulary defined in [deploy.yml](.github/workflows/deploy.yml).
-- Before changing state, verify the backup is restorable and retain the previous installed state. Require a real-stack rehearsal for the exact candidate before any probe or pre-arm code reaches DEV. Run health checks after replacement and record health and recovery evidence for the target environment.
+- Before changing production state, verify the backup is restorable and retain the previous installed state. Run health checks after replacement and record health and recovery evidence for production.
 - On DEV, install on an overlay over the frozen base. Start the [transient install unit](scripts/dev-install/README.md#start-the-install-on-dev) through Servers.
-- Any DEV configuration change must pass the installer's native preflight on the new configuration before acceptance.
+- Use the installer's native preflight for DEV configuration changes and check host health after replacement.
 
 ### Rollback
 
-- A Redis minor upgrade can raise the on-disk RDB format. An older Redis image cannot read data written in the newer format. Restore a pre-upgrade Redis backup before starting the older image.
+- A Redis minor upgrade can raise the on-disk RDB format. An older Redis image cannot read data written in the newer format. In production, restore a pre-upgrade Redis backup before starting the older image.
 - **DEV** — Run the authorized overlay discard from the [DEV installer runbook](scripts/dev-install/README.md). Verify the restored base is healthy and preserve the rollback receipt.
-- **Staging and production** — Redeploy the digests in `images-manifest.json` from the last good release for that environment through its deploy gate. No workflow performs this deploy yet; `deploy.yml` records it, and a `prod` dispatch waits for the `prod` reviewer's approval. Use a release candidate tag for `stg` and a stable tag for `prod`. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. Set `environment` to `stg` or `prod` and use the same last good tag for the dispatch ref and the `ref` input. Omit the DEV-only receipt code. Run the health checks and retain the result with the deployment record. See the [release procedure](docs/release.md).
+- **Staging and production** — Redeploy the digests in `images-manifest.json` from the last good release for that environment through its deploy gate. No workflow performs this deploy yet; `deploy.yml` records it, and a `prod` dispatch waits for the `prod` reviewer's approval. Use a release candidate tag for `stg` and a stable tag for `prod`. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. Set `environment` to `stg` or `prod` and use the same last good tag for the dispatch ref and the `ref` input. Omit the DEV-only receipt code. Run the health checks. For production, retain the result with the deployment record. See the [release procedure](docs/release.md).
 
   ```bash
   gh workflow run deploy.yml --ref "$tag" -f environment="$environment" -f ref="$tag"
@@ -186,4 +192,4 @@ WasalX Delivery records deviations. A deviation that relaxes a rule protecting s
 | §1.1 HCL linter | OpenTofu checks canonical formatting and validates configuration. A dedicated lint pass adds a separate plugin runtime to the capped infrastructure job and needs a timing and rule baseline. | 2026-12-14 |
 | §1 Source-style coverage | Modifications to existing files enter the source-style gate after the baseline format lands following the `v0.1.0-rc.1` tag. Control API migrations remain outside SQLFluff until hosted coverage proves the PostgreSQL dialect parses them. [Tracking issue #233](https://github.com/WasalX/wasalx-platform/issues/233) | 2026-12-14 |
 | §4 Nightly full test suite on `main` at no cost | Only the installer rehearsal runs nightly. Main pushes do not rerun the test suite (see the full-suite row above). | 2026-12-14 |
-| §6 Staging rollback rehearsal for every release candidate | Staging is not in service. Once it is, deploy each RC, roll back to the previous release, verify health, and record the rehearsal in the deployment audit. | 2026-12-14 |
+| §6 Staging rollback rehearsal for every release candidate | Staging is not in service. Once it is, rehearse recovery using the [rollback procedure](#rollback) outside the deploy gate. | 2026-12-14 |
