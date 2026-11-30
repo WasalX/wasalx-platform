@@ -15,15 +15,26 @@ from zipfile import BadZipFile, ZipFile
 
 
 KIT = Path(__file__).resolve().parents[3]
+NODE_BIN = KIT.parent / "node-v24.13.1-linux-x64/bin"
 PULL = run_path(str(Path(__file__).with_name("pull-agent.py")))
 REPO = PULL["REPO"]
 ASSET = PULL["ASSET"]
 ATTEMPT = "images-manifest-attempt.json"
 RUNS = "/actions/workflows/ci.yml/runs?status=success&event=push&branch=main&per_page=5"
 LIMIT = 1024 * 1024
+NATIVE_TIMEOUT = 18 * 3600
 CANDIDATE_ID = r"[0-9a-f]{40}-[1-9][0-9]*-[1-9][0-9]*"
 COMMAND_ERRORS = (subprocess.SubprocessError, OSError, ValueError)
 GATE_ERRORS = (ValueError, KeyError, TypeError, BadZipFile, PULL["Pending"])
+INSTALL_RECEIPTS = {
+    b"DEV_DEPLOY_HEALTHY": "DEPLOYED",
+    b"DEV_DEPLOY_GATE_FAILED": "GATE_FAILED",
+}
+RECOVERY_RECEIPTS = {
+    b"DEV_DEPLOY_HEALTHY": "DEPLOYED",
+    b"DEV_DEPLOY_RESTORED": "ROLLED_BACK",
+    b"DEV_DEPLOY_UNCHANGED": "DEPLOY_FAILED",
+}
 
 
 def record(path, data):
@@ -31,10 +42,13 @@ def record(path, data):
 
 
 def command(args, work, timeout, *, env=None):
+    fixed = PULL["command_env"](work)
+    environment = fixed | (env or {})
+    environment["PATH"] = f"{NODE_BIN}:{fixed['PATH']}"
     return subprocess.check_output(
         args,
         cwd=work,
-        env=PULL["command_env"](work) | (env or {}),
+        env=environment,
         stdin=subprocess.DEVNULL,
         timeout=timeout,
     )
@@ -182,17 +196,13 @@ class Deployment:
         work = self.state / candidate["id"]
         try:
             args = [self.driver, action, work, "--target", "dev"]
-            return command(args, work, 14_400).strip()
+            return command(args, work, NATIVE_TIMEOUT).strip()
         except COMMAND_ERRORS:
             return None
 
     def recover(self, candidate):
         receipt = self.invoke("recover", candidate)
-        outcome = {
-            b"DEV_DEPLOY_HEALTHY": "DEPLOYED",
-            b"DEV_DEPLOY_RESTORED": "ROLLED_BACK",
-            b"DEV_DEPLOY_UNCHANGED": "DEPLOY_FAILED",
-        }.get(receipt, "RECOVERY_REQUIRED")
+        outcome = RECOVERY_RECEIPTS.get(receipt, "RECOVERY_REQUIRED")
         self.finish(candidate, outcome)
 
     def cleanup_work(self):
@@ -291,10 +301,8 @@ class Deployment:
         # tick asks the same driver for recovery before it can select another build.
         record(self.active, candidate)
         receipt = self.invoke("install", candidate)
-        if receipt == b"DEV_DEPLOY_HEALTHY":
-            self.finish(candidate, "DEPLOYED")
-        elif receipt == b"DEV_DEPLOY_GATE_FAILED":
-            self.finish(candidate, "GATE_FAILED")
+        if outcome := INSTALL_RECEIPTS.get(receipt):
+            self.finish(candidate, outcome)
         else:
             self.recover(candidate)
 

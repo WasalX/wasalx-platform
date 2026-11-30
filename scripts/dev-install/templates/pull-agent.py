@@ -21,6 +21,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 REPO = "WasalX/wasalx-platform"
 API = f"https://api.github.com/repos/{REPO}"
+GITHUB_WEB = "https://github.com/"
 RELEASES = "/releases?per_page=5"
 ASSET = "images-manifest.json"
 RELEASE_AUTHOR = "github-actions[bot]"
@@ -97,7 +98,7 @@ class GitHub:
         if etag:
             headers["If-None-Match"] = etag
         url = (
-            f"https://github.com/{REPO}/releases/download/{path}/{ASSET}"
+            f"{GITHUB_WEB}{REPO}/releases/download/{path}/{ASSET}"
             if asset
             else API + path
         )

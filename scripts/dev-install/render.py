@@ -21,12 +21,19 @@ GUEST_ENTRY = "guest-run.py"
 GUEST_CHECKS = ("transfer.sh", "guard-closed.py", "old-held-readback.py")
 SCRIPTS = ("dispatch.py", "probe.py", "receive.py", GUEST_ENTRY, *GUEST_CHECKS)
 STAGE_CONFIG = Path("scripts/release/compose-stage-config.json")
+HOST_ENTRIES = {
+    "ENGINE_FREE": "engine-free.py",
+    "POWEROFF_HELPER": "qmp-poweroff.py",
+}
 HOST_SCRIPTS = (
+    *HOST_ENTRIES.values(),
     "dev-guest-phase.sh",
     "dev-step-lock.sh",
     "frozen-disk.py",
     "generation-promotion.sh",
     "host-maintenance.py",
+    "native-cycle.sh",
+    "native-driver.py",
     "install-or-discard.sh",
     "overlay-action.sh",
     "probe-up.py",
@@ -40,12 +47,10 @@ HOST_PATHS = (
     "DISK_MOUNT_SOURCE",
     "DISK_STATE",
     "DROPIN",
-    "ENGINE_FREE",
     "GUEST_KEY",
     "GUEST_KNOWN_HOSTS",
     "MARKER_DIRECTORY",
     "OVERLAY",
-    "POWEROFF_HELPER",
     "QMP",
     "STAGING",
     "STATE_MOUNT_SOURCE",
@@ -67,7 +72,7 @@ HOST_PATTERNS = {
     "LEASE_PREFIX": r"[a-z0-9][a-z0-9-]*",
     "MARKER_PREFIX": r"[a-z0-9][a-z0-9-]*",
     "TOOLING_SHA": r"[0-9a-f]{40}",
-    **dict.fromkeys(("ORIGINAL_SHA", "MANIFEST_SHA", "POWEROFF_SHA"), r"[0-9a-f]{64}"),
+    **dict.fromkeys(("ORIGINAL_SHA", "MANIFEST_SHA"), r"[0-9a-f]{64}"),
     **dict.fromkeys(
         ("INSTALL_NOT_BEFORE", "INSTALL_CUTOFF", "DISCARD_LIMIT"),
         r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
@@ -147,22 +152,30 @@ def render(identity, run, bundle):
         name: (TEMPLATES / name).read_text(encoding="utf-8").encode()
         for name in SCRIPTS
     }
-    guard = {
-        name: identity[name]
-        for name in ("expected_hostname", "guard_unit", "guard_table", "guard_sha256")
-    }
-    files["guard-closed.py"] = files["guard-closed.py"].replace(
-        b"None  # render:guard", repr(guard).encode()
-    )
-    config = json.loads((ROOT / STAGE_CONFIG).read_bytes())
-    policy = {"project": identity["project"], "held": config["devHeldServices"]}
-    files["old-held-readback.py"] = files["old-held-readback.py"].replace(
-        b"None  # render:held", repr(policy).encode()
-    )
+    files.update(render_guest_checks(identity))
     files["packet.json"] = (
         json.dumps({"identity": identity, "run": run}, indent=2, sort_keys=True) + "\n"
     ).encode()
     write_packet(bundle, files)
+
+
+def render_guest_checks(identity):
+    guard = {
+        name: identity[name]
+        for name in ("expected_hostname", "guard_unit", "guard_table", "guard_sha256")
+    }
+    config = json.loads((ROOT / STAGE_CONFIG).read_bytes())
+    policy = {"project": identity["project"], "held": config["devHeldServices"]}
+    return {
+        name: (TEMPLATES / name)
+        .read_text(encoding="utf-8")
+        .encode()
+        .replace(marker, repr(value).encode())
+        for name, marker, value in (
+            ("guard-closed.py", b"None  # render:guard", guard),
+            ("old-held-readback.py", b"None  # render:held", policy),
+        )
+    }
 
 
 def absolute_path(value):
@@ -179,7 +192,9 @@ def guest_tag(run_id):
     return run_id[:8] + "-" + run_id[9:15]
 
 
-def render_host(identity, run_id, commit, receipts, bundle, *, guest_sha256=None):
+def render_host(
+    identity, run_id, commit, receipts, bundle, *, guest_sha256=None, installed=None
+):
     fields = set(HOST_PATHS) | HOST_PATTERNS.keys() | set(HOST_NUMBERS) | {"TOP_CHAIN"}
     optional = {"DEV_STEP_RECORD", "LEASE_RECEIPT_SHA256S", "LEASE_RECEIPT_POLICY"}
     if isinstance(identity, dict):
@@ -193,6 +208,8 @@ def render_host(identity, run_id, commit, receipts, bundle, *, guest_sha256=None
                 "GUEST_VOLUME_SOURCE",
                 "HOST_EXPORT_RECEIPT",
                 "HOST_STAGING_RECEIPT",
+                "POWEROFF_SHA",
+                *HOST_ENTRIES,
             }
         }
     if not isinstance(identity, dict) or set(identity) - optional != fields:
@@ -261,9 +278,20 @@ def render_host(identity, run_id, commit, receipts, bundle, *, guest_sha256=None
         if not 0 < leases[key] < 2**31:
             raise ValueError(f"invalid lease duration: {key}")
 
+    installed = installed if installed is not None else bundle.absolute()
+    if not absolute_path(str(installed)):
+        raise ValueError("invalid installed host packet path")
+    files = {
+        name: (TEMPLATES / name).read_text(encoding="utf-8").encode()
+        for name in HOST_SCRIPTS
+    }
     env = {
         **identity,
         **leases,
+        **{key: str(installed / name) for key, name in HOST_ENTRIES.items()},
+        "POWEROFF_SHA": hashlib.sha256(
+            files[HOST_ENTRIES["POWEROFF_HELPER"]]
+        ).hexdigest(),
         "TOP_CHAIN": json.dumps(chain),
         "REV": commit,
         "DEV_STEP_RECORD": record_path,
@@ -274,16 +302,14 @@ def render_host(identity, run_id, commit, receipts, bundle, *, guest_sha256=None
         env["GUEST_PACKET_SHA256"] = guest_sha256
     if "LEASE_RECEIPT_POLICY" in identity:
         env["LEASE_RECEIPT_POLICY"] = json.dumps(policy, sort_keys=True)
-    files = {
-        name: (TEMPLATES / name).read_text(encoding="utf-8").encode()
-        for name in HOST_SCRIPTS
-    }
     files["run-id"] = (run_id + "\n").encode()
     files["host.env"] = "".join(
         f"export {key}={shlex.quote(str(value))}\n"
         for key, value in sorted(env.items())
     ).encode()
     write_packet(bundle, files)
+    for name in (*HOST_ENTRIES.values(), "native-driver.py"):
+        (bundle / name).chmod(0o700)
 
 
 def render_pull(identity, bundle):

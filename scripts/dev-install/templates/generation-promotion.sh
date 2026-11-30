@@ -29,7 +29,7 @@ promote_generation() {
   test "$(value NeedDaemonReload)" = no
   step generation-boot boot "$NEXT_DRIVE"
   step generation-guard guest_phase prove
-  step generation-health guest_phase smoke
+  step generation-health guest_phase smoke "$REV"
   dropin_hash="$(promotion_definition hash)"
   check_hash "$dropin_hash" "$DROPIN"
   check_drive "$NEXT_DRIVE"
