@@ -175,6 +175,37 @@ registerSliceFourJourneys("ar", role, open, (page, path, status) =>
 registerSliceSixJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
+// Issue 820: code and data fields stay left-to-right and Arabic fields keep DESIGN.md's 34 to 38 px.
+(role === "tenant_admin" ? test : test.skip)("Arabic client routing keeps code fields left-to-right at the field height", async ({ page }, testInfo) => {
+  const fieldHeights = (target: Page) => target.locator(".routing-workspace").locator('input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]), select').evaluateAll(fields => fields.filter(field => field.getClientRects().length).map(field => Math.round(field.getBoundingClientRect().height)));
+  await open(page, "routing");
+  // DESIGN.md: 34 to 38 px fields on a fine pointer; a 44 px touch minimum on a coarse pointer.
+  const coarse = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
+  const expectFieldHeight = (height: number) => { if (coarse) expect(height).toBeGreaterThanOrEqual(44); else { expect(height).toBeGreaterThanOrEqual(34); expect(height).toBeLessThanOrEqual(38); } };
+  const simulator = page.locator(".routing-simulator");
+  for (const name of ["email", "identifier", "identifierNamespace"]) await expect(simulator.locator(`input[name="${name}"]`)).toHaveAttribute("dir", "ltr");
+  for (const height of await fieldHeights(page)) expectFieldHeight(height);
+  if (testInfo.project.name !== "desktop") return;
+  await page.getByRole("button", { name: arabicMessages["routing.versions.new"], exact: true }).click();
+  const clients = page.getByRole("group", { name: arabicMessages["routing.editor.clients"], exact: true });
+  await expect(clients).toBeVisible();
+  const ltrFields = [
+    page.getByLabel(arabicMessages["routing.fields.wasalx"], { exact: true }),
+    clients.getByLabel(arabicMessages["routing.editor.clientId"], { exact: true }),
+    clients.getByLabel(arabicMessages["routing.editor.value"], { exact: true }),
+    clients.getByLabel(arabicMessages["routing.editor.namespace"], { exact: true }),
+  ];
+  for (const fields of ltrFields) {
+    expect(await fields.count()).toBeGreaterThan(0);
+    expect(await fields.evaluateAll(items => items.map(item => item.getAttribute("dir")))).toEqual(Array(await fields.count()).fill("ltr"));
+  }
+  const heights = await fieldHeights(page);
+  expect(heights.length).toBeGreaterThan(8);
+  for (const height of heights) expectFieldHeight(height);
+  await expect(page.locator(".routing-editor-grid label>small").first()).toHaveCSS("font-size", "12px");
+  const addSource = page.getByRole("button", { name: arabicMessages["routing.editor.addSource"], exact: true });
+  expect(await addSource.evaluate(button => button.parentElement!.classList.contains("wx-card-actions") && button.getBoundingClientRect().width < button.parentElement!.getBoundingClientRect().width / 2)).toBe(true);
+});
 if (role === "tenant_owner") {
   registerConnectionListJourneys("ar", open);
   test("owner captures tenant surfaces in light and dark", async ({ page }, testInfo) => {
