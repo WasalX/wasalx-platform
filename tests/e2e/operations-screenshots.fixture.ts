@@ -147,6 +147,20 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
             for (const gap of badgeGaps) {
               expect(Math.abs(gap)).toBeLessThanOrEqual(1);
             }
+            // Each delivery note shares its badge's tone (#819).
+            const toneMismatches = await table
+              .locator("tbody tr")
+              .evaluateAll((rows) =>
+                rows.filter((row) => {
+                  const note = row.querySelector(".delivery-note");
+                  return (
+                    note &&
+                    getComputedStyle(note).color !==
+                      getComputedStyle(row.querySelector(".status")!).color
+                  );
+                }).length,
+              );
+            expect(toneMismatches).toBe(0);
             // The italic redacted excerpt keeps its slanted last glyph unless the text really overflows.
             const clippedExcerpts = await table
               .locator(".redacted-message .excerpt")
@@ -306,6 +320,14 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           });
           expect(chips.scope).toBe(chips.status);
           expect(chips.count).toBe(chips.status);
+          // The description wraps instead of ending in an ellipsis, and the count chip stays on one line (#819).
+          const drawer = page.getByRole("dialog", { name: messages["tenant.deliveries.detail.title"], exact: true });
+          expect(await drawer.locator(".group-drawer-head p").evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+          expect(await drawer.locator(".connection-detail-section-head > .tag").evaluate((element) => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            return new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size;
+          })).toBe(1);
         }
       });
     }
