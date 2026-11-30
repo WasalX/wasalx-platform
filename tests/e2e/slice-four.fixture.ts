@@ -547,6 +547,54 @@ export function registerSliceFourJourneys(
     });
   }
 
+  if (role === "agent") {
+    test(
+      "slice 4 deliveries expose records past the first 200",
+      { tag: "@desktop-only" },
+      async ({ page }) => {
+        const rows = Array.from({ length: 201 }, (_, index) => ({
+          id: `16000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+          group_name: `Paged delivery ${index + 1}`,
+          state: "DELIVERED",
+          updated_at: observedAt,
+        }));
+        const cursors: (string | null)[] = [];
+        await page.route("**/api/dashboard", async (route) => {
+          const response = await route.fetch();
+          const dashboard = await response.json();
+          await route.fulfill({
+            response,
+            json: { data: { ...dashboard.data, deliveries: rows.slice(0, 200) } },
+          });
+        });
+        await page.route("**/api/deliveries?*", (route) => {
+          cursors.push(new URL(route.request().url()).searchParams.get("before"));
+          return route.fulfill({ json: rows.slice(200) });
+        });
+        const loadOlder = page.getByRole("button", {
+          name: t("tenant.deliveries.loadOlder"),
+          exact: true,
+        });
+        await open(page, "deliveries");
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        );
+        await expect(
+          page.getByText("Paged delivery 200", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          page.getByText("Paged delivery 201", { exact: true }),
+        ).toHaveCount(0);
+        await loadOlder.click({ timeout: 3_000 });
+        await expect(
+          page.getByText("Paged delivery 201", { exact: true }),
+        ).toBeVisible();
+        await expect(loadOlder).toHaveCount(0);
+        expect(cursors).toEqual([rows[199].id]);
+      },
+    );
+  }
+
   if (role === "supervisor") {
     test("slice 4 delivery detail and retry recover without changing the request identity", async ({
       page,

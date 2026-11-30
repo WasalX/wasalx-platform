@@ -331,6 +331,11 @@ export function reviewState(value: unknown) {
   return REVIEW_STATE_KEYS.has(state) ? state : "unknown";
 }
 
+// A delivery note takes its badge's tone, so the two never disagree (#819).
+export function deliveryNoteClass(state: unknown) {
+  return `delivery-note delivery-note-${statusPresentation(state)[1]}`;
+}
+
 export function deliveryRetriesAutomatically(value: unknown) {
   return ["QUEUED", "FAILED_RETRYABLE"].includes(String(value ?? "").toUpperCase());
 }
@@ -448,7 +453,7 @@ export function DeliveryTable({
               <td>
                 {canReadContent && revealed[String(row.id)] !== undefined ? <span className="revealed-message"><span className="excerpt"><bdi>{revealed[String(row.id)]!.body}</bdi></span><button className="text-button" onClick={() => hideRevealed(String(row.id))}>{t("tenant.deliveries.actions.hide")}</button></span> : <span className="redacted-message"><span className="excerpt">{t("tenant.deliveries.contentRedacted")}</span>{canReadContent && !compact && row.body_available === true && mutationHeaders ? <button className="text-button" onClick={() => { setRevealError(null); setRevealId(String(row.id)); }}>{t("tenant.deliveries.actions.revealEllipsis")}</button> : null}</span>}
                 {row.error_message ? (
-                  <small className={deliveryRetriesAutomatically(row.state)?"delivery-pending-text":"danger-text"}>
+                  <small className={deliveryNoteClass(row.state)}>
                     {t(deliveryRetriesAutomatically(row.state)?"tenant.deliveries.automaticRetry":"tenant.errors.deliveryReview")}
                   </small>
                 ) : null}
