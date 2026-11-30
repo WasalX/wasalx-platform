@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 
 record_dev_receipt() {
-  local commit=$1 id=$2 receipt=$3
-  jq -ers --arg commit "$commit" --arg id "$id" '
+  local commit=${1,,} id=$2 receipt=$3 result run attempt run_info
+  local endpoint deployment payload state log_url statuses recorded
+  receipt=$(jq -ces --arg commit "$commit" --arg id "$id" '
     if length == 1 then .[0] else error("expected one dev receipt") end
     | if type == "object" and (keys == ["attempt", "images", "result", "run"])
         and (.run | type == "number" and . > 0 and . == floor)
@@ -12,11 +13,52 @@ record_dev_receipt() {
         and (.images | type == "array" and length <= 100)
         and (.result == "GATE_FAILED" or (.images | length > 0))
         and all(.images[]; type == "string" and test("\\Aghcr\\.io/wasalx/[a-z0-9]+(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}\\z"))
-      then "### dev deployment \(.result)\n\nCommit `\($commit)` · CI run \(.run) attempt \(.attempt)\n",
-           (.images[] | "- `\(.)`")
+      then .
       else error("invalid dev receipt") end
-  ' <<< "$receipt" || return
-  jq -e '.result == "DEPLOYED"' <<< "$receipt" >/dev/null
+  ' <<< "$receipt") || return
+  require_main_ancestor "$commit" || return
+  read -r run attempt result < <(jq -r '[.run, .attempt, .result] | @tsv' <<< "$receipt") || return
+  run_info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt") || return
+  jq -e --arg commit "$commit" --arg repo "$GITHUB_REPOSITORY" --argjson run "$run" --argjson attempt "$attempt" '
+    .head_sha == $commit and .head_repository.full_name == $repo and .head_branch == "main"
+    and .path == ".github/workflows/ci.yml" and .event == "push" and .id == $run and .run_attempt == $attempt
+    and .status == "completed" and .conclusion == "success"
+  ' <<< "$run_info" >/dev/null || return
+
+  endpoint="repos/$GITHUB_REPOSITORY/deployments"
+  payload=$(jq -c --arg id "$id" '. + {receipt_id: $id}' <<< "$receipt") || return
+  deployment=$(gh api --method GET --paginate --slurp "$endpoint" \
+    -f sha="$commit" -f environment=dev -f task=deploy:unattended | jq -er --argjson payload "$payload" '
+      add | map(if (.payload | type) == "string" then .payload |= fromjson else . end)
+      | map(select(.payload.receipt_id == $payload.receipt_id))
+      | if length == 0 then ""
+        elif length == 1 and .[0].payload == $payload then .[0].id
+        else error("conflicting dev deployment receipt") end
+    ') || return
+  if [[ -z "$deployment" ]]; then
+    deployment=$(jq -cn --arg ref "$commit" --argjson payload "$payload" '
+      {ref: $ref, environment: "dev", task: "deploy:unattended", auto_merge: false,
+       required_contexts: [], production_environment: false, payload: $payload}
+    ' | gh api --method POST "$endpoint" --input - | jq -er --arg sha "$commit" 'select(.sha == $sha) | .id // error("missing deployment ID")') || return
+  fi
+  [[ "$deployment" =~ ^[1-9][0-9]*$ ]] || return 1
+
+  state=failure
+  if [[ "$result" == DEPLOYED ]]; then state=success; fi
+  log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  statuses=$(gh api --paginate --slurp "$endpoint/$deployment/statuses") || return
+  recorded=$(jq -er --arg state "$state" --arg result "$result" '
+    any(.[][]; .state == $state and .description == $result) | tostring
+  ' <<< "$statuses") || return
+  if [[ "$recorded" == false ]]; then
+    jq -cn --arg state "$state" --arg result "$result" --arg url "$log_url" '
+      {state: $state, description: $result, log_url: $url, auto_inactive: ($state == "success")}
+    ' | gh api --method POST "$endpoint/$deployment/statuses" --input - >/dev/null || return
+  fi
+  jq -r --arg commit "$commit" --arg deployment "$deployment" '
+    "### dev deployment \(.result)\n\nCommit `\($commit)` · CI run \(.run) attempt \(.attempt) · Deployment \($deployment)\n",
+    (.images[] | "- `\(.)`")
+  ' <<< "$receipt"
 }
 
 require_tag_commit() {

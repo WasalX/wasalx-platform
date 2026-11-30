@@ -88,7 +88,7 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 
 | Environment | Use and data |
 | --- | --- |
-| `dev` | Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
+| `dev` | Every green `main` build, unattended, no backup. Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
 | `stg` | Release rehearsal with synthetic data only. Not yet in service. |
 | `prod` | Live workloads with authorized tenant data. Not yet in service. |
 
@@ -103,6 +103,7 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 - Rename a mirror or retire an inventory row in the same PR as the corresponding CI script change, with a critical-path review.
 - A protected `main` push that touches a [mirror workflow trigger path](.github/workflows/mirror-images.yml) republishes deleted or broken mirrors. If a missing active mirror blocks CI, rerun a retained `main` mirror job for that digest.
 - Publish one GitHub Release per release milestone. Cut immutable, annotated `vMAJOR.MINOR.PATCH-rc.N` and `vMAJOR.MINOR.PATCH` tags using the identity authorized by the release tag ruleset. Promote the same image digests across environments. PR builds never publish release images.
+- The App cannot create tags (ruleset release-tags-create). An org admin creates each release tag through an approved settings step, with the tagger set to tree-publisher[bot] and its no-reply address, never a personal identity. Deny-check the tag message first, verify the target commit, and read back the tagger and the peeled target before creating the ref.
 - Follow the [release criteria and nightly installer evidence rules](docs/release.md) for digest promotion, installer rehearsals, and stable release.
 
 ## Deploys
@@ -114,7 +115,7 @@ The `dev` and `stg` deploy gate has two checks. Both environments hold only synt
 
 A passing deploy needs no backup, restore proof, full review list, or production-style packet. If a deploy is held, post the cause and expected fix time within the hour.
 
-- GitHub keeps environment deployment records. The [recording workflow](.github/workflows/deploy.yml) writes the source commit, image digests, and dev result to the Actions run summary.
+- The [recording workflow](.github/workflows/deploy.yml) creates a GitHub `dev` deployment for the exact attempted commit, stores its verified image digests, and records the terminal outcome as a deployment status.
 - The owner is the `prod` environment's required reviewer and approves each production deployment there. Only that approval gives GO to release a deployment to production.
 - The [dev deployment agent](scripts/dev-install/README.md#unattended-dev-deploys) checks for the newest green main publication and deploys it through the local installer. It records the exact commit, image digests, and terminal outcome for each attempt.
 - Before changing production state, verify the backup is restorable and retain the previous installed state. Run health checks after replacement and record health and recovery evidence for production.
