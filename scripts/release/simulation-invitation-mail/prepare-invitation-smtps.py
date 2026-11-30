@@ -1,6 +1,12 @@
 # Main-only preparation. Existing credentials resolve in memory and are never printed.
 # python3 prepare-invitation-smtps.py CHECKOUT PRIVATE_DIR PACKET_DIR [ADDITIONAL_CURRENT_OVERLAY ...]
-import pathlib, subprocess, json, os, sys, shutil, hashlib
+import importlib.util
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
 
 checkout = pathlib.Path(sys.argv[1]).resolve()
 private = pathlib.Path(sys.argv[2]).resolve()
@@ -33,8 +39,6 @@ def command(args, **kwargs):
         args, capture_output=True, text=True, check=True, **kwargs
     ).stdout
 
-
-import importlib.util
 
 helper = checkout / os.environ["WASALX_OWNER_RECOVERY_SCRIPT"]
 spec = importlib.util.spec_from_file_location("fresh_owner", helper)
@@ -81,7 +85,12 @@ for f in files:
 model = json.loads(command(compose + ["--profile", "*", "config", "--format", "json"]))
 project = model["name"]
 assert project.startswith("wasalx-simulation-")
-inspect = lambda name: json.loads(command(["docker", "inspect", name]))[0]
+
+
+def inspect(name):
+    return json.loads(command(["docker", "inspect", name]))[0]
+
+
 control = inspect(project + "-control-api-1")
 assert (
     control["State"]["Status"] == "running"
@@ -257,7 +266,7 @@ full = compose + [
 rendered = json.loads(command(full + ["--profile", "*", "config", "--format", "json"]))
 for service in ["alpha-smtps", "invitation-mailer"]:
     for network in rendered["services"][service]["networks"]:
-        assert rendered["networks"][network].get("internal") == True, (
+        assert rendered["networks"][network].get("internal") is True, (
             "Noninternal network refused"
         )
 assert not rendered["services"]["alpha-smtps"].get("ports")

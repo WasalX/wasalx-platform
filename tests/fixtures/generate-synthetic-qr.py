@@ -1,7 +1,8 @@
 """Regenerate the non-operational fixed synthetic pairing raster."""
 
 from pathlib import Path
-import struct, zlib
+import struct
+import zlib
 
 
 def chunk(kind, data):

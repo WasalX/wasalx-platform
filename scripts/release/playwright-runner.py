@@ -1,6 +1,13 @@
 """Run trusted qualification scripts in a pinned Playwright container."""
 
-import hashlib, json, os, pathlib, re, shutil, subprocess, sys
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
 
 PLUGIN_CANDIDATES = (
     pathlib.Path("/usr/libexec/docker/cli-plugins/docker-compose"),
