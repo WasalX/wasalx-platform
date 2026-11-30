@@ -36,6 +36,8 @@ files from `records/` to the App relay in observation order. The relay records
 the deployment and opens a private Bug for Delivery on failure.
 Interrupted runs recover before discovery resumes. If the previous build's
 health cannot be established, the active transaction stays fenced.
+After each tick the agent removes candidate work directories and their caches,
+keeping the last healthy candidate and the directory needed by any active recovery.
 
 To clear `RECOVERY_REQUIRED`, pause deploy ticks, retain the journal and prove
 which exact commit is installed and healthy. Atomically set `last-good.json`

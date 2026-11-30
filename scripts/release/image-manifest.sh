@@ -198,19 +198,35 @@ download_nightly_image_manifest() {
 
 # Verify the canonical publication, then bind a complete list to the RC manifest.
 attest_release_manifest() {
-  local manifest=$1 commit=$2 refs ref
+  local manifest=$1 commit=$2 refs ref diagnostic status
   refs=$(jq -er --arg commit "$commit" '
     select(.commit == $commit and .publicationComplete == true)
     | .images | to_entries[]
-    | if (.key | test("^[a-z0-9-]+$")) and (.value.digest | test("^sha256:[a-f0-9]{64}$"))
+    | if (.key | test("\\A[a-z0-9]+(-[a-z0-9]+)*\\z")) and (.value.digest | test("\\Asha256:[a-f0-9]{64}\\z"))
         and .value.pullReference == ("ghcr.io/wasalx/" + .key + "@" + .value.digest)
       then .value.pullReference else error("invalid image reference") end
-  ' "$manifest") || return
+  ' "$manifest") || {
+    status=$?
+    case $status in
+      1|4|5) return 65 ;;
+      *) return "$status" ;;
+    esac
+  }
   while IFS= read -r ref; do
-    timeout 30s gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
+    status=0
+    diagnostic=$(timeout 30s gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
       --bundle-from-oci --predicate-type https://slsa.dev/provenance/v0.2 \
       --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/branch-image.yml" \
-      --source-ref refs/heads/main --source-digest "$commit" >&2 || return
+      --source-ref refs/heads/main --source-digest "$commit" 2>&1) || status=$?
+    if [[ -n "$diagnostic" ]]; then printf '%s\n' "$diagnostic" >&2; fi
+    if (( status == 0 )); then continue; fi
+    if (( status != 1 )) || grep -Eiq \
+      '(HTTP(/[0-9.]+)?|status code)[ :]+(401|403|408|429|5[0-9]{2})|deadline exceeded|timed out|timeout|connection (reset|refused|aborted|closed)|no such host|network (error|is unreachable)|temporary failure|unexpected EOF|TLS handshake|rate.limit|authentication required|bad credentials' \
+      <<< "$diagnostic"; then
+      return "$status"
+    fi
+    # EX_DATAERR tells the deploy agent that the evidence failed verification.
+    return 65
   done <<< "$refs"
   jq '. + {verifiedProvenance: ([.images[].digest] | unique)}' "$manifest"
 }
