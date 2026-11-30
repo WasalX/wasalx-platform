@@ -5,7 +5,7 @@
 - Repository [WasalX/wasalx-platform](https://github.com/WasalX/wasalx-platform). The main branch is `main`.
 - The private [project board](https://github.com/orgs/WasalX/projects/1) has the pinned **Project brief**.
 - The GitHub environments are `dev`, `stg`, and `prod`. See [environment use and data rules](DELIVERY.md#environments).
-- Milestones: v0.1.0 (current) and v0.2.0 (next). Dates and scope are on the [repo milestones](https://github.com/WasalX/wasalx-platform/milestones).
+- Milestones: v0.1.0 (current) and v0.2.0 (next), then rough later milestones out to the vision horizon. Goals, dates and scope are on the [repo milestones](https://github.com/WasalX/wasalx-platform/milestones).
 - Lead threads are WasalX Master, WasalX Delivery, WasalX QA, and WasalX Design.
 - UI project: yes
 - Other repos: WasalX/wasalx-zammad-addon
@@ -13,11 +13,18 @@
 - **Links** — [DELIVERY.md](DELIVERY.md) and [DESIGN.md](DESIGN.md). The project follows the portfolio engineering standard and delivery-orchestration skill, both private. Contributor rules are in this file, [DELIVERY.md](DELIVERY.md) and [SECURITY.md](SECURITY.md).
 - The owner decides only money (any paid service), access only the owner can grant, production deployments, destructive operations on real data, making private things public, and closing a project. Project leads decide everything else within their scopes.
 
-## Product and current goal
+## Product, vision and current goal
 
-WasalX helps support teams handle WhatsApp conversations in tenant workspaces, with routing, automation, and Zammad case handoff.
-The current goal is to qualify the first-client alpha with simulated-provider operator journeys on the application stack.
-Live-provider qualification is a separate release milestone.
+- **Product:** WasalX helps support teams handle WhatsApp conversations in tenant workspaces, with routing, automation, and Zammad case handoff.
+- **Vision (one to three years):** WasalX is the platform organisations run their WhatsApp customer support on. Every conversation is routed, automated and handed to a help desk, on any supported provider, for many organisations on one installation.
+- **Built for the long run.** Every feature follows these:
+  - It works for many organisations. Each tenant is isolated by row-level security and tenant-bound keys, and nothing is built for one client only.
+  - It is provider-neutral. Routing, rules, flows, handoff, privacy and audit behave the same on every WhatsApp provider and help desk.
+  - It is configured, not coded. Business behaviour lives in versioned, validated configuration that each tenant manages.
+  - Arabic and English, right-to-left included, are first-class.
+  - Privacy and audit come by design. Each record a feature adds has retention, deletion, export and redacted audit.
+  - It scales out. Services are stateless, jobs are idempotent and lists are paginated, so load grows by adding workers.
+- **Current goal:** qualify the first-client alpha with simulated-provider operator journeys on the shared test environment (v0.1.0), then automatic, fast delivery with the first staging environment (v0.2.0). Live-provider qualification, the first client in production and many organisations follow as later [milestones](https://github.com/WasalX/wasalx-platform/milestones), each naming the vision step it advances.
 
 ## Commands
 
