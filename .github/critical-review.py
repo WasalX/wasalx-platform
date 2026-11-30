@@ -1,5 +1,7 @@
 """Require the deciding reviewer's GO on the PR's critical changes."""
 
+import ast
+import base64
 from collections import Counter
 import json
 import os
@@ -34,8 +36,9 @@ ASSERTION = re.compile(
 DISABLE_TEST = re.compile(
     r"(?P<method>\b(?:test(?:\.describe)?|it|describe|t|unittest)\s*"
     r"(?:\.\s*(?:skip(?:If|Unless)?|only|todo)\b|\[\s*['\"](?:skip|only|todo)['\"]\s*\])"
-    r"|\b(?:test(?:\s*\.\s*describe)?|describe)\s*\.\s*(?:fixme|fail)(?=\s*\()"
-    r"|\b(?P<python_skip>self\s*\.\s*skipTest)(?=\s*\())"
+    r"|\b(?:test(?:\s*\.\s*describe)?|describe|testInfo|test\s*\.\s*info\s*\(\s*\))\s*"
+    r"(?:\.\s*(?:fixme|fail)\b|\[\s*['\"](?:fixme|fail)['\"]\s*\])(?:\s*\.\s*only\b)?"
+    r"|\btestInfo\s*\.\s*skip\b)"
     r"|\b(?:skip|only|todo)['\"]?\s*:"
 )
 PARTITION = re.compile(
@@ -47,6 +50,7 @@ EXPRESSION_TOKEN = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^
 RETRIES = re.compile(r"\bretries['\"]?\s*:")
 TIMEOUT = re.compile(r"(\b(?:test|testInfo|t)\.setTimeout\s*\(|\btimeout\s*:\s*)([\d_]+)")
 CALL_START = re.compile(r"\s*\(")
+PATCH_HUNK = re.compile(r"(?m)^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@[^\n]*\n")
 COUNT = re.compile(r"\d(?:_?\d)*")
 QUEUE_ENTRY = """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -217,15 +221,19 @@ def patch_lines(file):
     additions, deletions = file["additions"], file["deletions"]
     if type(additions) is not int or type(deletions) is not int:
         raise ValueError("Invalid test diff counts")
-    hunks = [hunk.split("\n") for hunk in re.split(r"(?m)^@@ [^\n]*\n", file["patch"])[1:]]
-    added = [line[1:] for hunk in hunks for line in hunk if line.startswith("+")]
-    removed = [line[1:] for hunk in hunks for line in hunk if line.startswith("-")]
+    parts = PATCH_HUNK.split(file["patch"])
+    hunks = [
+        (int(start) if count == "0" else int(start) - 1, body.split("\n"))
+        for start, count, body in zip(parts[1::3], parts[2::3], parts[3::3], strict=True)
+    ]
+    added = [line[1:] for _, hunk in hunks for line in hunk if line.startswith("+")]
+    removed = [line[1:] for _, hunk in hunks for line in hunk if line.startswith("-")]
     if len(added) != additions or len(removed) != deletions:
         return None
     return added, removed, hunks
 
 
-def test_review_paths(files):
+def test_review_paths(files, repo):
     paths = set()
     removed_checks = {}
     new_checks = Counter()
@@ -244,7 +252,9 @@ def test_review_paths(files):
             continue
         added, removed, hunks = patch
         old_tests = declarations(removed)
-        if any(weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests) for hunk in hunks):
+        if any(weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests) for _, hunk in hunks):
+            paths.add(path)
+        elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
         removed_checks[path] = old_tests + assertions(removed)
         new_checks.update(declarations(added) + assertions(added))
@@ -292,19 +302,65 @@ def expression(source, start):
     return source[start:].strip()
 
 
-def python_skip_guards(source, prefix):
-    prefix = prefix.expandtabs()
-    indent = len(prefix) - len(prefix.lstrip())
-    guards = []
-    for line in reversed(source.expandtabs().splitlines()):
-        content = line.lstrip()
-        width = len(line) - len(content)
-        if width >= indent or not content or content.startswith("#"):
-            continue
-        indent = width
-        if re.match(r"(?:if|elif|else)\b", content):
-            guards.append(content.rstrip())
-    return tuple(guards)
+def python_skip(target, owner, name):
+    if isinstance(target, ast.Call):
+        target = target.func
+    return (
+        isinstance(target, ast.Attribute) and target.attr == name
+        and isinstance(target.value, ast.Name) and target.value.id == owner
+    )
+
+
+def python_skip_markers(source):
+    markers = Counter()
+
+    def visit(node, context=()):
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            context = (*context, node.name)
+        if (
+            isinstance(node, ast.Call) and python_skip(node, "self", "skipTest")
+            or isinstance(node, ast.Raise) and python_skip(node.exc, "unittest", "SkipTest")
+        ):
+            markers[context, ast.dump(node)] += 1
+        if isinstance(node, ast.If):
+            condition = ast.dump(node.test)
+            visit(node.test, context)
+            for branch, statements in ((True, node.body), (False, node.orelse)):
+                for statement in statements:
+                    visit(statement, (*context, (branch, condition)))
+        else:
+            for child in ast.iter_child_nodes(node):
+                visit(child, context)
+
+    visit(ast.parse(source))
+    return markers
+
+
+def python_skips_changed(repo, file, hunks):
+    sha = commit_sha(file["sha"])
+    blob = github(f"{repo}/git/blobs/{sha}")
+    if blob["sha"] != sha or blob["encoding"] != "base64":
+        return True
+    try:
+        content = base64.b64decode("".join(blob["content"].split()), validate=True)
+        after = [line.removesuffix("\r") for line in content.decode("utf-8").split("\n")]
+        before = []
+        end = 0
+        # The PR patch uses the merge base, which can differ from the event's base commit.
+        for start, hunk in hunks:
+            new = [line[1:].removesuffix("\r") for line in hunk if line.startswith((" ", "+"))]
+            if start < end or start > len(after) or after[start:start + len(new)] != new:
+                return True
+            before.extend(after[end:start])
+            before.extend(line[1:].removesuffix("\r") for line in hunk if line.startswith((" ", "-")))
+            end = start + len(new)
+        before.extend(after[end:])
+        return bool(
+            python_skip_markers("\n".join(after).removeprefix("\ufeff"))
+            - python_skip_markers("\n".join(before).removeprefix("\ufeff"))
+        )
+    except (SyntaxError, ValueError):
+        return True
 
 
 def disabled(source):
@@ -318,13 +374,11 @@ def disabled(source):
         if match["method"]:
             call = CALL_START.match(source, start)
             if not call:
-                # The role partition uses test.skip as a value in a ternary.
                 yield (prefix.strip(), match[0]), row
                 continue
             start = call.end()
         condition = prefix.strip() if re.match(r"\s*if\b", prefix) else ""
-        guards = python_skip_guards(source[:line_start], prefix) if match["python_skip"] else ()
-        yield (guards, condition, match[0], expression(source, start)), row
+        yield (condition, match[0], expression(source, start)), row
 
 
 def partition_rows(lines, old_tests):
@@ -438,7 +492,7 @@ def check(event_name, event, repository, ref, candidate, base):
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
     }
-    test_paths = test_review_paths(files)
+    test_paths = test_review_paths(files, repo)
     if test_paths:
         print("Test changes requiring independent review:", ", ".join(sorted(test_paths)), flush=True)
         critical.update(test_paths)

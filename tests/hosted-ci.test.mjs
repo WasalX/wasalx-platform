@@ -1640,7 +1640,8 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
   const skipTest = "self.skipTest('Native Node required')";
-  const pythonChange = (lines, tail = []) => {
+  const pythonChange = (changes, tail = []) => {
+    const lines = ["     pass", ...changes];
     const hunk = testHunk(lines, pythonTest);
     const oldCount = lines.length - hunk.additions;
     const newCount = lines.length - hunk.deletions;
@@ -1753,6 +1754,22 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       failure: "comments",
     }],
     ...[
+      ["removed Python assertion", pythonChange(["-    self.assertEqual(result, 1)"])],
+      ["Python skipTest added", pythonChange(["+    " + skipTest])],
+      ["Python skipTest reason changed", pythonChange([
+        "-    " + skipTest, "+    self.skipTest('Other reason')",
+      ])],
+      ["Python skipTest inline guard removed", pythonChange([
+        "-    if not node: " + skipTest, "+    " + skipTest,
+      ])],
+      ["Python skipTest block guard removed", pythonChange([
+        "-    if not node:", "-        " + skipTest, "+    " + skipTest,
+      ])],
+      ["Python skipTest block guard changed", pythonChange([
+        "-    if not node:", "+    if not ready:", "         " + skipTest,
+      ])],
+      ...["raise unittest.SkipTest", "raise unittest.SkipTest('Fixture unavailable')"]
+        .map(statement => [statement + " added", pythonChange(["+    " + statement])]),
       ["Python skip guard outside the patch", pythonChange([
         "-    if not node:", "+    if ready:", "         prepare()", "         check()", "         log()",
       ], ["        " + skipTest])],
@@ -1765,7 +1782,6 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ...[
       ["removed assertion", testPatch(["assert.equal(result, 1);"], [])],
       ["removed soft assertion", testPatch(["await expect.soft(locator).toBeVisible();"], [])],
-      ["removed Python assertion", testPatch(["    self.assertEqual(result, 1)"], [], "tests/test_fixture.py")],
       ["removed repeated assertion", testPatch(["assert.ok(result);", "assert.ok(result);"], ["assert.ok(result);"])],
       ["removed test declared without inline assertions", testPatch(["test('old case', helper);"], [])],
       ["removed case alongside a genuinely new test", testPatch(["test('old case', helper);"], ["test('new case', helper);"])],
@@ -1777,19 +1793,6 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["changed multiline skip option", testHunk([" const options = { skip:", "-  !enabled,", "+  enabled,", " };"])],
       ["changed multiline skip call", testHunk([" test.skip(", "-  !enabled,", "+  enabled,", "   'reason');"])],
       ["changed inline skip guard", testPatch(["if (!enabled) test.skip();"], ["if (enabled) test.skip();"])],
-      ["Python skipTest added", testPatch([], ["    " + skipTest], pythonTest)],
-      ["Python skipTest reason changed", testPatch(["    " + skipTest], ["    self.skipTest('Other reason')"], pythonTest)],
-      ["Python skipTest inline guard removed", testPatch(
-        ["    if not node: " + skipTest], ["    " + skipTest], pythonTest,
-      )],
-      ["Python skipTest block guard removed", testPatch(
-        ["    if not node:", "        " + skipTest], ["    " + skipTest], pythonTest,
-      )],
-      ["Python skipTest block guard changed", testHunk([
-        "-    if not node:", "+    if not ready:", "         " + skipTest,
-      ], pythonTest)],
-      ...["raise unittest.SkipTest", "raise unittest.SkipTest('Fixture unavailable')"]
-        .map(statement => [statement + " added", testPatch([], ["    " + statement], pythonTest)]),
       ...[
         "test['fixme']('case', run);",
         'test["fail"]("case", run);',
