@@ -117,11 +117,12 @@ export async function verifyMetaNumberRelease(adminUrl,appUrl,workerConfig,clean
     for(const [index,expiryKind] of ['CREDENTIAL','DATA_ACCESS'].entries()){
       credentialExpiryKind=expiryKind;
       phone=String(BigInt(originalPhone)+101n+BigInt(index));const expiring=await create(0);await drain(0);
-      const row=(await admin.query("SELECT id,provider_state_data FROM provider_sessions WHERE connection_id=$1 AND ownership_state='ACTIVE'",[expiring.id])).rows[0];
-      const expiry=row.provider_state_data.metaAccountProof.credentialMetadata[expiryKind==='CREDENTIAL'?'expiresAt':'dataAccessExpiresAt'];
+      const row=(await admin.query("SELECT id FROM provider_sessions WHERE connection_id=$1 AND ownership_state='ACTIVE'",[expiring.id])).rows[0];
+      const key=expiryKind==='CREDENTIAL'?'expiresAt':'dataAccessExpiresAt';
       const current=()=>tenantQuery(tenants[0],"SELECT app.meta_primary_delivery_eligible($1,$2,$3,$4,$5,$6) AS eligible",[expiring.id,row.id,phone,wabaId,appId,{mode:'LIVE',graphOrigin:'https://graph.facebook.com',graphVersion:'v24.0'}]).then(r=>r.rows[0].eligible);
       assert.equal(await current(),true,expiryKind);
-      await new Promise(resolve=>setTimeout(resolve,Math.max(0,expiry*1000-Date.now())+25));
+      const expired=await withFixtureTenant(admin,tenants[0],()=>admin.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,ARRAY['metaAccountProof','credentialMetadata',$1],'1'::jsonb,false) WHERE id=$2 AND tenant_id=$3",[key,row.id,tenants[0]]));
+      assert.equal(expired.rowCount,1);
       assert.equal(await current(),false,expiryKind+' expiry cannot grant new primary replies');
     }
     credentialExpiryKind=null;

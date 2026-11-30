@@ -1,4 +1,5 @@
 import {withFixtureTenant} from './meta-routing-fixture.mjs';
+import { pollFor } from "./support/poll-for.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -164,25 +165,21 @@ test("webhook inbox stays bounded, isolated, replay safe, and recoverable across
 function p95(values){return [...values].sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1]}
 function admissionInput(route,routeKey,providerSessionKey,providerEventId){const payload={event:providerEventId};return{providerEventId,eventType:"message",payload,payloadSha256:createHash("sha256").update(JSON.stringify(payload)).digest("hex"),routeKey,providerSessionKey,providerEngine:"GOWS"}}
 async function waitForTenantFence(admin){
-  for(let attempt=0;attempt<100;attempt+=1){
+  await pollFor(async () => {
     const result=await admin.query(`SELECT EXISTS (
       SELECT 1 FROM pg_stat_activity
        WHERE pid<>pg_backend_pid() AND wait_event_type='Lock'
          AND query LIKE '%lock_current_active_tenant_for_event_admission%'
     ) AS blocked`);
-    if(result.rows[0].blocked)return;
-    await new Promise(resolve=>setTimeout(resolve,50));
-  }
-  assert.fail("Webhook admission did not wait for the tenant lifecycle fence");
+    return result.rows[0].blocked;
+  }, "Webhook admission did not wait for the tenant lifecycle fence", 5_000, 50);
 }
 async function waitForEventFence(admin){
-  for(let attempt=0;attempt<100;attempt+=1){
+  await pollFor(async () => {
     const result=await admin.query(`SELECT count(*)::int AS waiting FROM pg_stat_activity
       WHERE datname=current_database() AND application_name='wasalx-control-api'
         AND wait_event_type='Lock' AND wait_event='advisory'`);
-    if(result.rows[0].waiting===2)return;
-    await new Promise(resolve=>setTimeout(resolve,50));
-  }
-  assert.fail("Same event identity with different payloads did not share the admission lock");
+    return result.rows[0].waiting === 2;
+  }, "Same event identity with different payloads did not share the admission lock", 5_000, 50);
 }
 function required(name){const value=process.env[name];if(!value)throw new Error(`${name} is required`);return value}

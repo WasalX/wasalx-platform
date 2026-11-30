@@ -5,6 +5,7 @@ import {mkdtempSync,chmodSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createMetaSimulation} from '../scripts/contracts/meta-simulation-server.mjs';
+import {pollFor} from './support/poll-for.mjs';
 
 const posix={skip:process.platform==='win32'?'POSIX private control, persistence and trusted TLS required':false};
 const tlsHelpers=process.platform==='win32'?null:await import('./helpers/meta-simulation-fixture.mjs');
@@ -234,8 +235,8 @@ test('coexistence simulator exposes registered facts and durable one-shot reques
 test('coexistence held response requires exact one-use private release and persists acceptance first',posix,async t=>{
  const f=await fixture(t,{coexistence:{onboardedAt:Math.floor(Date.now()/1000),contacts:'HOLD',history:'ACCEPT'}});
  const pending=f.raw('/'+base.phoneId+'/smb_app_data',{method:'POST',body:{messaging_product:'whatsapp',sync_type:'smb_app_state_sync'}});
- for(let i=0;i<100&&!f.server.signupState().sync.requests.contacts;i++)await new Promise(resolve=>setTimeout(resolve,5));
- const accepted=f.server.signupState().sync.requests.contacts;assert.equal(accepted.outcome,'HOLD');assert.equal(accepted.requestId,'SIMSYNC-contacts');
+ const accepted=await pollFor(()=>f.server.signupState().sync.requests.contacts,'Simulator did not accept the contacts sync',500,5);
+ assert.equal(accepted.outcome,'HOLD');assert.equal(accepted.requestId,'SIMSYNC-contacts');
  assert.equal((await control(f.socket,'POST','/signup/sync-release',{kind:'history',requestId:accepted.requestId})).status,400);
  assert.equal((await control(f.socket,'POST','/signup/sync-release',{kind:'contacts',requestId:accepted.requestId})).status,200);
  assert.deepEqual(await (await pending).json(),{request_id:accepted.requestId});
@@ -257,7 +258,7 @@ test('lost coexistence release retains the consumed receipt through restart with
  const f=await fixture(t,{coexistence:{onboardedAt:Math.floor(Date.now()/1000),contacts:'HOLD',history:'ACCEPT'}}),abort=new AbortController();
  const pending=f.raw('/'+base.phoneId+'/smb_app_data',{method:'POST',body:{messaging_product:'whatsapp',sync_type:'smb_app_state_sync'},signal:abort.signal});
  const rejected=assert.rejects(pending);
- for(let i=0;i<100&&!f.server.signupState().sync.requests.contacts;i++)await new Promise(resolve=>setTimeout(resolve,5));
+ await pollFor(()=>f.server.signupState().sync.requests.contacts,'Simulator did not accept the contacts sync',500,5);
  const consumed=structuredClone(f.server.signupState().sync);assert.equal(consumed.requests.contacts.outcome,'HOLD');
  abort.abort();await rejected;await f.restart();assert.deepEqual(f.server.signupState().sync,consumed);
  assert.equal((await control(f.socket,'POST','/signup/sync-release',{kind:'contacts',requestId:'SIMSYNC-contacts'})).status,400);

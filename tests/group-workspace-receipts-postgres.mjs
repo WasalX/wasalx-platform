@@ -1,7 +1,7 @@
 // Called only by the disposable PostgreSQL integration gate; never starts workers or providers.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
+import { pollFor } from "./support/poll-for.mjs";
 import { mock } from "node:test";
 import { Client } from "pg";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
@@ -35,10 +35,8 @@ export async function verifyGroupWorkspaceReceipts(admin,appUrl){
     :control.react("synthetic verified claims",`group-workspace-reaction:${claims.userId}:${requestId}`,groupId,messageId,body??{emoji:"✅"});
   const receipt=(control,kind,requestId,action="LOOKUP")=>control.operationReceipt("synthetic verified claims",groupId,metadata(kind,requestId,action));
   const read=sql=>tx(clients[0],tenantId,c=>c.query(sql,[tenantId,groupId]));
-  const overlap=async(holder,waiter)=>{
-    for(let n=0;n<100;n++){if((await admin.query("SELECT $1::int=ANY(pg_blocking_pids($2::int)) AS blocked",[holder,waiter])).rows[0].blocked)return;await delay(20);}
-    throw new Error("Group operation race did not overlap on PostgreSQL advisory lock");
-  };
+  const overlap=(holder,waiter)=>pollFor(async () => (await admin.query("SELECT $1::int=ANY(pg_blocking_pids($2::int)) AS blocked",[holder,waiter])).rows[0].blocked,
+    "Group operation race did not overlap on PostgreSQL advisory lock", 2_000, 20);
   try{
     await tx(admin,tenantId,async c=>{
       const instance=(await c.query("SELECT id FROM zammad_instances WHERE tenant_id=$1 AND state='WORKING'",[tenantId])).rows[0];assert(instance);

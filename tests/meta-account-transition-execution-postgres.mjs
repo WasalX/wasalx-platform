@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {setTimeout as delay} from 'node:timers/promises';
+import {pollFor} from './support/poll-for.mjs';
 import {createMetaTransitionExecutionFixture} from './meta-account-transition-execution-fixture-postgres.mjs';
 const queueSql='SELECT app.queue_meta_transition_action($1,$2,$3,$4,$5,$6,$7,$8) AS value';
 const resolveSql='SELECT app.resolve_meta_transition_request($1,$2,$3,$4,$5,$6,$7,$8) AS value';
 const args=(f,id,body,key,kind='INITIATE')=>[id,f.connectionId,f.actorId,body.expectedRevision,body.expectedPreviewSha256,key,kind,'transition-race'];
 async function observeBlocking(pool,blockedPid,blockerPid){
- for(let pass=0;pass<200;pass++){
-  const row=(await pool.query('SELECT $2::integer=ANY(pg_blocking_pids($1)) AS blocked',[blockedPid,blockerPid])).rows[0];
-  if(row.blocked===true)return;await delay(10);
- }
- assert.fail('The second exact-key transaction never reached the actual PostgreSQL lock');
+ await pollFor(async () => (await pool.query('SELECT $2::integer=ANY(pg_blocking_pids($1)) AS blocked',[blockedPid,blockerPid])).rows[0].blocked === true,
+  'The second exact-key transaction never reached the actual PostgreSQL lock', 2_000, 10);
 }
 async function serializedOrder(f,firstSql,secondSql,parameters){
  const first=await f.app.connect(),second=await f.app.connect();let pending;

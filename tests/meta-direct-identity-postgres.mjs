@@ -1,3 +1,4 @@
+import {pollFor} from './support/poll-for.mjs';
 import { withPostgresClock } from "./support/postgres-clock.mjs";
 import assert from 'node:assert/strict';
 import {withFixtureTenant,routingFixtureEnvironment,observeRoutingFixture} from './meta-routing-fixture.mjs';
@@ -188,12 +189,8 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
     const change=table==='event_inbox'?"lease_expires_at=clock_timestamp()-interval '1 second'":"state='PAUSED'";
     await blocker.query(`UPDATE ${table} SET ${change} WHERE tenant_id=$1 AND id=$2`,[tenantId,id]);
     let settled=false;pending=inbound.assertMetaDirectIdentityCurrent(callbackInput.event,callbackInput.leaseId,phone,appId).then(()=>{settled=true;throw new Error('Stale guard unexpectedly passed')},error=>{settled=true;return error});
-    let observedWaiting=false;
-    for(let attempt=0;attempt<50&&!observedWaiting;attempt++){
-     observedWaiting=(await admin.query("SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND query LIKE $2",[applicationName,`%FROM ${table}%FOR NO KEY UPDATE%`])).rowCount>0;
-     if(!observedWaiting)await new Promise(resolve=>setTimeout(resolve,20));
-    }
-    assert.equal(observedWaiting,true,`${table} currentness query actually waits for the held writer lock`);
+    await pollFor(async () => (await admin.query("SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND query LIKE $2",[applicationName,`%FROM ${table}%FOR NO KEY UPDATE%`])).rowCount > 0,
+     `${table} currentness query actually waits for the held writer lock`, 1_000, 20);
     assert.equal(settled,false,`${table} writer must retain serialization`);
     await blocker.query('COMMIT');assert.match((await pending).message,/Meta direct identity/i);
    }finally{await blocker.query('ROLLBACK');blocker.release();if(pending)await pending}

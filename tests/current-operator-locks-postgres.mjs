@@ -1,3 +1,4 @@
+import { pollFor } from "./support/poll-for.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
@@ -106,12 +107,10 @@ export async function verifyCurrentOperatorLocks(adminUrl, appUrl, workerConfig)
     (SELECT count(*)::int FROM bot_flow_operations WHERE tenant_id=$1) AS operations,
     (SELECT count(*)::int FROM audit_events WHERE tenant_id=$1) AS audits`, [f.tenantId])).rows[0];
   const waitBlocked = async (pid, blockerPid, advisory = false) => {
-    for (let attempt = 0; attempt < 400; attempt++) {
+    await pollFor(async () => {
       const row = (await admin.query("SELECT $2::integer=ANY(pg_blocking_pids(pid)) AS blocked, wait_event_type, lower(wait_event) AS event FROM pg_stat_activity WHERE pid=$1", [pid, blockerPid])).rows[0];
-      if (row?.blocked && row.wait_event_type === "Lock" && (!advisory || row.event === "advisory")) return;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    assert.fail("Owned operation did not reach the expected PostgreSQL lock wait");
+      return row?.blocked && row.wait_event_type === "Lock" && (!advisory || row.event === "advisory");
+    }, "Owned operation did not reach the expected PostgreSQL lock wait", 10_000, 25);
   };
   const isNowait = error => error?.code === "55P03" && /could not obtain lock/u.test(error.message ?? "");
   let pending, background = [], routingBefore, primaryFailure, primaryFailed = false, verificationResult;
