@@ -271,8 +271,8 @@ export function registerTeamActionJourneys(
         await email.fill(`${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`);
       } else {
         await email.fill("invitee@example.test");
-        await role.evaluate((select) =>
-          (select as HTMLSelectElement).add(new Option("Unknown role", "unknown_role")),
+        await role.evaluate((select: HTMLSelectElement) =>
+          select.add(new Option("Unknown role", "unknown_role")),
         );
         await role.selectOption("unknown_role");
       }
