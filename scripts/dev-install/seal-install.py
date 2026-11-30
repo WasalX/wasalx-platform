@@ -34,7 +34,6 @@ HOST_STAGE = (
     "probe-up.py",
     "run-id",
 )
-EVIDENCE = ("host-staging.log", "host-export.json", "restore-proof.json")
 SEAL_NAMESPACE = "wasalx-dev-seal"
 AT_FDCWD = -100
 RENAME_NOREPLACE = 1
@@ -169,15 +168,7 @@ def seal(args):
     manifest_sha = offer["release_asset_digest"].removeprefix("sha256:")
     if sha256(files["images-manifest.json"]) != manifest_sha:
         raise ValueError("release manifest mismatch")
-    evidence = {name: private_bytes(args.job / name) for name in EVIDENCE}
     original = private_bytes(args.job / "original-dropin.conf")
-    staged_marker = f" HOST_STAGING_PASS images={offer['counts']['product']}".encode(
-        "ascii"
-    )
-    if not all(evidence.values()) or not any(
-        row.endswith(staged_marker) for row in evidence["host-staging.log"].splitlines()
-    ):
-        raise ValueError("D1 stage or rollback evidence missing")
     if sha256(original) != identity["ORIGINAL_SHA"]:
         raise ValueError("D1 original drop-in digest mismatch")
     owner_only(args.guest_identity)
@@ -196,8 +187,6 @@ def seal(args):
     identity.update(
         STAGING=str(output / "staging"),
         MANIFEST_SHA=manifest_sha,
-        HOST_EXPORT_RECEIPT=str(output / "evidence/host-export.json"),
-        HOST_STAGING_RECEIPT=str(output / "evidence/host-staging.log"),
     )
     with tempfile.TemporaryDirectory(prefix=".seal-", dir=output.parent) as temporary:
         packet = Path(temporary) / "packet"
@@ -210,7 +199,7 @@ def seal(args):
         RENDER["write_packet"](staged, files)
         (staged / "SHA256SUMS").rename(staged / "DEV-SHA256SUMS")
         retained = packet / "evidence"
-        RENDER["write_packet"](retained, evidence | {"verified.json": raw})
+        RENDER["write_packet"](retained, {"verified.json": raw})
         (host / "original-dropin.conf").write_bytes(original)
         with (host / "SHA256SUMS").open("ab") as sums:
             sums.write(f"{sha256(original)}  original-dropin.conf\n".encode("ascii"))

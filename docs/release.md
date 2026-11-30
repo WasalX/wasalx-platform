@@ -20,7 +20,7 @@ criteria below.
    repository each have zero open high or critical CodeQL and Dependabot alerts.
 4. **Proven as an RC.** `release.yml` publishes the RC in the `stg` GitHub
    environment. Deploy its digests to staging and install them in DEV using the
-   installer's signed-image verification. DEV smoke must pass, held services
+   [non-production admission checks](runbooks/images-by-digest.md#non-production-admission). DEV smoke must pass, held services
    must stay held, and rollback must be proven. Use
    [`deploy.yml`](../.github/workflows/deploy.yml) to record the staging tag
    and DEV commit in the respective GitHub environments. Complete a 24-hour

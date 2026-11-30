@@ -67,8 +67,8 @@ test("release promotion verifies the registry's exact manifest bytes", () => {
 source() { [[ "$1" == scripts/release/image-manifest.sh ]]; }
 git() { printf 'fixture-commit\n'; }
 require_tag_commit() { :; }
-mktemp() { printf 'fixture-directory\n'; }
 download_main_image_manifest() { :; }
+attest_release_manifest() { [[ "$2" == fixture-commit ]]; }
 cosign() { :; }
 python3() { :; }
 jq() {
@@ -113,7 +113,7 @@ builtin source scripts/release/promote-tag.sh
         GITHUB_EVENT_NAME: "push",
         GITHUB_REF: `refs/tags/${tag}`,
         GITHUB_REF_NAME: tag,
-        RUNNER_TEMP: "fixture-temp",
+        RUNNER_TEMP: "/tmp",
         FIXTURE_IMAGE: image,
         FIXTURE_DIGEST: digest,
         FIXTURE_MANIFEST: bytes,
@@ -131,6 +131,45 @@ builtin source scripts/release/promote-tag.sh
         `::error::Digest mismatch for ${image}:${tag} (expected ${digest}, got ${actual})`,
       );
     }
+  }
+});
+
+test("RC promotion requires hosted provenance for every canonical digest", () => {
+  const commit = "a".repeat(40);
+  const digests = ["sha256:" + "b".repeat(64), "sha256:" + "c".repeat(64)];
+  const data = JSON.stringify({ commit, publicationComplete: true, images: Object.fromEntries(
+    ["control-api", "portal"].map((image, index) => [image, {
+      digest: digests[index], pullReference: "ghcr.io/wasalx/" + image + "@" + digests[index],
+    }]),
+  ) });
+  const fixture = String.raw`
+source scripts/release/image-manifest.sh
+manifest=$(mktemp)
+trap 'rm -f "$manifest"' EXIT
+printf '%s' "$FIXTURE_MANIFEST" > "$manifest"
+timeout() {
+  [[ "$1 $2 $3 $4" == '30s gh attestation verify' ]] || return 2
+  shift 4
+  local ref=$1
+  shift
+  [[ "$*" == "--repo $GITHUB_REPOSITORY --bundle-from-oci --predicate-type https://slsa.dev/provenance/v0.2 --signer-workflow $GITHUB_REPOSITORY/.github/workflows/branch-image.yml --source-ref refs/heads/main --source-digest $FIXTURE_COMMIT" ]] || return 3
+  printf '%s\n' "$ref" >&2
+  [[ "$ref" != *"$REJECT_SUFFIX" ]]
+}
+attest_release_manifest "$manifest" "$FIXTURE_COMMIT"
+`;
+  for (const reject of [false, true]) {
+    const result = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", fixture], {
+      cwd: fileURLToPath(new URL("../", import.meta.url)), encoding: "utf8", timeout: 10_000, windowsHide: true,
+      env: { ...process.env, GITHUB_REPOSITORY: "WasalX/wasalx-platform", FIXTURE_COMMIT: commit,
+        FIXTURE_MANIFEST: data, REJECT_SUFFIX: reject ? digests[1] : "unmatched" },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, reject ? 1 : 0, result.stderr);
+    assert.deepEqual(result.stderr.trim().split(/\r?\n/u),
+      ["oci://ghcr.io/wasalx/control-api@" + digests[0], "oci://ghcr.io/wasalx/portal@" + digests[1]]);
+    if (reject) assert.equal(result.stdout, "");
+    else assert.deepEqual(JSON.parse(result.stdout).verifiedProvenance, digests);
   }
 });
 

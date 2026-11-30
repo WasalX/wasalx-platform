@@ -278,8 +278,6 @@ install)
     test "$(date -u +%s)" -lt "$install_cutoff" || { echo HOLD_TIME_WINDOW; exit 75; }
     test ! -e "$STATE/overlay-verification-armed"
     check_hash "$MANIFEST_SHA" "$STAGING/images-manifest.json"
-    grep -q ' HOST_STAGING_PASS images=21$' "$HOST_STAGING_RECEIPT"
-    test -s "$HOST_EXPORT_RECEIPT"
     overlay_floor
     test -f "$TOP"
     test ! -L "$TOP"

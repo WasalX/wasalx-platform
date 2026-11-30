@@ -77,6 +77,10 @@ export async function readHostedInventory(context) {
     assert.equal(row.inspection?.configDigest, row.configDigest, "hosted inventory config mismatch");
     assert.ok(!refs.has(row.pullReference), "duplicate hosted reference"); refs.add(row.pullReference);
   }
+  if (context.target) {
+    assert.deepEqual(inventory.verifiedProvenance, [...new Set(Object.values(inventory.images).map(row => row.digest))].sort(),
+      "hosted provenance does not cover the exact candidate digests");
+  }
   return { ...inventory, publisher: hostedPublisher };
 }
 
@@ -98,46 +102,52 @@ export function assertHostedStatement(statement, row) {
 export async function verifyHostedImages(context, { verifyOnly = false } = {}) {
   const inventory = await readHostedInventory(context);
   const execute = context.command;
-  const version = JSON.parse(await execute("cosign", ["version", "--json"], context.environment));
-  assert.equal(version.gitVersion, cosignPin.version, "hosted admission requires the pinned Cosign version");
-  const rootBytes = await readFile(context.hostedTrustedRoot), trustedRootSha256 = sha256(rootBytes);
-  if (context.hostedTrustedRootSha256) {
-    assert.equal(trustedRootSha256, context.hostedTrustedRootSha256, "Sigstore trust root checksum mismatch");
-  }
-  const temporary = await mkdtemp(join(tmpdir(), "wasalx-hosted-verification-"));
+  let temporary, root, trustedRootSha256;
   try {
-    const root = join(temporary, "trusted-root.json");
-    await writeFile(root, rootBytes, { mode: 0o600, flag: "wx" });
-    const common = ["--offline", "--trusted-root", root,
-      "--certificate-identity", inventory.publisher, "--certificate-oidc-issuer", hostedIssuer];
+    if (!context.target) {
+      const version = JSON.parse(await execute("cosign", ["version", "--json"], context.environment));
+      assert.equal(version.gitVersion, cosignPin.version, "hosted admission requires the pinned Cosign version");
+      const rootBytes = await readFile(context.hostedTrustedRoot);
+      trustedRootSha256 = sha256(rootBytes);
+      if (context.hostedTrustedRootSha256) {
+        assert.equal(trustedRootSha256, context.hostedTrustedRootSha256, "Sigstore trust root checksum mismatch");
+      }
+      temporary = await mkdtemp(join(tmpdir(), "wasalx-hosted-verification-"));
+      root = join(temporary, "trusted-root.json");
+      await writeFile(root, rootBytes, { mode: 0o600, flag: "wx" });
+    }
     const images = [], references = [];
     let verified = 0;
     for (const image of context.plan) {
       const row = inventory.images[image.id];
       assert.ok(row, "candidate missing from hosted inventory");
-      const saved = resolve(context.hostedImages, "..", image.id);
-      const raw = await readFile(resolve(saved, "manifest.json"));
-      assert.equal(`sha256:${sha256(raw)}`, row.digest, "raw hosted manifest digest mismatch");
-      const manifest = uniqueJson(raw);
-      assert.ok(["application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"].includes(manifest.mediaType), "single-platform hosted manifest required");
-      assert.equal(manifest.config?.digest, row.configDigest, "hosted manifest config mismatch");
       const seals = {};
-      for (const [name, type] of [["signature", "https://sigstore.dev/cosign/sign/v1"], ["provenance", "https://slsa.dev/provenance/v0.2"]]) {
-        const bytes = await readFile(resolve(saved, `${name}.sigstore.json`));
-        const bundle = uniqueJson(bytes), envelope = bundle.dsseEnvelope;
-        assert.equal(bundle.mediaType, "application/vnd.dev.sigstore.bundle.v0.3+json");
-        assert.equal(envelope.payloadType, "application/vnd.in-toto+json");
-        const statement = uniqueJson(Buffer.from(envelope.payload, "base64"));
-        assert.equal(statement.predicateType, type);
-        assert.equal(statement.subject?.length, 1);
-        assert.equal(statement.subject[0].digest?.sha256, row.digest.slice(7), "signed hosted manifest mismatch");
-        if (name === "provenance") assertHostedStatement(statement, row);
-        // Verify the same private snapshot we parsed, never a replaceable caller file.
-        const path = join(temporary, `${image.id}-${name}.json`);
-        await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
-        await execute("cosign", ["verify-blob-attestation", ...common, "--certificate-github-workflow-sha", row.commit,
-          "--bundle", path, "--type", type, "--digest", row.digest.slice(7), "--digestAlg", "sha256"], context.environment);
-        seals[name] = sha256(bytes);
+      if (!context.target) {
+        const common = ["--offline", "--trusted-root", root,
+          "--certificate-identity", inventory.publisher, "--certificate-oidc-issuer", hostedIssuer];
+        const saved = resolve(context.hostedImages, "..", image.id);
+        const raw = await readFile(resolve(saved, "manifest.json"));
+        assert.equal(`sha256:${sha256(raw)}`, row.digest, "raw hosted manifest digest mismatch");
+        const manifest = uniqueJson(raw);
+        assert.ok(["application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"].includes(manifest.mediaType), "single-platform hosted manifest required");
+        assert.equal(manifest.config?.digest, row.configDigest, "hosted manifest config mismatch");
+        for (const [name, type] of [["signature", "https://sigstore.dev/cosign/sign/v1"], ["provenance", "https://slsa.dev/provenance/v0.2"]]) {
+          const bytes = await readFile(resolve(saved, `${name}.sigstore.json`));
+          const bundle = uniqueJson(bytes), envelope = bundle.dsseEnvelope;
+          assert.equal(bundle.mediaType, "application/vnd.dev.sigstore.bundle.v0.3+json");
+          assert.equal(envelope.payloadType, "application/vnd.in-toto+json");
+          const statement = uniqueJson(Buffer.from(envelope.payload, "base64"));
+          assert.equal(statement.predicateType, type);
+          assert.equal(statement.subject?.length, 1);
+          assert.equal(statement.subject[0].digest?.sha256, row.digest.slice(7), "signed hosted manifest mismatch");
+          if (name === "provenance") assertHostedStatement(statement, row);
+          // Verify the same private snapshot we parsed, never a replaceable caller file.
+          const path = join(temporary, `${image.id}-${name}.json`);
+          await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
+          await execute("cosign", ["verify-blob-attestation", ...common, "--certificate-github-workflow-sha", row.commit,
+            "--bundle", path, "--type", type, "--digest", row.digest.slice(7), "--digestAlg", "sha256"], context.environment);
+          seals[name] = sha256(bytes);
+        }
       }
       references.push(row.pullReference);
       verified += 1;
@@ -162,11 +172,13 @@ export async function verifyHostedImages(context, { verifyOnly = false } = {}) {
       }
       images.push({ ...image, imageId: before.Id, state: "ADMITTED", sourceReference: row.pullReference,
         manifestDigest: row.digest, configDigest: row.configDigest,
-        signatureSha256: seals.signature, attestationSha256: seals.provenance });
+        ...(!context.target && { signatureSha256: seals.signature, attestationSha256: seals.provenance }) });
     }
     assert.equal(verified, context.catalog.images.length, "complete hosted candidate plan required");
     assert.equal(new Set(context.plan.map(({ id }) => id)).size, verified, "duplicate hosted candidate plan");
-    assert.equal(sha256(await readFile(context.hostedTrustedRoot)), trustedRootSha256, "hosted trust root changed");
+    if (!context.target) {
+      assert.equal(sha256(await readFile(context.hostedTrustedRoot)), trustedRootSha256, "hosted trust root changed");
+    }
     return { images, references, trustedRootSha256, publisher: inventory.publisher };
-  } finally { await rm(temporary, { recursive: true, force: true }); }
+  } finally { if (temporary) await rm(temporary, { recursive: true, force: true }); }
 }

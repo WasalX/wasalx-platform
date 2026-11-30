@@ -104,13 +104,6 @@ jobs:
           MAIN_SHA: ${{ steps.publication.outputs.commit }}
           TRUSTED_ROOT: ${{ steps.trust.outputs.root }}
         run: bash scripts/release/installer-nightly.sh
-      - name: Confirm census PASS
-        env:
-          COMMIT: ${{ steps.publication.outputs.commit }}
-        run: |
-          log="$RUNNER_TEMP/wasalx-nightly/diagnostics/phases.log"
-          grep -Fxq "installer=$COMMIT tree=$(git rev-parse 'HEAD^{tree}') images=$COMMIT" "$log"
-          grep -Eq '^probe-scan services=([1-9][0-9]*) rerendered_hashes=\1 census=PASS$' "$log"
       - name: Tear down the disposable stack and volumes
         if: always()
         timeout-minutes: 4

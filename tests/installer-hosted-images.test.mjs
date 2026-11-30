@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import cosignPin from "../scripts/release/cosign-pin.json" with { type: "json" };
 import { assertLocalRegistry, hostedIssuer, localRegistryReference, verifyHostedImages } from "../scripts/release/installer-hosted-images.mjs";
 import { artifactPath, preimagePath, preserveReplacement, readBoundArtifacts, sha256 } from "../scripts/release/installer-artifacts.mjs";
-import { createCandidatePlan, executeStage, run } from "../scripts/release/installer-stages.mjs";
+import { createCandidatePlan, destructiveMigration, executeStage, run } from "../scripts/release/installer-stages.mjs";
 import { localRegistryOverlay } from "../scripts/release/installer-stack.mjs";
 
 const catalog = JSON.parse(await readFile(new URL("../release/installer-images.json", import.meta.url)));
@@ -116,7 +116,7 @@ test("fresh held smoke keeps the registry and simulator flags, and replace refus
   await assert.rejects(readFile(join(context.directory, `replacement-started-${context.project}.json`)), { code: "ENOENT" });
 });
 
-async function fixture(t) {
+async function fixture(t, { withMigrations = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "hosted-admission-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const repository = join(root, "source"), directory = join(root, "evidence"), privateDirectory = join(root, "private");
@@ -126,6 +126,9 @@ async function fixture(t) {
     hostedImages: join(root, "images-manifest.json"), hostedTrustedRoot: join(root, "trusted-root.json"),
     model: { services: { portal: { image: "wasalx/portal:local", build: { context: repository, dockerfile: "Dockerfile.portal" } } } },
     composeArguments: ["compose", "--project-name", "fixture"] };
+  if (withMigrations) context.model.services.migrate = {
+    image: "wasalx/control-api:local", build: { dockerfile: context.catalog.images.find(({ id }) => id === "control-api").dockerfile },
+  };
   context.plan = createCandidatePlan(catalog, context.model);
   await writeFile(context.hostedTrustedRoot, "synthetic trusted root");
   const inventory = { schemaVersion: 1, repository: "WasalX/wasalx-platform", platform: "linux/amd64",
@@ -339,7 +342,9 @@ test("verify-only checks the complete catalog without Docker, preimages or an ad
 });
 
 test("verify-hosted reports the DEV webhook preflight skip without running Docker", async t => {
-  const { context } = await fixture(t);
+  const { context, inventory, save } = await fixture(t);
+  inventory.verifiedProvenance = Object.values(inventory.images).map(row => row.digest).sort();
+  await save();
   const script = fileURLToPath(new URL("../scripts/release/installer-stages.mjs", import.meta.url));
   const preload = `
     import assert from "node:assert/strict";
@@ -364,7 +369,7 @@ test("verify-hosted reports the DEV webhook preflight skip without running Docke
   const result = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`,
     "--", script, "verify-hosted", "--env-file", join(context.repository, "install.env"), "--project-name", "wasalx-live",
     "--hosted-images", context.hostedImages, "--hosted-images-sha256", context.hostedImagesSha256,
-    "--hosted-trusted-root", context.hostedTrustedRoot, "--dev-skip-public-webhook-preflight"],
+    "--dev-skip-public-webhook-preflight"],
   { env, encoding: "utf8", timeout: 10_000, windowsHide: true });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0);
@@ -582,4 +587,86 @@ test("local build refuses a pinned dependency inspection failure without pulling
   });
   await assert.rejects(executeStage("build", f.context), /permission denied/u);
   assert.ok(f.calls.every(({ args }) => args[0] !== "pull"));
+});
+
+test("DEV and staging admit only the exact verified digests and safe pending migrations", async t => {
+  for (const target of ["dev", "stg"]) {
+    await t.test(target, async t => {
+      const { context, inventory, save, calls } = await fixture(t, { withMigrations: true });
+      const names = ["0001_applied.sql", "0002_pending.sql"];
+      const migrations = names.map((name, i) => ({ name, blob: String(i + 1).repeat(40), checksum_sha256: String(i + 1).repeat(64) }));
+      const applied = [migrations[0]].map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 }));
+      let ledger = applied;
+      let pending = "ALTER TABLE customers DROP COLUMN legacy_name;";
+      const fake = context.command;
+      Object.assign(context, {
+        target, hostedTrustedRoot: undefined,
+        command: async (name, args) => {
+          assert.ok(!["gh", "cosign"].includes(name), "receiving host must use the verified manifest");
+          if (name === "git" && args[0] === "ls-tree") {
+            return migrations.map(row => "100644 blob " + row.blob + "\tservices/control-api/migrations/" + row.name).join("\n");
+          }
+          if (name === "git" && args[0] === "cat-file") {
+            assert.equal(args[2], migrations[1].blob, "only a pending migration may be scanned");
+            return pending;
+          }
+          if (name === "docker" && args[0] === "run") return JSON.stringify(migrations);
+          if (name === "docker" && args[0] === "ps" && args.includes("label=com.docker.compose.service=postgres")) return "database";
+          if (name === "docker" && args[0] === "exec") {
+            assert.match(args.at(-1), /^BEGIN READ ONLY;/u);
+            return args.at(-1).includes("to_regclass") ? "wasalx_schema_migrations" : JSON.stringify(ledger);
+          }
+          return fake(name, args);
+        },
+      });
+      const admit = () => executeStage("admit-hosted", context);
+      await assert.rejects(admit(), /provenance does not cover/u);
+      assert.equal(calls.length, 0);
+      const digests = Object.values(inventory.images).map(row => row.digest).sort();
+      inventory.verifiedProvenance = digests.slice(1);
+      await save();
+      await assert.rejects(admit(), /provenance does not cover/u);
+      inventory.verifiedProvenance = digests;
+      await save();
+      await assert.rejects(admit(), /destructive migration 0002_pending\.sql \(DROP\)/u);
+      await assert.rejects(readFile(artifactPath(context)), { code: "ENOENT" });
+      ledger = [];
+      await assert.rejects(admit(), /target migration revision is missing/u);
+      ledger = [{ ...applied[0], name: names[1] }];
+      await assert.rejects(admit(), /ledger is not an exact candidate prefix/u);
+      ledger = applied;
+      pending = "ALTER TABLE customers ADD COLUMN display_name text;";
+      assert.equal(await admit(), 0);
+      assert.equal((await readBoundArtifacts(context)).manifest.target, target);
+    });
+  }
+});
+
+test("migration scan recognizes the release gate's destructive statements and SQL exceptions", async () => {
+  const blocked = [
+    "DROP   TABLE tickets", "truncate table tickets", "delete from tickets",
+    "WITH old AS (DELETE FROM tickets RETURNING id) SELECT id FROM old",
+    "ALTER TABLE ONLY public.tickets DROP legacy_name",
+    "ALTER TABLE tickets RENAME COLUMN legacy_name TO new_name",
+    "ALTER TABLE tickets ADD COLUMN x numeric(12, 2), ALTER COLUMN name SET DATA TYPE text",
+    "ALTER TABLE tickets ALTER COLUMN existing SET NOT NULL",
+    "ALTER TABLE tickets DROP CONSTRAINT name_check; ALTER TABLE other ADD CONSTRAINT name_check CHECK (true)",
+    "DO $migration$ BEGIN DELETE FROM tickets; END; $migration$;",
+  ];
+  for (const sql of blocked) assert.ok(destructiveMigration(sql), sql);
+  const allowed = [
+    "ALTER TABLE tickets ADD COLUMN new_name text NOT NULL DEFAULT 'DROP TABLE tickets';",
+    "ALTER TABLE \"tickets\" DROP CONSTRAINT name_check; ALTER TABLE \"tickets\" ADD CONSTRAINT name_check CHECK (true)",
+    "/* DROP TABLE tickets; /* nested */ */ SELECT 'DELETE FROM tickets;';",
+    "CREATE FUNCTION cleanup() RETURNS void AS $body$ BEGIN DELETE FROM tickets; END; $body$ LANGUAGE plpgsql;",
+  ];
+  for (const sql of allowed) assert.equal(destructiveMigration(sql), null, sql);
+  for (const file of [
+    "0201_platform_operations_overview_utc.sql", "0205_whatsapp_marketing_preferences.sql",
+    "0206_notion_oauth_recovery.sql", "0207_ticket_template_delivery.sql",
+  ]) {
+    const sql = await readFile(new URL("../services/control-api/migrations/" + file, import.meta.url), "utf8");
+    assert.equal(destructiveMigration(sql), null, file);
+  }
+  assert.throws(() => destructiveMigration("SELECT $unfinished$DROP TABLE tickets;"), /unterminated migration body/u);
 });

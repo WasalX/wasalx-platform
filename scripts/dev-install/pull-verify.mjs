@@ -38,6 +38,12 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const hostedImagesSha256 = createHash("sha256").update(await readFile(hostedImages)).digest("hex");
     const context = { hostedImages, candidateSha, candidateTree, catalog, hostedImagesSha256, plan: catalog.images,
       hostedTrustedRoot: trustedRoot, hostedTrustedRootSha256: trustedRootSha256 };
+    // Use the exact release artifact selected by the pull agent, without a registry request.
+    if (cosign === "--verified-provenance") {
+      const inventory = await readHostedInventory({ ...context, target: "dev" });
+      console.log(JSON.stringify(catalog.images.map(({ id }) => inventory.images[id].pullReference)));
+      process.exit(0);
+    }
     // Bind the public manifest before it can select network requests.
     await readHostedInventory(context);
     reason = "cannot read or validate the pinned Cosign binary";
@@ -83,7 +89,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     // Only explicit identity mismatches are useful here. Assertion values can contain arbitrary input.
     const mismatch = /^(hosted source (?:commit|tree) mismatch|signed hosted [a-zA-Z ]+ mismatch)$/u;
     const message = error.code === "ERR_ASSERTION" ? error.message.split(/\r?\n/u, 1)[0] : "";
-    if (mismatch.test(message)) reason += ` (${message})`;
+    if (mismatch.test(message) || message === "hosted provenance does not cover the exact candidate digests") reason += ` (${message})`;
     console.error(`command=${command} exit=${exit} reason=${reason}`);
     process.exitCode = exit;
   }

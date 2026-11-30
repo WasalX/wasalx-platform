@@ -14,7 +14,7 @@ import shlex
 
 TEMPLATES = Path(__file__).with_name("templates")
 ROOT = TEMPLATES.parents[2]
-PULL_PATHS = ("install_dir", "receipt_key", "cosign", "trusted_root")
+PULL_PATHS = ("install_dir", "receipt_key")
 PULL_SERVICE = "wasalx-dev-pull.service"
 PULL_TIMER = "wasalx-dev-pull.timer"
 SCRIPTS = ("dispatch.py", "probe.py", "receive.py")
@@ -24,8 +24,7 @@ HOST_SCRIPTS = (
 )
 HOST_PATHS = (
     "ALLOW_START", "DEV_STEP_LOCK", "DIR", "DISK_MOUNT_SOURCE", "DISK_STATE", "DROPIN", "ENGINE_FREE", "GUEST_KEY",
-    "GUEST_KNOWN_HOSTS", "GUEST_RUN_SCRIPT", "GUEST_VOLUME_SOURCE", "HOST_EXPORT_RECEIPT",
-    "HOST_STAGING_RECEIPT", "MARKER_DIRECTORY", "OVERLAY", "POWEROFF_HELPER", "QMP", "STAGING",
+    "GUEST_KNOWN_HOSTS", "GUEST_RUN_SCRIPT", "MARKER_DIRECTORY", "OVERLAY", "POWEROFF_HELPER", "QMP", "STAGING",
     "STATE_MOUNT_SOURCE", "TOP",
 )
 HOST_PATTERNS = {
@@ -107,6 +106,10 @@ def absolute_path(value):
 def render_host(identity, run_id, commit, receipts, bundle):
     fields = set(HOST_PATHS) | HOST_PATTERNS.keys() | set(HOST_NUMBERS) | {"TOP_CHAIN"}
     optional = {"DEV_STEP_RECORD", "LEASE_RECEIPT_SHA256S", "LEASE_RECEIPT_POLICY"}
+    if isinstance(identity, dict):
+        # Older operator inputs still include these retired evidence paths.
+        identity = {key: value for key, value in identity.items()
+                    if key not in {"GUEST_VOLUME_SOURCE", "HOST_EXPORT_RECEIPT", "HOST_STAGING_RECEIPT"}}
     if not isinstance(identity, dict) or set(identity) - optional != fields:
         raise ValueError("invalid host identity fields")
     for key in HOST_PATHS:
@@ -164,14 +167,15 @@ def render_host(identity, run_id, commit, receipts, bundle):
 
 
 def render_pull(identity, bundle):
-    if not isinstance(identity, dict) or set(identity) != {*PULL_PATHS, "trusted_root_sha256", "mode"}:
+    legacy_trust = {"cosign", "trusted_root", "trusted_root_sha256"}
+    if not isinstance(identity, dict) or set(identity) - legacy_trust != {*PULL_PATHS, "mode"}:
         raise ValueError("invalid pull identity fields")
-    if identity["mode"] != "report" or not re.fullmatch(r"[0-9a-f]{64}", identity["trusted_root_sha256"]):
+    if identity["mode"] != "report":
         raise ValueError("invalid pull mode or trust pin")
     for field in PULL_PATHS:
         if not absolute_path(identity[field]):
             raise ValueError(f"invalid pull path: {field}")
-    config = {key: value for key, value in identity.items() if key not in {"receipt_key", "install_dir"}}
+    config = {"mode": identity["mode"]}
     service = (TEMPLATES / PULL_SERVICE).read_text(encoding="utf-8")
     for field in ("install_dir", "receipt_key"):
         service = service.replace(f"@{field.upper()}@", identity[field])

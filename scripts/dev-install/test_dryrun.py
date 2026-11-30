@@ -362,8 +362,7 @@ class DispatchTest(unittest.TestCase):
                 (work / "run-id").touch()
                 (work / "guard-closed.py").touch()
                 (work / "transfer.sh").touch()
-                (work / "pre-arm-preflight.log").write_text(
-                    f"PRE_ARM_RECREATABILITY=PASS sha256={target} services=keycloak-bootstrap\n"
+                (work / "guest-preflight.log").write_text(
                     f"KEYCLOAK_BOOTSTRAP_NETWORK=PASS keycloak={target} bootstrap={old}\n",
                     encoding="ascii",
                 )
@@ -407,7 +406,7 @@ ssh() {
             printf '%s\n' "$alternate fixture keycloak running 0 $started fixture" \
                 "$new fixture keycloak-bootstrap exited 0 $started container:$alternate preserve-existing"
             ;;
-        *"WASALX_KEYCLOAK_BOOTSTRAP_MODE=preserve-existing WASALX_KEYCLOAK_EXPECTED_CONTAINER_ID=$target "*"--pre-arm-sha256 $target")
+        *"WASALX_KEYCLOAK_BOOTSTRAP_MODE=preserve-existing WASALX_KEYCLOAK_EXPECTED_CONTAINER_ID=$target "*"/fixture/guest.py")
             touch "$fixture_state/guest-ran"
             if [[ "$scenario" == reused || "$scenario" == *-reused || "$scenario" == reused-nonzero ]]; then
                 bootstrap="$old"

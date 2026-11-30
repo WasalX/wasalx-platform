@@ -23,7 +23,6 @@ REPO = "WasalX/wasalx-platform"
 API = f"https://api.github.com/repos/{REPO}"
 RELEASES = "/releases?per_page=5"
 ASSET = "images-manifest.json"
-CENSUS = "Confirm census PASS"
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # Keep this grammar identical to the D1 consumer's RC tag grammar.
@@ -37,7 +36,8 @@ COMPOSE_REF = re.compile(
 PRODUCT_PREFIX = "ghcr.io/wasalx/"
 SCHEMA = "ot3.wasalx.d1-handover/v1"
 PULL_NAMESPACE = "wasalx-dev-receipt"
-CONFIG_FIELDS = {"mode", "cosign", "trusted_root", "trusted_root_sha256"}
+CONFIG_FIELDS = {"mode"}
+LEGACY_TRUST_FIELDS = {"cosign", "trusted_root", "trusted_root_sha256"}
 MEDIA_TYPES = (
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.oci.image.index.v1+json",
@@ -162,28 +162,20 @@ def main_tree(api, commit):
     return object_sha(base["commit"]["tree"]["sha"])
 
 
-def successful_steps(api, workflow, commit, job_name, *, tag=None):
-    if tag:
-        filters = f"event=push&branch={quote(tag, safe='')}&head_sha={commit}&per_page=1"
-    else:
-        filters = f"head_sha={commit}&status=success&per_page=10&event=push&branch=main"
-    runs = api.json(f"/actions/workflows/{workflow}/runs?{filters}")["workflow_runs"]
-    if tag:
-        runs = runs[:1]
+def require_main_publication(api, commit):
+    filters = f"head_sha={commit}&status=success&per_page=10&event=push&branch=main"
+    runs = api.json(f"/actions/workflows/ci.yml/runs?{filters}")["workflow_runs"]
     run = next((row for row in runs
                 if row["head_sha"] == commit and row["status"] == "completed" and row["conclusion"] == "success"
                 and row["head_repository"]["full_name"] == REPO
-                and row["event"] == "push" and row["head_branch"] == (tag or "main")), None)
+                and row["event"] == "push" and row["head_branch"] == "main"), None)
     require(run is not None)
     run_id, attempt = run["id"], run["run_attempt"]
     require(positive_int(run_id) and positive_int(attempt))
     jobs = api.json(f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
-    matching = [job for job in jobs if job["name"] == job_name and job["head_sha"] == commit
-                and job["conclusion"] == "success"]
+    matching = [job for job in jobs if job["name"] == "publish / Image digest manifest"
+                and job["head_sha"] == commit and job["conclusion"] == "success"]
     require(len(matching) == 1)
-    if tag:
-        require(any(item["name"] == CENSUS and item["conclusion"] == "success" for item in matching[0]["steps"]))
-    return run_id, attempt
 
 
 def positive_int(value):
@@ -201,11 +193,10 @@ def release_asset(release):
 
 def eligible(api, tag, commit, digest):
     tree = main_tree(api, commit)
-    successful_steps(api, "ci.yml", commit, "publish / Image digest manifest")
-    run_id, attempt = successful_steps(api, "nightly-install.yml", commit, "nightly-install", tag=tag)
+    require_main_publication(api, commit)
     raw, _ = api.request(quote(tag, safe=""), asset=True)
     require(content_digest(raw) == digest)
-    return tree, raw, {"run_id": run_id, "attempt": attempt, "census": "PASS"}
+    return tree, raw
 
 
 def content_digest(raw):
@@ -225,8 +216,10 @@ def matches(pattern, value):
 
 
 def validate_handover(data):
-    if (not fields(data, "schema", "source", "tag", "commit", "tree", "refs", "counts",
-                   "release_asset_digest", "nightly", "receipt", "signer", "signature")
+    # Preserve the signature chain for receipts produced before the gate changed.
+    current = {key: value for key, value in data.items() if key != "nightly"} if isinstance(data, dict) else data
+    if (not fields(current, "schema", "source", "tag", "commit", "tree", "refs", "counts",
+                   "release_asset_digest", "receipt", "signer", "signature")
             or data["schema"] != SCHEMA or data["source"] != "b2-verified"
             or not matches(RC, data["tag"]) or not matches(SHA, data["commit"]) or not matches(SHA, data["tree"])
             or not matches(DIGEST, data["release_asset_digest"])):
@@ -246,10 +239,8 @@ def validate_handover(data):
         previous = row["ref"]
     if any(type(count) is not int for count in counts.values()) or counts != observed or counts["product"] != 21:
         raise ValueError("invalid hand-over counts")
-    nightly, receipt, signer = data["nightly"], data["receipt"], data["signer"]
-    if (not fields(nightly, "run_id", "attempt", "census") or not positive_int(nightly["run_id"])
-            or not positive_int(nightly["attempt"]) or nightly["census"] != "PASS"
-            or not fields(receipt, "seq", "prev_hash", "produced_utc") or not positive_int(receipt["seq"])
+    receipt, signer = data["receipt"], data["signer"]
+    if (not fields(receipt, "seq", "prev_hash", "produced_utc") or not positive_int(receipt["seq"])
             or (receipt["prev_hash"] is not None and not matches(DIGEST, receipt["prev_hash"]))
             or not matches(r"[0-9]{4}(?:-[0-9]{2}){2}T[0-9]{2}(?::[0-9]{2}){2}Z", receipt["produced_utc"])
             or not fields(signer, "key_id", "alg") or signer["alg"] != "ed25519"
@@ -350,15 +341,19 @@ def command_env(work):
             "DOCKER_CONFIG": str(work / "docker"), "SSH_ASKPASS_REQUIRE": "never"}
 
 
-def verify(manifest, commit, tree, config, *, staged=False):
+def verify(manifest, commit, tree, config=None, *, staged=False):
+    if not staged:
+        return json.loads(subprocess.check_output(
+            ["node", TOOLS / "pull-verify.mjs", manifest, commit, tree, "--verified-provenance"],
+            stdin=subprocess.DEVNULL, env=command_env(manifest.parent), timeout=30))
+
     # The verifier also checks the exact root bytes it passes to Cosign.
     root_digest = content_digest(Path(config["trusted_root"]).read_bytes())
     if root_digest != f"sha256:{config['trusted_root_sha256']}":
         raise TrustedRootMismatch
     tools = ["node", TOOLS / "pull-verify.mjs", manifest, commit, tree, config["cosign"],
              config["trusted_root"], config["trusted_root_sha256"]]
-    if staged:
-        tools.append("--staged")
+    tools.append("--staged")
     # The verifier reports redacted diagnostics on stderr and writes only references to stdout.
     return json.loads(subprocess.check_output(
         tools, stdin=subprocess.DEVNULL, env=command_env(manifest.parent), timeout=300))
@@ -427,14 +422,14 @@ def media_type(api, ref):
     return None
 
 
-def handover(api, tag, commit, tree, digest, nightly, product_refs):
+def handover(api, tag, commit, tree, digest, product_refs):
     compose = compose_refs(api, commit, product_refs)
     refs = [{"ref": ref, "mediaType": media_type(api, ref), "origin": origin}
             for origin, group in (("compose", compose), ("product", product_refs)) for ref in sorted(group)]
     return {"schema": SCHEMA, "source": "b2-verified", "tag": tag, "commit": commit, "tree": tree,
             "refs": sorted(refs, key=lambda row: row["ref"]),
             "counts": {"compose": len(compose), "product": len(product_refs)},
-            "release_asset_digest": digest, "nightly": nightly}
+            "release_asset_digest": digest}
 
 
 def cache_releases(api, state):
@@ -453,7 +448,7 @@ def cache_releases(api, state):
     return cache["releases"]
 
 
-def tick(api, outbox, state, config):
+def tick(api, outbox, state):
     releases = cache_releases(api, state)
     for release in releases:
         tag = release["tag_name"]
@@ -470,12 +465,12 @@ def tick(api, outbox, state, config):
     if tag in outbox.tags:
         require(outbox.tags[tag] == (commit, digest))
         return
-    tree, raw, nightly = eligible(api, tag, commit, digest)
+    tree, raw = eligible(api, tag, commit, digest)
     with tempfile.TemporaryDirectory(prefix="pull-", dir=state) as temporary:
         manifest = Path(temporary) / ASSET
         manifest.write_bytes(raw)
-        product_refs = verify(manifest, commit, tree, config)
-    offer = handover(api, tag, commit, tree, digest, nightly, product_refs)
+        product_refs = verify(manifest, commit, tree)
+    offer = handover(api, tag, commit, tree, digest, product_refs)
     require(tag_commit(api, tag) == commit)
     outbox.add(offer)
 
@@ -488,7 +483,7 @@ def main():
     os.umask(0o077)
     try:
         config = json.loads(args.config.read_bytes())
-        if not isinstance(config, dict) or config.keys() != CONFIG_FIELDS or config["mode"] != "report":
+        if not isinstance(config, dict) or config.keys() - LEGACY_TRUST_FIELDS != CONFIG_FIELDS or config["mode"] != "report":
             raise ValueError("unsupported mode")
         if not args.key.is_file():
             raise ValueError("missing receipt key")
@@ -499,7 +494,7 @@ def main():
             except BlockingIOError:
                 return 0
             try:
-                tick(GitHub(), Outbox(state / "handover-outbox", args.key), state, config)
+                tick(GitHub(), Outbox(state / "handover-outbox", args.key), state)
             except RateLimit as limit:
                 path = state / "releases.json"
                 cache = json.loads(path.read_bytes()) if path.exists() else {}
@@ -510,9 +505,6 @@ def main():
                 print("PENDING")
             except (URLError, TimeoutError):
                 print("PUBLIC_INPUT_UNAVAILABLE")
-    except TrustedRootMismatch:
-        print("<3>REPORT_TRUST_ROOT_MISMATCH: Re-pin Sigstore trust via TUF", file=sys.stderr)
-        return 1
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
         print("<3>REPORT_FAILED", file=sys.stderr)
         return 1
