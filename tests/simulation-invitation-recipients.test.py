@@ -15,7 +15,12 @@ nodes = [
     for n in ast.parse(source).body
     if isinstance(n, ast.FunctionDef)
     and n.name
-    in ["controlled_recipients", "validate_checkout_boundary", "bind_smtp_parent"]
+    in [
+        "controlled_recipients",
+        "validate_checkout_boundary",
+        "bind_smtp_parent",
+        "require_internal_smtp_networks",
+    ]
 ]
 ns = {"pathlib": pathlib}
 exec(compile(ast.Module(body=nodes, type_ignores=[]), "guard", "exec"), ns)
@@ -92,6 +97,27 @@ class Tests(unittest.TestCase):
                     ns["validate_checkout_boundary"](
                         pathlib.PurePosixPath(path), private
                     )
+
+    def test_smtp_networks_require_boolean_true(self):
+        rendered = {
+            "services": {
+                "alpha-smtps": {"networks": ["sink"]},
+                "invitation-mailer": {"networks": ["mailer"]},
+            },
+            "networks": {"sink": {"internal": True}, "mailer": {"internal": True}},
+        }
+        check = ns["require_internal_smtp_networks"]
+        check(rendered)
+
+        for name, network in rendered["networks"].items():
+            for value in (False, 1, "true", None):
+                with self.subTest(network=name, internal=value):
+                    network["internal"] = value
+                    with self.assertRaisesRegex(
+                        AssertionError, "Noninternal network refused"
+                    ):
+                        check(rendered)
+            network["internal"] = True
 
     def test_parent_inheritance(self):
         sink = {
