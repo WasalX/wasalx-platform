@@ -59,7 +59,7 @@ export function consumeExpectedTeamActionError(
     message.type() !== "error" ||
     message.location().url !== error.url ||
     !message.text().startsWith("Failed to load resource:") ||
-    message.text().match(/\b(?:409|503)\b/u)?.[0] !== String(error.status)
+    message.text().match(/\b(?:400|409|503)\b/u)?.[0] !== String(error.status)
   ) {
     return false;
   }
@@ -241,6 +241,47 @@ export function registerTeamActionJourneys(
     await email.fill("valid@example.test");
     await expect(send).toBeEnabled();
   });
+
+  for (const field of ["email", "role"] as const) {
+    test(`Team server rejection names the ${field} field`, async ({ page }) => {
+      await page.route(`**${invitationsPath}`, async (route) => {
+        const body = route.request().postDataJSON();
+        if (field === "email") {
+          expect(body.email.length).toBeGreaterThan(320);
+        } else {
+          expect(body.role).toBe("unknown_role");
+        }
+        expectedErrors.set(page, { url: route.request().url(), status: 400 });
+        await route.fulfill({
+          status: 400,
+          json: {
+            code: field === "email" ? "INVITATION_EMAIL_INVALID" : "WORKSPACE_ROLE_INVALID",
+          },
+        });
+      });
+      await openTeam(page, teamData(true));
+      await page
+        .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", { name: t("tenant.team.invite.title") });
+      const email = dialog.getByRole("textbox", { name: t("tenant.team.invite.email") });
+      const role = dialog.getByRole("combobox", { name: t("tenant.team.invite.role") });
+      const send = dialog.getByRole("button", { name: t("tenant.team.invite.send") });
+      if (field === "email") {
+        await email.fill(`${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`);
+      } else {
+        await email.fill("invitee@example.test");
+        await role.evaluate((select) =>
+          (select as HTMLSelectElement).add(new Option("Unknown role", "unknown_role")),
+        );
+        await role.selectOption("unknown_role");
+      }
+      await send.click();
+      await expect(dialog.getByRole("alert")).toContainText(
+        field === "email" ? t("tenant.team.invite.email") : t("tenant.team.invite.role"),
+      );
+    });
+  }
 
   test.describe("Team in the operator's browser time zone", () => {
     const timeZone = "America/New_York";
