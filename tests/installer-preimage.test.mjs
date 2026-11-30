@@ -229,15 +229,7 @@ async function nativeHashFixture(t, [binary, ...prefix] = ["docker"]) {
       const outcome = result.status === null
         ? (result.error?.code ?? result.signal ?? "unknown")
         : `exit=${result.status}`;
-      const stderr = result.stderr ?? "";
-      // Allow only fixed Docker phrases in public logs. Raw output can contain private input.
-      const reasons = stderr.toLowerCase().match(
-        /unable to resolve docker endpoint|context not found|failed to fetch metadata|is not a docker command|cannot connect to the docker daemon|connection refused|permission denied|context deadline exceeded|no such file or directory|no configuration file provided|invalid interpolation format/gu,
-      );
-      const detail = stderr
-        ? `${Buffer.byteLength(stderr)} bytes, sha256=${sha256(stderr)}${reasons ? ` (${[...new Set(reasons)].join("; ")})` : ""}`
-        : "empty";
-      throw new Error(`Docker Compose failed (${outcome}, ${elapsed} ms), stderr ${detail}`);
+      throw new Error(`Docker Compose failed (${outcome}, ${elapsed} ms)`);
     }
     return result.stdout.trim();
   };
