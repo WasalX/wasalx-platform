@@ -378,8 +378,8 @@ jobs:
           persist-credentials: false
       - name: Test disk proof and lease inputs
         run: &test-frozen-disk python3 -I -B scripts/dev-install/test_frozen_disk.py -v
-      - name: Test the D1 install packet seal
-        run: python3 -I -B scripts/dev-install/test_pull_agent.py SealTest
+      - name: Test the DEV handover and install packet seal
+        run: python3 -I -B scripts/dev-install/test_pull_agent.py
       - name: dev-install-dryrun
         run: python3 -I -B scripts/dev-install/test_dryrun.py --container
 

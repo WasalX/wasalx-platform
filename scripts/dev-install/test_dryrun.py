@@ -345,7 +345,7 @@ class DispatchTest(unittest.TestCase):
         prestart_failures = ("wrong-mode", "wrong-network", "inspect-failed", "wrong-current-id")
         scenarios = ("preserve", "reused", "restarted-reused", "stale-target", "nonzero-exit",
                      "reused-nonzero", "missing-attestation", "different-keycloak-id", "old-bootstrap-id",
-                     *prestart_failures)
+                     "valid-preflight", "duplicate-preflight", *prestart_failures)
         for scenario in scenarios:
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 work = Path(directory)
@@ -361,9 +361,12 @@ class DispatchTest(unittest.TestCase):
                 )
                 (work / "run-id").touch()
                 (work / "guard-closed.py").touch()
-                (work / "transfer.sh").touch()
-                (work / "pre-arm-preflight.log").write_text(
-                    f"PRE_ARM_RECREATABILITY=PASS sha256={target} services=keycloak-bootstrap\n"
+                (work / "old-held-readback.py").touch()
+                (work / "transfer.sh").write_text(
+                    'if [[ "$1" == checkout ]]; then echo "GUEST_CHECKOUT=PASS exact_commit_tree_clean=true"; fi\n',
+                    encoding="ascii",
+                )
+                (work / "guest-preflight.log").write_text(
                     f"KEYCLOAK_BOOTSTRAP_NETWORK=PASS keycloak={target} bootstrap={old}\n",
                     encoding="ascii",
                 )
@@ -386,6 +389,13 @@ ssh() {
         true|*'docker info'*) ;;
         hostname) echo fixture.example.test ;;
         *'WASALX_INSTALL_EXPECTED_HOSTNAME='*) echo GUARD_AND_CLOSED=PASS ;;
+        *'sudo -n python3 -I -B -') ;;
+        *'/fixture/guest.py --preflight')
+            marker='NATIVE_PREFLIGHT=PASS stock_bind_mount_readability=true running_dev_state=true'
+            echo "$marker"
+            if [[ "$scenario" == duplicate-preflight ]]; then echo "$marker"; fi
+            echo "KEYCLOAK_BOOTSTRAP_NETWORK=PASS keycloak=$target bootstrap=$old"
+            ;;
         *'docker inspect'*" $target $old")
             if [[ "$scenario" == stale-target ]]; then network="container:$new"; fi
             if [[ -f "$fixture_state/guest-ran" ]]; then
@@ -407,7 +417,7 @@ ssh() {
             printf '%s\n' "$alternate fixture keycloak running 0 $started fixture" \
                 "$new fixture keycloak-bootstrap exited 0 $started container:$alternate preserve-existing"
             ;;
-        *"WASALX_KEYCLOAK_BOOTSTRAP_MODE=preserve-existing WASALX_KEYCLOAK_EXPECTED_CONTAINER_ID=$target "*"--pre-arm-sha256 $target")
+        *"WASALX_KEYCLOAK_BOOTSTRAP_MODE=preserve-existing WASALX_KEYCLOAK_EXPECTED_CONTAINER_ID=$target "*"/fixture/guest.py")
             touch "$fixture_state/guest-ran"
             if [[ "$scenario" == reused || "$scenario" == *-reused || "$scenario" == reused-nonzero ]]; then
                 bootstrap="$old"
@@ -431,12 +441,19 @@ ssh() {
     esac
 }
 export -f ssh docker
-exec bash "$1" install "$2"
+phase=install
+if [[ "$scenario" == *-preflight ]]; then phase=preflight; fi
+exec bash "$1" "$phase" "$2"
 """
                 result = host_step(work, invocation, HERE / "templates" / "dev-guest-phase.sh",
                                    work, scenario, target, old, new, HERE / "keycloak-bootstrap-prestart.sh")
-                self.assertEqual(result.returncode, 0 if scenario in ("preserve", "reused") else 75,
+                self.assertEqual(result.returncode, 0 if scenario in ("preserve", "reused", "valid-preflight") else 75,
                                  (result.stdout, result.stderr))
+                if scenario.endswith("-preflight"):
+                    self.assertFalse((work / "guest-ran").exists())
+                    if scenario == "duplicate-preflight":
+                        self.assertIn("Native preflight must produce exactly one success line.", result.stderr)
+                    continue
                 self.assertEqual((work / "guest-ran").exists(), scenario != "stale-target")
                 self.assertEqual((work / "one-shot-started").exists(),
                                  scenario not in (*prestart_failures, "stale-target", "reused",

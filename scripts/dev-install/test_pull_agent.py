@@ -54,8 +54,9 @@ IMAGES = {
 PRODUCT_REFS = [image["pullReference"] for image in IMAGES.values()]
 RAW = json.dumps({"schemaVersion": 1, "repository": agent.REPO, "platform": "linux/amd64",
                   "commit": COMMIT, "tree": TREE, "publicationComplete": True, "pending": {},
-                  "images": IMAGES}).encode()
+                  "images": IMAGES, "verifiedProvenance": [PRODUCT_DIGEST]}).encode()
 DIGEST = "sha256:" + sha256(RAW).hexdigest()
+RELEASE_AUTHOR = {"login": "github-actions[bot]", "type": "Bot"}
 
 
 class Reply(io.BytesIO):
@@ -68,12 +69,11 @@ class PublicAPI:
     def __init__(self):
         self.requests = []
         self.tag = TAG
+        self.author = RELEASE_AUTHOR
         self.status = "ahead"
-        self.census = "success"
         self.raw = RAW
         self.digest = DIGEST
         self.commit = COMMIT
-        self.nightly = [{}]
         self.compose = f"    image: wasalx/portal:local\n    image: {COMPOSE_REF}\n"
         self.limit = False
 
@@ -103,7 +103,7 @@ class PublicAPI:
         if path == "/releases":
             if request.get_header("If-none-match"):
                 raise HTTPError(request.full_url, 304, "", headers, None)
-            value = [{"tag_name": self.tag, "prerelease": True, "draft": False, "assets": [
+            value = [{"tag_name": self.tag, "prerelease": True, "draft": False, "author": self.author, "assets": [
                 {"name": agent.ASSET, "state": "uploaded", "digest": self.digest}]}]
         elif path == f"/git/ref/tags/{self.tag}":
             value = {"ref": f"refs/tags/{self.tag}", "object": {"sha": "3" * 40, "type": "tag"}}
@@ -111,18 +111,14 @@ class PublicAPI:
             value = {"sha": "3" * 40, "object": {"sha": self.commit, "type": "commit"}}
         elif path == f"/compare/{self.commit}...main":
             value = {"status": self.status, "base_commit": {"sha": self.commit, "commit": {"tree": {"sha": TREE}}}}
-        elif path in {"/actions/workflows/ci.yml/runs", "/actions/workflows/nightly-install.yml/runs"}:
-            ci = "/ci.yml/" in path
-            if not ci:
-                assert url.query == f"event=push&branch={self.tag}&head_sha={self.commit}&per_page=1"
-            run = {"head_sha": self.commit, "status": "completed", "conclusion": "success", "id": 1 if ci else 2,
-                   "run_attempt": 1 if ci else 4, "head_branch": "main" if ci else self.tag,
-                   "head_repository": {"full_name": agent.REPO}, "event": "push"}
-            value = {"workflow_runs": [run | overrides for overrides in ([{}] if ci else self.nightly)]}
-        elif path in {"/actions/runs/1/attempts/1/jobs", "/actions/runs/2/attempts/4/jobs"}:
-            value = {"jobs": [{"name": "publish / Image digest manifest" if "/1/" in path else "nightly-install",
-                               "head_sha": self.commit, "conclusion": "success",
-                               "steps": [{"name": agent.CENSUS, "conclusion": self.census}]}]}
+        elif path == "/actions/workflows/ci.yml/runs":
+            assert url.query == f"head_sha={self.commit}&status=success&per_page=10&event=push&branch=main"
+            value = {"workflow_runs": [{"head_sha": self.commit, "status": "completed", "conclusion": "success",
+                                       "id": 1, "run_attempt": 1, "head_branch": "main",
+                                       "head_repository": {"full_name": agent.REPO}, "event": "push"}]}
+        elif path == "/actions/runs/1/attempts/1/jobs":
+            value = {"jobs": [{"name": "publish / Image digest manifest", "head_sha": self.commit,
+                               "conclusion": "success"}]}
         elif path in {"/contents/compose.yaml", "/contents/compose.full.yaml"}:
             assert url.query == f"ref={COMMIT}"
             assert request.get_header("Accept") == "application/vnd.github.raw+json"
@@ -266,11 +262,10 @@ class PullTest(unittest.TestCase):
                        "trusted_root_sha256": sha256(original_root).hexdigest()}
 
     def tick(self):
-        agent.tick(agent.GitHub(self.fake.open), self.outbox, self.work, self.config)
+        agent.tick(agent.GitHub(self.fake.open), self.outbox, self.work)
 
     def make_offer(self, tag=TAG):
-        return agent.handover(agent.GitHub(self.fake.open), tag, COMMIT, TREE, DIGEST,
-                              {"run_id": 2, "attempt": 4, "census": "PASS"}, PRODUCT_REFS)
+        return agent.handover(agent.GitHub(self.fake.open), tag, COMMIT, TREE, DIGEST, PRODUCT_REFS)
 
     def records(self):
         return sorted(self.directory.glob("*.json"))
@@ -293,7 +288,7 @@ class PullTest(unittest.TestCase):
         record = json.loads(self.records()[0].read_bytes())
         self.assertEqual((record["tag"], record["commit"], record["tree"], record["release_asset_digest"]),
                          (TAG, COMMIT, TREE, DIGEST))
-        self.assertEqual(record["nightly"], {"run_id": 2, "attempt": 4, "census": "PASS"})
+        self.assertNotIn("nightly", record)
         self.assertEqual(record["counts"], {"product": 21, "compose": 1})
         self.assertEqual([row["ref"] for row in record["refs"]], sorted(PRODUCT_REFS + [COMPOSE_REF]))
         by_ref = {row["ref"]: row for row in record["refs"]}
@@ -343,25 +338,6 @@ class PullTest(unittest.TestCase):
             f"quay.io/vendor/image@{COMPOSE_DIGEST}", f"vendor/image@{COMPOSE_DIGEST}",
         ]))
 
-    def test_only_latest_tag_push_with_successful_census_qualifies(self):
-        cases = {
-            "no tag run": ([], "success"),
-            "scheduled": ([{"event": "schedule", "head_branch": "main"}], "success"),
-            "manual": ([{"event": "workflow_dispatch"}], "success"),
-            "red latest with older green": ([{"conclusion": "failure"}, {}], "success"),
-            "still running": ([{"status": "in_progress"}], "success"),
-            "wrong branch": ([{"head_branch": "main"}], "success"),
-            "wrong commit": ([{"head_sha": MOVED}], "success"),
-            "census skipped": ([{}], "skipped"),
-        }
-        with patch.object(agent, "verify") as verify:
-            for reason, (nightly, census) in cases.items():
-                with self.subTest(reason=reason), self.assertRaises(agent.Pending):
-                    self.fake.nightly, self.fake.census = nightly, census
-                    self.tick()
-            verify.assert_not_called()
-        self.assertEqual(self.records(), [])
-
     def test_discovery_refuses_mismatched_refs_and_tree_identity(self):
         tag_ref = {"ref": f"refs/tags/{TAG}", "object": {"type": "tag", "sha": TREE}}
         detail = {"sha": TREE, "object": {"type": "commit", "sha": COMMIT}}
@@ -382,20 +358,18 @@ class PullTest(unittest.TestCase):
 
     def test_discovery_refuses_unbound_run_and_job_metadata(self):
         run = {"id": 2, "run_attempt": 4, "head_sha": COMMIT, "status": "completed", "conclusion": "success",
-               "head_repository": {"full_name": agent.REPO}, "event": "push", "head_branch": TAG}
-        job = {"name": "nightly-install", "head_sha": COMMIT, "conclusion": "success",
-               "steps": [{"name": agent.CENSUS, "conclusion": "success"}]}
+               "head_repository": {"full_name": agent.REPO}, "event": "push", "head_branch": "main"}
+        job = {"name": "publish / Image digest manifest", "head_sha": COMMIT, "conclusion": "success"}
         cases = (
             (run | {"head_repository": {"full_name": "fixture/foreign"}}, [job]),
             (run | {"id": 0}, [job]), (run | {"run_attempt": True}, [job]),
             (run, [job, job]), (run, [job | {"name": "other"}]),
             (run, [job | {"head_sha": MOVED}]), (run, [job | {"conclusion": "failure"}]),
-            (run, [job | {"steps": [{"name": "other", "conclusion": "success"}]}]),
         )
         for row, jobs in cases:
             with self.subTest(run=row, jobs=jobs), self.assertRaises(agent.Pending):
                 api = Mock(json=Mock(side_effect=[{"workflow_runs": [row]}, {"jobs": jobs}]))
-                agent.successful_steps(api, "nightly-install.yml", COMMIT, job["name"], tag=TAG)
+                agent.require_main_publication(api, COMMIT)
 
     def test_discovery_skips_unavailable_or_ambiguous_release_assets(self):
         asset = {"name": agent.ASSET, "state": "uploaded", "digest": DIGEST}
@@ -405,7 +379,7 @@ class PullTest(unittest.TestCase):
         ):
             with self.subTest(label=label):
                 self.assertIsNone(agent.release_asset({"assets": assets}))
-        release = {"tag_name": TAG, "prerelease": True, "draft": False, "assets": [asset]}
+        release = {"tag_name": TAG, "prerelease": True, "draft": False, "author": RELEASE_AUTHOR, "assets": [asset]}
         for change in ({"prerelease": False}, {"draft": True}, {"assets": []}):
             with (self.subTest(change=change),
                   patch.object(agent, "cache_releases", return_value=[release | change]),
@@ -416,7 +390,7 @@ class PullTest(unittest.TestCase):
               patch.object(agent, "tag_commit") as tag_commit, self.assertRaises(agent.RateLimit)):
             api = agent.GitHub(self.fake.open)
             api.remaining = 12
-            agent.tick(api, self.outbox, self.work, self.config)
+            agent.tick(api, self.outbox, self.work)
         tag_commit.assert_not_called()
 
     def test_public_requests_bound_redirects_response_size_and_budget(self):
@@ -511,15 +485,25 @@ class PullTest(unittest.TestCase):
         self.assertIn(b"hosted source commit mismatch", result.exception.stderr)
         self.assertEqual(self.records(), [])
 
-    def test_rotated_trusted_root_alerts_without_advancing_receipt_chain(self):
-        self.outbox.add(self.make_offer("v1.2.3-rc.0"))
-        previous = self.records()[0].read_bytes()
-        self.trusted_root.write_bytes(b'{"root":"rotated"}')
-        stderr = io.StringIO()
-        with redirect_stderr(stderr):
-            self.assertEqual(self.run_main(self.config), 1)
-        self.assertEqual(stderr.getvalue(), "<3>REPORT_TRUST_ROOT_MISMATCH: Re-pin Sigstore trust via TUF\n")
-        self.assertEqual([path.read_bytes() for path in self.records()], [previous])
+    def test_handover_refuses_a_release_by_another_author(self):
+        with patch.object(agent, "verify") as verify:
+            for author in ({"login": "other-release[bot]", "type": "Bot"}, {"login": "operator", "type": "User"}, None):
+                with self.subTest(author=author), self.assertRaises(agent.Pending):
+                    (self.work / "releases.json").unlink(missing_ok=True)
+                    self.fake.author = author
+                    self.tick()
+            verify.assert_not_called()
+        self.assertEqual(self.records(), [])
+        self.assertFalse(any("/releases/download/" in req.full_url for req in self.fake.requests))
+
+    def test_handover_refuses_a_release_asset_without_provenance_coverage(self):
+        manifest = json.loads(self.fake.raw)
+        manifest["verifiedProvenance"] = []
+        self.fake.raw = agent.json_bytes(manifest)
+        self.fake.digest = agent.content_digest(self.fake.raw)
+        with patch.object(agent, "TOOLS", HERE), self.assertRaises(subprocess.CalledProcessError):
+            self.tick()
+        self.assertEqual(self.records(), [])
 
     def test_product_verification_failure_alerts_without_creating_handover(self):
         stderr = io.StringIO()
@@ -557,7 +541,7 @@ class PullTest(unittest.TestCase):
         with patch.object(agent, "verify") as verify:
             self.assertEqual(self.run_main([]), 1)
             self.assertEqual(self.run_main(self.config | {"mode": "unattended"}), 1)
-            self.assertEqual(self.run_main({key: val for key, val in self.config.items() if key != "cosign"}), 1)
+            self.assertEqual(self.run_main({}), 1)
             self.assertEqual(self.run_main(self.config, self.work / "missing-key"), 1)
             for tag in (TAG, "v1.2.3-rc.2", "v1.2.3-rc.3"):
                 self.outbox.add(self.make_offer(tag))
@@ -588,7 +572,7 @@ class PullTest(unittest.TestCase):
         self.outbox.add(self.make_offer())
         record = json.loads(self.records()[0].read_bytes())
         agent.validate_handover(record)
-        for parent in (None, "nightly", "receipt", "signer", "counts", "refs"):
+        for parent in (None, "receipt", "signer", "counts", "refs"):
             altered = deepcopy(record)
             target = altered if parent is None else altered[parent]
             if parent == "refs":
@@ -641,8 +625,7 @@ class PullTest(unittest.TestCase):
             ((), "tag", "v1.2.3"), ((), "tag", None), ((), "commit", "bad"), ((), "tree", "bad"),
             ((), "refs", {}), ((), "refs", tuple(record["refs"])), ((), "counts", []),
             (("refs", 0), "mediaType", 1), (("refs", -1), "origin", "external"),
-            (("counts",), "compose", True), (("nightly",), "run_id", True),
-            (("nightly",), "run_id", 0), (("nightly",), "attempt", 0), (("nightly",), "census", "HOLD"),
+            (("counts",), "compose", True),
             (("receipt",), "seq", 0), (("receipt",), "prev_hash", "bad"),
             (("receipt",), "produced_utc", "invalid"), (("signer",), "alg", "rsa"),
             (("signer",), "key_id", "fake"), ((), "signature", 7),
@@ -815,8 +798,7 @@ class SealTest(unittest.TestCase):
         self.allowed = self.work / "allowed-signers"
         self.allowed.write_bytes(b"wasalx-dev-pull " + self.pull_key.with_suffix(".pub").read_bytes())
         manifest = RAW.replace(COMMIT.encode(), self.commit.encode()).replace(TREE.encode(), self.tree.encode())
-        offer = agent.handover(agent.GitHub(PublicAPI().open), TAG, COMMIT, TREE, agent.content_digest(manifest),
-                               {"run_id": 2, "attempt": 4, "census": "PASS"}, PRODUCT_REFS)
+        offer = agent.handover(agent.GitHub(PublicAPI().open), TAG, COMMIT, TREE, agent.content_digest(manifest), PRODUCT_REFS)
         outbox = self.work / "handover-outbox"
         with patch.object(agent, "stamp", return_value="2000-01-01T00:00:00Z"):
             agent.Outbox(outbox, self.pull_key).add(offer | {"commit": self.commit, "tree": self.tree})
@@ -827,9 +809,6 @@ class SealTest(unittest.TestCase):
         self.stage_checksums()
         original = b"[Service]\n"
         (self.job / "original-dropin.conf").write_bytes(original)
-        (self.job / "restore-proof.json").write_bytes(b'{"result":"PASS"}')
-        (self.job / "host-export.json").write_bytes(b'{"result":"PASS"}')
-        (self.job / "host-staging.log").write_bytes(b"2000-01-01T00:00:00Z HOST_STAGING_PASS images=21\n")
         self.host = self.work / "host-identity.json"
         identity = json.loads((HERE / "fixtures/host-identity.example.json").read_bytes())
         self.record = self.work / "custody/dev-step.run"
@@ -919,8 +898,6 @@ class SealTest(unittest.TestCase):
                 manifest = self.staging / "images-manifest.json"
                 manifest.write_bytes(manifest.read_bytes() + b"\n")
                 self.stage_checksums()
-            case "stage pass":
-                (self.job / "host-staging.log").write_bytes(b"2000-01-01T00:00:00Z HOST_STAGING_HOLD\n")
             case "original drop-in":
                 (self.job / "original-dropin.conf").write_bytes(b"[Service]\nNice=5\n")
             case "host identity mode":
@@ -937,8 +914,6 @@ class SealTest(unittest.TestCase):
                 self.source.chmod(0o750)
             case "allowed signers mode":
                 self.allowed.chmod(0o664)
-            case "evidence file mode":
-                (self.job / "restore-proof.json").chmod(0o664)
             case "lease receipt mode":
                 receipt = self.work / "lease.raw"
                 receipt.write_bytes(b"fixture lease\n")
@@ -951,8 +926,6 @@ class SealTest(unittest.TestCase):
                 alias = self.work / "alias"
                 alias.symlink_to(self.work, target_is_directory=True)
                 self.args += ["--job", alias / self.job.name]
-            case "empty restore proof":
-                (self.job / "restore-proof.json").write_bytes(b"")
             case "seal key mode":
                 self.key.chmod(0o640)
             case "same signing key":
@@ -992,12 +965,12 @@ class SealTest(unittest.TestCase):
             "fd unlocked": "HOLD_DEV_STEP_DESCRIPTOR",
             "unresolved run": "HOLD_DEV_STEP_UNRESOLVED run_id=20000101T000001Z",
         }
-        for case in (*lock_holds, "release manifest", "stage pass", "original drop-in", "seal key mode",
+        for case in (*lock_holds, "release manifest", "original drop-in", "seal key mode",
                      "same signing key", "installed kit", "canonical handover", "handover signature",
                      "handover digest", "stage checksums", "candidate commit", "host identity mode",
                      "guest identity mode", "output parent mode", "job mode", "staging mode", "source mode",
-                     "allowed signers mode", "evidence file mode", "lease receipt mode", "noncanonical job",
-                     "empty restore proof", "handover schema"):
+                     "allowed signers mode", "lease receipt mode", "noncanonical job",
+                     "handover schema"):
             with self.subTest(case=case):
                 self.prepare()
                 result = self.reject_case(case)
@@ -1035,7 +1008,7 @@ class SealTest(unittest.TestCase):
 
     def test_packet_readback_refuses_a_checksum_mismatch(self):
         self.prepare()
-        (self.job / "SHA256SUMS").write_text(f"{'0' * 64}  restore-proof.json\n", encoding="ascii")
+        (self.job / "SHA256SUMS").write_text(f"{'0' * 64}  verified.json\n", encoding="ascii")
         with self.assertRaises(subprocess.CalledProcessError):
             self.local["verify_packet"](self.job, "SHA256SUMS")
 
@@ -1099,10 +1072,11 @@ def live():
         reason = "anonymous API did not bind the publication to main"
         tree = agent.main_tree(api, commit)
         reason = "cannot prepare the pinned Sigstore root"
-        config = {"cosign": args.cosign, "trusted_root": args.trust,
-                  "trusted_root_sha256": sha256(args.trust.read_bytes()).hexdigest()}
+        trust_sha = sha256(args.trust.read_bytes()).hexdigest()
         command, reason = "node scripts/dev-install/pull-verify.mjs", "cannot verify the main publication signatures"
-        refs = agent.verify(args.manifest, commit, tree, config, staged=True)
+        refs = json.loads(subprocess.check_output(
+            ["node", HERE / "pull-verify.mjs", args.manifest, commit, tree, args.cosign, args.trust, trust_sha, "--staged"],
+            stdin=subprocess.DEVNULL, env=agent.command_env(args.manifest.parent), timeout=300))
         command, reason = LIVE_COMMAND, "cannot validate the publication's Compose image references"
         compose = agent.compose_refs(api, commit, refs)
         print(f"PR_TOOLING={args.candidate} SIGNED_MAIN_PUBLICATION={commit} PRODUCT={len(refs)} COMPOSE={len(compose)} ANONYMOUS_API_GHCR_SIGSTORE=PASS")
@@ -1120,7 +1094,7 @@ def live():
         reason += " (network request failed or timed out)"
     except OSError as error:
         reason += f" (OS error {error.errno})"
-    except (agent.Pending, agent.TrustedRootMismatch, ValueError, TypeError, KeyError):
+    except (agent.Pending, ValueError, TypeError, KeyError):
         pass
     print(f"command={command} exit={exit_code} reason={reason}", file=sys.stderr)
     return exit_code

@@ -192,6 +192,26 @@ This stage does not qualify live provider behavior, operator acceptance or
 production release. Legacy release-bundle, assisted and
 historical evidence contracts are unchanged.
 
+### Non-production admission
+
+Use the `images-manifest.json` asset published by the release-candidate workflow
+and bind it to the release asset's SHA-256. Use the same manifest bytes and digest
+for every hosted stage. DEV obtains these from its signed handover. For staging,
+select `--target stg` for the hosted stages. The live DEV project selects DEV
+automatically. Both targets use the release manifest's complete list of product
+digests verified by GitHub CLI with the publication workflow and source commit
+pinned. Omit `--hosted-trusted-root` on these targets.
+
+Admission reads the existing control API migration ledger in a read-only
+transaction. The ledger must identify an exact, nonempty prefix of the migrations
+in the admitted control API image. Admission checks only later migration files.
+The candidate's [reviewed migration ledger](../../scripts/release/migration-reviewed.json)
+records each filename, SHA-256, and destructive flag. Admission is held if the
+revision is missing or inconsistent, or if a pending file is unlisted, has a
+SHA-256 mismatch, or is marked destructive. Replacement rechecks the ledger
+before applying changes.
+A first staging install without a migration ledger is refused until a fresh-install rule is defined.
+
 ### Pre-staged registry installs
 
 Run the existing verify-only gate and transfer the signed evidence as described

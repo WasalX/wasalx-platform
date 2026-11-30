@@ -101,6 +101,29 @@ export async function assertRepositoryBindMountsReadable(context) {
   assert.equal(failures.length, 0, `repository bind-mount readability refusal: ${failures.join("; ")}`);
 }
 
+export function assertReviewedMigrations(migrations, entries, { pendingOnly = false } = {}) {
+  assert.ok(Array.isArray(entries), "invalid reviewed migration ledger");
+  const reviewed = new Map();
+  for (const entry of entries) {
+    const { file, sha256: checksum, destructive } = entry ?? {};
+    assert.ok(typeof file === "string" && /^\d{4}_[a-z0-9_]+\.sql$/u.test(file)
+      && typeof checksum === "string" && /^[0-9a-f]{64}$/u.test(checksum)
+      && typeof destructive === "boolean", `invalid reviewed migration entry: ${file}`);
+    assert.ok(!reviewed.has(file), `duplicate reviewed migration entry: ${file}`);
+    reviewed.set(file, entry);
+  }
+  for (const { name, checksum_sha256 } of migrations) {
+    const entry = reviewed.get(name);
+    assert.ok(entry, `${name}: unlisted in reviewed migration ledger`);
+    assert.equal(entry.sha256, checksum_sha256, `${name}: reviewed migration SHA-256 mismatch`);
+    if (pendingOnly) assert.ok(!entry.destructive, `${name}: flagged destructive in reviewed migration ledger`);
+    reviewed.delete(name);
+  }
+  if (!pendingOnly) {
+    assert.equal(reviewed.size, 0, `reviewed migration files missing: ${[...reviewed.keys()].join(", ")}`);
+  }
+}
+
 // Inspect immutable image bytes without application credentials or network access.
 export async function verifyMigrationInputs(context, imageId) {
   const execute = context.command ?? run;
@@ -144,18 +167,29 @@ export async function verifyMigrationInputs(context, imageId) {
     "label=com.docker.compose.service=postgres"], context.environment)).split(/\s+/u).filter(Boolean);
   assert.ok(ids.length <= 1, "ambiguous migration database");
   if (!ids.length) {
+    assert.ok(!context.target, "cannot determine the target migration revision without postgres");
     assert.ok(!context.requireCompleteMigrationLedger, "complete DEV migration ledger requires postgres");
     return; // Default fresh installation remains owned by migrate.ts.
   }
   const query = async (sql) => execute("docker", ["exec", ids[0], "psql", "-U", "wasalx", "-d", "wasalx",
     "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-c", `BEGIN READ ONLY; ${sql}; COMMIT;`], context.environment);
   if (!(await query("SELECT to_regclass('public.wasalx_schema_migrations')"))) {
+    assert.ok(!context.target, "cannot determine the target migration revision without its ledger");
     assert.ok(!context.requireCompleteMigrationLedger, "complete DEV migration ledger requires its installed table");
     return;
   }
   const ledger = JSON.parse(await query("SELECT coalesce(json_agg(json_build_object('name',name,'checksum_sha256',checksum_sha256) ORDER BY name),'[]') FROM public.wasalx_schema_migrations"));
   if (context.requireCompleteMigrationLedger) assert.deepEqual(ledger,
     packaged.map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })), "DEV migration ledger is not the complete exact candidate");
+  if (context.target) {
+    assert.ok(ledger.length > 0, "target migration revision is missing");
+    assert.deepEqual(ledger, packaged.slice(0, ledger.length).map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })),
+      "target migration ledger is not an exact candidate prefix");
+    const reviewed = JSON.parse(await execute("git", ["show",
+      `${context.candidateSha}:scripts/release/migration-reviewed.json`], context.environment));
+    assertReviewedMigrations(packaged.slice(ledger.length), reviewed, { pendingOnly: true });
+    return;
+  }
   // Check historical bytes, not clean-install/boundary policy (owned by migrate.ts).
   for (const row of ledger.filter(({ name }) => /^\d{4}_/u.test(name))) {
     assert.equal(packaged.find(({ name }) => name === row.name)?.checksum_sha256,
@@ -530,11 +564,16 @@ export async function executeStage(action, context) {
     return 0;
   }
   if (action === "admit-hosted") {
+    if (context.target) {
+      const migrationImage = hosted.images.find(({ id }) => id === "control-api");
+      assert.ok(model.services.migrate && migrationImage, "migration image missing from hosted candidate plan");
+      await verifyMigrationInputs(context, migrationImage.imageId);
+    }
     await verifyDependencies();
     const preserved = await preserveReplacement(context);
     await writeArtifactState(context, { schemaVersion: 1, kind: "compose-hosted-image-admission",
       candidateSha, candidateTree, project, catalogSha256: context.catalogSha256,
-      hostedImagesSha256: context.hostedImagesSha256, trustedRootSha256: hosted.trustedRootSha256,
+      hostedImagesSha256: context.hostedImagesSha256, trustedRootSha256: hosted.trustedRootSha256, target: context.target,
       publisher: hosted.publisher, issuer: hostedIssuer,
       modelSha256: devValueDigest(model), model, plan, state: "PASS",
       preimage: { sha256: preserved.sha256, transactionId: preserved.snapshot.transactionId },
@@ -805,6 +844,7 @@ async function main() {
   let rollbackSafetyFile; let rollbackSafetySha256;
   let hostedImages; let hostedImagesSha256; let hostedTrustedRoot;
   let rehearsalMain;
+  let staging = false;
   let localRegistry;
   let devSkipPublicWebhookPreflight = false;
   let devFreshHeld = false; let devSimulator = false;
@@ -818,6 +858,9 @@ async function main() {
         if (flag === "--hosted-images") { assert.equal(hostedImages, undefined); hostedImages = value; }
         else { assert.equal(hostedTrustedRoot, undefined); hostedTrustedRoot = value; }
       }
+    } else if (extra[i] === "--target") {
+      assert.ok(!staging && extra[++i] === "stg", "explicit target must be stg");
+      staging = true;
     } else if (extra[i] === "--local-registry") {
       assert.equal(localRegistry, undefined);
       localRegistry = extra[++i];
@@ -870,7 +913,11 @@ async function main() {
     "simulator replacement requires --dev-fresh-held");
   const overlay = devWebhookPreflightOverlay({ project, rehearsalMain, devSkipPublicWebhookPreflight });
   assert.equal(Boolean(hostedImages), Boolean(hostedImagesSha256), "hosted inventory hash required");
-  assert.equal(Boolean(hostedImages), Boolean(hostedTrustedRoot), "separate trusted Sigstore root required");
+  const target = hostedImages ? (staging ? "stg" : project === "wasalx-live" ? "dev" : undefined) : undefined;
+  assert.ok(!staging || hostedImages || action === "preflight", "staging requires hosted images");
+  assert.ok(!staging || project !== "wasalx-live", "staging cannot use the live DEV project");
+  assert.ok(!hostedTrustedRoot || hostedImages, "trusted Sigstore root requires hosted images");
+  assert.ok(!hostedImages || target || hostedTrustedRoot, "separate trusted Sigstore root required");
   assert.ok(!["verify-hosted", "admit-hosted"].includes(action) || hostedImages, "hosted admission inventory required");
   assert.ok(!hostedImages || !["build", "qualify"].includes(action), "hosted admission requires separate stages");
   assert.equal(Boolean(rollbackSafetyFile), Boolean(rollbackSafetySha256), "rollback safety digest binding is required");
@@ -913,7 +960,7 @@ async function main() {
     assert.equal(run("git", ["status", "--porcelain=v1", "--untracked-files=all"], process.env), "", "candidate checkout is dirty");
     const catalog = JSON.parse(await readFile(resolve(repository, "release/installer-images.json"), "utf8"));
     await executeStage(action, { candidateSha, candidateTree, catalog, plan: catalog.images,
-      hostedImages, hostedImagesSha256, hostedTrustedRoot, environment: process.env });
+      hostedImages, hostedImagesSha256, hostedTrustedRoot, target, environment: process.env });
     // verify-hosted never takes the stage lock, so this is its only print; Compose stages print after the lock below.
     if (devSkipPublicWebhookPreflight) process.stderr.write("public webhook preflight skipped by DEV option\n");
     process.stdout.write("hosted inputs verified; no images loaded or tagged\n");
@@ -985,7 +1032,7 @@ async function main() {
     try {
       const exit = await executeStage(stage, { plan, candidateSha, candidateTree, environment, composeArguments,
         buildContext, buildContextSha256, catalog, catalogSha256: sha256(catalogBytes), rollbackSafetyFile, rollbackSafetySha256,
-        hostedImages, hostedImagesSha256, hostedTrustedRoot, imageSource, localRegistry,
+        hostedImages, hostedImagesSha256, hostedTrustedRoot, imageSource, localRegistry, target,
         devSkipPublicWebhookPreflight, devFreshHeld, devSimulator,
         project, envFile, repository, capturePreimage: rest.includes("--capture-preimage"),
         privateDirectory: resolve(homedir(), `.local/state/wasalx-compose/${candidateSha}/${project}`),

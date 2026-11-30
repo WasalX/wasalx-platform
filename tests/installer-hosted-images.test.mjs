@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess, { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import cosignPin from "../scripts/release/cosign-pin.json" with { type: "json" };
 import { assertLocalRegistry, hostedIssuer, localRegistryReference, verifyHostedImages } from "../scripts/release/installer-hosted-images.mjs";
 import { artifactPath, preimagePath, preserveReplacement, readBoundArtifacts, sha256 } from "../scripts/release/installer-artifacts.mjs";
-import { createCandidatePlan, executeStage, run } from "../scripts/release/installer-stages.mjs";
+import { assertReviewedMigrations, createCandidatePlan, executeStage, run } from "../scripts/release/installer-stages.mjs";
 import { localRegistryOverlay } from "../scripts/release/installer-stack.mjs";
 
 const catalog = JSON.parse(await readFile(new URL("../release/installer-images.json", import.meta.url)));
@@ -116,7 +116,7 @@ test("fresh held smoke keeps the registry and simulator flags, and replace refus
   await assert.rejects(readFile(join(context.directory, `replacement-started-${context.project}.json`)), { code: "ENOENT" });
 });
 
-async function fixture(t) {
+async function fixture(t, { withMigrations = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "hosted-admission-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const repository = join(root, "source"), directory = join(root, "evidence"), privateDirectory = join(root, "private");
@@ -126,6 +126,9 @@ async function fixture(t) {
     hostedImages: join(root, "images-manifest.json"), hostedTrustedRoot: join(root, "trusted-root.json"),
     model: { services: { portal: { image: "wasalx/portal:local", build: { context: repository, dockerfile: "Dockerfile.portal" } } } },
     composeArguments: ["compose", "--project-name", "fixture"] };
+  if (withMigrations) context.model.services.migrate = {
+    image: "wasalx/control-api:local", build: { dockerfile: context.catalog.images.find(({ id }) => id === "control-api").dockerfile },
+  };
   context.plan = createCandidatePlan(catalog, context.model);
   await writeFile(context.hostedTrustedRoot, "synthetic trusted root");
   const inventory = { schemaVersion: 1, repository: "WasalX/wasalx-platform", platform: "linux/amd64",
@@ -339,7 +342,9 @@ test("verify-only checks the complete catalog without Docker, preimages or an ad
 });
 
 test("verify-hosted reports the DEV webhook preflight skip without running Docker", async t => {
-  const { context } = await fixture(t);
+  const { context, inventory, save } = await fixture(t);
+  inventory.verifiedProvenance = Object.values(inventory.images).map(row => row.digest).sort();
+  await save();
   const script = fileURLToPath(new URL("../scripts/release/installer-stages.mjs", import.meta.url));
   const preload = `
     import assert from "node:assert/strict";
@@ -364,7 +369,7 @@ test("verify-hosted reports the DEV webhook preflight skip without running Docke
   const result = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`,
     "--", script, "verify-hosted", "--env-file", join(context.repository, "install.env"), "--project-name", "wasalx-live",
     "--hosted-images", context.hostedImages, "--hosted-images-sha256", context.hostedImagesSha256,
-    "--hosted-trusted-root", context.hostedTrustedRoot, "--dev-skip-public-webhook-preflight"],
+    "--dev-skip-public-webhook-preflight"],
   { env, encoding: "utf8", timeout: 10_000, windowsHide: true });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0);
@@ -582,4 +587,82 @@ test("local build refuses a pinned dependency inspection failure without pulling
   });
   await assert.rejects(executeStage("build", f.context), /permission denied/u);
   assert.ok(f.calls.every(({ args }) => args[0] !== "pull"));
+});
+
+test("DEV and staging admit only the exact verified digests and safe pending migrations", async t => {
+  for (const target of ["dev", "stg"]) {
+    await t.test(target, async t => {
+      const { context, inventory, save, calls } = await fixture(t, { withMigrations: true });
+      const names = ["0001_applied.sql", "0002_pending.sql"];
+      const migrations = names.map((name, i) => ({ name, blob: String(i + 1).repeat(40), checksum_sha256: String(i + 1).repeat(64) }));
+      const applied = [migrations[0]].map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 }));
+      let ledger = applied;
+      const reviewed = [{ file: names[0], sha256: migrations[0].checksum_sha256, destructive: true }];
+      const fake = context.command;
+      Object.assign(context, {
+        target, hostedTrustedRoot: undefined,
+        command: async (name, args) => {
+          assert.ok(!["gh", "cosign"].includes(name), "receiving host must use the verified manifest");
+          if (name === "git" && args[0] === "ls-tree") {
+            return migrations.map(row => "100644 blob " + row.blob + "\tservices/control-api/migrations/" + row.name).join("\n");
+          }
+          if (name === "git" && args[0] === "show") {
+            assert.deepEqual(args, ["show", candidateSha + ":scripts/release/migration-reviewed.json"]);
+            return JSON.stringify(reviewed);
+          }
+          assert.notEqual(name, "git", "admission only reads the candidate tree and reviewed migration ledger");
+          if (name === "docker" && args[0] === "run") return JSON.stringify(migrations);
+          if (name === "docker" && args[0] === "ps" && args.includes("label=com.docker.compose.service=postgres")) return "database";
+          if (name === "docker" && args[0] === "exec") {
+            assert.match(args.at(-1), /^BEGIN READ ONLY;/u);
+            return args.at(-1).includes("to_regclass") ? "wasalx_schema_migrations" : JSON.stringify(ledger);
+          }
+          return fake(name, args);
+        },
+      });
+      const admit = () => executeStage("admit-hosted", context);
+      await assert.rejects(admit(), /provenance does not cover/u);
+      assert.equal(calls.length, 0);
+      const digests = Object.values(inventory.images).map(row => row.digest).sort();
+      inventory.verifiedProvenance = digests.slice(1);
+      await save();
+      await assert.rejects(admit(), /provenance does not cover/u);
+      inventory.verifiedProvenance = digests;
+      await save();
+      await assert.rejects(admit(), /0002_pending\.sql: unlisted in reviewed migration ledger/u);
+      await assert.rejects(readFile(artifactPath(context)), { code: "ENOENT" });
+      ledger = [];
+      await assert.rejects(admit(), /target migration revision is missing/u);
+      ledger = [{ ...applied[0], name: names[1] }];
+      await assert.rejects(admit(), /ledger is not an exact candidate prefix/u);
+      ledger = applied;
+      reviewed.push({ file: names[1], sha256: "3".repeat(64), destructive: false });
+      await assert.rejects(admit(), /0002_pending\.sql: reviewed migration SHA-256 mismatch/u);
+      Object.assign(reviewed[1], { sha256: migrations[1].checksum_sha256, destructive: true });
+      await assert.rejects(admit(), /0002_pending\.sql: flagged destructive in reviewed migration ledger/u);
+      reviewed[1].destructive = false;
+      assert.equal(await admit(), 0);
+      assert.equal((await readBoundArtifacts(context)).manifest.target, target);
+    });
+  }
+});
+
+test("the reviewed migration ledger covers every committed control API migration", async () => {
+  const directory = new URL("../services/control-api/migrations/", import.meta.url);
+  const names = (await readdir(directory)).filter(name => name.endsWith(".sql"));
+  const migrations = await Promise.all(names.map(async name => ({
+    name, checksum_sha256: sha256(await readFile(new URL(name, directory))),
+  })));
+  const reviewed = JSON.parse(await readFile(new URL("../scripts/release/migration-reviewed.json", import.meta.url)));
+  assertReviewedMigrations(migrations, reviewed);
+});
+
+test("reviewed migration coverage rejects missing files, duplicates and invalid flags", () => {
+  const entry = { file: "0001_fixture.sql", sha256: sha256("SELECT 1;\n"), destructive: true };
+  const migrations = [{ name: entry.file, checksum_sha256: entry.sha256 }];
+  assertReviewedMigrations(migrations, [entry]);
+  assert.throws(() => assertReviewedMigrations([], [entry]), /reviewed migration files missing: 0001_fixture\.sql/u);
+  assert.throws(() => assertReviewedMigrations(migrations, [entry, entry]), /duplicate reviewed migration entry: 0001_fixture\.sql/u);
+  assert.throws(() => assertReviewedMigrations(migrations, [{ ...entry, destructive: "false" }]),
+    /invalid reviewed migration entry: 0001_fixture\.sql/u);
 });

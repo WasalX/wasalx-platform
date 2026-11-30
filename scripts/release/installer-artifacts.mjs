@@ -297,7 +297,10 @@ export async function readBoundArtifacts(context, { allowPartial = false, replac
   if (hosted) {
     assert.equal(manifest.state, "PASS");
     assert.equal(manifest.publisher, hosted.publisher); assert.equal(manifest.issuer, hostedIssuer);
-    assert.equal(manifest.trustedRootSha256, sha256(await readFile(context.hostedTrustedRoot)), "hosted trust root changed");
+    assert.equal(manifest.target, context.target, "hosted admission target changed");
+    if (!context.target) {
+      assert.equal(manifest.trustedRootSha256, sha256(await readFile(context.hostedTrustedRoot)), "hosted trust root changed");
+    }
     assert.equal(manifest.buildContextAlgorithm, undefined, "hosted admission is not a local build receipt");
   } else assert.equal(manifest.buildContextAlgorithm, "sha256-git-archive-tar-v1");
   assert.deepEqual(manifest.images.map(({ id, dockerfile, reference }) => ({ id, dockerfile, reference })), context.plan,
@@ -310,7 +313,9 @@ export async function readBoundArtifacts(context, { allowPartial = false, replac
       assert.equal(image.sourceReference, row.pullReference); assert.equal(image.manifestDigest, row.digest);
       assert.equal(image.configDigest, row.configDigest);
       assert.ok([row.digest, row.configDigest].includes(image.imageId), "hosted immutable image mismatch");
-      for (const key of ["signatureSha256", "attestationSha256"]) assert.match(image[key] ?? "", /^[0-9a-f]{64}$/u);
+      if (!context.target) {
+        for (const key of ["signatureSha256", "attestationSha256"]) assert.match(image[key] ?? "", /^[0-9a-f]{64}$/u);
+      }
     } else assert.ok((allowPartial ? ["PENDING", "BUILT", "REUSED", "FAILED"] : ["BUILT", "REUSED"]).includes(image.state), "candidate image build is incomplete");
     if (image.imageId !== null) assert.match(image.imageId, /^sha256:[0-9a-f]{64}$/u);
     else assert.ok(allowPartial, "candidate immutable image missing");

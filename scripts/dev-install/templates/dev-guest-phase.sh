@@ -36,13 +36,6 @@ ready_and_guard() {
   done
   stamp docker-ready pass
 }
-pre_arm_sha256() {
-  local marker
-  marker="$(grep -Ex 'PRE_ARM_RECREATABILITY=PASS sha256=[a-f0-9]{64} services=(none|keycloak-bootstrap|zammad-runtime-bootstrap|keycloak-bootstrap,zammad-runtime-bootstrap)' "$state/pre-arm-preflight.log")"
-  [[ "$marker" != *$'\n'* ]] || return 75
-  [[ "$marker" =~ ^PRE_ARM_RECREATABILITY=PASS\ sha256=([a-f0-9]{64})\ services= ]] || return 75
-  printf '%s\n' "${BASH_REMATCH[1]}"
-}
 keycloak_bootstrap_binding() {
   local marker binding keycloak_id bootstrap_id rows project target_row bootstrap_row
   local id actual_project service status exit_code started_at network mode
@@ -87,23 +80,21 @@ prove|preflight)
   if [ "$phase" = preflight ]; then
     bash "$P/transfer.sh" checkout | tee "$state/transfer-checkout.log"
     grep -Fqx 'GUEST_CHECKOUT=PASS exact_commit_tree_clean=true' "$state/transfer-checkout.log"
-    "${ssh_guest[@]}" "sudo -n env $bootstrap_mode /usr/bin/python3 -I -B $GUEST_RUN_SCRIPT --pre-arm-preflight" \
-      </dev/null | tee "$state/pre-arm-preflight.log"
-    grep -Fqx 'PRE_ARM_NATIVE_PREFLIGHT=PASS stock_bind_mount_readability=true running_dev_state=true' "$state/pre-arm-preflight.log"
-    pre_arm_sha256 >/dev/null
-    keycloak_bootstrap_binding "$state/pre-arm-preflight.log" before >/dev/null ||
+    "${ssh_guest[@]}" "sudo -n env $bootstrap_mode /usr/bin/python3 -I -B $GUEST_RUN_SCRIPT --preflight" \
+      </dev/null | tee "$state/guest-preflight.log"
+    test "$(grep -Fxc 'NATIVE_PREFLIGHT=PASS stock_bind_mount_readability=true running_dev_state=true' "$state/guest-preflight.log")" -eq 1 ||
+      { echo 'Native preflight must produce exactly one success line.' >&2; exit 75; }
+    keycloak_bootstrap_binding "$state/guest-preflight.log" before >/dev/null ||
       { echo 'Keycloak bootstrap does not target the current Keycloak container.' >&2; exit 75; }
-    grep -Eq "^DATA_VOLUME_COVERAGE=PASS source=${GUEST_VOLUME_SOURCE} volumes=[1-9][0-9]*$" "$state/pre-arm-preflight.log"
   fi
   ;;
 install)
   ready_and_guard
-  before_binding="$(keycloak_bootstrap_binding "$state/pre-arm-preflight.log" before)" ||
+  before_binding="$(keycloak_bootstrap_binding "$state/guest-preflight.log" before)" ||
     { echo 'Keycloak bootstrap does not target the current Keycloak container.' >&2; exit 75; }
   read -r keycloak_id previous_bootstrap _ <<<"$before_binding"
-  pre_arm_sha="$(pre_arm_sha256)"
   bash "$P/transfer.sh" install | tee "$state/transfer.log"
-  "${ssh_guest[@]}" "sudo -n env $bootstrap_mode WASALX_KEYCLOAK_EXPECTED_CONTAINER_ID=$keycloak_id /usr/bin/python3 -I -B $GUEST_RUN_SCRIPT --pre-arm-sha256 $pre_arm_sha" \
+  "${ssh_guest[@]}" "sudo -n env $bootstrap_mode WASALX_KEYCLOAK_EXPECTED_CONTAINER_ID=$keycloak_id /usr/bin/python3 -I -B $GUEST_RUN_SCRIPT" \
     </dev/null | tee "$state/guest-signed.log"
   recreated="$(grep -Ex 'BOOTSTRAP_RECREATE=PASS services=(none|keycloak-bootstrap|zammad-runtime-bootstrap|keycloak-bootstrap,zammad-runtime-bootstrap)' "$state/guest-signed.log")"
   [[ "$recreated" != *$'\n'* ]] || exit 75

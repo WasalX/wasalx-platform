@@ -193,7 +193,7 @@ network inspection or mode check fails, the runner must exit nonzero before
 starting the one-shot and emit no network PASS line. Start only the checked ID
 and propagate its actual exit status.
 
-Pre-arm and successful install each emit exactly one
+Native preflight and successful install each emit exactly one
 `KEYCLOAK_BOOTSTRAP_NETWORK=PASS keycloak=<id> bootstrap=<id>` line with full
 Docker container IDs. On install that line attests the replacement checked
 before start or the unchanged one-shot when it was reused. Reuse must leave
@@ -317,14 +317,13 @@ python3 -I -B scripts/dev-install/render.py --pull-identity "$PULL_IDENTITY" --o
 The pull identity supplies these fields.
 
 - `mode` set to `report`.
-- `install_dir` for the installed packet, `receipt_key` for the Servers-generated Ed25519 key, and
-  `cosign`, `trusted_root`, and `trusted_root_sha256` for the pinned Linux amd64 verification tools.
+- `install_dir` for the installed packet and `receipt_key` for the Servers-generated Ed25519 key.
 
 Servers verifies `SHA256SUMS` before installing the root-owned packet and units. The
-`wasalx-dev-pull` account needs read access to the installed tools and trust root.
+`wasalx-dev-pull` account needs read access to the installed tools.
 Keep `pull-config.json` and the receipt key root-only. Systemd loads them as private
-credentials. Keep the account out of the Docker group. Discovery and verification
-use anonymous public endpoints and a pinned Sigstore trust root.
+credentials. Keep the account out of the Docker group. The pull agent checks the
+release manifest and its complete list of verified product digests.
 
 The timer checks at ten-minute calendar boundaries. D1 owns image blob downloads,
 staging and disk admission. D1 starts when prerequisites pass and logs the
@@ -333,7 +332,7 @@ reason and observed reading when disk admission or the DEV step lock holds work.
 The agent publishes one numbered `<20-digit-seq>.json` file per verified tag in
 `handover-outbox` under the unit's `StateDirectory`. The
 `ot3.wasalx.d1-handover/v1` receipt identifies the tag, exact commit and tree, release
-asset digest, and successful nightly run and attempt. Receipts with
+asset digest and verified image references. Receipts with
 `source: b2-verified` require a non-null `release_asset_digest` of the form
 `sha256:<64 lowercase hex digits>`. Only operator hand-overs may omit the digest
 value by setting it to null.
@@ -357,23 +356,15 @@ ASCII escaping, UTF-8 encoding, and no trailing newline. D1 verifies with namesp
 `wasalx-dev-receipt` and principal `wasalx-dev-pull` using its pinned allowed-signers
 file. Keep the receipt files in sequence.
 
-The nightly PR leg binds the exact PR head and its tree through the anonymous GitHub
-API and independently verifies real GHCR/Sigstore bytes for the recorded main
-publication. The verifier uses the pinned trust root and validates the staged
-manifest, signature and provenance offline. The report agent stages those public
-GHCR bytes once per candidate. Registry credentials stay with the registry on
-redirects to another origin. Staging and offline verification have deadlines
-inside the agent watchdog, so the failing command and its redacted reason appear
-in the service journal. Nightly stages the bytes once for both the live pull
-check and the rehearsal. The release path requires the RC asset and a successful census on the
-latest nightly push run for that tag and commit. The census step checks the installer
-commit, tree and published image commit against the rehearsal log.
+The [release workflow](../../.github/workflows/release.yml) verifies every
+product image's provenance before publishing the release-candidate manifest.
+The pull agent binds the downloaded bytes to the release asset digest and the
+commit and tree. DEV uses the [non-production installer checks](../../docs/runbooks/images-by-digest.md#non-production-admission).
 
 ### Seal an admitted D1 candidate
 
-After authenticating the VERIFIED receipt and its chain, D1 stages the signed
-images, verifies the export and restore evidence, and invokes the installed
-sealer. The report unit keeps its unprivileged account and configuration.
+After authenticating the VERIFIED receipt and its chain, D1 stages the digest-pinned
+images and invokes the installed sealer. The report unit keeps its unprivileged account and configuration.
 Install the reviewed `seal-install.py`, `render.py` and their templates together
 for the D1 service. Give that service the existing owner-only guest and host
 identity files, the pinned pull allowed-signers file, and a separate owner-only
@@ -385,10 +376,7 @@ D1 passes a mode-0700 job directory containing:
 - `verified.json`, the exact canonical receipt bytes admitted by D1.
 - `staging/DEV-SHA256SUMS`, listing `images-manifest.json`, `transfer.sh`,
   `guard-closed.py`, and `old-held-readback.py` in that directory.
-- `host-staging.log`, `host-export.json`, `restore-proof.json`, and
-  `original-dropin.conf`, with the export, restore and rollback evidence D1
-  checked under its existing gates. D1 retains custody of transferred source
-  and image blobs and binds them through its export evidence.
+- `original-dropin.conf`, bound to the original guest boot configuration.
 
 Run the sealer while retaining descriptor 7 on the canonical DEV step lock
 using `dev_step_flock` from the existing lock helper. The sealer checks that the
@@ -407,7 +395,7 @@ python3 -I -B seal-install.py --job "$JOB" --source "$SOURCE" \
 
 Use a fresh absolute output directory under a mode-0700 parent. The candidate
 tree must contain the same render inputs as the installed, approved kit.
-The sealer derives the packet's staging and receipt paths and image manifest
+The sealer derives the packet's staging path and image manifest
 digest from the admitted inputs. Pass the same ordered `--lease-receipt`
 arguments as the host renderer if the host identity expects measured receipts.
 
@@ -430,34 +418,3 @@ and smoke. An existing packet is preserved for readback. A
 `HOLD_DEV_INSTALL_SEAL_PARENT_FSYNC` exit means the signed packet is visible
 and its parent directory was not confirmed durable. D1 must reconcile that
 packet by readback before proceeding.
-
-### Re-pin Sigstore after a trusted-root rotation
-
-The verifier checks the installed root against the packet's
-`trusted_root_sha256` before using Cosign. A mismatch fails the unit and emits
-`REPORT_TRUST_ROOT_MISMATCH` at error priority in the journal. The outbox keeps
-its existing receipts. Before enabling unattended ticks, route failed runs of
-`wasalx-dev-pull.service` to the host's alert destination and check the error
-with `journalctl -u wasalx-dev-pull.service -p err`. Investigate verification
-failures even when the installed checksum still matches the old pin.
-
-1. On the trusted networked machine, verify the Linux amd64 Cosign binary
-   against the pin used by the [pull verifier](pull-verify.mjs).
-   Set `COSIGN` to that verified binary's absolute path. The cache path below
-   applies to the pinned Cosign v3.1.4. Initialize a clean TUF cache and record
-   the SHA-256 of the authenticated target.
-
-   ```sh
-   export TUF_ROOT="$(mktemp -d)"
-   "$COSIGN" initialize
-   root="$TUF_ROOT/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json"
-   sha256sum "$root"
-   ```
-
-2. Stage the authenticated root at a new read-only path for the pull account.
-   Set the private pull identity's `trusted_root` and `trusted_root_sha256`
-   to that path and recorded hash. Render a new report packet, verify
-   `SHA256SUMS`, and have the exact packet and root reviewed and approved.
-3. Install the approved packet and root together, retaining the receipt key and
-   outbox. After qualification is approved, verify the next eligible candidate
-   and confirm D1 accepts the signed receipt before resuming the timer.

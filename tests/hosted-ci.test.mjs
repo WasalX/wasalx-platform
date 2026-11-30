@@ -603,25 +603,6 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   }
 });
 
-test("nightly census confirmation accepts matching counts from the rehearsal", async t => {
-  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
-  const confirmation = jobs["nightly-install"].steps.find(step => step.name === "Confirm census PASS");
-  assert.equal(confirmation.env.COMMIT, "${{ steps.publication.outputs.commit }}");
-  const directory = await mkdtemp(join(tmpdir(), "nightly-census-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const diagnostics = join(directory, "wasalx-nightly", "diagnostics");
-  await mkdir(diagnostics, { recursive: true });
-  const log = join(diagnostics, "phases.log");
-  const [commit, tree] = execFileSync("git", ["rev-parse", "HEAD", "HEAD^{tree}"], {
-    cwd: repository, encoding: "utf8", windowsHide: true,
-  }).trim().split(/\s+/u);
-  for (const [services, hashes, status] of [[12, 12, 0], [38, 38, 0], [38, 37, 1], [0, 0, 1]]) {
-    await writeFile(log, `installer=${commit} tree=${tree} images=${commit}\nprobe-scan services=${services} rerendered_hashes=${hashes} census=PASS\n`);
-    const result = runWorkflowScript(confirmation.run, { COMMIT: commit, RUNNER_TEMP: directory }, repository);
-    assert.equal(result.status, status, result.error?.message ?? result.stderr);
-  }
-});
-
 test("nightly registry probe reports blocked only for a TCP rejection", async () => {
   const rehearsal = await read("scripts/release/installer-nightly.sh");
   assert.match(rehearsal, /phase registry-egress 30s bash -euo pipefail -c 'block_registry_egress; verify_registry_egress'/u);

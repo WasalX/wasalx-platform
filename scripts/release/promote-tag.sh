@@ -17,6 +17,10 @@ sha=$(jq -er '.linuxAmd64Sha256' scripts/release/cosign-pin.json)
 binary=$(command -v cosign)
 printf '%s  %s\n' "$sha" "$binary" | sha256sum --check --strict
 python3 scripts/release/images-by-digest.py verify-publication --manifest "$manifest"
+if [[ "$GITHUB_REF_NAME" == v*-rc.* ]]; then
+  attest_release_manifest "$manifest" "$commit" > "$directory/verified.json"
+  mv -- "$directory/verified.json" "$manifest"
+fi
 
 jq -er '.images[].pullReference' "$manifest" | while IFS= read -r ref; do
   alias="${ref%@*}:$GITHUB_REF_NAME"

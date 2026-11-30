@@ -112,7 +112,9 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 The `dev` and `stg` deploy gate has two checks. Both environments hold only synthetic data.
 
 1. Verify build provenance with `gh attestation verify` for each image digest to be deployed.
-2. Check for destructive migrations, counting only migrations above the target environment's current revision.
+2. Check migrations above the target environment's current revision against the [reviewed migration ledger](scripts/release/migration-reviewed.json). Admission refuses a pending file that is unlisted, has a different SHA-256, or is marked destructive.
+
+Each control API migration PR adds its ledger entry with the file's SHA-256. The critical-path reviewer attests the destructive flag. CI checks that each file has exactly one matching entry and that every entry names an existing file.
 
 A passing deploy needs no backup, restore proof, full review list, or production-style packet. If a deploy is held, post the cause and expected fix time within the hour.
 
@@ -186,7 +188,7 @@ WasalX Delivery records deviations. A deviation that relaxes a rule protecting s
 | CI/CD: Runner pickup under 5 s | The pickup interval includes matrix scheduling delays. The working target is 60 seconds. | 2026-12-10 |
 | CI/CD: Job setup under 15 s | Setup for PostgreSQL and platform operator jobs exceeds the target. | 2026-12-10 |
 | CI/CD: PR feedback for `ci.yml` (p50 < 1 min and p95 < 2 min) | Affected image builds, integration, Zammad compatibility and application browser jobs can extend the critical path. | 2026-12-10 |
-| Environments: Attest artifacts with `actions/attest-build-provenance` and verify with `gh attestation verify` | Images are signed with Cosign and carry BuildKit provenance. The installer verifies them. | 2026-12-14 |
+| Environments: Attest artifacts with `actions/attest-build-provenance` and verify with `gh attestation verify` | Main publication signs images and SLSA v0.2 bundles with Cosign. Release-candidate promotion verifies those bundles with GitHub CLI. Stable promotion uses Cosign. | 2026-12-14 |
 | CI/CD: Run the full suite on main and merge groups | Main pushes publish images and seed caches. The queue qualifies the source tree before it reaches main. | 2026-12-14 |
 | CI/CD: Hosted CI coverage for [Docker stack smoke](scripts/test-docker-stack.sh) | The smoke runs an externally supplied Node test before starting Compose. Its assertions are unavailable in the public repository. Keep the smoke on `docker:smoke` until a repository-owned synthetic test can preserve those assertions. [Tracking issue #376](https://github.com/WasalX/wasalx-platform/issues/376) | 2026-12-01 |
 | CI/CD: `ci-gate` runs `if: always()` with no skip condition | `ci-gate` skips `push` runs on main. Those runs only publish images and seed caches (see the row above). Pull requests and the merge queue always run the gate. A failed publish job still fails the main run. | 2026-12-14 |
