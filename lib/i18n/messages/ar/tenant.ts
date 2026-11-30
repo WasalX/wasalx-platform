@@ -972,6 +972,7 @@ export const arabicTenantMessages = {
   "tenant.team.errors.delivery": "يحتاج تسليم الدعوة إلى مراجعة المسؤول.",
   "tenant.team.errors.deliveryUnknown": "قد يكون التسليم نجح. تحقق من صندوق البريد المستهدف قبل طلب إرسال آخر.",
   "tenant.team.errors.schedule": "تعذرت جدولة الدعوة.",
+  "tenant.team.errors.field": "تعذرت جدولة الدعوة. تحقّق من «{field}» ثم حاول مرة أخرى.",
   "tenant.team.errors.update": "تعذر تحديث العضوية.",
   "tenant.team.errors.remove": "تعذرت إزالة العضوية.",
   "tenant.team.actions.tryAgain": "حاول مرة أخرى",

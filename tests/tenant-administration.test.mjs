@@ -160,6 +160,21 @@ test("invitation addresses reject lists and display-name forms before database a
   }
 });
 
+test("invitation rejections identify the email or role field by code", async () => {
+  const controller = new TenantAdministrationController({ withTenant: async () => assert.fail("database must not be called") }, {}, {});
+  const longEmail = `${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`;
+  for (const [code, body] of [
+    ["INVITATION_EMAIL_INVALID", { email: longEmail, role: "agent" }],
+    ["WORKSPACE_ROLE_INVALID", { email: "invitee@example.test", role: "unknown_role" }],
+  ]) {
+    await assert.rejects(
+      () => controller.invite(ownerRequest, `invalid-${code}`, { ...body, expiresInDays: 7 }),
+      (error) => error instanceof BadRequestException && error.getResponse().code === code,
+      code,
+    );
+  }
+});
+
 test("resend and revoke never mutate an invitation while any delivery is sending", async () => {
   let tokenIssues = 0;
   const invitation = {
