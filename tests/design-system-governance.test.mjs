@@ -409,3 +409,20 @@ test("Workflows and Client routing fields share one field style at body size (is
   assert.ok(routing.indexOf('<div className="routing-workspace"') < routing.indexOf("<RoutingSimulator"), "the simulator renders inside the routing workspace");
   assert.match(bot, /<div className="bot-automation" dir=\{direction\}>/u);
 });
+
+test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 822", async () => {
+  const [tokens, cases, globals] = await Promise.all(["app/design-system/tokens.css", "app/CaseLifecycle.module.css", "app/globals.css"].map(read));
+  const arabic = tokens.match(/\[lang="ar"\] \{([^}]+)/u)[1];
+  assert.match(arabic, /--wx-font-sans: "Noto Sans Arabic", var\(--font-geist-sans, "Geist Sans"\), ui-sans-serif, system-ui, sans-serif;/u, "Latin text in Arabic pages uses Geist, not the system font");
+  const resolved = cases.match(/\.resolved \{([^}]+)\}/u)[1];
+  assert.match(resolved, /color: var\(--success\);/u, "Resolved uses the success tone, as tenant-ui maps it; violet is for interaction only");
+  assert.doesNotMatch(resolved, /accent/u);
+  const phone = [...globals.matchAll(/@media\(max-width:760px\)\{(.*)\}/gu)].map((match) => match[1]).join("");
+  assert.match(phone, /\.breadcrumb\{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}\.breadcrumb>:is\(bdi,span\)\{display:none\}/u, "the phone breadcrumb shows only the current page on one line");
+  assert.match(phone, /\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*border-bottom:2px solid transparent;[^}]*white-space:nowrap/u, "the phone Settings menu is a one-line tab strip");
+  assert.doesNotMatch(globals, /\.settings-nav[^{]*\{display:grid/u, "no Settings menu grid on phones");
+  assert.doesNotMatch(globals, /\.profile b \{[^}]*white-space:normal/u, "the signed-in name stays on one line and truncates");
+  assert.match(globals, /\.sidebar nav em \{[^}]*min-inline-size:calc\(var\(--wx-font-size-1\) \+ 2 \* var\(--wx-space-1\)\);[^}]*line-height:1;/u, "the Connections count is at least as wide as it is tall");
+  assert.match(globals, /\.input-prefix\{display:flex;align-items:center;/u);
+  assert.match(globals, /\.settings-fields \.input-prefix input\{height:34px;border:0\}/u, "the slug input has no border inside its group");
+});
