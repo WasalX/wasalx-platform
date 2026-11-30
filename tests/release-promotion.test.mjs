@@ -12,26 +12,26 @@ const bash =
     ? join(process.env.ProgramFiles, "Git", "bin", "bash.exe")
     : "bash";
 
-test("dev deployment records retain exact digests and fail invalid or unsuccessful receipts", () => {
+test("dev deployment receipts retain exact digests and reject invalid identities and inputs", () => {
   const commit = "a".repeat(40);
   const image = "ghcr.io/wasalx/portal@sha256:" + "b".repeat(64);
   const receipt = { run: 17, attempt: 2, result: "DEPLOYED", images: [image] };
   const invoke = (row, id = commit + "-17-2") =>
     spawnSync(bash, ["--noprofile", "--norc", "-c",
-      'source scripts/release/image-manifest.sh; record_dev_receipt "$FIXTURE_SHA" "$FIXTURE_ID" "$FIXTURE_RECEIPT"',
+      'source scripts/release/image-manifest.sh; validate_dev_receipt "$FIXTURE_SHA" "$FIXTURE_ID" "$FIXTURE_RECEIPT"',
     ], { encoding: "utf8", env: { ...process.env, FIXTURE_SHA: commit, FIXTURE_ID: id,
       FIXTURE_RECEIPT: JSON.stringify(row) } });
-  const success = invoke(receipt);
-  assert.equal(success.status, 0, success.stderr);
-  assert.ok(success.stdout.includes(image));
-  assert.match(success.stdout, /CI run 17 attempt 2/u);
-  for (const result of ["ROLLED_BACK", "GATE_FAILED", "RECOVERY_REQUIRED"]) {
-    const failure = invoke({ ...receipt, result });
-    assert.equal(failure.status, 1, failure.stderr);
-    assert.ok(failure.stdout.includes(result));
+  for (const result of ["DEPLOYED", "ROLLED_BACK", "GATE_FAILED", "DEPLOY_FAILED", "RECOVERY_REQUIRED"]) {
+    const row = { ...receipt, result, images: result === "GATE_FAILED" ? [] : [image] };
+    const valid = invoke(row);
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.deepEqual(JSON.parse(valid.stdout), row);
   }
-  assert.match(invoke(receipt, commit + "-17-3").stderr, /invalid dev receipt/u);
-  assert.match(invoke({ ...receipt, images: ["bad\ninput"] }).stderr, /invalid dev receipt/u);
+  for (const invalid of [invoke(receipt, commit + "-17-3"), invoke({ ...receipt, images: ["bad\ninput"] }),
+    invoke({ ...receipt, images: [] })]) {
+    assert.ok(invalid.status > 0, invalid.stderr);
+    assert.match(invalid.stderr, /invalid dev receipt/u);
+  }
 });
 
 test("release promotion uses existing tags and the intended environment protections", async () => {

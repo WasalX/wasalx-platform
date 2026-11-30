@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 
-record_dev_receipt() {
-  local commit=${1,,} id=$2 receipt=$3 result run attempt run_info
-  local endpoint deployment payload state log_url statuses recorded
-  receipt=$(jq -ces --arg commit "$commit" --arg id "$id" '
+validate_dev_receipt() {
+  local commit=$1 id=$2 receipt=$3
+  jq -ces --arg commit "$commit" --arg id "$id" '
     if length == 1 then .[0] else error("expected one dev receipt") end
     | if type == "object" and (keys == ["attempt", "images", "result", "run"])
         and (.run | type == "number" and . > 0 and . == floor)
@@ -15,7 +14,13 @@ record_dev_receipt() {
         and all(.images[]; type == "string" and test("\\Aghcr\\.io/wasalx/[a-z0-9]+(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}\\z"))
       then .
       else error("invalid dev receipt") end
-  ' <<< "$receipt") || return
+  ' <<< "$receipt"
+}
+
+record_dev_receipt() {
+  local commit=${1,,} id=$2 receipt=$3 result run attempt run_info
+  local endpoint deployment payload state log_url statuses recorded
+  receipt=$(validate_dev_receipt "$commit" "$id" "$receipt") || return
   require_main_ancestor "$commit" || return
   read -r run attempt result < <(jq -r '[.run, .attempt, .result] | @tsv' <<< "$receipt") || return
   run_info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt") || return
