@@ -22,6 +22,40 @@ test("automation and routing use bounded catalogs with on-demand details", async
   assert.doesNotMatch(routing, /fetch\("\/api\/client-routing", \{ cache: "no-store" \}\)/);
 });
 
+test("workflow action choices include the next catalog page", async () => {
+  const automation = await source("app/BotAutomation.tsx");
+  const parsed = ts.createSourceFile("BotAutomation.tsx", automation, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const names = new Set(["botData", "workflowActions", "catalogData"]);
+  const functions = parsed.statements.filter(node => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
+  const compiled = ts.transpileModule(functions.map(node => node.getText(parsed)).join("\n"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const first = Array.from({ length: 100 }, (_, i) => ({ id: String(i + 1) }));
+  const last = { id: "101" };
+  const cursors = [];
+  const signal = new AbortController().signal;
+  const fetch = async (path, init) => {
+    assert.equal(init.signal, signal);
+    const url = new URL(path, "https://portal.example.test");
+    if (url.pathname.endsWith("/assignments")) return Response.json([]);
+    if (url.pathname.endsWith("/actions/catalog")) {
+      const cursor = url.searchParams.get("cursor");
+      cursors.push(cursor);
+      return Response.json(cursor === null
+        ? { items: first, next_cursor: "catalog/100" }
+        : { items: [last], next_cursor: null });
+    }
+    return Response.json({ items: [], next_cursor: null });
+  };
+  const botData = new Function("fetch", "fetchBotConversationPage", compiled + ";return botData;")(
+    fetch, async () => ({ items: [], next_cursor: null }),
+  );
+
+  const [, actions] = await botData(() => "Catalog unavailable", signal);
+  assert.deepEqual(actions, { items: [...first, last], next_cursor: null });
+  assert.deepEqual(cursors, [null, "catalog/100"]);
+});
+
 test("direct assignment attribution is revision fenced", async () => {
   const automation = await source("app/BotAutomation.tsx");
   assert.match(automation, /assignments\/\$\{encodeURIComponent\(String\(attributionTarget\.id\)\)\}\/attribution/);

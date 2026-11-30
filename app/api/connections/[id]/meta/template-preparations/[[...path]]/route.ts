@@ -25,7 +25,11 @@ async function route(request: Request, context: Context) {
         || uuid(path[0]) && (path.length === 2 && ['observe', 'copy', 'reconcile', 'cancel'].includes(action)
           || path.length === 3 && ['observe', 'copy', 'reconcile'].includes(action) && path[2] === 'resolve'));
     if (!valid) return response({ code: 'NOT_FOUND' }, 404);
-    if (new URL(request.url).searchParams.size) return response({ code: 'VALIDATION_ERROR' }, 400);
+    const query = new URL(request.url).searchParams;
+    const cursor = query.get('cursor');
+    if (query.size && (method !== 'GET' || path.length !== 0 || query.size !== 1 || !uuid(cursor))) {
+      return response({ code: 'VALIDATION_ERROR' }, 400);
+    }
     if (!isControlPlaneBackend()) return response({ code: 'META_TEMPLATE_UNAVAILABLE' }, 501);
     let body: unknown, key: string | undefined;
     if (method === 'POST') {
@@ -42,7 +46,7 @@ async function route(request: Request, context: Context) {
         } else body = parseMetaTemplatePreparationActionRequest(value, action.toUpperCase() as MetaTemplatePreparationAction);
       } catch { return response({ code: 'VALIDATION_ERROR' }, 400); }
     }
-    return response(await metaTemplatePreparationPortalRequest(principal, id, path.map(encodeURIComponent).join('/'), method, body, key));
+    return response(await metaTemplatePreparationPortalRequest(principal, id, path.map(encodeURIComponent).join('/'), method, body, key, cursor ?? undefined));
   } catch (error) {
     const status = error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : 503;
     // Do not expose provider messages, request bodies, or raw upstream errors.

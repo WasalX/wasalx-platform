@@ -1832,6 +1832,7 @@ export const arabicTenantMessages = {
   "tenant.privacy.stage.pending": "معلّق",
   "tenant.privacy.stage.writeArtifact": "جارٍ إعداد ملف التصدير المحمي",
   "tenant.privacy.summary.activeHolds": "الحجوزات القانونية النشطة",
+  "tenant.list.loadedRecords": "ضمن السجلات المعروضة",
   "tenant.privacy.summary.aria": "ملخص الخصوصية والاحتفاظ",
   "tenant.privacy.summary.byteSize": "حجم ملف التصدير",
   "tenant.privacy.summary.messageCount": "الرسائل",

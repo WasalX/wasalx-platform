@@ -35,7 +35,7 @@ export type MetaTemplatePreparationView = {
   canCutOver: false;
 };
 export type MetaTemplatePreparationPage = {
-  prepare: null | { accountRevision: number; bindingRevision: number; targets: Array<{ id: string; name: string | null }> };
+  prepare: null | { accountRevision: number; bindingRevision: number; targets: Array<{ id: string; name: string | null }>; nextTargetCursor?: string | null };
   currentPlan: MetaTemplatePreparationView | null;
 };
 export type MetaTemplatePreparationActionResult = {

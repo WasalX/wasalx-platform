@@ -98,20 +98,23 @@ export class SupportAccessService {
     }
   }
 
-  async list(principal: Principal) {
+  async list(principal: Principal, cursor: string | null, limit: number) {
     return this.database.withTenant(principal.tenantId, async (client) => {
       await expireSupportAccess(client);
       return (
-        await client.query(
+        await client.query<{ id: string }>(
           `SELECT id,operator_email,operator_display_name,reason,scope,
                   requested_duration_seconds,state,requested_at,request_expires_at,
                   approved_at,access_expires_at,denied_at,revoked_at,cancelled_at,
                   decision_reason,version,created_at,updated_at
              FROM platform_support_access_requests
             WHERE tenant_id=$1
-            ORDER BY created_at DESC
-            LIMIT 100`,
-          [principal.tenantId],
+              AND ($2::uuid IS NULL OR (created_at,id) < (
+                SELECT created_at,id FROM platform_support_access_requests WHERE tenant_id=$1 AND id=$2
+              ))
+            ORDER BY created_at DESC,id DESC
+            LIMIT $3`,
+          [principal.tenantId, cursor, limit],
         )
       ).rows;
     });

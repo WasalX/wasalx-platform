@@ -20,6 +20,8 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
   const id = (n: number) => `65000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
   let source = id(1), base = `/api/connections/${source}/meta/template-preparations`;
   const target = id(8), eligible = id(6);
+  const targetCursor = id(7);
+  let targetRequiresPaging = true;
   const writable = ['tenant_owner', 'tenant_admin'].includes(role);
   let unknownCopy = false, cancelOutcome: 'LOST' | 'DRIFT' | 'APPLY' = 'LOST';
   let plan: MetaTemplatePreparationView | null = null, sequence = 20, prepareAdmission = false, forbidden = false, unsupported = false, delay = false;
@@ -48,7 +50,12 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
     if (request.method() === 'GET') {
       const status = forbidden ? 403 : unsupported ? 501 : 200;
       if (status !== 200) { denials.push({ url: request.url(), status }); return route.fulfill({ status, json: { code: status === 403 ? 'META_TEMPLATE_CONTEXT_CHANGED' : 'META_TEMPLATE_UNAVAILABLE' } }); }
-      const snapshot = structuredClone(suffix ? plan : { prepare: writable ? { accountRevision: 2, bindingRevision: 3, targets: [{ id: target, name: 'Target (المستهدف)' }] } : null, currentPlan: plan });
+      const cursor = url.searchParams.get('cursor');
+      if (cursor) { expect(cursor).toBe(targetCursor); targetRequiresPaging = false; }
+      const targets = targetRequiresPaging ? [{ id: targetCursor, name: 'First target' }] : [{ id: target, name: 'Target (المستهدف)' }];
+      const snapshot = structuredClone(suffix ? plan : { prepare: writable ? {
+        accountRevision: 2, bindingRevision: 3, targets, nextTargetCursor: targetRequiresPaging ? targetCursor : null,
+      } : null, currentPlan: plan });
       if (delay) { delay = false; await new Promise<void>(resolve => { deferred.release = resolve; }); }
       return route.fulfill({ json: snapshot });
     }
@@ -146,8 +153,10 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
   }
   const choose = () => section().getByLabel(t('target'), { exact: true });
   await expect(choose()).toHaveValue(''); await expect(button('prepare')).toBeDisabled();
-  // Storage failure stops dispatch before an uncertain original request can be lost.
+  await expect(choose().locator(`option[value="${target}"]`)).toHaveCount(0);
+  await section().getByRole('button', { name: messages['tenant.metaCoexistence.more'], exact: true }).click();
   await choose().selectOption(target);
+  // Storage failure stops dispatch before an uncertain original request can be lost.
   await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('synthetic quota'); }; });
   await button('prepare').click(); await expect(section().getByText(t('error.storage'), { exact: true })).toBeVisible(); expect(writes).toEqual([]);
   await open(); await choose().selectOption(target);

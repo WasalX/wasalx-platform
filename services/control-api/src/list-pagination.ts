@@ -1,17 +1,15 @@
 import { BadRequestException } from "@nestjs/common";
 import { isUUID } from "class-validator";
 import type { FastifyReply } from "fastify";
-
-const MAX_PAGE_SIZE = 200;
+import { LIST_CURSOR_HEADER, MAX_LIST_PAGE_SIZE, parseListLimit, type ListPage } from "@wasalx/core/list-page";
+export { takeListPage } from "@wasalx/core/list-page";
 
 export type ListPageQuery = { cursor?: unknown; limit?: unknown };
 
 export function listLimit(value: unknown) {
-  if (value === undefined) return MAX_PAGE_SIZE;
-  if (typeof value !== "string" || !/^[1-9][0-9]{0,2}$/u.test(value) || Number(value) > MAX_PAGE_SIZE) {
-    throw new BadRequestException("Page limit must be an integer from 1 to " + MAX_PAGE_SIZE);
-  }
-  return Number(value);
+  const limit = parseListLimit(value);
+  if (limit === null) throw new BadRequestException("Page limit must be an integer from 1 to " + MAX_LIST_PAGE_SIZE);
+  return limit;
 }
 
 export function listCursor(value: unknown) {
@@ -20,16 +18,10 @@ export function listCursor(value: unknown) {
   return value;
 }
 
-export function takeListPage<T>(rows: T[], limit: number, key: (row: T) => string) {
-  const items = rows.slice(0, limit);
-  const next_cursor = rows.length > limit ? key(items[items.length - 1]!) : null;
-  return { items, next_cursor };
-}
-
 export function withListCursor<T>(
   reply: Pick<FastifyReply, "header"> | undefined,
-  page: { items: T[]; next_cursor: string | null },
+  page: ListPage<T>,
 ) {
-  if (page.next_cursor) reply?.header("x-next-cursor", page.next_cursor);
+  if (page.next_cursor) reply?.header(LIST_CURSOR_HEADER, page.next_cursor);
   return page.items;
 }

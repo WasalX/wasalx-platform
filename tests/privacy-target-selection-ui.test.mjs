@@ -4,6 +4,7 @@ import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 import ts from "typescript";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
 import { localizedUiError } from "../lib/ui-error.ts";
+import { listAccessDenied } from "../lib/list-page.ts";
 
 // Source-executed trust-boundary and asynchronous state tests; real browser and native policy checks remain separate.
 const source = ts.createSourceFile("WasalXApp.tsx", readTenantPortalSource(), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -57,9 +58,21 @@ test("input, mode and unmount invalidation prevent old target responses from bec
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
 function privacyLoad(fetch) {
   const calls = [], privacyDirty = { current: false }, privacyLifetime = { current: { mounted: true } }, privacyLoadFence = { current: counter() };
-  const bindings = { operatorFailureMessage, operatorLocalFailure, fetch, privacyDirty, privacyLifetime, privacyLoadFence, isPrivateDemo: false, privacyPolicyForm: top("privacyPolicyForm"),
+  const read = async url => {
+    const response = await fetch(url);
+    if (!response.ok) throw Object.assign(new Error("Privacy read denied"), { status: response.status });
+    return { items: await response.json(), next_cursor: null };
+  };
+  const bindings = { operatorFailureMessage, operatorLocalFailure, listAccessDenied, fetch, privacyDirty, privacyLifetime, privacyLoadFence, isPrivateDemo: false, privacyPolicyForm: top("privacyPolicyForm"),
     t: key => key, apiError: async () => "tenant.privacy.error.load", isAbortError: error => error instanceof DOMException && error.name === "AbortError" };
-  for (const name of ["Policy", "PolicyForm", "SavedPolicyForm", "Holds", "Requests", "Loading", "Error", "HoldOpen", "RequestType", "ReleaseHold", "RetryRequest", "DetailId", "Download", "Busy"]) bindings[`set${name}`] = value => calls.push([name, value]);
+  for (const name of ["Policy", "PolicyForm", "SavedPolicyForm", "Loading", "Error", "HoldOpen", "RequestType", "ReleaseHold", "RetryRequest", "DetailId", "Download", "Busy"]) bindings[`set${name}`] = value => calls.push([name, value]);
+  for (const [name, path] of [["Holds", "holds"], ["Requests", "requests"]]) {
+    bindings[`${path}Pending`] = () => false;
+    bindings[`read${name}`] = () => read(`/api/privacy/${path}`);
+    bindings[`replace${name}`] = page => calls.push([name, page]);
+    bindings[`clear${name}`] = () => calls.push([name, null]);
+  }
+  bindings.accessDenied = callback("PrivacySettings", "accessDenied", bindings);
   return { calls, privacyDirty, privacyLifetime, privacyLoadFence, load: callback("PrivacySettings", "load", bindings) };
 }
 const policy = version => ({ state: "ACTIVE", version, resolved_case_days: 180, include_open_cases: false, media_days: 30, unmatched_diagnostic_hours: 12, export_ttl_hours: 24 });
@@ -95,6 +108,8 @@ test("a denied privacy read clears displayed records and active identity dialogs
   const fixture = privacyLoad(async () => ({ ok: false, status: 403 }));
   await fixture.load(true);
   assert.ok(fixture.calls.some(([name, value]) => name === "Policy" && value === null));
+  assert.ok(fixture.calls.some(([name, value]) => name === "Holds" && value === null));
+  assert.ok(fixture.calls.some(([name, value]) => name === "Requests" && value === null));
   assert.ok(fixture.calls.some(([name, value]) => name === "HoldOpen" && value === false));
   assert.ok(fixture.calls.some(([name, value]) => name === "RequestType" && value === null));
   assert.ok(fixture.calls.some(([name, value]) => name === "Loading" && value === false));

@@ -332,6 +332,97 @@ export async function withTenantTransaction(client, run) {
   }
 }
 
+export async function assertSignedPrivacyPaging(t, { admin, browser, identity, redis }, origin, locale) {
+  const actorId = randomUUID();
+  await withTenantTransaction(admin, async client => {
+    await client.query(
+      "INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,$2,$3,$4)",
+      [actorId, "privacy-paging-admin", "privacy-paging@invitation.test", "Privacy Paging Admin"],
+    );
+    await client.query(
+      "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_admin')",
+      [tenantId, actorId],
+    );
+    await client.query(
+      "INSERT INTO privacy_requests (id,tenant_id,request_type,scope_type,scope_value,scope_sha256,disposition,idempotency_key,request_sha256,requested_by,created_at) " +
+      "SELECT ('81000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,$1,'EXPORT','REFERENCE','SIGNED-REQUEST-'||n,md5(n::text)||md5(n::text),'EXPORT_ONLY','signed-request-'||n,md5(n::text)||md5(n::text),$2," +
+      "'2026-11-25T00:00:00Z'::timestamptz + least(n,2) * interval '1 microsecond' FROM generate_series(1,201) n",
+      [tenantId, actorId],
+    );
+    await client.query(
+      "INSERT INTO privacy_legal_holds (id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by,created_at) " +
+      "SELECT ('82000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,$1,'REFERENCE','SIGNED-HOLD-'||n,md5(n::text)||md5(n::text),'Synthetic paging hold',$2," +
+      "'2026-11-25T00:00:00Z'::timestamptz + least(n,2) * interval '1 microsecond' FROM generate_series(1,201) n",
+      [tenantId, actorId],
+    );
+  });
+
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    identity.profile = "privacy-paging-admin";
+    await context.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+    const login = await context.request.get(origin + "/auth/login?tenant_id=" + tenantId + "&return_to=/app");
+    assert.equal(login.status(), 200);
+    const { value: session } = await storedSession(context, redis, origin, "wasalx_session", "wasalx:portal:session:");
+    assert.equal(session.tenantId, tenantId);
+    assert.equal(session.role, "tenant_admin");
+
+    const copy = getMessages(locale);
+    for (const [list, prefix] of [["requests", "SIGNED-REQUEST-"], ["holds", "SIGNED-HOLD-"]]) {
+      await t.test("signed privacy " + list + " finish paging beyond row 200 (" + locale + ")", async () => {
+        const page = await context.newPage();
+        try {
+          await page.clock.setFixedTime(new Date("2026-11-26T12:00:00.000Z"));
+          await page.goto(origin + "/app?view=settings");
+          await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+          await page.getByRole("tab", { name: copy["tenant.settings.sections.privacy"], exact: true }).click();
+          const section = page.locator("section.privacy-panel").filter({
+            has: page.getByRole("heading", { name: copy["tenant.privacy." + list + ".title"], exact: true }),
+          });
+          const rows = section.getByRole("row");
+          const oldest = section.getByText(prefix + "1", { exact: true });
+          await expect(rows).toHaveCount(201);
+          await expect(oldest).toHaveCount(0);
+          const more = section.getByRole("button", { name: copy["tenant.metaCoexistence.more"], exact: true });
+          await more.click({ timeout: 5_000 });
+          await expect(oldest).toBeVisible();
+          await expect(rows).toHaveCount(202);
+          await expect(rows.last()).toContainText(prefix + "1");
+          await expect(more).toHaveCount(0);
+
+          const endpoint = origin + "/api/privacy/" + list;
+          const first = await context.request.get(endpoint);
+          assert.equal(first.status(), 200);
+          assert.equal(first.headers()["cache-control"], "private, no-store");
+          const firstRows = await first.json();
+          assert.equal(firstRows.length, 200);
+          assert.equal(firstRows[0].scope_value, prefix + "201");
+          assert.equal(firstRows.at(-1).scope_value, prefix + "2");
+          const cursor = first.headers()["x-next-cursor"];
+          assert.equal(cursor, firstRows.at(-1).id);
+          const last = await context.request.get(endpoint, { params: { cursor } });
+          assert.equal(last.status(), 200);
+          assert.equal(last.headers()["x-next-cursor"], undefined);
+          assert.deepEqual((await last.json()).map(row => row.scope_value), [prefix + "1"]);
+          assert.equal((await context.request.get(endpoint, { params: { limit: "201" } })).status(), 400);
+          assert.equal((await context.request.get(endpoint, { params: { cursor: "invalid" } })).status(), 400);
+        } finally {
+          await page.close();
+        }
+      });
+    }
+  } finally {
+    try {
+      await context.close();
+    } finally {
+      await withTenantTransaction(admin, async client => {
+        await client.query("DELETE FROM privacy_legal_holds WHERE tenant_id=$1 AND created_by=$2", [tenantId, actorId]);
+        await client.query("DELETE FROM privacy_requests WHERE tenant_id=$1 AND requested_by=$2", [tenantId, actorId]);
+      });
+    }
+  }
+}
+
 async function signInPlatform(resources, portalOrigin, context, page) {
   resources.identity.profile = "platform";
   await page.goto(`${portalOrigin}/platform`);
@@ -502,6 +593,7 @@ function identityFor(profile) {
     const role = profile.slice("slice-five-".length);
     return { subject: profile, email: role + "@invitation.test", name: "Fixture " + role };
   }
+  if (profile === "privacy-paging-admin") return { subject: profile, email: "privacy-paging@invitation.test", name: "Privacy Paging Admin" };
   if (profile === "inviter") return { subject: "inviter-subject", email: "owner@invitation.test", name: "Invitation Owner" };
   if (profile === "revocation-invitee") return { subject: "revocation-invitee", email: "revocation@invitation.test", name: "Revocation Invitee" };
   if (profile === "platform") return { subject: "platform-operator-subject", email: "operator@platform.test", name: "Platform Operator" };

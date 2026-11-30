@@ -189,7 +189,7 @@ test("lists every data-service health state while exposing only usable bindings 
   ];
   let statement="";
   const service=new BotFlowsService({rows:async(_tenant,sql)=>{statement=sql;return rows}},null,null);
-  const owner=await service.listRoutingIntegrations(principal);
+  const { items: owner } = await service.listRoutingIntegrations(principal);
   assert.deepEqual(owner.map(row=>row.state),["CONNECTED","CONNECTED","CONNECTING","REVOKED"]);
   assert.equal(owner[0].binding_reference,rows[0].secret_reference);
   assert.equal(owner[1].binding_reference,rows[1].secret_reference);
@@ -197,7 +197,7 @@ test("lists every data-service health state while exposing only usable bindings 
   assert.equal(owner.every(row=>!Object.hasOwn(row,"secret_reference")&&!Object.hasOwn(row,"external_account_id")),true);
   assert.match(statement,/app\.list_client_routing_integrations\(\)/u);
   assert.doesNotMatch(statement,/external_account_id/u);
-  const auditor=await service.listRoutingIntegrations({...principal,role:"auditor"});
+  const { items: auditor } = await service.listRoutingIntegrations({...principal,role:"auditor"});
   assert.equal(auditor.every(row=>row.binding_reference===null&&!Object.hasOwn(row,"secret_reference")&&!Object.hasOwn(row,"external_account_id")),true);
 });
 

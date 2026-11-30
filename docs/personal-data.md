@@ -21,3 +21,5 @@ Tenant retention settings keep resolved cases and media for 1 to 3,650 days, wit
 ## Deletion and export
 
 Privacy deletion and export requests stay within the tenant and can target the tenant, a ticket, a reference, a participant, or a help-desk user. Active legal holds block applicable deletions. The WhatsApp provider's data-deletion callback also accepts requests.
+
+In tenant settings, the Privacy requests and Legal holds tables show the newest records first. Use **Load more** below either table to reach older records. The list APIs return the same arrays and include an `X-Next-Cursor` header when older records exist. Send that value as the next request's `cursor` query parameter. Both endpoints accept an optional `limit`.

@@ -1,6 +1,8 @@
 import type { TriggerRule } from "./domain";
 import type { BotConversationPageQuery } from "./bot-conversations";
 import { portalDataBackend, sitesPrivateDemoError } from "./backend";
+import { fixtureListPage, type ListQuery } from "./list-page.ts";
+import { MAX_LIST_PAGE_SIZE } from "../packages/core/src/list-page.ts";
 
 const backend = portalDataBackend();
 const fixtureMode = backend === "fixture";
@@ -374,7 +376,7 @@ export async function revealDeliveryContent(id:string,actor:string){
 }
 
 export async function getDeliveries(input:{before?:string;limit?:number}={}){
-  if(fixtureMode){const rows=(await (await fixture()).getDashboardData()).deliveries;const index=input.before?rows.findIndex(row=>String(row.id)===input.before):-1;if(input.before&&index<0)return[];return rows.slice(index+1,index+1+(input.limit??200))}
+  if(fixtureMode){const rows=(await (await fixture()).getDashboardData()).deliveries;const index=input.before?rows.findIndex(row=>String(row.id)===input.before):-1;if(input.before&&index<0)return[];return rows.slice(index+1,index+1+(input.limit??MAX_LIST_PAGE_SIZE))}
   if(controlPlaneMode)return(await controlPlane()).getDeliveries(input);
   throw Object.assign(new Error("Delivery history requires the managed service or the preview workspace"),{status:503});
 }
@@ -402,9 +404,13 @@ export async function detachCase(id:string,expectedVersion:number,actor:string,i
   throw Object.assign(new Error("Case lifecycle administration requires the managed service or the preview workspace"),{status:503});
 }
 
-export async function getReviewItems(state?:string){
-  if(fixtureMode)return(await fixture()).getReviewItems(state);
-  if(controlPlaneMode)return(await controlPlane()).getReviewItems(state);
+export async function getReviewItems(query: ListQuery, state?: string){
+  if (fixtureMode) return fixtureListPage(
+    await (await fixture()).getReviewItems(state),
+    { ...query, limit: query.limit ?? "100" },
+    row => Number(row.state === "OPEN" || row.state === "REPROCESS_QUEUED"),
+  );
+  if(controlPlaneMode)return(await controlPlane()).getReviewItems(query,state);
   throw new Error("Operator review requires the managed service");
 }
 
@@ -544,10 +550,10 @@ export async function workspaceAccess(input:Record<string,unknown>){
   throw Object.assign(new Error("Workspace account synchronization requires the managed service"),{status:503});
 }
 
-export async function getSupportAccessRequests(){
-  if(fixtureMode)return(await fixture()).getSupportAccessRequests();
-  if(controlPlaneMode)return(await controlPlane()).getSupportAccessRequests();
-  return [];
+export async function getSupportAccessRequests(query: ListQuery){
+  if(fixtureMode)return fixtureListPage(await (await fixture()).getSupportAccessRequests(), { ...query, limit: query.limit ?? "100" });
+  if(controlPlaneMode)return(await controlPlane()).getSupportAccessRequests(query);
+  return { items: [], next_cursor: null };
 }
 
 export async function decideSupportAccess(id:string,action:"approve"|"deny"|"revoke",input:Record<string,unknown>,actor:string){

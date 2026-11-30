@@ -1831,6 +1831,7 @@ export const englishTenantMessages = {
   "tenant.privacy.stage.pending": "Pending",
   "tenant.privacy.stage.writeArtifact": "Preparing protected export",
   "tenant.privacy.summary.activeHolds": "Active legal holds",
+  "tenant.list.loadedRecords": "Among the records shown",
   "tenant.privacy.summary.aria": "Privacy and retention summary",
   "tenant.privacy.summary.byteSize": "Export size",
   "tenant.privacy.summary.messageCount": "Messages",

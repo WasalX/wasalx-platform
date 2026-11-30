@@ -7,9 +7,11 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { supportsBotActionInvocation } from "@wasalx/core/bot-action-capabilities";
+import { parseListLimit } from "@wasalx/core/list-page";
 import type { PoolClient } from "pg";
 import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
+import { takeListPage } from "./list-pagination.js";
 import {
   normalizeRuleTestMessage,
   RuleTestService,
@@ -91,11 +93,11 @@ export class RuleGovernanceService {
     private readonly tester: RuleTestService,
   ) {}
 
-  list(principal: Principal,query:{before?:string;limit?:string;state?:string}={}) {
+  async list(principal: Principal,query:{before?:string;limit?:string;state?:string}={}) {
     const before=query.before===undefined?null:requireRuleSetUuid(query.before,"Rule-set cursor");
     const limit=ruleListLimit(query.limit);
     const state=query.state===undefined?null:ruleListState(query.state);
-    return this.database.rows(
+    const rows = await this.database.rows<{ id: string }>(
       principal.tenantId,
       `WITH cursor AS (
          SELECT family.name,version.version,version.id FROM rule_sets version JOIN rule_families family ON family.tenant_id=version.tenant_id AND family.id=version.family_id
@@ -134,8 +136,9 @@ export class RuleGovernanceService {
           AND ($2::uuid IS NULL OR f.name>(SELECT name FROM cursor) OR (f.name=(SELECT name FROM cursor) AND s.version<(SELECT version FROM cursor)) OR (f.name=(SELECT name FROM cursor) AND s.version=(SELECT version FROM cursor) AND s.id>(SELECT id FROM cursor)))
         ORDER BY f.name,s.version DESC,s.id
         LIMIT $4`,
-      [principal.tenantId,before,state,limit],
+      [principal.tenantId,before,state,limit + 1],
     );
+    return takeListPage(rows, limit, row => row.id);
   }
 
   async detail(principal: Principal, id: string) {
@@ -1285,10 +1288,9 @@ export function ruleMetricDays(value: unknown) {
 }
 
 function ruleListLimit(value:unknown){
-  if(value===undefined)return 200;
-  if(typeof value!=="string"||!/^[1-9][0-9]{0,2}$/u.test(value)||Number(value)>200)
-    throw new BadRequestException("Rule-set limit is invalid");
-  return Number(value);
+  const limit = parseListLimit(value);
+  if (limit === null) throw new BadRequestException("Rule-set limit is invalid");
+  return limit;
 }
 
 function ruleListState(value:unknown){
