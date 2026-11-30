@@ -6,9 +6,11 @@ import { formatNumber } from "../lib/i18n/format.ts";
 import { operatorFailureMessage, operatorLocalFailure, createLatestRequestFence, visibleReviewMetadata, deliveryFailureGuidance } from "../lib/operator-ui.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { isAbortError } from "../lib/bot-conversations";
-import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, WideTable, ScrollRegion, REVIEW_REASON_KEYS, reviewOriginalReason, reviewReason, reviewState, deliveryRetriesAutomatically, deliveryHoldReason, DeliveryTable } from "./tenant-ui";
+import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, WideTable, ScrollRegion, REVIEW_REASON_KEYS, reviewOriginalReason, reviewReason, reviewState, deliveryRetriesAutomatically, deliveryNoteClass, deliveryHoldReason, DeliveryTable } from "./tenant-ui";
 
 const REVIEW_SOURCE_KEYS = new Set(["inbound", "outbound"]);
+// Matches the control API default page size for /v1/deliveries.
+const DELIVERY_PAGE_SIZE = 200;
 
 function reviewSummary(row: RecordRow, t: TenantTranslator) {
   const state = reviewState(row.state);
@@ -50,7 +52,7 @@ function reviewMetadataValue(
 }
 
 export function Deliveries({
-  rows,
+  rows: pageRows,
   retry,
   retryPending,
   canRetry,
@@ -90,6 +92,17 @@ export function Deliveries({
 }) {
   const { locale, t } = useI18n();
   const [filter, setFilter] = useState("all");
+  const [olderRows,setOlderRows]=useState<RecordRow[]>([]);
+  const [loadingOlder,setLoadingOlder]=useState(false);
+  const [olderError,setOlderError]=useState<string|null>(null);
+  const [olderPageAvailable,setOlderPageAvailable]=useState(true);
+  const rows=[...pageRows,...olderRows.filter(row=>!pageRows.some(current=>current.id===row.id))];
+  const canLoadOlder=olderRows.length?olderPageAvailable:pageRows.length===DELIVERY_PAGE_SIZE;
+  const loadOlder=async()=>{
+    const cursor=rows.at(-1)?.id;if(!cursor||loadingOlder)return;setLoadingOlder(true);setOlderError(null);
+    try{const response=await fetch(`/api/deliveries?limit=${DELIVERY_PAGE_SIZE}&before=${encodeURIComponent(String(cursor))}`,{cache:"no-store"});if(!response.ok)throw operatorLocalFailure(await apiError(response));const next=await response.json() as RecordRow[];setOlderRows(current=>[...current,...next.filter(row=>!current.some(item=>item.id===row.id))]);setOlderPageAvailable(next.length===DELIVERY_PAGE_SIZE)}
+    catch(problem){setOlderError(operatorFailureMessage(problem, t("tenant.deliveries.errors.loadOlder")))}finally{setLoadingOlder(false)}
+  };
   const [reviews,setReviews]=useState<RecordRow[]|null>(null);
   const [reviewLoading,setReviewLoading]=useState(false);
   const [reviewError,setReviewError]=useState<string|null>(null);
@@ -162,6 +175,8 @@ export function Deliveries({
         title={t(rows.length ? "tenant.deliveries.empty.filteredTitle" : "tenant.deliveries.empty.title")}
         body={t(rows.length ? "tenant.deliveries.empty.filteredBody" : "tenant.deliveries.empty.body")}
       />}
+      {canLoadOlder?<div className="audit-pagination"><button className="button secondary" disabled={loadingOlder} onClick={()=>void loadOlder()}>{t(loadingOlder?"tenant.deliveries.loadingOlder":"tenant.deliveries.loadOlder")}</button></div>:null}
+      {olderError?<p className="audit-load-error" role="alert">{olderError}</p>:null}
       {!canInspect ? <div className="demo-table-note" role="note"><span aria-hidden="true">i</span><p><b>{t("tenant.deliveries.preview.title")}</b><small>{t("tenant.deliveries.preview.body")}</small></p></div> : null}
       </div>:<div><ReviewQueue rows={reviews} loading={reviewLoading} error={reviewError} reload={loadReviews} open={selectReview}/></div>}
     </section>
@@ -221,7 +236,7 @@ function DeliveryDetailDrawer({id,close,canRetry=false,mutationHeaders={}}:{id:s
   useVisibleRefresh(signal=>load(true,signal));
 return <ModalDialog close={mutationPending?()=>{}:close} className="modal-backdrop group-drawer-backdrop" aria-labelledby="delivery-detail-title" onMouseDown={event=>{if(!mutationPending&&event.target===event.currentTarget)close()}}><div className="modal group-drawer operational-drawer"><div className="modal-head group-drawer-head"><div><span className="eyebrow">{t("tenant.deliveries.detail.eyebrow")}</span><h2 id="delivery-detail-title">{t("tenant.deliveries.detail.title")}</h2><p>{t("tenant.deliveries.detail.body")}</p></div><button disabled={mutationPending} aria-label={t("tenant.deliveries.detail.close")} onClick={close}>×</button></div>
     {loading?<div className="review-loading" role="status"><span/><span/><b>{t("tenant.deliveries.detail.loading")}</b></div>:error?<div className="connection-detail-error" role="alert"><span>!</span><div><b>{t("tenant.deliveries.detail.unavailable")}</b><p>{error}</p><button className="button small" onClick={()=>void load()}>{t("tenant.deliveries.actions.retry")}</button></div></div>:detail?<ScrollRegion className="operational-drawer-body" aria-labelledby="delivery-detail-title">
-<section className="connection-detail-section"><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.detail.currentState")}</h3><p>{t("tenant.deliveries.detail.currentStateBody")}</p></div><Status value={detail.state}/></div><dl className="connection-detail-facts"><div><dt>{t("tenant.deliveries.detail.channel")}</dt><dd>WhatsApp</dd></div><div><dt>{t("tenant.deliveries.table.group")}</dt><dd><bdi>{String(detail.group_name)}</bdi></dd></div><div><dt>{t("tenant.deliveries.detail.attempts")}</dt><dd>{formatNumber(Number(detail.attempts),locale)}</dd></div>{detail.hold_reason?<><div><dt>{t("tenant.deliveries.hold.reasonLabel")}</dt><dd>{deliveryHoldReason(detail,t)}</dd></div>{detail.available_at&&detail.hold_reason!=="WAITING_FOR_EARLIER_DELIVERY"?<div><dt>{t("tenant.deliveries.hold.nextAttempt")}</dt><dd><RelativeTime value={detail.available_at}/></dd></div>:null}{detail.hold_expires_at&&detail.hold_reason!=="WAITING_FOR_EARLIER_DELIVERY"?<div><dt>{t("tenant.deliveries.hold.expires")}</dt><dd><RelativeTime value={detail.hold_expires_at}/></dd></div>:null}</>:null}</dl>{detail.safe_error?<p className={`connection-detail-operation-error ${deliveryRetriesAutomatically(detail.state)?"delivery-pending-text":""}`}>{t(deliveryFailureGuidance(detail)??(deliveryRetriesAutomatically(detail.state)?"tenant.deliveries.automaticRetry":"tenant.errors.deliveryReview"))}</p>:null}</section>
+<section className="connection-detail-section"><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.detail.currentState")}</h3><p>{t("tenant.deliveries.detail.currentStateBody")}</p></div><Status value={detail.state}/></div><dl className="connection-detail-facts"><div><dt>{t("tenant.deliveries.detail.channel")}</dt><dd>WhatsApp</dd></div><div><dt>{t("tenant.deliveries.table.group")}</dt><dd><bdi>{String(detail.group_name)}</bdi></dd></div><div><dt>{t("tenant.deliveries.detail.attempts")}</dt><dd>{formatNumber(Number(detail.attempts),locale)}</dd></div>{detail.hold_reason?<><div><dt>{t("tenant.deliveries.hold.reasonLabel")}</dt><dd>{deliveryHoldReason(detail,t)}</dd></div>{detail.available_at&&detail.hold_reason!=="WAITING_FOR_EARLIER_DELIVERY"?<div><dt>{t("tenant.deliveries.hold.nextAttempt")}</dt><dd><RelativeTime value={detail.available_at}/></dd></div>:null}{detail.hold_expires_at&&detail.hold_reason!=="WAITING_FOR_EARLIER_DELIVERY"?<div><dt>{t("tenant.deliveries.hold.expires")}</dt><dd><RelativeTime value={detail.hold_expires_at}/></dd></div>:null}</>:null}</dl>{detail.safe_error?<p className={`connection-detail-operation-error ${deliveryNoteClass(detail.state)}`}>{t(deliveryFailureGuidance(detail)??(deliveryRetriesAutomatically(detail.state)?"tenant.deliveries.automaticRetry":"tenant.errors.deliveryReview"))}</p>:null}</section>
       {detail.ordering_predecessor_id?<a className="button secondary" href={`/app?view=deliveries&delivery=${encodeURIComponent(String(detail.ordering_predecessor_id))}`}>{t("tenant.deliveries.hold.inspectEarlier")}</a>:null}
       {canRetry?<DeliveryStopRetry detail={detail} mutationHeaders={mutationHeaders} changed={async()=>{setDetail(current=>current?{...current,manual_retry_allowed:false,retry_stopped:true}:current);await load(true)}} busy={setMutationPending}/>:detail.retry_stopped?<p className="tag">{t("tenant.deliveries.stopRetry.stopped")}</p>:null}
 <section className="connection-detail-section"><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.detail.receiptTimeline")}</h3><p>{t("tenant.deliveries.detail.receiptTimelineBody")}</p></div><span className="tag">{formatNumber(detail.receipts?.length??0,locale)} {t((detail.receipts?.length??0)===1?"tenant.deliveries.detail.receipts.one":"tenant.deliveries.detail.receipts")}</span></div>{detail.receipts?.length?<div className="receipt-timeline">{detail.receipts.map(receipt=>{const observed=receipt.receipt_scope==="PARTICIPANT_OBSERVED";return <div className="receipt-event" key={String(receipt.id)}><span className={`receipt-node ${receipt.applied_state==="IGNORED"||observed?"muted":""}`}/><div><div><Status value={receipt.receipt_status}/>{observed?<span className="tag">{t("tenant.deliveries.detail.participantObserved")}</span>:null}</div><p>{t(observed?"tenant.deliveries.detail.observedBody":receipt.applied_state==="IGNORED"?"tenant.deliveries.detail.ignoredBody":"tenant.deliveries.detail.appliedAs",{state:t(`tenant.deliveries.detail.applied.${String(receipt.applied_state).toLowerCase()}`)})}</p><small><RelativeTime value={receipt.provider_timestamp} pastOnly/></small></div></div>})}</div>:<Empty title={t("tenant.deliveries.detail.noReceipts")} body={t("tenant.deliveries.detail.noReceiptsBody")}/>}</section>
