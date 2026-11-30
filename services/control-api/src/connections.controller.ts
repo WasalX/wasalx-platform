@@ -306,9 +306,10 @@ export class ConnectionsController {
 
   @Get(":id/meta/template-preparations")
   @Requires("connection:read")
-  async templatePreparationPage(@Req() request:AuthenticatedRequest,@Param("id") id:string){
+  async templatePreparationPage(@Req() request:AuthenticatedRequest,@Param("id") id:string,@Query("cursor") cursor?:string){
     assertMetaTransitionId(id);
-    return this.database.withTenant(request.principal.tenantId,client=>readMetaTemplatePreparationPage(client,this.templateActor(request,id)));
+    const before = listCursor(cursor);
+    return this.database.withTenant(request.principal.tenantId,client=>readMetaTemplatePreparationPage(client,this.templateActor(request,id),before));
   }
 
   @Get(":id/meta/template-preparations/:planId")

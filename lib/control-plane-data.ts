@@ -1053,7 +1053,7 @@ async function callList<T>(session: PortalSession, path: string) {
   const seen = new Set<string>();
   let cursor: string | null = null;
   do {
-    const page = await callListPage<T>(session, path, { cursor: cursor ?? undefined });
+    const page: ListPage<T> = await callListPage<T>(session, path, { cursor: cursor ?? undefined });
     cursor = page.next_cursor;
     for (const item of page.items) items.push(item);
     if (cursor) {
@@ -1136,12 +1136,13 @@ function auditFilename(
 }
 
 export async function metaTemplatePreparationPortalRequest(
-  expected: { userId: string; tenantId: string }, id: string, suffix: string, method: "GET" | "POST", body?: unknown, key?: string,
+  expected: { userId: string; tenantId: string }, id: string, suffix: string, method: "GET" | "POST", body?: unknown, key?: string, cursor?: string,
 ) {
   const session = await currentPortalSession();
   if (session.userId !== expected.userId || session.tenantId !== expected.tenantId)
     throw new ControlPlaneError("Session context changed", 403);
-  return call<unknown>(session, `/v1/connections/${encodeURIComponent(id)}/meta/template-preparations${suffix ? `/${suffix}` : ""}`, {
+  const path = `/v1/connections/${encodeURIComponent(id)}/meta/template-preparations${suffix ? `/${suffix}` : ""}`;
+  return call<unknown>(session, listPagePath(path, { cursor }), {
     method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     ...(key ? { headers: { "idempotency-key": key } } : {}),
   });

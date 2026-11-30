@@ -1547,7 +1547,7 @@ function SupportAccess({
 }) {
   const { locale, t } = useI18n();
   const pages = useListPaging<SupportAccessRequest>("/api/support-access", t("tenant.support.errors.load"));
-  const { read, replace, pending, clear } = pages;
+  const { read, replace, pending: paginationPending, clear } = pages;
   const [loaded, setLoaded] = useState(false);
   const rows = loaded ? pages.items : null;
   const [loading, setLoading] = useState(true);
@@ -1563,7 +1563,7 @@ function SupportAccess({
     setError(operatorFailureMessage(problem, t("tenant.support.errors.load")));
   }, [clear, t]);
   const load = useCallback(async (background = false, signal?: AbortSignal) => {
-    if (pending()) return;
+    if (paginationPending()) return;
     const request = loadFence.current.begin();
     const isCurrent = () => !signal?.aborted && loadFence.current.isCurrent(request);
     if (!background) setLoading(true);
@@ -1581,7 +1581,7 @@ function SupportAccess({
     } finally {
       if (!background && isCurrent()) setLoading(false);
     }
-  }, [accessDenied, pending, read, replace, t]);
+  }, [accessDenied, paginationPending, read, replace, t]);
   useEffect(() => {
     const fence = loadFence.current;
     const controller = new AbortController();
