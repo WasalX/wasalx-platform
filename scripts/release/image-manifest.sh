@@ -1,5 +1,24 @@
 #!/usr/bin/env bash
 
+record_dev_receipt() {
+  local commit=$1 id=$2 receipt=$3
+  jq -ers --arg commit "$commit" --arg id "$id" '
+    if length == 1 then .[0] else error("expected one dev receipt") end
+    | if type == "object" and (keys == ["attempt", "images", "result", "run"])
+        and (.run | type == "number" and . > 0 and . == floor)
+        and (.attempt | type == "number" and . > 0 and . == floor)
+        and $id == ("\($commit)-\(.run)-\(.attempt)")
+        and (.result | IN("DEPLOYED", "GATE_FAILED", "DEPLOY_FAILED", "ROLLED_BACK", "RECOVERY_REQUIRED"))
+        and (.images | type == "array" and length <= 100)
+        and (.result == "GATE_FAILED" or (.images | length > 0))
+        and all(.images[]; type == "string" and test("\\Aghcr\\.io/wasalx/[a-z0-9]+(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}\\z"))
+      then "### dev deployment \(.result)\n\nCommit `\($commit)` · CI run \(.run) attempt \(.attempt)\n",
+           (.images[] | "- `\(.)`")
+      else error("invalid dev receipt") end
+  ' <<< "$receipt" || return
+  jq -e '.result == "DEPLOYED"' <<< "$receipt" >/dev/null
+}
+
 require_tag_commit() {
   local tag_ref=$1 commit=$2 refs
   refs=$(git ls-remote --exit-code origin "$tag_ref" "${tag_ref}^{}") || return

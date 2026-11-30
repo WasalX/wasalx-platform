@@ -1,4 +1,5 @@
 name: deploy
+run-name: ${{ inputs.dev_receipt_id && format('dev receipt {0}', inputs.dev_receipt_id) || github.workflow }}
 
 on:
   workflow_dispatch:
@@ -14,6 +15,14 @@ on:
         type: string
       receipt_code:
         description: Receipt code for dev only
+        required: false
+        type: string
+      dev_receipt_id:
+        description: Unique unattended dev deployment receipt
+        required: false
+        type: string
+      dev_receipt:
+        description: Sanitized unattended dev deployment result and verified digests
         required: false
         type: string
 
@@ -40,6 +49,8 @@ jobs:
           DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
           DEPLOY_REF: ${{ inputs.ref }}
           DEPLOY_RECEIPT_CODE: ${{ inputs.receipt_code }}
+          DEV_RECEIPT_ID: ${{ inputs.dev_receipt_id }}
+          DEV_RECEIPT: ${{ inputs.dev_receipt }}
         run: |
           receipt_code=${DEPLOY_RECEIPT_CODE:-}
           if [[ -n "$receipt_code" ]]; then
@@ -55,9 +66,16 @@ jobs:
               [[ "$DEPLOY_REF" =~ ^[0-9a-fA-F]{40}$ ]] || { echo '::error::DEV requires a 40-hex commit SHA'; exit 1; }
               [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Dispatch DEV from main'; exit 1; }
               commit="${DEPLOY_REF,,}"
+              if [[ -n "$DEV_RECEIPT_ID$DEV_RECEIPT" ]]; then
+                [[ -z "$receipt_code" ]]
+                require_main_ancestor "$commit"
+                record_dev_receipt "$commit" "$DEV_RECEIPT_ID" "$DEV_RECEIPT" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
               download_main_image_manifest "$commit" "$directory"
               ;;
             stg|prod)
+              [[ -z "$DEV_RECEIPT_ID$DEV_RECEIPT" ]] || { echo '::error::Receipts require the dev environment'; exit 1; }
               [[ "$DEPLOY_REF" =~ ^v[A-Za-z0-9_.-]{0,127}$ ]] || { echo '::error::Expected a release tag'; exit 1; }
               if [[ "$DEPLOY_ENVIRONMENT" == stg ]]; then
                 [[ "$DEPLOY_REF" == v*-rc.* ]] || { echo '::error::Staging requires a release candidate tag'; exit 1; }
