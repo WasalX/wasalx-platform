@@ -1,3 +1,4 @@
+* text=auto eol=lf
 zammad-package/**/*.rb text eol=lf
 zammad-package/**/*.ts text eol=lf
 zammad-package/**/*.vue text eol=lf
