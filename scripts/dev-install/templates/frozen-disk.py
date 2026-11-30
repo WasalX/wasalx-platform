@@ -276,9 +276,11 @@ class FrozenDisk:
         staged = Path(name)
         backing = self.paths[1:]
         try:
-            output_backing = ["-B", backing[0], "-F", "qcow2"] if backing else []
             timing_stamp("generation-copy", "start", receipt["identity"]["size"] + overlay_identity["size"])
-            run("qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", *output_backing, overlay, staged)
+            run("qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", overlay, staged)
+            # Convert with no backing first. Only a safe rebase preserves inherited writes with a different base.
+            if backing:
+                run("qemu-img", "rebase", "-f", "qcow2", "-F", "qcow2", "-b", backing[0], staged)
             timing_stamp("generation-copy", "pass", receipt["identity"]["size"] + overlay_identity["size"])
             check_chain([str(staged), *backing], self.virtual_size)
             run("qemu-img", "compare", "-f", "qcow2", "-F", "qcow2", overlay, staged)

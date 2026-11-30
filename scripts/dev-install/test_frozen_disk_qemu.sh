@@ -225,6 +225,7 @@ for subsequent in 20000101T000001Z 20000101T000002Z; do
 done
 test ! -e "$first_generation"
 test -f "$top"
+qemu-io -r -f qcow2 -c 'read -P 0xa5 1M 512' "$previous" >/dev/null
 echo 'GENERATION_RETENTION=PASS retired_pruned=PASS failed_removed=PASS orphan_cleaned=PASS'
 
 test_commit_registration() (
