@@ -8,6 +8,8 @@ import tarfile
 
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 JSON_LIMIT = 4 * 1024 * 1024
+MEMBERS_PER_IMAGE = 256
+ARCHIVE_OVERHEAD = 32
 IMAGE_MANIFESTS = {
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
@@ -32,13 +34,24 @@ def archive_json(archive, members, name, digest=None):
 
 
 def verify_image_archive(path, references, exact_manifests=frozenset()):
+    try:
+        return read_image_archive(path, references, exact_manifests)
+    except RecursionError as error:
+        raise ValueError("Archive metadata nesting is too deep") from error
+
+
+def read_image_archive(path, references, exact_manifests):
     want = {ref.rpartition("@")[2]: config for ref, config in references.items()}
     configs = set(want.values())
     if not configs or not all(DIGEST.fullmatch(digest) for digest in want):
         raise ValueError("Expected attested archive images")
+    # Two entries per Docker layer, with room for archive metadata.
+    member_limit = ARCHIVE_OVERHEAD + MEMBERS_PER_IMAGE * len(references)
     with tarfile.open(path, "r:") as archive:
         members = {}
         for member in archive:
+            if len(members) >= member_limit:
+                raise ValueError("Archive has too many members")
             if member.name in members:
                 raise ValueError("Duplicate archive member")
             members[member.name] = member
@@ -74,8 +87,9 @@ def verify_image_archive(path, references, exact_manifests=frozenset()):
                 "Archive index is missing an admitted config or includes an extra one"
             )
         for config in configs:
-            if not isinstance(
-                archive_json(archive, members, blob_name(config), config), dict
-            ):
+            document = archive_json(archive, members, blob_name(config), config)
+            if not isinstance(document, dict):
                 raise ValueError("Invalid archive image config")
+            if (document.get("os"), document.get("architecture")) != ("linux", "amd64"):
+                raise ValueError("Archive image platform is not linux/amd64")
     return indexed

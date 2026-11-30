@@ -490,6 +490,7 @@ Keep `scripts/dev-install/seal-install.py`, `scripts/dev-install/render.py`,
 `scripts/dev-install/templates/`, and `scripts/release/compose-stage-config.json`
 relative to that root. Use the checkout or archive of the approved revision so
 the main-admission verifier and its repository-relative inputs stay together.
+Refresh the installed kit after any change to `installer-stages.mjs` before unattended deploys resume.
 Give the D1 service the existing owner-only guest and host
 identity files, the pinned pull allowed-signers file, and a separate owner-only
 Ed25519 seal key. D1 supplies the private environment digest and its new run ID.
