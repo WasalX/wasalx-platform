@@ -200,7 +200,7 @@ class FrozenDisk:
         after = identity(self.top)
         require(same_inode(after, current)
                 and all(after[key] == current[key] for key in ("size", "mtime")), "FREEZE_DISK_IDENTITY")
-        deployment = {key: previous[key] for key in ("accepted_run", "commit", "dropin_sha256", "retired")
+        deployment = {key: previous[key] for key in ("accepted_run", "commit", "dropin_sha256", "retired", "prune_pending")
                       if key in previous}
         self.seal({**deployment, "generation": previous.get("generation", 0), "backing_identities": backing},
                   new_generation=True)
@@ -263,6 +263,7 @@ class FrozenDisk:
 
     def prepare_generation(self, overlay, run_id, stopped):
         receipt = self.frozen_check(overlay=overlay, audit=True)
+        self.clean_generation_temps(receipt["identity"]["owner"])
         overlay_identity = identity(overlay)
         require(overlay_identity == read_receipt(stopped), "STOPPED_OVERLAY_IDENTITY")
         target, journal = self.generation_paths(run_id)
@@ -270,7 +271,7 @@ class FrozenDisk:
         space = json.loads(run("qemu-img", "measure", "--output=json", "-f", "qcow2", "-O", "qcow2", overlay))
         require(shutil.disk_usage(target.parent).free >= space["required"] + int(os.environ.get("OVERLAY_FLOOR_BYTES", "0")),
                 "GENERATION_SPACE")
-        fd, name = tempfile.mkstemp(prefix=".generation-", dir=target.parent)
+        fd, name = tempfile.mkstemp(prefix=f".generation-{run_id}-", dir=target.parent)
         os.close(fd)
         staged = Path(name)
         backing = self.paths[1:]
@@ -288,12 +289,22 @@ class FrozenDisk:
             staged.chmod(0o600)
             with staged.open("rb") as stream:
                 os.fsync(stream.fileno())
-            # Publish without overwriting an older generation, even if its name collides.
+            # Journal the inode before publishing so recovery can identify it after interruption.
+            write_receipt(journal, {"previous": receipt["identity"], "next": identity(staged)})
             os.link(staged, target)
         finally:
             staged.unlink()
         sync_dir(target.parent)
         write_receipt(journal, {"previous": receipt["identity"], "next": identity(target)})
+
+    def clean_generation_temps(self, owner):
+        for path in self.top.parent.glob(".generation-*"):
+            if re.fullmatch(r"\.generation-(?:[0-9]{8}T[0-9]{6}Z-)?[a-z0-9_]{8}", path.name):
+                current = path.lstat()
+                if (stat.S_ISREG(current.st_mode) and current.st_uid in {0, owner}
+                        and stat.S_IMODE(current.st_mode) == 0o600):
+                    path.unlink()
+        sync_dir(self.top.parent)
 
     def generation_paths(self, run_id):
         require(len(run_id) == 16 and run_id[:8].isdigit() and run_id[8] == "T"
@@ -313,14 +324,63 @@ class FrozenDisk:
                 "GENERATION_DEPLOYMENT_IDENTITY")
         receipt = self.load()
         require(receipt["phase"] == "sealed", "RECOVERY_REQUIRED")
+        require("prune_pending" not in receipt, "GENERATION_PRUNE_STATE")
         target, current = self.generation_identity(run_id)
-        write_receipt(self.receipt, {
+        active = {
             "chain": [str(target), *self.paths[1:]], "virtual_size": self.virtual_size,
             "phase": "writable", "identity": current, "backing_identities": receipt["backing_identities"],
             "generation": receipt["generation"] + 1, "run_id": run_id, "accepted_run": run_id,
             "commit": commit, "dropin_sha256": dropin_hash,
             "retired": {"chain": self.paths, "identity": receipt["identity"], "sha256": receipt["sha256"]},
-        })
+        }
+        older = receipt.get("retired")
+        if older and self.managed_generation(Path(older["chain"][0])):
+            active["prune_pending"] = older
+        write_receipt(self.receipt, active)
+        self.prune_retired(run_id)
+
+    def managed_generation(self, path):
+        return path.parent == self.top.parent and re.fullmatch(r"disk-generation-[0-9]{8}T[0-9]{6}Z\.qcow2", path.name)
+
+    def prune_retired(self, run_id):
+        require(self.generation_accepted(run_id), "GENERATION_PRUNE_STATE")
+        active = read_receipt(self.receipt)
+        older = active.pop("prune_pending", None)
+        if older is None:
+            return
+        path = Path(older["chain"][0])
+        require(self.managed_generation(path) and str(path) not in [*active["chain"], *active["retired"]["chain"]],
+                "GENERATION_PRUNE_PATH")
+        try:
+            if os.path.lexists(path):
+                expected = older["identity"]
+                current = identity(path)
+                require(same_inode(current, expected) and all(current[key] == expected[key] for key in ("size", "mtime", "mode")),
+                        "GENERATION_PRUNE_IDENTITY")
+                if locked(path):
+                    run("chattr", "-i", "--", path)
+                require(same_inode(identity(path), expected), "GENERATION_PRUNE_IDENTITY")
+                path.unlink()
+            sync_dir(path.parent)
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise Hold("GENERATION_PRUNE_IO") from error
+        write_receipt(self.receipt, active)
+
+    def discard_generation(self, run_id):
+        receipt = self.load()
+        require(receipt["phase"] == "writable" and receipt["run_id"] == run_id, "GENERATION_DISCARD_STATE")
+        target, journal = self.generation_paths(run_id)
+        self.clean_generation_temps(receipt["identity"]["owner"])
+        if not os.path.lexists(target):
+            return
+        expected = read_receipt(journal)
+        require(same_inode(receipt["identity"], expected["previous"])
+                and same_inode(identity(target), expected["next"]), "GENERATION_DISCARD_IDENTITY")
+        try:
+            target.unlink()
+            sync_dir(target.parent)
+        except OSError as error:
+            raise Hold("GENERATION_DISCARD_IO") from error
 
     def generation_accepted(self, run_id):
         recorded = read_receipt(self.receipt)
@@ -389,6 +449,10 @@ def main():
             disk.accept_generation(*args)
         elif action == "generation-accepted":
             return 0 if disk.generation_accepted(args[0]) else 1
+        elif action == "prune-retired":
+            disk.prune_retired(args[0])
+        elif action == "discard-generation":
+            disk.discard_generation(args[0])
         elif action == "archive-overlay":
             archive_overlay(*(Path(path) for path in args))
         elif action == "verify-stopped-overlay":
@@ -404,7 +468,7 @@ def main():
             raise Hold("DISK_ACTION")
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, Hold) as error:
         code = str(error) if isinstance(error, Hold) else "DISK_COMMAND_OR_RECEIPT"
-        if action not in {"prepare-generation", "verify-generation", "accept-generation", "generation-accepted"}:
+        if not code.startswith("GENERATION_"):
             write_receipt(disk.hold, {"reason": code, "observed_ns": time.time_ns()})
         raise Hold(code) from None
     return 0

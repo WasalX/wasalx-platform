@@ -276,6 +276,7 @@ if [ "$accepted" = 1 ]; then
     check_drive "$NEXT_DRIVE"
     guest_phase prove
     guest_phase smoke
+    step prune-retired disk prune-retired "$RUN"
     step overlay-retain disk archive-overlay "$OVERLAY" "$COMMIT_KEPT" "$STATE/overlay-retain.json"
     stamp lease pass
     printf 'COMMIT_PASS %s overlay_retained=%s\n' "$(date -u +%FT%TZ)" "$COMMIT_KEPT"
@@ -351,6 +352,8 @@ recover_previous() {
         step top-restore restore_top "$retained"
     fi
     rollback_health
+    check_drive "$TOP_DRIVE"
+    step failed-generation-cleanup disk discard-generation "$RUN"
     printf 'ROLLBACK_PASS %s overlay_retained=%s\n' "$(date -u +%FT%TZ)" "$retained"
 }
 

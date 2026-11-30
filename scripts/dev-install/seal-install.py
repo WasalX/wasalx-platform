@@ -61,6 +61,7 @@ def sha256(data):
 
 def verify_main_publication(api, deploy, offer, manifest, token, work):
     commit, tree = (RECEIPTS["object_sha"](offer[name]) for name in ("commit", "tree"))
+    previous = RECEIPTS["object_sha"](offer["previousCommit"])
     run_id, attempt = offer["run"], offer["attempt"]
     if (
         type(offer["version"]) is not int
@@ -85,6 +86,8 @@ def verify_main_publication(api, deploy, offer, manifest, token, work):
         or RECEIPTS["main_tree"](api, commit) != tree
     ):
         raise ValueError("main run identity, result or tree mismatch")
+    if not deploy["forward"](api, previous, commit):
+        raise ValueError("main candidate must descend from the installed commit")
 
     deploy["PULL"]["require_publication_job"](api, exact, commit)
     # Reuse the agent's artifact, run-attempt and OCI provenance checks. Compare
@@ -144,6 +147,8 @@ def bind_active_generation(identity, previous):
     if not os.path.lexists(journal):
         return
     receipt = DISK["read_receipt"](journal)
+    if "prune_pending" in receipt:
+        raise ValueError("previous generation cleanup is incomplete")
     if "retired" not in receipt:
         if receipt["chain"] != identity["TOP_CHAIN"]:
             raise ValueError("dev generation does not match the configured baseline")

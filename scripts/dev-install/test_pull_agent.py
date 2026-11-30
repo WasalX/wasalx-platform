@@ -952,22 +952,25 @@ class PullTest(unittest.TestCase):
 class MainPublicationTest(unittest.TestCase):
     def test_exact_green_run_and_manifest_are_required(self):
         verify = run_path(str(HERE / "seal-install.py"))["verify_main_publication"]
+        forward = run_path(str(HERE / "templates/dev-deploy.py"))["forward"]
         offer = {"version": 1, "id": f"{COMMIT}-42-3", "commit": COMMIT, "tree": TREE,
-                 "run": 42, "attempt": 3, "manifestDigest": DIGEST, "images": PRODUCT_REFS}
+                 "previousCommit": MOVED, "run": 42, "attempt": 3, "manifestDigest": DIGEST, "images": PRODUCT_REFS}
         run = {"id": 42, "run_attempt": 3, "head_sha": COMMIT, "head_branch": "main", "event": "push",
                "path": ".github/workflows/ci.yml", "head_repository": {"full_name": agent.REPO},
                "status": "completed", "conclusion": "success"}
         comparison = {"status": "ahead", "base_commit": {"sha": COMMIT, "commit": {"tree": {"sha": TREE}}}}
+        direction = {"status": "ahead", "base_commit": {"sha": MOVED}}
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             api = Mock()
             api.json.side_effect = {
                 "/actions/runs/42": run, "/actions/runs/43": run,
                 f"/compare/{COMMIT}...main?per_page=1": comparison,
+                f"/compare/{MOVED}...{COMMIT}?per_page=1": direction,
             }.__getitem__
             fetch = Mock(return_value=RAW)
             job = Mock()
-            deploy = {"PULL": {"require_publication_job": job}, "fetch_manifest": fetch,
+            deploy = {"PULL": {"require_publication_job": job}, "fetch_manifest": fetch, "forward": forward,
                       "verify_manifest": Mock(return_value=PRODUCT_REFS)}
             verify(api, deploy, offer, RAW, "fixture", work)
             job.assert_called_once_with(api, run, COMMIT)
@@ -990,6 +993,12 @@ class MainPublicationTest(unittest.TestCase):
             run["conclusion"] = "failure"
             with self.assertRaisesRegex(ValueError, "run identity, result or tree"):
                 verify(api, deploy, offer, RAW, "fixture", work)
+            fetch.assert_not_called()
+            run["conclusion"] = "success"
+            direction["status"] = "behind"
+            for previous in (MOVED, COMMIT):
+                with self.subTest(previous=previous), self.assertRaisesRegex(ValueError, "must descend"):
+                    verify(api, deploy, {**offer, "previousCommit": previous}, RAW, "fixture", work)
             fetch.assert_not_called()
 
 

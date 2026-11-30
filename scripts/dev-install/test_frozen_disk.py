@@ -337,6 +337,22 @@ class DiskProofTest(unittest.TestCase):
                     self.assertEqual(receipt["audited_ns"], 1)
                 hash_bytes.assert_called_once_with(self.top)
 
+    def test_prepare_hash_failure_persists_the_hold_but_generation_space_failure_does_not(self):
+        args = ["frozen-disk.py", "prepare-generation", "/fixture/overlay", "20000101T000000Z", "/fixture/stopped"]
+        for reason in ("DISK_SHA256", "GENERATION_SPACE"):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+                state = Path(directory)
+                with (patch.object(sys, "argv", args), patch.dict("os.environ", {
+                    "DISK_STATE": str(state), "TOP_CHAIN": json.dumps(self.frozen.paths), "VIRTUAL_BYTES": "8",
+                }), patch.object(disk.FrozenDisk, "prepare_generation", side_effect=disk.Hold(reason))):
+                    with self.assertRaisesRegex(disk.Hold, reason):
+                        disk.main()
+                hold = state / "frozen-top.hold"
+                if reason == "DISK_SHA256":
+                    self.assertEqual(disk.read_receipt(hold)["reason"], reason)
+                else:
+                    self.assertFalse(hold.exists())
+
     def test_pending_commit_cannot_proceed(self):
         run_id = "20000101T000000Z"
         receipt = {"phase": "committing", "identity": self.identity, "run_id": run_id}
