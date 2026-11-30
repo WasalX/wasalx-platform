@@ -687,6 +687,7 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
             }
         ).encode()
         registry_digest = digest(want_manifest)
+        exported_manifest = want_manifest if containerd else want_manifest + b"\n"
         reference = f"ghcr.io/wasalx/portal@{registry_digest}"
         manifest = self.packet / "images-manifest.json"
         manifest.write_text(
@@ -713,14 +714,18 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
         guest = run_path(str(HERE / "templates/guest-run.py"))["load_candidate_images"]
 
         def make_archive(stream, fault):
+            archived = exported_manifest
+            if fault == "reference" and containerd:
+                archived += b"\n"
+            archived_digest = digest(archived)
             descriptors = (
                 []
-                if fault == "reference"
+                if fault == "reference" and not containerd
                 else [
                     {
                         "mediaType": media,
-                        "digest": registry_digest,
-                        "size": len(want_manifest),
+                        "digest": archived_digest,
+                        "size": len(archived),
                         "annotations": {"io.containerd.image.name": reference},
                     }
                 ]
@@ -738,7 +743,7 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                         }
                     ]
                 ).encode(),
-                entry_path(registry_digest): want_manifest
+                entry_path(archived_digest): archived
                 + (b" " if fault == "manifest" else b""),
                 entry_path(config_digest): want_config
                 + (b" " if fault == "config" else b""),
@@ -757,7 +762,9 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                     if argv[3] == "info":
                         raw = str(self.packet).encode()
                     elif argv[4] == "inspect":
-                        raw = actual_id.encode() if "{{.Id}}" in argv else b"32\n"
+                        raw = (
+                            f"32 {registry_digest}\n" if containerd else "32\n"
+                        ).encode()
                     elif argv[4] == "save":
                         self.assertIn(reference, argv)
                         self.assertNotIn(config_digest, argv)
@@ -779,6 +786,14 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
 
                 with (
                     patch.dict(scope, {"command": engine, "TOOLS": HERE}),
+                    patch.dict(
+                        guest.__globals__,
+                        {
+                            "run_path": lambda _path: run_path(
+                                str(HERE.parent / "release/image_archive.py")
+                            )
+                        },
+                    ),
                     patch(
                         "shutil.disk_usage", return_value=SimpleNamespace(free=10_000)
                     ),
@@ -801,7 +816,10 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                             prepare()
                         with self.assertRaises(ValueError):
                             guest(archive, manifest)
-                        load.assert_not_called()
+                        if fault == "reference" and containerd:
+                            load.assert_called_once()
+                        else:
+                            load.assert_not_called()
 
     def test_archive_rejects_unbound_images_and_engine_results(self):
         ref = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
@@ -811,7 +829,7 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
             {"images": {"portal": {"pullReference": ref, "configDigest": config}}}
         ).encode()
 
-        def check(scope, *, refs=None, loaded=config, free=1024, size=b"32\n", token):
+        def check(scope, *, refs=None, free=1024, size=b"32\n", token):
             archive.unlink(missing_ok=True)
             seen = []
 
@@ -821,7 +839,7 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                     case ["info", _]:
                         result = str(archive.parent).encode()
                     case ["image", "inspect"]:
-                        result = loaded.encode() if "{{.Id}}" in argv else size
+                        result = size
                     case ["image", "save"]:
                         options["stdout"].write(b"image archive")
                         result = b""
@@ -830,7 +848,9 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                 return SimpleNamespace(stdout=result, returncode=0)
 
             with (
-                patch.dict(scope, {"command": engine}),
+                patch.dict(
+                    scope, {"command": engine, "verify_archive": lambda *_: None}
+                ),
                 patch("shutil.disk_usage", return_value=SimpleNamespace(free=free)),
             ):
                 with self.assertRaisesRegex(scope["Hold"], token):
@@ -853,14 +873,14 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                 {"refs": [], "token": "HOLD_DEV_DRIVER_IMAGES"},
             ),
             (
-                "loaded-config",
-                "actual.stdout.decode().strip() == config",
+                "image-size",
+                "size.isdigit()",
                 "True",
-                {"loaded": "sha256:" + "3" * 64, "token": "HOLD_DEV_DRIVER_IMAGES"},
+                {"size": b"-32", "token": "HOLD_DEV_DRIVER_IMAGES"},
             ),
             (
                 "archive-space",
-                "shutil.disk_usage(path.parent).free > root_floor + 3 * sum(map(int, sizes))",
+                "shutil.disk_usage(path.parent).free > root_floor + 3 * sum(sizes)",
                 "True",
                 {"free": 600, "token": "HOLD_ROOT_FLOOR"},
             ),

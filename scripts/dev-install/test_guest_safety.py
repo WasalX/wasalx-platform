@@ -451,7 +451,12 @@ class GuestSafetyTest(unittest.TestCase):
         (work / "images-manifest.json").write_text(
             json.dumps(
                 {
-                    "images": {"fixture": {"configDigest": "sha256:" + "4" * 64}},
+                    "images": {
+                        "fixture": {
+                            "configDigest": "sha256:" + "4" * 64,
+                            "pullReference": "ghcr.io/wasalx/portal@sha256:" + "5" * 64,
+                        }
+                    },
                 }
             )
         )
@@ -494,6 +499,7 @@ class GuestSafetyTest(unittest.TestCase):
                 "docker": api_stop,
             },
             "probe.py": {"capture": capture, "verify_env": Mock()},
+            "image_archive.py": {"verify_image_archive": Mock(return_value={})},
         }
         scope = namespace(script, __file__=str(work / "guest-run.py"))
         scope["os"] = SimpleNamespace(environ=env, geteuid=lambda: uid)
@@ -736,7 +742,7 @@ class GuestSafetyTest(unittest.TestCase):
                 self.mutation(
                     "runner-load-" + name,
                     source,
-                    "if len(lines) != len(expected) or set(lines) != expected:",
+                    "if len(lines) != len(set(lines)) or set(lines) not in expected:",
                     "if False:",
                     check,
                 )

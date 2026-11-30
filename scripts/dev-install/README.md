@@ -521,10 +521,12 @@ tree must contain the same render inputs as the installed, approved kit.
 The sealer derives the staging path, image manifest digest and guest entry from the admitted inputs. The guest identity pins the active guard unit and the canonical stateless nftables table digest. The host verifies the guard and held services before transferring the sealed checkout. The runner lives in a root-owned directory and is checked against the signed packet before use.
 
 Pass `--guest-image-archive` when the candidate images have to be loaded from
-an owner-only Docker archive. Save the verified images by full config ID so
-Docker loads them without tags. The guest checks the exact set of loaded IDs.
-Dev preload verifies those IDs and the pinned dependencies already present in
-the guest before assigning candidate tags. Pass the same ordered
+an owner-only Docker archive. Save the attested digest references for
+`linux/amd64` without tags. The host and guest both check the archive index,
+image manifests, and exact config bytes against the admitted manifest. The
+guest accepts the exact config IDs from classic Docker or the attested
+manifest IDs from containerd-backed Docker. Dev preload verifies those local
+images and the pinned dependencies before assigning candidate tags. Pass the same ordered
 `--lease-receipt` arguments as the host renderer if the host identity expects
 measured receipts.
 

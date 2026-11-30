@@ -275,7 +275,9 @@ test("dev preload requires all verified local image IDs before tagging and never
   };
   const ids = context.plan.map(({ id }) => inventory.images[id].configDigest);
   for (const id of ids) details[id] = { Id: id };
+  const digests = context.plan.map(({ id }) => inventory.images[id].digest);
   details[ids.at(-1)] = { Id: ids[0] };
+  details[digests.at(-1)] = { Id: ids[0] };
   await assert.rejects(executeStage("preload-hosted", context), /verified dev image must already be loaded/u);
   assert.ok(calls.every(({ args }) => args[1] === "inspect"));
   details[ids.at(-1)] = { Id: ids.at(-1) };
@@ -283,6 +285,15 @@ test("dev preload requires all verified local image IDs before tagging and never
   assert.equal(await executeStage("preload-hosted", context), 0);
   assert.ok(calls.every(({ name, args }) => name === "docker" && args[0] === "image"));
   assert.deepEqual(calls.filter(({ args }) => args[1] === "tag").map(({ args }) => args[2]), ids);
+
+  for (const [index, digest] of digests.entries()) {
+    details[ids[index]] = { Id: digest };
+    details[digest] = { Id: digest };
+  }
+  calls.length = 0;
+  assert.equal(await executeStage("preload-hosted", context), 0);
+  assert.ok(calls.every(({ name, args }) => name === "docker" && args[0] === "image"));
+  assert.deepEqual(calls.filter(({ args }) => args[1] === "tag").map(({ args }) => args[2]), digests);
 });
 
 test("a dev signature is rejected even when the inventory claims main", async t => {

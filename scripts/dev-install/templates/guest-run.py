@@ -9,6 +9,7 @@ import re
 from runpy import run_path
 import subprocess
 import sys
+import tarfile
 
 
 HERE = Path(__file__).resolve().parent
@@ -67,7 +68,17 @@ def identity_snapshot(rows):
 
 def load_candidate_images(archive, manifest):
     images = json.loads(manifest.read_bytes())["images"]
-    expected = {f"Loaded image ID: {row['configDigest']}" for row in images.values()}
+    refs = {row["pullReference"]: row["configDigest"] for row in images.values()}
+    proof = run_path(str(HERE / "source/scripts/release/image_archive.py"))
+    try:
+        indexed = proof["verify_image_archive"](archive, refs)
+    except (KeyError, OSError, TypeError, ValueError, tarfile.TarError) as error:
+        raise ValueError("candidate archive identity verification failed") from error
+    configs = set(refs.values())
+    manifests = {ref.rsplit("@", 1)[1] for ref in refs}
+    expected = [{f"Loaded image ID: {digest}" for digest in configs}]
+    if manifests == indexed.keys():
+        expected.append({f"Loaded image ID: {digest}" for digest in manifests})
     result = subprocess.run(
         ["docker", "image", "load", "--input", str(archive)],
         stdin=subprocess.DEVNULL,
@@ -77,7 +88,7 @@ def load_candidate_images(archive, manifest):
         timeout=1200,
     )
     lines = result.stdout.splitlines()
-    if len(lines) != len(expected) or set(lines) != expected:
+    if len(lines) != len(set(lines)) or set(lines) not in expected:
         raise ValueError(
             "image archive must load only the verified, untagged candidate image IDs"
         )
