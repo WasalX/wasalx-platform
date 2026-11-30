@@ -497,17 +497,27 @@ export async function executeStage(action, context) {
     }
   };
   if (action === "preload-hosted") {
-    assert.ok(context.hostedImages && (context.imageSource || context.localRegistry), "preload requires signed images and an admitted source");
+    assert.ok(context.hostedImages && (context.imageSource || context.localRegistry || context.target === "dev"),
+      "preload requires signed images and an admitted source");
+    const offlineDev = context.target === "dev" && !context.localRegistry;
     await readFile(preimagePath(context));
     await verifyHostedImages(context, { verifyOnly: true });
     const inventory = await readHostedInventory(context);
+    if (offlineDev) {
+      for (const { id } of plan) {
+        const source = inventory.images[id].configDigest;
+        assert.equal((await inspectImage(source))?.Id, source, "verified dev image must already be loaded");
+      }
+      await verifyDependencies();
+    }
     for (const { id, reference } of plan) {
-      const published = inventory.images[id].pullReference;
-      const source = context.localRegistry ? localRegistryReference(context.localRegistry, published) : published;
-      await execute("docker", ["pull", "--platform", "linux/amd64", "--quiet", source], environment);
+      const { pullReference, configDigest } = inventory.images[id];
+      const source = offlineDev ? configDigest
+        : context.localRegistry ? localRegistryReference(context.localRegistry, pullReference) : pullReference;
+      if (!offlineDev) await execute("docker", ["pull", "--platform", "linux/amd64", "--quiet", source], environment);
       await execute("docker", ["image", "tag", source, reference], environment);
     }
-    await verifyDependencies(true);
+    if (!offlineDev) await verifyDependencies(true);
     return 0;
   }
   if (action === "preflight") {
@@ -942,8 +952,8 @@ async function main() {
 
   assert.ok(!localRegistry || action === "preflight" || (hostedImages && action !== "verify-hosted"),
     "local registry requires a hosted install stage or preflight");
-  assert.ok(action !== "preload-hosted" || (hostedImages && (rehearsalMain || localRegistry)),
-    "preload requires hosted images and the rehearsal or local registry");
+  assert.ok(action !== "preload-hosted" || (hostedImages && (rehearsalMain || localRegistry || installTarget === "dev")),
+    "preload requires hosted images and the rehearsal, local registry or loaded dev source");
   assertInstallHostname();
   const imageSource = rehearsalMain ? rehearsalImageSource(project, rehearsalMain, args => run("git", args, process.env)) : undefined;
   assert.ok(!imageSource || (["preflight", "preload-hosted", "admit-hosted", "replace", "smoke"].includes(action)

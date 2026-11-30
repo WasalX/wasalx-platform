@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 
 def main():
@@ -13,12 +14,20 @@ def main():
     os.umask(int(identity["private_umask"], 8))
     home = Path("/home") / identity["guest_user"]
     tag = run["tag"]
-    bundle = home / f"signed-{tag}-dev-incoming-source.bundle"
+    sealed = sys.argv[1:] == ["--sealed"] and os.geteuid() == 0
+    if sealed:
+        support = Path(__file__).resolve().parent
+        bundle = support / "source.bundle"
+    elif not sys.argv[1:]:
+        support = home / f"dev-signed-{tag}-dev"
+        bundle = home / f"signed-{tag}-dev-incoming-source.bundle"
+    else:
+        raise SystemExit("invalid guest checkout mode")
     if not bundle.is_file() or bundle != bundle.resolve(strict=True):
         raise SystemExit("expected a canonical local Git bundle")
 
-    support = home / f"dev-signed-{tag}-dev"
-    support.mkdir(mode=0o700)
+    if not sealed:
+        support.mkdir(mode=0o700)
     for child in ("inputs", "inputs/bin", "inputs/trust", "inputs/hosted", "private"):
         (support / child).mkdir(mode=0o700)
     repo = support / "source"

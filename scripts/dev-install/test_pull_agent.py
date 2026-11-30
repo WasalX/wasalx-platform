@@ -1629,8 +1629,13 @@ class SealTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="wasalx-seal-", dir="/tmp")
         self.addCleanup(temporary.cleanup)
         self.work = Path(temporary.name).resolve()
-        kit = self.work / "kit"
+        kit_root = self.work / "kit"
+        kit = kit_root / "scripts/dev-install"
         shutil.copytree(HERE / "templates", kit / "templates")
+        for root in (kit_root, self.work / "source"):
+            config = root / render.STAGE_CONFIG
+            config.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(render.ROOT / render.STAGE_CONFIG, config)
         for name in ("render.py", "seal-install.py"):
             shutil.copyfile(HERE / name, kit / name)
         self.sealer = kit / "seal-install.py"
@@ -1640,7 +1645,7 @@ class SealTest(unittest.TestCase):
         self.job.mkdir(mode=0o700)
         self.staging.mkdir(mode=0o700)
         self.source = self.work / "source"
-        self.source.mkdir(mode=0o700)
+        self.source.chmod(0o700)
         self.native_files = self.local["NATIVE_STAGE"]
         self.git("init", "-q")
         for name in (
@@ -1699,6 +1704,22 @@ class SealTest(unittest.TestCase):
         identity = json.loads(
             (HERE / "fixtures/host-identity.example.json").read_bytes()
         )
+        guest = self.work / "guest-identity.json"
+        guest.write_bytes((HERE / "fixtures/identity.example.json").read_bytes())
+        guest_data = json.loads(guest.read_bytes())
+        identity.update(
+            {
+                "GUEST_USER": guest_data["guest_user"],
+                "GUEST_HOSTNAME": guest_data["expected_hostname"],
+                "GUEST_ADDRESS": guest_data["guest_address"],
+                "GUEST_PORT": guest_data["guest_port"],
+                "GUEST_KEY": guest_data["ssh_key"],
+                "GUEST_KNOWN_HOSTS": guest_data["ssh_known_hosts"],
+                "REVIEW_SUFFIX": guest_data["review_origin_suffix"],
+                "PORTAL_ORIGIN": guest_data["portal_origin"],
+                "IDENTITY_ORIGIN": guest_data["identity_origin"],
+            }
+        )
         self.record = self.work / "custody/dev-step.run"
         self.host.write_text(
             json.dumps(
@@ -1712,8 +1733,6 @@ class SealTest(unittest.TestCase):
             )
         )
         self.record.parent.mkdir(mode=0o700)
-        guest = self.work / "guest-identity.json"
-        guest.write_bytes((HERE / "fixtures/identity.example.json").read_bytes())
         for path in (guest, self.host):
             path.chmod(0o600)
         self.args = [
@@ -1800,6 +1819,112 @@ class SealTest(unittest.TestCase):
                 **options,
             )
 
+    def test_guest_render_includes_each_execution_member(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        packet = Path(work.name) / "guest"
+        identity = render.load_identity(HERE / "fixtures/identity.example.json")
+        render.render(
+            identity,
+            dict(tag="20000101-000000", commit=COMMIT, tree=TREE, env_sha256="e" * 64),
+            packet,
+        )
+        for name in (
+            "guest-run.py",
+            "transfer.sh",
+            "guard-closed.py",
+            "old-held-readback.py",
+        ):
+            with self.subTest(name=name):
+                self.assertTrue((packet / name).is_file())
+                digest = sha256((packet / name).read_bytes()).hexdigest()
+                self.assertIn(
+                    f"{digest}  {name}",
+                    (packet / "SHA256SUMS").read_text().splitlines(),
+                )
+
+    def test_seal_stages_the_rendered_checks_and_transfer(self):
+        self.prepare()
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in ("transfer.sh", "guard-closed.py", "old-held-readback.py"):
+            with self.subTest(name=name):
+                guest = (self.output / "guest" / name).read_bytes()
+                self.assertEqual((self.output / "staging" / name).read_bytes(), guest)
+                digest = sha256(guest).hexdigest()
+                self.assertIn(
+                    f"{digest}  {name}",
+                    (self.output / "staging/DEV-SHA256SUMS").read_text().splitlines(),
+                )
+
+    def test_seal_binds_runner_to_rendered_guest_entry(self):
+        self.prepare()
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "export GUEST_RUN_SCRIPT=/var/lib/wasalx-dev-install/20000101-000000/guest-run.py",
+            (self.output / "host/host.env").read_text().splitlines(),
+        )
+
+    def test_rendered_guard_refuses_changed_rules(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "guest"
+            identity = render.load_identity(HERE / "fixtures/identity.example.json")
+            render.render(
+                identity,
+                dict(
+                    tag="20000101-000000", commit=COMMIT, tree=TREE, env_sha256="e" * 64
+                ),
+                path,
+            )
+            guard = run_path(str(path / "guard-closed.py"))
+        rules = {
+            "nftables": [{"chain": {"hook": "output"}}, {"chain": {"hook": "forward"}}]
+        }
+        raw = json.dumps(rules).encode()
+        with (
+            patch("socket.gethostname", return_value=identity["expected_hostname"]),
+            patch("subprocess.run"),
+            patch("subprocess.check_output", return_value=raw) as nft,
+        ):
+            guard["GUARD"]["guard_sha256"] = guard["rule_digest"](raw)
+            guard["verify_guard"]()
+            rules["nftables"][0]["chain"]["policy"] = "accept"
+            nft.return_value = json.dumps(rules).encode()
+            with self.assertRaisesRegex(ValueError, "differs"):
+                guard["verify_guard"]()
+            nft.return_value = b'{"nftables":[]}'
+            with self.assertRaisesRegex(ValueError, "cover output and forwarding"):
+                guard["verify_guard"]()
+
+    def test_every_guest_stage_requires_explicit_dev_target(self):
+        runner = run_path(str(HERE / "templates/guest-run.py"))
+        command = runner["stage_command"]
+        for stage in (
+            "preflight",
+            "verify-hosted",
+            "preload-hosted",
+            "admit-hosted",
+            "replace",
+            "smoke",
+        ):
+            with self.subTest(stage=stage):
+                argv = command(stage, "/fixture/full.env", "fixture")
+                self.assertEqual(
+                    argv[2:],
+                    [
+                        stage,
+                        "--env-file",
+                        "/fixture/full.env",
+                        "--project-name",
+                        "fixture",
+                        "--target",
+                        "dev",
+                    ],
+                )
+                with self.assertRaises(ValueError):
+                    command(stage, "/fixture/full.env", "fixture", "--target", "stg")
+
     def test_d1_handover_creates_native_packets_and_a_signed_seal(self):
         self.prepare()
         result = self.invoke()
@@ -1837,10 +1962,18 @@ class SealTest(unittest.TestCase):
                 cwd=directory,
                 check=True,
             )
-        self.assertIn(
-            f"export STAGING={self.output}/staging\n",
-            (self.output / "host/host.env").read_text(),
+        host_env = (self.output / "host/host.env").read_text().splitlines()
+        self.assertIn(f"export STAGING={self.output}/staging", host_env)
+        self.assertIn(f"export GUEST_PACKET_SHA256={seal['sha256']['guest']}", host_env)
+        self.assertEqual(
+            (self.output / "guest/images-manifest.json").read_bytes(),
+            (self.staging / "images-manifest.json").read_bytes(),
         )
+        (bundle_head,) = subprocess.check_output(
+            ["git", "bundle", "list-heads", self.output / "guest/source.bundle"],
+            text=True,
+        ).splitlines()
+        self.assertEqual(bundle_head, f"{self.commit} HEAD")
         self.assertEqual(
             (self.output / "host/overlay-action.sh").read_bytes(),
             (self.output / "staging/overlay-action.sh").read_bytes(),
@@ -1945,7 +2078,9 @@ class SealTest(unittest.TestCase):
             case "handover digest":
                 return self.invoke(digest="0" * 64)
             case "stage checksums":
-                (self.staging / "transfer.sh").write_bytes(b"changed after staging\n")
+                (self.staging / "images-manifest.json").write_bytes(
+                    b"changed after staging\n"
+                )
             case "candidate commit":
                 self.git(
                     "commit",

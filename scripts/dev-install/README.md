@@ -83,6 +83,7 @@ before invoking its scripts with `python3 -I -B`.
 - `dispatch.py` checks the guest hostname over pinned SSH.
 - `receive.py` checks out the exact commit and tree from the transferred `signed-<tag>-dev-incoming-source.bundle` in the guest's home.
 - `probe.py` takes the native read-only preimage capture using the installed environment.
+- `guest-run.py` drives the explicit dev installer stages from the sealed checkout. The packet includes the transfer, guest firewall proof and held-service readback.
 
 The signed runbook owns approval and staging. The DEV host runs the install phases in a
 transient system service. See [Start the install on DEV](#start-the-install-on-dev).
@@ -437,8 +438,7 @@ Keep the files and rendered packets in private host storage.
 D1 passes a mode-0700 job directory containing:
 
 - `verified.json`, the exact canonical receipt bytes admitted by D1.
-- `staging/DEV-SHA256SUMS`, listing `images-manifest.json`, `transfer.sh`,
-  `guard-closed.py`, and `old-held-readback.py` in that directory.
+- `staging/DEV-SHA256SUMS`, listing the admitted `images-manifest.json` in that directory. The sealer supplies the reviewed transfer and readbacks.
 - `original-dropin.conf`, bound to the original guest boot configuration.
 
 Run the sealer while retaining descriptor 7 on the canonical DEV step lock
@@ -458,8 +458,9 @@ python3 -I -B seal-install.py --job "$JOB" --source "$SOURCE" \
 
 Use a fresh absolute output directory under a mode-0700 parent. The candidate
 tree must contain the same render inputs as the installed, approved kit.
-The sealer derives the packet's staging path and image manifest
-digest from the admitted inputs. Pass the same ordered `--lease-receipt`
+The sealer derives the staging path, image manifest digest and guest entry from the admitted inputs. The guest identity pins the active guard unit and the canonical stateless nftables table digest. The host verifies the guard and held services before transferring the sealed checkout. The runner lives in a root-owned directory and is checked against the signed packet before use.
+
+Pass `--guest-image-archive` when the candidate's verified images have to be loaded from an owner-only Docker archive. Use only immutable or candidate-specific image names in the archive. Dev preload checks each signed config ID and each pinned dependency already present in the guest before assigning any candidate tags. Pass the same ordered `--lease-receipt`
 arguments as the host renderer if the host identity expects measured receipts.
 
 The sealer publishes the complete directory together with `seal.json` using a

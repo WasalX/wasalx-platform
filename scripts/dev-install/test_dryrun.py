@@ -451,8 +451,11 @@ def exercise_result(stage, source):
 def assert_mutations(test, stage, mutations):
     for label, name, before, after, count, diagnostic in mutations:
         with test.subTest(defect=label), tempfile.TemporaryDirectory() as work:
-            source = Path(work) / "src"
-            source.mkdir()
+            source = Path(work) / "scripts/dev-install"
+            source.mkdir(parents=True)
+            config = source.parent / "release/compose-stage-config.json"
+            config.parent.mkdir()
+            shutil.copyfile(HERE.parent / "release/compose-stage-config.json", config)
             shutil.copyfile(HERE / "render.py", source / "render.py")
             shutil.copytree(HERE / "templates", source / "templates")
             path = source / name

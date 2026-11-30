@@ -3,10 +3,12 @@
 
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
 from runpy import run_path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,12 +20,7 @@ RENDER = run_path(str(HERE / "render.py"))
 RECEIPTS = run_path(str(TEMPLATES / "pull-agent.py"))
 HOST = run_path(str(TEMPLATES / "host-maintenance.py"))
 DISK = run_path(str(TEMPLATES / "frozen-disk.py"))
-NATIVE_STAGE = (
-    "guard-closed.py",
-    "images-manifest.json",
-    "old-held-readback.py",
-    "transfer.sh",
-)
+NATIVE_STAGE = ("images-manifest.json",)
 HOST_STAGE = (
     "overlay-action.sh",
     "frozen-disk.py",
@@ -100,14 +97,19 @@ def verify_main_publication(api, deploy, offer, manifest, token, work):
         raise ValueError("main publication manifest or images mismatch")
 
 
-def verify_source(source, offer):
-    private_directory(source)
-    git = ["git", "--no-replace-objects", "-C", source]
-    env = RECEIPTS["command_env"](source.parent) | {
+def checkout_env(source):
+    return RECEIPTS["command_env"](source.parent) | {
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_ALLOW_PROTOCOL": "",
+        "GIT_NO_LAZY_FETCH": "1",
     }
+
+
+def verify_source(source, offer):
+    private_directory(source)
+    git = ["git", "--no-replace-objects", "-C", source]
+    env = checkout_env(source)
 
     def read_git(*args):
         return subprocess.check_output(
@@ -126,16 +128,17 @@ def verify_source(source, offer):
         raise ValueError("candidate checkout mismatch")
     # Render with the reviewed installed kit only after matching its inputs to the candidate tree.
     names = (
-        "render.py",
+        Path("scripts/dev-install/render.py"),
         *(
-            f"templates/{name}"
+            Path("scripts/dev-install/templates") / name
             for name in (*RENDER["SCRIPTS"], *RENDER["HOST_SCRIPTS"])
         ),
+        RENDER["STAGE_CONFIG"],
     )
     for name in names:
         if (
-            read_git("show", f"{commit}:scripts/dev-install/{name}")
-            != (HERE / name).read_bytes()
+            read_git("show", f"{commit}:{name.as_posix()}")
+            != (HERE.parents[1] / name).read_bytes()
         ):
             raise ValueError("candidate render kit differs from installed kit")
 
@@ -173,7 +176,7 @@ def bind_active_generation(identity, previous):
     )
 
 
-def verify_packet(directory, name):
+def verify_packet(directory, name, *, timeout=30):
     subprocess.run(
         ["sha256sum", "--check", "--strict", "--quiet", name],
         cwd=directory,
@@ -181,9 +184,40 @@ def verify_packet(directory, name):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=True,
-        timeout=30,
+        timeout=timeout,
     )
     return sha256((directory / name).read_bytes())
+
+
+def seal_guest_payload(guest, source, manifest, archive):
+    (guest / "images-manifest.json").write_bytes(manifest)
+    subprocess.run(
+        [
+            "git",
+            "--no-replace-objects",
+            "-C",
+            source,
+            "bundle",
+            "create",
+            guest / "source.bundle",
+            "HEAD",
+        ],
+        env=checkout_env(source),
+        stdin=subprocess.DEVNULL,
+        check=True,
+        timeout=300,
+    )
+    names = ["source.bundle", "images-manifest.json"]
+    if archive is not None:
+        owner_only(archive)
+        shutil.copyfile(archive, guest / "images.tar")
+        names.append("images.tar")
+    with (guest / "SHA256SUMS").open("ab") as sums:
+        for name in names:
+            with (guest / name).open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            sums.write(f"{digest}  {name}\n".encode("ascii"))
+    return verify_packet(guest, "SHA256SUMS", timeout=1200)
 
 
 def publish_packet(packet, output):
@@ -281,13 +315,30 @@ def seal(args):
     if sha256(original) != identity["ORIGINAL_SHA"]:
         raise ValueError("D1 original drop-in digest mismatch")
     owner_only(args.guest_identity)
+    guest_identity = RENDER["load_identity"](args.guest_identity)
+    bindings = {
+        "GUEST_HOSTNAME": "expected_hostname",
+        "GUEST_USER": "guest_user",
+        "GUEST_ADDRESS": "guest_address",
+        "GUEST_PORT": "guest_port",
+        "GUEST_KEY": "ssh_key",
+        "GUEST_KNOWN_HOSTS": "ssh_known_hosts",
+        "REVIEW_SUFFIX": "review_origin_suffix",
+        "PORTAL_ORIGIN": "portal_origin",
+        "IDENTITY_ORIGIN": "identity_origin",
+    }
+    if any(
+        identity[host_key] != guest_identity[guest_key]
+        for host_key, guest_key in bindings.items()
+    ):
+        raise ValueError("host and guest packet identities disagree")
     if HOST["private_file"](args.seal_key).st_mode & 0o077:
         print("HOLD_DEV_SEAL_KEY_CUSTODY", file=sys.stderr)
         return 1
     for path in args.lease_receipt:
         HOST["private_file"](path)
     run = {
-        "tag": args.run_id[:8] + "-" + args.run_id[9:15],
+        "tag": RENDER["guest_tag"](args.run_id),
         "commit": offer["commit"],
         "tree": offer["tree"],
         "env_sha256": args.env_sha256,
@@ -300,11 +351,22 @@ def seal(args):
     with tempfile.TemporaryDirectory(prefix=".seal-", dir=output.parent) as temporary:
         packet = Path(temporary) / "packet"
         guest, host, staged = (packet / name for name in ("guest", "host", "staging"))
-        RENDER["render"](RENDER["load_identity"](args.guest_identity), run, guest)
+        RENDER["render"](guest_identity, run, guest)
+        guest_digest = seal_guest_payload(
+            guest, args.source, files["images-manifest.json"], args.guest_image_archive
+        )
         RENDER["render_host"](
-            identity, args.run_id, run["commit"], args.lease_receipt, host
+            identity,
+            args.run_id,
+            run["commit"],
+            args.lease_receipt,
+            host,
+            guest_sha256=guest_digest,
         )
         files.update({name: (host / name).read_bytes() for name in HOST_STAGE})
+        files.update(
+            {name: (guest / name).read_bytes() for name in RENDER["GUEST_CHECKS"]}
+        )
         RENDER["write_packet"](staged, files)
         (staged / "SHA256SUMS").rename(staged / "DEV-SHA256SUMS")
         retained = packet / "evidence"
@@ -326,7 +388,7 @@ def seal(args):
                 "produced_utc": RECEIPTS["stamp"](),
             },
             "sha256": {
-                "guest": verify_packet(guest, "SHA256SUMS"),
+                "guest": guest_digest,
                 "host": verify_packet(host, "SHA256SUMS"),
                 "staging": verify_packet(staged, "DEV-SHA256SUMS"),
                 "evidence": verify_packet(retained, "SHA256SUMS"),
@@ -370,6 +432,7 @@ def main():
     for name in ("run-id", "env-sha256", "verified-sha256"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--lease-receipt", type=Path, action="append", default=[])
+    parser.add_argument("--guest-image-archive", type=Path)
     os.umask(0o077)
     try:
         return seal(parser.parse_args())
