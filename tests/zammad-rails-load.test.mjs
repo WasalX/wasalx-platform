@@ -119,6 +119,15 @@ test("the cold-boot image target unpacks the exact package before optional front
   assert.ok(dockerfile.indexOf("pnpm install --frozen-lockfile", assets) > assets);
 });
 
+test("the Zammad runtime image serves the platform's Arabic font and its licence for the add-on panel", async () => {
+  const dockerfile = await readFile(new URL("../infra/docker/Dockerfile.zammad", import.meta.url), "utf8");
+  const runtime = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));
+  const app = runtime.indexOf("--from=package-build /opt/zammad /opt/zammad");
+  // The add-on's @font-face loads /assets/wasalx/NotoSansArabic-Variable.woff2 (wasalx-zammad-addon#90).
+  const font = runtime.indexOf("COPY --chown=1000:1000 public/fonts/NotoSansArabic-Variable.woff2 public/fonts/NotoSansArabic-OFL.txt /opt/zammad/public/assets/wasalx/\n");
+  assert.ok(app > 0 && font > app);
+});
+
 test("runtime bootstrap looks up the Zammad sample customer by its seeded email", async () => {
   const bootstrap = await readFile(new URL("../infra/docker/full/zammad/bootstrap-runtime.rb", import.meta.url), "utf8");
   const email = /^ *sample_customer = User\.find_by\(email: '([^']+)'\)$/mu.exec(bootstrap)?.[1] ?? "";
