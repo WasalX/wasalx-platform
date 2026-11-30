@@ -9,6 +9,8 @@ import { isAbortError } from "../lib/bot-conversations";
 import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, WideTable, ScrollRegion, REVIEW_REASON_KEYS, reviewOriginalReason, reviewReason, reviewState, deliveryRetriesAutomatically, deliveryHoldReason, DeliveryTable } from "./tenant-ui";
 
 const REVIEW_SOURCE_KEYS = new Set(["inbound", "outbound"]);
+// Matches the control API default page size for /v1/deliveries.
+const DELIVERY_PAGE_SIZE = 200;
 
 function reviewSummary(row: RecordRow, t: TenantTranslator) {
   const state = reviewState(row.state);
@@ -50,7 +52,7 @@ function reviewMetadataValue(
 }
 
 export function Deliveries({
-  rows,
+  rows: pageRows,
   retry,
   retryPending,
   canRetry,
@@ -90,6 +92,17 @@ export function Deliveries({
 }) {
   const { locale, t } = useI18n();
   const [filter, setFilter] = useState("all");
+  const [olderRows,setOlderRows]=useState<RecordRow[]>([]);
+  const [loadingOlder,setLoadingOlder]=useState(false);
+  const [olderError,setOlderError]=useState<string|null>(null);
+  const [olderPageAvailable,setOlderPageAvailable]=useState(true);
+  const rows=[...pageRows,...olderRows.filter(row=>!pageRows.some(current=>current.id===row.id))];
+  const canLoadOlder=olderRows.length?olderPageAvailable:pageRows.length===DELIVERY_PAGE_SIZE;
+  const loadOlder=async()=>{
+    const cursor=rows.at(-1)?.id;if(!cursor||loadingOlder)return;setLoadingOlder(true);setOlderError(null);
+    try{const response=await fetch(`/api/deliveries?limit=${DELIVERY_PAGE_SIZE}&before=${encodeURIComponent(String(cursor))}`,{cache:"no-store"});if(!response.ok)throw operatorLocalFailure(await apiError(response));const next=await response.json() as RecordRow[];setOlderRows(current=>[...current,...next.filter(row=>!current.some(item=>item.id===row.id))]);setOlderPageAvailable(next.length===DELIVERY_PAGE_SIZE)}
+    catch(problem){setOlderError(operatorFailureMessage(problem, t("tenant.deliveries.errors.loadOlder")))}finally{setLoadingOlder(false)}
+  };
   const [reviews,setReviews]=useState<RecordRow[]|null>(null);
   const [reviewLoading,setReviewLoading]=useState(false);
   const [reviewError,setReviewError]=useState<string|null>(null);
@@ -162,6 +175,8 @@ export function Deliveries({
         title={t(rows.length ? "tenant.deliveries.empty.filteredTitle" : "tenant.deliveries.empty.title")}
         body={t(rows.length ? "tenant.deliveries.empty.filteredBody" : "tenant.deliveries.empty.body")}
       />}
+      {canLoadOlder?<div className="audit-pagination"><button className="button secondary" disabled={loadingOlder} onClick={()=>void loadOlder()}>{t(loadingOlder?"tenant.deliveries.loadingOlder":"tenant.deliveries.loadOlder")}</button></div>:null}
+      {olderError?<p className="audit-load-error" role="alert">{olderError}</p>:null}
       {!canInspect ? <div className="demo-table-note" role="note"><span aria-hidden="true">i</span><p><b>{t("tenant.deliveries.preview.title")}</b><small>{t("tenant.deliveries.preview.body")}</small></p></div> : null}
       </div>:<div><ReviewQueue rows={reviews} loading={reviewLoading} error={reviewError} reload={loadReviews} open={selectReview}/></div>}
     </section>

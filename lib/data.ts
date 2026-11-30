@@ -373,6 +373,12 @@ export async function revealDeliveryContent(id:string,actor:string){
   return{body:row.excerpt,revealed_at:timestamp,expires_in_seconds:60};
 }
 
+export async function getDeliveries(input:{before?:string;limit?:number}={}){
+  if(fixtureMode){const rows=(await (await fixture()).getDashboardData()).deliveries;const index=input.before?rows.findIndex(row=>String(row.id)===input.before):-1;if(input.before&&index<0)return[];return rows.slice(index+1,index+1+(input.limit??200))}
+  if(controlPlaneMode)return(await controlPlane()).getDeliveries(input);
+  throw Object.assign(new Error("Delivery history requires the managed service or the preview workspace"),{status:503});
+}
+
 export async function getCases(input:{before?:string;limit?:number;ticket?:string}={}){
   if(fixtureMode)return(await fixture()).getCases(input);
   if(controlPlaneMode)return(await controlPlane()).getCases(input);

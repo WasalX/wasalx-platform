@@ -62,13 +62,14 @@ test("group mutations are revision fenced, immutable, and reject missing keys", 
   }
 });
 
-test("group, case, and rule lists expose bounded cursor pagination without changing array responses", async () => {
-  const [groups, cases, rules, ruleController, groupRoute, caseRoute, ruleRoute, shell, caseUi] = await Promise.all([
+test("group, case, rule, and delivery lists expose bounded cursor pagination without changing array responses", async () => {
+  const [groups, cases, rules, ruleController, groupRoute, caseRoute, ruleRoute, shell, caseUi, deliveryRoute] = await Promise.all([
     read("services/control-api/src/groups.controller.ts"), read("services/control-api/src/cases.controller.ts"),
     read("services/control-api/src/rule-governance.service.ts"), read("services/control-api/src/rules.controller.ts"),
     read("app/api/groups/route.ts"), read("app/api/cases/route.ts"), read("app/api/rule-sets/route.ts"),
-    readTenantPortalSource(),read("app/CaseLifecycle.tsx"),
+    readTenantPortalSource(),read("app/CaseLifecycle.tsx"),read("app/api/deliveries/route.ts"),
   ]);
+  assert.match(deliveryRoute,/"delivery:read"[\s\S]*searchParams\.get\("before"\)[\s\S]*getDeliveries\(\{ before, limit \}\)/u);
   assert.match(groups,/@Query\("after"\)[\s\S]*@Query\("q"\)[\s\S]*position\(lower\(\$4\)[\s\S]*LIMIT \$3/u);
   assert.match(cases,/@Query\("before"\)[\s\S]*LIMIT \$3/u);
   assert.match(ruleController,/@Query\("before"\)[\s\S]*@Query\("limit"\)[\s\S]*@Query\("state"\)/u);
