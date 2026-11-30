@@ -163,6 +163,14 @@ def bind_smtp_parent(overlay, mailer):
     sink["cgroup_parent"] = parent
 
 
+def require_internal_smtp_networks(rendered):
+    for service in ["alpha-smtps", "invitation-mailer"]:
+        for network in rendered["services"][service]["networks"]:
+            assert rendered["networks"][network].get("internal") is True, (
+                "Noninternal network refused"
+            )
+
+
 def controlled_recipients(identity):
     recipient = identity["recipient"]
     allowed = identity.get("recipients", [recipient])
@@ -264,11 +272,7 @@ full = compose + [
     str(overlay_path),
 ]
 rendered = json.loads(command(full + ["--profile", "*", "config", "--format", "json"]))
-for service in ["alpha-smtps", "invitation-mailer"]:
-    for network in rendered["services"][service]["networks"]:
-        assert rendered["networks"][network].get("internal") is True, (
-            "Noninternal network refused"
-        )
+require_internal_smtp_networks(rendered)
 assert not rendered["services"]["alpha-smtps"].get("ports")
 # --no-deps prevents startup of dependencies, but Compose still validates their
 # presence in its selected model. The full profile includes the seed definition.
