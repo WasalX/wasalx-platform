@@ -50,7 +50,10 @@ EXPRESSION_TOKEN = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^
 RETRIES = re.compile(r"\bretries['\"]?\s*:")
 TIMEOUT = re.compile(r"(\b(?:test|testInfo|t)\.setTimeout\s*\(|\btimeout\s*:\s*)([\d_]+)")
 CALL_START = re.compile(r"\s*\(")
-PATCH_HUNK = re.compile(r"(?m)^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@[^\n]*\n")
+PATCH_HUNK = re.compile(
+    r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@[^\n]*\n(.*?)(?=^@@ |\Z)",
+    re.MULTILINE | re.DOTALL,
+)
 COUNT = re.compile(r"\d(?:_?\d)*")
 QUEUE_ENTRY = """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -221,10 +224,9 @@ def patch_lines(file):
     additions, deletions = file["additions"], file["deletions"]
     if type(additions) is not int or type(deletions) is not int:
         raise ValueError("Invalid test diff counts")
-    parts = PATCH_HUNK.split(file["patch"])
     hunks = [
         (int(start) if count == "0" else int(start) - 1, body.split("\n"))
-        for start, count, body in zip(parts[1::3], parts[2::3], parts[3::3], strict=True)
+        for start, count, body in PATCH_HUNK.findall(file["patch"])
     ]
     added = [line[1:] for _, hunk in hunks for line in hunk if line.startswith("+")]
     removed = [line[1:] for _, hunk in hunks for line in hunk if line.startswith("-")]
