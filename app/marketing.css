@@ -185,7 +185,6 @@ html:has(.marketing-shell) { scroll-padding-block-start: 5.5rem; }
 .inbox-composer-context blockquote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .marketing-inbox .inbox-composer:focus-within { border-color: var(--accent); }
 .inbox-composer textarea { flex: 1; min-inline-size: 5rem; min-block-size: 2.75rem; max-block-size: 9rem; resize: vertical; padding: var(--wx-space-2); border: 0; border-radius: var(--wx-radius-control); background: transparent; color: var(--text); font: inherit; font-size: var(--wx-font-size-3); caret-color: var(--accent); }
-.inbox-composer textarea::placeholder { color: var(--muted); opacity: 1; }
 .marketing-inbox figcaption { margin-block-start: var(--wx-space-3); text-align: center; color: var(--muted); font-size: var(--wx-font-size-1); }
 .marketing-actions { display: grid; grid-template-columns: repeat(4, 1fr); max-inline-size: var(--marketing-max); list-style: none; padding: var(--wx-space-8); margin: 0 auto var(--wx-space-4); }
 .marketing-actions li { display: grid; justify-items: center; text-align: center; gap: var(--wx-space-2); padding-inline: var(--wx-space-4); }
