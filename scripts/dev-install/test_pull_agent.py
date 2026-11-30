@@ -20,6 +20,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
@@ -57,6 +58,102 @@ RAW = json.dumps({"schemaVersion": 1, "repository": agent.REPO, "platform": "lin
                   "images": IMAGES, "verifiedProvenance": [PRODUCT_DIGEST]}).encode()
 DIGEST = "sha256:" + sha256(RAW).hexdigest()
 RELEASE_AUTHOR = {"login": "github-actions[bot]", "type": "Bot"}
+
+
+class MainDeploymentTests(unittest.TestCase):
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(self.scratch.cleanup)
+        self.state = Path(self.scratch.name)
+        self.module = run_path(str(HERE / "templates/dev-deploy.py"))
+        self.run = {"id": 12, "run_attempt": 3, "run_number": 11, "status": "completed", "conclusion": "success",
+                    "event": "push", "head_branch": "main", "head_sha": COMMIT,
+                    "head_repository": {"full_name": agent.REPO}, "path": ".github/workflows/ci.yml"}
+        self.api = Mock()
+        self.api.json.side_effect = self.api_result
+        self.subject = self.module["Deployment"](self.api, self.state, "/fixture/driver", "fixture-token",
+                                                 MOVED, clock=lambda: "2000-01-01T00:00:00Z")
+        self.identifier = f"{COMMIT}-12-3"
+        self.receipt = self.state / "records" / f"{self.identifier}.json"
+
+    def api_result(self, path):
+        if path == self.module["RUNS"]:
+            return {"workflow_runs": [dict(self.run, event="pull_request", run_number=13),
+                                      dict(self.run, head_sha=MOVED, run_number=10), self.run]}
+        if path.startswith(f"/compare/{MOVED}...{COMMIT}"):
+            return {"status": "ahead", "base_commit": {"sha": MOVED}}
+        if path.startswith(f"/compare/{COMMIT}...main"):
+            return {"status": "ahead", "base_commit": {"sha": COMMIT, "commit": {"tree": {"sha": TREE}}}}
+        if path == "/actions/runs/12/attempts/3/jobs?per_page=100":
+            return {"jobs": [{"name": "publish / Image digest manifest", "head_sha": COMMIT,
+                              "conclusion": "success"}]}
+        self.fail(f"unexpected API route: {path}")
+
+    def tick(self, responses, *, gate_ok=True):
+        scope = self.subject.tick.__globals__
+        verify = Mock(return_value=PRODUCT_REFS)
+        if not gate_ok:
+            verify.side_effect = ValueError("unverified")
+        with patch.dict(scope, {"fetch_manifest": Mock(return_value=RAW), "verify_manifest": verify}), \
+                patch.object(self.subject, "invoke", side_effect=responses) as install, redirect_stdout(io.StringIO()):
+            self.subject.tick()
+        return install
+
+    def test_success_records_exact_images_and_does_not_redeploy(self):
+        self.assertEqual(self.tick([b"DEV_DEPLOY_HEALTHY"]).call_args.args[0], "install")
+        data = json.loads(self.receipt.read_bytes())
+        self.assertEqual(data["result"], "DEPLOYED")
+        self.assertEqual(data["images"], PRODUCT_REFS)
+        self.assertEqual(data["manifestDigest"], DIGEST)
+        self.assertEqual(json.loads(self.subject.good.read_bytes()), {"commit": COMMIT})
+        self.assertFalse(self.subject.active.exists())
+        self.tick([]).assert_not_called()
+
+    def test_gate_failure_never_invokes_installer(self):
+        self.tick([], gate_ok=False).assert_not_called()
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "GATE_FAILED")
+        self.assertFalse(self.subject.good.exists())
+
+    def test_failed_install_recovers_previous_build(self):
+        install = self.tick([None, b"DEV_DEPLOY_RESTORED"])
+        self.assertEqual([call.args[0] for call in install.call_args_list], ["install", "recover"])
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "ROLLED_BACK")
+        self.assertFalse(self.subject.good.exists())
+        self.assertFalse(self.subject.active.exists())
+
+    def test_interrupted_install_recovers_before_discovery(self):
+        candidate = {"id": self.identifier, "commit": COMMIT, "previousCommit": MOVED}
+        self.module["record"](self.subject.active, candidate)
+        install = self.tick([b"DEV_DEPLOY_UNCHANGED"])
+        install.assert_called_once_with("recover", candidate)
+        self.api.json.assert_not_called()
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED")
+
+    def test_unverified_rollback_blocks_later_install(self):
+        self.tick([None, None])
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "RECOVERY_REQUIRED")
+        self.assertTrue(self.subject.active.exists())
+        self.tick([]).assert_not_called()
+
+    def test_archive_binds_manifest_bytes_and_selected_attempt(self):
+        manifest = json.loads(RAW)
+        del manifest["verifiedProvenance"]
+        body = json.dumps(manifest).encode()
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as files:
+            files.writestr(agent.ASSET, body)
+            files.writestr("images-manifest-attempt.json",
+                           json.dumps({"runId": "12", "runAttempt": "3",
+                                       "manifestSha256": agent.content_digest(body)}))
+        raw = archive.getvalue()
+        digest = agent.content_digest(raw)
+        parse = self.module["manifest_archive"]
+        source = {"run": 12, "attempt": 3, "commit": COMMIT, "tree": TREE}
+        self.assertEqual(parse(raw, digest, source), body)
+        with self.assertRaisesRegex(ValueError, "attempt mismatch"):
+            parse(raw, digest, {**source, "attempt": 4})
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            parse(raw, DIGEST, source)
 
 
 class Reply(io.BytesIO):

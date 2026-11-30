@@ -114,16 +114,13 @@ A passing deploy needs no backup, restore proof, full review list, or production
 
 - GitHub keeps environment deployment records. The recording workflow writes the source commit, image digests, and any DEV receipt code to the Actions run summary. See the [deployment recording workflow](.github/workflows/deploy.yml).
 - The owner is the `prod` environment's required reviewer and approves each production deployment there. Only that approval gives GO to release a deployment to production.
-- The Servers lead runs the host steps, including the planned stager and relay outside this repo.
-- The `dev` GitHub environment accepts deployments only from `main`. The DEV relay records a receipt only by dispatching the workflow with dispatch ref `main`, environment `dev`, and a 40-hex SHA for a `main` commit. The relay authenticates exclusively through the project's reviewed GitHub App helper. Dispatches accept only the fixed receipt-code vocabulary defined in [deploy.yml](.github/workflows/deploy.yml).
+- The [dev deployment agent](scripts/dev-install/README.md#unattended-dev-deploys) checks for the newest green main publication and deploys it through the local installer. It records the exact commit, image digests, and terminal outcome for each attempt.
 - Before changing production state, verify the backup is restorable and retain the previous installed state. Run health checks after replacement and record health and recovery evidence for production.
-- On DEV, install on an overlay over the frozen base. Start the [transient install unit](scripts/dev-install/README.md#start-the-install-on-dev) through Servers.
-- Use the installer's native preflight for DEV configuration changes and check host health after replacement.
 
 ### Rollback
 
 - A Redis minor upgrade can raise the on-disk RDB format. An older Redis image cannot read data written in the newer format. In production, restore a pre-upgrade Redis backup before starting the older image.
-- **DEV** — Run the authorized overlay discard from the [DEV installer runbook](scripts/dev-install/README.md). Verify the restored base is healthy and preserve the rollback receipt.
+- **dev** — The agent asks the local installer to restore the last good build on failure and requires a healthy readback before it continues. Use the [installer runbook](scripts/dev-install/README.md) to resolve an unverified recovery.
 - **Staging and production** — Redeploy the digests in `images-manifest.json` from the last good release for that environment through its deploy gate. A `prod` dispatch waits for the `prod` reviewer's approval. Use a release candidate tag for `stg` and a stable tag for `prod`. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. Set `environment` to `stg` or `prod` and use the same last good tag for the dispatch ref and the `ref` input. Omit the DEV-only receipt code. Run the health checks. For production, retain the result with the deployment record. See the [release procedure](docs/release.md).
 
   ```bash

@@ -1,5 +1,48 @@
 # DEV install plumbing
 
+## Unattended dev deploys
+
+The scheduled agent checks the latest successful `main` push of `ci.yml`.
+It checks the publication job and binds the downloaded digest manifest to the
+artifact checksum, exact run attempt, commit and tree. It verifies the same
+per-digest provenance policy used for release promotion, then passes the
+verified manifest and its checksum to the local installer. A candidate must
+descend from the last healthy installed commit.
+
+The local installer uses the existing native preflight, `admit-hosted`
+migration check, preserve-existing identity bootstrap, quiesced replacement
+and smoke stages. Its recovery path must restore the previous installed build
+and prove health, including after an interrupted run. The [overlay
+install and discard](#start-the-install-on-dev) supplies the rollback boundary.
+Keep the guard, held-service checks and action-time preimages in that path.
+
+The agent calls the configured local executable as `install <candidate-dir>` or
+`recover <candidate-dir>`. The directory contains `candidate.json` and
+`images-manifest.json`. The installer binds the exact commit, tree and
+manifest checksum before executing candidate code or loading images. It uses
+stderr for private diagnostics and emits one terminal line on stdout.
+
+| Action | Result | Required evidence |
+| --- | --- | --- |
+| Install or recover | `DEV_DEPLOY_HEALTHY` | The exact candidate is healthy and is the rollback baseline for the next deploy. |
+| Install | `DEV_DEPLOY_GATE_FAILED` | The candidate failed admission and the previous build is healthy. |
+| Recover | `DEV_DEPLOY_RESTORED` | The previous build was restored and passed its health check. |
+| Recover | `DEV_DEPLOY_UNCHANGED` | The previous build remains in place and passed its health check. |
+
+Each result is written atomically to the private state directory as a
+versioned receipt. It includes the source commit, run attempt, any verified
+digest references, and the outcome. The deployment reporter uses these
+receipts to record deployments and open a Bug for Delivery on failure.
+Interrupted runs recover before discovery resumes. If the previous build's
+health cannot be established, the active transaction stays fenced.
+
+Keep the service, credential configuration and installer command in the
+private deployment configuration. The agent uses an Actions read credential
+for the manifest and OCI attestation checks. The local installer receives
+only the candidate files.
+
+## Installer dry run
+
 Run the same dry-run as CI with `python3 -I -B scripts/dev-install/test_dryrun.py --container`.
 It uses the example identity, a disposable Git bundle, and network-disabled dispatcher and guest containers.
 The fixture runs the native bind-mount, hostname, and review-origin checks and exercises a hung capture
