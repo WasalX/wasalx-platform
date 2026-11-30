@@ -409,3 +409,24 @@ test("Workflows and Client routing fields share one field style at body size (is
   assert.ok(routing.indexOf('<div className="routing-workspace"') < routing.indexOf("<RoutingSimulator"), "the simulator renders inside the routing workspace");
   assert.match(bot, /<div className="bot-automation" dir=\{direction\}>/u);
 });
+
+test("Client routing keeps code fields left-to-right, fields at the field height and card actions in one row (issue 820)", async () => {
+  const [globals, routing, fixture] = await Promise.all(["app/globals.css", "app/ClientRouting.tsx", "lib/fixture-data.ts"].map(read));
+  const fields = "input:not\(\[type=checkbox\],\[type=radio\],\[type=file\]\),select";
+  const fixed = globals.match(new RegExp(`\.bot-automation :where\(${fields}\),\.routing-workspace :where\(${fields}\)\{([^}]*)\}`, "u"));
+  assert.ok(fixed, "Workflows and Client routing single-line fields share one fixed-height rule");
+  assert.match(fixed[1], /block-size:var\(--wx-control-height\)/u, "Arabic line height cannot grow a field past the control height");
+  for (const marker of ["value={source.id}", "value={client.id}", "value={matcher.value}", 'value={matcher.namespace ?? ""}', "value={key}", 'name="identifier"', 'name="identifierNamespace"', 'type="email"', 'type="url"']) {
+    const at = routing.indexOf(marker);
+    assert.ok(at > 0, `${marker} is rendered`);
+    const tag = routing.slice(routing.lastIndexOf("<input", at), routing.indexOf("/>", at));
+    assert.ok(tag.includes('dir="ltr"'), `the ${marker} field sets dir="ltr"`);
+  }
+  for (const key of ["routing.editor.removeSource", "routing.editor.addSource", "routing.fields.add", "routing.editor.addMatch", "routing.editor.removeClient", "routing.editor.addClient"]) {
+    const at = routing.indexOf(`{t("${key}")}`);
+    const row = routing.slice(routing.lastIndexOf('<div className="wx-card-actions">', at), at);
+    assert.ok(row.startsWith('<div className="wx-card-actions">') && row.split("<button").length === 2 && !row.includes("</div>"), `${key} sits in the shared card-actions row`);
+  }
+  assert.match(globals, /\.routing-editor-grid label>small\{[^}]*font-size:var\(--wx-font-size-1\)/u, "field notes use the 12 px minimum");
+  assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
+});
