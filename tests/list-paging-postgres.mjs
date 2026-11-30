@@ -222,7 +222,7 @@ async function seedLists(f) {
     );
     await f.admin.query(
       `INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference,created_at)
-       SELECT id,$1,'Paging connection','META','CLOUD_API','PAUSED','secret://tenants/'||$1::uuid::text||'/connections/'||id||'/meta',$2
+       SELECT id,$1,'Paging connection','META','CLOUD_API','PAUSED','secret://'||$1::uuid::text||'/connections/'||id||'/meta',$2
        FROM unnest($3::uuid[]) AS ids(id)`,
       [f.tenantId, timestamp, assignedConnections],
     );
