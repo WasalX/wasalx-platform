@@ -167,6 +167,10 @@ def require_main_publication(api, commit):
                 and row["head_repository"]["full_name"] == REPO
                 and row["event"] == "push" and row["head_branch"] == "main"), None)
     require(run is not None)
+    require_publication_job(api, run, commit)
+
+
+def require_publication_job(api, run, commit):
     run_id, attempt = run["id"], run["run_attempt"]
     require(positive_int(run_id) and positive_int(attempt))
     jobs = api.json(f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
