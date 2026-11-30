@@ -423,9 +423,104 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       });
     }
 
+    await assertSignedInvitationRevocation(t, resources, portalOrigin);
+
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
   });
 });
+
+async function assertSignedInvitationRevocation(t, resources, origin) {
+  const ownerContext = await resources.browser.newContext();
+  try {
+    resources.identity.profile = "inviter";
+    const login = await ownerContext.request.get(`${origin}/auth/login?tenant_id=${tenantId}&return_to=/app`);
+    assert.equal(login.status(), 200);
+    const { value: owner } = await storedSession(ownerContext, resources.redis, origin, "wasalx_session", "wasalx:portal:session:");
+    assert.equal(owner.tenantId, tenantId);
+    assert.equal(owner.role, "tenant_owner");
+
+    resources.identity.profile = "revocation-invitee";
+    for (const [name, revokeFirst] of [
+      ["a signed invitation revoked before redemption creates no identity or membership", true],
+      ["signed acceptance racing revocation commits exactly one outcome", false],
+    ]) {
+      await t.test(name, async () => {
+        const token = randomBytes(32).toString("base64url");
+        const digest = sha256(token);
+        const { rows: [invitation] } = await resources.admin.query(`
+          INSERT INTO tenant_invitations
+            (tenant_id,email,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256)
+          VALUES ($1,'revocation@invitation.test','agent',$2,now()+interval '1 day',$3,$4,$2)
+          RETURNING id,version
+        `, [tenantId, digest, owner.userId, randomUUID()]);
+        const revoke = () => ownerContext.request.post(`${origin}/api/team/invitations/${invitation.id}/revoke`, {
+          headers: { origin, "content-type": "application/json", "x-wasalx-csrf": owner.csrfToken },
+          data: { expectedVersion: Number(invitation.version) },
+        });
+        const inviteeContext = await resources.browser.newContext();
+        const releaseCallback = Promise.withResolvers();
+        try {
+          const page = await inviteeContext.newPage();
+          const inviteUrl = `${origin}/invitations/accept#token=${token}`;
+          const result = () => page.waitForURL((url) => url.pathname === "/app" || url.pathname === "/invitations/result");
+          let revocation;
+          if (revokeFirst) {
+            revocation = await revoke();
+            assert.equal(revocation.status(), 200);
+            await page.goto(inviteUrl);
+            await result();
+          } else {
+            const callbackPath = "**/invitations/callback?*";
+            await page.route(callbackPath, async (route) => {
+              await releaseCallback.promise;
+              await route.continue();
+            });
+            await Promise.all([page.waitForRequest(callbackPath), page.goto(inviteUrl)]);
+            const revoking = revoke();
+            releaseCallback.resolve();
+            [revocation] = await Promise.all([revoking, result()]);
+          }
+
+          const accepted = new URL(page.url()).pathname === "/app";
+          assert.equal(revocation.status(), accepted ? 409 : 200);
+          if (accepted) {
+            assert.equal(revokeFirst, false);
+            const { value: session } = await storedSession(inviteeContext, resources.redis, origin, "wasalx_session", "wasalx:portal:session:");
+            assert.equal(session.subject, "revocation-invitee");
+            assert.equal(session.tenantId, tenantId);
+            assert.equal(session.role, "agent");
+          } else {
+            await page.waitForURL("**/invitations/result?state=expired_or_used");
+            await expect(page.getByRole("heading", { name: getMessages("en")["invitation.result.expired.title"] })).toBeVisible();
+            assert.equal((await inviteeContext.cookies(origin)).some(({ name }) => name === "wasalx_session"), false);
+          }
+
+          const { rows } = await resources.admin.query(`
+            SELECT state,version::integer,
+              (SELECT count(*)::integer FROM users WHERE oidc_subject='revocation-invitee') AS users,
+              (SELECT count(*)::integer FROM tenant_memberships m JOIN users u ON u.id=m.user_id
+               WHERE m.tenant_id=i.tenant_id AND u.oidc_subject='revocation-invitee') AS memberships,
+              ARRAY(SELECT action FROM audit_events WHERE tenant_id=i.tenant_id AND target_id=i.id::text
+                    AND action IN ('team.invitation_accepted','team.invitation_revoked') ORDER BY action) AS outcomes
+            FROM tenant_invitations i WHERE i.tenant_id=$1 AND i.id=$2
+          `, [tenantId, invitation.id]);
+          assert.deepEqual(rows, [{
+            state: accepted ? "ACCEPTED" : "REVOKED",
+            version: Number(invitation.version) + 1,
+            users: accepted ? 1 : 0,
+            memberships: accepted ? 1 : 0,
+            outcomes: [accepted ? "team.invitation_accepted" : "team.invitation_revoked"],
+          }]);
+        } finally {
+          releaseCallback.resolve();
+          await inviteeContext.close();
+        }
+      });
+    }
+  } finally {
+    await ownerContext.close();
+  }
+}
 
 async function withTenantTransaction(client, run) {
   await client.query("BEGIN");

@@ -272,6 +272,8 @@ class IdentityServer {
 }
 
 function identityFor(profile) {
+  if (profile === "inviter") return { subject: "inviter-subject", email: "owner@invitation.test", name: "Invitation Owner" };
+  if (profile === "revocation-invitee") return { subject: "revocation-invitee", email: "revocation@invitation.test", name: "Revocation Invitee" };
   if (profile === "platform") return { subject: "platform-operator-subject", email: "operator@platform.test", name: "Platform Operator" };
   if (profile === "valid-invitee") return { subject: "valid-invitee-subject", email: "invitee@invitation.test", name: "Valid Invitee" };
   if (profile === "expired-invitee") return { subject: "expired-invitee-subject", email: "expired@invitation.test", name: "Expired Invitee" };

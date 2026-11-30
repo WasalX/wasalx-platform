@@ -7,6 +7,7 @@ import {
   type Route,
 } from "@playwright/test";
 import type { TeamAccessData } from "../../lib/control-plane-data";
+import { languageTag } from "../../lib/i18n/locales.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 
@@ -161,6 +162,119 @@ export function registerTeamActionJourneys(
   }
 
   if (role !== "tenant_admin") return;
+
+  test("Team shows zero members and the empty invitation state", async ({
+    page,
+  }) => {
+    const data = teamData(true);
+    data.members = [];
+    data.invitations = [];
+    await openTeam(page, data);
+
+    const summary = page.getByRole("region", {
+      name: t("tenant.team.summary.label"),
+    });
+    const zero = new Intl.NumberFormat(languageTag(locale)).format(0);
+    await expect(
+      summary.getByText(
+        t("tenant.team.summary.identities").replace("{count}", zero),
+        { exact: true },
+      ),
+    ).toBeVisible();
+    const members = page.locator("section").filter({
+      has: page.getByRole("heading", {
+        name: t("tenant.team.members.title"),
+        exact: true,
+      }),
+    });
+    await expect(members.getByRole("table")).toBeVisible();
+    await expect(members.getByRole("row")).toHaveCount(1);
+
+    const invitations = page.locator("section").filter({
+      has: page.getByRole("heading", {
+        name: t("tenant.team.invitations.title"),
+        exact: true,
+      }),
+    });
+    for (const key of [
+      "tenant.team.invitations.emptyTitle",
+      "tenant.team.invitations.emptyBody",
+    ] as const) {
+      await expect(invitations.getByText(t(key), { exact: true })).toBeVisible();
+    }
+    await expect(invitations.getByRole("article")).toHaveCount(0);
+  });
+
+  test("Team invitation blocks invalid email in the named field", async ({
+    page,
+  }) => {
+    const writes = await openTeam(page, teamData(true));
+    await page
+      .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: t("tenant.team.invite.title"),
+    });
+    const email = dialog.getByRole("textbox", {
+      name: t("tenant.team.invite.email"),
+      exact: true,
+    });
+    const send = dialog.getByRole("button", {
+      name: t("tenant.team.invite.send"),
+    });
+    await expect(email).toBeFocused();
+    expect(
+      await email.evaluate((input) => (input as HTMLInputElement).validity.valueMissing),
+    ).toBe(true);
+    await expect(send).toBeDisabled();
+    await email.press("Enter");
+
+    await email.fill("not-an-email");
+    expect(
+      await email.evaluate((input) => (input as HTMLInputElement).validity.typeMismatch),
+    ).toBe(true);
+    await expect(send).toBeDisabled();
+    await email.press("Enter");
+    await expect(dialog).toBeVisible();
+    expect(writes).toHaveLength(0);
+
+    await email.fill("valid@example.test");
+    await expect(send).toBeEnabled();
+  });
+
+  test.describe("Team in the operator's browser time zone", () => {
+    const timeZone = "America/New_York";
+    test.use({ timezoneId: timeZone });
+
+    test("Team renders local change and expiry times with UTC instants", async ({
+      page,
+    }) => {
+      const updatedAt = "2026-11-28T00:30:00.000Z";
+      const expiresAt = "2026-12-05T00:15:00.000Z";
+      const format = new Intl.DateTimeFormat(languageTag(locale), {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone,
+      });
+      const data = teamData(true);
+      data.members = [{ ...member, updated_at: updatedAt }];
+      data.invitations = [{ ...invitation, expires_at: expiresAt }];
+      await openTeam(page, data);
+
+      for (const [row, instant] of [
+        [memberRow(page), updatedAt],
+        [invitationRow(page, invitation.email), expiresAt],
+      ] as const) {
+        const timestamp = row.locator("time");
+        await expect(timestamp).toBeVisible();
+        await expect(timestamp).toHaveAttribute("datetime", instant);
+        await expect(timestamp).toHaveAttribute(
+          "title",
+          format.format(new Date(instant)),
+        );
+      }
+    });
+  });
 
   test("Team resend reuses its key on retry and verifies unknown delivery", async ({
     page,
