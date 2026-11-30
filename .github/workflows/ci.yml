@@ -52,6 +52,17 @@ jobs:
           if [[ -n "$BASE" ]] && git merge-base --is-ancestor "$BASE" HEAD; then
             printf 'sha=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
           fi
+      - name: Require additive service migrations
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          test -n "$BASE"
+          changed=$(git diff --name-only --no-ext-diff --no-renames --diff-filter=CDMRTUXB "$BASE" HEAD -- ':(glob)services/*/migrations/**')
+          if [[ -n "$changed" ]]; then
+            echo 'Existing service migrations must remain unchanged. Add a new migration instead.'
+            printf '%s\n' "$changed"
+            exit 1
+          fi
       - id: infra
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
