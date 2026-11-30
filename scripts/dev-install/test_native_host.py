@@ -88,6 +88,39 @@ class NativeHostTests(unittest.TestCase):
         self.assertEqual(self.env["POWEROFF_SHA"], self.checksums[path.name])
         self.refuses(path.name, ["relative.sock", "2"], "HOLD_DEV_CLEAN_SHUTDOWN")
 
+    def test_recovery_distinguishes_an_armed_replacement_from_preflight_failure(self):
+        script = self.entry("native-cycle.sh").read_text()
+        _, marker, receipt_case = script.partition('case "$accepted" in')
+        self.assertTrue(marker)
+        (self.packet / "native-started").touch()
+
+        def check(recovery):
+            for accepted, expected in [(0, 0), (1, 21), (75, 75), (1, 20)]:
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        'STATE="$1"; accepted="$2"; bash() { return 0; }; '
+                        "finish_dev_step() { return 0; }; " + marker + recovery,
+                        "fixture",
+                        self.packet,
+                        str(accepted),
+                    ],
+                    capture_output=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if expected == 75:
+                    (self.packet / "overlay-verification-armed").touch()
+
+        check(receipt_case)
+        (self.packet / "overlay-verification-armed").unlink()
+        self.assertIn("overlay-verification-armed", receipt_case)
+        with self.assertRaises(AssertionError):
+            check(receipt_case.replace("overlay-verification-armed", "native-started"))
+        print("DEV_HOST_MUTATION_RED recovery-before-arm", flush=True)
+
     def mutation(self, name, file, before, after, check):
         source = self.entry(file).read_text()
         self.assertIn(before, source)

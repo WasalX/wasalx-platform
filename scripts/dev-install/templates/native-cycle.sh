@@ -81,7 +81,7 @@ case "$accepted" in
 1)
   bash "$STATE/overlay-action.sh" rollback "$STATE"
   finish_dev_step "$STATE"
-  if [[ -e "$STATE/native-started" ]]; then exit 20; fi
+  if [[ -f "$STATE/overlay-verification-armed" ]]; then exit 20; fi
   exit 21
   ;;
 *)
