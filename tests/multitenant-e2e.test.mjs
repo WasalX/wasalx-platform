@@ -189,6 +189,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await context.close();
     await assertSliceOneRoutes(resources, portalOrigin);
     await assertSignedTeamRoutes(t, resources, portalOrigin);
+    await assertSliceFourWorkflowWrites(t, resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
   } catch (error) {
@@ -598,6 +599,167 @@ async function assertSignedTeamRoutes(t, { admin, browser, redis }, origin) {
   }
 }
 
+async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identity }, origin) {
+  const actor = "30000000-0000-4000-8000-000000000003";
+  const familyId = randomUUID();
+  const flowId = randomUUID();
+  const assignmentId = randomUUID();
+  const conversationId = randomUUID();
+  const zammadInstanceId = "32000000-0000-4000-8000-000000000002";
+  const definition = {
+    schemaVersion: 1, name: "Signed workflow coverage", start: "done", maxSteps: 5,
+    nodes: [{ id: "done", type: "end" }],
+  };
+
+  await withConnectionFixtureTenant(admin, async (client) => {
+    await client.query("UPDATE zammad_instances SET base_url=$1 WHERE tenant_id=$2 AND id=$3",
+      [identity.origin, tenantB, zammadInstanceId]);
+    await client.query("INSERT INTO bot_flow_families (id,tenant_id,name,created_by) VALUES ($1,$2,$3,$4)",
+      [familyId, tenantB, definition.name, actor]);
+    await client.query(`
+      INSERT INTO bot_flow_versions (id,tenant_id,family_id,version,state,definition,snapshot_sha256,created_by,activated_by,activated_at)
+      VALUES ($1,$2,$3,1,'ACTIVE',$4,repeat('a',64),$5,$5,'2026-11-28T22:00:00Z')
+    `, [flowId, tenantB, familyId, definition, actor]);
+    await client.query(`
+      INSERT INTO bot_assignments (id,tenant_id,connection_id,flow_family_id,flow_version_id,zammad_group_id,state,created_by,updated_by)
+      VALUES ($1,$2,$3,$4,$5,'2','ACTIVE',$6,$6)
+    `, [assignmentId, tenantB, connectionB, familyId, flowId, actor]);
+    await client.query(`
+      INSERT INTO bot_conversations
+        (id,tenant_id,assignment_id,connection_id,flow_version_id,external_chat_id,state,current_node_id,normalized_reference,last_activity_at)
+      VALUES ($1,$2,$3,$4,$5,'1001@example.test','HUMAN','done','BOT-000000008131','2026-11-28T23:00:00Z')
+    `, [conversationId, tenantB, assignmentId, connectionB, flowId]);
+  });
+
+  const withRole = async (role, run) => {
+    assert.equal((await admin.query("UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3",
+      [role, tenantB, actor])).rowCount, 1);
+    const context = await browser.newContext();
+    try {
+      const login = await context.request.get(`${origin}/auth/login?tenant_id=${tenantB}&return_to=/app`);
+      assert.equal(login.status(), 200);
+      const { value: session } = await portalSession(context, redis, origin);
+      assert.equal(session.tenantId, tenantB);
+      assert.equal(session.role, role);
+      await run({
+        get: (path) => context.request.get(`${origin}${path}`, { maxRedirects: 0 }),
+        post: (path, data, headers = {}) => context.request.post(`${origin}${path}`, {
+          headers: { origin, "content-type": "application/json", "x-wasalx-csrf": session.csrfToken,
+            "idempotency-key": randomUUID(), ...headers },
+          data,
+        }),
+      });
+    } finally {
+      await context.close();
+    }
+  };
+
+  await t.test("slice 4 signed client-routing activation admits one contender and rejects the stale revision", async () => {
+    await withRole("tenant_admin", async ({ get, post }) => {
+      const path = "/api/client-routing";
+      const created = await post(path, {
+        schemaVersion: 1, name: "Signed manual routing", supportGroupIds: ["2"],
+        fallback: { zammadGroupId: "2" },
+        sources: [{ id: "manual", name: "Manual", kind: "MANUAL", syncMode: "MANUAL", fieldMapping: {} }],
+        clients: [],
+      });
+      assert.equal(created.status(), 201, await created.text());
+      const draft = await created.json();
+      assert.equal(draft.state, "DRAFT");
+      const precondition = { expectedRevision: draft.revision, expectedActiveRoutingVersionId: null };
+      const keys = [randomUUID(), randomUUID()];
+      const results = await Promise.all(keys.map(key => post(`${path}/${draft.id}/activate`, precondition, { "idempotency-key": key })));
+      assert.deepEqual(results.map(response => response.status()).sort(), [200, 409],
+        (await Promise.all(results.map(response => response.text()))).join("\n"));
+      const winner = await results.find(response => response.status() === 200).json();
+      assert.equal(winner.routingVersionId, draft.id);
+      assert.equal(winner.revision, draft.revision + 1);
+      const current = await get(`${path}/${draft.id}`);
+      assert.equal(current.status(), 200);
+      const active = await current.json();
+      assert.equal(active.state, "ACTIVE");
+      assert.equal(Number(active.revision), winner.revision);
+      const { rows } = await withConnectionFixtureTenant(admin, client => client.query(`
+        SELECT target_id FROM audit_events
+        WHERE tenant_id=$1 AND action='client_routing.activated'
+      `, [tenantB]));
+      assert.deepEqual(rows, [{ target_id: draft.id }]);
+    });
+  });
+
+
+  await t.test("slice 4 signed delivery open redirects the operator to the linked ticket without writing", async () => {
+    const deliveryId = randomUUID();
+    await withConnectionFixtureTenant(admin, async (client) => {
+      await client.query(`
+        UPDATE bot_conversations
+        SET zammad_ticket_id='382', zammad_ticket_number='10382'
+        WHERE tenant_id=$1 AND id=$2
+      `, [tenantB, conversationId]);
+      await client.query(`
+        INSERT INTO delivery_outbox
+          (id,tenant_id,connection_id,bot_conversation_id,external_chat_id,zammad_ticket_id,zammad_article_id,
+           message_body,content_type,idempotency_key,state,delivery_origin,direct_origin)
+        VALUES ($1,$2,$3,$4,'1001@example.test','382','9082','Synthetic delivery','text/plain',$1::uuid::text,'SENT','TICKET','BOT')
+      `, [deliveryId, tenantB, connectionB, conversationId]);
+    });
+    await withRole("agent", async ({ get }) => {
+      const before = await tenantWriteEvidence(admin, ["delivery_outbox", "audit_events"]);
+      const response = await get(`/api/deliveries/${deliveryId}/open`);
+      assert.equal(response.status(), 303, await response.text());
+      assert.equal(response.headers().location, `${origin}/app?view=inbox&ticket=10382`);
+      assert.deepEqual(await tenantWriteEvidence(admin, ["delivery_outbox", "audit_events"]), before);
+    });
+  });
+
+  const path = "/api/bot-flows";
+  const actionKey = "qa.lookup";
+  const command = (id) => `${path}/conversations/${id}/command`;
+  const close = { action: "CLOSE", expectedFencingToken: 0 };
+  const bytes = Buffer.from("%PDF-1.7\nSynthetic media\n");
+  const uploads = {
+    "content-type": "application/pdf", "x-file-name": "fixture.pdf",
+    "x-content-sha256": createHash("sha256").update(bytes).digest("hex"),
+  };
+  const checks = [
+    [path, definition],
+    [`${path}/${flowId}/clone`, { expectedRevision: 1, definition }],
+    [`${path}/${flowId}/activate`, { expectedRevision: 1, expectedActiveFlowVersionId: flowId }],
+    [`${path}/assignments`, { connectionId: connectionB, flowVersionId: flowId, zammadGroupId: "2" }],
+    [`${path}/assignments/${assignmentId}/state`, { state: "PAUSED", expectedRevision: 1 }],
+    [`${path}/assignments/${assignmentId}/attribution`, { agentPrefix: "Support:", agentIdentityPlacement: "HEADER", expectedRevision: 1 }],
+    [`${path}/ticket-events`, { event: "reference_received" }],
+    [`${path}/media-assets`, bytes, uploads],
+    [`${path}/actions`, { actionKey, name: "Signed action", kind: "HTTP_JSON", endpointUrl: "https://example.test/lookup", httpMethod: "GET", authScheme: "NONE", state: "PAUSED" }],
+    [`${path}/actions/credential`, { actionKey, credential: "synthetic-action-token" }],
+    [`${path}/actions/${actionKey}/qualifications`, { expectedRevision: 1, input: {} }],
+    [`${path}/actions/${actionKey}/revisions/1/restore`, { expectedRevision: 1 }],
+  ];
+  const readEffects = () => tenantWriteEvidence(admin, [
+    "bot_flow_families", "bot_flow_versions", "bot_assignments", "bot_conversations",
+    "bot_conversation_events", "bot_flow_operations", "bot_media_assets", "bot_action_definitions",
+    "bot_action_revisions", "bot_action_credential_stages", "bot_action_jobs",
+    "ticket_event_bindings", "audit_events",
+  ]);
+  for (const role of ["supervisor", "agent", "auditor"]) {
+    await t.test(`slice 4 signed workflow denials leave no durable effects for ${role}`, async () => {
+      await withRole(role, async ({ post }) => {
+        const before = await readEffects();
+        for (const [target, input, headers, permission = "bot:write"] of [
+          ...checks, ...(role === "auditor" ? [[command(conversationId), close, {}, "bot:operate"]] : []),
+        ]) {
+          const denied = await post(target, input, headers);
+          assert.equal(denied.status(), 403, `${role} ${target}`);
+          assert.deepEqual(await denied.json(), { error: `Role ${role} lacks ${permission}` }, target);
+        }
+        const metaThread = await post(`${path}/conversations/${conversationId}/meta-thread-control`, {});
+        assert.equal(metaThread.status(), 403);
+        assert.deepEqual(await readEffects(), before);
+      });
+    });
+  }
+}
+
 async function withConnectionFixtureTenant(admin, run) {
   await admin.query("BEGIN");
   try {
@@ -617,9 +779,13 @@ async function connectionWriteEvidence(admin) {
     "connection_auth_actions", "meta_signup_attempts", "client_routing_integrations", "client_routing_oauth_states",
     "client_routing_sync_jobs", "consent_records", "audit_events",
   ];
+  return tenantWriteEvidence(admin, tables);
+}
+
+async function tenantWriteEvidence(admin, tables) {
   const { rows: [evidence] } = await withConnectionFixtureTenant(admin, client =>
     client.query(`SELECT ${tables.map(table =>
-      `(SELECT md5(COALESCE(jsonb_agg(to_jsonb(effect) ORDER BY id), '[]')::text)
+      `(SELECT md5(COALESCE(jsonb_agg(to_jsonb(effect) ORDER BY to_jsonb(effect)::text), '[]')::text)
           FROM ${table} effect WHERE tenant_id=$1) AS ${table}`).join(",")}`, [tenantB]),
   );
   return evidence;
@@ -942,6 +1108,28 @@ class IdentityServer {
     const url = new URL(request.url, this.origin);
     if (url.pathname === "/health") return json(response, 200, { status: "ok" });
     if (url.pathname === "/jwks") return json(response, 200, { keys: [this.jwk] });
+    if (url.pathname === "/v1/resolve" && request.method === "POST") {
+      const { reference } = JSON.parse(await body(request));
+      if (reference !== `secret://tenants/${tenantB}/zammad/service`) return json(response, 404, {});
+      return json(response, 200, {
+        instance_id: "32000000-0000-4000-8000-000000000002",
+        jwt_secret: "synthetic-zammad-signing-fixture-value",
+        token: "synthetic-zammad-catalog-token",
+      });
+    }
+    if (url.pathname.startsWith("/api/v1/")) {
+      if (request.method !== "GET" || request.headers.authorization !== "Token token=synthetic-zammad-catalog-token") {
+        return json(response, 403, {});
+      }
+      const catalog = {
+        "/api/v1/users/me": { id: 1, group_ids: { 2: ["full"] } },
+        "/api/v1/users": [],
+        "/api/v1/groups": [{ id: 2, name: "Synthetic support", active: true }],
+        "/api/v1/wasalx/service/catalog": { slas: [], calendars: [] },
+      };
+      return json(response, Object.hasOwn(catalog, url.pathname) ? 200 : 404, catalog[url.pathname] ?? {});
+    }
+
     if (url.pathname === "/authorize") {
       const existing=/(?:^|;\s*)wasalx_identity_session=([^;]+)/u.exec(request.headers.cookie??"")?.[1];
       const hadSession=typeof existing==="string"&&this.sessions.has(existing);
