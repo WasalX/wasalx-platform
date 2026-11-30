@@ -31,7 +31,8 @@ install)
     test -n "$DEV_STEP_OWNER" || exit "$failure"
     ;;
 rollback)
-    if grep -sq '^DEV_OVERLAY_DONE .* held_smoke=PASS fence=PASS release=HELD$' "$state/install.done"; then
+    if grep -sq '^DEV_OVERLAY_DONE .* held_smoke=PASS fence=PASS release=HELD$' "$state/install.done" &&
+        test ! -f "$state/promotion-definition.json"; then
         echo HOLD_SUCCESS_WITHOUT_END
         exit 75
     fi

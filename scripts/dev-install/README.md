@@ -38,6 +38,14 @@ The scan derives its expected service count from the active services in the rend
 and checks the exact service inventory before and after scanning. Keep the JSON report private.
 The nightly logs only the counts and census result or a sanitized failure.
 
+The dev receiver uses `seal-install.py --main-actions-read <private credential file>`
+in place of `--pull-allowed-signers`. Supply the agent's canonical candidate JSON
+as `verified.json` and its verified manifest in staging. The receiver binds the
+run, attempt, manifest digest, commit and tree to the successful `main` push and
+reuses the signed installer packet, source and staging checks. The main seal
+records the publication coordinates. For subsequent runs the receiver binds the
+packet to the previous commit and current disk in the accepted generation receipt.
+
 ## Fresh held guest projects
 
 Use a new `wasalx-dev-*` project with no existing containers, volumes, or networks.
@@ -68,16 +76,13 @@ Omit the receipt arguments for the first packet. Until there is a stamped instal
 PASS, a stamped discard PASS and a full-hash measurement, the packet uses the
 reviewed reservations of 13,400 seconds for install and 11,400 seconds for discard.
 
-Register an approved commit with `register.sh commit "$STATE"`. Its lease reserves
-125% of a hash at the current TOP size, a hash at TOP plus overlay size, the
-slowest successful `qemu-img commit` rate scaled to the overlay size, and the
-longest successful TOP restore. The lease has a 25,050-second minimum and must
-fit before `DISCARD_LIMIT`. Missing measurements or a commit timing without
-overlay bytes select `LEASE_BUDGET_SOURCE=fallback-commit`.
-The 2026-11-22 DEV cycle measurements put a full hash of ~115 GB at 2,880 seconds
-(~40 MB/s). The fallback allows two hashes, one assumed full-disk commit pass
-of 2,880 seconds, and the reviewed 11,400-second discard/restore reservation,
-with 25% headroom on the sum.
+Register promotion with `register.sh commit "$STATE"`. It creates a new disk
+from the stopped overlay, verifies the copy and boots it while the previous disk
+is still frozen. The previous disk stays unchanged and is restored if health
+fails. Once the new disk passes health, the generation receipt makes it the
+baseline and records the retained previous disk. The existing 25,050-second
+minimum covers the full hash, generation copy and comparison, and restoration.
+The lease must fit before `DISCARD_LIMIT`.
 
 Record the independently checked SHA-256 of each raw receipt in the host identity's
 `LEASE_RECEIPT_SHA256S` array, in the order passed below. The renderer checks the
@@ -123,8 +128,9 @@ directories.
   filesystem metadata unchanged.
 - The operation journal records intent before clearing immutability. A restarted
   rollback re-proves a parked TOP with its recorded hash or re-proves the running
-  TOP drive, guard and held state. An interrupted commit without a completed
-  generation receipt stops for operator recovery.
+  TOP drive, guard and held state. If promotion is interrupted before acceptance,
+  recovery restores the previous disk. After acceptance, recovery re-proves the
+  new disk's health before it reports success.
 - Once the previous lease is closed, archive its support directory with
   `host-maintenance.py archive-support "$PREVIOUS_STATE" "$ARCHIVE_ROOT" "$PREVIOUS_RUN_ID" "$TERMINAL_RAW_NAME"`.
   The archive root must already be private and on the same filesystem.

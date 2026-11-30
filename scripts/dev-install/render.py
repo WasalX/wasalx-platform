@@ -19,7 +19,7 @@ PULL_SERVICE = "wasalx-dev-pull.service"
 PULL_TIMER = "wasalx-dev-pull.timer"
 SCRIPTS = ("dispatch.py", "probe.py", "receive.py")
 HOST_SCRIPTS = (
-    "dev-guest-phase.sh", "dev-step-lock.sh", "frozen-disk.py", "host-maintenance.py",
+    "dev-guest-phase.sh", "dev-step-lock.sh", "frozen-disk.py", "generation-promotion.sh", "host-maintenance.py",
     "install-or-discard.sh", "overlay-action.sh", "probe-up.py", "register.sh", "run-install.sh",
 )
 HOST_PATHS = (

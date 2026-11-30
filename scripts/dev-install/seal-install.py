@@ -27,6 +27,7 @@ NATIVE_STAGE = (
 HOST_STAGE = (
     "overlay-action.sh",
     "frozen-disk.py",
+    "generation-promotion.sh",
     "host-maintenance.py",
     "host.env",
     "dev-guest-phase.sh",
@@ -56,6 +57,44 @@ def private_directory(path):
 
 def sha256(data):
     return RECEIPTS["content_digest"](data).removeprefix("sha256:")
+
+
+def verify_main_publication(api, deploy, offer, manifest, token, work):
+    commit, tree = (RECEIPTS["object_sha"](offer[name]) for name in ("commit", "tree"))
+    run_id, attempt = offer["run"], offer["attempt"]
+    if (
+        type(offer["version"]) is not int
+        or offer["version"] != 1
+        or not all(RECEIPTS["positive_int"](value) for value in (run_id, attempt))
+        or offer["id"] != f"{commit}-{run_id}-{attempt}"
+        or RECEIPTS["content_digest"](manifest) != offer["manifestDigest"]
+    ):
+        raise ValueError("main candidate binding mismatch")
+
+    exact = api.json(f"/actions/runs/{run_id}")
+    if (
+        exact["id"] != run_id
+        or exact["run_attempt"] != attempt
+        or exact["head_sha"] != commit
+        or exact["head_branch"] != "main"
+        or exact["event"] != "push"
+        or exact["path"] != ".github/workflows/ci.yml"
+        or exact["head_repository"]["full_name"] != RECEIPTS["REPO"]
+        or exact["status"] != "completed"
+        or exact["conclusion"] != "success"
+        or RECEIPTS["main_tree"](api, commit) != tree
+    ):
+        raise ValueError("main run identity, result or tree mismatch")
+
+    deploy["PULL"]["require_publication_job"](api, exact, commit)
+    # Reuse the agent's artifact, run-attempt and OCI provenance checks. Compare
+    # the verified bytes rather than trusting the local checkout or manifest alone.
+    admitted = deploy["fetch_manifest"](api, offer, work, token)
+    checked = work / RECEIPTS["ASSET"]
+    checked.write_bytes(admitted)
+    refs = deploy["verify_manifest"](work, offer, token)
+    if checked.read_bytes() != manifest or refs != offer["images"]:
+        raise ValueError("main publication manifest or images mismatch")
 
 
 def verify_source(source, offer):
@@ -98,6 +137,34 @@ def verify_source(source, offer):
             raise ValueError("candidate render kit differs from installed kit")
 
 
+def bind_active_generation(identity, previous):
+    state = Path(identity["DISK_STATE"])
+    private_directory(state)
+    journal = state / "frozen-top.json"
+    if not os.path.lexists(journal):
+        return
+    receipt = DISK["read_receipt"](journal)
+    if "retired" not in receipt:
+        if receipt["chain"] != identity["TOP_CHAIN"]:
+            raise ValueError("dev generation does not match the configured baseline")
+        return
+    top, *backing = receipt["chain"]
+    if (
+        receipt["phase"] != "writable"
+        or receipt["commit"] != previous
+        or backing != identity["TOP_CHAIN"][1:]
+        or Path(top) != Path(identity["DIR"]) / f"disk-generation-{receipt['accepted_run']}.qcow2"
+        or not DISK["same_inode"](DISK["identity"](Path(top)), receipt["identity"])
+    ):
+        raise ValueError("dev generation does not match the last healthy deployment")
+    identity.update(
+        TOP=top,
+        TOP_DRIVE=identity["TOP_DRIVE"].replace(f"file={identity['TOP']}", f"file={top}", 1),
+        TOP_CHAIN=receipt["chain"],
+        ORIGINAL_SHA=receipt["dropin_sha256"],
+    )
+
+
 def verify_packet(directory, name):
     subprocess.run(
         ["sha256sum", "--check", "--strict", "--quiet", name],
@@ -136,17 +203,19 @@ def seal(args):
         raise ValueError("invalid run ID")
     raw = private_bytes(args.job / "verified.json")
     offer = json.loads(raw)
-    RECEIPTS["validate_handover"](offer)
     if raw != RECEIPTS["json_bytes"](offer) or sha256(raw) != args.verified_sha256:
-        raise ValueError("D1 handover digest mismatch")
-    HOST["private_file"](args.pull_allowed_signers)
-    RECEIPTS["verify_receipt"](
-        offer,
-        args.pull_allowed_signers,
-        args.job,
-        principal="wasalx-dev-pull",
-        namespace=RECEIPTS["PULL_NAMESPACE"],
-    )
+        raise ValueError("handover digest mismatch")
+    if args.pull_allowed_signers:
+        RECEIPTS["validate_handover"](offer)
+        HOST["private_file"](args.pull_allowed_signers)
+        RECEIPTS["verify_receipt"](
+            offer,
+            args.pull_allowed_signers,
+            args.job,
+            principal="wasalx-dev-pull",
+            namespace=RECEIPTS["PULL_NAMESPACE"],
+        )
+        coordinate = {"tag": offer["tag"], "release_asset_digest": offer["release_asset_digest"]}
     owner_only(args.host_identity)
     identity = json.loads(args.host_identity.read_bytes())
     os.environ["DEV_STEP_LOCK"] = identity["DEV_STEP_LOCK"]
@@ -165,7 +234,21 @@ def seal(args):
         f"{sha256(data)}  {name}" for name, data in files.items()
     ):
         raise ValueError("D1 staging seal mismatch")
-    manifest_sha = offer["release_asset_digest"].removeprefix("sha256:")
+    if args.main_actions_read:
+        owner_only(args.main_actions_read)
+        token = args.main_actions_read.read_text(encoding="ascii").strip()
+        if not token:
+            raise ValueError("missing Actions read credential")
+        deploy = run_path(str(TEMPLATES / "dev-deploy.py"))
+        with tempfile.TemporaryDirectory(prefix=".verify-", dir=args.job) as verify:
+            verify_main_publication(
+                RECEIPTS["GitHub"](), deploy, offer, files["images-manifest.json"], token, Path(verify)
+            )
+        bind_active_generation(identity, RECEIPTS["object_sha"](offer["previousCommit"]))
+        coordinate = {"publication": {
+            "run": offer["run"], "attempt": offer["attempt"], "manifestDigest": offer["manifestDigest"],
+        }}
+    manifest_sha = (offer["manifestDigest"] if args.main_actions_read else offer["release_asset_digest"]).removeprefix("sha256:")
     if sha256(files["images-manifest.json"]) != manifest_sha:
         raise ValueError("release manifest mismatch")
     original = private_bytes(args.job / "original-dropin.conf")
@@ -204,12 +287,11 @@ def seal(args):
         with (host / "SHA256SUMS").open("ab") as sums:
             sums.write(f"{sha256(original)}  original-dropin.conf\n".encode("ascii"))
         data = {
-            "schema": "ot3.wasalx.dev-install-seal/v1",
+            "schema": "ot3.wasalx.dev-main-install-seal/v1" if args.main_actions_read else "ot3.wasalx.dev-install-seal/v1",
             "status": "STAGED/SEALED",
-            "tag": offer["tag"],
+            **coordinate,
             "commit": run["commit"],
             "tree": run["tree"],
-            "release_asset_digest": offer["release_asset_digest"],
             "run_id": args.run_id,
             "receipt": {
                 "prev_hash": RECEIPTS["content_digest"](raw),
@@ -226,7 +308,7 @@ def seal(args):
         signed = RECEIPTS["sign_receipt"](
             data, args.seal_key, packet, namespace=SEAL_NAMESPACE
         )
-        if signed["signer"] == offer["signer"]:
+        if args.pull_allowed_signers and signed["signer"] == offer["signer"]:
             raise ValueError("seal key must differ from pull key")
         for directory in (guest, host, staged, retained):
             for path in directory.iterdir():
@@ -252,16 +334,21 @@ def main():
         "host-identity",
         "output",
         "seal-key",
-        "pull-allowed-signers",
     ):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    admission = parser.add_mutually_exclusive_group(required=True)
+    admission.add_argument("--pull-allowed-signers", type=Path)
+    admission.add_argument("--main-actions-read", type=Path)
     for name in ("run-id", "env-sha256", "verified-sha256"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--lease-receipt", type=Path, action="append", default=[])
     os.umask(0o077)
     try:
         return seal(parser.parse_args())
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except (
+        OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError,
+        RECEIPTS["Pending"], RECEIPTS["RateLimit"], DISK["Hold"],
+    ):
         raise SystemExit(
             "HOLD_DEV_INSTALL_SEAL: invalid or incomplete D1 inputs"
         ) from None

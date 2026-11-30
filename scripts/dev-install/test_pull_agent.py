@@ -760,6 +760,50 @@ class PullTest(unittest.TestCase):
             render.render_pull({**identity, "mode": "unattended"}, self.work / "bad")
 
 
+class MainPublicationTest(unittest.TestCase):
+    def test_exact_green_run_and_manifest_are_required(self):
+        verify = run_path(str(HERE / "seal-install.py"))["verify_main_publication"]
+        offer = {"version": 1, "id": f"{COMMIT}-42-3", "commit": COMMIT, "tree": TREE,
+                 "run": 42, "attempt": 3, "manifestDigest": DIGEST, "images": PRODUCT_REFS}
+        run = {"id": 42, "run_attempt": 3, "head_sha": COMMIT, "head_branch": "main", "event": "push",
+               "path": ".github/workflows/ci.yml", "head_repository": {"full_name": agent.REPO},
+               "status": "completed", "conclusion": "success"}
+        comparison = {"status": "ahead", "base_commit": {"sha": COMMIT, "commit": {"tree": {"sha": TREE}}}}
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            api = Mock()
+            api.json.side_effect = {
+                "/actions/runs/42": run, "/actions/runs/43": run,
+                f"/compare/{COMMIT}...main?per_page=1": comparison,
+            }.__getitem__
+            fetch = Mock(return_value=RAW)
+            job = Mock()
+            deploy = {"PULL": {"require_publication_job": job}, "fetch_manifest": fetch,
+                      "verify_manifest": Mock(return_value=PRODUCT_REFS)}
+            verify(api, deploy, offer, RAW, "fixture", work)
+            job.assert_called_once_with(api, run, COMMIT)
+            for field, value, coordinate in (
+                ("run", 43, {"id": f"{COMMIT}-43-3"}),
+                ("attempt", 4, {"id": f"{COMMIT}-42-4"}),
+                ("manifestDigest", "sha256:" + "0" * 64, {}),
+                ("commit", MOVED, {"id": f"{MOVED}-42-3"}),
+                ("tree", MOVED, {}),
+            ):
+                with self.subTest(field=field):
+                    fetch.reset_mock()
+                    with self.assertRaises(ValueError):
+                        verify(api, deploy, {**offer, field: value, **coordinate}, RAW, "fixture", work)
+                    fetch.assert_not_called()
+            forged = RAW + b"\n"
+            with self.assertRaisesRegex(ValueError, "publication manifest or images"):
+                verify(api, deploy, {**offer, "manifestDigest": agent.content_digest(forged)}, forged, "fixture", work)
+            fetch.reset_mock()
+            run["conclusion"] = "failure"
+            with self.assertRaisesRegex(ValueError, "run identity, result or tree"):
+                verify(api, deploy, offer, RAW, "fixture", work)
+            fetch.assert_not_called()
+
+
 class SealTest(unittest.TestCase):
     def prepare(self):
         temporary = tempfile.TemporaryDirectory(prefix="wasalx-seal-", dir="/tmp")

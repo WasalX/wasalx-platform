@@ -139,27 +139,40 @@ test "$(disk restore-mode "$run_id" 2>&1 || true)" = HOLD_DISK_HOLD
 test "$(stat -c '%a' "$top")" = 400
 echo 'DISCARD_AUDIT_MISMATCH=PASS restore=HELD'
 
-fixture commit
-disk preboot "$overlay"
-qemu-io -f qcow2 -c 'write -P 0xa5 1M 512' "$overlay" >/dev/null
-disk record-overlay-stop "$overlay" "$DISK_STATE/retained.json"
-before_bytes="$(stat -c %s "$top")"
-overlay_bytes="$(stat -c %s "$overlay")"
-commit_log="$(PHASE_TIMING_MODE=commit disk commit "$overlay" "$run_id")"
-after_bytes="$(stat -c %s "$top")"
-test "$after_bytes" -gt "$before_bytes"
-test "$(grep -c '^PHASE_TIMING phase=commit step=full-top-hash event=pass ' <<< "$commit_log")" = 2
-grep -q "^PHASE_TIMING phase=commit step=full-top-hash event=pass .* bytes=$before_bytes$" <<< "$commit_log"
-grep -q "^PHASE_TIMING phase=commit step=full-top-hash event=pass .* bytes=$after_bytes$" <<< "$commit_log"
-for event in start pass; do
-    grep -q "^PHASE_TIMING phase=commit step=qemu-commit event=$event .* bytes=$overlay_bytes$" <<< "$commit_log"
+for outcome in failed healthy; do
+    fixture "promotion-$outcome" backing
+    disk preboot "$overlay"
+    qemu-io -f qcow2 -c 'write -P 0xa5 1M 512' "$overlay" >/dev/null
+    before="$(sha256sum "$top")"
+    next="$(dirname "$top")/disk-generation-$run_id.qcow2"
+    disk record-overlay-stop "$overlay" "$DISK_STATE/retained.json"
+    copy_log="$(PHASE_TIMING_MODE=commit disk prepare-generation "$overlay" "$run_id" "$DISK_STATE/retained.json")"
+    for event in start pass; do
+        grep -q "^PHASE_TIMING phase=commit step=generation-copy event=$event .* bytes=[1-9][0-9]*$" <<< "$copy_log"
+    done
+    disk verify-generation "$run_id"
+    test "$(sha256sum "$top")" = "$before"
+    disk verify
+    if disk generation-accepted "$run_id"; then exit 1; fi
+    guard_stub "$next"
+    qemu-io -r -f qcow2 -c 'read -P 0xa5 1M 512' "$next" >/dev/null
+    if [ "$outcome" = failed ]; then
+        disk restore-mode "$run_id"
+        disk begin-writable "$run_id"
+        guard_stub "$top"
+        disk finish-writable "$run_id"
+        if disk generation-accepted "$run_id"; then exit 1; fi
+    else
+        disk accept-generation "$run_id" "$(printf '%040d' 1)" "$(printf '%064d' 2)"
+        disk generation-accepted "$run_id"
+        test "$(sha256sum "$top")" = "$before"
+        printf -v TOP_CHAIN '["%s","%s","%s"]' "$next" "$(dirname "$top")/middle.qcow2" "$base"
+        test "$(disk phase)" = writable
+    fi
+    qemu-io -r -f qcow2 -c 'read -P 0x00 1M 512' "$top" >/dev/null
+    disk archive-overlay "$overlay" "$overlay.retained" "$DISK_STATE/retained.json"
 done
-disk committed "$run_id"
-disk verify
-qemu-io -r -f qcow2 -c 'read -P 0xa5 1M 512' "$top" >/dev/null
-disk restore-mode "$run_id"
-disk archive-overlay "$overlay" "$overlay.retained" "$DISK_STATE/retained.json"
-echo 'COMMIT_FIXTURE=PASS'
+echo 'COMMIT_FIXTURE=PASS previous_generation_preserved=PASS'
 
 test_commit_registration() (
     local state="$mountpoint/registration" templates="$repo/scripts/dev-install/templates"
