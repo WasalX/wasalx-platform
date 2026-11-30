@@ -61,9 +61,15 @@ if test "$MODE" != rollback || test "$LEASE_UNIT" != "$LEASE_PREFIX-install-$RUN
 fi
 grep -Fqx "0::/system.slice/$LEASE_UNIT" /proc/self/cgroup
 (cd "$STAGING" && sha256sum --check --strict --quiet DEV-SHA256SUMS)
-for input in overlay-action.sh frozen-disk.py host-maintenance.py host.env dev-guest-phase.sh dev-step-lock.sh probe-up.py run-id; do
+for input in overlay-action.sh generation-promotion.sh frozen-disk.py host-maintenance.py host.env dev-guest-phase.sh dev-step-lock.sh probe-up.py run-id; do
     cmp -s -- "$STATE/$input" "$STAGING/$input"
 done
+# shellcheck source=/dev/null
+source "$STATE/generation-promotion.sh"
+NEXT="$DIR/disk-generation-$RUN.qcow2"
+NEXT_DRIVE="${TOP_DRIVE/"file=$TOP"/"file=$NEXT"}"
+PROMOTION="$STATE/promotion-definition.json"
+export NEXT_DRIVE PROMOTION
 exec 8>>"$DISK_STATE/host-action.lock"
 flock -n 8
 /usr/bin/python3 -I -B "$STATE/host-maintenance.py" timing-origin "$TOP" ||
@@ -142,7 +148,7 @@ poweroff_clean() {
 boot() {
     local drive="$1" pid deadline
     root_floor
-    if test "$drive" = "$OVERLAY_DRIVE"; then overlay_floor; fi
+    if test "$drive" = "$OVERLAY_DRIVE" || test "$drive" = "$NEXT_DRIVE"; then overlay_floor; fi
     systemctl start "$VM"
     deadline=$((SECONDS+30))
     while :; do
@@ -189,12 +195,13 @@ PY
 }
 
 restore_definition() {
-    local tmp actual
+    local tmp actual promoted
     check_hash "$ORIGINAL_SHA" "$ORIGINAL"
     actual="$(sha256sum -- "$DROPIN" | awk '{print $1}')"
     if test "$actual" != "$ORIGINAL_SHA"; then
-        test "$(value NeedDaemonReload)" = no
-        test "$actual" = "$(cat "$STATE/installed-dropin.sha256")"
+        promoted="$(promotion_definition hash)"
+        test "$actual" = "$(cat "$STATE/installed-dropin.sha256")" || test "$actual" = "$promoted"
+        test "$(value NeedDaemonReload)" = no || test "$actual" = "$promoted"
         tmp="$(mktemp -- "$(dirname "$DROPIN")/.dev-drive-restore.XXXXXX")"
         cp --preserve=all -- "$ORIGINAL" "$tmp"
         if ! test -e "$STATE/restore-definition.started"; then
@@ -211,9 +218,70 @@ restore_definition() {
     check_drive "$TOP_DRIVE"
 }
 
+promotion_definition() {
+    /usr/bin/python3 -I -B - "$1" "$ORIGINAL" <<'PY'
+import hashlib,json,os,stat,sys,tempfile
+from pathlib import Path
+operation, original = sys.argv[1:]
+state = Path(os.environ['PROMOTION'])
+if operation == 'hash' and not os.path.lexists(state):
+    sys.exit(0)
+source = Path(original).read_bytes()
+assert hashlib.sha256(source).hexdigest() == os.environ['ORIGINAL_SHA']
+old = ('-drive '+os.environ['TOP_DRIVE']).encode()
+new = ('-drive '+os.environ['NEXT_DRIVE']).encode()
+assert source.count(old)==1 and new not in source
+updated = source.replace(old, new, 1)
+digest = hashlib.sha256(updated).hexdigest()
+if operation == 'hash':
+    assert json.loads(state.read_bytes()) == {'sha256': digest}
+    print(digest)
+    sys.exit(0)
+dropin = Path(os.environ['DROPIN'])
+original_sha = (Path(os.environ['STATE'])/'installed-dropin.sha256').read_text().strip()
+assert hashlib.sha256(dropin.read_bytes()).hexdigest() == original_sha
+info = dropin.lstat()
+assert stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+with state.open('x') as journal:
+    json.dump({'sha256': digest}, journal)
+    journal.flush()
+    os.fsync(journal.fileno())
+def sync(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+sync(state.parent)
+with tempfile.NamedTemporaryFile(dir=dropin.parent, delete=False) as pending:
+    pending.write(updated)
+    os.fchown(pending.fileno(), info.st_uid, info.st_gid)
+    os.fchmod(pending.fileno(), stat.S_IMODE(info.st_mode))
+    pending.flush()
+    os.fsync(pending.fileno())
+os.replace(pending.name, dropin)
+sync(dropin.parent)
+PY
+}
+
 if [ "$MODE" = commit ]; then
-    # Commit is a separate offline slot after explicit WasalX approval.
     grep -Fq "$REV held_smoke=PASS fence=PASS release=HELD" "$STATE/install.done"
+fi
+accepted=0
+if [ "$MODE" = commit ] || [ "$MODE" = rollback ]; then
+    disk generation-accepted "$RUN" && accepted=1 || { result=$?; test "$result" = 1; }
+fi
+if [ "$accepted" = 1 ]; then
+    test "$MODE" = commit
+    check_drive "$NEXT_DRIVE"
+    guest_phase prove
+    guest_phase smoke
+    step prune-retired disk prune-retired "$RUN"
+    step overlay-retain disk archive-overlay "$OVERLAY" "$COMMIT_KEPT" "$STATE/overlay-retain.json"
+    stamp lease pass
+    printf 'COMMIT_PASS %s overlay_retained=%s\n' "$(date -u +%FT%TZ)" "$COMMIT_KEPT"
+    finish_dev_step "$STATE"
+    exit 0
 fi
 disk_phase="$(disk phase)"
 case "$disk_phase" in
@@ -259,6 +327,34 @@ stop_overlay() {
         test "$(value ExecMainStatus)" = 0
     fi
     step record-clean-stop disk record-overlay-stop "$OVERLAY" "$STATE/overlay-retain.json"
+}
+
+rollback_health() {
+    stamp https-readiness start
+    /usr/bin/python3 -I -B "$STATE/probe-up.py" | tee "$STATE/rollback-portal.log" || return 76
+    grep -Fqx 'PORTAL_HTTPS_READY=PASS' "$STATE/rollback-portal.log" || return 76
+    stamp https-readiness pass
+}
+
+recover_previous() {
+    local retained="$1"
+    if test -f "$PROMOTION" && test "$(value MainPID)" -ne 0 && check_drive "$NEXT_DRIVE" 2>/dev/null; then
+        step candidate-shutdown poweroff_clean "$NEXT_DRIVE"
+    fi
+    if test "$(disk phase)" = writable && test "$(value MainPID)" -ne 0; then
+        step recovered-top-drive check_drive "$TOP_DRIVE"
+        step recovered-top-identity disk verify-writable "$RUN"
+        step overlay-retain disk archive-overlay "$OVERLAY" "$retained" "$STATE/overlay-retain.json"
+        step top-guard-and-held guest_phase prove
+    else
+        stop_overlay
+        step frozen-proof frozen_check verify
+        step top-restore restore_top "$retained"
+    fi
+    rollback_health
+    check_drive "$TOP_DRIVE"
+    step failed-generation-cleanup disk discard-generation "$RUN"
+    printf 'ROLLBACK_PASS %s overlay_retained=%s\n' "$(date -u +%FT%TZ)" "$retained"
 }
 
 case "$MODE" in
@@ -355,46 +451,12 @@ PY
     stamp lease pass
     ;;
 rollback)
-    if test "$(disk phase)" = writable && test "$(value MainPID)" -ne 0; then
-        step recovered-top-drive check_drive "$TOP_DRIVE"
-        step recovered-top-identity disk verify-writable "$RUN"
-        step overlay-retain disk archive-overlay "$OVERLAY" "$ROLLBACK_KEPT" "$STATE/overlay-retain.json"
-        step top-guard-and-held guest_phase prove
-    else
-        stop_overlay
-        step frozen-proof frozen_check verify
-        step top-restore restore_top "$ROLLBACK_KEPT"
-    fi
-    printf 'ROLLBACK_PASS %s overlay_retained=%s\n' "$(date -u +%FT%TZ)" "$ROLLBACK_KEPT"
-    stamp https-readiness start
-    if ! /usr/bin/python3 -I -B "$STATE/probe-up.py" | tee "$STATE/rollback-portal.log" ||
-        ! grep -Fqx 'PORTAL_HTTPS_READY=PASS' "$STATE/rollback-portal.log"; then
-        exit 76
-    fi
-    stamp https-readiness pass
+    recover_previous "$ROLLBACK_KEPT"
     stamp lease pass
     ;;
 commit)
-    if test "$(disk phase)" = writable && test "$(value MainPID)" -ne 0; then
-        disk committed "$RUN"
-        step recovered-top-drive check_drive "$TOP_DRIVE"
-        step recovered-top-identity disk verify-writable "$RUN"
-        step overlay-retain disk archive-overlay "$OVERLAY" "$COMMIT_KEPT" "$STATE/overlay-retain.json"
-        step top-guard-and-held guest_phase prove
-    else
-        if ! disk committed "$RUN"; then
-            if test "$(value MainPID)" -ne 0; then
-                step overlay-guard-and-held guest_phase prove
-                stop_overlay
-            else
-                test -f "$STATE/overlay-retain.json"
-                step stopped-overlay-proof disk record-overlay-stop "$OVERLAY" "$STATE/overlay-retain.json"
-            fi
-            step committed-base disk commit "$OVERLAY" "$RUN"
-        fi
-        test "$(value MainPID)" = 0
-        step top-restore restore_top "$COMMIT_KEPT"
-    fi
+    promote_generation
+    step overlay-retain disk archive-overlay "$OVERLAY" "$COMMIT_KEPT" "$STATE/overlay-retain.json"
     stamp lease pass
     printf 'COMMIT_PASS %s overlay_retained=%s\n' "$(date -u +%FT%TZ)" "$COMMIT_KEPT"
     ;;

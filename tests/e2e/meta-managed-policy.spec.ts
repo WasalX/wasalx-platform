@@ -58,6 +58,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   await section.getByRole('combobox',{name:t('tenant.connection.paymentPolicy.managedChoice'),exact:true}).selectOption(choiceId);
   await section.getByText(t('tenant.connection.paymentPolicy.reviewTerms'),{exact:true}).click();await expect(section.getByText(choice.documentText,{exact:true})).toBeVisible();await expect(select).toBeDisabled();
   const accepted=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.acceptTerms'),exact:true});
+  await expect(accepted).toBeEnabled();
   await accepted.focus();await page.keyboard.press('Space');await expect(accepted).toBeChecked();await select.click();
   await expect(section.getByRole('alert')).toContainText(t('common.errors.conflict'));
   await section.getByRole('button',{name:t('common.actions.retry'),exact:true}).click();await expect(section.getByRole('alert')).toHaveCount(0);
@@ -73,12 +74,16 @@ test('approved managed terms record intent without a funding or send-ready claim
   await expect(section.locator(`time[datetime="${offer.effectiveFrom}"]`)).toHaveText(offer.effectiveFrom);await expect(section.locator(`time[datetime="${offer.effectiveTo}"]`)).toHaveText(offer.effectiveTo);
   // Qualify the new disclosure while it exists; the final held state has no table.
   const rateRegion=section.getByRole('region',{name:t('tenant.connection.paymentPolicy.rateTable'),exact:true});
-  await rateRegion.focus();await page.keyboard.press('Shift+Tab');await expect(rateRegion).not.toBeFocused();
+  await expect(rateRegion).toBeVisible();await rateRegion.focus();
+  await expect(rateRegion).toBeFocused();
+  await page.keyboard.press('Shift+Tab');await expect(rateRegion).not.toBeFocused();
+  await expect(rateRegion).toBeVisible();
   await page.keyboard.press('Tab');await expect(rateRegion).toBeFocused();
   await expect(rateRegion).not.toHaveCSS('outline-style','none');
   await expect.poll(async()=>rateRegion.evaluate(element=>Number.parseFloat(getComputedStyle(element).outlineWidth))).toBeGreaterThan(0);
   const beforeScroll=await rateRegion.evaluate(element=>({left:element.scrollLeft,width:element.clientWidth,total:element.scrollWidth}));
   if(beforeScroll.total>beforeScroll.width+1){
+   await expect(rateRegion).toBeFocused();
    await page.keyboard.press(locale==='ar'?'ArrowLeft':'ArrowRight');
    await expect.poll(async()=>rateRegion.evaluate(element=>element.scrollLeft)).not.toBe(beforeScroll.left);
   }
@@ -90,6 +95,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   await testInfo.attach('public-tariff-visible',{body:await page.screenshot({fullPage:false}),contentType:'image/png'});
   await testInfo.attach('public-tariff-table',{body:await rateRegion.screenshot(),contentType:'image/png'});
   const consent=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.acceptRates'),exact:true});
+  await expect(consent).toBeEnabled();
   await expect(select).toBeDisabled();await consent.focus();await page.keyboard.press('Space');await expect(select).toBeEnabled();
   await section.getByRole('button',{name:t('tenant.connection.paymentPolicy.moreRates'),exact:true}).click();await expect(select).toBeDisabled();
   await rates.selectOption(nextTariff);await expect(consent).not.toBeChecked();await consent.check();uncertain=true;await select.click();

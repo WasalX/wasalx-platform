@@ -521,6 +521,46 @@ class DiskProofTest(unittest.TestCase):
                     self.assertEqual(receipt["audited_ns"], 1)
                 hash_bytes.assert_called_once_with(self.top)
 
+    def test_prepare_hash_failure_persists_the_hold_but_generation_space_failure_does_not(
+        self,
+    ):
+        args = [
+            "frozen-disk.py",
+            "prepare-generation",
+            "/fixture/overlay",
+            "20000101T000000Z",
+            "/fixture/stopped",
+        ]
+        for reason in ("DISK_SHA256", "GENERATION_SPACE"):
+            with (
+                self.subTest(reason=reason),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                state = Path(directory)
+                with (
+                    patch.object(sys, "argv", args),
+                    patch.dict(
+                        "os.environ",
+                        {
+                            "DISK_STATE": str(state),
+                            "TOP_CHAIN": json.dumps(self.frozen.paths),
+                            "VIRTUAL_BYTES": "8",
+                        },
+                    ),
+                    patch.object(
+                        disk.FrozenDisk,
+                        "prepare_generation",
+                        side_effect=disk.Hold(reason),
+                    ),
+                ):
+                    with self.assertRaisesRegex(disk.Hold, reason):
+                        disk.main()
+                hold = state / "frozen-top.hold"
+                if reason == "DISK_SHA256":
+                    self.assertEqual(disk.read_receipt(hold)["reason"], reason)
+                else:
+                    self.assertFalse(hold.exists())
+
     def test_pending_commit_cannot_proceed(self):
         run_id = "20000101T000000Z"
         receipt = {"phase": "committing", "identity": self.identity, "run_id": run_id}
@@ -551,6 +591,73 @@ class DiskProofTest(unittest.TestCase):
         with patch.object(disk, "run", side_effect=["", json.dumps(metadata)]):
             with self.assertRaisesRegex(disk.Hold, "BACKING_CHAIN"):
                 disk.check_chain(paths, 8, overlay=True)
+
+
+class PromotionTest(unittest.TestCase):
+    def test_health_selects_the_next_generation_or_reboots_previous(self):
+        promotion = Path(__file__).parent / "templates/generation-promotion.sh"
+        fixture = r"""
+set -euo pipefail
+source "$1"
+STATE="$2"; outcome="$3"
+PROMOTION="$STATE/intent"; OVERLAY="$STATE/overlay"; DROPIN="$STATE/dropin"
+ROLLBACK_KEPT="$STATE/retained"; NEXT_DRIVE=next; RUN=fixture; REV=fixture
+printf 'previous\n' > "$STATE/active"
+value() { if [[ "$1" == MainPID ]]; then echo 1; else echo no; fi; }
+step() { shift; "$@"; }
+stop_overlay() { :; }
+overlay_floor() { :; }
+systemctl() { test "$1" = daemon-reload; }
+promotion_definition() { if [[ "$1" == install ]]; then touch "$PROMOTION"; else echo fixture; fi; }
+check_hash() { test "$1" = fixture; }
+check_drive() { test "$1" = next; }
+boot() { test "$1" = next; touch "$STATE/next-booted"; }
+guest_phase() {
+    if [[ "$1" == smoke ]]; then
+        test -f "$STATE/next-booted"
+        grep -Fxq previous "$STATE/active"
+        test "$outcome" = healthy
+    fi
+}
+disk() {
+    case "$1" in
+        prepare-generation) touch "$STATE/new-disk" ;;
+        verify-generation) test -f "$STATE/new-disk" ;;
+        generation-accepted) grep -Fxq next "$STATE/active" ;;
+        accept-generation) printf 'next\n' > "$STATE/active" ;;
+        *) return 99 ;;
+    esac
+}
+recover_previous() {
+    grep -Fxq previous "$STATE/active"
+    touch "$STATE/previous-booted"
+}
+finish_dev_step() { :; }
+promote_generation
+"""
+        for outcome in ("healthy", "failed"):
+            with (
+                self.subTest(outcome=outcome),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                state = Path(directory)
+                result = subprocess.run(
+                    ["bash", "-c", fixture, "fixture", promotion, state, outcome],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(
+                    result.returncode, int(outcome == "failed"), result.stderr
+                )
+                self.assertTrue((state / "next-booted").is_file())
+                self.assertEqual(
+                    (state / "previous-booted").is_file(), outcome == "failed"
+                )
+                self.assertEqual(
+                    (state / "active").read_text().strip(),
+                    "previous" if outcome == "failed" else "next",
+                )
 
 
 class LeaseBudgetTest(unittest.TestCase):

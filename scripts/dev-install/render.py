@@ -22,6 +22,7 @@ HOST_SCRIPTS = (
     "dev-guest-phase.sh",
     "dev-step-lock.sh",
     "frozen-disk.py",
+    "generation-promotion.sh",
     "host-maintenance.py",
     "install-or-discard.sh",
     "overlay-action.sh",

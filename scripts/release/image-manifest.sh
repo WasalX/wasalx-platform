@@ -221,7 +221,7 @@ attest_release_manifest() {
     if [[ -n "$diagnostic" ]]; then printf '%s\n' "$diagnostic" >&2; fi
     if (( status == 0 )); then continue; fi
     if (( status != 1 )) || grep -Eiq \
-      '(HTTP(/[0-9.]+)?|status code)[ :]+(401|403|408|429|5[0-9]{2})|deadline exceeded|timed out|timeout|connection (reset|refused|aborted|closed)|no such host|network (error|is unreachable)|temporary failure|unexpected EOF|TLS handshake|rate.limit|authentication required|bad credentials' \
+      '(HTTP(/[0-9.]+)?|status code)[ :]+(401|403|408|429|5[0-9]{2})|deadline exceeded|timed out|timeout|connection (reset|refused|aborted|closed)|no such host|network (error|is unreachable)|temporary failure|\bEOF\b|broken pipe|server misbehaving|GOAWAY|TLS handshake|rate.limit|authentication required|bad credentials' \
       <<< "$diagnostic"; then
       return "$status"
     fi

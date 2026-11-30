@@ -164,7 +164,10 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertEqual(data["result"], "DEPLOYED")
         self.assertEqual(data["images"], PRODUCT_REFS)
         self.assertEqual(data["manifestDigest"], DIGEST)
-        self.assertEqual(json.loads(self.subject.good.read_bytes()), {"commit": COMMIT, "id": self.identifier})
+        self.assertEqual(
+            json.loads(self.subject.good.read_bytes()),
+            {"commit": COMMIT, "id": self.identifier},
+        )
         self.assertFalse(self.subject.active.exists())
         self.tick([]).assert_not_called()
 
@@ -238,7 +241,10 @@ class MainDeploymentTests(unittest.TestCase):
         self.module["record"](self.receipt, receipt)
         self.tick([]).assert_not_called()
         self.api.json.assert_not_called()
-        self.assertEqual(json.loads(self.subject.good.read_bytes()), {"commit": COMMIT, "id": self.identifier})
+        self.assertEqual(
+            json.loads(self.subject.good.read_bytes()),
+            {"commit": COMMIT, "id": self.identifier},
+        )
         self.assertEqual(json.loads(self.receipt.read_bytes()), receipt)
         self.assertFalse(self.subject.active.exists())
 
@@ -252,6 +258,17 @@ class MainDeploymentTests(unittest.TestCase):
         self.api.json.reset_mock()
         self.tick([]).assert_not_called()
         self.api.json.assert_not_called()
+
+    def test_manual_recovery_keeps_the_proven_candidate_work(self):
+        self.tick([None, None])
+        receipt = json.loads(self.receipt.read_bytes())
+        self.assertEqual(receipt["result"], "RECOVERY_REQUIRED")
+        proven = {key: receipt[key] for key in ("id", "commit")}
+        self.module["record"](self.subject.good, proven)
+        self.subject.active.unlink()
+        self.tick([]).assert_not_called()
+        self.assertTrue((self.state / self.identifier / "candidate.json").is_file())
+        self.assertEqual(json.loads(self.receipt.read_bytes()), receipt)
 
     def test_transient_evidence_failure_leaves_candidate_for_next_tick(self):
         token = self.state / "token"
@@ -268,6 +285,9 @@ class MainDeploymentTests(unittest.TestCase):
             str(baseline),
         ]
         scope = self.subject.tick.__globals__
+        transport_error = Mock(
+            side_effect=subprocess.CalledProcessError(1, "attestation")
+        )
         failures = [
             {
                 "fetch_manifest": Mock(
@@ -280,6 +300,7 @@ class MainDeploymentTests(unittest.TestCase):
                     side_effect=subprocess.TimeoutExpired("attestation", 1)
                 ),
             },
+            {"fetch_manifest": Mock(return_value=RAW), "command": transport_error},
             {"fetch_manifest": Mock(side_effect=scope["PULL"]["RateLimit"](1))},
         ]
         for failure in failures:
@@ -296,13 +317,21 @@ class MainDeploymentTests(unittest.TestCase):
             self.assertFalse(self.subject.active.exists())
             self.assertFalse((self.state / "backoff-until").exists())
             self.assertFalse((self.state / self.identifier).exists())
+        transport_error.assert_called_once()
         self.tick([b"DEV_DEPLOY_HEALTHY"]).assert_called_once()
 
     def test_attestation_data_error_records_gate_failure(self):
         scope = self.subject.tick.__globals__
-        reject = Mock(side_effect=subprocess.CalledProcessError(os.EX_DATAERR, "attestation"))
-        with patch.dict(scope, {"fetch_manifest": Mock(return_value=RAW), "command": reject}), \
-                patch.object(self.subject, "invoke") as install, redirect_stdout(io.StringIO()):
+        reject = Mock(
+            side_effect=subprocess.CalledProcessError(os.EX_DATAERR, "attestation")
+        )
+        with (
+            patch.dict(
+                scope, {"fetch_manifest": Mock(return_value=RAW), "command": reject}
+            ),
+            patch.object(self.subject, "invoke") as install,
+            redirect_stdout(io.StringIO()),
+        ):
             self.subject.tick()
         reject.assert_called_once()
         install.assert_not_called()
@@ -1491,6 +1520,108 @@ class PullTest(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             render.render_pull({**identity, "mode": "unattended"}, self.work / "bad")
+
+
+class MainPublicationTest(unittest.TestCase):
+    def test_exact_green_run_and_manifest_are_required(self):
+        verify = run_path(str(HERE / "seal-install.py"))["verify_main_publication"]
+        forward = run_path(str(HERE / "templates/dev-deploy.py"))["forward"]
+        offer = {
+            "version": 1,
+            "id": f"{COMMIT}-42-3",
+            "commit": COMMIT,
+            "tree": TREE,
+            "previousCommit": MOVED,
+            "run": 42,
+            "attempt": 3,
+            "manifestDigest": DIGEST,
+            "images": PRODUCT_REFS,
+        }
+        run = {
+            "id": 42,
+            "run_attempt": 3,
+            "head_sha": COMMIT,
+            "head_branch": "main",
+            "event": "push",
+            "path": ".github/workflows/ci.yml",
+            "head_repository": {"full_name": agent.REPO},
+            "status": "completed",
+            "conclusion": "success",
+        }
+        comparison = {
+            "status": "ahead",
+            "base_commit": {"sha": COMMIT, "commit": {"tree": {"sha": TREE}}},
+        }
+        direction = {"status": "ahead", "base_commit": {"sha": MOVED}}
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            api = Mock()
+            api.json.side_effect = {
+                "/actions/runs/42": run,
+                "/actions/runs/43": run,
+                f"/compare/{COMMIT}...main?per_page=1": comparison,
+                f"/compare/{MOVED}...{COMMIT}?per_page=1": direction,
+            }.__getitem__
+            fetch = Mock(return_value=RAW)
+            job = Mock()
+            deploy = {
+                "PULL": {"require_publication_job": job},
+                "fetch_manifest": fetch,
+                "forward": forward,
+                "verify_manifest": Mock(return_value=PRODUCT_REFS),
+            }
+            verify(api, deploy, offer, RAW, "fixture", work)
+            job.assert_called_once_with(api, run, COMMIT)
+            for field, value, coordinate in (
+                ("run", 43, {"id": f"{COMMIT}-43-3"}),
+                ("attempt", 4, {"id": f"{COMMIT}-42-4"}),
+                ("manifestDigest", "sha256:" + "0" * 64, {}),
+                ("commit", MOVED, {"id": f"{MOVED}-42-3"}),
+                ("tree", MOVED, {}),
+            ):
+                with self.subTest(field=field):
+                    fetch.reset_mock()
+                    with self.assertRaises(ValueError):
+                        verify(
+                            api,
+                            deploy,
+                            {**offer, field: value, **coordinate},
+                            RAW,
+                            "fixture",
+                            work,
+                        )
+                    fetch.assert_not_called()
+            forged = RAW + b"\n"
+            with self.assertRaisesRegex(ValueError, "publication manifest or images"):
+                verify(
+                    api,
+                    deploy,
+                    {**offer, "manifestDigest": agent.content_digest(forged)},
+                    forged,
+                    "fixture",
+                    work,
+                )
+            fetch.reset_mock()
+            run["conclusion"] = "failure"
+            with self.assertRaisesRegex(ValueError, "run identity, result or tree"):
+                verify(api, deploy, offer, RAW, "fixture", work)
+            fetch.assert_not_called()
+            run["conclusion"] = "success"
+            direction["status"] = "behind"
+            for previous in (MOVED, COMMIT):
+                with (
+                    self.subTest(previous=previous),
+                    self.assertRaisesRegex(ValueError, "must descend"),
+                ):
+                    verify(
+                        api,
+                        deploy,
+                        {**offer, "previousCommit": previous},
+                        RAW,
+                        "fixture",
+                        work,
+                    )
+            fetch.assert_not_called()
 
 
 class SealTest(unittest.TestCase):
