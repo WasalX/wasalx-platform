@@ -2,7 +2,7 @@ import type { DictionaryFor } from "../../translate.ts";
 import type { englishAutomationMessages } from "../en/automation.ts";
 
 export const arabicAutomationMessages = {
-  "bot.entry.invalid": "تحقق من عبارات الدخول: استخدم من 1 إلى 10 عبارات، بحد أقصى 80 حرفًا لكل عبارة. تجنّب التكرار والأرقام وأوامر العميل المحجوزة والتعارض مع الخيارات المعروضة.",
+  "bot.entry.invalid": "تحقق من عبارات الدخول: استخدم من {min} إلى {max} عبارات، بحد أقصى {length} حرفًا لكل عبارة. تجنّب التكرار والأرقام وأوامر العميل المحجوزة والتعارض مع الخيارات المعروضة.",
   "bot.mainMenu.destinationError": "اختر خطوة خيارات موجودة للقائمة الرئيسية.",
 
   "bot.welcome.title": "الترحيب والقائمة الرئيسية",
@@ -12,7 +12,7 @@ export const arabicAutomationMessages = {
   "bot.welcome.help": "بعد هذه المدة، يمكن لرسالة العميل المؤهلة التالية إظهار خيارات الترحيب مجددًا. لا يرسل ذلك رسائل مجدولة ولا يعيد تنفيذ الإجراءات.",
   "bot.welcome.choiceRequired": "اختر خطوة خيارات كنقطة بداية قبل تفعيل إعادة الترحيب.",
   "bot.welcome.minutes": "مدة الترحيب (بالدقائق)",
-  "bot.welcome.minutesError": "أدخل عددًا صحيحًا من 1 إلى 1440 دقيقة.",
+  "bot.welcome.minutesError": "أدخل عددًا صحيحًا من {min} إلى {max} دقيقة.",
   "bot.welcome.summary": "قد يتكرر الترحيب عند رسالة مؤهلة بعد {minutes} دقيقة.",
   "bot.welcome.previewHelp": "لا يقدّم العرض التجريبي الوقت ولا يثبت إرسال رسالة ترحيب.",
   "bot.mainMenu.destination": "وجهة القائمة الرئيسية",
@@ -25,7 +25,7 @@ export const arabicAutomationMessages = {
   "bot.mainMenu.handoffHelp": "استخدم تسمية قصيرة تظهر للعميل للعودة إلى القائمة الرئيسية المحددة.",
   "bot.mainMenu.enableHelp": "فعّل القائمة الرئيسية للعميل في سياسة التذكرة المفتوحة لاستخدام تسمية مخصصة. أزل التسميات المخصصة قبل تعطيلها.",
   "bot.mainMenu.label": "تسمية زر القائمة الرئيسية",
-  "bot.mainMenu.labelError": "استخدم من 1 إلى 20 حرفًا دون مسافات في البداية أو النهاية، مع تفعيل القائمة الرئيسية للعميل.",
+  "bot.mainMenu.labelError": "استخدم من {min} إلى {max} حرفًا دون مسافات في البداية أو النهاية، مع تفعيل القائمة الرئيسية للعميل.",
   "bot.mainMenu.previewHelp": "عرض تجريبي فقط: ينتقل إلى وجهة القائمة الرئيسية دون إتمام تحويل فعلي.",
   "bot.entry.title": "أوامر الدخول النصية",
   "bot.entry.help": "أدخل عبارة مطابقة في كل سطر. لا تُقبل الأرقام أو أوامر العميل المحجوزة أو العبارات الملتبسة. تبدأ الأوامر الجديدة معطلة وتبقى وجهتها جزءًا من المسار.",
@@ -398,8 +398,8 @@ export const arabicAutomationMessages = {
   "bot.keepOpen.returnHelp": "تبدأ المهلة عند نجاح التحويل إلى الموظف، وتبدأ من جديد بعد كل رد يرسله الموظف بنجاح. بعد انتهائها، تعيد رسالة العميل التالية المحادثة إلى البوت ضمن التذكرة المفتوحة نفسها.",
   "bot.keepOpen.returnOffHelp": "لا توجد عودة تلقائية. يمكن العودة إلى البوت عبر خيار القائمة الرئيسية عند تفعيله أو بواسطة الموظف.",
   "bot.keepOpen.minutes": "مهلة رد الموظف (بالدقائق)",
-  "bot.keepOpen.minutesHelp": "أدخل عددًا صحيحًا من 1 إلى {max}. تبدأ التدفقات الجديدة بمهلة 120 دقيقة (ساعتين).",
-  "bot.keepOpen.minutesError": "أدخل عددًا صحيحًا للدقائق من 1 إلى {max}، أو عطّل عودة البوت تلقائيًا.",
+  "bot.keepOpen.minutesHelp": "أدخل عددًا صحيحًا من {min} إلى {max}. تبدأ التدفقات الجديدة بمهلة {default} دقيقة (ساعتين).",
+  "bot.keepOpen.minutesError": "أدخل عددًا صحيحًا للدقائق من {min} إلى {max}، أو عطّل عودة البوت تلقائيًا.",
   "bot.keepOpen.mainMenu": "القائمة الرئيسية للعميل",
   "bot.keepOpen.mainMenuHelp": "اعرض خيار القائمة الرئيسية / Main menu لإعادة بدء هذا التدفق مع إبقاء التذكرة نفسها مفتوحة.",
   "bot.keepOpen.customerResolution": "حل التذكرة بواسطة العميل",
@@ -475,7 +475,7 @@ export const arabicAutomationMessages = {
   "bot.node.optionId": "معرّف الخيار",
   "bot.node.optionLabel": "عنوان الزر أو الاستطلاع",
   "bot.node.listButtonLabel": "عنوان زر القائمة",
-  "bot.node.listButtonLabelHelp": "يستخدم عندما تعرض القناة الرسمية أربعة خيارات أو أكثر. الحد الأقصى 20 حرفا.",
+  "bot.node.listButtonLabelHelp": "يستخدم عندما تعرض القناة الرسمية أربعة خيارات أو أكثر. الحد الأقصى {max} حرفا.",
   "bot.node.removeOption": "إزالة الخيار",
   "bot.node.addOption": "إضافة خيار",
   "bot.node.requestMessage": "رسالة الطلب",

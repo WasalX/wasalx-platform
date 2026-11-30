@@ -1,7 +1,7 @@
 import type { MessageDictionary } from "../../translate.ts";
 
 export const englishAutomationMessages = {
-  "bot.entry.invalid": "Check entry phrases: use 1–10 phrases of up to 80 characters each. Avoid duplicate phrases, numbers, reserved customer controls and conflicts with displayed choices.",
+  "bot.entry.invalid": "Check entry phrases: use {min}–{max} phrases of up to {length} characters each. Avoid duplicate phrases, numbers, reserved customer controls and conflicts with displayed choices.",
   "bot.mainMenu.destinationError": "Select an existing choice step for Main menu.",
 
   "bot.welcome.title": "Welcome and Main menu",
@@ -11,7 +11,7 @@ export const englishAutomationMessages = {
   "bot.welcome.help": "After this interval, the next eligible customer message can show the welcome choices again. This does not send scheduled messages or rerun actions.",
   "bot.welcome.choiceRequired": "Choose a choice step as the starting step before enabling welcome resend.",
   "bot.welcome.minutes": "Welcome interval (minutes)",
-  "bot.welcome.minutesError": "Enter a whole number from 1 to 1440 minutes.",
+  "bot.welcome.minutesError": "Enter a whole number from {min} to {max} minutes.",
   "bot.welcome.summary": "Welcome may repeat on an eligible message after {minutes} minutes.",
   "bot.welcome.previewHelp": "Preview does not advance time or prove that a welcome message was sent.",
   "bot.mainMenu.destination": "Main menu destination",
@@ -24,7 +24,7 @@ export const englishAutomationMessages = {
   "bot.mainMenu.handoffHelp": "Use a short customer-facing label for returning to the configured Main menu.",
   "bot.mainMenu.enableHelp": "Enable customer Main menu in the open-ticket policy to use a custom label. Remove custom labels before turning it off.",
   "bot.mainMenu.label": "Main menu button label",
-  "bot.mainMenu.labelError": "Use 1–20 characters with no leading or trailing spaces, with customer Main menu enabled.",
+  "bot.mainMenu.labelError": "Use {min}–{max} characters with no leading or trailing spaces, with customer Main menu enabled.",
   "bot.mainMenu.previewHelp": "Preview only: this follows the Main menu destination without completing a real handoff.",
   "bot.entry.title": "Text entry commands",
   "bot.entry.help": "Enter one exact phrase per line. Numbers, reserved customer controls and ambiguous phrases are not allowed. New commands start disabled; their destination remains part of this flow.",
@@ -397,8 +397,8 @@ export const englishAutomationMessages = {
   "bot.keepOpen.returnHelp": "The pause starts when handoff succeeds and restarts after each successfully sent agent reply. After it expires, the next customer message returns to the bot on the same open ticket.",
   "bot.keepOpen.returnOffHelp": "No automatic return. An enabled Main menu choice or an operator can return the conversation to the bot.",
   "bot.keepOpen.minutes": "Agent reply pause (minutes)",
-  "bot.keepOpen.minutesHelp": "Use a whole number from 1 to {max}. New flows start at 120 minutes (2 hours).",
-  "bot.keepOpen.minutesError": "Enter a whole number of minutes from 1 to {max}, or disable automatic bot return.",
+  "bot.keepOpen.minutesHelp": "Use a whole number from {min} to {max}. New flows start at {default} minutes (2 hours).",
+  "bot.keepOpen.minutesError": "Enter a whole number of minutes from {min} to {max}, or disable automatic bot return.",
   "bot.keepOpen.mainMenu": "Customer Main menu",
   "bot.keepOpen.mainMenuHelp": "Offer Main menu / القائمة الرئيسية to restart this flow while keeping the same ticket open.",
   "bot.keepOpen.customerResolution": "Customer ticket resolution",
@@ -474,7 +474,7 @@ export const englishAutomationMessages = {
   "bot.node.optionId": "Option ID",
   "bot.node.optionLabel": "Button or poll label",
   "bot.node.listButtonLabel": "List button label",
-  "bot.node.listButtonLabelHelp": "Used when the official channel shows four or more options. Maximum 20 characters.",
+  "bot.node.listButtonLabelHelp": "Used when the official channel shows four or more options. Maximum {max} characters.",
   "bot.node.removeOption": "Remove option",
   "bot.node.addOption": "Add option",
   "bot.node.requestMessage": "Request message",

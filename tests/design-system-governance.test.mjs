@@ -435,3 +435,26 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
   assert.match(globals, /\.input-prefix\{display:flex;align-items:center;/u);
   assert.match(globals, /\.settings-fields \.input-prefix input\{height:34px;border:0\}/u, "the slug input has no border inside its group");
 });
+
+test("Client routing keeps code fields left-to-right, fields at the field height and card actions in one row (issue 820)", async () => {
+  const [globals, routing, fixture] = await Promise.all(["app/globals.css", "app/ClientRouting.tsx", "lib/fixture-data.ts"].map(read));
+  const fields = "input:not([type=checkbox],[type=radio],[type=file]),select";
+  const selector = `.bot-automation :where(${fields}),.routing-workspace :where(${fields}){`;
+  const start = globals.indexOf(selector);
+  assert.ok(start >= 0, "Workflows and Client routing single-line fields share one fixed-height rule");
+  const fixed = globals.slice(start + selector.length, globals.indexOf("}", start));
+  assert.match(fixed, /block-size:var\(--wx-control-height\)/u, "Arabic line height cannot grow a field past the control height");
+  for (const marker of ["value={source.id} onChange", "value={client.id}", "value={matcher.value}", 'value={matcher.namespace ?? ""}', "value={key}", 'name="identifier"', 'name="identifierNamespace"', 'type="email"', 'type="url"']) {
+    const at = routing.indexOf(marker);
+    assert.ok(at > 0, `${marker} is rendered`);
+    const tag = routing.slice(routing.lastIndexOf("<input", at), routing.indexOf("/>", at));
+    assert.ok(tag.includes('dir="ltr"'), `the ${marker} field sets dir="ltr"`);
+  }
+  for (const key of ["routing.editor.removeSource", "routing.editor.addSource", "routing.fields.add", "routing.editor.addMatch", "routing.editor.removeClient", "routing.editor.addClient"]) {
+    const at = routing.indexOf(`{t("${key}")}`);
+    const row = routing.slice(routing.lastIndexOf('<div className="wx-card-actions">', at), at);
+    assert.ok(row.startsWith('<div className="wx-card-actions">') && row.split("<button").length === 2 && !row.includes("</div>"), `${key} sits in the shared card-actions row`);
+  }
+  assert.match(globals, /\.routing-editor-grid label>small\{[^}]*font-size:var\(--wx-font-size-1\)/u, "field notes use the 12 px minimum");
+  assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
+});

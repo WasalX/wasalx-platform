@@ -1387,6 +1387,7 @@ function RoutingDraftEditor({
                         required
                         type="url"
                         pattern="https://.*"
+                        dir="ltr"
                         placeholder={
                           source.kind === "NOTION"
                             ? "https://api.notion.com/v1/data_sources/.../query"
@@ -1427,7 +1428,7 @@ function RoutingDraftEditor({
                 <details className="routing-raw">
                   <summary>{t("routing.editor.advancedSource")}</summary>
                   <div className="routing-editor-grid">
-                    <label>{t("routing.editor.sourceId")}<input required pattern={"[a-z][a-z0-9_.\\-]{0,127}"} value={source.id} onChange={event=>replaceSource(index,{...source,id:event.target.value})}/></label>
+                    <label>{t("routing.editor.sourceId")}<input required pattern={"[a-z][a-z0-9_.\\-]{0,127}"} dir="ltr" value={source.id} onChange={event=>replaceSource(index,{...source,id:event.target.value})}/></label>
                   </div>
                 </details>
                 <FieldMappings
@@ -1436,55 +1437,59 @@ function RoutingDraftEditor({
                     replaceSource(index, { ...source, fieldMapping })
                   }
                 />
-                <button
-                  type="button"
-                  className="button secondary small"
-                  disabled={value.sources.length === 1 || referenced}
-                  title={
-                    referenced
-                      ? t("routing.editor.moveSourceMatchers")
-                      : undefined
-                  }
-                  onClick={() =>
-                    updateValue({
-                      ...value,
-                      sources: value.sources.filter(
-                        (_, itemIndex) => itemIndex !== index,
-                      ),
-                    })
-                  }
-                >
-                  {t("routing.editor.removeSource")}
-                </button>
+                <div className="wx-card-actions">
+                  <button
+                    type="button"
+                    className="button secondary small"
+                    disabled={value.sources.length === 1 || referenced}
+                    title={
+                      referenced
+                        ? t("routing.editor.moveSourceMatchers")
+                        : undefined
+                    }
+                    onClick={() =>
+                      updateValue({
+                        ...value,
+                        sources: value.sources.filter(
+                          (_, itemIndex) => itemIndex !== index,
+                        ),
+                      })
+                    }
+                  >
+                    {t("routing.editor.removeSource")}
+                  </button>
+                </div>
               </article>
             );
           })}
         </div>
-        <button
-          type="button"
-          className="button secondary small"
-          onClick={() => {
-            const id = nextId(
-              "source",
-              value.sources.map((source) => source.id),
-            );
-            updateValue({
-              ...value,
-              sources: [
-                ...value.sources,
-                {
-                  id,
-                  name: t("routing.editor.newSource"),
-                  kind: "MANUAL",
-                  syncMode: "MANUAL",
-                  fieldMapping: {},
-                },
-              ],
-            });
-          }}
-        >
-          {t("routing.editor.addSource")}
-        </button>
+        <div className="wx-card-actions">
+          <button
+            type="button"
+            className="button secondary small"
+            onClick={() => {
+              const id = nextId(
+                "source",
+                value.sources.map((source) => source.id),
+              );
+              updateValue({
+                ...value,
+                sources: [
+                  ...value.sources,
+                  {
+                    id,
+                    name: t("routing.editor.newSource"),
+                    kind: "MANUAL",
+                    syncMode: "MANUAL",
+                    fieldMapping: {},
+                  },
+                ],
+              });
+            }}
+          >
+            {t("routing.editor.addSource")}
+          </button>
+        </div>
       </fieldset>
       <fieldset className="routing-editor-section">
         <legend>{t("routing.editor.clients")}</legend>
@@ -1592,6 +1597,7 @@ function RoutingDraftEditor({
                   <input
                     required
                     pattern={"[a-z][a-z0-9_.\\-]{0,127}"}
+                    dir="ltr"
                     value={client.id}
                     onChange={(event) =>
                       replaceClient(clientIndex, {
@@ -1651,6 +1657,7 @@ function RoutingDraftEditor({
                       {t("routing.editor.value")}
                       <input
                         required
+                        dir="ltr"
                         value={matcher.value}
                         onChange={(event) =>
                           replaceClient(clientIndex, {
@@ -1691,6 +1698,7 @@ function RoutingDraftEditor({
                         {t("routing.editor.namespace")}
                         <input
                           required
+                          dir="ltr"
                           value={matcher.namespace ?? ""}
                           onChange={(event) =>
                             replaceClient(clientIndex, {
@@ -1759,74 +1767,80 @@ function RoutingDraftEditor({
                     </button>
                   </div>
                 ))}
+                <div className="wx-card-actions">
+                  <button
+                    type="button"
+                    className="button secondary small"
+                    onClick={() =>
+                      replaceClient(clientIndex, {
+                        ...client,
+                        matchers: [
+                          ...client.matchers,
+                          {
+                            kind: "DOMAIN",
+                            value: "client.example",
+                            sourceId: value.sources[0]!.id,
+                          },
+                        ],
+                      })
+                    }
+                  >
+                    {t("routing.editor.addMatch")}
+                  </button>
+                </div>
+              </fieldset>
+              <div className="wx-card-actions">
                 <button
                   type="button"
                   className="button secondary small"
                   onClick={() =>
-                    replaceClient(clientIndex, {
-                      ...client,
-                      matchers: [
-                        ...client.matchers,
-                        {
-                          kind: "DOMAIN",
-                          value: "client.example",
-                          sourceId: value.sources[0]!.id,
-                        },
-                      ],
+                    updateValue({
+                      ...value,
+                      clients: value.clients.filter(
+                        (_, itemIndex) => itemIndex !== clientIndex,
+                      ),
                     })
                   }
                 >
-                  {t("routing.editor.addMatch")}
+                  {t("routing.editor.removeClient")}
                 </button>
-              </fieldset>
-              <button
-                type="button"
-                className="button secondary small"
-                onClick={() =>
-                  updateValue({
-                    ...value,
-                    clients: value.clients.filter(
-                      (_, itemIndex) => itemIndex !== clientIndex,
-                    ),
-                  })
-                }
-              >
-                {t("routing.editor.removeClient")}
-              </button>
+              </div>
             </article>
           ))}
         </div>
-        <button
-          type="button"
-          className="button secondary small"
-          onClick={() => {
-            const id = nextId(
-              "client",
-              value.clients.map((client) => client.id),
-            );
-            updateValue({
-              ...value,
-              clients: [
-                ...value.clients,
-                {
-                  id,
-                  name: t("routing.editor.newClient"),
-                  routeSourceId: value.sources[0]!.id,
-                  zammadGroupId: value.fallback.zammadGroupId,
-                  matchers: [
-                    {
-                      kind: "DOMAIN",
-                      value: "client.example",
-                      sourceId: value.sources[0]!.id,
-                    },
-                  ],
-                },
-              ],
-            });
-          }}
-        >
-          {t("routing.editor.addClient")}
-        </button>
+        <div className="wx-card-actions">
+          <button
+            type="button"
+            className="button secondary small"
+            onClick={() => {
+              const id = nextId(
+                "client",
+                value.clients.map((client) => client.id),
+              );
+              updateValue({
+                ...value,
+                clients: [
+                  ...value.clients,
+                  {
+                    id,
+                    name: t("routing.editor.newClient"),
+                    routeSourceId: value.sources[0]!.id,
+                    zammadGroupId: value.fallback.zammadGroupId,
+                    matchers: [
+                      {
+                        kind: "DOMAIN",
+                        value: "client.example",
+                        sourceId: value.sources[0]!.id,
+                      },
+                    ],
+                  },
+                ],
+              });
+            }}
+          >
+            {t("routing.editor.addClient")}
+          </button>
+        </div>
       </fieldset>
       <details className="routing-raw routing-raw-editor">
         <summary>{t("routing.editor.rawTitle")}</summary>
@@ -1910,6 +1924,7 @@ function FieldMappings({
             <input
               required
               pattern={"[a-z][a-z0-9_.\\-]{0,127}"}
+              dir="ltr"
               value={key}
               onChange={(event) => {
                 const nextKey = event.currentTarget.value;
@@ -1958,18 +1973,20 @@ function FieldMappings({
           </button>
         </div>
       ))}
-      <button
-        type="button"
-        className="button secondary small"
-        onClick={() =>
-          setValue({
-            ...value,
-            [nextId("field", Object.keys(value))]: "source_field",
-          })
-        }
-      >
-        {t("routing.fields.add")}
-      </button>
+      <div className="wx-card-actions">
+        <button
+          type="button"
+          className="button secondary small"
+          onClick={() =>
+            setValue({
+              ...value,
+              [nextId("field", Object.keys(value))]: "source_field",
+            })
+          }
+        >
+          {t("routing.fields.add")}
+        </button>
+      </div>
     </fieldset>
   );
 }
@@ -2093,18 +2110,20 @@ function RoutingSimulator({
             name="email"
             type="email"
             autoComplete="off"
+            dir="ltr"
             placeholder={t("routing.simulator.emailExample")}
           />
         </label>
         <label>
           {t("routing.simulator.identifier")}
-          <input name="identifier" autoComplete="off" placeholder={t("routing.simulator.identifierExample")} />
+          <input name="identifier" autoComplete="off" dir="ltr" placeholder={t("routing.simulator.identifierExample")} />
         </label>
         <label>
           {t("routing.simulator.namespace")}
           <input
             name="identifierNamespace"
             autoComplete="off"
+            dir="ltr"
             placeholder={t("routing.simulator.namespaceExample")}
           />
         </label>

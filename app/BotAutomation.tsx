@@ -1513,6 +1513,7 @@ function SimulatorInput({
           <button
             className="button secondary small"
             key={option.id}
+            dir="auto"
             onClick={() => choose({ type: "choice", choiceId: option.id })}
           >
             {option.label}
@@ -2968,13 +2969,13 @@ function FlowEditor({
     const invalidReturn = value.nodes.some(node => node.type === "handoff" && node.mainMenuReturn &&
       (!value.keepOpenPolicy?.mainMenu || !node.mainMenuReturn.label || node.mainMenuReturn.label !== node.mainMenuReturn.label.trim() || [...node.mainMenuReturn.label].length > 20));
     error = pause !== undefined && pause !== null && (!Number.isInteger(pause) || pause < 1 || pause > MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES)
-      ? t("bot.keepOpen.minutesError", { max: formatNumber(MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES, locale) })
+      ? t("bot.keepOpen.minutesError", { min: formatNumber(1, locale), max: formatNumber(MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES, locale) })
       : resend != null && (!Number.isInteger(resend) || resend < 1 || resend > 1440)
-        ? t("bot.welcome.minutesError")
+        ? t("bot.welcome.minutesError", { min: formatNumber(1, locale), max: formatNumber(1440, locale) })
         : resend != null && value.nodes.find(node => node.id === value.start)?.type !== "choice"
           ? t("bot.welcome.choiceRequired")
-          : invalidReturn ? t("bot.mainMenu.labelError")
-          : entryError ? t("bot.entry.invalid")
+          : invalidReturn ? t("bot.mainMenu.labelError", { min: formatNumber(1, locale), max: formatNumber(20, locale) })
+          : entryError ? t("bot.entry.invalid", { min: formatNumber(1, locale), max: formatNumber(10, locale), length: formatNumber(80, locale) })
           : value.mainMenuNodeId != null && value.nodes.find(node => node.id === value.mainMenuNodeId)?.type !== "choice" ? t("bot.mainMenu.destinationError")
           : operatorFailureMessage(problem, t("bot.errors.flowInvalid"));
   }
@@ -3143,7 +3144,7 @@ function FlowEditor({
               {value.keepOpenPolicy.humanReplyPauseMinutes !== null ? <label htmlFor="bot-keep-open-minutes">
                 {t("bot.keepOpen.minutes")}
                 <input id="bot-keep-open-minutes" name="human_reply_pause_minutes" type="number" inputMode="numeric" min={1} max={MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES} step={1} required aria-describedby="bot-keep-open-minutes-help" value={value.keepOpenPolicy.humanReplyPauseMinutes || ""} onChange={event => setValue({ ...value, keepOpenPolicy: { ...value.keepOpenPolicy!, humanReplyPauseMinutes: Number(event.target.value) } })}/>
-                <small id="bot-keep-open-minutes-help">{t("bot.keepOpen.minutesHelp", { max: formatNumber(MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES, locale) })}</small>
+                <small id="bot-keep-open-minutes-help">{t("bot.keepOpen.minutesHelp", { min: formatNumber(1, locale), max: formatNumber(MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES, locale), default: formatNumber(defaultBotKeepOpenPolicy().humanReplyPauseMinutes!, locale) })}</small>
               </label> : null}
               <label htmlFor="bot-keep-open-menu">
                 {t("bot.keepOpen.mainMenu")}
@@ -3349,7 +3350,7 @@ function BotFlowEntrySettings({ value, setValue, saving, entryError }: {
         {resend != null ? <label htmlFor="bot-welcome-minutes">{t("bot.welcome.minutes")}
           <input id="bot-welcome-minutes" name="welcome_resend_minutes" type="number" inputMode="numeric" min={1} max={1440} step={1} required value={resend || ""}
             aria-invalid={invalidMinutes || !choiceStart} aria-describedby="bot-welcome-minutes-help" onChange={event => setValue({ ...value, welcomeResendMinutes: Number(event.target.value) })} />
-          <small id="bot-welcome-minutes-help">{t("bot.welcome.minutesError")}</small>
+          <small id="bot-welcome-minutes-help">{t("bot.welcome.minutesError", { min: formatNumber(1, locale), max: formatNumber(1440, locale) })}</small>
         </label> : null}
         <label className="bot-form-wide" htmlFor="bot-main-menu-node">{t("bot.mainMenu.destination")}
           <select id="bot-main-menu-node" name="main_menu_node" value={value.mainMenuNodeId ?? ""} aria-describedby="bot-main-menu-node-help" onChange={event => setValue({ ...value, mainMenuNodeId: event.target.value || null })}>
@@ -3363,7 +3364,7 @@ function BotFlowEntrySettings({ value, setValue, saving, entryError }: {
     </fieldset>
     <fieldset className="bot-flow-settings" disabled={saving}>
       <legend>{t("bot.entry.title")}</legend>
-      <p id="bot-entry-help">{t("bot.entry.help")}</p>
+      <small id="bot-entry-help">{t("bot.entry.help")}</small>
       {entries.map((entry, index) => <fieldset key={entry.id} className="bot-choice-editor" aria-describedby="bot-entry-help">
         <legend>{t("bot.entry.row", { number: formatNumber(index + 1, locale) })}</legend>
         <div className="bot-form-grid">
@@ -3567,7 +3568,7 @@ function BotNodeEditor({
                 value={node.buttonLabel ?? ""}
                 onChange={(event) => replace({ ...node, buttonLabel: event.target.value || undefined })}
               />
-              <small id={`${id}-button-label-help`}>{t("bot.node.listButtonLabelHelp")}</small>
+              <small id={`${id}-button-label-help`}>{t("bot.node.listButtonLabelHelp", { max: formatNumber(20, locale) })}</small>
             </label>
             <fieldset className="bot-choice-editor">
               <legend>{t("bot.node.options")}</legend>
@@ -4030,7 +4031,7 @@ function BotNodeEditor({
                 aria-invalid={!mainMenuEnabled || !node.mainMenuReturn.label || node.mainMenuReturn.label !== node.mainMenuReturn.label.trim() || [...node.mainMenuReturn.label].length > 20}
                 aria-describedby={`${id}-main-menu-label-help`}
                 onChange={event => replace({ ...node, mainMenuReturn: { label: event.target.value } })} />
-              <small id={`${id}-main-menu-label-help`}>{t("bot.mainMenu.labelError")}</small>
+              <small id={`${id}-main-menu-label-help`}>{t("bot.mainMenu.labelError", { min: formatNumber(1, locale), max: formatNumber(20, locale) })}</small>
             </label> : null}
             <label htmlFor={`${id}-priority`}>
               {t("bot.node.priority")}
@@ -4266,21 +4267,21 @@ function nodeTitle(type: string, t: ReturnType<typeof useI18n>["t"]) {
   );
 }
 function nodeDescription(node: BotFlowDefinition["nodes"][number], locale: "en" | "ar", t: ReturnType<typeof useI18n>["t"], supportTeams: SupportTeam[] = [], nodes: readonly BotFlowNode[] = []) {
-  if (node.type === "send_text") return node.text;
-  if(node.type==="send_media")return node.caption||t("bot.media.configured");
+  if (node.type === "send_text") return isolate(node.text);
+  if(node.type==="send_media")return node.caption?isolate(node.caption):t("bot.media.configured");
   if (node.type === "choice")
-    return t(node.options.length === 1 ? "bot.node.description.choicesOne" : "bot.node.description.choices", { prompt: node.prompt, count: formatNumber(node.options.length, locale) });
-  if (node.type === "request_location") return node.prompt;
+    return t(node.options.length === 1 ? "bot.node.description.choicesOne" : "bot.node.description.choices", { prompt: isolate(node.prompt), count: formatNumber(node.options.length, locale) });
+  if (node.type === "request_location") return isolate(node.prompt);
   if (node.type === "send_location")
-    return `${node.name ?? t("bot.node.description.pinnedLocation")} · ${formatNumber(node.latitude, locale)}, ${formatNumber(node.longitude, locale)}`;
+    return `${node.name ? isolate(node.name) : t("bot.node.description.pinnedLocation")} · ${formatNumber(node.latitude, locale)}, ${formatNumber(node.longitude, locale)}`;
   if (node.type === "send_template")
     return t("bot.node.description.template", { name: isolate(node.templateName), language: isolate(node.languageCode) });
   if (node.type === "whatsapp_flow")
-    return t("bot.node.description.flow", { id: isolate(node.flowId), button: node.buttonLabel });
+    return t("bot.node.description.flow", { id: isolate(node.flowId), button: isolate(node.buttonLabel) });
   if (node.type === "action")
     return t("bot.node.description.action", { action: isolate(node.actionId), success: isolate(workflowStepLabel(node.onSuccess, { nodes }, "end", locale, t)), failure: isolate(workflowStepLabel(node.onFailure, { nodes }, "end", locale, t)) });
   if (node.type === "handoff")
-    return `${node.target === "FIXED" ? t("bot.node.description.fixedTeam", { team: isolate(botSupportTeamName(node.zammadGroupId, supportTeams, t("bot.assignments.teamUnavailable"))) }) : node.target === "CLIENT_ESCALATION" ? t("bot.node.clientEscalation") : t("bot.node.clientPrimary")} · ${t(node.priority==="1 low"?"bot.node.low":node.priority==="3 high"?"bot.node.high":"bot.node.normal")}${node.mainMenuReturn ? ` · ${node.mainMenuReturn.label}` : ""}`;
+    return `${node.target === "FIXED" ? t("bot.node.description.fixedTeam", { team: isolate(botSupportTeamName(node.zammadGroupId, supportTeams, t("bot.assignments.teamUnavailable"))) }) : node.target === "CLIENT_ESCALATION" ? t("bot.node.clientEscalation") : t("bot.node.clientPrimary")} · ${t(node.priority==="1 low"?"bot.node.low":node.priority==="3 high"?"bot.node.high":"bot.node.normal")}${node.mainMenuReturn ? ` · ${isolate(node.mainMenuReturn.label)}` : ""}`;
   return t("bot.node.description.resolve");
 }
 function effects(result: BotFlowAdvance, t: ReturnType<typeof useI18n>["t"], supportTeams: SupportTeam[]) {
