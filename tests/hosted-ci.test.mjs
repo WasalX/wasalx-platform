@@ -1640,6 +1640,25 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
   const skipTest = "self.skipTest('Native Node required')";
+  const pythonChange = (lines, tail = []) => {
+    const hunk = testHunk(lines, pythonTest);
+    const oldCount = lines.length - hunk.additions;
+    const newCount = lines.length - hunk.deletions;
+    const source = [
+      "def test_fixture(self):",
+      ...lines.filter(line => !line.startsWith("-")).map(line => line.slice(1)),
+      ...tail,
+      "",
+    ].join("\n");
+    return {
+      files: [{
+        ...hunk, sha: blob, patch: ["@@ -2," + oldCount + " +2," + newCount + " @@", ...lines].join("\n"),
+      }],
+      override: {
+        [origin + "/git/blobs/" + blob]: { sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64") },
+      },
+    };
+  };
   const retryConfig = "playwright.application.config.ts";
   const cases = [
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
@@ -1724,15 +1743,25 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       failure: "comments",
     }],
     ["adding context to a Python test leaves its guarded skip unchanged", {
-      files: [testHunk(["     if not node:", "         " + skipTest, "+    result = run()"], pythonTest)],
+      ...pythonChange(["     if not node:", "         " + skipTest, "+    result = run()"]),
       failure: "comments",
     }],
     ["unchanged Playwright markers and a fail method reference need no review", {
       files: [testHunk([
-        " test.fixme(!ready);", " test.fail(knownIssue);", "+const annotate = test.fail;", "+assert.ok(result);",
+        " test.fixme(!ready);", " test.fail(knownIssue);", " const annotate = test.fail;", "+assert.ok(result);",
       ], "tests/e2e/example.spec.ts")],
       failure: "comments",
     }],
+    ...[
+      ["Python skip guard outside the patch", pythonChange([
+        "-    if not node:", "+    if ready:", "         prepare()", "         check()", "         log()",
+      ], ["        " + skipTest])],
+      ...["else:", "elif cached:"].map(branch => ["Python skip in " + branch, pythonChange([
+        "-    if node:", "+    if ready:", "         prepare()", "     " + branch, "         " + skipTest,
+      ])]),
+    ].flatMap(([name, input]) => [false, true].map(queue => [
+      name + (queue ? " in queue" : " on PR"), { ...input, queue, comments: [], expected: missing },
+    ])),
     ...[
       ["removed assertion", testPatch(["assert.equal(result, 1);"], [])],
       ["removed soft assertion", testPatch(["await expect.soft(locator).toBeVisible();"], [])],
@@ -1759,6 +1788,20 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["Python skipTest block guard changed", testHunk([
         "-    if not node:", "+    if not ready:", "         " + skipTest,
       ], pythonTest)],
+      ...["raise unittest.SkipTest", "raise unittest.SkipTest('Fixture unavailable')"]
+        .map(statement => [statement + " added", testPatch([], ["    " + statement], pythonTest)]),
+      ...[
+        "test['fixme']('case', run);",
+        'test["fail"]("case", run);',
+        "test.fail.only('case', run);",
+        "testInfo.fixme();",
+        "testInfo.fail();",
+        "testInfo.skip();",
+        "test.info().fail();",
+        "const pending = test.fixme;",
+        "const expectedFailure = test.fail;",
+        "(ready ? test : test.fixme)('case', run);",
+      ].map(statement => [statement + " added", testPatch([], [statement], "tests/e2e/example.spec.ts")]),
       ...["test.fixme", "test.fail", "test.describe.fixme", "test.describe.fail", "describe.fixme", "describe.fail"]
         .map(method => [method + " added", testPatch([], [method + "('case', run);"], "tests/e2e/example.spec.ts")]),
       ["skip added to an existing browser test", testPatch([], ['  test.skip(testInfo.project.name !== "desktop");'],
