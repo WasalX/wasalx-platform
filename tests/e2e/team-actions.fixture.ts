@@ -271,15 +271,26 @@ export function registerTeamActionJourneys(
         await email.fill(`${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`);
       } else {
         await email.fill("invitee@example.test");
-        await role.evaluate((select: HTMLSelectElement) =>
-          select.add(new Option("Unknown role", "unknown_role")),
-        );
+        await role.evaluate((select) => {
+          if (!(select instanceof HTMLSelectElement)) throw new Error("role is not a select");
+          select.add(new Option("Unknown role", "unknown_role"));
+        });
         await role.selectOption("unknown_role");
       }
       await send.click();
       await expect(dialog.getByRole("alert")).toContainText(
         field === "email" ? t("tenant.team.invite.email") : t("tenant.team.invite.role"),
       );
+      const rejected = field === "email" ? email : role;
+      await expect(rejected).toHaveAttribute("aria-invalid", "true");
+      await expect(rejected).toHaveAttribute(
+        "aria-describedby",
+        (await dialog.getByRole("alert").getAttribute("id")) ?? "missing alert id",
+      );
+      if (field === "email") await email.fill("invitee@example.test");
+      else await role.selectOption("agent");
+      await expect(rejected).not.toHaveAttribute("aria-invalid");
+      await expect(rejected).not.toHaveAttribute("aria-describedby");
     });
   }
 
