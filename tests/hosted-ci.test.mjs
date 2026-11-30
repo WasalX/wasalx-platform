@@ -2519,7 +2519,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "tests/zammad-sidebar-component-harness.test.mjs",
       "scripts/release/simulation-portal-reply-browser.mjs",
       ":(glob)**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", "patches/",
-      ".github/actions/ci-pnpm/", ".github/actions/zammad-compat-image/", ".github/workflows/ci.yml", ".github/workflows/zammad-compatibility.yml",
+      ".github/actions/ci-pnpm/", ".github/actions/zammad-compat-image/", ".github/workflows/zammad-compatibility.yml", ".github/workflows/ci.yml",
     ].join(" ")],
   ]) {
     const detector = changes.steps.find(step => step.id === id);
@@ -2536,6 +2536,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
 }
 ${detector.run}`, {
         GITHUB_OUTPUT: outputFile.replaceAll("\\", "/"), DIFF_PATHS: diffPaths, DIFF_STATUS: String(status), BASE: baseRef,
+        EVENT: "merge_group",
       });
       assert.equal(result.status, 0, result.error?.message ?? result.stderr);
       assert.equal((await readFile(outputFile, "utf8")).trim(), `needed=${needed}`);
@@ -2608,6 +2609,7 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const { run, env } = jobs.changes.steps.find(step => step.id === "zammad");
   const selector = jobs.changes.steps.find(step => step.id === "selector-base");
+  assert.equal(env.EVENT, "${{ github.event_name }}");
   assert.equal(env.BASE, "${{ steps.selector-base.outputs.sha }}");
   assert.equal(selector.env.BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}");
   const directory = await mkdtemp(join(tmpdir(), "zammad-compatibility-selection-"));
@@ -2619,15 +2621,15 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const base = git("rev-parse", "HEAD").trim();
   const output = join(directory, "selection");
-  const runSelector = async (script, baseRef) => {
+  const runSelector = async (script, baseRef, event) => {
     await writeFile(output, "");
-    const result = runWorkflowScript(script, { BASE: baseRef, GITHUB_OUTPUT: output.replaceAll("\\", "/") }, directory);
+    const result = runWorkflowScript(script, { BASE: baseRef, EVENT: event, GITHUB_OUTPUT: output.replaceAll("\\", "/") }, directory);
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     return (await readFile(output, "utf8")).trim();
   };
-  const selected = async baseRef => {
-    const resolved = await runSelector(selector.run, baseRef);
-    return runSelector(run, resolved.replace(/^sha=/u, ""));
+  const selected = async (baseRef, event = "pull_request") => {
+    const resolved = await runSelector(selector.run, baseRef, event);
+    return runSelector(run, resolved.replace(/^sha=/u, ""), event);
   };
   for (const [path, expected] of [
     ["services/control-api/src/ticket-reply-target.ts", true],
@@ -2646,6 +2648,8 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     ["tests/zammad-sidebar-component-harness.test.mjs", true],
     [".github/actions/zammad-compat-image/action.yml", true],
     ["tests/support/ci-fixture-network.mjs", true],
+    [".github/workflows/zammad-compatibility.yml", true],
+    [".github/workflows/ci.yml", false],
     ["docs/release.md", false],
   ]) {
     await mkdir(join(directory, posix.dirname(path)), { recursive: true });
@@ -2653,9 +2657,10 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     git("add", "--", path);
     git("commit", "--quiet", "-m", "Change one input");
     assert.equal(await selected("HEAD^1"), 'needed=' + expected, path);
+    assert.equal(await selected("HEAD^1", "merge_group"), 'needed=' + (expected || path === ".github/workflows/ci.yml"), path);
   }
-  assert.equal(await selected(base), "needed=true", "the group includes affected changes before its final commit");
-  assert.equal(await selected(git("rev-parse", "HEAD^1").trim()), "needed=false", "a docs-only group skips compatibility");
+  assert.equal(await selected(base, "merge_group"), "needed=true", "the group includes affected changes before its final commit");
+  assert.equal(await selected(git("rev-parse", "HEAD^1").trim(), "merge_group"), "needed=false", "a docs-only group skips compatibility");
   assert.equal(await selected(""), "needed=true", "a missing base cannot skip compatibility");
   assert.equal(await selected("0".repeat(40)), "needed=true", "an unresolvable base cannot skip compatibility");
   const nonAncestor = git("commit-tree", git("rev-parse", "HEAD^{tree}").trim(), "-p", base, "-m", "Other branch").trim();
