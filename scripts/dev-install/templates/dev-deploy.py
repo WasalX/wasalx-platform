@@ -137,7 +137,7 @@ def verify_manifest(work, source, token):
     except subprocess.CalledProcessError as error:
         if error.returncode != os.EX_DATAERR:
             raise
-        raise ValueError("published image references or attestations failed validation") from error
+        raise ValueError("invalid image reference or attestation") from error
     path = work / ASSET
     PULL["durable_replace"](path, raw)
     try:
@@ -203,20 +203,16 @@ class Deployment:
         if self.good.exists():
             good = json.loads(self.good.read_bytes())
         commit = PULL["object_sha"](good["commit"])
-        folders = [
-            path
-            for path in self.state.iterdir()
-            if (
-                PULL["matches"](CANDIDATE_ID, path.name)
-                and not path.is_symlink()
-                and path.is_dir()
-            )
-        ]
+        folders = []
+        for path in self.state.iterdir():
+            if path.is_symlink() or not path.is_dir():
+                continue
+            if PULL["matches"](CANDIDATE_ID, path.name):
+                folders.append(path)
         last_good = good.get("id")
         if last_good is not None:
-            PULL["require"](
-                PULL["matches"](CANDIDATE_ID, last_good) and last_good.startswith(f"{commit}-")
-            )
+            valid_id = PULL["matches"](CANDIDATE_ID, last_good)
+            PULL["require"](valid_id and last_good.startswith(f"{commit}-"))
         else:
             # Older journals and manual recovery may record only the commit.
             deployed = []
@@ -224,7 +220,9 @@ class Deployment:
                 if not folder.name.startswith(f"{commit}-"):
                     continue
                 receipt = self.records / f"{folder.name}.json"
-                if receipt.is_file() and json.loads(receipt.read_bytes())["result"] == "DEPLOYED":
+                if not receipt.is_file():
+                    continue
+                if json.loads(receipt.read_bytes())["result"] == "DEPLOYED":
                     deployed.append(folder.name)
             last_good = max(
                 deployed,
