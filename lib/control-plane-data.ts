@@ -263,20 +263,27 @@ export async function getDashboardData() {
     connections: connections.map(normalizeConnection),
     groups: groups.map(normalizeGroup),
     rules,
-    deliveries: deliveries.map((row) => {
-      const publicRow = { ...row };
-      delete publicRow.zammad_ticket_id;
-      return {
-        ...publicRow,
-        ticket_number: friendlyTicketNumber(row.ticket_number),
-        excerpt: "Message content redacted",
-        body_available: row.body_available === true,
-        error_message: row.safe_error,
-      };
-    }),
+    deliveries: deliveries.map(normalizeDelivery),
     audit: normalizeAuditRows(audit),
     health,
   };
+}
+
+function normalizeDelivery(row: Row) {
+  const publicRow = { ...row };
+  delete publicRow.zammad_ticket_id;
+  return {
+    ...publicRow,
+    ticket_number: friendlyTicketNumber(row.ticket_number),
+    excerpt: "Message content redacted",
+    body_available: row.body_available === true,
+    error_message: row.safe_error,
+  };
+}
+
+export async function getDeliveries(input:{before?:string;limit?:number}={}){
+  const query=new URLSearchParams();if(input.before)query.set("before",input.before);if(input.limit!==undefined)query.set("limit",String(input.limit));
+  return(await call<Row[]>(await currentPortalSession(),`/v1/deliveries${query.size?`?${query}`:""}`)).map(normalizeDelivery);
 }
 
 function normalizeGroup(row:Row){return{
