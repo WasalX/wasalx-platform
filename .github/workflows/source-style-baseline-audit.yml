@@ -8,20 +8,54 @@ permissions:
   contents: read
 
 jobs:
-  python:
+  python-drift:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 31ec0c5d3c9ba90b00053883d2f94b5896556931
+          ref: a9240201e0f5f7186ffd651863945100564d46eb
           persist-credentials: false
-      - name: Check the exact Python baseline
+      - name: Format Python files changed on main
         shell: bash
         env:
           PRE_COMMIT_VERSION: '4.6.2'
         run: |
-          git rev-parse HEAD HEAD^{tree}
+          files=(
+            .github/critical-review.py
+            scripts/dev-install/templates/pull-agent.py
+            scripts/dev-install/test_pull_agent.py
+            scripts/release/images-by-digest.py
+          )
+          cfg="$RUNNER_TEMP/ruff-format-config.yaml"
+          sed '/^        args: \[--check\]$/d' .pre-commit-config.yaml > "$cfg"
           pc=(pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit run --color never)
-          "${pc[@]}" ruff-check --all-files --show-diff-on-failure
-          "${pc[@]}" ruff-format --all-files --show-diff-on-failure
+          status=0
+          "${pc[@]}" ruff-format --config "$cfg" --files "${files[@]}" || status=$?
+          (( status <= 1 ))
+          "${pc[@]}" ruff-format --files "${files[@]}"
+          python3 -I -B - "${files[@]}" <<'PY'
+          import ast
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          for path in sys.argv[1:]:
+              before = subprocess.check_output(["git", "show", "HEAD:" + path]).decode()
+              after = Path(path).read_text(encoding="utf-8")
+              assert ast.dump(ast.parse(before, type_comments=True)) == ast.dump(
+                  ast.parse(after, type_comments=True)
+              ), path
+              print(path)
+          PY
+          out="$RUNNER_TEMP/python-drift"
+          mkdir -p "$out"
+          git rev-parse HEAD HEAD^{tree} > "$out/identity.txt"
+          git diff --binary -- "${files[@]}" > "$out/format.patch"
+          (cd "$out" && sha256sum format.patch > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-main-drift
+          path: ${{ runner.temp }}/python-drift/
+          if-no-files-found: error
+          retention-days: 1
