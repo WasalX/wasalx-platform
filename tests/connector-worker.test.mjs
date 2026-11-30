@@ -1629,8 +1629,9 @@ test('production bot action currentness runs after DNS validation and immediatel
  calls.length=0;allowed=true;assert.equal((await safeHttpsRequest(new URL('https://public.example/action'),'POST',{},'{}',1000,100,dependencies)).status,200);assert.deepEqual(calls,['dns','guard','http']);
 });
 
-test('bot action deadline exhausted during currentness check never constructs HTTP',async()=>{
- let calls=0;const dependencies={lookup:async()=>[{address:'93.184.216.34',family:4}],beforeRequest:async()=>{await new Promise(resolve=>setTimeout(resolve,20));},call:async()=>{calls++;return{status:200,headers:{},body:'{}'};}};
+test('bot action deadline exhausted during currentness check never constructs HTTP',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ let calls=0;const dependencies={lookup:async()=>[{address:'93.184.216.34',family:4}],beforeRequest:async()=>{t.mock.timers.tick(1);},call:async()=>{calls++;return{status:200,headers:{},body:'{}'};}};
  await assert.rejects(safeHttpsRequest(new URL('https://public.example/action'),'POST',{},'{}',1,100,dependencies),{code:'META_DIRECT_EFFECT_NOT_ATTEMPTED',outcomeKnown:true,reason:'BUSY'});assert.equal(calls,0);
 });
 

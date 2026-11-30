@@ -17,7 +17,7 @@ test("two fixture locale lanes run every role once with disjoint ports", async (
     assert.ok(!active.has(port));
     active.set(port, locale); peak = Math.max(peak, active.size);
     calls.push([locale, role, port]);
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await Promise.resolve();
     active.delete(port);
   });
   assert.equal(peak, 4);
@@ -29,7 +29,7 @@ test("two fixture locale lanes run every role once with disjoint ports", async (
 test("parallel role launch failures settle siblings and preserve the full union", async () => {
   const completed = [];
   await assert.rejects(runRoleSuites(["en", "ar"], ["owner", "admin"], 3191, async (locale, role) => {
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await Promise.resolve();
     completed.push(`${locale}/${role}`);
     if (role === "owner") throw new Error(`fixture-${locale}`);
   }), error => {
@@ -45,7 +45,7 @@ test("real platform role sessions remain serial", async () => {
   await runRoleSuites(["en", "ar"], ["owner", "admin"], 65534, async (locale, role, port) => {
     calls.push([locale, role, port]);
     peak = Math.max(peak, ++active);
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await Promise.resolve();
     active--;
   }, false);
   assert.equal(peak, 1);

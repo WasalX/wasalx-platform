@@ -1,3 +1,4 @@
+import {pollFor} from './support/poll-for.mjs';
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -19,13 +20,8 @@ export async function verifyNativeMembership(adminUrl) {
     await admin.query("INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES($1,$2,'tenant_owner'),($1,$3,'agent')",[tenantId,ownerId,memberId]);
     return {tenantId,ownerId,memberId};
   };
-  const waitBlocked=async(pid)=>{
-    for(let index=0;index<100;index++){
-      if((await admin.query("SELECT cardinality(pg_blocking_pids($1))>0 AS blocked",[pid])).rows[0].blocked)return;
-      await new Promise(resolve=>setTimeout(resolve,10));
-    }
-    assert.fail("Concurrent operation did not reach the shared serialization lock");
-  };
+  const waitBlocked=(pid)=>pollFor(async () => (await admin.query("SELECT cardinality(pg_blocking_pids($1))>0 AS blocked",[pid])).rows[0].blocked,
+    "Concurrent operation did not reach the shared serialization lock", 1_000, 10);
   const row=async(f)=> (await admin.query("SELECT role,member_state,revision::int,sync_state FROM native_membership_projections WHERE tenant_id=$1 AND user_id=$2",[f.tenantId,f.memberId])).rows[0];
   try {
     const f=await fixture();

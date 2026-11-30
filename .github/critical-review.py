@@ -1,5 +1,6 @@
 """Require the deciding reviewer's GO on the PR's critical changes."""
 
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,25 @@ import sys
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
+TEST_FILE = re.compile(
+    r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
+    r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh)|[^/]+-postgres(?:-check)?\.mjs)$"
+)
+PLAYWRIGHT_CONFIG = re.compile(r"playwright(?:\.[\w-]+)?\.config\.[cm]?[jt]s")
+TEST_DECLARATION = re.compile(r"\b(?:test|it)(?:\.skip\))?\(\s*['\"`]")
+ASSERTION = re.compile(r"\b(?:assert(?:[._]\w+)?|expect|refute(?:_\w+)?)\s*\(")
+DISABLE_TEST = re.compile(
+    r"\b(?:test(?:\.describe)?|it|describe|t|unittest)\s*"
+    r"(?:\.\s*(?:skip(?:If|Unless)?|only|todo)\b|\[\s*['\"](?:skip|only|todo)['\"]\s*\])"
+    r"|\b(?:skip|only|todo)\s*:\s*true\b"
+)
+PARTITION = re.compile(
+    r"^\s*\((?:role |[^\n]*\.includes\(role\))[^\n]*\?\s*test\s*:\s*test\.skip\)\("
+    r"|^\s*test\.skip\((?:!?[^\n]*\.includes\(testInfo\.project\.name\)|"
+    r"testInfo\.project\.name\s*[!=]==|!ready,\s*['\"]Requires the hosted signed-in platform fixture)"
+)
+LIMIT = re.compile(r"(\b(?:test|testInfo|t)\.setTimeout\s*\(|\b(?:timeout|retries)\s*:\s*)([\d_]+)")
+REPLACEMENT = re.compile(r"^Test replacement: `([^`\n]+)` -> `([^`\n]+)`$", re.MULTILINE)
 QUEUE_ENTRY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -144,12 +164,12 @@ def pr_snapshot(endpoint, number):
         or not 0 <= count <= 3000
     ):
         raise ValueError(f"PR #{number} has no complete changed-file snapshot")
-    return commit_sha(pr["head"]["sha"]), pr["base"]["ref"], commit_sha(pr["base"]["sha"]), count
+    return commit_sha(pr["head"]["sha"]), pr["base"]["ref"], commit_sha(pr["base"]["sha"]), count, pr.get("body") or ""
 
 
-def changed_paths(endpoint, number, head, branch):
+def changed_files(endpoint, number, head, branch):
     snapshot = pr_snapshot(endpoint, number)
-    live_head, live_branch, _, count = snapshot
+    live_head, live_branch, _, count, body = snapshot
     if live_head != head or live_branch != branch:
         raise ValueError(f"PR #{number} no longer matches the event's head or target branch")
     pages = github("--paginate", "--slurp", f"{endpoint}/files?per_page=100")
@@ -173,7 +193,91 @@ def changed_paths(endpoint, number, head, branch):
         for path in paths
     ):
         raise ValueError(f"PR #{number} has an invalid changed-file path")
+    return paths, files, body
+
+
+def patch_lines(file):
+    additions, deletions = file["additions"], file["deletions"]
+    if type(additions) is not int or type(deletions) is not int:
+        raise ValueError("Invalid test diff counts")
+    patch = file.get("patch", "")
+    # The files endpoint omits binary and oversized patches. Verify completeness before reading them.
+    lines = patch.split("\n")
+    added = [line[1:] for line in lines if line.startswith("+")]
+    removed = [line[1:] for line in lines if line.startswith("-")]
+    if len(added) != additions or len(removed) != deletions:
+        raise ValueError(f"Incomplete test diff: {file['filename']}")
+    return added, removed
+
+
+def test_review_paths(files, body):
+    paths = set()
+    changed = {file["filename"]: file["status"] for file in files}
+    replacements = dict(REPLACEMENT.findall(body))
+    removed_assertions = {}
+    new_assertions = Counter()
+    for file in files:
+        path, status = file["filename"], file["status"]
+        old = file.get("previous_filename", path)
+        if status in {"removed", "renamed"} and TEST_FILE.search(old):
+            replacement = replacements.get(old, "")
+            if (
+                replacement == old
+                or not TEST_FILE.search(replacement)
+                or changed.get(replacement) not in {"added", "modified", "renamed"}
+                or (status == "renamed" and replacement != path)
+            ):
+                raise ValueError(f"Name the changed test replacement in the PR body for {old}")
+            paths.update({old, replacement})
+        config = PLAYWRIGHT_CONFIG.fullmatch(path)
+        if status == "removed" or not (config or TEST_FILE.search(path) or path.startswith("tests/e2e/")):
+            continue
+        added, removed = patch_lines(file)
+        if status == "changed" or (status == "modified" and not (added or removed)):
+            paths.add(path)
+        new_partition = path.startswith("tests/e2e/") and (
+            status == "added" or (
+                any(TEST_DECLARATION.search(line) for line in added)
+                and not any(TEST_DECLARATION.search(line) for line in removed)
+            )
+        )
+        disabled = Counter(line.strip() for line in removed if DISABLE_TEST.search(line))
+        for line in added:
+            if not DISABLE_TEST.search(line):
+                continue
+            if disabled[line.strip()]:
+                disabled[line.strip()] -= 1
+            elif not (new_partition and PARTITION.search(line)):
+                paths.add(path)
+        before, after = (limits(lines, config) for lines in (removed, added))
+        if any(new < old for kind in before.keys() & after.keys()
+               for old, new in zip(sorted(before[kind]), sorted(after[kind]))):
+            paths.add(path)
+        removed_assertions[path] = assertions(removed)
+        new_assertions.update(assertions(added))
+
+    for path, removed in removed_assertions.items():
+        if removed - new_assertions:
+            paths.add(path)
+        new_assertions.subtract(removed)
     return paths
+
+
+def assertions(lines):
+    return Counter(
+        re.sub(r"\s+", "", line[match.start():])
+        for line in lines if not line.lstrip().startswith(("//", "#", "*"))
+        for match in ASSERTION.finditer(line)
+    )
+
+
+def limits(lines, config):
+    result = {"retries": [], "timeout": []}
+    for line in lines:
+        for name, number in LIMIT.findall(line):
+            if config or name.startswith(("test", "t.", "retries")) or re.search(r"\b(?:test|it)\(", line):
+                result["retries" if name.startswith("retries") else "timeout"].append(int(number.replace("_", "")))
+    return result
 
 
 def reviewed_commit(repo, number, reviewer_ids):
@@ -223,10 +327,14 @@ def check(event_name, event, repository, ref, candidate, base):
         event_name, event, repository, ref, commit_sha(candidate), commit_sha(base)
     )
     reviewer_ids, patterns = load_policy(repo, base)
-    paths = changed_paths(f"{repo}/pulls/{number}", number, head, branch)
+    paths, files, body = changed_files(f"{repo}/pulls/{number}", number, head, branch)
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
     }
+    test_paths = test_review_paths(files, body)
+    if test_paths:
+        print("Test changes requiring independent review:", ", ".join(sorted(test_paths)), flush=True)
+        critical.update(test_paths)
     if not critical:
         print(f"PR #{number} changes no listed critical paths.")
         return

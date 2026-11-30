@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {setTimeout as delay} from 'node:timers/promises';
+import {pollFor} from './support/poll-for.mjs';
 import {createMetaTransitionExecutionFixture} from './meta-account-transition-execution-fixture-postgres.mjs';
 import {createMetaTransitionObserverHarness} from './meta-account-transition-observer-fixture-postgres.mjs';
 const sql='SELECT app.operator_meta_transition_command($1,$2,$3,$4,$5,$6,$7,$8) AS value';
@@ -17,12 +17,8 @@ async function race(f,id,key,request,resolveFirst){
   const firstPid=(await first.query('SELECT pg_backend_pid() pid')).rows[0].pid,secondPid=(await second.query('SELECT pg_backend_pid() pid')).rows[0].pid;
   const a=(await first.query(sql,parameters(f,id,'PREREQUISITES',key,request,resolveFirst))).rows[0].value;
   pending=second.query(sql,parameters(f,id,'PREREQUISITES',key,request,!resolveFirst));pending.catch(()=>{});
-  let blocked=false;
-  for(let count=0;count<200;count++){
-   if((await f.admin.query('SELECT $2::integer=ANY(pg_blocking_pids($1)) blocked',[secondPid,firstPid])).rows[0].blocked){blocked=true;break;}
-   await delay(10);
-  }
-  assert.equal(blocked,true,'Second original-key request must reach the real transaction lock');
+  await pollFor(async () => (await f.admin.query('SELECT $2::integer=ANY(pg_blocking_pids($1)) blocked',[secondPid,firstPid])).rows[0].blocked,
+   'Second original-key request must reach the real transaction lock', 2_000, 10);
   await first.query('COMMIT');const b=(await pending).rows[0].value;await second.query('COMMIT');return[a,b];
  }finally{await first.query('ROLLBACK');if(pending)await pending.catch(()=>{});await second.query('ROLLBACK');first.release();second.release();}
 }

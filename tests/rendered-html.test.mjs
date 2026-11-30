@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { after, before, test } from "node:test";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { pollFor } from "./support/poll-for.mjs";
 import appFirstLoadJsBudget from "./app-first-load-js-budget.json" with { type: "json" };
 
 let port;
@@ -27,13 +28,13 @@ before(async () => {
   server.stdout.on("data", (chunk) => { serverError += String(chunk); });
   server.stderr.on("data", (chunk) => { serverError += String(chunk); });
   server.once("exit", (code, signal) => { serverExit = { code, signal }; });
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    if (serverExit) throw new Error(`Test server exited before readiness (${JSON.stringify(serverExit)}). ${serverError}`);
-    try { const response = await fetch(`${origin()}/api/health`); if (response.ok) return; } catch (error) { if (error instanceof Error) serverError += `\n${error.message}`; }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error(`Test server did not start. ${serverError}`);
+  try {
+    await pollFor(async () => {
+      if (serverExit) throw new Error(`Test server exited before readiness (${JSON.stringify(serverExit)}).`);
+      try { return (await fetch(`${origin()}/api/health`)).ok; }
+      catch (error) { if (error instanceof Error) serverError += `\n${error.message}`; return false; }
+    }, "Test server did not become ready", 60_000, 250);
+  } catch (error) { throw new Error("Test server readiness failed. " + serverError, { cause: error }); }
 });
 
 after(() => { server?.kill("SIGTERM"); });

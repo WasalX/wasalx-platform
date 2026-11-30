@@ -1464,6 +1464,23 @@ test("Successful owner and platform fixture shards retain every named journey PN
   }
 });
 
+test("test lint rejects fixed sleeps and accepts controlled clocks and failure deadlines", async () => {
+  const { ESLint } = await import("eslint");
+  const eslint = new ESLint({ cwd: repository });
+  for (const [source, ruleId] of [
+    ["await new Promise(resolve => setTimeout(resolve, 100));", "no-restricted-syntax"],
+    ["await new Promise(resolve => globalThis.setTimeout(() => resolve(), 100));", "no-restricted-syntax"],
+    ["const page = {}; await page['waitForTimeout'](100);", "no-restricted-syntax"],
+    ["import { setTimeout as delay } from 'node:timers/promises'; await delay(100);", "no-restricted-imports"],
+    ["import timers from 'node:timers/promises'; await timers.setTimeout(100);", "no-restricted-syntax"],
+    ["await new Promise((_, reject) => setTimeout(() => reject(Error()), 100));", undefined],
+    ["const t = {}; t.mock.timers.tick(100); await Promise.resolve();", undefined],
+  ]) {
+    const [{ messages }] = await eslint.lintText(source, { filePath: "tests/no-sleep-fixture.mjs" });
+    assert.deepEqual(messages.map(message => message.ruleId), ruleId ? [ruleId] : [], source);
+  }
+});
+
 test("critical review uses the base policy and checks PR and queue verdicts", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
@@ -1521,13 +1538,13 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const run = async ({
     files = [changed], comments = [[go]], current = [file(blob)], earlier = current,
     queue = false, badRef = false, staleEntry = false, failure, override = {}, expected,
-    liveBase = base, liveBranch = "main", liveHead = head,
+    liveBase = base, liveBranch = "main", liveHead = head, body = "",
   }) => {
     const number = queue ? 205 : 104;
     const ref = queue
       ? "refs/heads/gh-readonly-queue/main/" + (badRef ? "group-" : "pr-") + number + "-" + head
       : "refs/pull/" + number + "/merge";
-    const pr = { number, state: "open", head: { sha: head }, base: { sha: base, ref: "main" }, changed_files: files.length };
+    const pr = { number, state: "open", head: { sha: head }, base: { sha: base, ref: "main" }, changed_files: files.length, body };
     const group = { base_ref: "refs/heads/main", base_sha: base, head_sha: candidate, head_ref: ref };
     const pull = origin + "/pulls/" + number;
     const commentsEndpoint = origin + "/issues/" + number + "/comments?per_page=100";
@@ -1572,6 +1589,17 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const malformed = /malformed verdict/u;
   const apiError = /Critical review gate failed/u;
   const moved = /no longer matches the event's head or target branch/u;
+  const testFile = "tests/fixture.test.mjs";
+  const testPatch = (before, after, filename = testFile) => ({
+    filename, status: "modified", additions: after.length, deletions: before.length,
+    patch: ["@@ -1 +1 @@", ...before.map(line => "-" + line), ...after.map(line => "+" + line)].join("\n"),
+  });
+  const replacement = "tests/replacement.test.mjs";
+  const deletion = [
+    { filename: testFile, status: "removed" },
+    { ...testPatch([], ["assert.equal(result, 1);"], replacement), status: "added" },
+  ];
+  const replacementBody = "Test replacement: `" + testFile + "` -> `" + replacement + "`";
   const cases = [
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
     ["webhook ingress change missing a verdict", { comments: [], expected: missing }],
@@ -1617,6 +1645,45 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["stale queue entry", { queue: true, staleEntry: true, expected: /merge-group candidate/u }],
     ["queue accepts a stale REST base when the queue entry matches", { queue: true, liveBase: reviewed }],
     ["incomplete base installation fails closed", { override: { [baseDirectory]: installed.slice(0, 1) }, expected: 1 }],
+    ["adding an assertion does not require review", {
+      files: [testPatch([], ["assert.equal(result, 1);"])], failure: "comments",
+    }],
+    ["an unchanged assertion can move to a covered browser fixture", {
+      files: [testPatch(["  await expect(locator).toBeVisible();"], []),
+        testPatch([], ["await expect(locator).toBeVisible();"], "tests/e2e/example.fixture.ts")],
+      failure: "comments",
+    }],
+    ["a new test partitioned by browser project stays runnable", {
+      files: [testPatch([], ['test("new test", async () => {', '  test.skip(testInfo.project.name !== "desktop");', '});'],
+        "tests/e2e/example.spec.ts")],
+      failure: "comments",
+    }],
+    ...[
+      ["removed assertion", testPatch(["assert.equal(result, 1);"], [])],
+      ["removed repeated assertion", testPatch(["assert.ok(result);", "assert.ok(result);"], ["assert.ok(result);"])],
+      ["skip", testPatch(["test('case', run);"], ["test.skip('case', run);"])],
+      ["skip added to an existing browser test", testPatch([], ['  test.skip(testInfo.project.name !== "desktop");'],
+        "tests/e2e/example.spec.ts")],
+      ["only", testPatch([], ["test.describe.only('case', run);"])],
+      ["todo", testPatch([], ["test.todo('case');"])],
+      ["lowered timeout", testPatch(["test.setTimeout(8_000);"], ["test.setTimeout(4_000);"])],
+      ["lowered retries", testPatch(["  retries: 2,"], ["  retries: 1,"], "playwright.application.config.ts")],
+    ].flatMap(([name, diff]) => [false, true].map(queue => [
+      name + (queue ? " in queue" : " on PR"), { files: [diff], queue, comments: [], expected: missing },
+    ])),
+    ["a partial test patch is refused", {
+      files: [{ ...testPatch([], ["assert.ok(result);"]), additions: 2 }], expected: /Incomplete test diff/u,
+    }],
+    ["an unnamed test replacement is refused even with a GO", {
+      files: deletion, expected: /Name the changed test replacement/u,
+    }],
+    ["a named replacement must be changed in the PR", {
+      files: [deletion[0]], body: replacementBody, expected: /Name the changed test replacement/u,
+    }],
+    ["a named replacement still requires review", {
+      files: deletion, body: replacementBody, comments: [], expected: missing,
+    }],
+    ["a named replacement is allowed after review", { files: deletion, body: replacementBody }],
   ];
   for (const [name, input] of cases) await t.test(name, () => run(input));
 
