@@ -65,6 +65,24 @@ def identity_snapshot(rows):
     )
 
 
+def load_candidate_images(archive, manifest):
+    images = json.loads(manifest.read_bytes())["images"]
+    expected = {f"Loaded image ID: {row['configDigest']}" for row in images.values()}
+    result = subprocess.run(
+        ["docker", "image", "load", "--input", str(archive)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+        timeout=1200,
+    )
+    lines = result.stdout.splitlines()
+    if len(lines) != len(expected) or set(lines) != expected:
+        raise ValueError(
+            "image archive must load only the verified, untagged candidate image IDs"
+        )
+
+
 def run(preflight_only):
     if os.geteuid() != 0 or os.environ.get(KEYCLOAK_MODE) != "preserve-existing":
         raise ValueError(
@@ -147,13 +165,7 @@ def run(preflight_only):
     )
     archive = HERE / "images.tar"
     if archive.is_file():
-        subprocess.run(
-            ["docker", "image", "load", "--input", str(archive)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            check=True,
-            timeout=1200,
-        )
+        load_candidate_images(archive, manifest)
     stage("preload-hosted", *hosted, seconds=180)
     stage("admit-hosted", *hosted, seconds=180)
     preimages = private / "preimages.json"

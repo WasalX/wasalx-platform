@@ -1687,6 +1687,7 @@ class SandboxTest(unittest.TestCase):
 
 
 def container():
+    run(sys.executable, "-I", "-B", HERE / "test_guest_safety.py")
     identity = json.loads(IDENTITY.read_bytes())
     prepare_sandbox_image()
     sandbox(SANDBOX_HOSTNAME, "DispatchTest")
