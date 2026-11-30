@@ -227,9 +227,15 @@ test("tenant approval can only shorten access and writes immutable audit evidenc
   );
 });
 
-test("tenant controller delegates decisions with optimistic versioning", async () => {
+test("tenant controller pages access history and delegates decisions with optimistic versioning", async () => {
   const calls = [];
   const controller = new TenantSupportAccessController({
+    list: async (actor, cursor, limit) => {
+      assert.equal(actor, principal);
+      assert.equal(cursor, null);
+      assert.equal(limit, 2);
+      return [{ id: supportId }, { id: "older" }];
+    },
     approve: async (...arguments_) => {
       calls.push(["approve", ...arguments_]);
       return { state: "APPROVED" };
@@ -244,6 +250,11 @@ test("tenant controller delegates decisions with optimistic versioning", async (
     },
   });
   const request = { id: "tenant-request", principal };
+  const headers = new Map();
+  assert.deepEqual(await controller.list(request, { limit: "1" }, {
+    header: (key, value) => headers.set(key, value),
+  }), [{ id: supportId }]);
+  assert.equal(headers.get("x-next-cursor"), supportId);
   assert.equal((await controller.approve(request, supportId, {
     expectedVersion: 2,
     durationSeconds: 600,

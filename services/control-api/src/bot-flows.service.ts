@@ -350,8 +350,10 @@ export class BotFlowsService {
     const response={...stage};delete (response as {write?:boolean}).write;return response;
   }
 
-  listAssignments(principal: Principal) {
-    return this.database.rows(principal.tenantId,`SELECT assignment.id,assignment.connection_id,connection.name AS connection_name,
+  async listAssignments(principal: Principal, query: ListPageQuery = {}) {
+    const limit = listLimit(query.limit);
+    const cursor = listCursor(query.cursor);
+    const rows = await this.database.rows<{ id: string }>(principal.tenantId,`SELECT assignment.id,assignment.connection_id,connection.name AS connection_name,
       connection.provider,connection.engine,connection.state AS connection_state,assignment.flow_family_id,
       COALESCE(NULLIF(version.definition->>'name',''),family.name) AS flow_name,assignment.flow_version_id,
       version.version,assignment.zammad_group_id,assignment.agent_prefix,assignment.agent_identity_placement,
@@ -360,7 +362,13 @@ export class BotFlowsService {
       JOIN connections connection ON connection.tenant_id=assignment.tenant_id AND connection.id=assignment.connection_id
       JOIN bot_flow_families family ON family.tenant_id=assignment.tenant_id AND family.id=assignment.flow_family_id
       JOIN bot_flow_versions version ON version.tenant_id=assignment.tenant_id AND version.id=assignment.flow_version_id
-      WHERE assignment.tenant_id=$1 ORDER BY connection.name,assignment.created_at`,[principal.tenantId]);
+      WHERE assignment.tenant_id=$1 AND ($2::uuid IS NULL OR (connection.name,assignment.created_at,assignment.id) > (
+        SELECT c.name,a.created_at,a.id FROM bot_assignments a
+        JOIN connections c ON c.tenant_id=a.tenant_id AND c.id=a.connection_id
+        WHERE a.tenant_id=$1 AND a.id=$2
+      ))
+      ORDER BY connection.name,assignment.created_at,assignment.id LIMIT $3`, [principal.tenantId, cursor, limit + 1]);
+    return takeListPage(rows, limit, row => row.id);
   }
 
   async listConversations(principal:Principal,input:{cursor?:unknown;limit?:string}={}){
@@ -553,18 +561,24 @@ export class BotFlowsService {
     return{...result,integrationId:id};
   }
 
-  async listRoutingQualifications(principal:Principal,versionIdValue:string){
+  async listRoutingQualifications(principal: Principal, versionIdValue: string, query: ListPageQuery = {}) {
     const versionId=uuid(versionIdValue,"Client routing version ID");
+    const limit = listLimit(query.limit);
+    const cursor = listCursor(query.cursor);
     const exists=(await this.database.rows<{available:boolean}>(principal.tenantId,"SELECT true AS available FROM client_routing_versions WHERE tenant_id=$1 AND id=$2",[principal.tenantId,versionId]))[0];
     if(!exists)throw new NotFoundException("Client routing version was not found");
-    return this.database.rows<Record<string,unknown>>(principal.tenantId,`SELECT qualification.id AS qualification_id,qualification.source_id,
+    const rows = await this.database.rows<{ qualification_id: string }>(principal.tenantId,`SELECT qualification.id AS qualification_id,qualification.source_id,
         qualification.integration_id,qualification.integration_revision,job.id AS job_id,job.state,job.attempts,job.safe_error,job.updated_at
       FROM client_routing_source_qualifications qualification JOIN LATERAL (
         SELECT item.id,item.state,item.attempts,item.safe_error,item.updated_at FROM client_routing_sync_jobs item
          WHERE item.tenant_id=qualification.tenant_id AND item.qualification_id=qualification.id
          ORDER BY item.created_at DESC,item.id DESC LIMIT 1
       ) job ON true WHERE qualification.tenant_id=$1 AND qualification.routing_version_id=$2
-      ORDER BY qualification.created_at DESC,qualification.id DESC`,[principal.tenantId,versionId]);
+        AND ($3::uuid IS NULL OR (qualification.created_at,qualification.id) < (
+          SELECT created_at,id FROM client_routing_source_qualifications WHERE tenant_id=$1 AND routing_version_id=$2 AND id=$3
+        ))
+      ORDER BY qualification.created_at DESC,qualification.id DESC LIMIT $4`, [principal.tenantId, versionId, cursor, limit + 1]);
+    return takeListPage(rows, limit, row => row.qualification_id);
   }
 
   async qualifyRoutingSource(principal:Principal,versionIdValue:string,sourceId:string,idempotencyKey:string,requestId:string,body:unknown){

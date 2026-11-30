@@ -195,6 +195,24 @@ export async function assertSignedPrivacyPaging(t, { admin, browser, identity, r
           await expect(oldest).toBeVisible();
           await expect(rows).toHaveCount(202);
           await expect(rows.last()).toContainText(prefix + "1");
+          await expect(more).toHaveCount(0);
+
+          const endpoint = origin + "/api/privacy/" + list;
+          const first = await context.request.get(endpoint);
+          assert.equal(first.status(), 200);
+          assert.equal(first.headers()["cache-control"], "private, no-store");
+          const firstRows = await first.json();
+          assert.equal(firstRows.length, 200);
+          assert.equal(firstRows[0].scope_value, prefix + "201");
+          assert.equal(firstRows.at(-1).scope_value, prefix + "2");
+          const cursor = first.headers()["x-next-cursor"];
+          assert.equal(cursor, firstRows.at(-1).id);
+          const last = await context.request.get(endpoint, { params: { cursor } });
+          assert.equal(last.status(), 200);
+          assert.equal(last.headers()["x-next-cursor"], undefined);
+          assert.deepEqual((await last.json()).map(row => row.scope_value), [prefix + "1"]);
+          assert.equal((await context.request.get(endpoint, { params: { limit: "201" } })).status(), 400);
+          assert.equal((await context.request.get(endpoint, { params: { cursor: "invalid" } })).status(), 400);
         } finally {
           await page.close();
         }

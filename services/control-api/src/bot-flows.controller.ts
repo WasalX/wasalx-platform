@@ -41,7 +41,9 @@ export class BotFlowsController {
 
   @Get("assignments")
   @Requires("bot:read")
-  listAssignments(@Req() request: AuthenticatedRequest) { return this.flows.listAssignments(request.principal); }
+  async listAssignments(@Req() request: AuthenticatedRequest, @Query() query: ListPageQuery = {}, @Res({ passthrough: true }) reply?: FastifyReply) {
+    return withListCursor(reply, await this.flows.listAssignments(request.principal, query));
+  }
 
   @Get("media-assets")
   @Requires("bot:read")
@@ -133,7 +135,9 @@ export class BotFlowsController {
 
   @Get("routing/:versionId/qualifications")
   @Requires("bot:read")
-  listRoutingQualifications(@Req() request:AuthenticatedRequest,@Param("versionId") versionId:string){return this.flows.listRoutingQualifications(request.principal,versionId)}
+  async listRoutingQualifications(@Req() request: AuthenticatedRequest, @Param("versionId") versionId: string, @Query() query: ListPageQuery = {}, @Res({ passthrough: true }) reply?: FastifyReply) {
+    return withListCursor(reply, await this.flows.listRoutingQualifications(request.principal, versionId, query));
+  }
 
   @Post("routing/:versionId/sources/:sourceId/qualify")
   @Requires("bot:write")

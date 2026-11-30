@@ -20,6 +20,8 @@ import { formatDuration, formatNumber } from "../lib/i18n/format.ts";
 import { fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, shouldPauseAutomaticRefresh, unmatchedReviewItems } from "../lib/operator-ui.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import { ListPagingControl, useListPaging } from "./list-paging";
+import { listAccessDenied } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
 import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
@@ -1544,29 +1546,42 @@ function SupportAccess({
   mutationHeaders: Record<string, string>;
 }) {
   const { locale, t } = useI18n();
-  const [rows, setRows] = useState<SupportAccessRequest[] | null>(null);
+  const pages = useListPaging<SupportAccessRequest>("/api/support-access", t("tenant.support.errors.load"));
+  const { read, replace, pending, clear } = pages;
+  const [loaded, setLoaded] = useState(false);
+  const rows = loaded ? pages.items : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<SupportAccessRequest | null>(null);
   const loadFence = useRef(createLatestRequestFence());
+  const accessDenied = useCallback((problem: unknown) => {
+    loadFence.current.invalidate();
+    clear();
+    setSelected(null);
+    setLoaded(false);
+    setLoading(false);
+    setError(operatorFailureMessage(problem, t("tenant.support.errors.load")));
+  }, [clear, t]);
   const load = useCallback(async (background = false, signal?: AbortSignal) => {
+    if (pending()) return;
     const request = loadFence.current.begin();
     const isCurrent = () => !signal?.aborted && loadFence.current.isCurrent(request);
     if (!background) setLoading(true);
     setError(null);
     try {
-      const response = await fetch("/api/support-access", { cache: "no-store", signal });
-      if (!response.ok) throw operatorLocalFailure(await apiError(response));
-      const value = await response.json() as SupportAccessRequest[];
+      const page = await read(signal);
       if (!isCurrent()) return;
-      setRows(value);
-      setSelected((current) => current ? value.find((item) => item.id === current.id) ?? null : null);
+      replace(page);
+      setLoaded(true);
+      setSelected((current) => current ? page.items.find((item) => item.id === current.id) ?? null : null);
     } catch (problem) {
-      if (isCurrent() && !isAbortError(problem)) setError(operatorFailureMessage(problem, t("tenant.support.errors.load")));
+      if (!isCurrent() || isAbortError(problem)) return;
+      if (listAccessDenied(problem)) accessDenied(problem);
+      else setError(operatorFailureMessage(problem, t("tenant.support.errors.load")));
     } finally {
       if (!background && isCurrent()) setLoading(false);
     }
-  }, [t]);
+  }, [accessDenied, pending, read, replace, t]);
   useEffect(() => {
     const fence = loadFence.current;
     const controller = new AbortController();
@@ -1580,8 +1595,8 @@ function SupportAccess({
   return (
     <div className="support-layout">
       <section className="support-summary" aria-label={t("tenant.support.summaryLabel")}>
-        <div><small>{t("tenant.support.pendingDecision")}</small><strong>{formatNumber(pending,locale)}</strong><span>{t(pending ? "tenant.support.accessBlocked" : "tenant.support.noneWaiting")}</span></div>
-        <div><small>{t("tenant.support.activeSessions")}</small><strong>{formatNumber(approved,locale)}</strong><span>{t("tenant.support.maxOneHour")}</span></div>
+        <div><small>{t("tenant.support.pendingDecision")}</small><strong>{formatNumber(pending,locale)}</strong><span>{t(pages.cursor ? "tenant.list.loadedRecords" : pending ? "tenant.support.accessBlocked" : "tenant.support.noneWaiting")}</span></div>
+        <div><small>{t("tenant.support.activeSessions")}</small><strong>{formatNumber(approved,locale)}</strong><span>{t(pages.cursor ? "tenant.list.loadedRecords" : "tenant.support.maxOneHour")}</span></div>
         <div><small>{t("tenant.support.authorizedScope")}</small><strong className="support-scope-value">{t("tenant.support.operationalMetadata")}</strong><span>{t("tenant.support.noMessageContent")}</span></div>
       </section>
       <section className="panel support-boundary" aria-labelledby="support-boundary-title">
@@ -1598,6 +1613,10 @@ function SupportAccess({
           : error && rows === null ? <div className="connection-detail-error" role="alert"><span>!</span><div><b>{t("tenant.support.unavailable")}</b><p>{error}</p><button className="button small" onClick={() => void load()}>{t("tenant.support.actions.retry")}</button></div></div>
             : requests.length ? <WideTable><table><thead><tr><th>{t("tenant.support.operator")}</th><th>{t("tenant.support.reason")}</th><th>{t("tenant.support.requested")}</th><th>{t("tenant.support.status")}</th><th>{t("tenant.support.requestedAt")}</th><th><span className="sr-only">{t("tenant.support.action")}</span></th></tr></thead><tbody>{requests.map((item) => <tr key={item.id}><td><div className="cell-main"><span className="avatar small">{item.operator_display_name.split(/\s+/u).map((part) => part[0]).join("").slice(0, 2)}</span><span><b><bdi>{item.operator_display_name}</bdi></b><small><bdi>{item.operator_email}</bdi></small></span></div></td><td><span className="support-reason"><bdi>{item.reason}</bdi></span></td><td>{formatDuration(Number(item.requested_duration_seconds),locale)}</td><td><Status value={item.state} /></td><td><RelativeTime value={item.requested_at} pastOnly/></td><td><button className="button small secondary" onClick={() => setSelected(item)}>{t("tenant.support.actions.review")}</button></td></tr>)}</tbody></table></WideTable>
               : error ? null : <Empty title={t("tenant.support.emptyTitle")} body={t("tenant.support.emptyBody")} />}
+        <ListPagingControl {...pages} onLoad={() => void pages.loadMore(() => {
+          loadFence.current.invalidate();
+          setLoading(false);
+        }, accessDenied)} />
         {error && rows !== null ? <div className="review-inline-error" role="alert"><span>{t("tenant.data.refreshFailed")}</span><button className="text-button" onClick={() => void load()}>{t("tenant.support.actions.retry")}</button></div> : null}
       </section>
       {selected ? <SupportAccessDrawer request={selected} canApprove={canApprove} mutationHeaders={mutationHeaders} close={() => setSelected(null)} changed={async (value) => { setSelected(value); await load(); }} /> : null}

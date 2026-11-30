@@ -1,4 +1,6 @@
 import { WORKSPACE_INLINE_MEDIA_TYPES } from "../packages/core/src/media";
+import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
+import { listPagePath, type ListQuery } from "./list-page.ts";
 import {metaTariffQueryString,type MetaTariffQuery,type MetaTariffPage,type MetaPolicySelection} from '../packages/core/src/meta-billing-policy-contract';
 import { cookies } from "next/headers";
 import type { NativeRoutingSyncCommand, NativeRoutingSyncStatus } from "../packages/core/src/native-routing-contract";
@@ -505,7 +507,10 @@ export async function revealDeliveryContent(id:string){return call<{body:string;
 export async function getCases(input:{before?:string;limit?:number;ticket?:string}={}){const query=new URLSearchParams();if(input.before)query.set("before",input.before);if(input.limit!==undefined)query.set("limit",String(input.limit));if(input.ticket)query.set("ticket",input.ticket);return call<CaseCorrelation[]>(await currentPortalSession(),`/v1/cases${query.size?`?${query}`:""}`)}
 export async function getCaseAgentDestination(id:string){return call<{ticket_number:string}>(await currentPortalSession(),`/v1/cases/${encodeURIComponent(id)}/workspace-ticket`)}
 export async function detachCase(id:string,expectedVersion:number,idempotencyKey:string){return call<Row>(await currentPortalSession(),`/v1/cases/${encodeURIComponent(id)}/detach`,{method:"POST",headers:{"idempotency-key":idempotencyKey},body:JSON.stringify({expectedVersion,confirmation:"START_NEW_CASE"})})}
-export async function getReviewItems(state?:string){const query=state?`?state=${encodeURIComponent(state)}`:"";return call<Row[]>(await currentPortalSession(),`/v1/reviews${query}`)}
+export async function getReviewItems(query: ListQuery, state?: string) {
+  const path = state ? `/v1/reviews?state=${encodeURIComponent(state)}` : "/v1/reviews";
+  return callListPage<Row>(await currentPortalSession(), path, query);
+}
 export async function getReviewItem(id:string){return call<Row>(await currentPortalSession(),`/v1/reviews/${encodeURIComponent(id)}`)}
 export async function reviewAction(id:string,action:"resolve"|"discard"|"reprocess",input:Record<string,unknown>,idempotencyKey:string){return call<Row>(await currentPortalSession(),`/v1/reviews/${encodeURIComponent(id)}/${action}`,{method:"POST",headers:{"idempotency-key":idempotencyKey},body:JSON.stringify(input)})}
 export async function createRule(
@@ -565,7 +570,7 @@ export async function createBotMediaAsset(input:{filename:string;mimeType:string
 export async function getBotActions(){return callList<Row>(await currentPortalSession(),"/v1/bot-flows/actions")}
 export async function getBotActionCatalog(query=""){return call<{items:Row[];next_cursor:string|null}>(await currentPortalSession(),`/v1/bot-flows/actions/catalog${query}`)}
 export async function getBotAction(actionKey:string){return call<Row>(await currentPortalSession(),`/v1/bot-flows/actions/${encodeURIComponent(actionKey)}`)}
-export async function getBotAssignments(){return call<Row[]>(await currentPortalSession(),"/v1/bot-flows/assignments")}
+export async function getBotAssignments(){return callList<Row>(await currentPortalSession(),"/v1/bot-flows/assignments")}
 export async function getBotConversations(input:BotConversationPageQuery={}){
   const query=new URLSearchParams();
   if(input.cursor!==undefined)query.set("cursor",input.cursor);
@@ -599,7 +604,7 @@ export async function getClientRoutingSources(){return call<Row[]>(await current
 export async function getClientRoutingIntegrations(){return call<Row[]>(await currentPortalSession(),"/v1/bot-flows/routing/integrations")}
 export async function storeClientRoutingCredential(input:Record<string,unknown>,idempotencyKey:string){return call<Row>(await currentPortalSession(),"/v1/bot-flows/routing/integrations/credential",{method:"POST",headers:{"idempotency-key":idempotencyKey},body:JSON.stringify(input)})}
 export async function testClientRoutingCredential(id:string,input:Record<string,unknown>,idempotencyKey:string){return call<Row>(await currentPortalSession(),`/v1/bot-flows/routing/integrations/${encodeURIComponent(id)}/test`,{method:"POST",headers:{"idempotency-key":idempotencyKey},body:JSON.stringify(input)})}
-export async function getClientRoutingQualifications(versionId:string){return call<Row[]>(await currentPortalSession(),`/v1/bot-flows/routing/${encodeURIComponent(versionId)}/qualifications`)}
+export async function getClientRoutingQualifications(versionId:string){return callList<Row>(await currentPortalSession(),`/v1/bot-flows/routing/${encodeURIComponent(versionId)}/qualifications`)}
 export async function qualifyClientRoutingSource(versionId:string,sourceId:string,input:Record<string,unknown>,idempotencyKey:string){return call<Row>(await currentPortalSession(),`/v1/bot-flows/routing/${encodeURIComponent(versionId)}/sources/${encodeURIComponent(sourceId)}/qualify`,{method:"POST",headers:{"idempotency-key":idempotencyKey},body:JSON.stringify(input)})}
 export async function startNotionRoutingOAuth(integrationId?:string){return call<{authorizationUrl:string;integrationId:string}>(await currentPortalSession(),"/v1/bot-flows/routing/integrations/notion/start",{method:"POST",body:JSON.stringify({integrationId})})}
 export async function completeNotionRoutingOAuth(input:Record<string,unknown>){return call<Row>(await currentPortalSession(),"/v1/bot-flows/routing/integrations/notion/callback",{method:"POST",body:JSON.stringify(input)})}
@@ -836,8 +841,8 @@ export async function workspaceAccess(input: Record<string, unknown>) {
   throw Object.assign(new Error("Workspace access action is invalid"), { status: 400 });
 }
 
-export async function getSupportAccessRequests() {
-  return call<Row[]>(await currentPortalSession(), "/v1/support-access");
+export async function getSupportAccessRequests(query: ListQuery) {
+  return callListPage<Row>(await currentPortalSession(), "/v1/support-access", query);
 }
 
 export async function decideSupportAccess(
@@ -954,8 +959,8 @@ export async function removeTeamMember(id: string, expectedVersion: number) {
   );
 }
 
-export async function getPrivacyLegalHolds() {
-  return call<Row[]>(await currentPortalSession(), "/v1/privacy/legal-holds");
+export async function getPrivacyLegalHolds(query: ListQuery) {
+  return callListPage<Row>(await currentPortalSession(), "/v1/privacy/legal-holds", query);
 }
 
 export async function createPrivacyLegalHold(input: {
@@ -988,8 +993,8 @@ export async function resolvePrivacyTarget(input: { scopeType: string; scopeValu
   });
 }
 
-export async function getPrivacyRequests() {
-  return call<Row[]>(await currentPortalSession(), "/v1/privacy/requests");
+export async function getPrivacyRequests(query: ListQuery) {
+  return callListPage<Row>(await currentPortalSession(), "/v1/privacy/requests", query);
 }
 
 export async function getPrivacyRequest(id: string) {
@@ -1035,15 +1040,22 @@ function normalizeConnection(row: Row) {
   };
 }
 
+async function callListPage<T>(session: PortalSession, path: string, query: ListQuery): Promise<ListPage<T>> {
+  let nextCursor: string | null = null;
+  const items = await call<T[]>(session, listPagePath(path, query), {}, headers => {
+    nextCursor = headers.get(LIST_CURSOR_HEADER);
+  });
+  return { items, next_cursor: nextCursor };
+}
+
 async function callList<T>(session: PortalSession, path: string) {
   const items: T[] = [];
   const seen = new Set<string>();
-  const separator = path.includes("?") ? "&" : "?";
   let cursor: string | null = null;
   do {
-    const target: string = cursor ? path + separator + "cursor=" + encodeURIComponent(cursor) : path;
-    const page = await call<T[]>(session, target, {}, headers => { cursor = headers.get("x-next-cursor"); });
-    for (const item of page) items.push(item);
+    const page = await callListPage<T>(session, path, { cursor: cursor ?? undefined });
+    cursor = page.next_cursor;
+    for (const item of page.items) items.push(item);
     if (cursor) {
       if (seen.has(cursor)) throw new ControlPlaneError("The service repeated a page cursor", 502);
       seen.add(cursor);

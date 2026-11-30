@@ -1551,24 +1551,37 @@ async function botData(
   requestError: (status: number) => string,
   signal?: AbortSignal,
 ) {
-  const [flowsResponse, actionsResponse, assignmentsResponse, conversations] =
+  const [flowsResponse, actions, assignmentsResponse, conversations] =
     await Promise.all([
       fetch("/api/bot-flows/catalog?limit=25", { cache: "no-store", signal }),
-      fetch("/api/bot-flows/actions/catalog?limit=100", { cache: "no-store", signal }),
+      workflowActions(requestError, signal),
       fetch("/api/bot-flows/assignments", { cache: "no-store", signal }),
       fetchBotConversationPage({ signal }),
     ]);
-  const responses = [flowsResponse, actionsResponse, assignmentsResponse];
+  const responses = [flowsResponse, assignmentsResponse];
   for (const response of responses) {
     if (!response.ok)
       throw operatorLocalFailure(await responseError(response, requestError(response.status)));
   }
-  const [flows, actions, assignments] = await Promise.all([
+  const [flows, assignments] = await Promise.all([
     flowsResponse.json() as Promise<CatalogPage>,
-    actionsResponse.json() as Promise<CatalogPage>,
     assignmentsResponse.json() as Promise<Row[]>,
   ]);
   return [flows, actions, assignments, conversations] as const;
+}
+
+async function workflowActions(requestError: (status: number) => string, signal?: AbortSignal): Promise<CatalogPage> {
+  const path = "/api/bot-flows/actions/catalog?limit=100";
+  let page = await catalogData(path, requestError, signal);
+  const items = new Map(page.items.map(row => [String(row.id), row]));
+  const cursors = new Set<string>();
+  while (page.next_cursor) {
+    if (cursors.has(page.next_cursor)) throw new Error("The service repeated an action catalog cursor");
+    cursors.add(page.next_cursor);
+    page = await catalogData(path + "&cursor=" + encodeURIComponent(page.next_cursor), requestError, signal);
+    for (const row of page.items) items.set(String(row.id), row);
+  }
+  return { items: [...items.values()], next_cursor: null };
 }
 
 async function catalogData(url: string, requestError: (status: number) => string, signal?: AbortSignal) {

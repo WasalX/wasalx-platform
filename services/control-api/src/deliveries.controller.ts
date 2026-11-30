@@ -23,6 +23,7 @@ import type { AuthenticatedRequest } from "./types.js";
 import { requireOperationKey, withOperationReceipt } from "./idempotent-operation.js";
 import { deliveryHoldExpiresAtSql,deliveryHoldReasonSql,deliveryOrderingPredecessorSql } from "./delivery-presentation.js";
 import { can } from "./rbac.js";
+import { parseListLimit } from "@wasalx/core/list-page";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type DeliveryDestinationRow={zammad_ticket_number:string};
@@ -42,7 +43,8 @@ export class DeliveriesController {
     @Query("limit") limitValue?: string,
   ) {
     if (before !== undefined && !UUID.test(before)) throw new BadRequestException("Delivery cursor is invalid");
-    const limit = boundedLimit(limitValue);
+    const limit = parseListLimit(limitValue);
+    if (limit === null) throw new BadRequestException("Delivery limit is invalid");
     return this.database.rows(
       request.principal.tenantId,
       `WITH cursor AS (
@@ -456,12 +458,4 @@ export class DeliveriesController {
     await this.drain.wake(request.principal.tenantId);
     return result;
   }
-}
-
-function boundedLimit(value: string | undefined) {
-  if (value === undefined) return 200;
-  if (!/^[1-9][0-9]{0,2}$/u.test(value)) throw new BadRequestException("Delivery limit is invalid");
-  const limit = Number(value);
-  if (limit > 200) throw new BadRequestException("Delivery limit is invalid");
-  return limit;
 }
