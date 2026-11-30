@@ -13,18 +13,18 @@ ADD https://github.com/ruby/ruby.git#366f5fdc00cbd2e7997e03b6654d10163ff19bad:ex
 FROM ${NODE_IMAGE} AS node-toolchain
 RUN npm install --global pnpm@11.25.0 && npm cache clean --force
 WORKDIR /src
-ADD https://github.com/WasalX/wasalx-zammad-addon.git#27af1119547a92ad406d4293f0582cb8a2726609 /src
+ADD https://github.com/WasalX/wasalx-zammad-addon.git#e8a7bc83d35ac3b5e96427abe578c0e4a88db914 /src
 COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
 RUN node scripts/build-zammad-package.mjs
 
 FROM ${ZAMMAD_BASE_IMAGE} AS package-source
-ARG WASALX_PACKAGE_VERSION=0.5.97
-ARG WASALX_PACKAGE_SHA256=6fea7daf7f8cb8ebaf8dc58430890df7b66758477d774b0e13ed8b6419d0fe82
+ARG WASALX_PACKAGE_VERSION=0.5.98
+ARG WASALX_PACKAGE_SHA256=fe5f64b4cd721e643b9cf5eda7348346c62ba44f01fb40f66ed786da52cba287
 USER 0:0
 RUN ruby -rresolv -e 'abort "Zammad base must provide resolv 0.7.2" unless Resolv::VERSION == "0.7.2"'
 COPY --from=node-toolchain /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=node-toolchain /usr/local/bin /usr/local/bin
-COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/wasalx-0.5.97.zpm /tmp/wasalx.zpm
+COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/wasalx-0.5.98.zpm /tmp/wasalx.zpm
 
 COPY --chown=1000:1000 infra/docker/full/zammad/unpack-zpm.mjs /tmp/unpack-zpm.mjs
 COPY --chown=1000:1000 scripts/prepare-zammad-typecheck.mjs /tmp/prepare-zammad-typecheck.mjs
@@ -68,8 +68,8 @@ RUN rm -rf \
       /usr/local/bin/pnpx
 
 FROM cgr.dev/chainguard/ruby:latest-dev@sha256:81ffd347cb0945b44479dc0d2603803eb465c7984c1f5c8ba93eea58fc8a0c7f
-ARG WASALX_PACKAGE_VERSION=0.5.97
-ARG WASALX_PACKAGE_SHA256=6fea7daf7f8cb8ebaf8dc58430890df7b66758477d774b0e13ed8b6419d0fe82
+ARG WASALX_PACKAGE_VERSION=0.5.98
+ARG WASALX_PACKAGE_SHA256=fe5f64b4cd721e643b9cf5eda7348346c62ba44f01fb40f66ed786da52cba287
 
 USER 0:0
 RUN apk update && apk add --no-cache \
