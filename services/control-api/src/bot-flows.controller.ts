@@ -103,7 +103,9 @@ export class BotFlowsController {
 
   @Get("routing/integrations")
   @Requires("bot:read")
-  listRoutingIntegrations(@Req() request:AuthenticatedRequest){return this.flows.listRoutingIntegrations(request.principal)}
+  async listRoutingIntegrations(@Req() request: AuthenticatedRequest, @Query() query: ListPageQuery = {}, @Res({ passthrough: true }) reply?: FastifyReply) {
+    return withListCursor(reply, await this.flows.listRoutingIntegrations(request.principal, query));
+  }
 
   @Get("routing/:id")
   @Requires("bot:read")

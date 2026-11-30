@@ -476,12 +476,18 @@ export class BotFlowsService {
 
   routingCapabilities(){return{externalConnectorsEnabled:this.routingConnectors?.externalConnectorsEnabled===true,notionOAuthEnabled:this.routingConnectors?.notionOAuthEnabled===true}}
 
-  async listRoutingIntegrations(principal:Principal){
-    const rows=await this.database.rows<Record<string,unknown>>(principal.tenantId,
-      `SELECT integration.id,integration.provider,integration.display_name,integration.secret_reference,integration.auth_scheme,
+  async listRoutingIntegrations(principal: Principal, query: ListPageQuery = {}) {
+    const cursor = listCursor(query.cursor);
+    const limit = listLimit(query.limit);
+    const rows=await this.database.rows<Record<string,unknown> & { id: string }>(principal.tenantId,
+      `WITH integrations AS (
+        SELECT *,CASE state WHEN 'CONNECTED' THEN 0 WHEN 'CONNECTING' THEN 1 ELSE 2 END AS state_order
+          FROM app.list_client_routing_integrations()
+      )
+      SELECT integration.id,integration.provider,integration.display_name,integration.secret_reference,integration.auth_scheme,
         integration.state,integration.revision,integration.created_at,integration.updated_at,
         source.source_id,source.last_success_at,job.state AS latest_test_state,job.safe_error AS latest_test_safe_error
-       FROM app.list_client_routing_integrations() integration
+       FROM integrations integration
        LEFT JOIN LATERAL (
          SELECT item.id,item.source_id,item.last_success_at FROM client_routing_source_state item
           WHERE item.tenant_id=$1 AND item.secret_reference=integration.secret_reference AND item.state<>'RETIRED'
@@ -491,16 +497,23 @@ export class BotFlowsService {
          SELECT item.state,item.safe_error FROM client_routing_sync_jobs item
           WHERE item.tenant_id=$1 AND item.source_state_id=source.id
           ORDER BY item.created_at DESC,item.id DESC LIMIT 1
-       ) job ON true`,[principal.tenantId],
+       ) job ON true
+       WHERE $2::uuid IS NULL OR (integration.state_order,integration.display_name,integration.created_at,integration.id) > (
+         SELECT state_order,display_name,created_at,id FROM integrations WHERE id=$2
+       )
+       ORDER BY integration.state_order,integration.display_name,integration.created_at,integration.id LIMIT $3`,
+      [principal.tenantId, cursor, limit + 1],
     );
+    const page = takeListPage(rows, limit, row => row.id);
     const canConfigure=principal.role==="tenant_owner"||principal.role==="tenant_admin";
-    return rows.map(row=>{
+    const items = page.items.map(row=>{
       const bindingReference=canConfigure&&row.state==="CONNECTED"?row.secret_reference:null;
       const integration={...row};
       delete integration.secret_reference;
       delete integration.external_account_id;
       return{...integration,binding_reference:bindingReference};
     });
+    return { items, next_cursor: page.next_cursor };
   }
 
   async storeRoutingCredential(principal:Principal,idempotencyKey:string,requestId:string,body:unknown){

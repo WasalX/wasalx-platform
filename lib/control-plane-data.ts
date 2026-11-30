@@ -220,7 +220,7 @@ export async function getDashboardData() {
   const [connections, groups, ruleSets, deliveries, audit, health, workspace] = await Promise.all([
     callList<Row>(session, "/v1/connections"),
     call<Row[]>(session, "/v1/groups?limit=200"),
-    call<Row[]>(session, "/v1/rule-sets?state=ACTIVE&limit=200"),
+    callList<Row>(session, "/v1/rule-sets?state=ACTIVE"),
     call<Row[]>(session, "/v1/deliveries"),
     auditAllowed
       ? call<Row[]>(session, "/v1/audit-events?routine=exclude")
@@ -601,7 +601,7 @@ export async function getClientRoutingCatalog(query=""){return call<{items:Row[]
 export async function getClientRoutingVersion(id:string){return call<Row>(await currentPortalSession(),`/v1/bot-flows/routing/${encodeURIComponent(id)}`)}
 export async function getClientRoutingCapabilities(){return call<{externalConnectorsEnabled:boolean;notionOAuthEnabled:boolean}>(await currentPortalSession(),"/v1/bot-flows/routing/capabilities")}
 export async function getClientRoutingSources(){return call<Row[]>(await currentPortalSession(),"/v1/bot-flows/routing/sources")}
-export async function getClientRoutingIntegrations(){return call<Row[]>(await currentPortalSession(),"/v1/bot-flows/routing/integrations")}
+export async function getClientRoutingIntegrations(){return callList<Row>(await currentPortalSession(),"/v1/bot-flows/routing/integrations")}
 export async function storeClientRoutingCredential(input:Record<string,unknown>,idempotencyKey:string){return call<Row>(await currentPortalSession(),"/v1/bot-flows/routing/integrations/credential",{method:"POST",headers:{"idempotency-key":idempotencyKey},body:JSON.stringify(input)})}
 export async function testClientRoutingCredential(id:string,input:Record<string,unknown>,idempotencyKey:string){return call<Row>(await currentPortalSession(),`/v1/bot-flows/routing/integrations/${encodeURIComponent(id)}/test`,{method:"POST",headers:{"idempotency-key":idempotencyKey},body:JSON.stringify(input)})}
 export async function getClientRoutingQualifications(versionId:string){return callList<Row>(await currentPortalSession(),`/v1/bot-flows/routing/${encodeURIComponent(versionId)}/qualifications`)}

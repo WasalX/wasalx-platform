@@ -23,6 +23,21 @@ const principal={
   role:"tenant_owner",
 };
 
+test("active rule-set pages return a continuation without skipping the next version", async () => {
+  const olderId = "14000000-0000-4000-8000-000000000002";
+  const database = { rows: async (tenant, _sql, args) => {
+    assert.equal(tenant, tenantId);
+    assert.equal(args[2], "ACTIVE");
+    assert.equal(args[3], 2);
+    return args[1] === null ? [{ id: setId }, { id: olderId }] : [{ id: olderId }];
+  } };
+  const service = new RuleGovernanceService(database, {});
+  const first = await service.list(principal, { state: "ACTIVE", limit: "1" });
+  assert.deepEqual(first, { items: [{ id: setId }], next_cursor: setId });
+  const last = await service.list(principal, { state: "ACTIVE", limit: "1", before: first.next_cursor });
+  assert.deepEqual(last, { items: [{ id: olderId }], next_cursor: null });
+});
+
 function snapshotDatabase(savedExamples, matcherOptions={digitLength:10}){
   const client={query:async sql=>{
     if(sql.includes("FROM rule_sets s"))return{rows:[{
