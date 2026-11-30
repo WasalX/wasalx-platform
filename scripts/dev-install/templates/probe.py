@@ -11,9 +11,13 @@ import subprocess
 
 def verify_env(path, expected, private_umask):
     info = path.lstat()
-    if (path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode)
-            or stat.S_IMODE(info.st_mode) != 0o666 & ~private_umask or info.st_nlink != 1
-            or hashlib.sha256(path.read_bytes()).hexdigest() != expected):
+    if (
+        path.resolve(strict=True) != path
+        or not stat.S_ISREG(info.st_mode)
+        or stat.S_IMODE(info.st_mode) != 0o666 & ~private_umask
+        or info.st_nlink != 1
+        or hashlib.sha256(path.read_bytes()).hexdigest() != expected
+    ):
         raise SystemExit("installed environment identity mismatch")
 
 
@@ -21,7 +25,9 @@ def capture(repo, argv, environment, seconds):
     # GNU timeout signals the process group, including the native lock owner.
     result = subprocess.run(
         ["timeout", "-k", "5s", f"{seconds}s", *argv],
-        cwd=repo, env=environment, stdin=subprocess.DEVNULL,
+        cwd=repo,
+        env=environment,
+        stdin=subprocess.DEVNULL,
     )
     status = result.returncode
     if status in (124, -9, 137):
@@ -50,13 +56,26 @@ def main():
         "WASALX_CANDIDATE_SHA": run["commit"],
         "WASALX_CANDIDATE_TREE": run["tree"],
     }
-    capture(repo, [
-        "node", "scripts/release/installer-stages.mjs", "preflight",
-        "--env-file", str(original), "--project-name", identity["project"],
-        "--capture-dev-preimages", str(support / "private/preimages.json"),
-        "--dev-review-origin", identity["portal_origin"],
-        "--dev-review-identity-origin", identity["identity_origin"],
-    ], environment, identity["probe_seconds"])
+    capture(
+        repo,
+        [
+            "node",
+            "scripts/release/installer-stages.mjs",
+            "preflight",
+            "--env-file",
+            str(original),
+            "--project-name",
+            identity["project"],
+            "--capture-dev-preimages",
+            str(support / "private/preimages.json"),
+            "--dev-review-origin",
+            identity["portal_origin"],
+            "--dev-review-identity-origin",
+            identity["identity_origin"],
+        ],
+        environment,
+        identity["probe_seconds"],
+    )
     verify_env(original, run["env_sha256"], private_umask)
 
 

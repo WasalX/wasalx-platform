@@ -43,9 +43,13 @@ PARTITION = re.compile(
     r"|^\s*test\.skip\((?:!?[^\n]*\.includes\(testInfo\.project\.name\)|"
     r"testInfo\.project\.name\s*[!=]==|!ready,\s*['\"]Requires the hosted signed-in platform fixture)"
 )
-EXPRESSION_TOKEN = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|//[^\n]*|/\*[\s\S]*?\*/|[()\[\]{},;]""")
+EXPRESSION_TOKEN = re.compile(
+    r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|//[^\n]*|/\*[\s\S]*?\*/|[()\[\]{},;]"""
+)
 RETRIES = re.compile(r"\bretries['\"]?\s*:")
-TIMEOUT = re.compile(r"(\b(?:test|testInfo|t)\.setTimeout\s*\(|\btimeout\s*:\s*)([\d_]+)")
+TIMEOUT = re.compile(
+    r"(\b(?:test|testInfo|t)\.setTimeout\s*\(|\btimeout\s*:\s*)([\d_]+)"
+)
 CALL_START = re.compile(r"\s*\(")
 COUNT = re.compile(r"\d(?:_?\d)*")
 QUEUE_ENTRY = """
@@ -181,14 +185,21 @@ def pr_snapshot(endpoint, number):
         or not 0 <= count <= 3000
     ):
         raise ValueError(f"PR #{number} has no complete changed-file snapshot")
-    return commit_sha(pr["head"]["sha"]), pr["base"]["ref"], commit_sha(pr["base"]["sha"]), count
+    return (
+        commit_sha(pr["head"]["sha"]),
+        pr["base"]["ref"],
+        commit_sha(pr["base"]["sha"]),
+        count,
+    )
 
 
 def changed_files(endpoint, number, head, branch):
     snapshot = pr_snapshot(endpoint, number)
     live_head, live_branch, _, count = snapshot
     if live_head != head or live_branch != branch:
-        raise ValueError(f"PR #{number} no longer matches the event's head or target branch")
+        raise ValueError(
+            f"PR #{number} no longer matches the event's head or target branch"
+        )
     pages = github("--paginate", "--slurp", f"{endpoint}/files?per_page=100")
     files = [file for page in pages for file in page]
     paths = {file["filename"] for file in files}
@@ -217,7 +228,9 @@ def patch_lines(file):
     additions, deletions = file["additions"], file["deletions"]
     if type(additions) is not int or type(deletions) is not int:
         raise ValueError("Invalid test diff counts")
-    hunks = [hunk.split("\n") for hunk in re.split(r"(?m)^@@ [^\n]*\n", file["patch"])[1:]]
+    hunks = [
+        hunk.split("\n") for hunk in re.split(r"(?m)^@@ [^\n]*\n", file["patch"])[1:]
+    ]
     added = [line[1:] for hunk in hunks for line in hunk if line.startswith("+")]
     removed = [line[1:] for hunk in hunks for line in hunk if line.startswith("-")]
     if len(added) != additions or len(removed) != deletions:
@@ -235,7 +248,9 @@ def test_review_paths(files):
         if status in {"removed", "renamed"} and TEST_FILE.search(old):
             paths.update({old, path})
         config = PLAYWRIGHT_CONFIG.fullmatch(path)
-        if status == "removed" or not (config or TEST_FILE.search(path) or path.startswith("tests/e2e/")):
+        if status == "removed" or not (
+            config or TEST_FILE.search(path) or path.startswith("tests/e2e/")
+        ):
             continue
         patch = patch_lines(file) if file.get("patch") and status != "changed" else None
         # Bind the path to the review when GitHub does not supply a complete patch.
@@ -244,7 +259,10 @@ def test_review_paths(files):
             continue
         added, removed, hunks = patch
         old_tests = declarations(removed)
-        if any(weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests) for hunk in hunks):
+        if any(
+            weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)
+            for hunk in hunks
+        ):
             paths.add(path)
         removed_checks[path] = old_tests + assertions(removed)
         new_checks.update(declarations(added) + assertions(added))
@@ -258,22 +276,29 @@ def test_review_paths(files):
 
 def assertions(lines):
     return Counter(
-        re.sub(r"\s+", "", line[match.start():])
-        for line in lines if not line.lstrip().startswith(("//", "#", "*"))
+        re.sub(r"\s+", "", line[match.start() :])
+        for line in lines
+        if not line.lstrip().startswith(("//", "#", "*"))
         for match in ASSERTION.finditer(line)
     )
 
 
 def declaration_key(match):
-    return ("test", next(value for value in (
-        match["title"], match["method"], match["bats"], match["tofu"]
-    ) if value is not None))
+    return (
+        "test",
+        next(
+            value
+            for value in (match["title"], match["method"], match["bats"], match["tofu"])
+            if value is not None
+        ),
+    )
 
 
 def declarations(lines):
     return Counter(
         declaration_key(match)
-        for line in lines if not line.lstrip().startswith(("//", "#", "*"))
+        for line in lines
+        if not line.lstrip().startswith(("//", "#", "*"))
         for match in TEST_DECLARATION.finditer(line)
     )
 
@@ -286,7 +311,7 @@ def expression(source, start):
             depth += 1
         elif value in {")", "]", "}", ",", ";"}:
             if depth == 0:
-                return source[start:token.start()].strip()
+                return source[start : token.start()].strip()
             if value in {")", "]", "}"}:
                 depth -= 1
     return source[start:].strip()
@@ -311,7 +336,7 @@ def disabled(source):
     for match in DISABLE_TEST.finditer(source):
         row = source.count("\n", 0, match.start())
         line_start = source.rfind("\n", 0, match.start()) + 1
-        prefix = source[line_start:match.start()]
+        prefix = source[line_start : match.start()]
         if prefix.lstrip().startswith(("//", "#", "*")):
             continue
         start = match.end()
@@ -323,7 +348,11 @@ def disabled(source):
                 continue
             start = call.end()
         condition = prefix.strip() if re.match(r"\s*if\b", prefix) else ""
-        guards = python_skip_guards(source[:line_start], prefix) if match["python_skip"] else ()
+        guards = (
+            python_skip_guards(source[:line_start], prefix)
+            if match["python_skip"]
+            else ()
+        )
         yield (guards, condition, match[0], expression(source, start)), row
 
 
@@ -338,7 +367,11 @@ def partition_rows(lines, old_tests):
             indent = None
         header = TEST_DECLARATION.search(content)
         if header and (header.start() == 0 or PARTITION.match(content)):
-            indent = width if line.startswith("+") and declaration_key(header) not in old_tests else None
+            indent = (
+                width
+                if line.startswith("+") and declaration_key(header) not in old_tests
+                else None
+            )
         if indent is not None and PARTITION.match(content):
             yield row
 
@@ -357,8 +390,10 @@ def retries_increased(before, after):
         old = list((before_counts - after_counts).elements())
         new = list((after_counts - before_counts).elements())
     return any(
-        prior != value and (
-            not COUNT.fullmatch(prior) or not COUNT.fullmatch(value)
+        prior != value
+        and (
+            not COUNT.fullmatch(prior)
+            or not COUNT.fullmatch(value)
             or int(value.replace("_", "")) > int(prior.replace("_", ""))
         )
         for prior, value in zip(old, new)
@@ -368,8 +403,11 @@ def retries_increased(before, after):
 def timeouts(lines, config):
     return sorted(
         int(number.replace("_", ""))
-        for line in lines for name, number in TIMEOUT.findall(line)
-        if config or name.startswith(("test", "t.")) or re.search(r"\b(?:test|it)\(", line)
+        for line in lines
+        for name, number in TIMEOUT.findall(line)
+        if config
+        or name.startswith(("test", "t."))
+        or re.search(r"\b(?:test|it)\(", line)
     )
 
 
@@ -440,7 +478,11 @@ def check(event_name, event, repository, ref, candidate, base):
     }
     test_paths = test_review_paths(files)
     if test_paths:
-        print("Test changes requiring independent review:", ", ".join(sorted(test_paths)), flush=True)
+        print(
+            "Test changes requiring independent review:",
+            ", ".join(sorted(test_paths)),
+            flush=True,
+        )
         critical.update(test_paths)
     if not critical:
         print(f"PR #{number} changes no listed critical paths.")

@@ -27,13 +27,17 @@ from urllib.response import addinfourl
 
 
 HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("pull_agent", HERE / "templates/pull-agent.py")
+spec = importlib.util.spec_from_file_location(
+    "pull_agent", HERE / "templates/pull-agent.py"
+)
 agent = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agent)
 spec = importlib.util.spec_from_file_location("render", HERE / "render.py")
 render = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(render)
-spec = importlib.util.spec_from_file_location("bundle_stager", HERE.parent / "release/installer-hosted-bundles.py")
+spec = importlib.util.spec_from_file_location(
+    "bundle_stager", HERE.parent / "release/installer-hosted-bundles.py"
+)
 stager = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stager)
 COMMIT, TREE, TAG, MOVED = "1" * 40, "2" * 40, "v1.2.3-rc.1", "4" * 40
@@ -44,17 +48,34 @@ CATALOG = json.loads((HERE.parents[1] / "release/installer-images.json").read_by
 PUBLISHER = f"https://github.com/{agent.REPO}/.github/workflows/branch-image.yml@refs/heads/main"
 IMAGES = {
     image["id"]: {
-        "image": image["id"], "commit": COMMIT, "tree": TREE, "platform": "linux/amd64",
-        "verified": True, "status": "published", "digest": PRODUCT_DIGEST, "configDigest": PRODUCT_DIGEST,
-        "inspection": {"configDigest": PRODUCT_DIGEST}, "workflow": PUBLISHER,
+        "image": image["id"],
+        "commit": COMMIT,
+        "tree": TREE,
+        "platform": "linux/amd64",
+        "verified": True,
+        "status": "published",
+        "digest": PRODUCT_DIGEST,
+        "configDigest": PRODUCT_DIGEST,
+        "inspection": {"configDigest": PRODUCT_DIGEST},
+        "workflow": PUBLISHER,
         "pullReference": f"{agent.PRODUCT_PREFIX}{image['id']}@{PRODUCT_DIGEST}",
     }
     for image in CATALOG["images"]
 }
 PRODUCT_REFS = [image["pullReference"] for image in IMAGES.values()]
-RAW = json.dumps({"schemaVersion": 1, "repository": agent.REPO, "platform": "linux/amd64",
-                  "commit": COMMIT, "tree": TREE, "publicationComplete": True, "pending": {},
-                  "images": IMAGES, "verifiedProvenance": [PRODUCT_DIGEST]}).encode()
+RAW = json.dumps(
+    {
+        "schemaVersion": 1,
+        "repository": agent.REPO,
+        "platform": "linux/amd64",
+        "commit": COMMIT,
+        "tree": TREE,
+        "publicationComplete": True,
+        "pending": {},
+        "images": IMAGES,
+        "verifiedProvenance": [PRODUCT_DIGEST],
+    }
+).encode()
 DIGEST = "sha256:" + sha256(RAW).hexdigest()
 RELEASE_AUTHOR = {"login": "github-actions[bot]", "type": "Bot"}
 
@@ -81,44 +102,95 @@ class PublicAPI:
         self.requests.append(request)
         url = urlsplit(request.full_url)
         if self.limit:
-            raise HTTPError(request.full_url, 429, "limit", {"Retry-After": "2700"}, None)
+            raise HTTPError(
+                request.full_url, 429, "limit", {"Retry-After": "2700"}, None
+            )
         if url.netloc == "github.com":
             assert not request.has_header("Authorization")
             assert url.path.endswith(f"/{self.tag}/{agent.ASSET}")
             return Reply(self.raw)
         if url.netloc != "api.github.com":
             if url.path == "/token":
-                assert url.netloc == "ghcr.io" and not request.has_header("Authorization")
+                assert url.netloc == "ghcr.io" and not request.has_header(
+                    "Authorization"
+                )
                 return Reply(b'{"token":"fixture"}')
             assert request.get_method() == "HEAD" and "/manifests/sha256:" in url.path
             if url.netloc == "ghcr.io":
                 if request.get_header("Authorization") is None:
                     raise HTTPError(request.full_url, 401, "", {}, None)
                 assert request.get_header("Authorization") == "Bearer fixture"
-                return Reply(b"", {} if "/portal/" in url.path else {"Content-Type": agent.MEDIA_TYPES[2]})
-            return Reply(b"", {"Content-Type": "application/vnd.oci.image.index.v1+json"})
+                return Reply(
+                    b"",
+                    {}
+                    if "/portal/" in url.path
+                    else {"Content-Type": agent.MEDIA_TYPES[2]},
+                )
+            return Reply(
+                b"", {"Content-Type": "application/vnd.oci.image.index.v1+json"}
+            )
         assert not request.has_header("Authorization")
         path = url.path.removeprefix("/repos/" + agent.REPO)
         headers = {"X-RateLimit-Remaining": "40", "ETag": '"listing"'}
         if path == "/releases":
             if request.get_header("If-none-match"):
                 raise HTTPError(request.full_url, 304, "", headers, None)
-            value = [{"tag_name": self.tag, "prerelease": True, "draft": False, "author": self.author, "assets": [
-                {"name": agent.ASSET, "state": "uploaded", "digest": self.digest}]}]
+            value = [
+                {
+                    "tag_name": self.tag,
+                    "prerelease": True,
+                    "draft": False,
+                    "author": self.author,
+                    "assets": [
+                        {
+                            "name": agent.ASSET,
+                            "state": "uploaded",
+                            "digest": self.digest,
+                        }
+                    ],
+                }
+            ]
         elif path == f"/git/ref/tags/{self.tag}":
-            value = {"ref": f"refs/tags/{self.tag}", "object": {"sha": "3" * 40, "type": "tag"}}
+            value = {
+                "ref": f"refs/tags/{self.tag}",
+                "object": {"sha": "3" * 40, "type": "tag"},
+            }
         elif path == f"/git/tags/{'3' * 40}":
             value = {"sha": "3" * 40, "object": {"sha": self.commit, "type": "commit"}}
         elif path == f"/compare/{self.commit}...main":
-            value = {"status": self.status, "base_commit": {"sha": self.commit, "commit": {"tree": {"sha": TREE}}}}
+            value = {
+                "status": self.status,
+                "base_commit": {"sha": self.commit, "commit": {"tree": {"sha": TREE}}},
+            }
         elif path == "/actions/workflows/ci.yml/runs":
-            assert url.query == f"head_sha={self.commit}&status=success&per_page=10&event=push&branch=main"
-            value = {"workflow_runs": [{"head_sha": self.commit, "status": "completed", "conclusion": "success",
-                                       "id": 1, "run_attempt": 1, "head_branch": "main",
-                                       "head_repository": {"full_name": agent.REPO}, "event": "push"}]}
+            assert (
+                url.query
+                == f"head_sha={self.commit}&status=success&per_page=10&event=push&branch=main"
+            )
+            value = {
+                "workflow_runs": [
+                    {
+                        "head_sha": self.commit,
+                        "status": "completed",
+                        "conclusion": "success",
+                        "id": 1,
+                        "run_attempt": 1,
+                        "head_branch": "main",
+                        "head_repository": {"full_name": agent.REPO},
+                        "event": "push",
+                    }
+                ]
+            }
         elif path == "/actions/runs/1/attempts/1/jobs":
-            value = {"jobs": [{"name": "publish / Image digest manifest", "head_sha": self.commit,
-                               "conclusion": "success"}]}
+            value = {
+                "jobs": [
+                    {
+                        "name": "publish / Image digest manifest",
+                        "head_sha": self.commit,
+                        "conclusion": "success",
+                    }
+                ]
+            }
         elif path in {"/contents/compose.yaml", "/contents/compose.full.yaml"}:
             assert url.query == f"ref={COMMIT}"
             assert request.get_header("Accept") == "application/vnd.github.raw+json"
@@ -130,19 +202,33 @@ class PublicAPI:
 
 class RegistryStagingTest(unittest.TestCase):
     def setUp(self):
-        manifest = json.dumps({"mediaType": "application/vnd.oci.image.manifest.v1+json",
-                               "config": {"digest": PRODUCT_DIGEST}}).encode()
+        manifest = json.dumps(
+            {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "config": {"digest": PRODUCT_DIGEST},
+            }
+        ).encode()
         self.digest = "sha256:" + sha256(manifest).hexdigest()
         self.objects = {("manifests", self.digest): manifest}
         self.referrers = {}
         bundle_type = "application/vnd.dev.sigstore.bundle.v0.3+json"
-        for predicate in ("https://sigstore.dev/cosign/sign/v1", "https://slsa.dev/provenance/v0.2"):
-            payload = base64.b64encode(json.dumps({"predicateType": predicate}).encode()).decode()
+        for predicate in (
+            "https://sigstore.dev/cosign/sign/v1",
+            "https://slsa.dev/provenance/v0.2",
+        ):
+            payload = base64.b64encode(
+                json.dumps({"predicateType": predicate}).encode()
+            ).decode()
             blob = json.dumps({"dsseEnvelope": {"payload": payload}}).encode()
             blob_digest = "sha256:" + sha256(blob).hexdigest()
             self.objects["blobs", blob_digest] = blob
-            referrer = json.dumps({"artifactType": bundle_type, "subject": {"digest": self.digest},
-                                   "layers": [{"digest": blob_digest}]}).encode()
+            referrer = json.dumps(
+                {
+                    "artifactType": bundle_type,
+                    "subject": {"digest": self.digest},
+                    "layers": [{"digest": blob_digest}],
+                }
+            ).encode()
             referrer_digest = "sha256:" + sha256(referrer).hexdigest()
             self.objects["manifests", referrer_digest] = referrer
             self.referrers[predicate] = {"digest": referrer_digest}
@@ -159,12 +245,18 @@ class RegistryStagingTest(unittest.TestCase):
             else:
                 kind, reference = path.rsplit("/", 2)[-2:]
                 if kind == "referrers":
-                    body = json.dumps({"manifests": list(self.referrers.values())}).encode()
+                    body = json.dumps(
+                        {"manifests": list(self.referrers.values())}
+                    ).encode()
                 elif kind == "blobs" and redirect_host:
                     status, body = 307, b""
-                    headers["location"] = f"https://{redirect_host}/download/{reference}"
+                    headers["location"] = (
+                        f"https://{redirect_host}/download/{reference}"
+                    )
                 else:
-                    body = self.objects["blobs" if kind == "download" else kind, reference]
+                    body = self.objects[
+                        "blobs" if kind == "download" else kind, reference
+                    ]
             response = addinfourl(io.BytesIO(body), headers, request.full_url, status)
             response.msg = "fixture"
             return response
@@ -175,17 +267,34 @@ class RegistryStagingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "images-manifest.json"
             path.write_text(json.dumps(inventory), encoding="utf-8")
-            with patch.object(stager.urllib.request.HTTPSHandler, "https_open", autospec=True, side_effect=https_open):
+            with patch.object(
+                stager.urllib.request.HTTPSHandler,
+                "https_open",
+                autospec=True,
+                side_effect=https_open,
+            ):
                 stager.stage_hosted_bundles(path, {})
         return requests
 
     def test_blob_redirects_keep_authorization_only_on_the_registry_host(self):
-        for host, expected in (("ghcr.io", "Bearer fixture"), ("ghcr.io:443", "Bearer fixture"),
-                               ("download.example.test", None), ("ghcr.io:8443", None)):
+        for host, expected in (
+            ("ghcr.io", "Bearer fixture"),
+            ("ghcr.io:443", "Bearer fixture"),
+            ("download.example.test", None),
+            ("ghcr.io:8443", None),
+        ):
             with self.subTest(host=host):
                 requests = self.stage_fixture(redirect_host=host)
-                blob_headers = {req.get_header("Authorization") for req in requests if "/blobs/" in req.full_url}
-                download_headers = {req.get_header("Authorization") for req in requests if "/download/" in req.full_url}
+                blob_headers = {
+                    req.get_header("Authorization")
+                    for req in requests
+                    if "/blobs/" in req.full_url
+                }
+                download_headers = {
+                    req.get_header("Authorization")
+                    for req in requests
+                    if "/download/" in req.full_url
+                }
                 self.assertEqual(blob_headers, {"Bearer fixture"})
                 self.assertEqual(download_headers, {expected})
 
@@ -193,7 +302,9 @@ class RegistryStagingTest(unittest.TestCase):
         for predicate in list(self.referrers):
             with self.subTest(missing=predicate), patch.dict(self.referrers):
                 del self.referrers[predicate]
-                with self.assertRaisesRegex(ValueError, "^Signature and provenance bundles required$"):
+                with self.assertRaisesRegex(
+                    ValueError, "^Signature and provenance bundles required$"
+                ):
                     self.stage_fixture()
 
     def test_staging_rejects_mismatched_oci_object_digest(self):
@@ -208,7 +319,9 @@ class RegistryStagingTest(unittest.TestCase):
         reply = Reply(raw)
         reply.status = 200
         opener.open.return_value = reply
-        self.assertEqual(stager.registry_bytes(opener, request, "wasalx/portal", {}), raw)
+        self.assertEqual(
+            stager.registry_bytes(opener, request, "wasalx/portal", {}), raw
+        )
         reply = Reply(raw + b"x")
         reply.status = 200
         opener.open.return_value = reply
@@ -216,12 +329,25 @@ class RegistryStagingTest(unittest.TestCase):
             stager.registry_bytes(opener, request, "wasalx/portal", {})
 
     def test_redacted_request_errors_identify_http_status_and_read_phase(self):
-        request = Request("https://ghcr.io/token?scope=synthetic-private-value",
-                          headers={"Authorization": "Bearer fixture-value"})
+        request = Request(
+            "https://ghcr.io/token?scope=synthetic-private-value",
+            headers={"Authorization": "Bearer fixture-value"},
+        )
         for response_error, expected in (
-            (HTTPError("https://example.invalid/?signed=fixture-value", 429, "fixture-value", {}, None),
-             "phase=headers http_status=429"),
-            (URLError(ConnectionResetError(104, "fixture-value")), "phase=headers socket_error=ConnectionResetError errno=104"),
+            (
+                HTTPError(
+                    "https://example.invalid/?signed=fixture-value",
+                    429,
+                    "fixture-value",
+                    {},
+                    None,
+                ),
+                "phase=headers http_status=429",
+            ),
+            (
+                URLError(ConnectionResetError(104, "fixture-value")),
+                "phase=headers socket_error=ConnectionResetError errno=104",
+            ),
             (None, "phase=body socket_error=TimeoutError"),
         ):
             with self.subTest(expected=expected):
@@ -237,10 +363,16 @@ class RegistryStagingTest(unittest.TestCase):
                 with self.assertRaises(stager.RegistryRequestError) as failed:
                     stager.registry_bytes(opener, request, "wasalx/portal", timings)
                 reason = str(failed.exception)
-                self.assertRegex(reason, r"^GET /token repo=wasalx/portal " + expected + r" elapsed_ms=\d+$")
+                self.assertRegex(
+                    reason,
+                    r"^GET /token repo=wasalx/portal " + expected + r" elapsed_ms=\d+$",
+                )
                 self.assertNotIn("fixture-value", reason)
                 self.assertNotIn("synthetic-private-value", reason)
-                self.assertEqual(timings["token"][0][1], 429 if isinstance(response_error, HTTPError) else None)
+                self.assertEqual(
+                    timings["token"][0][1],
+                    429 if isinstance(response_error, HTTPError) else None,
+                )
                 opener.open.assert_called_once_with(request, timeout=30)
 
 
@@ -250,22 +382,29 @@ class PullTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.work = Path(temporary.name)
         self.key = self.work / "key"
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", self.key], check=True)
+        subprocess.run(
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", self.key], check=True
+        )
         self.directory = self.work / "handover-outbox"
         self.outbox = agent.Outbox(self.directory, self.key)
         self.fake = PublicAPI()
         self.trusted_root = self.work / "trusted_root.json"
         original_root = b'{"root":"original"}'
         self.trusted_root.write_bytes(original_root)
-        self.config = {"mode": "report", "cosign": "/example/cosign",
-                       "trusted_root": str(self.trusted_root),
-                       "trusted_root_sha256": sha256(original_root).hexdigest()}
+        self.config = {
+            "mode": "report",
+            "cosign": "/example/cosign",
+            "trusted_root": str(self.trusted_root),
+            "trusted_root_sha256": sha256(original_root).hexdigest(),
+        }
 
     def tick(self):
         agent.tick(agent.GitHub(self.fake.open), self.outbox, self.work)
 
     def make_offer(self, tag=TAG):
-        return agent.handover(agent.GitHub(self.fake.open), tag, COMMIT, TREE, DIGEST, PRODUCT_REFS)
+        return agent.handover(
+            agent.GitHub(self.fake.open), tag, COMMIT, TREE, DIGEST, PRODUCT_REFS
+        )
 
     def records(self):
         return sorted(self.directory.glob("*.json"))
@@ -274,8 +413,11 @@ class PullTest(unittest.TestCase):
         path = self.work / "config"
         path.write_text(json.dumps(config))
         args = ["pull-agent", "--config", str(path), "--key", str(key or self.key)]
-        with (patch.object(agent, "GitHub", return_value=agent.GitHub(self.fake.open)),
-              patch.dict(os.environ, {"STATE_DIRECTORY": str(self.work)}), patch("sys.argv", args)):
+        with (
+            patch.object(agent, "GitHub", return_value=agent.GitHub(self.fake.open)),
+            patch.dict(os.environ, {"STATE_DIRECTORY": str(self.work)}),
+            patch("sys.argv", args),
+        ):
             return agent.main()
 
     def test_verified_handover_without_image_blob_downloads(self):
@@ -286,23 +428,47 @@ class PullTest(unittest.TestCase):
         self.assertEqual(verify.call_args.args[1:3], (COMMIT, TREE))
         self.assertEqual(len(self.records()), 1)
         record = json.loads(self.records()[0].read_bytes())
-        self.assertEqual((record["tag"], record["commit"], record["tree"], record["release_asset_digest"]),
-                         (TAG, COMMIT, TREE, DIGEST))
+        self.assertEqual(
+            (
+                record["tag"],
+                record["commit"],
+                record["tree"],
+                record["release_asset_digest"],
+            ),
+            (TAG, COMMIT, TREE, DIGEST),
+        )
         self.assertNotIn("nightly", record)
         self.assertEqual(record["counts"], {"product": 21, "compose": 1})
-        self.assertEqual([row["ref"] for row in record["refs"]], sorted(PRODUCT_REFS + [COMPOSE_REF]))
+        self.assertEqual(
+            [row["ref"] for row in record["refs"]], sorted(PRODUCT_REFS + [COMPOSE_REF])
+        )
         by_ref = {row["ref"]: row for row in record["refs"]}
-        self.assertEqual(by_ref[COMPOSE_REF]["mediaType"], "application/vnd.oci.image.index.v1+json")
-        self.assertIsNone(by_ref[f"{agent.PRODUCT_PREFIX}portal@{PRODUCT_DIGEST}"]["mediaType"])
-        self.assertEqual(by_ref[f"{agent.PRODUCT_PREFIX}control-api@{PRODUCT_DIGEST}"]["mediaType"], agent.MEDIA_TYPES[2])
+        self.assertEqual(
+            by_ref[COMPOSE_REF]["mediaType"], "application/vnd.oci.image.index.v1+json"
+        )
+        self.assertIsNone(
+            by_ref[f"{agent.PRODUCT_PREFIX}portal@{PRODUCT_DIGEST}"]["mediaType"]
+        )
+        self.assertEqual(
+            by_ref[f"{agent.PRODUCT_PREFIX}control-api@{PRODUCT_DIGEST}"]["mediaType"],
+            agent.MEDIA_TYPES[2],
+        )
         self.assertFalse(any("/blobs/" in req.full_url for req in self.fake.requests))
-        self.assertTrue(any(req.get_header("If-none-match") == '"listing"' for req in self.fake.requests))
+        self.assertTrue(
+            any(
+                req.get_header("If-none-match") == '"listing"'
+                for req in self.fake.requests
+            )
+        )
 
     def test_rc_tag_at_consumer_limits_creates_receipt(self):
         self.fake.tag = f"v{'a' * 108}-rc.{'b' * 16}"
         with patch.object(agent, "verify", return_value=PRODUCT_REFS):
             self.tick()
-        self.assertEqual([json.loads(path.read_bytes())["tag"] for path in self.records()], [self.fake.tag])
+        self.assertEqual(
+            [json.loads(path.read_bytes())["tag"] for path in self.records()],
+            [self.fake.tag],
+        )
         self.assertEqual(self.outbox.seq, 1)
 
     def test_oversized_rc_tags_leave_receipt_chain_unchanged(self):
@@ -316,7 +482,9 @@ class PullTest(unittest.TestCase):
                 with patch.object(agent.subprocess, "check_output") as sign:
                     self.tick()
                 sign.assert_not_called()
-                self.assertEqual([path.read_bytes() for path in self.records()], records)
+                self.assertEqual(
+                    [path.read_bytes() for path in self.records()], records
+                )
                 self.assertEqual((self.outbox.seq, self.outbox.last), (seq, last))
 
     def test_handover_normalizes_and_sorts_unique_compose_refs(self):
@@ -333,10 +501,18 @@ class PullTest(unittest.TestCase):
         )
         offer = self.make_offer()
         self.assertEqual(offer["counts"], {"product": 21, "compose": 4})
-        self.assertEqual([row["ref"] for row in offer["refs"]], sorted([
-            *PRODUCT_REFS, COMPOSE_REF, f"postgres@{second_digest}",
-            f"quay.io/vendor/image@{COMPOSE_DIGEST}", f"vendor/image@{COMPOSE_DIGEST}",
-        ]))
+        self.assertEqual(
+            [row["ref"] for row in offer["refs"]],
+            sorted(
+                [
+                    *PRODUCT_REFS,
+                    COMPOSE_REF,
+                    f"postgres@{second_digest}",
+                    f"quay.io/vendor/image@{COMPOSE_DIGEST}",
+                    f"vendor/image@{COMPOSE_DIGEST}",
+                ]
+            ),
+        )
 
     def test_discovery_refuses_mismatched_refs_and_tree_identity(self):
         tag_ref = {"ref": f"refs/tags/{TAG}", "object": {"type": "tag", "sha": TREE}}
@@ -346,48 +522,87 @@ class PullTest(unittest.TestCase):
                 agent.object_sha(value)
         for reason, responses in (
             ("wrong ref", [tag_ref | {"ref": "refs/tags/elsewhere"}, detail]),
-            ("unsupported object", [tag_ref | {"object": {"type": "tree", "sha": TREE}}, detail]),
+            (
+                "unsupported object",
+                [tag_ref | {"object": {"type": "tree", "sha": TREE}}, detail],
+            ),
             ("wrong annotation", [tag_ref, detail | {"sha": MOVED}]),
-            ("too many annotations", [tag_ref] + [detail | {"object": tag_ref["object"]}] * 3),
+            (
+                "too many annotations",
+                [tag_ref] + [detail | {"object": tag_ref["object"]}] * 3,
+            ),
         ):
             with self.subTest(reason=reason), self.assertRaises(agent.Pending):
                 agent.tag_commit(Mock(json=Mock(side_effect=responses)), TAG)
-        compared = {"status": "ahead", "base_commit": {"sha": MOVED, "commit": {"tree": {"sha": TREE}}}}
+        compared = {
+            "status": "ahead",
+            "base_commit": {"sha": MOVED, "commit": {"tree": {"sha": TREE}}},
+        }
         with self.assertRaises(agent.Pending):
             agent.main_tree(Mock(json=Mock(return_value=compared)), COMMIT)
 
     def test_discovery_refuses_unbound_run_and_job_metadata(self):
-        run = {"id": 2, "run_attempt": 4, "head_sha": COMMIT, "status": "completed", "conclusion": "success",
-               "head_repository": {"full_name": agent.REPO}, "event": "push", "head_branch": "main"}
-        job = {"name": "publish / Image digest manifest", "head_sha": COMMIT, "conclusion": "success"}
+        run = {
+            "id": 2,
+            "run_attempt": 4,
+            "head_sha": COMMIT,
+            "status": "completed",
+            "conclusion": "success",
+            "head_repository": {"full_name": agent.REPO},
+            "event": "push",
+            "head_branch": "main",
+        }
+        job = {
+            "name": "publish / Image digest manifest",
+            "head_sha": COMMIT,
+            "conclusion": "success",
+        }
         cases = (
             (run | {"head_repository": {"full_name": "fixture/foreign"}}, [job]),
-            (run | {"id": 0}, [job]), (run | {"run_attempt": True}, [job]),
-            (run, [job, job]), (run, [job | {"name": "other"}]),
-            (run, [job | {"head_sha": MOVED}]), (run, [job | {"conclusion": "failure"}]),
+            (run | {"id": 0}, [job]),
+            (run | {"run_attempt": True}, [job]),
+            (run, [job, job]),
+            (run, [job | {"name": "other"}]),
+            (run, [job | {"head_sha": MOVED}]),
+            (run, [job | {"conclusion": "failure"}]),
         )
         for row, jobs in cases:
             with self.subTest(run=row, jobs=jobs), self.assertRaises(agent.Pending):
-                api = Mock(json=Mock(side_effect=[{"workflow_runs": [row]}, {"jobs": jobs}]))
+                api = Mock(
+                    json=Mock(side_effect=[{"workflow_runs": [row]}, {"jobs": jobs}])
+                )
                 agent.require_main_publication(api, COMMIT)
 
     def test_discovery_skips_unavailable_or_ambiguous_release_assets(self):
         asset = {"name": agent.ASSET, "state": "uploaded", "digest": DIGEST}
         for label, assets in (
-            ("ambiguous", [asset, asset]), ("wrong name", [asset | {"name": "other.json"}]),
-            ("not uploaded", [asset | {"state": "pending"}]), ("invalid digest", [asset | {"digest": "bad"}]),
+            ("ambiguous", [asset, asset]),
+            ("wrong name", [asset | {"name": "other.json"}]),
+            ("not uploaded", [asset | {"state": "pending"}]),
+            ("invalid digest", [asset | {"digest": "bad"}]),
         ):
             with self.subTest(label=label):
                 self.assertIsNone(agent.release_asset({"assets": assets}))
-        release = {"tag_name": TAG, "prerelease": True, "draft": False, "author": RELEASE_AUTHOR, "assets": [asset]}
+        release = {
+            "tag_name": TAG,
+            "prerelease": True,
+            "draft": False,
+            "author": RELEASE_AUTHOR,
+            "assets": [asset],
+        }
         for change in ({"prerelease": False}, {"draft": True}, {"assets": []}):
-            with (self.subTest(change=change),
-                  patch.object(agent, "cache_releases", return_value=[release | change]),
-                  patch.object(agent, "tag_commit") as tag_commit):
+            with (
+                self.subTest(change=change),
+                patch.object(agent, "cache_releases", return_value=[release | change]),
+                patch.object(agent, "tag_commit") as tag_commit,
+            ):
                 self.tick()
                 tag_commit.assert_not_called()
-        with (patch.object(agent, "cache_releases", return_value=[release]),
-              patch.object(agent, "tag_commit") as tag_commit, self.assertRaises(agent.RateLimit)):
+        with (
+            patch.object(agent, "cache_releases", return_value=[release]),
+            patch.object(agent, "tag_commit") as tag_commit,
+            self.assertRaises(agent.RateLimit),
+        ):
             api = agent.GitHub(self.fake.open)
             api.remaining = 12
             agent.tick(api, self.outbox, self.work)
@@ -401,7 +616,11 @@ class PullTest(unittest.TestCase):
             ("https://github.com/fixture", "https://example.test/fixture"),
         ):
             with self.subTest(source=source, target=target):
-                self.assertIsNone(agent.AssetRedirect().redirect_request(Request(source), None, 302, "", {}, target))
+                self.assertIsNone(
+                    agent.AssetRedirect().redirect_request(
+                        Request(source), None, 302, "", {}, target
+                    )
+                )
         opener = Mock(return_value=Reply(b"x" * (2**20 + 1)))
         api = agent.GitHub(opener)
         api.remaining = 0
@@ -415,17 +634,45 @@ class PullTest(unittest.TestCase):
         with self.assertRaises(agent.Pending):
             api.request("/fixture")
         with self.assertRaises(ValueError):
-            agent.cache_releases(Mock(request=Mock(return_value=(b"{}", None))), self.work)
+            agent.cache_releases(
+                Mock(request=Mock(return_value=(b"{}", None))), self.work
+            )
 
     def test_registry_hints_require_known_registry_valid_digest_and_token(self):
         good = {"Content-Type": agent.MEDIA_TYPES[0]}
         cases = (
-            ("unknown registry", f"example.test/image@{COMPOSE_DIGEST}", [Reply(b"", good)], 0),
-            ("mismatched digest", COMPOSE_REF, [Reply(b"", good | {"Docker-Content-Digest": PRODUCT_DIGEST})], 1),
-            ("invalid token", COMPOSE_REF, [HTTPError("https://example.test", 401, "", {}, None),
-                                          Reply(b'{"token":"bad token"}'), Reply(b"", good)], 2),
-            ("non-auth error", COMPOSE_REF, [HTTPError("https://example.test", 403, "", {}, None),
-                                           Reply(b'{"token":"fixture"}'), Reply(b"", good)], 1),
+            (
+                "unknown registry",
+                f"example.test/image@{COMPOSE_DIGEST}",
+                [Reply(b"", good)],
+                0,
+            ),
+            (
+                "mismatched digest",
+                COMPOSE_REF,
+                [Reply(b"", good | {"Docker-Content-Digest": PRODUCT_DIGEST})],
+                1,
+            ),
+            (
+                "invalid token",
+                COMPOSE_REF,
+                [
+                    HTTPError("https://example.test", 401, "", {}, None),
+                    Reply(b'{"token":"bad token"}'),
+                    Reply(b"", good),
+                ],
+                2,
+            ),
+            (
+                "non-auth error",
+                COMPOSE_REF,
+                [
+                    HTTPError("https://example.test", 403, "", {}, None),
+                    Reply(b'{"token":"fixture"}'),
+                    Reply(b"", good),
+                ],
+                1,
+            ),
         )
         for label, ref, responses, count in cases:
             api = Mock(open=Mock(side_effect=responses))
@@ -434,9 +681,11 @@ class PullTest(unittest.TestCase):
                 self.assertEqual(api.open.call_count, count)
 
     def test_compose_inventory_requires_third_party_pins(self):
-        for compose in ("    image: wasalx/portal:local\n",
-                        f"    image: library/library/postgres@{COMPOSE_DIGEST}\n",
-                        f"    image: {agent.PRODUCT_PREFIX}portal@{PRODUCT_DIGEST}\n"):
+        for compose in (
+            "    image: wasalx/portal:local\n",
+            f"    image: library/library/postgres@{COMPOSE_DIGEST}\n",
+            f"    image: {agent.PRODUCT_PREFIX}portal@{PRODUCT_DIGEST}\n",
+        ):
             with self.subTest(compose=compose), self.assertRaises(agent.Pending):
                 self.fake.compose = compose
                 self.make_offer()
@@ -454,12 +703,32 @@ class PullTest(unittest.TestCase):
 
     def test_live_failure_reports_a_redacted_reason(self):
         result = subprocess.run(
-            [sys.executable, "-I", "-B", __file__, "--live", "--candidate", "private-fixture-value",
-             "--manifest", "unused", "--cosign", "unused", "--trust", "unused"],
-            cwd=HERE, text=True, capture_output=True, timeout=15)
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                __file__,
+                "--live",
+                "--candidate",
+                "private-fixture-value",
+                "--manifest",
+                "unused",
+                "--cosign",
+                "unused",
+                "--trust",
+                "unused",
+            ],
+            cwd=HERE,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
         self.assertEqual(result.returncode, 1)
-        self.assertIn("command=python3 -I -B scripts/dev-install/test_pull_agent.py --live exit=1 "
-                      "reason=live tooling is not the exact PR commit", result.stderr)
+        self.assertIn(
+            "command=python3 -I -B scripts/dev-install/test_pull_agent.py --live exit=1 "
+            "reason=live tooling is not the exact PR commit",
+            result.stderr,
+        )
         self.assertNotIn("private-fixture-value", result.stderr)
 
     def test_repointed_tag_keeps_existing_receipt(self):
@@ -479,36 +748,52 @@ class PullTest(unittest.TestCase):
             self.assertIsNone(kwargs.get("stderr"))
             return check_output(*args, **(kwargs | {"stderr": subprocess.PIPE}))
 
-        with (patch.object(agent, "TOOLS", HERE), patch.object(agent.subprocess, "check_output", side_effect=capture),
-              self.assertRaises(subprocess.CalledProcessError) as result):
+        with (
+            patch.object(agent, "TOOLS", HERE),
+            patch.object(agent.subprocess, "check_output", side_effect=capture),
+            self.assertRaises(subprocess.CalledProcessError) as result,
+        ):
             self.tick()
         self.assertIn(b"hosted source commit mismatch", result.exception.stderr)
         self.assertEqual(self.records(), [])
 
     def test_handover_refuses_a_release_by_another_author(self):
         with patch.object(agent, "verify") as verify:
-            for author in ({"login": "other-release[bot]", "type": "Bot"}, {"login": "operator", "type": "User"}, None):
+            for author in (
+                {"login": "other-release[bot]", "type": "Bot"},
+                {"login": "operator", "type": "User"},
+                None,
+            ):
                 with self.subTest(author=author), self.assertRaises(agent.Pending):
                     (self.work / "releases.json").unlink(missing_ok=True)
                     self.fake.author = author
                     self.tick()
             verify.assert_not_called()
         self.assertEqual(self.records(), [])
-        self.assertFalse(any("/releases/download/" in req.full_url for req in self.fake.requests))
+        self.assertFalse(
+            any("/releases/download/" in req.full_url for req in self.fake.requests)
+        )
 
     def test_handover_refuses_a_release_asset_without_provenance_coverage(self):
         manifest = json.loads(self.fake.raw)
         manifest["verifiedProvenance"] = []
         self.fake.raw = agent.json_bytes(manifest)
         self.fake.digest = agent.content_digest(self.fake.raw)
-        with patch.object(agent, "TOOLS", HERE), self.assertRaises(subprocess.CalledProcessError):
+        with (
+            patch.object(agent, "TOOLS", HERE),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
             self.tick()
         self.assertEqual(self.records(), [])
 
     def test_product_verification_failure_alerts_without_creating_handover(self):
         stderr = io.StringIO()
-        with (patch.object(agent, "verify", side_effect=subprocess.CalledProcessError(1, "cosign")) as verify,
-              redirect_stderr(stderr)):
+        with (
+            patch.object(
+                agent, "verify", side_effect=subprocess.CalledProcessError(1, "cosign")
+            ) as verify,
+            redirect_stderr(stderr),
+        ):
             self.assertEqual(self.run_main(self.config), 1)
         verify.assert_called_once()
         self.assertEqual(stderr.getvalue(), "<3>REPORT_FAILED\n")
@@ -519,13 +804,19 @@ class PullTest(unittest.TestCase):
             self.fake.commit = MOVED
             return PRODUCT_REFS
 
-        with patch.object(agent, "verify", side_effect=verify), self.assertRaises(agent.Pending):
+        with (
+            patch.object(agent, "verify", side_effect=verify),
+            self.assertRaises(agent.Pending),
+        ):
             self.tick()
         self.assertEqual(self.records(), [])
 
     def test_tag_only_third_party_ref_is_pending(self):
         self.fake.compose += "    image: redis:8\n"
-        with patch.object(agent, "verify", return_value=PRODUCT_REFS), self.assertRaises(agent.Pending):
+        with (
+            patch.object(agent, "verify", return_value=PRODUCT_REFS),
+            self.assertRaises(agent.Pending),
+        ):
             self.tick()
         self.assertEqual(self.records(), [])
 
@@ -534,7 +825,10 @@ class PullTest(unittest.TestCase):
         self.assertEqual(self.run_main(self.config), 0)
         self.assertEqual(self.run_main(self.config), 0)
         self.assertEqual(len(self.fake.requests), 1)
-        self.assertGreater(json.loads((self.work / "releases.json").read_bytes())["backoff_until"], time.time() + 2600)
+        self.assertGreater(
+            json.loads((self.work / "releases.json").read_bytes())["backoff_until"],
+            time.time() + 2600,
+        )
         self.assertEqual(self.records(), [])
 
     def test_main_rejects_mode_missing_keys_and_sequence_gap(self):
@@ -550,7 +844,13 @@ class PullTest(unittest.TestCase):
             self.assertEqual(self.run_main(self.config), 1)
             verify.assert_not_called()
         self.assertEqual(self.fake.requests, [])
-        self.assertEqual([json.loads(path.read_bytes())["receipt"]["seq"] for path in self.records()], [1, 3])
+        self.assertEqual(
+            [
+                json.loads(path.read_bytes())["receipt"]["seq"]
+                for path in self.records()
+            ],
+            [1, 3],
+        )
 
     def test_tick_respects_the_lock_and_keeps_state_private(self):
         marker = self.work / "tick.lock"
@@ -596,13 +896,26 @@ class PullTest(unittest.TestCase):
     def test_schema_refuses_noncanonical_or_unsorted_refs(self):
         self.outbox.add(self.make_offer())
         record = json.loads(self.records()[0].read_bytes())
-        for ref in (f"postgres:17@{COMPOSE_DIGEST}", f"docker.io/library/{COMPOSE_REF}",
-                    f"docker.io/{COMPOSE_REF}", f"index.docker.io/{COMPOSE_REF}",
-                    f"registry-1.docker.io/library/{COMPOSE_REF}", f"library/{COMPOSE_REF}",
-                    f"postgres@sha256:{'AB' * 32}"):
-            with self.subTest(ref=ref), self.assertRaisesRegex(ValueError, "invalid hand-over ref"):
-                refs = [row | {"ref": ref} if row["origin"] == "compose" else row for row in record["refs"]]
-                agent.validate_handover(record | {"refs": sorted(refs, key=lambda row: row["ref"])})
+        for ref in (
+            f"postgres:17@{COMPOSE_DIGEST}",
+            f"docker.io/library/{COMPOSE_REF}",
+            f"docker.io/{COMPOSE_REF}",
+            f"index.docker.io/{COMPOSE_REF}",
+            f"registry-1.docker.io/library/{COMPOSE_REF}",
+            f"library/{COMPOSE_REF}",
+            f"postgres@sha256:{'AB' * 32}",
+        ):
+            with (
+                self.subTest(ref=ref),
+                self.assertRaisesRegex(ValueError, "invalid hand-over ref"),
+            ):
+                refs = [
+                    row | {"ref": ref} if row["origin"] == "compose" else row
+                    for row in record["refs"]
+                ]
+                agent.validate_handover(
+                    record | {"refs": sorted(refs, key=lambda row: row["ref"])}
+                )
         with self.assertRaisesRegex(ValueError, "invalid hand-over ref"):
             agent.validate_handover(record | {"refs": list(reversed(record["refs"]))})
 
@@ -610,7 +923,10 @@ class PullTest(unittest.TestCase):
         self.outbox.add(self.make_offer())
         record = json.loads(self.records()[0].read_bytes())
         for value in (None, "", "sha512:" + "a" * 64, "sha256:" + "A" * 64):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "invalid hand-over identity"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "invalid hand-over identity"),
+            ):
                 agent.validate_handover(record | {"release_asset_digest": value})
         del record["release_asset_digest"]
         with self.assertRaisesRegex(ValueError, "invalid hand-over identity"):
@@ -621,14 +937,24 @@ class PullTest(unittest.TestCase):
         record = json.loads(self.records()[0].read_bytes())
         armor = base64.b64decode(record["signature"]).splitlines(keepends=True)
         cases = (
-            ((), "schema", "unsupported"), ((), "source", "operator"),
-            ((), "tag", "v1.2.3"), ((), "tag", None), ((), "commit", "bad"), ((), "tree", "bad"),
-            ((), "refs", {}), ((), "refs", tuple(record["refs"])), ((), "counts", []),
-            (("refs", 0), "mediaType", 1), (("refs", -1), "origin", "external"),
+            ((), "schema", "unsupported"),
+            ((), "source", "operator"),
+            ((), "tag", "v1.2.3"),
+            ((), "tag", None),
+            ((), "commit", "bad"),
+            ((), "tree", "bad"),
+            ((), "refs", {}),
+            ((), "refs", tuple(record["refs"])),
+            ((), "counts", []),
+            (("refs", 0), "mediaType", 1),
+            (("refs", -1), "origin", "external"),
             (("counts",), "compose", True),
-            (("receipt",), "seq", 0), (("receipt",), "prev_hash", "bad"),
-            (("receipt",), "produced_utc", "invalid"), (("signer",), "alg", "rsa"),
-            (("signer",), "key_id", "fake"), ((), "signature", 7),
+            (("receipt",), "seq", 0),
+            (("receipt",), "prev_hash", "bad"),
+            (("receipt",), "produced_utc", "invalid"),
+            (("signer",), "alg", "rsa"),
+            (("signer",), "key_id", "fake"),
+            ((), "signature", 7),
             ((), "signature", record["signature"] + "!"),
             ((), "signature", base64.b64encode(b"".join(armor[1:])).decode("ascii")),
             ((), "signature", base64.b64encode(b"".join(armor[:-1])).decode("ascii")),
@@ -644,53 +970,86 @@ class PullTest(unittest.TestCase):
                 target[field] = value
                 with self.assertRaises(ValueError):
                     agent.validate_handover(altered)
-        first_product = next(row for row in record["refs"] if row["origin"] == "product")
+        first_product = next(
+            row for row in record["refs"] if row["origin"] == "product"
+        )
         compose = next(row for row in record["refs"] if row["origin"] == "compose")
         changed_origin = {first_product["ref"]: "compose", compose["ref"]: "product"}
         with self.assertRaisesRegex(ValueError, "invalid hand-over ref"):
-            agent.validate_handover(record | {"refs": [
-                row | {"origin": changed_origin.get(row["ref"], row["origin"])} for row in record["refs"]
-            ]})
+            agent.validate_handover(
+                record
+                | {
+                    "refs": [
+                        row | {"origin": changed_origin.get(row["ref"], row["origin"])}
+                        for row in record["refs"]
+                    ]
+                }
+            )
         with self.assertRaisesRegex(ValueError, "invalid hand-over counts"):
-            agent.validate_handover(record | {"refs": [row for row in record["refs"] if row != first_product],
-                                              "counts": {"product": 20, "compose": 1}})
+            agent.validate_handover(
+                record
+                | {
+                    "refs": [row for row in record["refs"] if row != first_product],
+                    "counts": {"product": 20, "compose": 1},
+                }
+            )
 
     def test_receipt_signature_requires_canonical_encoding_and_matching_key(self):
         self.outbox.add(self.make_offer())
         record = json.loads(self.records()[0].read_bytes())
         allowed = self.work / "allowed-signers"
-        allowed.write_bytes(b"wasalx-dev-pull " + self.key.with_suffix(".pub").read_bytes())
+        allowed.write_bytes(
+            b"wasalx-dev-pull " + self.key.with_suffix(".pub").read_bytes()
+        )
         options = {"principal": "wasalx-dev-pull", "namespace": agent.PULL_NAMESPACE}
         with self.assertRaises(ValueError):
-            agent.verify_receipt(record | {"signature": record["signature"] + "!"}, allowed, self.work, **options)
+            agent.verify_receipt(
+                record | {"signature": record["signature"] + "!"},
+                allowed,
+                self.work,
+                **options,
+            )
         del record["signature"]
         record["signer"]["key_id"] = "SHA256:" + "a" * 43
         signature = subprocess.check_output(
             ["ssh-keygen", "-Y", "sign", "-f", self.key, "-n", agent.PULL_NAMESPACE],
-            input=agent.json_bytes(record), stderr=subprocess.DEVNULL, timeout=10,
+            input=agent.json_bytes(record),
+            stderr=subprocess.DEVNULL,
+            timeout=10,
         )
         record["signature"] = base64.b64encode(signature).decode("ascii")
         with self.assertRaisesRegex(ValueError, "receipt key fingerprint mismatch"):
             agent.verify_receipt(record, allowed, self.work, **options)
 
     def test_signing_rejects_invalid_key_output(self):
-        for public_key in (b"ssh-ed25519", b"ssh-rsa dGVzdA==", b"ssh-ed25519 dGVzdA==!"):
-            with (self.subTest(public_key=public_key),
-                  patch.object(agent.subprocess, "check_output", return_value=public_key),
-                  self.assertRaises(ValueError)):
+        for public_key in (
+            b"ssh-ed25519",
+            b"ssh-rsa dGVzdA==",
+            b"ssh-ed25519 dGVzdA==!",
+        ):
+            with (
+                self.subTest(public_key=public_key),
+                patch.object(agent.subprocess, "check_output", return_value=public_key),
+                self.assertRaises(ValueError),
+            ):
                 agent.sign_receipt({}, self.key, self.work)
 
     def test_outbox_refuses_invalid_sequence_and_duplicate_tags(self):
         offer = self.make_offer()
         self.outbox.add(offer)
-        first, = self.records()
+        (first,) = self.records()
         raw = first.read_bytes()
         record = json.loads(raw)
         with self.assertRaisesRegex(ValueError, "receipt already exists"):
             self.outbox.add(offer)
-        for label, invalid in (("noncanonical", raw + b"\n"),
-                               ("schema", agent.json_bytes(record | {"source": "operator"})),
-                               ("sequence", agent.json_bytes(record | {"receipt": record["receipt"] | {"seq": 2}}))):
+        for label, invalid in (
+            ("noncanonical", raw + b"\n"),
+            ("schema", agent.json_bytes(record | {"source": "operator"})),
+            (
+                "sequence",
+                agent.json_bytes(record | {"receipt": record["receipt"] | {"seq": 2}}),
+            ),
+        ):
             with self.subTest(label=label):
                 first.write_bytes(invalid)
                 with self.assertRaises(ValueError):
@@ -707,12 +1066,16 @@ class PullTest(unittest.TestCase):
         self.assertEqual(self.records(), [first])
         self.outbox.add(second_offer)
         second = self.records()[1]
-        second.write_bytes(agent.json_bytes(json.loads(second.read_bytes()) | {"tag": TAG}))
+        second.write_bytes(
+            agent.json_bytes(json.loads(second.read_bytes()) | {"tag": TAG})
+        )
         with self.assertRaisesRegex(ValueError, "broken receipt chain"):
             agent.Outbox(self.directory, self.key)
 
     def test_canonical_chain_survives_restart_and_verifies_ed25519(self):
-        self.assertEqual(agent.json_bytes({"z": 1, "a": "\u00e9"}), b'{"a":"\\u00e9","z":1}')
+        self.assertEqual(
+            agent.json_bytes({"z": 1, "a": "\u00e9"}), b'{"a":"\\u00e9","z":1}'
+        )
         self.outbox.add(self.make_offer())
         restarted = agent.Outbox(self.directory, self.key)
         restarted.add(self.make_offer("v1.2.3-rc.2"))
@@ -720,17 +1083,29 @@ class PullTest(unittest.TestCase):
         first_raw, second_raw = first.read_bytes(), second.read_bytes()
         self.assertIsNone(json.loads(first_raw)["receipt"]["prev_hash"])
         second_record = json.loads(second_raw)
-        self.assertEqual(second_record["receipt"]["prev_hash"], "sha256:" + sha256(first_raw).hexdigest())
+        self.assertEqual(
+            second_record["receipt"]["prev_hash"],
+            "sha256:" + sha256(first_raw).hexdigest(),
+        )
         public_key = self.key.with_suffix(".pub")
-        fingerprint = subprocess.check_output(["ssh-keygen", "-lf", public_key], text=True).split()[1]
+        fingerprint = subprocess.check_output(
+            ["ssh-keygen", "-lf", public_key], text=True
+        ).split()[1]
         allowed = self.work / "allowed_signers"
         allowed.write_bytes(b"wasalx-dev-pull " + public_key.read_bytes())
         for raw in (first_raw, second_raw):
             record = json.loads(raw)
             self.assertEqual(raw, agent.json_bytes(record))
-            self.assertEqual(record["signer"], {"key_id": fingerprint, "alg": "ed25519"})
-            agent.verify_receipt(record, allowed, self.work, principal="wasalx-dev-pull",
-                                 namespace=agent.PULL_NAMESPACE)
+            self.assertEqual(
+                record["signer"], {"key_id": fingerprint, "alg": "ed25519"}
+            )
+            agent.verify_receipt(
+                record,
+                allowed,
+                self.work,
+                principal="wasalx-dev-pull",
+                namespace=agent.PULL_NAMESPACE,
+            )
         second_record["receipt"]["prev_hash"] = "sha256:" + "0" * 64
         second.write_bytes(agent.json_bytes(second_record))
         with self.assertRaises(ValueError):
@@ -742,20 +1117,39 @@ class PullTest(unittest.TestCase):
         bundle = self.work / "package"
         render.render_pull(identity, bundle)
         seals = (bundle / "SHA256SUMS").read_text().splitlines()
-        for file in ("scripts/release/cosign-pin.json", "scripts/release/installer-hosted-bundles.py",
-                     "scripts/installer-evidence.mjs"):
-            self.assertEqual((bundle / file).read_bytes(), (HERE.parents[1] / file).read_bytes())
+        for file in (
+            "scripts/release/cosign-pin.json",
+            "scripts/release/installer-hosted-bundles.py",
+            "scripts/installer-evidence.mjs",
+        ):
+            self.assertEqual(
+                (bundle / file).read_bytes(), (HERE.parents[1] / file).read_bytes()
+            )
             self.assertTrue(any(entry.endswith(f"  {file}") for entry in seals))
         for entry in seals:
             digest, name = entry.split("  ")
             self.assertEqual(digest, sha256((bundle / name).read_bytes()).hexdigest())
         unit = (bundle / render.PULL_SERVICE).read_text().splitlines()
-        for setting in ("ProtectSystem=strict", "NoNewPrivileges=yes", "CPUQuota=100%", "MemoryMax=2G",
-                        "TasksMax=64", "IOWeight=10", "Nice=10", "TimeoutStartSec=15min",
-                        "LoadCredential=receipt-key:/example/receipt_key", "StandardError=journal"):
+        for setting in (
+            "ProtectSystem=strict",
+            "NoNewPrivileges=yes",
+            "CPUQuota=100%",
+            "MemoryMax=2G",
+            "TasksMax=64",
+            "IOWeight=10",
+            "Nice=10",
+            "TimeoutStartSec=15min",
+            "LoadCredential=receipt-key:/example/receipt_key",
+            "StandardError=journal",
+        ):
             self.assertIn(setting, unit)
-        self.assertFalse(any("@" in line or line.startswith("ReadWritePaths=") for line in unit))
-        self.assertEqual(json.loads((bundle / "pull-config.json").read_bytes()).keys(), agent.CONFIG_FIELDS)
+        self.assertFalse(
+            any("@" in line or line.startswith("ReadWritePaths=") for line in unit)
+        )
+        self.assertEqual(
+            json.loads((bundle / "pull-config.json").read_bytes()).keys(),
+            agent.CONFIG_FIELDS,
+        )
         with self.assertRaises(ValueError):
             render.render_pull({**identity, "mode": "unattended"}, self.work / "bad")
 
@@ -779,13 +1173,18 @@ class SealTest(unittest.TestCase):
         self.source.mkdir(mode=0o700)
         self.native_files = self.local["NATIVE_STAGE"]
         self.git("init", "-q")
-        for name in ("render.py", *(f"templates/{name}" for name in (*render.SCRIPTS, *render.HOST_SCRIPTS))):
+        for name in (
+            "render.py",
+            *(f"templates/{name}" for name in (*render.SCRIPTS, *render.HOST_SCRIPTS)),
+        ):
             destination = self.source / "scripts/dev-install" / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes((HERE / name).read_bytes())
         self.git("add", "scripts")
         self.git("commit", "-qm", "Candidate render kit")
-        self.commit, self.tree = self.git("rev-parse", "HEAD", "HEAD^{tree}").decode().splitlines()
+        self.commit, self.tree = (
+            self.git("rev-parse", "HEAD", "HEAD^{tree}").decode().splitlines()
+        )
         self.output = self.work / "sealed"
         lock_directory = self.work / "lock"
         lock_directory.mkdir(mode=0o700)
@@ -794,57 +1193,123 @@ class SealTest(unittest.TestCase):
         self.key = self.work / "seal-key"
         self.pull_key = self.work / "pull-key"
         for path in (self.key, self.pull_key):
-            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", path], check=True)
+            subprocess.run(
+                ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", path], check=True
+            )
         self.allowed = self.work / "allowed-signers"
-        self.allowed.write_bytes(b"wasalx-dev-pull " + self.pull_key.with_suffix(".pub").read_bytes())
-        manifest = RAW.replace(COMMIT.encode(), self.commit.encode()).replace(TREE.encode(), self.tree.encode())
-        offer = agent.handover(agent.GitHub(PublicAPI().open), TAG, COMMIT, TREE, agent.content_digest(manifest), PRODUCT_REFS)
+        self.allowed.write_bytes(
+            b"wasalx-dev-pull " + self.pull_key.with_suffix(".pub").read_bytes()
+        )
+        manifest = RAW.replace(COMMIT.encode(), self.commit.encode()).replace(
+            TREE.encode(), self.tree.encode()
+        )
+        offer = agent.handover(
+            agent.GitHub(PublicAPI().open),
+            TAG,
+            COMMIT,
+            TREE,
+            agent.content_digest(manifest),
+            PRODUCT_REFS,
+        )
         outbox = self.work / "handover-outbox"
         with patch.object(agent, "stamp", return_value="2000-01-01T00:00:00Z"):
-            agent.Outbox(outbox, self.pull_key).add(offer | {"commit": self.commit, "tree": self.tree})
+            agent.Outbox(outbox, self.pull_key).add(
+                offer | {"commit": self.commit, "tree": self.tree}
+            )
         self.verified = (outbox / "00000000000000000001.json").read_bytes()
         (self.job / "verified.json").write_bytes(self.verified)
         for name in self.native_files:
-            (self.staging / name).write_bytes(manifest if name == "images-manifest.json" else b"fixture\n")
+            (self.staging / name).write_bytes(
+                manifest if name == "images-manifest.json" else b"fixture\n"
+            )
         self.stage_checksums()
         original = b"[Service]\n"
         (self.job / "original-dropin.conf").write_bytes(original)
         self.host = self.work / "host-identity.json"
-        identity = json.loads((HERE / "fixtures/host-identity.example.json").read_bytes())
+        identity = json.loads(
+            (HERE / "fixtures/host-identity.example.json").read_bytes()
+        )
         self.record = self.work / "custody/dev-step.run"
-        self.host.write_text(json.dumps(identity | {"DEV_STEP_LOCK": str(self.lock), "DISK_STATE": str(self.work),
-                                                    "DEV_STEP_RECORD": str(self.record),
-                                                    "ORIGINAL_SHA": sha256(original).hexdigest()}))
+        self.host.write_text(
+            json.dumps(
+                identity
+                | {
+                    "DEV_STEP_LOCK": str(self.lock),
+                    "DISK_STATE": str(self.work),
+                    "DEV_STEP_RECORD": str(self.record),
+                    "ORIGINAL_SHA": sha256(original).hexdigest(),
+                }
+            )
+        )
         self.record.parent.mkdir(mode=0o700)
         guest = self.work / "guest-identity.json"
         guest.write_bytes((HERE / "fixtures/identity.example.json").read_bytes())
         for path in (guest, self.host):
             path.chmod(0o600)
         self.args = [
-            sys.executable, "-I", "-B", self.sealer, "--job", self.job, "--source", self.source,
-            "--guest-identity", guest, "--host-identity", self.host, "--output", self.output,
-            "--pull-allowed-signers", self.allowed, "--run-id", "20000101T000000Z",
-            "--env-sha256", "e" * 64,
+            sys.executable,
+            "-I",
+            "-B",
+            self.sealer,
+            "--job",
+            self.job,
+            "--source",
+            self.source,
+            "--guest-identity",
+            guest,
+            "--host-identity",
+            self.host,
+            "--output",
+            self.output,
+            "--pull-allowed-signers",
+            self.allowed,
+            "--run-id",
+            "20000101T000000Z",
+            "--env-sha256",
+            "e" * 64,
         ]
 
     def stage_checksums(self):
-        (self.staging / "DEV-SHA256SUMS").write_text("".join(
-            f"{sha256((self.staging / name).read_bytes()).hexdigest()}  {name}\n" for name in self.native_files
-        ), encoding="ascii")
+        (self.staging / "DEV-SHA256SUMS").write_text(
+            "".join(
+                f"{sha256((self.staging / name).read_bytes()).hexdigest()}  {name}\n"
+                for name in self.native_files
+            ),
+            encoding="ascii",
+        )
 
     def git(self, *args):
-        return subprocess.check_output(["git", "-C", self.source, "-c", "user.name=Fixture",
-                                        "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false",
-                                        *args], stderr=subprocess.DEVNULL, env=agent.command_env(self.work) | {
-                                            "GIT_CONFIG_NOSYSTEM": "1",
-                                            "GIT_CONFIG_GLOBAL": "/dev/null",
-                                            "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
-                                            "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
-                                        })
+        return subprocess.check_output(
+            [
+                "git",
+                "-C",
+                self.source,
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            stderr=subprocess.DEVNULL,
+            env=agent.command_env(self.work)
+            | {
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
+                "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
+            },
+        )
 
     def invoke(self, *, descriptor="locked", key=None, digest=None):
-        args = [*self.args, "--seal-key", key or self.key,
-                "--verified-sha256", digest or sha256(self.verified).hexdigest()]
+        args = [
+            *self.args,
+            "--seal-key",
+            key or self.key,
+            "--verified-sha256",
+            digest or sha256(self.verified).hexdigest(),
+        ]
         options = dict(text=True, capture_output=True, timeout=30)
         with self.lock.open("rb") as lock:
             if descriptor != "unlocked":
@@ -853,34 +1318,71 @@ class SealTest(unittest.TestCase):
                 return subprocess.run(args, **options)
             fd = lock.fileno()
             return subprocess.run(
-                ["bash", "-c", 'exec 7<&"$1"; shift; exec "$@"', "fixture", str(fd), *args],
-                pass_fds=(fd,), **options,
+                [
+                    "bash",
+                    "-c",
+                    'exec 7<&"$1"; shift; exec "$@"',
+                    "fixture",
+                    str(fd),
+                    *args,
+                ],
+                pass_fds=(fd,),
+                **options,
             )
 
     def test_d1_handover_creates_native_packets_and_a_signed_seal(self):
         self.prepare()
         result = self.invoke()
-        self.assertEqual((result.returncode, result.stdout), (0, "STAGED/SEALED\n"), result.stderr)
+        self.assertEqual(
+            (result.returncode, result.stdout), (0, "STAGED/SEALED\n"), result.stderr
+        )
         seal = json.loads((self.output / "seal.json").read_bytes())
-        self.assertEqual((seal["status"], seal["tag"], seal["commit"], seal["tree"]),
-                         ("STAGED/SEALED", TAG, self.commit, self.tree))
-        self.assertEqual(seal["receipt"]["prev_hash"], agent.content_digest(self.verified))
+        self.assertEqual(
+            (seal["status"], seal["tag"], seal["commit"], seal["tree"]),
+            ("STAGED/SEALED", TAG, self.commit, self.tree),
+        )
+        self.assertEqual(
+            seal["receipt"]["prev_hash"], agent.content_digest(self.verified)
+        )
         allowed = self.work / "seal-allowed"
-        allowed.write_bytes(b"wasalx-dev-seal " + self.key.with_suffix(".pub").read_bytes())
-        agent.verify_receipt(seal, allowed, self.work, principal="wasalx-dev-seal", namespace="wasalx-dev-seal")
+        allowed.write_bytes(
+            b"wasalx-dev-seal " + self.key.with_suffix(".pub").read_bytes()
+        )
+        agent.verify_receipt(
+            seal,
+            allowed,
+            self.work,
+            principal="wasalx-dev-seal",
+            namespace="wasalx-dev-seal",
+        )
         for name in ("guest", "host", "staging", "evidence"):
             directory = self.output / name
             sums = "DEV-SHA256SUMS" if name == "staging" else "SHA256SUMS"
-            self.assertEqual(seal["sha256"][name], sha256((directory / sums).read_bytes()).hexdigest())
-            subprocess.run(["sha256sum", "-c", "--strict", "--quiet", sums], cwd=directory, check=True)
-        self.assertIn(f"export STAGING={self.output}/staging\n",
-                      (self.output / "host/host.env").read_text())
-        self.assertEqual((self.output / "host/overlay-action.sh").read_bytes(),
-                         (self.output / "staging/overlay-action.sh").read_bytes())
-        self.assertIn(f"{seal['sha256']['original_dropin']}  original-dropin.conf",
-                      (self.output / "host/SHA256SUMS").read_text().splitlines())
+            self.assertEqual(
+                seal["sha256"][name],
+                sha256((directory / sums).read_bytes()).hexdigest(),
+            )
+            subprocess.run(
+                ["sha256sum", "-c", "--strict", "--quiet", sums],
+                cwd=directory,
+                check=True,
+            )
+        self.assertIn(
+            f"export STAGING={self.output}/staging\n",
+            (self.output / "host/host.env").read_text(),
+        )
+        self.assertEqual(
+            (self.output / "host/overlay-action.sh").read_bytes(),
+            (self.output / "staging/overlay-action.sh").read_bytes(),
+        )
+        self.assertIn(
+            f"{seal['sha256']['original_dropin']}  original-dropin.conf",
+            (self.output / "host/SHA256SUMS").read_text().splitlines(),
+        )
         self.assertNotEqual(self.invoke().returncode, 0)
-        self.assertEqual((self.output / "seal.json").read_bytes(), agent.json_bytes(seal))
+        self.assertEqual(
+            (self.output / "seal.json").read_bytes(), agent.json_bytes(seal)
+        )
 
     def reject_case(self, case):
         match case:
@@ -890,10 +1392,19 @@ class SealTest(unittest.TestCase):
                 return self.invoke(descriptor="unlocked")
             case "unresolved run":
                 marker = self.lock.stat()
-                self.record.write_text(json.dumps({
-                    "run_id": "20000101T000001Z", "step": "install", "started_at": "2000-01-01T00:00:00Z",
-                    "claim": "1" * 32, "lock_device": marker.st_dev, "lock_inode": marker.st_ino,
-                }), encoding="ascii")
+                self.record.write_text(
+                    json.dumps(
+                        {
+                            "run_id": "20000101T000001Z",
+                            "step": "install",
+                            "started_at": "2000-01-01T00:00:00Z",
+                            "claim": "1" * 32,
+                            "lock_device": marker.st_dev,
+                            "lock_inode": marker.st_ino,
+                        }
+                    ),
+                    encoding="ascii",
+                )
             case "release manifest":
                 manifest = self.staging / "images-manifest.json"
                 manifest.write_bytes(manifest.read_bytes() + b"\n")
@@ -919,7 +1430,9 @@ class SealTest(unittest.TestCase):
                 receipt.write_bytes(b"fixture lease\n")
                 receipt.chmod(0o664)
                 identity = json.loads(self.host.read_bytes())
-                identity["LEASE_RECEIPT_SHA256S"] = [sha256(receipt.read_bytes()).hexdigest()]
+                identity["LEASE_RECEIPT_SHA256S"] = [
+                    sha256(receipt.read_bytes()).hexdigest()
+                ]
                 self.host.write_text(json.dumps(identity))
                 self.args += ["--lease-receipt", receipt]
             case "noncanonical job":
@@ -932,21 +1445,31 @@ class SealTest(unittest.TestCase):
                 return self.invoke(key=self.pull_key)
             case "installed kit":
                 template = self.sealer.parent / "templates/dispatch.py"
-                template.write_bytes(template.read_bytes() + b"\n# local fixture change\n")
+                template.write_bytes(
+                    template.read_bytes() + b"\n# local fixture change\n"
+                )
             case "canonical handover":
                 raw = self.verified + b"\n"
                 (self.job / "verified.json").write_bytes(raw)
                 return self.invoke(digest=sha256(raw).hexdigest())
             case "handover signature":
                 record = json.loads(self.verified)
-                wrong = agent.sign_receipt({k: v for k, v in record.items() if k != "signature"}, self.key, self.work)
+                wrong = agent.sign_receipt(
+                    {k: v for k, v in record.items() if k != "signature"},
+                    self.key,
+                    self.work,
+                )
                 raw = agent.json_bytes(record | {"signature": wrong["signature"]})
                 (self.job / "verified.json").write_bytes(raw)
                 return self.invoke(digest=sha256(raw).hexdigest())
             case "handover schema":
                 record = json.loads(self.verified)
                 del record["signature"]
-                raw = agent.json_bytes(agent.sign_receipt(record | {"source": "operator"}, self.pull_key, self.work))
+                raw = agent.json_bytes(
+                    agent.sign_receipt(
+                        record | {"source": "operator"}, self.pull_key, self.work
+                    )
+                )
                 (self.job / "verified.json").write_bytes(raw)
                 return self.invoke(digest=sha256(raw).hexdigest())
             case "handover digest":
@@ -954,7 +1477,12 @@ class SealTest(unittest.TestCase):
             case "stage checksums":
                 (self.staging / "transfer.sh").write_bytes(b"changed after staging\n")
             case "candidate commit":
-                self.git("commit", "--allow-empty", "-qm", "Different candidate on the same tree")
+                self.git(
+                    "commit",
+                    "--allow-empty",
+                    "-qm",
+                    "Different candidate on the same tree",
+                )
             case _:
                 raise AssertionError(case)
         return self.invoke()
@@ -965,32 +1493,64 @@ class SealTest(unittest.TestCase):
             "fd unlocked": "HOLD_DEV_STEP_DESCRIPTOR",
             "unresolved run": "HOLD_DEV_STEP_UNRESOLVED run_id=20000101T000001Z",
         }
-        for case in (*lock_holds, "release manifest", "original drop-in", "seal key mode",
-                     "same signing key", "installed kit", "canonical handover", "handover signature",
-                     "handover digest", "stage checksums", "candidate commit", "host identity mode",
-                     "guest identity mode", "output parent mode", "job mode", "staging mode", "source mode",
-                     "allowed signers mode", "lease receipt mode", "noncanonical job",
-                     "handover schema"):
+        for case in (
+            *lock_holds,
+            "release manifest",
+            "original drop-in",
+            "seal key mode",
+            "same signing key",
+            "installed kit",
+            "canonical handover",
+            "handover signature",
+            "handover digest",
+            "stage checksums",
+            "candidate commit",
+            "host identity mode",
+            "guest identity mode",
+            "output parent mode",
+            "job mode",
+            "staging mode",
+            "source mode",
+            "allowed signers mode",
+            "lease receipt mode",
+            "noncanonical job",
+            "handover schema",
+        ):
             with self.subTest(case=case):
                 self.prepare()
                 result = self.reject_case(case)
                 if case in lock_holds:
-                    self.assertEqual((result.returncode, result.stdout), (75, lock_holds[case] + "\n"), result.stderr)
+                    self.assertEqual(
+                        (result.returncode, result.stdout),
+                        (75, lock_holds[case] + "\n"),
+                        result.stderr,
+                    )
                 else:
-                    marker = ("HOLD_DEV_SEAL_KEY_CUSTODY" if case == "seal key mode"
-                              else "HOLD_DEV_INSTALL_SEAL: invalid or incomplete D1 inputs")
-                    self.assertEqual((result.returncode, result.stderr), (1, marker + "\n"), result.stdout)
+                    marker = (
+                        "HOLD_DEV_SEAL_KEY_CUSTODY"
+                        if case == "seal key mode"
+                        else "HOLD_DEV_INSTALL_SEAL: invalid or incomplete D1 inputs"
+                    )
+                    self.assertEqual(
+                        (result.returncode, result.stderr),
+                        (1, marker + "\n"),
+                        result.stdout,
+                    )
                 self.assertFalse(self.output.exists())
                 self.assertFalse((self.output / "seal.json").exists())
 
-    def test_publish_refuses_replacement_and_reports_visible_packet_after_sync_failure(self):
+    def test_publish_refuses_replacement_and_reports_visible_packet_after_sync_failure(
+        self,
+    ):
         self.prepare()
         packet = self.work / "temporary-packet"
         packet.mkdir()
         (packet / "seal.json").write_bytes(b"fixture")
         publish = self.local["publish_packet"]
-        with (patch.object(self.local["ctypes"], "CDLL", return_value=object()),
-              self.assertRaisesRegex(OSError, "no-replace rename unavailable")):
+        with (
+            patch.object(self.local["ctypes"], "CDLL", return_value=object()),
+            self.assertRaisesRegex(OSError, "no-replace rename unavailable"),
+        ):
             publish(packet, self.output)
         self.output.mkdir()
         with self.assertRaises(FileExistsError):
@@ -1000,7 +1560,10 @@ class SealTest(unittest.TestCase):
         self.output.rmdir()
         stderr = io.StringIO()
         sync = Mock(side_effect=OSError("fixture fsync failure"))
-        with patch.dict(self.local["DISK"], {"sync_dir": sync}), redirect_stderr(stderr):
+        with (
+            patch.dict(self.local["DISK"], {"sync_dir": sync}),
+            redirect_stderr(stderr),
+        ):
             self.assertEqual(publish(packet, self.output), 1)
         sync.assert_called_once_with(self.work)
         self.assertEqual(stderr.getvalue(), "HOLD_DEV_INSTALL_SEAL_PARENT_FSYNC\n")
@@ -1008,7 +1571,9 @@ class SealTest(unittest.TestCase):
 
     def test_packet_readback_refuses_a_checksum_mismatch(self):
         self.prepare()
-        (self.job / "SHA256SUMS").write_text(f"{'0' * 64}  verified.json\n", encoding="ascii")
+        (self.job / "SHA256SUMS").write_text(
+            f"{'0' * 64}  verified.json\n", encoding="ascii"
+        )
         with self.assertRaises(subprocess.CalledProcessError):
             self.local["verify_packet"](self.job, "SHA256SUMS")
 
@@ -1021,14 +1586,24 @@ class SealTest(unittest.TestCase):
                 raise OSError("fixture sync failure")
             sync(path)
 
-        args = [*self.args[3:], "--seal-key", self.key, "--verified-sha256", sha256(self.verified).hexdigest()]
+        args = [
+            *self.args[3:],
+            "--seal-key",
+            self.key,
+            "--verified-sha256",
+            sha256(self.verified).hexdigest(),
+        ]
         stderr, stdout = io.StringIO(), io.StringIO()
         original_umask = os.umask(0o077)
         try:
-            with (patch("sys.argv", list(map(str, args))), patch.dict(os.environ),
-                  patch.dict(self.local["HOST"], {"dev_step": Mock(return_value=None)}),
-                  patch.dict(self.local["DISK"], {"sync_dir": fail_parent_sync}),
-                  redirect_stderr(stderr), redirect_stdout(stdout)):
+            with (
+                patch("sys.argv", list(map(str, args))),
+                patch.dict(os.environ),
+                patch.dict(self.local["HOST"], {"dev_step": Mock(return_value=None)}),
+                patch.dict(self.local["DISK"], {"sync_dir": fail_parent_sync}),
+                redirect_stderr(stderr),
+                redirect_stdout(stdout),
+            ):
                 self.assertEqual(self.local["main"](), 1)
         finally:
             os.umask(original_umask)
@@ -1042,21 +1617,31 @@ LIVE_COMMAND = "python3 -I -B scripts/dev-install/test_pull_agent.py --live"
 
 class LiveParser(argparse.ArgumentParser):
     def error(self, message):
-        self.exit(2, f"command={LIVE_COMMAND} exit=2 reason=invalid or missing CLI arguments\n")
+        self.exit(
+            2,
+            f"command={LIVE_COMMAND} exit=2 reason=invalid or missing CLI arguments\n",
+        )
 
 
 def live():
-    parser = LiveParser(description="Exercise exact PR tooling against a public main publication.")
+    parser = LiveParser(
+        description="Exercise exact PR tooling against a public main publication."
+    )
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--cosign", required=True)
     parser.add_argument("--trust", type=Path, required=True)
     args = parser.parse_args()
-    command, reason = "git rev-parse HEAD HEAD^{tree}", "cannot read the checked-out PR commit and tree"
+    command, reason = (
+        "git rev-parse HEAD HEAD^{tree}",
+        "cannot read the checked-out PR commit and tree",
+    )
     exit_code = 1
     try:
-        source = subprocess.check_output(command.split(), text=True, stderr=subprocess.DEVNULL, timeout=10).splitlines()
+        source = subprocess.check_output(
+            command.split(), text=True, stderr=subprocess.DEVNULL, timeout=10
+        ).splitlines()
         command, reason = LIVE_COMMAND, "live tooling is not the exact PR commit"
         if len(source) != 2 or source[0] != args.candidate:
             raise ValueError
@@ -1073,13 +1658,36 @@ def live():
         tree = agent.main_tree(api, commit)
         reason = "cannot prepare the pinned Sigstore root"
         trust_sha = sha256(args.trust.read_bytes()).hexdigest()
-        command, reason = "node scripts/dev-install/pull-verify.mjs", "cannot verify the main publication signatures"
-        refs = json.loads(subprocess.check_output(
-            ["node", HERE / "pull-verify.mjs", args.manifest, commit, tree, args.cosign, args.trust, trust_sha, "--staged"],
-            stdin=subprocess.DEVNULL, env=agent.command_env(args.manifest.parent), timeout=300))
-        command, reason = LIVE_COMMAND, "cannot validate the publication's Compose image references"
+        command, reason = (
+            "node scripts/dev-install/pull-verify.mjs",
+            "cannot verify the main publication signatures",
+        )
+        refs = json.loads(
+            subprocess.check_output(
+                [
+                    "node",
+                    HERE / "pull-verify.mjs",
+                    args.manifest,
+                    commit,
+                    tree,
+                    args.cosign,
+                    args.trust,
+                    trust_sha,
+                    "--staged",
+                ],
+                stdin=subprocess.DEVNULL,
+                env=agent.command_env(args.manifest.parent),
+                timeout=300,
+            )
+        )
+        command, reason = (
+            LIVE_COMMAND,
+            "cannot validate the publication's Compose image references",
+        )
         compose = agent.compose_refs(api, commit, refs)
-        print(f"PR_TOOLING={args.candidate} SIGNED_MAIN_PUBLICATION={commit} PRODUCT={len(refs)} COMPOSE={len(compose)} ANONYMOUS_API_GHCR_SIGSTORE=PASS")
+        print(
+            f"PR_TOOLING={args.candidate} SIGNED_MAIN_PUBLICATION={commit} PRODUCT={len(refs)} COMPOSE={len(compose)} ANONYMOUS_API_GHCR_SIGSTORE=PASS"
+        )
         return 0
     except subprocess.CalledProcessError as error:
         exit_code = error.returncode if error.returncode > 0 else 128 - error.returncode

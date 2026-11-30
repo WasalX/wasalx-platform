@@ -48,8 +48,13 @@ def write_receipt(path, data):
 
 def read_receipt(path):
     st = path.lstat()
-    require(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid()
-            and st.st_nlink == 1 and stat.S_IMODE(st.st_mode) == 0o600, "RECEIPT_CUSTODY")
+    require(
+        stat.S_ISREG(st.st_mode)
+        and st.st_uid == os.geteuid()
+        and st.st_nlink == 1
+        and stat.S_IMODE(st.st_mode) == 0o600,
+        "RECEIPT_CUSTODY",
+    )
     return json.loads(path.read_bytes())
 
 
@@ -57,14 +62,21 @@ def identity(path):
     st = path.lstat()
     require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1, "DISK_FILE")
     return {
-        "device": st.st_dev, "inode": st.st_ino, "owner": st.st_uid, "group": st.st_gid,
-        "size": st.st_size, "mtime": st.st_mtime_ns, "ctime": st.st_ctime_ns,
+        "device": st.st_dev,
+        "inode": st.st_ino,
+        "owner": st.st_uid,
+        "group": st.st_gid,
+        "size": st.st_size,
+        "mtime": st.st_mtime_ns,
+        "ctime": st.st_ctime_ns,
         "mode": stat.S_IMODE(st.st_mode),
     }
 
 
 def same_inode(actual, expected):
-    return all(actual[key] == expected[key] for key in ("device", "inode", "owner", "group"))
+    return all(
+        actual[key] == expected[key] for key in ("device", "inode", "owner", "group")
+    )
 
 
 def locked(path):
@@ -75,16 +87,28 @@ def locked(path):
 
 def check_chain(paths, virtual_size, *, overlay=False):
     run("qemu-img", "check", "-U", "-f", "qcow2", paths[0])
-    chain = json.loads(run("qemu-img", "info", "-U", "--backing-chain", "--output=json", paths[0]))
+    chain = json.loads(
+        run("qemu-img", "info", "-U", "--backing-chain", "--output=json", paths[0])
+    )
     require([layer["filename"] for layer in chain] == paths, "BACKING_CHAIN")
-    require([layer.get("full-backing-filename") for layer in chain] == [*paths[1:], None],
-            "BACKING_CHAIN")
-    require(all(layer["format"] == "qcow2" and not layer.get("dirty-flag")
-                and not layer.get("format-specific", {}).get("data", {}).get("corrupt")
-                for layer in chain), "BACKING_CHAIN")
+    require(
+        [layer.get("full-backing-filename") for layer in chain] == [*paths[1:], None],
+        "BACKING_CHAIN",
+    )
+    require(
+        all(
+            layer["format"] == "qcow2"
+            and not layer.get("dirty-flag")
+            and not layer.get("format-specific", {}).get("data", {}).get("corrupt")
+            for layer in chain
+        ),
+        "BACKING_CHAIN",
+    )
     require(chain[0]["virtual-size"] == virtual_size, "VIRTUAL_SIZE")
     if overlay:
-        require(chain[0].get("backing-filename-format") == "qcow2", "OVERLAY_BACKING_FORMAT")
+        require(
+            chain[0].get("backing-filename-format") == "qcow2", "OVERLAY_BACKING_FORMAT"
+        )
 
 
 def digest(path):
@@ -99,7 +123,10 @@ def timing_stamp(step, event, size=None):
     tick = time.time_ns()
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(tick // 10**9))
     byte_count = f" bytes={size}" if size is not None else ""
-    print(f"PHASE_TIMING phase={phase} step={step} event={event} epoch_ns={tick} at={at}{byte_count}", flush=True)
+    print(
+        f"PHASE_TIMING phase={phase} step={step} event={event} epoch_ns={tick} at={at}{byte_count}",
+        flush=True,
+    )
 
 
 def timed_digest(path, size):
@@ -112,8 +139,12 @@ def timed_digest(path, size):
 class FrozenDisk:
     def __init__(self, state, paths, virtual_size):
         st = state.lstat()
-        require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid()
-                and stat.S_IMODE(st.st_mode) == 0o700, "DISK_STATE_CUSTODY")
+        require(
+            stat.S_ISDIR(st.st_mode)
+            and st.st_uid == os.geteuid()
+            and stat.S_IMODE(st.st_mode) == 0o700,
+            "DISK_STATE_CUSTODY",
+        )
         self.receipt = state / "frozen-top.json"
         self.hold = state / "frozen-top.hold"
         self.paths = paths
@@ -122,13 +153,19 @@ class FrozenDisk:
 
     def load(self):
         receipt = read_receipt(self.receipt)
-        require(receipt["chain"] == self.paths and receipt["virtual_size"] == self.virtual_size,
-                "DISK_CHAIN_BINDING")
+        require(
+            receipt["chain"] == self.paths
+            and receipt["virtual_size"] == self.virtual_size,
+            "DISK_CHAIN_BINDING",
+        )
         self.check_backing(receipt.get("backing_identities", []))
         return receipt
 
     def save(self, receipt):
-        write_receipt(self.receipt, {**receipt, "chain": self.paths, "virtual_size": self.virtual_size})
+        write_receipt(
+            self.receipt,
+            {**receipt, "chain": self.paths, "virtual_size": self.virtual_size},
+        )
 
     def structural_proof(self, overlay=None):
         check_chain(self.paths, self.virtual_size)
@@ -159,7 +196,10 @@ class FrozenDisk:
         now = time.time_ns()
         audit = audit or not 0 <= now - receipt["audited_ns"] <= 86_400 * 10**9
         if audit:
-            require(timed_digest(self.top, expected["size"]) == receipt["sha256"], "DISK_SHA256")
+            require(
+                timed_digest(self.top, expected["size"]) == receipt["sha256"],
+                "DISK_SHA256",
+            )
             receipt["audited_ns"] = time.time_ns()
         self.check_identity(expected)
         self.check_backing(receipt.get("backing_identities", []))
@@ -173,7 +213,9 @@ class FrozenDisk:
         self.structural_proof()
         if new_generation:
             previous = {
-                **previous, "sha256": timed_digest(self.top, before["size"]), "audited_ns": time.time_ns(),
+                **previous,
+                "sha256": timed_digest(self.top, before["size"]),
+                "audited_ns": time.time_ns(),
                 "generation": previous.get("generation", 0) + 1,
             }
         self.check_identity(before)
@@ -190,16 +232,35 @@ class FrozenDisk:
         require(current["mode"] == 0o600 and not locked(self.top), "WRITABLE_TOP_MODE")
         if previous:
             require(same_inode(current, previous["identity"]), "DISK_INODE")
-        backing = previous.get("backing_identities", []) if previous else self.backing_identities()
-        self.save({**previous, "phase": "sealing", "run_id": run_id, "identity": current,
-                   "backing_identities": backing})
+        backing = (
+            previous.get("backing_identities", [])
+            if previous
+            else self.backing_identities()
+        )
+        self.save(
+            {
+                **previous,
+                "phase": "sealing",
+                "run_id": run_id,
+                "identity": current,
+                "backing_identities": backing,
+            }
+        )
         self.top.chmod(0o400)
         run("chattr", "+i", "--", self.top)
         after = identity(self.top)
-        require(same_inode(after, current)
-                and all(after[key] == current[key] for key in ("size", "mtime")), "FREEZE_DISK_IDENTITY")
-        self.seal({"generation": previous.get("generation", 0), "backing_identities": backing},
-                  new_generation=True)
+        require(
+            same_inode(after, current)
+            and all(after[key] == current[key] for key in ("size", "mtime")),
+            "FREEZE_DISK_IDENTITY",
+        )
+        self.seal(
+            {
+                "generation": previous.get("generation", 0),
+                "backing_identities": backing,
+            },
+            new_generation=True,
+        )
 
     def restore_mode(self, run_id):
         receipt = self.frozen_check()
@@ -212,8 +273,11 @@ class FrozenDisk:
         run("chattr", "+i", "--", self.top)
         after = identity(self.top)
         before = receipt["identity"]
-        require(same_inode(after, before) and all(after[key] == before[key] for key in ("size", "mtime")),
-                "MODE_RESTORE_IDENTITY")
+        require(
+            same_inode(after, before)
+            and all(after[key] == before[key] for key in ("size", "mtime")),
+            "MODE_RESTORE_IDENTITY",
+        )
         self.seal(receipt, new_generation=False)
 
     def begin_writable(self, run_id):
@@ -223,25 +287,42 @@ class FrozenDisk:
         run("chattr", "-i", "--", self.top)
         after = identity(self.top)
         prior = receipt["identity"]
-        require(not locked(self.top) and same_inode(after, prior)
-                and all(after[key] == prior[key] for key in ("size", "mtime", "mode")), "BOOT_DISK_IDENTITY")
+        require(
+            not locked(self.top)
+            and same_inode(after, prior)
+            and all(after[key] == prior[key] for key in ("size", "mtime", "mode")),
+            "BOOT_DISK_IDENTITY",
+        )
         self.check_backing(receipt.get("backing_identities", []))
 
     def writable_receipt(self, run_id):
         receipt = self.load()
-        require(receipt["phase"] in ("booting", "writable") and receipt.get("run_id") == run_id,
-                "BOOT_RECOVERY_BINDING")
+        require(
+            receipt["phase"] in ("booting", "writable")
+            and receipt.get("run_id") == run_id,
+            "BOOT_RECOVERY_BINDING",
+        )
         current = identity(self.top)
-        require(same_inode(current, receipt["identity"]) and current["mode"] == 0o600
-                and not locked(self.top), "BOOT_DISK_IDENTITY")
+        require(
+            same_inode(current, receipt["identity"])
+            and current["mode"] == 0o600
+            and not locked(self.top),
+            "BOOT_DISK_IDENTITY",
+        )
         return {**receipt, "phase": "writable", "identity": current}
 
     def recover_offline(self, phase, run_id):
         receipt = self.load()
-        require(receipt["phase"] == phase and receipt["run_id"] == run_id, "RECOVERY_BINDING")
+        require(
+            receipt["phase"] == phase and receipt["run_id"] == run_id,
+            "RECOVERY_BINDING",
+        )
         current = identity(self.top)
-        require(same_inode(current, receipt["identity"]) and current["mode"] in (0o400, 0o600),
-                "RECOVERY_DISK_IDENTITY")
+        require(
+            same_inode(current, receipt["identity"])
+            and current["mode"] in (0o400, 0o600),
+            "RECOVERY_DISK_IDENTITY",
+        )
         if phase in ("sealing", "committing"):
             self.structural_proof()
             raise Hold("INTERRUPTED_DISK_WRITE")
@@ -252,10 +333,20 @@ class FrozenDisk:
         run("chattr", "+i", "--", self.top)
         confirmed = identity(self.top)
         self.structural_proof()
-        require(timed_digest(self.top, confirmed["size"]) == receipt["sha256"], "RECOVERY_DISK_SHA256")
+        require(
+            timed_digest(self.top, confirmed["size"]) == receipt["sha256"],
+            "RECOVERY_DISK_SHA256",
+        )
         self.check_identity(confirmed)
         self.check_backing(receipt.get("backing_identities", []))
-        self.save({**receipt, "phase": "sealed", "identity": confirmed, "audited_ns": time.time_ns()})
+        self.save(
+            {
+                **receipt,
+                "phase": "sealed",
+                "identity": confirmed,
+                "audited_ns": time.time_ns(),
+            }
+        )
 
     def commit(self, overlay, run_id):
         receipt = self.frozen_check(overlay=overlay, audit=True)
@@ -269,19 +360,30 @@ class FrozenDisk:
         self.top.chmod(0o400)
         run("chattr", "+i", "--", self.top)
         require(same_inode(identity(self.top), receipt["identity"]), "DISK_INODE")
-        self.seal({"generation": receipt["generation"], "committed_run": run_id,
-                   "backing_identities": receipt.get("backing_identities", [])}, new_generation=True)
+        self.seal(
+            {
+                "generation": receipt["generation"],
+                "committed_run": run_id,
+                "backing_identities": receipt.get("backing_identities", []),
+            },
+            new_generation=True,
+        )
 
 
 def verify_stopped_overlay(source, target, receipt_path):
     expected = read_receipt(receipt_path)
     if os.path.lexists(source):
-        require(not os.path.lexists(target) and identity(source) == expected, "OVERLAY_ARCHIVE_IDENTITY")
+        require(
+            not os.path.lexists(target) and identity(source) == expected,
+            "OVERLAY_ARCHIVE_IDENTITY",
+        )
     else:
         current = identity(target)
-        require(same_inode(current, expected)
-                and all(current[key] == expected[key] for key in ("size", "mtime", "mode")),
-                "OVERLAY_ARCHIVE_IDENTITY")
+        require(
+            same_inode(current, expected)
+            and all(current[key] == expected[key] for key in ("size", "mtime", "mode")),
+            "OVERLAY_ARCHIVE_IDENTITY",
+        )
 
 
 def archive_overlay(source, target, receipt_path):
@@ -295,12 +397,19 @@ def archive_overlay(source, target, receipt_path):
 
 def main():
     action, *args = sys.argv[1:]
-    disk = FrozenDisk(Path(os.environ["DISK_STATE"]), json.loads(os.environ["TOP_CHAIN"]),
-                      int(os.environ["VIRTUAL_BYTES"]))
+    disk = FrozenDisk(
+        Path(os.environ["DISK_STATE"]),
+        json.loads(os.environ["TOP_CHAIN"]),
+        int(os.environ["VIRTUAL_BYTES"]),
+    )
     require(not os.path.lexists(disk.hold), "DISK_HOLD")
     try:
         if action == "phase":
-            print(disk.load()["phase"] if os.path.lexists(disk.receipt) else "uninitialized")
+            print(
+                disk.load()["phase"]
+                if os.path.lexists(disk.receipt)
+                else "uninitialized"
+            )
         elif action == "freeze":
             disk.freeze(args[0])
         elif action == "preboot":
@@ -336,7 +445,13 @@ def main():
                 write_receipt(receipt, current)
         else:
             raise Hold("DISK_ACTION")
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, Hold) as error:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        subprocess.CalledProcessError,
+        Hold,
+    ) as error:
         code = str(error) if isinstance(error, Hold) else "DISK_COMMAND_OR_RECEIPT"
         write_receipt(disk.hold, {"reason": code, "observed_ns": time.time_ns()})
         raise Hold(code) from None
