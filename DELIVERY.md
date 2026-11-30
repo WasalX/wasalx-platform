@@ -90,7 +90,7 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 
 | Environment | Use and data |
 | --- | --- |
-| `dev` | Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
+| `dev` | Every green `main` build, unattended, no backup. Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
 | `stg` | Release rehearsal with synthetic data only. Not yet in service. |
 | `prod` | Live workloads with authorized tenant data. Not yet in service. |
 
@@ -105,6 +105,7 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 - Rename a mirror or retire an inventory row in the same PR as the corresponding CI script change, with a critical-path review.
 - A protected `main` push that touches a [mirror workflow trigger path](.github/workflows/mirror-images.yml) republishes deleted or broken mirrors. If a missing active mirror blocks CI, rerun a retained `main` mirror job for that digest.
 - Publish one GitHub Release per release milestone. Cut immutable, annotated `vMAJOR.MINOR.PATCH-rc.N` and `vMAJOR.MINOR.PATCH` tags using the identity authorized by the release tag ruleset. Promote the same image digests across environments. PR builds never publish release images.
+- The App cannot create tags (ruleset release-tags-create). An org admin creates each release tag through an approved settings step, with the tagger set to tree-publisher[bot] and its no-reply address, never a personal identity. Deny-check the tag message first, verify the target commit, and read back the tagger and the peeled target before creating the ref.
 - Follow the [release criteria and nightly installer evidence rules](docs/release.md) for digest promotion, installer rehearsals, and stable release.
 
 ## Deploys
@@ -114,23 +115,20 @@ The `dev` and `stg` deploy gate has two checks. Both environments hold only synt
 1. Verify build provenance with `gh attestation verify` for each image digest to be deployed.
 2. Check migrations above the target environment's current revision against the [reviewed migration ledger](scripts/release/migration-reviewed.json). Admission refuses a pending file that is unlisted, has a different SHA-256, or is marked destructive.
 
-Each control API migration PR adds its ledger entry with the file's SHA-256. The critical-path reviewer attests the destructive flag. CI checks that each file has exactly one matching entry and that every entry names an existing file.
+Each control API migration PR adds its ledger entry with the file's SHA-256. The critical-path reviewer attests the destructive flag. Destructive means the migration drops, truncates or deletes rows, or irreversibly rewrites existing values. CI checks that each file has exactly one matching entry and that every entry names an existing file.
 
 A passing deploy needs no backup, restore proof, full review list, or production-style packet. If a deploy is held, post the cause and expected fix time within the hour.
 
-- GitHub keeps environment deployment records. The recording workflow writes the source commit, image digests, and any DEV receipt code to the Actions run summary. See the [deployment recording workflow](.github/workflows/deploy.yml).
+- The custody process gives dev a short-lived Actions read credential and passes unacknowledged receipt files to the App relay in observation order. The relay opens a private Bug for failed attempts and dispatches the [recording workflow](.github/workflows/deploy.yml) to create the GitHub `dev` deployment with the exact commit, verified digests, and terminal status.
 - The owner is the `prod` environment's required reviewer and approves each production deployment there. Only that approval gives GO to release a deployment to production.
-- The Servers lead runs the host steps, including the planned stager and relay outside this repo.
-- The `dev` GitHub environment accepts deployments only from `main`. The DEV relay records a receipt only by dispatching the workflow with dispatch ref `main`, environment `dev`, and a 40-hex SHA for a `main` commit. The relay authenticates exclusively through the project's reviewed GitHub App helper. Dispatches accept only the fixed receipt-code vocabulary defined in [deploy.yml](.github/workflows/deploy.yml).
+- The [dev deployment agent](scripts/dev-install/README.md#unattended-dev-deploys) checks for the newest green main publication and deploys it through the local installer. It records the exact commit, image digests, and terminal outcome for each attempt.
 - Before changing production state, verify the backup is restorable and retain the previous installed state. Run health checks after replacement and record health and recovery evidence for production.
-- On DEV, install on an overlay over the frozen base. Start the [transient install unit](scripts/dev-install/README.md#start-the-install-on-dev) through Servers.
-- Use the installer's native preflight for DEV configuration changes and check host health after replacement.
 
 ### Rollback
 
 - A Redis minor upgrade can raise the on-disk RDB format. An older Redis image cannot read data written in the newer format. In production, restore a pre-upgrade Redis backup before starting the older image.
-- **DEV** — Run the authorized overlay discard from the [DEV installer runbook](scripts/dev-install/README.md). Verify the restored base is healthy and preserve the rollback receipt.
-- **Staging and production** — Redeploy the digests in `images-manifest.json` from the last good release for that environment through its deploy gate. A `prod` dispatch waits for the `prod` reviewer's approval. Use a release candidate tag for `stg` and a stable tag for `prod`. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. Set `environment` to `stg` or `prod` and use the same last good tag for the dispatch ref and the `ref` input. Omit the DEV-only receipt code. Run the health checks. For production, retain the result with the deployment record. See the [release procedure](docs/release.md).
+- **dev** — The agent asks the local installer to restore the last good build on failure and requires a healthy readback before it continues. Use the [installer runbook](scripts/dev-install/README.md) to resolve an unverified recovery.
+- **Staging and production** — Redeploy the digests in `images-manifest.json` from the last good release for that environment through its deploy gate. A `prod` dispatch waits for the `prod` reviewer's approval. Use a release candidate tag for `stg` and a stable tag for `prod`. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. Set `environment` to `stg` or `prod` and use the same last good tag for the dispatch ref and the `ref` input. Run the health checks. For production, retain the result with the deployment record. See the [release procedure](docs/release.md).
 
   ```bash
   gh workflow run deploy.yml --ref "$tag" -f environment="$environment" -f ref="$tag"
