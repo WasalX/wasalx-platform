@@ -24,12 +24,15 @@ test("Meta payment diagnostics preserve access boundaries and show only observed
  const diagnostic=(paymentMethod:string,reason="OBSERVED")=>({schemaVersion:1,paymentMethod,accountOwner:paymentMethod==="PRESENT"?"REPORTED":"UNAVAILABLE",
   actualPayer:"UNVERIFIED",customerOwnership:"UNVERIFIED",cardVerified:false,checkedAt:"2026-10-07T12:00:00.000Z",reason});
  const views:Record<string,unknown>={},receipts=new Map<string,unknown>();let fixturePhase=true,revision=0,release:(()=>void)|undefined,delay=false,deny=locale==="en";
+ let releaseRetryPost!:()=>void;
+ const retryPostRead=new Promise<void>(resolve=>{releaseRetryPost=resolve;});
  await page.route("**/api/connections/**",async route=>{
   const path=new URL(route.request().url()).pathname,id=path.split('/')[3];
   if(![alpha,beta].includes(id)){await route.continue();return;}
   if(path.endsWith('/meta/billing-diagnostic')){
    if(fixturePhase){await route.continue();return;}
    if(route.request().method()==="POST"){
+    if(locale==="en"&&posts.length===1)await retryPostRead;
    posts.push({id,key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON()});
     if(deny){deny=false;expectFailure(id,403);await route.fulfill({status:403,json:{code:'REAUTHENTICATION_REQUIRED'}});return;}
     const admittedRevision=revision,key=posts.at(-1)!.key;
@@ -71,9 +74,11 @@ test("Meta payment diagnostics preserve access boundaries and show only observed
   if(locale==='en'){
    await expect(section.getByRole('alert')).toContainText(t('common.errors.reauthenticationRequired'));
    await expect(section.getByRole('link',{name:t('tenant.connection.reauthenticate'),exact:true})).toHaveAttribute('href',/step_up=privileged/);
-   await expect(check).toBeEnabled();await check.click();
-   await expect.poll(()=>posts.length).toBe(2);
-   expect(posts[0].key,'Denied retry retains the intent key').toBe(posts[1].key);
+   try{
+    await expect(check).toBeEnabled();await check.click();expect(posts[0].key,'Denied retry retains the intent key').toBe(posts[1].key);
+   }finally{
+    releaseRetryPost();
+   }
   }
   await expect(section.getByText(t('tenant.connection.payment.present'),{exact:true})).toBeVisible();
   await expect(section.locator('time')).toHaveAttribute('datetime','2026-10-07T12:00:00.000Z');
