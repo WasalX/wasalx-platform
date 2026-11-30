@@ -124,61 +124,46 @@ preimage and rollback tags. Admission requires that existing preimage; capturing
 it after overwriting mutable image references loses the original tag custody.
 The external preload/transfer procedure remains separately controlled.
 
-On the trusted networked host, check the pinned Cosign binary's SHA-256 before
-using it to verify each exact inventory `pullReference` with the identity and
-issuer above. Beside `images-manifest.json`, retain one directory per image ID with
-the raw registry `manifest.json` and the
-publisher's OCI-referrer Sigstore v0.3 bundle blobs as `signature.sigstore.json`
-and `provenance.sigstore.json`. Their predicate types are respectively
-`https://sigstore.dev/cosign/sign/v1` and `https://slsa.dev/provenance/v0.2`.
-Use the registry's supported referrer index, including its OCI fallback index
-when applicable; `cosign save` v3.1.4 alone does not retain these referrers in its
-final index. Transfer the original bytes through the existing custody path.
-Provision the receiver's
-Sigstore trusted root independently through trusted Sigstore TUF setup; never take
-trust roots from an untrusted image/evidence bundle. No receiver egress exception
-is needed.
+Use the release-candidate digest manifest and its asset SHA-256. Choose
+`--target dev` for DEV or `--target stg` for staging and pass it with the manifest
+and digest on every hosted stage. The DEV handover supplies the manifest and digest.
 
-Before any `docker load` or tag change, run the complete catalog's verify-only gate:
+Before any `docker load` or tag change, run the verify-only gate for the full
+catalog. The examples select staging. Substitute `--target dev` on DEV.
 
 ```sh
 node scripts/release/installer-stages.mjs verify-hosted \
-  --env-file /absolute/install.env --project-name <project> \
+  --env-file /absolute/install.env --project-name <project> --target stg \
   --hosted-images /absolute/evidence/images-manifest.json \
-  --hosted-images-sha256 <inventory-file-sha256> \
-  --hosted-trusted-root /absolute/trusted/trusted_root.json
+  --hosted-images-sha256 <inventory-file-sha256>
 ```
 
-This verifies the inventory, raw manifests and both signed bundles for every
-catalog image without any Docker calls or admission receipt. On nonzero exit,
-stop: do not preload or change tags. On success, capture the original preimages,
-then run the controlled preload. Normal admission below still verifies the actual
-loaded config bytes; verify-only is not evidence of loaded-image admission.
+This checks that the manifest binds the exact catalog digests attested by the
+publication workflow. The gate makes no Docker calls. On nonzero exit, stop
+before preloading or changing tags. On success, capture the original preimages
+and run the controlled preload.
 
-After the controlled preload has populated the existing Compose candidate
-references, run:
+After preload populates the existing Compose candidate references, run:
 
 ```sh
 node scripts/release/installer-stages.mjs admit-hosted \
-  --env-file /absolute/install.env --project-name <project> \
+  --env-file /absolute/install.env --project-name <project> --target stg \
   --hosted-images /absolute/evidence/images-manifest.json \
-  --hosted-images-sha256 <inventory-file-sha256> \
-  --hosted-trusted-root /absolute/trusted/trusted_root.json
+  --hosted-images-sha256 <inventory-file-sha256>
 ```
 
-Use the same three hosted flags for subsequent `replace`, `smoke`, `release-held`,
-`rollback-safety` and `rollback` stages. Hosted flags cannot select `build` or
-`qualify`. Admission verifies both bundles offline using private byte snapshots,
-raw manifest digest, signed commit/tree/config, complete unique catalog coverage,
-and the actual loaded configuration bytes streamed from `docker image save`.
+Use the same target, manifest and digest for subsequent `replace`, `smoke`,
+`release-held`, `rollback-safety` and `rollback` stages. Hosted flags cannot
+select `build` or `qualify`. Admission checks the actual loaded configuration
+bytes streamed from `docker image save`.
 The Engine ID may equal the config digest or manifest digest; it is never used
 alone to establish config equality. All images must pass before admission writes
 or replacement actions. Source labels remain mandatory.
 
 `hosted-admission-<project>.json` is a distinct `compose-hosted-image-admission`
-receipt. Entries are `ADMITTED`, never `BUILT`. It binds the inventory and trust
-root hashes, publisher, source, catalog, Compose model/plan, loaded immutable IDs,
-verified output seals, and private preimage transaction/hash. Replacement, smoke
+receipt. Entries are `ADMITTED`, never `BUILT`. It binds the target, inventory
+hash, publisher, source, catalog, Compose model/plan, loaded immutable IDs,
+and private preimage transaction/hash. Replacement, smoke
 and held release validate the bound receipt and compare the currently loaded
 image IDs from `docker image inspect` to the admitted IDs before proceeding.
 For a held DEV replacement that preserves its activation row, the replacement
@@ -186,21 +171,13 @@ postimage records the running Zammad image ID and the version read from Rails.
 The stage requires the running container to match the admitted image and the
 Rails version to agree with its OCI version label.
 Rollback uses the same private custody and original safety fences without
-requiring candidate images to remain verifiable. Keep the hosted inventory and
-trusted root present and byte-identical until rollback is no longer needed.
+requiring candidate images to remain verifiable. Keep the hosted inventory
+present and byte-identical until rollback is no longer needed.
 This stage does not qualify live provider behavior, operator acceptance or
 production release. Legacy release-bundle, assisted and
 historical evidence contracts are unchanged.
 
 ### Non-production admission
-
-Use the `images-manifest.json` asset published by the release-candidate workflow
-and bind it to the release asset's SHA-256. Use the same manifest bytes and digest
-for every hosted stage. DEV obtains these from its signed handover. For staging,
-select `--target stg` for the hosted stages. The live DEV project selects DEV
-automatically. Both targets use the release manifest's complete list of product
-digests verified by GitHub CLI with the publication workflow and source commit
-pinned. Omit `--hosted-trusted-root` on these targets.
 
 Admission reads the existing control API migration ledger in a read-only
 transaction. The ledger must identify an exact, nonempty prefix of the migrations
@@ -210,12 +187,12 @@ records each filename, SHA-256, and destructive flag. Admission is held if the
 revision is missing or inconsistent, or if a pending file is unlisted, has a
 SHA-256 mismatch, or is marked destructive. Replacement rechecks the ledger
 before applying changes.
-A first staging install without a migration ledger is refused until a fresh-install rule is defined.
+Both targets refuse admission without PostgreSQL and its installed migration ledger.
 
 ### Pre-staged registry installs
 
-Run the existing verify-only gate and transfer the signed evidence as described
-above. On the staging host, copy each signed product image and digest-pinned
+Run the verify-only gate and transfer the digest manifest as described above.
+On the staging host, copy each signed product image and digest-pinned
 dependency from the active Compose profiles into the read-only guest registry
 without changing its manifest or index bytes. For source digest `sha256:<hex>`,
 publish it at `<registry-host>:<port>/staged/<hex>@sha256:<hex>`. The repository
@@ -232,12 +209,12 @@ environment file for preimage and rollback checks. Use an environment file uniqu
 to the candidate when its Compose inputs change.
 
 For a [fresh held DEV project](../../scripts/dev-install/README.md#fresh-held-guest-projects),
-add `--dev-fresh-held` on replace and smoke. If using the simulator, also pass
-`--dev-simulator` from preflight through smoke so each stage uses the same
-Compose model.
+use the local build path and add `--dev-fresh-held` on replace and smoke. Pass
+`--dev-simulator` from preflight through smoke when using the simulator so each
+stage uses the same Compose model.
 
 Run `preflight --capture-preimage` with the registry option before preload. Run
-`preload-hosted` with the three hosted flags and the registry option after
+`preload-hosted` with the target, manifest, digest and registry option after
 capture. It verifies the evidence offline, pulls each exact digest from the
 staging registry, and populates the existing product aliases. The installer
 rewrites digest-pinned dependency image refs to the staging registry and
@@ -245,7 +222,10 @@ validates the loaded registry digests. Replacement uses Compose with pulls and
 builds disabled. Pass the registry option with the hosted flags for subsequent
 stages that read the Compose model.
 
-The full installer nightly stages the signed product images and pinned dependencies, makes
+The disposable GitHub Actions nightly uses `--target dev --rehearsal-main <sha>`.
+It verifies signed bundles with Cosign and an independently provisioned
+`--hosted-trusted-root` before its fresh database exists.
+The nightly stages the signed product images and pinned dependencies, makes
 the registry read-only, blocks public registry access for Docker, and checks the
 loaded registry digests and container identity through the existing admission
 and smoke stages. It copies the Linux AMD64 manifests plus their original

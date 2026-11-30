@@ -321,7 +321,7 @@ test("hosted installer CLI refuses an unknown install profile before host checks
   const env = { ...process.env, WASALX_INSTALL_EXPECTED_HOSTNAME: "" };
   const result = spawnSync(process.execPath, ["--", script, "verify-hosted",
     "--env-file", path, "--project-name", "fixture", "--hosted-images", path,
-    "--hosted-images-sha256", "a".repeat(64), "--hosted-trusted-root", path, "--install-profile", "unknown"],
+    "--hosted-images-sha256", "a".repeat(64), "--target", "stg", "--install-profile", "unknown"],
   { env, encoding: "utf8", timeout: 10_000, windowsHide: true });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 1);
@@ -333,7 +333,7 @@ test("local registry CLI rejects unsafe stages before inspecting the host", () =
   const path = fileURLToPath(new URL("./missing-installer-env", import.meta.url));
   const env = { ...process.env, DEPLOY_ENVIRONMENT: "dev", WASALX_ENVIRONMENT: "dev",
     WASALX_INSTALL_EXPECTED_HOSTNAME: "", WASALX_LOCAL_REGISTRY_ALLOWLIST: "" };
-  const hosted = ["--hosted-images", path, "--hosted-images-sha256", "a".repeat(64), "--hosted-trusted-root", path];
+  const hosted = ["--hosted-images", path, "--hosted-images-sha256", "a".repeat(64), "--target", "dev"];
   const local = ["--local-registry", localRegistry];
   for (const [action, flags, reason] of [
     ["replace", ["--dev-fresh-held", "--dev-simulator", ...local], /requires a hosted install stage or preflight/u],
@@ -372,10 +372,8 @@ test("verify-hosted reports the DEV webhook preflight skip without running Docke
       "git rev-parse HEAD": candidateSha,
       "git rev-parse HEAD^{tree}": candidateTree,
       "git status --porcelain=v1 --untracked-files=all": "",
-      "cosign version --json": JSON.stringify({ gitVersion: cosignPin.version }),
     })}));
     childProcess.spawnSync = (command, args) => {
-      if (command === "cosign" && args[0] === "verify-blob-attestation") return { status: 0, stdout: "" };
       const output = outputs.get([command, ...args].join(" "));
       assert.notEqual(output, undefined, "unexpected installer subprocess");
       return { status: 0, stdout: output };
@@ -387,7 +385,7 @@ test("verify-hosted reports the DEV webhook preflight skip without running Docke
   const result = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`,
     "--", script, "verify-hosted", "--env-file", join(context.repository, "install.env"), "--project-name", "wasalx-live",
     "--hosted-images", context.hostedImages, "--hosted-images-sha256", context.hostedImagesSha256,
-    "--dev-skip-public-webhook-preflight"],
+    "--target", "dev", "--dev-skip-public-webhook-preflight"],
   { env, encoding: "utf8", timeout: 10_000, windowsHide: true });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0);
