@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 from runpy import run_path
+from shutil import rmtree
 import subprocess
 import sys
 from zipfile import BadZipFile, ZipFile
@@ -20,6 +21,7 @@ ASSET = PULL["ASSET"]
 ATTEMPT = "images-manifest-attempt.json"
 RUNS = "/actions/workflows/ci.yml/runs?status=success&event=push&branch=main&per_page=5"
 LIMIT = 1024 * 1024
+CANDIDATE_ID = r"[0-9a-f]{40}-[1-9][0-9]*-[1-9][0-9]*"
 COMMAND_ERRORS = (subprocess.SubprocessError, OSError, ValueError)
 GATE_ERRORS = (ValueError, KeyError, TypeError, BadZipFile, PULL["Pending"])
 
@@ -117,20 +119,25 @@ def fetch_manifest(api, source, work, token):
 
 def verify_manifest(work, source, token):
     # The release and dev use the same repository, workflow, ref and digest policy.
-    raw = command(
-        [
-            "bash",
-            "-c",
-            'source "$1"; attest_release_manifest "$2" "$3"',
-            "verify",
-            KIT / "scripts/release/image-manifest.sh",
-            work / ASSET,
-            source["commit"],
-        ],
-        work,
-        750,
-        env={"GH_TOKEN": token, "GITHUB_REPOSITORY": REPO},
-    )
+    try:
+        raw = command(
+            [
+                "bash",
+                "-c",
+                'source "$1"; attest_release_manifest "$2" "$3"',
+                "verify",
+                KIT / "scripts/release/image-manifest.sh",
+                work / ASSET,
+                source["commit"],
+            ],
+            work,
+            750,
+            env={"GH_TOKEN": token, "GITHUB_REPOSITORY": REPO},
+        )
+    except subprocess.CalledProcessError as error:
+        if error.returncode != os.EX_DATAERR:
+            raise
+        raise ValueError("invalid image reference or attestation") from error
     path = work / ASSET
     PULL["durable_replace"](path, raw)
     try:
@@ -166,7 +173,7 @@ class Deployment:
         if not path.exists():
             record(path, {**candidate, "result": result, "observedAt": self.clock()})
         if result == "DEPLOYED":
-            record(self.good, {"commit": candidate["commit"]})
+            record(self.good, {"commit": candidate["commit"], "id": candidate["id"]})
         if result != "RECOVERY_REQUIRED" and self.active.exists():
             self.active.unlink()
         print(result, flush=True)
@@ -174,7 +181,8 @@ class Deployment:
     def invoke(self, action, candidate):
         work = self.state / candidate["id"]
         try:
-            return command([self.driver, action, work], work, 14_400).strip()
+            args = [self.driver, action, work, "--target", "dev"]
+            return command(args, work, 14_400).strip()
         except COMMAND_ERRORS:
             return None
 
@@ -187,7 +195,52 @@ class Deployment:
         }.get(receipt, "RECOVERY_REQUIRED")
         self.finish(candidate, outcome)
 
+    def cleanup_work(self):
+        active = None
+        if self.active.exists():
+            active = json.loads(self.active.read_bytes())["id"]
+            PULL["require"](PULL["matches"](CANDIDATE_ID, active))
+        good = {"commit": self.baseline}
+        if self.good.exists():
+            good = json.loads(self.good.read_bytes())
+        commit = PULL["object_sha"](good["commit"])
+        folders = []
+        for path in self.state.iterdir():
+            if path.is_symlink() or not path.is_dir():
+                continue
+            if PULL["matches"](CANDIDATE_ID, path.name):
+                folders.append(path)
+        last_good = good.get("id")
+        if last_good is not None:
+            valid_id = PULL["matches"](CANDIDATE_ID, last_good)
+            PULL["require"](valid_id and last_good.startswith(f"{commit}-"))
+        else:
+            # Older journals and manual recovery may record only the commit.
+            deployed = []
+            for folder in folders:
+                if not folder.name.startswith(f"{commit}-"):
+                    continue
+                receipt = self.records / f"{folder.name}.json"
+                if not receipt.is_file():
+                    continue
+                if json.loads(receipt.read_bytes())["result"] == "DEPLOYED":
+                    deployed.append(folder.name)
+            last_good = max(
+                deployed,
+                key=lambda identifier: tuple(map(int, identifier.split("-")[1:])),
+                default=None,
+            )
+        for path in folders:
+            if path.name not in (active, last_good):
+                rmtree(path)
+
     def tick(self):
+        try:
+            self.deploy()
+        finally:
+            self.cleanup_work()
+
+    def deploy(self):
         if self.active.exists():
             candidate = json.loads(self.active.read_bytes())
             path = self.records / f"{candidate['id']}.json"

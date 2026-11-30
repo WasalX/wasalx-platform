@@ -105,7 +105,7 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertEqual(data["result"], "DEPLOYED")
         self.assertEqual(data["images"], PRODUCT_REFS)
         self.assertEqual(data["manifestDigest"], DIGEST)
-        self.assertEqual(json.loads(self.subject.good.read_bytes()), {"commit": COMMIT})
+        self.assertEqual(json.loads(self.subject.good.read_bytes()), {"commit": COMMIT, "id": self.identifier})
         self.assertFalse(self.subject.active.exists())
         self.tick([]).assert_not_called()
 
@@ -114,6 +114,27 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertEqual(len(self.receipt.read_bytes().splitlines()), 1)
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "GATE_FAILED")
         self.assertFalse(self.subject.good.exists())
+        self.assertFalse((self.state / self.identifier).exists())
+
+    def test_new_last_good_replaces_old_work_and_preserves_receipts(self):
+        old = self.state / f"{MOVED}-11-2"
+        old_receipt = self.subject.records / f"{old.name}.json"
+        orphan = self.state / f"{'9' * 40}-9-1"
+        unrelated = self.state / "kept"
+        for folder in (old, orphan, unrelated):
+            (folder / "cache").mkdir(parents=True)
+            (folder / "cache" / "data").write_bytes(b"fixture")
+        self.module["record"](old_receipt, {"result": "DEPLOYED"})
+        self.module["record"](self.subject.good, {"commit": MOVED})
+        with patch.object(self.subject, "deploy"):
+            self.subject.tick()
+        self.assertTrue((old / "cache" / "data").is_file())
+        self.assertFalse(orphan.exists())
+        self.tick([b"DEV_DEPLOY_HEALTHY"]).assert_called_once()
+        self.assertFalse(old.exists())
+        self.assertTrue(old_receipt.is_file())
+        self.assertTrue((self.state / self.identifier / "candidate.json").is_file())
+        self.assertTrue(unrelated.is_dir())
 
     def test_failed_install_recovers_previous_build(self):
         install = self.tick([None, b"DEV_DEPLOY_RESTORED"])
@@ -121,6 +142,19 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "ROLLED_BACK")
         self.assertFalse(self.subject.good.exists())
         self.assertFalse(self.subject.active.exists())
+
+    def test_native_adapter_always_receives_the_dev_target(self):
+        candidate = {"id": self.identifier}
+        work = self.state / self.identifier
+        invoke = self.subject.invoke
+        for action in ("install", "recover"):
+            with self.subTest(action=action):
+                run = Mock(return_value=b"DEV_DEPLOY_HEALTHY\n")
+                with patch.dict(invoke.__globals__, {"command": run}):
+                    self.assertEqual(invoke(action, candidate), b"DEV_DEPLOY_HEALTHY")
+                run.assert_called_once_with(
+                    [self.subject.driver, action, work, "--target", "dev"], work, 14_400
+                )
 
     def test_interrupted_install_recovers_before_discovery(self):
         candidate = {"id": self.identifier, "commit": COMMIT, "previousCommit": MOVED}
@@ -137,7 +171,7 @@ class MainDeploymentTests(unittest.TestCase):
         self.module["record"](self.receipt, receipt)
         self.tick([]).assert_not_called()
         self.api.json.assert_not_called()
-        self.assertEqual(json.loads(self.subject.good.read_bytes()), {"commit": COMMIT})
+        self.assertEqual(json.loads(self.subject.good.read_bytes()), {"commit": COMMIT, "id": self.identifier})
         self.assertEqual(json.loads(self.receipt.read_bytes()), receipt)
         self.assertFalse(self.subject.active.exists())
 
@@ -145,6 +179,7 @@ class MainDeploymentTests(unittest.TestCase):
         self.tick([None, None])
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "RECOVERY_REQUIRED")
         self.assertTrue(self.subject.active.exists())
+        self.assertTrue((self.state / self.identifier / "candidate.json").is_file())
         self.api.json.reset_mock()
         self.tick([]).assert_not_called()
         self.api.json.assert_not_called()
@@ -172,7 +207,18 @@ class MainDeploymentTests(unittest.TestCase):
             self.assertFalse(self.receipt.exists())
             self.assertFalse(self.subject.active.exists())
             self.assertFalse((self.state / "backoff-until").exists())
+            self.assertFalse((self.state / self.identifier).exists())
         self.tick([b"DEV_DEPLOY_HEALTHY"]).assert_called_once()
+
+    def test_attestation_data_error_records_gate_failure(self):
+        scope = self.subject.tick.__globals__
+        reject = Mock(side_effect=subprocess.CalledProcessError(os.EX_DATAERR, "attestation"))
+        with patch.dict(scope, {"fetch_manifest": Mock(return_value=RAW), "command": reject}), \
+                patch.object(self.subject, "invoke") as install, redirect_stdout(io.StringIO()):
+            self.subject.tick()
+        reject.assert_called_once()
+        install.assert_not_called()
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "GATE_FAILED")
 
     def test_local_verified_manifest_mismatch_is_a_gate_failure(self):
         verify = self.module["verify_manifest"]
