@@ -17,6 +17,7 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 - The App that opens and pushes PRs also posts verdicts, and the engineering standard's Reviews section sets out the upgrade to a dedicated reviewer App with `statuses: write` that posts [`review-verdict` commit statuses](https://docs.github.com/en/rest/commits/statuses#create-a-commit-status) on reviewed SHAs.
 - Use the manual exact-head GO check before enabling auto-merge on a PR that changes workflow files, including the initial gate installation. GitHub runs the proposed workflow YAML. Before a later push to one of these PRs, disable auto-merge and remove it from the queue if queued. For other PRs, required CI enforces verdicts on listed paths.
 - Update `main` only through the protected queue, which qualifies the exact combined tree. Never force-push or rewrite history.
+- Before enabling auto-merge in any project repo, read its `main` branch rules. If they require no check, never use `--auto`, because GitHub merges at once. Merge by hand only after the change's checks pass on its head.
 - Run agent pushes, PR operations, merges, reruns, and issue and board writes only through the project's reviewed GitHub App helper. Never print its installation token. For settings steps the App cannot perform, see "The owner: super-critical items only" in the private delivery-orchestration skill.
 
 ## Checks
