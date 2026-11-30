@@ -1,4 +1,9 @@
-import hashlib, importlib.util, json, pathlib, tempfile, unittest
+import hashlib
+import importlib.util
+import json
+import pathlib
+import tempfile
+import unittest
 from unittest import mock
 
 P = pathlib.Path(__file__).resolve().parents[1] / "scripts/release"

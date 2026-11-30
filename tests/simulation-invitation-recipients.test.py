@@ -1,5 +1,10 @@
-import ast, io, json, pathlib, unittest
+import ast
+import io
+import json
+import pathlib
+import unittest
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 source = (
     pathlib.Path(__file__).resolve().parents[1]
@@ -110,9 +115,6 @@ class Tests(unittest.TestCase):
         sink = {"services": {"alpha-smtps": {"image": "unchanged"}}}
         ns["bind_smtp_parent"](sink, {})
         self.assertEqual(sink, {"services": {"alpha-smtps": {"image": "unchanged"}}})
-
-
-from unittest.mock import patch
 
 
 def patch_path():

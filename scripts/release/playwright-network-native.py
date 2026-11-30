@@ -4,7 +4,16 @@ The caller supplies its existing guard and stop_owned, installs signal handlers,
 and admits effects before entry. This is a context manager, not a dispatcher.
 """
 
-import contextlib, hashlib, json, os, pathlib, re, socket, subprocess, sys, time
+import contextlib
+import hashlib
+import json
+import os
+import pathlib
+import re
+import socket
+import subprocess
+import sys
+import time
 
 
 def sha(path):
@@ -94,7 +103,9 @@ def cleanup_owned(intent_path, invocation, project, parent, image_id, log=None):
         "names": names,
         "socketRoot": "/srv/wasalx-fast/tmp/nw-" + invocation[:12],
     }
-    read = lambda a: subprocess.check_output(["docker", *a], text=True, timeout=30)
+    def read(args):
+        return subprocess.check_output(["docker", *args], text=True, timeout=30)
+
     for key in ("runner", "anchor"):
         ids = read(
             ["ps", "-aq", "--no-trunc", "--filter", "name=^/" + names[key] + "$"]

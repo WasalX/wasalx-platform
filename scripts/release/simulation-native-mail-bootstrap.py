@@ -1,6 +1,13 @@
 """Preparation only. No container start, restart, native DB or account changes."""
 
-import hashlib, json, os, pathlib, re, secrets, subprocess, sys
+import hashlib
+import json
+import os
+import pathlib
+import re
+import secrets
+import subprocess
+import sys
 
 
 def immutable_asset(path):
@@ -244,12 +251,15 @@ def prepare(root, plan, target, model):
         stream.flush()
         os.fsync(stream.fileno())
     os.chown(path, 1000, 1000)
-    bind = lambda source, destination, readonly=True: {
-        "type": "bind",
-        "source": str(source),
-        "target": destination,
-        "read_only": readonly,
-    }
+
+    def bind(source, destination, readonly=True):
+        return {
+            "type": "bind",
+            "source": str(source),
+            "target": destination,
+            "read_only": readonly,
+        }
+
     service.pop("container_name", None)
     service.update(
         entrypoint=["node"],

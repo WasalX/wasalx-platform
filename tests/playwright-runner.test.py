@@ -1,4 +1,11 @@
-import importlib.util, json, pathlib, tempfile, unittest, subprocess, shutil, os
+import importlib.util
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
 from unittest import mock
 
 P = pathlib.Path(__file__).resolve().parents[1] / "scripts/release/playwright-runner.py"

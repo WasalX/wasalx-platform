@@ -1,6 +1,15 @@
 """Prepare a NEW private simulation env. Never reads existing env or credentials."""
 
-import base64, datetime, json, os, pathlib, re, secrets, socket, subprocess, sys
+import base64
+import datetime
+import json
+import os
+import pathlib
+import re
+import secrets
+import socket
+import subprocess
+import sys
 
 root = pathlib.Path(sys.argv[1]).resolve()
 target = pathlib.Path(sys.argv[2]).resolve()

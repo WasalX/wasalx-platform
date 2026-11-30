@@ -1,7 +1,6 @@
 """Public-source image builds and inspected, signed digest receipts (linux/amd64)."""
 
 import argparse
-import base64
 import hashlib
 import json
 import io

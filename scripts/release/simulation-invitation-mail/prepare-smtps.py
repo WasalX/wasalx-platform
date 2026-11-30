@@ -1,6 +1,12 @@
 # Main-only file preparation; never starts/recreates a container or changes secrets.
 # python3 prepare-smtps.py PRIVATE_DIR EXACT_NODE_IMAGE PRIVATE_AUTH_JSON RECIPIENTS_JSON CERTIFICATE_LIFETIME_DAYS
-import pathlib, sys, json, subprocess, os, hashlib, datetime
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
 
 root = pathlib.Path(sys.argv[1]).resolve()
 assert str(root).startswith("/srv/wasalx-fast/wasalx-simulation-")
