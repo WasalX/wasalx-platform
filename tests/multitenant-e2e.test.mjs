@@ -580,13 +580,13 @@ async function assertSignedTeamRoutes(t, { admin, browser, redis }, origin) {
         if (adminRole) {
           await subtest.test("signed invitation validation identifies over-length email and unknown role", async () => {
             const longEmail = `${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`;
-            for (const [field, data, message] of [
-              ["email", { email: longEmail, role: "agent" }, "A valid invitation email is required"],
-              ["role", { email: "invalid-role@example.test", role: "unknown_role" }, "Workspace role is invalid"],
+            for (const [field, data, message, code] of [
+              ["email", { email: longEmail, role: "agent" }, "A valid invitation email is required", "INVITATION_EMAIL_INVALID"],
+              ["role", { email: "invalid-role@example.test", role: "unknown_role" }, "Workspace role is invalid", "WORKSPACE_ROLE_INVALID"],
             ]) {
               const response = await write("POST", invitations, { ...data, expiresInDays: 7 });
               assert.equal(response.status(), 400, field);
-              assert.equal((await response.json()).error, message, field);
+              assert.deepEqual(await response.json(), { error: message, code }, field);
               assert.deepEqual(await readEffects(), before, `Rejected ${field} wrote tenant state`);
             }
           });

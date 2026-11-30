@@ -678,7 +678,7 @@ function validateWorkspace(body: WorkspaceInput) {
 function validateInvite(body: { email?: string; displayName?: string; role?: string; expiresInDays?: number }) {
   const email = String(body.email ?? "").trim().toLowerCase();
   if (!EMAIL.test(email) || email.length > 320 || hasControlCharacters(email)) {
-    throw new BadRequestException("A valid invitation email is required");
+    throw new BadRequestException({ code: "INVITATION_EMAIL_INVALID", message: "A valid invitation email is required" });
   }
   return {
     email,
@@ -775,7 +775,7 @@ function requireIdempotencyKey(value: string | undefined) {
 }
 
 function requireRole(value: string | undefined) {
-  if (!value || !ROLES.has(value as TenantRole)) throw new BadRequestException("Workspace role is invalid");
+  if (!value || !ROLES.has(value as TenantRole)) throw new BadRequestException({ code: "WORKSPACE_ROLE_INVALID", message: "Workspace role is invalid" });
   return value as TenantRole;
 }
 

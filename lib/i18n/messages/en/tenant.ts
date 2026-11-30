@@ -969,6 +969,7 @@ export const englishTenantMessages = {
   "tenant.team.errors.delivery": "Invitation delivery needs administrator review.",
   "tenant.team.errors.deliveryUnknown": "Delivery may have succeeded. Check the destination mailbox before requesting another send.",
   "tenant.team.errors.schedule": "Invitation could not be scheduled.",
+  "tenant.team.errors.field": "Invitation could not be scheduled. Check {field} and try again.",
   "tenant.team.errors.update": "Membership could not be updated.",
   "tenant.team.errors.remove": "Membership could not be removed.",
   "tenant.team.actions.tryAgain": "Try again",
