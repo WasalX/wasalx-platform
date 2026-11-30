@@ -17,7 +17,10 @@ ROOT = TEMPLATES.parents[2]
 PULL_PATHS = ("install_dir", "receipt_key")
 PULL_SERVICE = "wasalx-dev-pull.service"
 PULL_TIMER = "wasalx-dev-pull.timer"
-SCRIPTS = ("dispatch.py", "probe.py", "receive.py")
+GUEST_ENTRY = "guest-run.py"
+GUEST_CHECKS = ("transfer.sh", "guard-closed.py", "old-held-readback.py")
+SCRIPTS = ("dispatch.py", "probe.py", "receive.py", GUEST_ENTRY, *GUEST_CHECKS)
+STAGE_CONFIG = Path("scripts/release/compose-stage-config.json")
 HOST_SCRIPTS = (
     "dev-guest-phase.sh",
     "dev-step-lock.sh",
@@ -40,7 +43,6 @@ HOST_PATHS = (
     "ENGINE_FREE",
     "GUEST_KEY",
     "GUEST_KNOWN_HOSTS",
-    "GUEST_RUN_SCRIPT",
     "MARKER_DIRECTORY",
     "OVERLAY",
     "POWEROFF_HELPER",
@@ -86,6 +88,9 @@ PATTERNS = {
     "guest_user": r"[a-z_][a-z0-9_-]{0,31}",
     "review_origin_suffix": r"\.[a-z0-9][a-z0-9.-]{0,251}",
     "project": r"[a-z0-9][a-z0-9_.-]{0,62}",
+    "guard_unit": r"[a-zA-Z0-9_.@-]+\.service",
+    "guard_table": r"[a-zA-Z0-9_]+",
+    "guard_sha256": r"[a-f0-9]{64}",
     "portal_origin": r"https://[a-z0-9][a-z0-9.-]+(?::[0-9]+)?",
     "identity_origin": r"https://[a-z0-9][a-z0-9.-]+(?::[0-9]+)?",
 }
@@ -142,6 +147,18 @@ def render(identity, run, bundle):
         name: (TEMPLATES / name).read_text(encoding="utf-8").encode()
         for name in SCRIPTS
     }
+    guard = {
+        name: identity[name]
+        for name in ("expected_hostname", "guard_unit", "guard_table", "guard_sha256")
+    }
+    files["guard-closed.py"] = files["guard-closed.py"].replace(
+        b"None  # render:guard", repr(guard).encode()
+    )
+    config = json.loads((ROOT / STAGE_CONFIG).read_bytes())
+    policy = {"project": identity["project"], "held": config["devHeldServices"]}
+    files["old-held-readback.py"] = files["old-held-readback.py"].replace(
+        b"None  # render:held", repr(policy).encode()
+    )
     files["packet.json"] = (
         json.dumps({"identity": identity, "run": run}, indent=2, sort_keys=True) + "\n"
     ).encode()
@@ -158,7 +175,11 @@ def absolute_path(value):
     )
 
 
-def render_host(identity, run_id, commit, receipts, bundle):
+def guest_tag(run_id):
+    return run_id[:8] + "-" + run_id[9:15]
+
+
+def render_host(identity, run_id, commit, receipts, bundle, *, guest_sha256=None):
     fields = set(HOST_PATHS) | HOST_PATTERNS.keys() | set(HOST_NUMBERS) | {"TOP_CHAIN"}
     optional = {"DEV_STEP_RECORD", "LEASE_RECEIPT_SHA256S", "LEASE_RECEIPT_POLICY"}
     if isinstance(identity, dict):
@@ -168,6 +189,7 @@ def render_host(identity, run_id, commit, receipts, bundle):
             for key, value in identity.items()
             if key
             not in {
+                "GUEST_RUN_SCRIPT",
                 "GUEST_VOLUME_SOURCE",
                 "HOST_EXPORT_RECEIPT",
                 "HOST_STAGING_RECEIPT",
@@ -245,8 +267,11 @@ def render_host(identity, run_id, commit, receipts, bundle):
         "TOP_CHAIN": json.dumps(chain),
         "REV": commit,
         "DEV_STEP_RECORD": record_path,
+        "GUEST_RUN_SCRIPT": f"/var/lib/wasalx-dev-install/{guest_tag(run_id)}/{GUEST_ENTRY}",
         "LEASE_RECEIPT_SHA256S": json.dumps(expected),
     }
+    if guest_sha256 is not None:
+        env["GUEST_PACKET_SHA256"] = guest_sha256
     if "LEASE_RECEIPT_POLICY" in identity:
         env["LEASE_RECEIPT_POLICY"] = json.dumps(policy, sort_keys=True)
     files = {

@@ -260,6 +260,31 @@ test("nightly verifies main signatures before pulling any digest for the PR inst
   assert(calls.every(({ name }) => name !== "docker"));
 });
 
+test("dev preload requires all verified local image IDs before tagging and never pulls", async t => {
+  const { context, inventory, save, details, calls } = await fixture(t);
+  context.target = "dev";
+  inventory.verifiedProvenance = Object.values(inventory.images).map(row => row.digest).sort();
+  await save();
+  const run = context.command;
+  context.command = (name, args, ...rest) => {
+    if (name === "docker" && args[0] === "image" && args[1] === "tag") {
+      calls.push({ name, args });
+      return "";
+    }
+    return run(name, args, ...rest);
+  };
+  const ids = context.plan.map(({ id }) => inventory.images[id].configDigest);
+  for (const id of ids) details[id] = { Id: id };
+  details[ids.at(-1)] = { Id: ids[0] };
+  await assert.rejects(executeStage("preload-hosted", context), /verified dev image must already be loaded/u);
+  assert.ok(calls.every(({ args }) => args[1] === "inspect"));
+  details[ids.at(-1)] = { Id: ids.at(-1) };
+  calls.length = 0;
+  assert.equal(await executeStage("preload-hosted", context), 0);
+  assert.ok(calls.every(({ name, args }) => name === "docker" && args[0] === "image"));
+  assert.deepEqual(calls.filter(({ args }) => args[1] === "tag").map(({ args }) => args[2]), ids);
+});
+
 test("a dev signature is rejected even when the inventory claims main", async t => {
   const f = await fixture(t);
   f.signatures.zammad.verificationMaterial.certificate.Subject = devPublisher;
@@ -338,7 +363,7 @@ test("local registry CLI rejects unsafe stages before inspecting the host", () =
   for (const [action, flags, reason] of [
     ["replace", ["--dev-fresh-held", "--dev-simulator", ...local], /requires a hosted install stage or preflight/u],
     ["verify-hosted", [...hosted, ...local], /requires a hosted install stage or preflight/u],
-    ["preload-hosted", hosted, /preload requires hosted images and the rehearsal or local registry/u],
+    ["preload-hosted", [...hosted.slice(0, -1), "stg"], /preload requires hosted images and the rehearsal, local registry or loaded dev source/u],
     ["preflight", ["--local-registry", "registry.example.invalid:5000"], /must be loopback or listed/u],
   ]) {
     const result = spawnSync(process.execPath, ["--", script, action, "--env-file", path,

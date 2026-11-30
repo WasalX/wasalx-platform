@@ -83,6 +83,7 @@ before invoking its scripts with `python3 -I -B`.
 - `dispatch.py` checks the guest hostname over pinned SSH.
 - `receive.py` checks out the exact commit and tree from the transferred `signed-<tag>-dev-incoming-source.bundle` in the guest's home.
 - `probe.py` takes the native read-only preimage capture using the installed environment.
+- `guest-run.py` drives the explicit dev installer stages from the sealed checkout. The packet includes the transfer, guest firewall proof and held-service readback.
 
 The signed runbook owns approval and staging. The DEV host runs the install phases in a
 transient system service. See [Start the install on DEV](#start-the-install-on-dev).
@@ -237,6 +238,22 @@ message output as the raw install receipt after a successful unit exit and
 verified handback. If a phase fails after the overlay is armed, have Servers
 resolve the run record through the [DEV step handback](#dev-step-lock) before
 registering the authorized rollback with `register.sh rollback "$STATE"`.
+
+### Recover after guest preflight or replacement fails
+
+The signed runner quiesces `control-api` on the booted candidate overlay. A
+later failure can leave the API stopped there. Pause deploy ticks and keep the
+failed overlay, run record and logs. For unattended installs, use the agent's
+native `recover` action. For a manual lease, resolve the recorded handback and
+use the rollback entry above. Re-prove the restored generation, guard, held
+services, API health and portal before resuming deployments. Keep
+`RECOVERY_REQUIRED` held while the active generation or its health is uncertain.
+
+For a failure before cutover, verify the original generation is healthy and
+finish the run handback. Preserve the old checkout and staging evidence in
+either case. Start a retry with a new approved run ID and a fresh sealed packet
+after recovery. Recover the generation as a unit to keep the API and data on
+the same version.
 
 ### Existing DEV Keycloak
 
@@ -428,8 +445,12 @@ commit and tree. DEV uses the [non-production installer checks](../../docs/runbo
 
 After authenticating the VERIFIED receipt and its chain, D1 stages the digest-pinned
 images and invokes the installed sealer. The report unit keeps its unprivileged account and configuration.
-Install the reviewed `seal-install.py`, `render.py` and their templates together
-for the D1 service. Give that service the existing owner-only guest and host
+Install the reviewed kit in a repository-shaped directory under `$KIT`.
+Keep `scripts/dev-install/seal-install.py`, `scripts/dev-install/render.py`,
+`scripts/dev-install/templates/`, and `scripts/release/compose-stage-config.json`
+relative to that root. Use the checkout or archive of the approved revision so
+the main-admission verifier and its repository-relative inputs stay together.
+Give the D1 service the existing owner-only guest and host
 identity files, the pinned pull allowed-signers file, and a separate owner-only
 Ed25519 seal key. D1 supplies the private environment digest and its new run ID.
 Keep the files and rendered packets in private host storage.
@@ -437,8 +458,7 @@ Keep the files and rendered packets in private host storage.
 D1 passes a mode-0700 job directory containing:
 
 - `verified.json`, the exact canonical receipt bytes admitted by D1.
-- `staging/DEV-SHA256SUMS`, listing `images-manifest.json`, `transfer.sh`,
-  `guard-closed.py`, and `old-held-readback.py` in that directory.
+- `staging/DEV-SHA256SUMS`, listing the admitted `images-manifest.json` in that directory. The sealer supplies the reviewed transfer and readbacks.
 - `original-dropin.conf`, bound to the original guest boot configuration.
 
 Run the sealer while retaining descriptor 7 on the canonical DEV step lock
@@ -449,7 +469,7 @@ from D1 admission. The sealer also verifies the pull signature against the
 installed allowed-signers file before rendering.
 
 ```sh
-python3 -I -B seal-install.py --job "$JOB" --source "$SOURCE" \
+python3 -I -B "$KIT/scripts/dev-install/seal-install.py" --job "$JOB" --source "$SOURCE" \
   --guest-identity "$GUEST_IDENTITY" --host-identity "$HOST_IDENTITY" \
   --pull-allowed-signers "$PULL_ALLOWED_SIGNERS" \
   --verified-sha256 "$VERIFIED_SHA256" --env-sha256 "$ENV_SHA256" \
@@ -458,9 +478,15 @@ python3 -I -B seal-install.py --job "$JOB" --source "$SOURCE" \
 
 Use a fresh absolute output directory under a mode-0700 parent. The candidate
 tree must contain the same render inputs as the installed, approved kit.
-The sealer derives the packet's staging path and image manifest
-digest from the admitted inputs. Pass the same ordered `--lease-receipt`
-arguments as the host renderer if the host identity expects measured receipts.
+The sealer derives the staging path, image manifest digest and guest entry from the admitted inputs. The guest identity pins the active guard unit and the canonical stateless nftables table digest. The host verifies the guard and held services before transferring the sealed checkout. The runner lives in a root-owned directory and is checked against the signed packet before use.
+
+Pass `--guest-image-archive` when the candidate images have to be loaded from
+an owner-only Docker archive. Save the verified images by full config ID so
+Docker loads them without tags. The guest checks the exact set of loaded IDs.
+Dev preload verifies those IDs and the pinned dependencies already present in
+the guest before assigning candidate tags. Pass the same ordered
+`--lease-receipt` arguments as the host renderer if the host identity expects
+measured receipts.
 
 The sealer publishes the complete directory together with `seal.json` using a
 no-replace rename. It uses canonical JSON and Ed25519 SSHSIG in the

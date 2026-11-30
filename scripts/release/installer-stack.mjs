@@ -26,10 +26,9 @@ const expectedFullOneShots = [
   "zammad-activation", "zammad-init", "zammad-package", "zammad-runtime-bootstrap",
 ].sort();
 const expectedRuntimeWorkerServices = ["invitation-mailer"];
-export const devColdResidents = Object.freeze(JSON.parse(await readFile(new URL("./compose-stage-config.json", import.meta.url))).coldResidents);
-export const devHeldServices = Object.freeze([
-  "connector-worker", "identity-policy-activator", "invitation-mailer", "waha-gows", "zammad-scheduler",
-]);
+const stageConfig = JSON.parse(await readFile(new URL("./compose-stage-config.json", import.meta.url)));
+export const devColdResidents = Object.freeze(stageConfig.coldResidents);
+export const devHeldServices = Object.freeze(stageConfig.devHeldServices);
 export const devPreservedServices = Object.freeze([
   "full-qualification-seed", "keycloak-bootstrap", "minio-bootstrap", "public-webhook-preflight",
   "waha-gows", "zammad-activation", "zammad-backup", "zammad-runtime-bootstrap", "zammad-scheduler",
