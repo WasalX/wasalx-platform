@@ -28,10 +28,12 @@ if (fixturePort) {
   });
   channel("http.server.request.start").subscribe(
     ({ request, socket, response }) => {
-      if (socket.localPort !== fixturePort) return;
-      // Close after the response so Playwright cannot pool a socket that may time out.
-      response.setHeader("Connection", "close");
-      if (request.method !== "GET" || request.url !== teamPath) return;
+      if (
+        socket.localPort !== fixturePort ||
+        request.method !== "GET" ||
+        request.url !== teamPath
+      )
+        return;
       const socketId = socket.remotePort;
       record("server-request", { socketId });
       response.once("finish", () =>
