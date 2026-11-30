@@ -195,8 +195,15 @@ def changed_images(rows, paths, *, pull_request=False):
         if row["image"] == "zammad-redis":
             inputs[row["image"]].add("compose.full.yaml")
 
-    ignored = ("README.md", "docs/*", ".github/workflows/deploy.yml", ".github/dependabot.yml",
-               "scripts/hosted-ci*.mjs", "scripts/hosted-ci*.json", "scripts/test-unit.mjs", "tests/hosted-ci.test.mjs")
+    ignored = (
+        "docs/*",
+        ".github/workflows/deploy.yml",
+        ".github/dependabot.yml",
+        "scripts/hosted-ci*.mjs",
+        "scripts/hosted-ci*.json",
+        "scripts/test-unit.mjs",
+        "tests/hosted-ci.test.mjs",
+    )
     addons = addon_images(rows)
     selected = set()
     for path in paths:
