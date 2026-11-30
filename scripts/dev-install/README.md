@@ -118,7 +118,9 @@ files are included in both signed host checksum lists.
 The driver takes `{prepare|install|recover} <candidate-directory> --target dev`.
 Preparation stages the exact main checkout and pulls only its verified product
 image digests into the local engine. It saves the matching config IDs for
-offline guest load. It does not start a lease or restart a service. Install
+offline guest load. Set `GHCR_PULL_HOURS_UTC` to the approved daily start and end
+hours in the private host identity. Cached digests need no registry access.
+Preparation leaves the VM and its services running. Install
 verifies the packet with the pinned signer before starting the bounded native
 lease. The lease holds the shared dev step lock across the overlay replacement,
 held checks, generation promotion and handback.

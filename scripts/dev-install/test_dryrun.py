@@ -37,7 +37,7 @@ INSTALL_PHASE_STEPS = {
         'step overlay-boot boot "$OVERLAY_DRIVE"',
         "step overlay-guard-and-install guest_phase install",
     ),
-    "smoke": ("step held-smoke guest_phase smoke",),
+    "smoke": ('step held-smoke guest_phase smoke "$REV"',),
 }
 INSTALL_PHASES = tuple(INSTALL_PHASE_STEPS)
 INSTALL_ADMISSION_HOLDS = {

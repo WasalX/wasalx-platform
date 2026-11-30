@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise each native host entry from a rendered packet."""
 
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -242,6 +243,28 @@ class NativeHostTests(unittest.TestCase):
             lambda scope: check(
                 scope, "invalid", "MemAvailable: 8388608 kB\n", "run ID"
             ),
+        )
+
+    def test_uncached_image_pulls_require_approved_window_and_time_to_finish(self):
+        def utc(hour, minute=0):
+            return datetime(2000, 1, 1, hour, minute, tzinfo=timezone.utc)
+
+        def check(scope):
+            admit = scope["admit_pull"]
+            for instant in (utc(11), utc(19, 51)):
+                with self.assertRaisesRegex(scope["Hold"], "HOLD_TIME_WINDOW"):
+                    admit([13, 20], instant)
+            admit([13, 20], utc(13))
+            admit([20, 13], utc(0))
+            with self.assertRaisesRegex(scope["Hold"], "HOLD_DEV_DRIVER_PULL_POLICY"):
+                admit([13, 13], utc(13))
+
+        self.mutation(
+            "driver-pull-window",
+            "native-driver.py",
+            'remaining >= PULL_SECONDS, "HOLD_TIME_WINDOW"',
+            'True, "HOLD_TIME_WINDOW"',
+            check,
         )
 
     def qmp(

@@ -23,6 +23,7 @@ STATE = Path("/var/lib/wasalx-dev-deploy")
 HEX = r"[0-9a-f]{40}"
 DIGEST = r"sha256:[0-9a-f]{64}"
 MAX_LEASE = 16 * 3600
+PULL_SECONDS = 600
 
 
 class Hold(ValueError):
@@ -164,7 +165,7 @@ def unstarted_recovery(seal, previous, env):
     return "DEV_DEPLOY_UNCHANGED"
 
 
-def checkout(work, repo, offer, env):
+def checkout(work, url, offer, env):
     source = work / "source"
     source.mkdir(mode=0o700)
     git = ["git", "--no-replace-objects", "-C", source]
@@ -176,7 +177,7 @@ def checkout(work, repo, offer, env):
                 "fetch",
                 "--quiet",
                 "--no-tags",
-                f"https://github.com/{repo}.git",
+                url,
                 "refs/heads/main:refs/remotes/origin/main",
             ],
             600,
@@ -196,7 +197,22 @@ def checkout(work, repo, offer, env):
     return source
 
 
-def image_archive(path, offer, manifest, root_floor, env):
+def admit_pull(hours, now):
+    require(
+        isinstance(hours, list)
+        and len(hours) == 2
+        and all(type(hour) is int and 0 <= hour <= 23 for hour in hours)
+        and hours[0] != hours[1],
+        "HOLD_DEV_DRIVER_PULL_POLICY",
+    )
+    start, end = hours
+    seconds = now.hour * 3600 + now.minute * 60 + now.second
+    elapsed = (seconds - start * 3600) % 86400
+    remaining = ((end - start) % 24) * 3600 - elapsed
+    require(remaining >= PULL_SECONDS, "HOLD_TIME_WINDOW")
+
+
+def image_archive(path, offer, manifest, root_floor, pull_hours, env):
     rows = json.loads(manifest)["images"]
     images = {row["pullReference"]: row["configDigest"] for row in rows.values()}
     require(
@@ -224,22 +240,20 @@ def image_archive(path, offer, manifest, root_floor, env):
     )
     require(Path(root).is_absolute(), "HOLD_DEV_DRIVER_IMAGES")
     for ref, config in images.items():
-        require(shutil.disk_usage(root).free > root_floor, "HOLD_ROOT_FLOOR")
-        command(
-            [*docker, "pull", "--platform", "linux/amd64", "--quiet", ref],
-            600,
-            stdout=subprocess.DEVNULL,
-            check=True,
-            env=env,
-        )
-        actual = command(
-            [*docker, "image", "inspect", "--format", "{{.Id}}", ref],
-            30,
-            stdout=subprocess.PIPE,
-            check=True,
-            env=env,
-        ).stdout
-        require(actual.decode().strip() == config, "HOLD_DEV_DRIVER_IMAGES")
+        inspect = [*docker, "image", "inspect", "--format", "{{.Id}}", ref]
+        actual = command(inspect, 30, capture_output=True, env=env)
+        if actual.returncode:
+            admit_pull(pull_hours, datetime.now(timezone.utc))
+            require(shutil.disk_usage(root).free > root_floor, "HOLD_ROOT_FLOOR")
+            command(
+                [*docker, "pull", "--platform", "linux/amd64", "--quiet", ref],
+                PULL_SECONDS,
+                stdout=subprocess.DEVNULL,
+                check=True,
+                env=env,
+            )
+            actual = command(inspect, 30, capture_output=True, check=True, env=env)
+        require(actual.stdout.decode().strip() == config, "HOLD_DEV_DRIVER_IMAGES")
     configs = sorted(set(images.values()))
     sizes = command(
         [*docker, "image", "inspect", "--format", "{{.Size}}", *configs],
@@ -271,6 +285,7 @@ def prepare(work, offer, raw, manifest, seal, env):
     render, evidence = seal["RENDER"], seal["RECEIPTS"]
     require(raw == evidence["json_bytes"](offer), "HOLD_DEV_DRIVER_CANDIDATE")
     identity = json.loads(private(CONFIG / "host-identity.json").read_bytes())
+    pull_hours = identity.pop("GHCR_PULL_HOURS_UTC")
     guest = private(CONFIG / "guest-identity.packet.json")
     token = private(CONFIG / "actions-read")
     key = private(CONFIG / "seal-key")
@@ -279,10 +294,14 @@ def prepare(work, offer, raw, manifest, seal, env):
     (job / "verified.json").write_bytes(raw)
     render["write_packet"](job / "staging", {"images-manifest.json": manifest})
     (job / "staging/SHA256SUMS").rename(job / "staging/DEV-SHA256SUMS")
-    source = checkout(work, evidence["REPO"], offer, env)
+    source = checkout(
+        work, f"{evidence['GITHUB_WEB']}{evidence['REPO']}.git", offer, env
+    )
     seal["verify_source"](source, offer)
     archive = job / "images.tar"
-    image_archive(archive, offer, manifest, identity["ROOT_FLOOR_BYTES"], env)
+    image_archive(
+        archive, offer, manifest, identity["ROOT_FLOOR_BYTES"], pull_hours, env
+    )
     env_digest = guest_env_digest(render["load_identity"](guest))
     now = datetime.now(timezone.utc)
     utc = "%Y-%m-%dT%H:%M:%SZ"
