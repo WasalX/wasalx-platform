@@ -96,7 +96,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   await expect(policy.getByLabel(t("bot.keepOpen.return"))).toBeFocused();
   for (const invalid of ["", "0", "1.5", "1441"]) {
     await pause.fill(invalid);
-    await expect(editor.getByRole("alert")).toContainText(t("bot.keepOpen.minutesError", { max: number(1440) }));
+    await expect(editor.getByRole("alert")).toContainText(t("bot.keepOpen.minutesError", { min: number(1), max: number(1440) }));
     await editor.getByRole("button", { name: t("bot.editor.save"), exact: true }).click();
     expect(writes).toHaveLength(0);
   }
@@ -105,7 +105,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   await expect(welcome.getByLabel(t("bot.welcome.minutes"))).toHaveValue("60");
   for (const invalid of ["0", "1.5", "1441"]) {
     await welcome.getByLabel(t("bot.welcome.minutes")).fill(invalid);
-    await expect(editor.getByRole("alert")).toContainText(t("bot.welcome.minutesError"));
+    await expect(editor.getByRole("alert")).toContainText(t("bot.welcome.minutesError", { min: number(1), max: number(1440) }));
     await editor.getByRole("button", { name: t("bot.editor.save"), exact: true }).click();
     expect(writes).toHaveLength(0);
   }
@@ -184,7 +184,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   expect(presentation).not.toMatch(/\bhandoff\b/u);
   for (const invalid of ["1", "Main menu", "Topic 1"]) {
     await entryRows.first().getByLabel(t("bot.entry.aliases")).fill(invalid);
-    await expect(editor.getByRole("alert")).toContainText(t("bot.entry.invalid"));
+    await expect(editor.getByRole("alert")).toContainText(t("bot.entry.invalid", { min: number(1), max: number(10), length: number(80) }));
     await editor.getByRole("button", { name: t("bot.editor.save"), exact: true }).click();
     expect(writes).toHaveLength(0);
   }
@@ -217,8 +217,8 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   for (const invalid of [" Menu", "Menu ", "\tMenu", "القائمة الرئيسية\u00a0", "😀".repeat(21)]) {
     await returnLabel.fill(invalid);
     await expect(returnLabel).toHaveAttribute("aria-invalid", "true");
-    await expect(editor.getByRole("alert")).toContainText(t("bot.mainMenu.labelError"));
-    await expect(handoff.locator("small[id$='-main-menu-label-help']")).toHaveText(t("bot.mainMenu.labelError"));
+    await expect(editor.getByRole("alert")).toContainText(t("bot.mainMenu.labelError", { min: number(1), max: number(20) }));
+    await expect(handoff.locator("small[id$='-main-menu-label-help']")).toHaveText(t("bot.mainMenu.labelError", { min: number(1), max: number(20) }));
     await editor.getByRole("button", { name: t("bot.editor.save"), exact: true }).click();
     expect(writes).toHaveLength(0);
   }

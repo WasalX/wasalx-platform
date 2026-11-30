@@ -134,3 +134,39 @@ test("plugin retries preserve the logical operation key", async () => {
   assert.match(bot, /qualificationKey\.current \?\?= crypto\.randomUUID\(\)/u);
   assert.match(bot, /"idempotency-key": qualificationKey\.current/u);
 });
+
+test("workflow editor isolates tenant text and formats hint numbers for the locale (#821)", async () => {
+  const [bot, canvas, styles, { arabicMessages, englishMessages }] = await Promise.all([
+    read("app/BotAutomation.tsx"),
+    read("app/WorkflowCanvas.tsx"),
+    read("app/globals.css"),
+    import("../lib/i18n/messages/index.ts"),
+  ]);
+  // Tenant-written prompts, captions and labels keep their own direction inside step summaries.
+  assert.match(bot, /if \(node\.type === "send_text"\) return isolate\(node\.text\);/u);
+  assert.match(bot, /\{ prompt: isolate\(node\.prompt\), count:/u);
+  assert.match(bot, /if \(node\.type === "request_location"\) return isolate\(node\.prompt\);/u);
+  assert.match(bot, /\$\{isolate\(node\.mainMenuReturn\.label\)\}/u);
+  assert.match(bot, /key=\{option\.id\}\s+dir="auto"/u, "simulator option labels resolve their own direction");
+  assert.match(canvas, /<small dir="auto">\{output\.label\}<\/small>/u, "canvas option labels resolve their own direction");
+  assert.match(canvas, /label: transition\.label \? `\\u2068\$\{transition\.label\}\\u2069`/u, "edge labels isolate tenant text");
+  // The canvas mirrors in right-to-left: inputs on the right, outputs on the left.
+  assert.match(canvas, /type="target" position=\{data\.rtl \? Position\.Right : Position\.Left\}/u);
+  assert.match(canvas, /position=\{data\.rtl \? Position\.Left : Position\.Right\}/u);
+  assert.match(canvas, /workflowCanvasPosition\(positions\[node\.id\] \?\? workflowDefaultPosition\(index\), direction\)/u);
+  assert.match(canvas, /fitViewOptions=\{phone \? \{ nodes: \[\{ id: definition\.start \}\], minZoom: 0\.75, maxZoom: 1 \} : undefined\}/u);
+  // The minimap takes its colours from tokens in both themes.
+  for (const name of ["mask-background", "mask-stroke", "node-background", "node-stroke"])
+    assert.match(styles, new RegExp(`--xy-minimap-${name}-color:(?:var|color-mix)\\(`, "u"), name);
+  // Hint numbers come from the shared formatter, so Arabic never mixes digit styles.
+  const hints = ["bot.entry.invalid", "bot.welcome.minutesError", "bot.mainMenu.labelError", "bot.keepOpen.minutesHelp", "bot.keepOpen.minutesError", "bot.node.listButtonLabelHelp"];
+  for (const key of hints) {
+    assert.doesNotMatch(arabicMessages[key], /[0-9٠-٩]/u, `${key} takes its numbers from formatNumber`);
+    assert.deepEqual(arabicMessages[key].match(/\{\w+\}/gu)?.sort(), englishMessages[key].match(/\{\w+\}/gu)?.sort(), key);
+    assert.match(bot, new RegExp(`t\\("${key.replaceAll(".", "\\.")}", \\{ (?:min|max): formatNumber\\(`, "u"), `${key} passes formatted numbers`);
+  }
+  // The entry commands help uses the shared hint style.
+  assert.match(bot, /<small id="bot-entry-help">\{t\("bot\.entry\.help"\)\}<\/small>/u);
+  assert.match(styles, /\.bot-action-inputs>small,\.bot-flow-settings>small\{display:block;/u);
+});
+

@@ -1116,8 +1116,6 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     const firstCanvasNode = workflowCanvas.getByRole("button", { name: /^Edit .+ node$/u }).first();
     const secondCanvasNode = workflowCanvas.getByRole("button", { name: /^Edit .+ node$/u }).nth(1);
     await firstCanvasNode.focus();
-    const firstPosition = await firstCanvasNode.boundingBox();
-    const secondPosition = await secondCanvasNode.boundingBox();
     await firstCanvasNode.press("Enter");
     await expect(firstCanvasNode).toHaveClass(/selected/u);
     await page.keyboard.down("ControlOrMeta");
@@ -1126,6 +1124,9 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await page.keyboard.up("ControlOrMeta");
     await expect(firstCanvasNode).toHaveClass(/selected/u);
     await expect(secondCanvasNode).toHaveClass(/selected/u);
+    // Focusing a step outside the phone viewport pans it into view, so measure after focus.
+    const firstPosition = await firstCanvasNode.boundingBox();
+    const secondPosition = await secondCanvasNode.boundingBox();
     await secondCanvasNode.press("ArrowRight");
     const movedPosition = await firstCanvasNode.boundingBox();
     const secondMovedPosition = await secondCanvasNode.boundingBox();
