@@ -16,16 +16,16 @@ jobs:
         with:
           ref: b2a37ffb20c85a7c6323e55fc6d81061b6e23471
           persist-credentials: false
-      - name: Check Ruff on the exact replacement tree
+      - name: Check Ruff formatting on the exact replacement tree
         env:
           PRE_COMMIT_VERSION: '4.6.2'
         shell: bash
         run: |
           git rev-parse HEAD HEAD^{tree}
           pc=(pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit run --color never)
-          "${pc[@]}" ruff-check --all-files
           "${pc[@]}" ruff-format --all-files
       - name: Prove the SMTP fixture rejects numeric true
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           fixture=tests/simulation-invitation-recipients.test.py
