@@ -158,13 +158,16 @@ def bind_active_generation(identity, previous):
         receipt["phase"] != "writable"
         or receipt["commit"] != previous
         or backing != identity["TOP_CHAIN"][1:]
-        or Path(top) != Path(identity["DIR"]) / f"disk-generation-{receipt['accepted_run']}.qcow2"
+        or Path(top)
+        != Path(identity["DIR"]) / f"disk-generation-{receipt['accepted_run']}.qcow2"
         or not DISK["same_inode"](DISK["identity"](Path(top)), receipt["identity"])
     ):
         raise ValueError("dev generation does not match the last healthy deployment")
     identity.update(
         TOP=top,
-        TOP_DRIVE=identity["TOP_DRIVE"].replace(f"file={identity['TOP']}", f"file={top}", 1),
+        TOP_DRIVE=identity["TOP_DRIVE"].replace(
+            f"file={identity['TOP']}", f"file={top}", 1
+        ),
         TOP_CHAIN=receipt["chain"],
         ORIGINAL_SHA=receipt["dropin_sha256"],
     )
@@ -220,7 +223,10 @@ def seal(args):
             principal="wasalx-dev-pull",
             namespace=RECEIPTS["PULL_NAMESPACE"],
         )
-        coordinate = {"tag": offer["tag"], "release_asset_digest": offer["release_asset_digest"]}
+        coordinate = {
+            "tag": offer["tag"],
+            "release_asset_digest": offer["release_asset_digest"],
+        }
     owner_only(args.host_identity)
     identity = json.loads(args.host_identity.read_bytes())
     os.environ["DEV_STEP_LOCK"] = identity["DEV_STEP_LOCK"]
@@ -247,13 +253,28 @@ def seal(args):
         deploy = run_path(str(TEMPLATES / "dev-deploy.py"))
         with tempfile.TemporaryDirectory(prefix=".verify-", dir=args.job) as verify:
             verify_main_publication(
-                RECEIPTS["GitHub"](), deploy, offer, files["images-manifest.json"], token, Path(verify)
+                RECEIPTS["GitHub"](),
+                deploy,
+                offer,
+                files["images-manifest.json"],
+                token,
+                Path(verify),
             )
-        bind_active_generation(identity, RECEIPTS["object_sha"](offer["previousCommit"]))
-        coordinate = {"publication": {
-            "run": offer["run"], "attempt": offer["attempt"], "manifestDigest": offer["manifestDigest"],
-        }}
-    manifest_sha = (offer["manifestDigest"] if args.main_actions_read else offer["release_asset_digest"]).removeprefix("sha256:")
+        bind_active_generation(
+            identity, RECEIPTS["object_sha"](offer["previousCommit"])
+        )
+        coordinate = {
+            "publication": {
+                "run": offer["run"],
+                "attempt": offer["attempt"],
+                "manifestDigest": offer["manifestDigest"],
+            }
+        }
+    manifest_sha = (
+        offer["manifestDigest"]
+        if args.main_actions_read
+        else offer["release_asset_digest"]
+    ).removeprefix("sha256:")
     if sha256(files["images-manifest.json"]) != manifest_sha:
         raise ValueError("release manifest mismatch")
     original = private_bytes(args.job / "original-dropin.conf")
@@ -292,7 +313,9 @@ def seal(args):
         with (host / "SHA256SUMS").open("ab") as sums:
             sums.write(f"{sha256(original)}  original-dropin.conf\n".encode("ascii"))
         data = {
-            "schema": "ot3.wasalx.dev-main-install-seal/v1" if args.main_actions_read else "ot3.wasalx.dev-install-seal/v1",
+            "schema": "ot3.wasalx.dev-main-install-seal/v1"
+            if args.main_actions_read
+            else "ot3.wasalx.dev-install-seal/v1",
             "status": "STAGED/SEALED",
             **coordinate,
             "commit": run["commit"],
@@ -351,8 +374,14 @@ def main():
     try:
         return seal(parser.parse_args())
     except (
-        OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError,
-        RECEIPTS["Pending"], RECEIPTS["RateLimit"], DISK["Hold"],
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.SubprocessError,
+        RECEIPTS["Pending"],
+        RECEIPTS["RateLimit"],
+        DISK["Hold"],
     ):
         raise SystemExit(
             "HOLD_DEV_INSTALL_SEAL: invalid or incomplete D1 inputs"

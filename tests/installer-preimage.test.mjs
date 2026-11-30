@@ -214,20 +214,48 @@ test("read-only preimage class finder visits every owned container, reports fami
   assert.doesNotMatch(lines.join("\n"), /PRIVATE_SENTINEL|never-print-this/u);
 });
 
-async function nativeHashFixture(t) {
+async function nativeHashFixture(t, [binary, ...prefix] = ["docker"]) {
   if (process.platform !== "win32") t.mock.method(process, "getuid", () => 0);
   const root = await mkdtemp(join(tmpdir(), "wasalx-native-hash-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const file = join(root, "compose.json");
   const command = async (_name, args, environment) => {
-    const result = spawnSync("docker", args, { env: environment, encoding: "utf8", timeout: 10_000, windowsHide: true });
-    assert.equal(result.status, 0, result.stderr);
+    const started = performance.now();
+    const result = spawnSync(binary, [...prefix, ...args], {
+      env: environment, encoding: "utf8", timeout: 10_000, windowsHide: true,
+    });
+    if (result.status !== 0) {
+      const elapsed = Math.round(performance.now() - started);
+      const outcome = result.status === null
+        ? (result.error?.code ?? result.signal ?? "unknown")
+        : `exit=${result.status}`;
+      const stderr = result.stderr ?? "";
+      // Allow only fixed Docker phrases in public logs. Raw output can contain private input.
+      const reasons = stderr.toLowerCase().match(
+        /unable to resolve docker endpoint|context not found|failed to fetch metadata|is not a docker command|cannot connect to the docker daemon|connection refused|permission denied|context deadline exceeded|no such file or directory|no configuration file provided|invalid interpolation format/gu,
+      );
+      const detail = stderr
+        ? `${Buffer.byteLength(stderr)} bytes, sha256=${sha256(stderr)}${reasons ? ` (${[...new Set(reasons)].join("; ")})` : ""}`
+        : "empty";
+      throw new Error(`Docker Compose failed (${outcome}, ${elapsed} ms), stderr ${detail}`);
+    }
     return result.stdout.trim();
   };
   const arguments_ = ["compose", "--project-directory", root, "--project-name", "fixture", "--profile", "full", "--file", file];
   const context = { project: "fixture", environment: process.env, command };
   return { root, file, command, arguments_, context };
 }
+
+test("native Compose fixture reports exit 255 with redacted stderr and elapsed time", async (t) => {
+  const stderr = "Cannot connect to the Docker daemon at unix:///fixture/daemon.sock: permission denied\nfixture-private-value";
+  const { command, arguments_ } = await nativeHashFixture(t, [
+    process.execPath, "--eval", `process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = 255;`, "--",
+  ]);
+  await assert.rejects(
+    command("docker", [...arguments_, "config", "--format", "json"], process.env),
+    { message: /^Docker Compose failed \(exit=255, \d+ ms\), stderr \d+ bytes, sha256=[a-f0-9]{64} \(cannot connect to the docker daemon; permission denied\)$/u },
+  );
+});
 
 test("Compose hash refuses non-root POSIX execution before writing private inputs", { skip: process.platform === "win32" }, async (t) => {
   t.mock.method(process, "getuid", () => 1000);
