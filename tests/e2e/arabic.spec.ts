@@ -32,6 +32,7 @@ import {
 } from "./team-actions.fixture";
 import { expect, test, type Page } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
+import { formatNumber } from "../../lib/i18n/format.ts";
 
 const role = process.env.WASALX_E2E_ROLE ?? "tenant_owner";
 registerPrivacySettingsJourneys("ar", role);
@@ -282,6 +283,35 @@ test("Arabic data-service connections keep recovery and read-only states clear",
     expect(overflow, "Arabic data services must remain bounded at narrow 200% zoom").toBeLessThanOrEqual(1);
   }
   await expectAxeClean(page);
+});
+
+// #821. The tenant administrator shard owns this pass; the owner shards stay out of it (#527).
+(role === "tenant_admin" ? test : test.skip)("Arabic workflow canvas mirrors its steps and keeps tenant text and digits readable", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === "tablet-820", "desktop and phone own this pass");
+  await open(page, "automation");
+  await expect(page.locator(".bot-version-list").getByRole("button", { name: /Customer care/u, pressed: true })).toBeVisible();
+  // Tenant-written English keeps its punctuation inside the Arabic step summary.
+  await expect(page.locator(".bot-flow-detail .bot-node-list p").first()).toContainText("⁨How can we help?⁩");
+  await page.getByRole("button", { name: arabicMessages["bot.flows.new"], exact: true }).click();
+  await expect(page.getByRole("heading", { name: arabicMessages["bot.editor.title"], exact: true })).toBeFocused();
+  const nodes = page.locator(".workflow-graph .react-flow__node");
+  await expect(nodes.nth(1)).toBeAttached();
+  // Steps flow right to left: inputs on the right, outputs on the left.
+  const [first, second] = await Promise.all([nodes.nth(0).boundingBox(), nodes.nth(1).boundingBox()]);
+  expect(first!.x).toBeGreaterThan(second!.x);
+  await expect(nodes.nth(1).locator(".react-flow__handle.target")).toHaveClass(/react-flow__handle-right/u);
+  await expect(nodes.nth(0).locator(".react-flow__handle.source").first()).toHaveClass(/react-flow__handle-left/u);
+  await expect(nodes.nth(0).locator(".workflow-output small").first()).toHaveAttribute("dir", "auto");
+  // Hint numbers use the shared Arabic formatter.
+  const number = (value: number) => formatNumber(value, "ar");
+  await expect(page.locator("#bot-keep-open-minutes-help")).toHaveText(arabicMessages["bot.keepOpen.minutesHelp"]!
+    .replace("{min}", number(1)).replace("{max}", number(1440)).replace("{default}", number(120)));
+  await expect(page.locator("#bot-keep-open-minutes-help")).not.toContainText(/[0-9]/u);
+  if (testInfo.project.name === "mobile-390") {
+    // Phones open at a readable zoom and pan to the rest of the flow.
+    await expect.poll(() => page.locator(".workflow-graph .react-flow__viewport").evaluate((element) =>
+      new DOMMatrixReadOnly(getComputedStyle(element).transform).a)).toBeGreaterThanOrEqual(0.75);
+  }
 });
 
 test("Arabic modal focus, cancellation, and bidi values stay isolated", async ({ page }, testInfo) => {

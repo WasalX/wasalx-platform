@@ -21,6 +21,19 @@ export type WorkflowDefinitionComparison = {
 
 export const emptyWorkflowPresentation = (): WorkflowPresentation => ({ nodePositions: {} });
 
+// Columns leave room for an edge label between neighbours; odd columns drop a row so a
+// link that skips a step passes above the step it skips instead of under it.
+// shortcut: a fixed grid, not a graph layout; upgrade if large flows still overlap.
+export function workflowDefaultPosition(index: number): WorkflowNodePosition {
+  return { x: (index % 4) * 400, y: Math.floor(index / 4) * 380 + (index % 2) * 170 };
+}
+
+// Saved positions are left-to-right; the right-to-left canvas mirrors them. Mirroring twice
+// returns the saved position, so the same call maps a dragged position back for saving.
+export function workflowCanvasPosition(position: WorkflowNodePosition, direction: "ltr" | "rtl"): WorkflowNodePosition {
+  return direction === "rtl" ? { x: 0 - position.x, y: position.y } : position;
+}
+
 export function parseWorkflowDraftRecovery(value: unknown): {
   definition: BotFlowDefinition;
   presentation: WorkflowPresentation;

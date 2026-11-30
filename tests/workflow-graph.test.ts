@@ -7,6 +7,8 @@ import {
   parseWorkflowDraftRecovery,
   reconnectWorkflowNode,
   serializeWorkflowDraftRecovery,
+  workflowCanvasPosition,
+  workflowDefaultPosition,
   workflowExecutionOverlays,
   workflowTransitions,
 } from "../lib/workflow-graph.ts";
@@ -196,4 +198,18 @@ test("workflow RC2 recovery and history preserve optional fields and four declar
   updated.entryCommands.push({ id: "menu_entry", aliases: ["Topics"], target: "menu", enabled: false });
   assert.deepEqual(compareWorkflowDefinitions(flow, updated).settings.map(row => row.field), ["welcomeResendMinutes", "mainMenuNodeId", "entryCommands"]);
   assert.equal(compareWorkflowDefinitions(flow, { ...flow, nodes: [...flow.nodes].reverse() }).summary.changed, 0);
+});
+
+test("the right-to-left canvas mirrors step order and keeps saved positions left-to-right", () => {
+  const [first, second] = [workflowDefaultPosition(0), workflowDefaultPosition(1)];
+  assert.ok(workflowCanvasPosition(first, "rtl").x > workflowCanvasPosition(second, "rtl").x, "step 1 sits to the right of step 2");
+  assert.ok(workflowCanvasPosition(first, "ltr").x < workflowCanvasPosition(second, "ltr").x, "step 1 sits to the left of step 2");
+  assert.equal(workflowCanvasPosition(second, "rtl").y, second.y);
+  // A position dragged on the mirrored canvas maps back to the saved left-to-right one.
+  assert.deepEqual(workflowCanvasPosition(workflowCanvasPosition({ x: 120, y: 40 }, "rtl"), "rtl"), { x: 120, y: 40 });
+  assert.deepEqual(workflowCanvasPosition({ x: 0, y: 0 }, "rtl"), { x: 0, y: 0 });
+  // Nodes are 14rem (224px) wide; neighbours leave room for an edge label between them.
+  assert.ok(second.x - first.x - 224 >= 160);
+  // A link from step 1 to step 3 runs past step 2, not under it.
+  assert.ok(workflowDefaultPosition(1).y - workflowDefaultPosition(2).y >= 160);
 });

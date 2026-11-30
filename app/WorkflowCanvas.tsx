@@ -2,7 +2,7 @@
 
 import "@xyflow/react/dist/style.css";
 
-import { memo, useCallback, useEffect, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Background,
   Controls,
@@ -21,6 +21,8 @@ import {
 } from "@xyflow/react";
 import {
   reconnectWorkflowNode,
+  workflowCanvasPosition,
+  workflowDefaultPosition,
   workflowTransitions,
   type WorkflowExecutionState,
   type WorkflowNodePosition,
@@ -32,6 +34,7 @@ import { useI18n } from "./I18nProvider";
 type CanvasNodeData = {
   description: string;
   outputs: Array<{ handle: string; label: string }>;
+  rtl: boolean;
   start: boolean;
   startLabel: string;
   entryLabel?: string;
@@ -43,7 +46,7 @@ type PaletteItem = { label: string; type: BotFlowNode["type"] };
 
 const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<CanvasNode>) {
   return <div className="workflow-graph-node">
-    <Handle type="target" position={Position.Left} />
+    <Handle type="target" position={data.rtl ? Position.Right : Position.Left} />
     <span className="workflow-node-type">{data.title}</span>
     <b><bdi>{data.description}</bdi></b>
     {data.start ? <small className="workflow-start-badge">{data.startLabel}</small> : null}
@@ -52,11 +55,11 @@ const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<CanvasNode>)
       <i aria-hidden="true" />{data.overlay.label}
     </small> : null}
     {data.outputs.map((output, index) => <span className="workflow-output" key={output.handle}>
-      <small>{output.label}</small>
+      <small dir="auto">{output.label}</small>
       <Handle
         aria-label={output.label}
         id={output.handle}
-        position={Position.Right}
+        position={data.rtl ? Position.Left : Position.Right}
         style={{ top: `${((index + 1) / (data.outputs.length + 1)) * 100}%` }}
         type="source"
       />
@@ -91,7 +94,9 @@ export function WorkflowCanvas({
   setNodePosition: (nodeId: string, position: WorkflowNodePosition) => void;
   executionOverlays: Record<string, WorkflowExecutionState>;
 }) {
-  const { locale, t } = useI18n();
+  const { direction, locale, t } = useI18n();
+  // Phones fit the first step at a readable zoom; the rest of the flow is a pan away.
+  const [phone] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches);
   const overlayLabels = useMemo<Record<WorkflowExecutionState, string>>(() => ({
     success: t("automation.status.succeeded"),
     retry: t("automation.status.failedRetryable"),
@@ -107,8 +112,9 @@ export function WorkflowCanvas({
     return {
       id: node.id,
       type: "workflow",
-      position: positions[node.id] ?? { x: (index % 4) * 270, y: Math.floor(index / 4) * 190 },
+      position: workflowCanvasPosition(positions[node.id] ?? workflowDefaultPosition(index), direction),
       data: {
+        rtl: direction === "rtl",
         title: stepLabel(node.id),
         description: describeNode(node),
         start: node.id === definition.start,
@@ -124,7 +130,7 @@ export function WorkflowCanvas({
       ariaRole: "button",
       domAttributes: { "aria-roledescription": t("bot.canvas.nodeRole") },
     };
-  }), [definition.nodes, definition.start, definition.entryCommands, describeNode, executionOverlays, overlayLabels, positions, stepLabel, t]);
+  }), [definition.nodes, definition.start, definition.entryCommands, describeNode, direction, executionOverlays, overlayLabels, positions, stepLabel, t]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(projectedNodes);
 
   useEffect(() => {
@@ -133,7 +139,7 @@ export function WorkflowCanvas({
       return {
         ...node,
         selected: previous?.selected ?? node.selected,
-        position: positions[node.id] ?? previous?.position ?? node.position,
+        position: positions[node.id] ? node.position : previous?.position ?? node.position,
       };
     }));
   }, [positions, projectedNodes, setNodes]);
@@ -142,14 +148,14 @@ export function WorkflowCanvas({
     onNodesChange(changes);
     for (const change of changes) {
       if (change.type === "position" && change.position && change.dragging !== true) {
-        setNodePosition(change.id, change.position);
+        setNodePosition(change.id, workflowCanvasPosition(change.position, direction));
       }
     }
-  }, [onNodesChange, setNodePosition]);
+  }, [direction, onNodesChange, setNodePosition]);
 
   const finishNodeDrag = useCallback((_: MouseEvent | TouchEvent, node: CanvasNode) => {
-    setNodePosition(node.id, node.position);
-  }, [setNodePosition]);
+    setNodePosition(node.id, workflowCanvasPosition(node.position, direction));
+  }, [direction, setNodePosition]);
 
   const edges = useMemo<Edge[]>(() => definition.nodes.flatMap((node) =>
     workflowTransitions(node).map((transition) => ({
@@ -157,7 +163,8 @@ export function WorkflowCanvas({
       source: node.id,
       sourceHandle: transition.handle,
       target: transition.target,
-      label: transition.label ?? t(`bot.canvas.${transition.kind}`),
+      // Option labels are tenant text; the isolate keeps their punctuation in place on RTL pages.
+      label: transition.label ? `\u2068${transition.label}\u2069` : t(`bot.canvas.${transition.kind}`),
       ariaLabel: t("bot.canvas.edge", { from: stepLabel(node.id), to: stepLabel(transition.target), transition: transition.label ?? t(`bot.canvas.${transition.kind}`) }),
       type: "smoothstep",
       markerEnd: { type: MarkerType.ArrowClosed },
@@ -205,6 +212,7 @@ export function WorkflowCanvas({
         edgesReconnectable={false}
         elementsSelectable
         fitView
+        fitViewOptions={phone ? { nodes: [{ id: definition.start }], minZoom: 0.75, maxZoom: 1 } : undefined}
         maxZoom={1.5}
         minZoom={0.35}
         nodeTypes={nodeTypes}
