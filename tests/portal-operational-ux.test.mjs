@@ -826,7 +826,7 @@ test("shared shell stays truthful, bounded, and operable on mobile", async () =>
   assert.match(css, /\.app-shell\[data-mobile-navigation-open="false"\] \.sidebar nav\{display:none\}/u);
   assert.match(css, /\.workspace-identity>b\{[^}]*-webkit-line-clamp:2;[^}]*overflow-wrap:anywhere;/u);
   assert.match(css, /\.operational-drawer-body>\*\{flex-shrink:0\}/u);
-  assert.match(css, /@media\(max-width:480px\)\{[^@]*\.settings-nav:not\(\.settings-skeleton-nav\)\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/u);
+  assert.match(css, /@media\(max-width:760px\)\{[^@]*\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*white-space:nowrap/u);
   assert.match(css, /\.profile-logout\{display:grid;width:44px;height:44px/u);
   assert.match(css, /\.modal-backdrop\[open\]\{display:grid;place-items:safe center\}/u);
   assert.match(css, /\.group-drawer\{[^}]*width:min\(720px,100%\);height:100%;max-height:100%/u);
