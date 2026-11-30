@@ -67,10 +67,13 @@ test("Meta payment diagnostics preserve access boundaries and show only observed
   await expect(section.getByRole('alert')).toContainText(t('common.errors.unavailable'));
   fixturePhase=false;await page.reload();await expect(check).toBeEnabled();
   await check.click();
+  await expect.poll(()=>posts.length).toBe(1);
   if(locale==='en'){
    await expect(section.getByRole('alert')).toContainText(t('common.errors.reauthenticationRequired'));
    await expect(section.getByRole('link',{name:t('tenant.connection.reauthenticate'),exact:true})).toHaveAttribute('href',/step_up=privileged/);
-   await expect(check).toBeEnabled();await check.click();expect(posts[0].key,'Denied retry retains the intent key').toBe(posts[1].key);
+   await expect(check).toBeEnabled();await check.click();
+   await expect.poll(()=>posts.length).toBe(2);
+   expect(posts[0].key,'Denied retry retains the intent key').toBe(posts[1].key);
   }
   await expect(section.getByText(t('tenant.connection.payment.present'),{exact:true})).toBeVisible();
   await expect(section.locator('time')).toHaveAttribute('datetime','2026-10-07T12:00:00.000Z');
@@ -83,14 +86,17 @@ test("Meta payment diagnostics preserve access boundaries and show only observed
   await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
   await expect(check).toBeEnabled();await check.click();
   await expect(section.getByText(t('tenant.connection.payment.held'),{exact:true})).toBeVisible();
+  await expect.poll(()=>posts.length).toBe(count+2);
   expect(posts[count].key,'Refresh interruption retains same-connection idempotency').toBe(posts[count+1].key);
   await check.click();await expect(section.getByText(t('tenant.connection.payment.present'),{exact:true})).toBeVisible();
+  await expect.poll(()=>posts.length).toBe(count+3);
   expect(posts[count+2].key,'Only a new explicit check observes the updated credential').not.toBe(posts[count+1].key);
   delay=true;await check.click();await expect.poll(()=>Boolean(release)).toBe(true);
   await page.evaluate(id=>{history.pushState({},'',`/app?view=connections&connection=${id}`);dispatchEvent(new PopStateEvent('popstate'));},beta);
   await expect(section.getByText(t('tenant.connection.payment.empty'),{exact:true})).toBeVisible();
   release!();release=undefined;await check.click();
   await expect(section.getByText(t('tenant.connection.payment.none'),{exact:true})).toBeVisible();
+  await expect.poll(()=>posts.length).toBe(count+5);
   expect(posts.at(-1)?.id).toBe(beta);expect(posts.at(-1)?.key).not.toBe(posts.at(-2)?.key);
   for(const post of posts){expect(post.body).toEqual({});expect(post.key).toBeTruthy();}
  }

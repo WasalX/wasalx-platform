@@ -100,7 +100,7 @@ jobs:
             ':(glob)lib/*portal-session*.ts' ':(glob)lib/*oidc*.ts' infra/docker/full/keycloak/bootstrap-user.mjs \
             scripts/run-application-e2e.mjs scripts/release/ci-browser-runtime.mjs playwright.application.config.ts \
             tests/multitenant-e2e.test.mjs tests/platform-invitation-e2e.test.mjs tests/portal-security-headers.test.mjs \
-            tests/rendered-html.test.mjs tests/app-first-load-js-budget.json; then
+            tests/rendered-html.test.mjs tests/app-first-load-js-budget.json tests/installer-preimage.test.mjs; then
             needed=false
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
