@@ -85,7 +85,7 @@ test("fixture locale and role combinations have separate registry, log and artif
   delete env.PLAYWRIGHT_JSON_OUTPUT_FILE;
   const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
   const config = fileURLToPath(new URL("../playwright.application.config.ts", import.meta.url));
-  execFileSync(process.execPath, [cli, "test", "--config", config, "--list", "--project", "desktop", "public-site.spec.ts"], {
+  execFileSync(process.execPath, [cli, "test", "--config", config, "--project", "desktop", "--list", "public-site.spec.ts"], {
     cwd: directory,
     env: { ...env, WASALX_E2E_LOCALE: "en", WASALX_E2E_ROLE: "tenant_owner" },
     timeout: 15_000,
