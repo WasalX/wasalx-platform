@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { boundedCommand, fixtureStderr } from "./support/bounded-command.mjs";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 import { runRoleSuites } from "../scripts/application-e2e-pool.mjs";
@@ -63,7 +64,7 @@ test("role pools reject duplicates and invalid ports before launching", async ()
   assert.equal(calls, 0);
 });
 
-test("fixture locale and role combinations have separate registry, log and artifact paths", () => {
+test("fixture locale and role combinations have separate registry, log and artifact paths", async (t) => {
   const env = { ...process.env, WASALX_E2E_LOCALES: "en,ar" };
   delete env.WASALX_E2E_PLATFORM_URL;
   const paths = JSON.parse(execFileSync(process.execPath, [
@@ -72,10 +73,28 @@ test("fixture locale and role combinations have separate registry, log and artif
       process.env.WASALX_E2E_LOCALE=locale; process.env.WASALX_E2E_ROLE=role;
       const {default:config}=await import('./playwright.application.config.ts?'+locale+'-'+role);
       paths.push([config.webServer.env.MINIFLARE_REGISTRY_PATH,config.webServer.env.WRANGLER_LOG_PATH,
-        config.outputDir,config.reporter[1][1].outputFolder]);
+        config.outputDir,config.reporter[1][1].outputFolder,
+        config.reporter.find(([name]) => name === 'json')?.[1].outputFile]);
     } console.log(JSON.stringify(paths));`,
   ], { cwd: new URL("../", import.meta.url), encoding: "utf8", env }));
   for (let index = 0; index < 4; index++) assert.equal(new Set(paths.map(item => item[index])).size, 4);
+  for (const [, , resultsDir, , jsonReport] of paths) assert.equal(jsonReport, join(resultsDir, "report.json"));
+
+  const directory = await mkdtemp(join(tmpdir(), "application-json-report-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  delete env.PLAYWRIGHT_JSON_OUTPUT_FILE;
+  const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
+  const config = fileURLToPath(new URL("../playwright.application.config.ts", import.meta.url));
+  execFileSync(process.execPath, [cli, "test", "--config", config, "--project", "desktop", "--list", "public-site.spec.ts"], {
+    cwd: directory,
+    env: { ...env, WASALX_E2E_LOCALE: "en", WASALX_E2E_ROLE: "tenant_owner" },
+    timeout: 15_000,
+    windowsHide: true,
+  });
+  const reportPath = join(directory, "output", "playwright", "application", "en", "results", "tenant_owner", "report.json");
+  const report = JSON.parse(await readFile(reportPath, "utf8"));
+  assert.deepEqual(report.errors, []);
+  assert(report.suites.some(suite => suite.file === "public-site.spec.ts" && suite.specs.length > 0));
 });
 
 test("Team pass-through logs the failed reused socket and still rejects", async (t) => {

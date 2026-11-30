@@ -31,8 +31,11 @@
 
 `corepack enable`, `pnpm install --frozen-lockfile`, then `pnpm run lint`, `pnpm run typecheck`, `pnpm test` and `pnpm run build`. Local stacks, focused tests, database, browser and Zammad harness runs: [docs/development.md](docs/development.md). Full release checks run in CI ([Checks](DELIVERY.md#checks)).
 
+Driving the running app: [docs/verification.md](docs/verification.md).
+
 ## Coding rules
 
+- If these instructions disagree with code or configuration, the code wins and this file is fixed in the same PR.
 - One reviewable PR per change, naming its issue, with scope, checks and evidence tied to its head. Keep unrelated changes, secrets, generated artifacts and test evidence out of source commits. Search for something to reuse before adding a module, table, configuration key, workflow or dependency, and say what you searched.
 - Read environment, host and tenant values from configuration. Store business configuration as schema-validated rows, versioned, changed through optimistic concurrency and immutable after activation; reject invalid rows and name the rejected row.
 - Fail closed at tenant, identity, authorization, secret and external-action boundaries. Deny by default on the server and test each role. Validate inputs against their schemas at every trust boundary. Preserve tenant-bound foreign keys, RLS, idempotency, durable leases and redacted audit evidence.

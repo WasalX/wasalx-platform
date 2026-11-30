@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -13,8 +13,8 @@ import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zamm
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
 import { reportTimingsWithQuarantine, validateQuarantine } from "../scripts/hosted-ci-timing-reporter.mjs";
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
-import { discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
-import { journeyCapturePaths } from "./e2e/journey-captures.mjs";
+import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
+import { adminCaptureTitle, journeyCapturePaths } from "./e2e/journey-captures.mjs";
 import { operatorCaseProgress } from "./support/operator-case-progress.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
@@ -196,6 +196,11 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
     const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
     assert.deepEqual(adminParts, discoverBrowserCases(admins).sort(byId),
       `Administrator and supervisor shards must run every ${locale} case exactly once`);
+    const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
+      adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
+    assert.equal(new Set(adminCaptures).size, 24, `Missing ${locale} administrator captures`);
+    assert.deepEqual(journeyCapturePaths(locale, "tenant-admin",
+      adminParts.filter(row => row.id.startsWith(`${locale}/supervisor/`))), []);
     return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
   const runsTofu = /^\s+"\$\{TOFU\[@\]\}" -chdir=infra\/terraform test -no-color$/mu.test(validation)
@@ -429,7 +434,9 @@ test("CI job timeouts are covered by the measured limits", async () => {
       " || matrix.image == 'zammad' && " + zammadPublishTimeout + " || " + matrixTimeout + " }}",
     "publish job limits must match their timing samples",
   );
-  assert.match((await read("DELIVERY.md")).split("\n").find(line => line.startsWith("| §4/§8 ")), /main image publication matrix/u);
+  const timeoutDeviation = (await read("DELIVERY.md")).split("\n")
+    .find(line => line.includes("Measure job durations and cap timeouts from p95 |"));
+  assert.match(timeoutDeviation, /main image publication matrix/u);
 });
 
 test("Storybook selects UI changes and unknown diffs", async (t) => {
@@ -1386,7 +1393,7 @@ with ZipFile(output) as archive:
 `], { cwd: repository, windowsHide: true });
 });
 
-test("Successful owner and platform fixture shards retain every named journey PNG", async t => {
+test("Successful owner, administrator and platform fixture shards retain every named journey PNG", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const steps = jobs["application-e2e"].steps;
   const journeys = steps.find(step => step.name === "Test application fixtures");
@@ -1397,27 +1404,23 @@ test("Successful owner and platform fixture shards retain every named journey PN
     step.uses?.startsWith("actions/upload-artifact@") && step.if !== "failure() || cancelled()");
   assert.equal(uploads.length, 1);
   const [upload] = uploads;
-  const ownerSuccess = "success() && matrix.suite.roles == 'tenant_owner'";
   assert(journeys);
   assert(verify);
-  assert.equal(verify.if, ownerSuccess);
-  assert.equal(upload.if, ownerSuccess);
+  assert.equal(verify.if, "success() && (matrix.suite.owner_part || matrix.suite.shard)");
+  assert.equal(upload.if, "success() && steps.journey-captures.outputs.paths != ''");
   assert(steps.indexOf(verify) > steps.indexOf(journeys));
   assert(steps.indexOf(upload) > steps.indexOf(verify));
-  assert.equal(upload.with.name, "application-journey-captures-${{ matrix.locale }}-${{ matrix.suite.owner_part }}");
+  assert.equal(upload.with.name, "application-journey-captures-${{ matrix.locale }}-${{ matrix.suite.owner_part || format('tenant-admin-{0}', matrix.suite.shard) }}");
   assert.equal(upload.with.path, "${{ steps.journey-captures.outputs.paths }}");
   assert.equal(upload.with["if-no-files-found"], "error");
   assert.equal(upload.with["retention-days"], 7);
   assert.deepEqual(verify.env, {
     CAPTURE_LOCALE: "${{ matrix.locale }}",
-    CAPTURE_VIEWPORT: "${{ matrix.suite.owner_part == 'desktop' && 'desktop' || 'mobile-390' }}",
+    CAPTURE_PART: "${{ matrix.suite.shard && format('tenant-admin-{0}', matrix.suite.shard) || (matrix.suite.owner_part == 'desktop' && 'desktop' || 'mobile-390') }}",
   });
 
   const directory = await mkdtemp(join(tmpdir(), "journey-captures-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const script = "tests/e2e/journey-captures.mjs";
-  await mkdir(join(directory, posix.dirname(script)), { recursive: true });
-  await writeFile(join(directory, script), await read(script));
 
   for (const locale of ["en", "ar"]) {
     const viewports = ["desktop", "mobile-390"];
@@ -1448,7 +1451,7 @@ test("Successful owner and platform fixture shards retain every named journey PN
       }
 
       const output = join(directory, "outputs");
-      const env = { CAPTURE_LOCALE: locale, CAPTURE_VIEWPORT: shard, GITHUB_OUTPUT: output };
+      const env = { CAPTURE_LOCALE: locale, CAPTURE_PART: shard, GITHUB_OUTPUT: output, GITHUB_WORKSPACE: repository };
       const workflow = shard === "platform" ? platformVerify : verify;
       const complete = runWorkflowScript(workflow.run, env, directory);
       assert.equal(complete.status, 0, complete.stderr);
@@ -1460,6 +1463,43 @@ test("Successful owner and platform fixture shards retain every named journey PN
       const partial = runWorkflowScript(workflow.run, env, directory);
       assert.equal(partial.status, 1, partial.stderr);
       assert(partial.stderr.includes(missing), partial.stderr);
+      await assert.rejects(readFile(output), { code: "ENOENT" });
+    }
+
+    const adminScreens = ["support-access", "support-access-review", "support-teams",
+      "team-access-members", "team-access-invite", "team-access-invite-email-rejected"];
+    const role = "tenant_admin";
+    const output = join(directory, "admin-outputs");
+    for (const [index, project] of [...viewports, null].entries()) {
+      const shard = index + 1;
+      const part = `tenant-admin-${shard}`;
+      const cases = [{ project: "desktop", title: "Other journey" }];
+      if (project) {
+        for (const theme of ["light", "dark"]) {
+          cases.push({ project, title: `${adminCaptureTitle} in ${theme}` });
+        }
+      }
+      const report = browserReportPath(shard, locale, role);
+      await mkdir(join(directory, posix.dirname(report)), { recursive: true });
+      await writeFile(join(directory, report), JSON.stringify({ shard, locale, role, status: "passed", cases }));
+      const paths = project ? ["light", "dark"].flatMap(theme => adminScreens.map(screen =>
+        `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
+      )) : [];
+      for (const path of paths) {
+        assert(!allPaths.includes(path) && !platformPaths.includes(path));
+        await writeFile(join(directory, path), "synthetic capture");
+      }
+      const env = { CAPTURE_LOCALE: locale, CAPTURE_PART: part, GITHUB_OUTPUT: output, GITHUB_WORKSPACE: repository };
+      const complete = runWorkflowScript(verify.run, env, directory);
+      assert.equal(complete.status, 0, complete.stderr);
+      if (paths.length) {
+        assert.equal(await readFile(output, "utf8"), `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`);
+        await rm(output);
+        await rm(join(directory, paths[0]));
+        const partial = runWorkflowScript(verify.run, env, directory);
+        assert.equal(partial.status, 1, partial.stderr);
+        assert(partial.stderr.includes(paths[0]), partial.stderr);
+      }
       await assert.rejects(readFile(output), { code: "ENOENT" });
     }
   }
@@ -2890,6 +2930,114 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   }
   for (const file of ["AGENTS.md", "DELIVERY.md"]) assert((await read(file)).includes("(" + path + ")"), file);
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
+});
+
+const codeWins = "the code wins and this file is fixed in the same PR";
+const linkTarget = String.raw`(?:<([^>\n]+)>|([^\s)]+))`;
+const markdownLinks = [
+  new RegExp(String.raw`\]\(\s*${linkTarget}`, "gu"),
+  new RegExp(String.raw`^ {0,3}\[[^\]\n]+\]:\s*${linkTarget}`, "gmu"),
+];
+
+function markdownAnchors(source) {
+  const anchors = new Set();
+  for (const [, atx, setext] of source.matchAll(/^ {0,3}#{1,6}\s+([^\n]+)|^([^\n]+)\n(?:=+|-+)\s*$/gmu)) {
+    const slug = (atx ?? setext).trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}_ -]/gu, "").replaceAll(" ", "-");
+    let anchor = slug;
+    for (let suffix = 1; anchors.has(anchor); suffix++) anchor = slug + "-" + suffix;
+    anchors.add(anchor);
+  }
+  for (const [, anchor] of source.matchAll(/<a\s+[^>]*(?:name|id)=["']([^"']+)["']/giu)) anchors.add(anchor);
+  return anchors;
+}
+
+async function checkAgentInstructions(source, scripts) {
+  assert(Buffer.byteLength(source) <= 8_500, "Agent instructions exceed 8,500 bytes");
+  assert(source.includes(codeWins), "Agent instructions must say that the code wins");
+  for (const [, name] of source.matchAll(/\bpnpm run ([\w:-]+)/gu)) {
+    assert(Object.hasOwn(scripts, name), "Unknown package script: " + name);
+  }
+  for (const pattern of markdownLinks) for (const [, angle, plain] of source.matchAll(pattern)) {
+    const link = angle ?? plain;
+    if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/iu.test(link)) continue;
+    const target = new URL(link, "https://example.invalid/AGENTS.md");
+    const file = join(repository, decodeURIComponent(target.pathname));
+    await assert.doesNotReject(stat(file), "Missing link target: " + link);
+    if (target.hash) {
+      const document = target.pathname === "/AGENTS.md" ? source : await readFile(file, "utf8");
+      assert(markdownAnchors(document).has(decodeURIComponent(target.hash.slice(1))), "Missing link anchor: " + link);
+    }
+  }
+}
+
+test("agent instructions resolve their links, anchors, scripts and size limit", async () => {
+  const { scripts } = JSON.parse(await read("package.json"));
+  await checkAgentInstructions(await read("AGENTS.md"), scripts);
+  const clean = "# Example\n" + codeWins + "\n" +
+    "[self](#example) [docs](DELIVERY.md#checks) [directory][migrations] `pnpm run lint`\n" +
+    "[migrations]: services/control-api/migrations/\n";
+  await checkAgentInstructions(clean, scripts);
+  for (const [bad, expected] of [
+    [clean.replace("DELIVERY.md", "missing.md"), /Missing link target/u],
+    [clean.replace("#checks", "#missing"), /Missing link anchor/u],
+    [clean.replace("run lint", "run missing"), /Unknown package script/u],
+    [clean.replace(codeWins, ""), /code wins/u],
+    [clean + "x".repeat(8_500), /8,500 bytes/u],
+  ]) await assert.rejects(checkAgentInstructions(bad, scripts), expected);
+});
+
+function checkApplicationE2eCommand(script) {
+  const nodeCommands = commands(script).map(words).filter(args => args[0] === "node");
+  assert.deepEqual(nodeCommands, [
+    ["node", "--test", "tests/application-e2e-harness.test.mjs"],
+    ["node", "scripts/run-application-e2e.mjs"],
+  ]);
+}
+
+test("application E2E runs only its explicit harness before Playwright", async () => {
+  const script = JSON.parse(await read("package.json")).scripts["test:e2e"];
+  checkApplicationE2eCommand(script);
+  assert.throws(() => checkApplicationE2eCommand(script.replace(" tests/application-e2e-harness.test.mjs", "")));
+});
+
+test("CI accepts new service migrations and refuses changes to base migrations", async t => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const step = jobs.changes.steps.find(row => row.name === "Require additive service migrations");
+  assert.equal(step.env.BASE, "${{ steps.selector-base.outputs.sha }}");
+  assert.equal(step.if, undefined);
+  const directory = await mkdtemp(join(tmpdir(), "migration-diff-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: directory, encoding: "utf8", windowsHide: true });
+  const commit = (message) => {
+    git("add", "-A");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", message);
+  };
+  const existing = "services/example/migrations/001.sql";
+  const added = "services/example/migrations/002.sql";
+  git("init", "-q");
+  await mkdir(join(directory, posix.dirname(existing)), { recursive: true });
+  await writeFile(join(directory, existing), "SELECT 1;\n");
+  commit("base");
+  const base = git("rev-parse", "HEAD").trim();
+  await writeFile(join(directory, added), "SELECT 2;\n");
+  commit("add");
+  const run = BASE => runWorkflowScript(step.run, { BASE }, directory);
+  assert.equal(run(base).status, 0);
+  assert.equal(run("").status, 1);
+  assert.notEqual(run("missing").status, 0);
+  await writeFile(join(directory, existing), "SELECT 3;\n");
+  commit("edit");
+  const edited = run(base);
+  assert.equal(edited.status, 1);
+  assert(edited.stdout.includes(existing));
+  await writeFile(join(directory, existing), "SELECT 1;\n");
+  commit("restore");
+  git("mv", existing, "moved.sql");
+  commit("rename outside migrations");
+  assert.equal(run(base).status, 1);
+  await rm(join(directory, "moved.sql"));
+  commit("delete");
+  assert.equal(run(base).status, 1);
 });
 
 test("shards cover each file once regardless of inventory order or duplicates", () => {

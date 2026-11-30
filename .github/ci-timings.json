@@ -192,6 +192,59 @@
       }
     }
   },
+  "delivery_metrics": {
+    "chromium_cache_restores": {
+      "restores_skipping_install": 270,
+      "p95_seconds": 4,
+      "seed_run": 46094978769,
+      "seed_job": 140824153895,
+      "pull_request_example_run": 46188493567,
+      "merge_group_example_run": 46186144841
+    },
+    "job_pickup": {
+      "measured_at": "2026-11-28",
+      "basis": "Job start minus creation for pull requests and merge groups, including matrix scheduling",
+      "jobs": 7343,
+      "p50_seconds": 3,
+      "p95_seconds": 231,
+      "last_pull_request_run": 46188837714,
+      "last_merge_group_run": 46186144841
+    },
+    "job_setup": {
+      "measured_at": "2026-11-28",
+      "basis": "Job start to first lint, test or build step among jobs with a mapped step",
+      "jobs": 6436,
+      "p50_seconds": 21,
+      "p95_seconds": 50,
+      "postgresql_setup_p95_seconds": 57,
+      "platform_operator_setup_p95_seconds": 57,
+      "example_run": 46186144841
+    },
+    "ci_gate_feedback": {
+      "measured_at": "2026-11-28",
+      "basis": "Run creation to ci-gate completion in the latest 150 first-attempt pull request runs, excluding cancelled runs",
+      "pull_requests": {
+        "completed_gates": 104,
+        "p50_minutes": 16.0,
+        "p95_minutes": 23.4
+      },
+      "pull_requests_with_images_integration_and_zammad": {
+        "p50_minutes": 20.0,
+        "p95_minutes": 23.7
+      },
+      "pull_requests_with_zammad_compatibility_finishing_last": 57,
+      "pull_requests_with_application_e2e_finishing_last": 26,
+      "merge_groups": {
+        "gates": 48,
+        "p50_minutes": 18.1,
+        "p95_minutes": 23.3
+      },
+      "first_pull_request_run": 46001703369,
+      "last_pull_request_run": 46188837714,
+      "pull_request_tail_example_run": 46179559616,
+      "last_merge_group_run": 46186144841
+    }
+  },
   "jobs": {
     "changes": {
       "runs": 200,

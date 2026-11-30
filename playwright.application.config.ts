@@ -36,6 +36,7 @@ const browserPath = process.env.WASALX_E2E_BROWSER_PATH;
 const nodeBin = dirname(process.execPath);
 const artifactSuite = process.env.WASALX_E2E_LOCALES === "en" ? "application-en" : "application";
 const artifactRoot = resolve("output", "playwright", artifactSuite, language);
+const resultsDir = resolve(artifactRoot, "results", role);
 
 const tabletOnly = /(?:^|\s)@tablet-only(?:\s|$)/u;
 const ownerPart = process.env.WASALX_E2E_OWNER_PART;
@@ -48,7 +49,7 @@ const desktopTransitionSpec = "meta-account-transition-execution.spec.ts";
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: platformUrl ? ["meta-cost-operator.spec.ts", "meta-transition-operator.spec.ts", "meta-deletion-operator.spec.ts", "platform-operations.spec.ts", "platform-worker-conflict.spec.ts"] : language === "ar" ? ["arabic.spec.ts", "public-site.spec.ts", "meta-billing-diagnostic.spec.ts", "meta-account-policy.spec.ts", "meta-account-transition.spec.ts", "meta-managed-policy.spec.ts", "meta-cost.spec.ts", "meta-cost-statements.spec.ts", "meta-account-transition-execution.spec.ts", "meta-transition-operator.spec.ts"] : ["application.spec.ts", "public-site.spec.ts", "meta-billing-diagnostic.spec.ts", "meta-account-policy.spec.ts", "meta-account-transition.spec.ts", "meta-managed-policy.spec.ts", "meta-cost.spec.ts", "meta-cost-statements.spec.ts", "meta-account-transition-execution.spec.ts", "meta-transition-operator.spec.ts"],
-  outputDir: resolve(artifactRoot, "results", role),
+  outputDir: resultsDir,
   fullyParallel: false,
   forbidOnly: true,
   retries: 0,
@@ -59,6 +60,7 @@ export default defineConfig({
     ["list"],
     ["html", { outputFolder: resolve(artifactRoot, "report", role), open: "never" }],
     ["./scripts/release/browser-shard-reporter.mjs"],
+    ["json", { outputFile: resolve(resultsDir, "report.json") }],
   ],
   use: {
     baseURL,
