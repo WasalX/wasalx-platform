@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 6f9874ac87546b86441c03143a71f2b58efa6692
+          ref: 31ec0c5d3c9ba90b00053883d2f94b5896556931
           persist-credentials: false
       - name: Check the exact Python baseline
         shell: bash
