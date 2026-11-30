@@ -18,7 +18,10 @@ TEST_FILE = re.compile(
 )
 PLAYWRIGHT_CONFIG = re.compile(r"playwright(?:\.[\w-]+)?\.config\.[cm]?[jt]s")
 TEST_DECLARATION = re.compile(r"\b(?:test|it)(?:\.skip\))?\(\s*['\"`]")
-ASSERTION = re.compile(r"\b(?:assert(?:[._]\w+)?|expect|refute(?:_\w+)?)\s*\(")
+ASSERTION = re.compile(
+    r"\b(?:assert(?:[._]\w+|[A-Z]\w+)?|expect(?:\.(?:soft|poll))?|refute(?:_\w+)?)\s*\("
+    r"|^\s*(?:assert|refute)(?:_\w+)?[ \t]+"
+)
 DISABLE_TEST = re.compile(
     r"\b(?:test(?:\.describe)?|it|describe|t|unittest)\s*"
     r"(?:\.\s*(?:skip(?:If|Unless)?|only|todo)\b|\[\s*['\"](?:skip|only|todo)['\"]\s*\])"
@@ -30,7 +33,7 @@ PARTITION = re.compile(
     r"testInfo\.project\.name\s*[!=]==|!ready,\s*['\"]Requires the hosted signed-in platform fixture)"
 )
 LIMIT = re.compile(r"(\b(?:test|testInfo|t)\.setTimeout\s*\(|\b(?:timeout|retries)\s*:\s*)([\d_]+)")
-REPLACEMENT = re.compile(r"^Test replacement: `([^`\n]+)` -> `([^`\n]+)`$", re.MULTILINE)
+REPLACEMENT = re.compile(r"^Test replacement: `([^`\r\n]+)` -> `([^`\r\n]+)`[ \t]*\r?$", re.MULTILINE)
 QUEUE_ENTRY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -202,12 +205,17 @@ def patch_lines(file):
         raise ValueError("Invalid test diff counts")
     patch = file.get("patch", "")
     # The files endpoint omits binary and oversized patches. Verify completeness before reading them.
-    lines = patch.split("\n")
-    added = [line[1:] for line in lines if line.startswith("+")]
-    removed = [line[1:] for line in lines if line.startswith("-")]
+    hunks = []
+    for hunk in re.split(r"(?m)^@@ [^\n]*\n", patch)[1:]:
+        lines = hunk.split("\n")
+        plus = [line[1:] for line in lines if line.startswith("+")]
+        minus = [line[1:] for line in lines if line.startswith("-")]
+        hunks.append((plus, minus))
+    added = [line for plus, _ in hunks for line in plus]
+    removed = [line for _, minus in hunks for line in minus]
     if len(added) != additions or len(removed) != deletions:
         raise ValueError(f"Incomplete test diff: {file['filename']}")
-    return added, removed
+    return added, removed, hunks
 
 
 def test_review_paths(files, body):
@@ -232,7 +240,7 @@ def test_review_paths(files, body):
         config = PLAYWRIGHT_CONFIG.fullmatch(path)
         if status == "removed" or not (config or TEST_FILE.search(path) or path.startswith("tests/e2e/")):
             continue
-        added, removed = patch_lines(file)
+        added, removed, hunks = patch_lines(file)
         if status == "changed" or (status == "modified" and not (added or removed)):
             paths.add(path)
         new_partition = path.startswith("tests/e2e/") and (
@@ -241,17 +249,16 @@ def test_review_paths(files, body):
                 and not any(TEST_DECLARATION.search(line) for line in removed)
             )
         )
-        disabled = Counter(line.strip() for line in removed if DISABLE_TEST.search(line))
+        disabled = Counter(marker for line in removed if (marker := disabled_marker(line)))
         for line in added:
-            if not DISABLE_TEST.search(line):
+            marker = disabled_marker(line)
+            if not marker:
                 continue
-            if disabled[line.strip()]:
-                disabled[line.strip()] -= 1
+            if disabled[marker]:
+                disabled[marker] -= 1
             elif not (new_partition and PARTITION.search(line)):
                 paths.add(path)
-        before, after = (limits(lines, config) for lines in (removed, added))
-        if any(new < old for kind in before.keys() & after.keys()
-               for old, new in zip(sorted(before[kind]), sorted(after[kind]))):
+        if any(limits_lowered(minus, plus, config) for plus, minus in hunks):
             paths.add(path)
         removed_assertions[path] = assertions(removed)
         new_assertions.update(assertions(added))
@@ -269,6 +276,18 @@ def assertions(lines):
         for line in lines if not line.lstrip().startswith(("//", "#", "*"))
         for match in ASSERTION.finditer(line)
     )
+
+
+def disabled_marker(line):
+    match = DISABLE_TEST.search(line)
+    if not match:
+        return ""
+    return (line[:match.end()] + line[match.end():].split(";", 1)[0]).strip()
+
+
+def limits_lowered(removed, added, config):
+    before, after = (limits(lines, config) for lines in (removed, added))
+    return any(new < old for kind in before for old, new in zip(sorted(before[kind]), sorted(after[kind])))
 
 
 def limits(lines, config):

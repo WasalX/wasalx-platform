@@ -1659,8 +1659,15 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         "tests/e2e/example.spec.ts")],
       failure: "comments",
     }],
+    ["removing a timeout after an existing skip preserves the skip marker", {
+      files: [testPatch(["test.skip(!ready, 'Fixture required');test.setTimeout(90_000);"],
+        ["test.skip(!ready, 'Fixture required');"])],
+      failure: "comments",
+    }],
     ...[
       ["removed assertion", testPatch(["assert.equal(result, 1);"], [])],
+      ["removed soft assertion", testPatch(["await expect.soft(locator).toBeVisible();"], [])],
+      ["removed Python assertion", testPatch(["    self.assertEqual(result, 1)"], [], "tests/test_fixture.py")],
       ["removed repeated assertion", testPatch(["assert.ok(result);", "assert.ok(result);"], ["assert.ok(result);"])],
       ["skip", testPatch(["test('case', run);"], ["test.skip('case', run);"])],
       ["skip added to an existing browser test", testPatch([], ['  test.skip(testInfo.project.name !== "desktop");'],
@@ -1684,7 +1691,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["a named replacement still requires review", {
       files: deletion, body: replacementBody, comments: [], expected: missing,
     }],
-    ["a named replacement is allowed after review", { files: deletion, body: replacementBody }],
+    ["a named replacement is allowed after review", { files: deletion, body: "Summary\r\n" + replacementBody + "\r\n" }],
   ];
   for (const [name, input] of cases) await t.test(name, () => run(input));
 
