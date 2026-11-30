@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { BotFlowsController } from "../services/control-api/dist/bot-flows.controller.js";
 import { BotFlowsService } from "../services/control-api/dist/bot-flows.service.js";
+import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { QuarantineController } from "../services/control-api/dist/quarantine.controller.js";
 import { TenantSupportAccessController } from "../services/control-api/dist/support-access.controller.js";
 import { SupportAccessService } from "../services/control-api/dist/support-access.service.js";
@@ -80,6 +81,7 @@ export async function verifyListPaging(options) {
         "Meta template targets",
         () => assertTemplateTargets(f, members.targets),
       ],
+      ["workspace discovery bound", () => assertWorkspaceDiscoveryBound(f)],
     ];
     const failures = [];
     for (const [name, verify] of suites) {
@@ -97,6 +99,36 @@ export async function verifyListPaging(options) {
   } finally {
     await f.close();
   }
+}
+
+async function assertWorkspaceDiscoveryBound(f) {
+  const userId = randomUUID();
+  const subject = "paging-membership-" + userId;
+  const tenants = ids(101);
+  await f.admin.query(
+    "INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,$2,'membership@example.test','Membership fixture')",
+    [userId, subject],
+  );
+  await f.admin.query(
+    "INSERT INTO tenants (id,name,slug,state) SELECT id,'Paging workspace','paging-'||id,'ACTIVE' FROM unnest($1::uuid[]) AS ids(id)",
+    [tenants],
+  );
+  for (const tenant of tenants) {
+    await withFixtureTenant(f.admin, tenant, () =>
+      f.admin.query(
+        "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner')",
+        [tenant, userId],
+      ),
+    );
+  }
+  const actual = await DatabaseService.prototype.resolveOidcMemberships.call(
+    { pool: f.app },
+    subject,
+  );
+  assert.deepEqual(
+    actual.map((row) => row.tenant_id),
+    tenants.slice(0, 100),
+  );
 }
 
 async function assertPages(expected, limit, read, key = (row) => row.id) {
