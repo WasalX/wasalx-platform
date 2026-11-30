@@ -127,13 +127,14 @@ try {
         owners: [{ id: "12", name: "Maya" }, { id: "13", name: "Omar" }],
         states: [{ id: "2", name: "open", closed: false }, { id: "4", name: "closed", closed: true }] });
       if (operation === "ARTICLES") {
-        if (ticket.id === "43" && enteredArticles) {
+        if (enteredArticles?.ticket === ticket.id) {
+          const held = enteredArticles;
           const gate = Promise.withResolvers();
           releaseArticles = gate.resolve;
-          enteredArticles(route.request());
           enteredArticles = undefined;
+          held.resolve(route.request());
           await gate.promise;
-          if (!deliverLateArticles) return route.abort("aborted");
+          if (held.abort) return route.abort("aborted");
         }
         return reply({ items: [...history.get(ticket.id)].reverse().map(articlePage), next_cursor: null });
       }
@@ -408,9 +409,21 @@ try {
     await page.getByRole("button", { name: locale === "ar" ? "التحقق من الإرسال" : "Check submission", exact: true }).click();
     assert.equal(createWrites, 1);
     await expect(page.getByRole("button").filter({ hasText: "#1044" })).toBeVisible();
-    await page.getByRole("button").filter({ hasText: "#1042" }).click();
-    await expect(page.locator("#inbox-message")).toHaveValue("Independent draft during pending create");
-    await page.locator("#inbox-message").fill("");
+    await expect(page.getByRole("heading", { name: createTitle, exact: true })).toBeFocused();
+    const draftArticles = Promise.withResolvers();
+    enteredArticles = { ticket: "42", resolve: draftArticles.resolve };
+    await ticket42.click();
+    await draftArticles.promise;
+    // Hold the heading focus frame while the operator selects the draft to delete it.
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+    releaseArticles();
+    const draft = page.locator("#inbox-message");
+    await expect(draft).toHaveValue("Independent draft during pending create");
+    await draft.selectText();
+    await page.clock.runFor(16);
+    await page.keyboard.press("Delete");
+    await expect(draft, "the delayed heading focus must not intercept draft deletion").toHaveValue("");
+    await page.clock.resume();
     await page.getByRole("button", { name: locale === "ar" ? "تذكرة جديدة" : "New ticket", exact: true }).click();
     await page.locator("#wx-ticket-create-team").selectOption("2");
     await page.locator("#wx-ticket-customer-mode").selectOption("new");
@@ -457,11 +470,10 @@ try {
         };
       });
     }
-    const pendingArticles = new Promise((resolve) => {
-      enteredArticles = resolve;
-    });
+    const pendingArticles = Promise.withResolvers();
+    enteredArticles = { ticket: "43", resolve: pendingArticles.resolve, abort: !deliverLateArticles };
     await ticket43.click();
-    const heldArticles = await pendingArticles;
+    const heldArticles = await pendingArticles.promise;
     const isHeldArticles = (request) => request === heldArticles;
     const settledArticles = Promise.race([
       page.waitForEvent("requestfailed", { predicate: isHeldArticles }),
