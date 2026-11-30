@@ -12,6 +12,18 @@ const fixture = name => new URL(`./fixtures/dev-live-compose/${name}`, import.me
 const expectedRefusals = ["keycloak-bootstrap.compose.config-hash", "keycloak-bootstrap.network_mode"];
 const referenceFields = ["network_mode", "ipc", "pid", "volumes_from"];
 
+function runnerPressure() {
+  return Promise.all(
+    ["cpu", "io"].map(async (resource) => {
+      const pressure = await readFile(`/proc/pressure/${resource}`, "utf8").catch(
+        () => "",
+      );
+      const total = /^some .* total=(\d+)$/mu.exec(pressure)?.[1];
+      return total === undefined ? null : Number(total);
+    }),
+  );
+}
+
 test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t => {
   const composeFile = "compose-config.scrubbed.yaml";
   const factsFile = "container-facts.scrubbed.json";
@@ -22,6 +34,9 @@ test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t =>
   const live = JSON.parse(composeBytes);
   const { project, compose_version: version, containers, preflight } = JSON.parse(factsBytes);
   const composeBinary = process.env.WASALX_DEV_COMPOSE_BINARY;
+  const observeRunner = process.platform === "linux" && composeBinary !== undefined;
+  const pressureBefore = observeRunner ? await runnerPressure() : null;
+  const renderWallTime = new Date().toISOString();
   const renderStart = process.hrtime.bigint();
   const render = spawnSync(
     composeBinary ?? "docker",
@@ -48,6 +63,12 @@ test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t =>
       // Compose probes the Engine at startup even though this local render needs no daemon.
       env: {
         ...process.env,
+        // The Go runtime can emit progress before Compose initializes debug logging.
+        ...(observeRunner && {
+          GODEBUG: [process.env.GODEBUG, "inittrace=1,schedtrace=1000,scheddetail=0"]
+            .filter(Boolean)
+            .join(","),
+        }),
         COMPOSE_PROFILES: "",
         PORTAL_FIXTURE_ROLE: "",
         DOCKER_CONTEXT: "",
@@ -65,8 +86,19 @@ test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t =>
   );
   if (render.error || render.status !== 0) {
     t.diagnostic(
-      `Docker spawn at ${renderStart} monotonic ns, returned after ${elapsed} ms`,
+      `Docker spawn at ${renderWallTime} (${renderStart} monotonic ns), returned after ${elapsed} ms`,
     );
+    t.diagnostic(
+      `Compose pid=${render.pid ?? "unavailable"} status=${render.status} signal=${render.signal} stdout_bytes=${Buffer.byteLength(render.stdout ?? "")} stderr_bytes=${Buffer.byteLength(render.stderr ?? "")}`,
+    );
+    if (pressureBefore) {
+      const pressureAfter = await runnerPressure();
+      const stallUs = pressureAfter.map((total, index) => {
+        const before = pressureBefore[index];
+        return before === null || total === null ? "unavailable" : total - before;
+      });
+      t.diagnostic(`Runner CPU/I/O stall during render (us): ${stallUs.join("/")}`);
+    }
     if (render.stderr) t.diagnostic(render.stderr);
     if (render.error) throw render.error;
     assert.equal(
