@@ -297,6 +297,24 @@ for (const [reason, mutate] of Object.entries(refusals)) test(`hosted ${reason} 
   }
 });
 
+test("hosted installer CLI requires an explicit target and refuses staging rehearsal", () => {
+  const script = fileURLToPath(new URL("../scripts/release/installer-stages.mjs", import.meta.url));
+  const path = fileURLToPath(new URL("./missing-installer-env", import.meta.url));
+  const env = { ...process.env, WASALX_INSTALL_EXPECTED_HOSTNAME: "" };
+  const hosted = ["--hosted-images", path, "--hosted-images-sha256", "a".repeat(64), "--hosted-trusted-root", path];
+  for (const [project, flags, reason] of [
+    ["wasalx-live", [], /hosted install requires --target dev or stg/u],
+    ["fixture", [], /hosted install requires --target dev or stg/u],
+    ["wasalx-nightly", ["--target", "stg", "--rehearsal-main", candidateSha], /--target stg cannot use --rehearsal-main/u],
+  ]) {
+    const result = spawnSync(process.execPath, ["--", script, "admit-hosted", "--env-file", path,
+      "--project-name", project, ...hosted, ...flags], { env, encoding: "utf8", timeout: 10_000, windowsHide: true });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, reason);
+  }
+});
+
 test("hosted installer CLI refuses an unknown install profile before host checks", () => {
   const script = fileURLToPath(new URL("../scripts/release/installer-stages.mjs", import.meta.url));
   const path = fileURLToPath(new URL("./missing-installer-env", import.meta.url));
@@ -596,8 +614,9 @@ test("DEV and staging admit only the exact verified digests and safe pending mig
       const names = ["0001_applied.sql", "0002_pending.sql"];
       const migrations = names.map((name, i) => ({ name, blob: String(i + 1).repeat(40), checksum_sha256: String(i + 1).repeat(64) }));
       const applied = [migrations[0]].map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 }));
-      let ledger = applied;
+      let postgres = "database", table = "wasalx_schema_migrations", ledger = JSON.stringify(applied);
       const reviewed = [{ file: names[0], sha256: migrations[0].checksum_sha256, destructive: true }];
+      let readReviewed = () => JSON.stringify(reviewed);
       const fake = context.command;
       Object.assign(context, {
         target, hostedTrustedRoot: undefined,
@@ -608,14 +627,14 @@ test("DEV and staging admit only the exact verified digests and safe pending mig
           }
           if (name === "git" && args[0] === "show") {
             assert.deepEqual(args, ["show", candidateSha + ":scripts/release/migration-reviewed.json"]);
-            return JSON.stringify(reviewed);
+            return readReviewed();
           }
           assert.notEqual(name, "git", "admission only reads the candidate tree and reviewed migration ledger");
           if (name === "docker" && args[0] === "run") return JSON.stringify(migrations);
-          if (name === "docker" && args[0] === "ps" && args.includes("label=com.docker.compose.service=postgres")) return "database";
+          if (name === "docker" && args[0] === "ps" && args.includes("label=com.docker.compose.service=postgres")) return postgres;
           if (name === "docker" && args[0] === "exec") {
             assert.match(args.at(-1), /^BEGIN READ ONLY;/u);
-            return args.at(-1).includes("to_regclass") ? "wasalx_schema_migrations" : JSON.stringify(ledger);
+            return args.at(-1).includes("to_regclass") ? table : ledger;
           }
           return fake(name, args);
         },
@@ -629,13 +648,27 @@ test("DEV and staging admit only the exact verified digests and safe pending mig
       await assert.rejects(admit(), /provenance does not cover/u);
       inventory.verifiedProvenance = digests;
       await save();
+      postgres = "";
+      await assert.rejects(admit(), /without postgres/u);
+      postgres = "database";
+      table = "";
+      await assert.rejects(admit(), /without its ledger/u);
+      table = "wasalx_schema_migrations";
+      ledger = "[";
+      await assert.rejects(admit(), SyntaxError);
+      ledger = JSON.stringify(applied);
+      readReviewed = () => { throw new Error("git failed: migration-reviewed.json is missing"); };
+      await assert.rejects(admit(), /migration-reviewed\.json is missing/u);
+      readReviewed = () => "[";
+      await assert.rejects(admit(), SyntaxError);
+      readReviewed = () => JSON.stringify(reviewed);
       await assert.rejects(admit(), /0002_pending\.sql: unlisted in reviewed migration ledger/u);
       await assert.rejects(readFile(artifactPath(context)), { code: "ENOENT" });
-      ledger = [];
+      ledger = "[]";
       await assert.rejects(admit(), /target migration revision is missing/u);
-      ledger = [{ ...applied[0], name: names[1] }];
+      ledger = JSON.stringify([{ ...applied[0], name: names[1] }]);
       await assert.rejects(admit(), /ledger is not an exact candidate prefix/u);
-      ledger = applied;
+      ledger = JSON.stringify(applied);
       reviewed.push({ file: names[1], sha256: "3".repeat(64), destructive: false });
       await assert.rejects(admit(), /0002_pending\.sql: reviewed migration SHA-256 mismatch/u);
       Object.assign(reviewed[1], { sha256: migrations[1].checksum_sha256, destructive: true });
