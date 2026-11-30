@@ -652,6 +652,8 @@ test("migration scan recognizes the release gate's destructive statements and SQ
     "ALTER TABLE tickets ALTER COLUMN existing SET NOT NULL",
     "ALTER TABLE tickets DROP CONSTRAINT name_check; ALTER TABLE other ADD CONSTRAINT name_check CHECK (true)",
     "DO $migration$ BEGIN DELETE FROM tickets; END; $migration$;",
+    "DO $$ BEGIN IF true THEN DROP TABLE tickets; END IF; END $$;",
+    "ALTER TABLE tickets ALTER COLUMN \"first\nname\" SET NOT NULL;",
   ];
   for (const sql of blocked) assert.ok(destructiveMigration(sql), sql);
   const allowed = [
@@ -659,6 +661,8 @@ test("migration scan recognizes the release gate's destructive statements and SQ
     "ALTER TABLE \"tickets\" DROP CONSTRAINT name_check; ALTER TABLE \"tickets\" ADD CONSTRAINT name_check CHECK (true)",
     "/* DROP TABLE tickets; /* nested */ */ SELECT 'DELETE FROM tickets;';",
     "CREATE FUNCTION cleanup() RETURNS void AS $body$ BEGIN DELETE FROM tickets; END; $body$ LANGUAGE plpgsql;",
+    "CREATE FUNCTION cleanup() RETURNS void LANGUAGE SQL BEGIN ATOMIC SELECT CASE WHEN true THEN 1 END; DELETE FROM tickets; END;",
+    "ALTER TABLE tickets DROP CONSTRAINT name_check; ALTER TABLE \"tickets\" ADD CONSTRAINT \"name_check\" CHECK (true)",
   ];
   for (const sql of allowed) assert.equal(destructiveMigration(sql), null, sql);
   for (const file of [

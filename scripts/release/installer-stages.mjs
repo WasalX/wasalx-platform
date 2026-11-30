@@ -103,10 +103,22 @@ export async function assertRepositoryBindMountsReadable(context) {
 
 
 // Mask SQL literals and comments before looking for executable migration statements.
-function migrationStatements(sql) {
+function migrationStatements(sql, anonymous = false) {
   const token = /\s+|--[^\r\n]*|\/\*|\$\$|\$[a-z_][\w]*\$|[eE]'(?:''|\\[\s\S]|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"|[a-z_][\w$]*|[\s\S]/iy;
   const statements = [];
-  let statement = [], anonymousBody;
+  let statement = [], anonymousBody, routineBody = false, caseDepth = 0;
+  const finish = () => {
+    if (anonymous) {
+      const start = statement.findIndex((word, index) =>
+        ["DROP", "TRUNCATE", "DELETE", "ALTER"].includes(word)
+          && (index === 0 || ["BEGIN", "THEN", "ELSE", "LOOP"].includes(statement[index - 1])));
+      if (start >= 0) statement = statement.slice(start);
+    }
+    if (statement.length) statements.push(statement);
+    if (anonymousBody !== undefined) statements.push(...migrationStatements(anonymousBody, true));
+    statement = [];
+    anonymousBody = undefined;
+  };
   while (token.lastIndex < sql.length) {
     const [value] = token.exec(sql);
     if (/^\s|^--/u.test(value)) continue;
@@ -126,26 +138,41 @@ function migrationStatements(sql) {
       if (statement[0] === "DO") anonymousBody = sql.slice(token.lastIndex, end);
       token.lastIndex = end + value.length;
       statement.push("'literal'");
+    } else if (routineBody) {
+      const word = value.toUpperCase();
+      if (word === "CASE") caseDepth += 1;
+      if (word === "END") {
+        if (caseDepth) caseDepth -= 1;
+        else routineBody = false;
+      }
     } else if (value === ";") {
-      statements.push(statement);
-      if (anonymousBody !== undefined) statements.push(...migrationStatements(anonymousBody));
-      statement = [];
-      anonymousBody = undefined;
+      finish();
     } else {
       assert.ok(value !== "'" && value !== '"', "unterminated migration literal");
-      statement.push(/^[eE]?'/u.test(value) ? "'literal'" : value.startsWith('"') ? value : value.toUpperCase());
+      if (/^[eE]?'/u.test(value)) {
+        if (statement[0] === "DO") {
+          assert.ok(value.startsWith("'"), "unsupported escape string in anonymous migration body");
+          anonymousBody = value.slice(1, -1).replaceAll("''", "'");
+        }
+        statement.push("'literal'");
+      } else {
+        const word = value.startsWith('"') ? value : value.toUpperCase();
+        if (word === "ATOMIC" && statement.at(-1) === "BEGIN"
+          && /^CREATE (?:OR REPLACE )?(?:FUNCTION|PROCEDURE) /u.test(statement.join(" "))) routineBody = true;
+        statement.push(word);
+      }
     }
   }
-  assert.equal(anonymousBody, undefined, "unterminated anonymous migration statement");
-  if (statement.length) statements.push(statement);
+  assert.ok(!routineBody, "unterminated SQL routine body");
+  finish();
   return statements;
 }
 
 export function destructiveMigration(sql) {
   const constraintChanges = [];
   const identifier = String.raw`(?:"(?:""|[^"])*"|[A-Z_][A-Z0-9_$]*)`;
-  const table = new RegExp(`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${identifier}(?: \\. ${identifier})*)(?: \\* )? (.*)`, "u");
-  const constraint = new RegExp(`^(ADD|DROP) CONSTRAINT (?:IF EXISTS )?(${identifier})(?= |$)(.*)`, "u");
+  const table = new RegExp(`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${identifier}(?: \\. ${identifier})*)(?: \\* )? (.*)`, "su");
+  const constraint = new RegExp(`^(ADD|DROP) CONSTRAINT (?:IF EXISTS )?(${identifier})(?= |$)(.*)`, "su");
   const columnChange = new RegExp(`^ALTER (?:COLUMN )?${identifier} (?:SET NOT NULL|(?:SET DATA )?TYPE)(?: |$)`, "u");
   for (const tokens of migrationStatements(sql)) {
     const statement = tokens.join(" ");
@@ -164,7 +191,9 @@ export function destructiveMigration(sql) {
         const text = action.join(" ");
         const change = constraint.exec(text);
         if (change && !/\bCASCADE$/u.test(change[3])) {
-          constraintChanges.push({ key: JSON.stringify([relation[1], change[2]]), adds: change[1] === "ADD" });
+          const name = id => id.startsWith('"') ? id.slice(1, -1).replaceAll('""', '"') : id.toLowerCase();
+          const qualifiedTable = relation[1].match(new RegExp(identifier, "gu")).map(name);
+          constraintChanges.push({ key: JSON.stringify([...qualifiedTable, name(change[2])]), adds: change[1] === "ADD" });
         } else if (/^DROP(?: |$)/u.test(text)) return "DROP";
         if (columnChange.test(text)) return "ALTER COLUMN";
         action = [];
