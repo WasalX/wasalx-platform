@@ -10,6 +10,8 @@ import type { TeamAccessData } from "../../lib/control-plane-data";
 import { languageTag } from "../../lib/i18n/locales.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
+import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
+import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
 
 const now = "2026-11-28T12:00:00.000Z";
 const member = {
@@ -45,6 +47,7 @@ const unknownInvitation = {
   delivery_error_code: "INVITATION_DELIVERY_OUTCOME_UNKNOWN",
 };
 const invitationsPath = "/api/team/invitations";
+const rejectedEmail = `${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`;
 const memberPath = `/api/team/members/${member.id}`;
 
 const expectedErrors = new WeakMap<Page, { url: string; status: number }>();
@@ -67,9 +70,14 @@ export function consumeExpectedTeamActionError(
   return true;
 }
 
-async function fulfillError(page: Page, route: Route, status: number) {
+async function fulfillError(
+  page: Page,
+  route: Route,
+  status: number,
+  json: Record<string, string> = {},
+) {
   expectedErrors.set(page, { url: route.request().url(), status });
-  await route.fulfill({ status, json: {} });
+  await route.fulfill({ status, json });
 }
 
 function teamData(canManage: boolean): TeamAccessData {
@@ -163,6 +171,129 @@ export function registerTeamActionJourneys(
 
   if (role !== "tenant_admin") return;
 
+  for (const theme of ["dark", "light"] as const) {
+    test(`${adminCaptureTitle} in ${theme}`, async ({ page }, testInfo) => {
+      await page.clock.setFixedTime(new Date(now));
+      await page.route("**/api/support-access", async (route) => {
+        const response = await route.fetch();
+        const rows = (await response.json()) as Record<string, unknown>[];
+        await route.fulfill({
+          response,
+          json: rows.map((row) => ({
+            ...row,
+            requested_at: "2026-11-28T11:51:00.000Z",
+            request_expires_at: "2026-11-29T11:00:00.000Z",
+          })),
+        });
+      });
+      const teams = adminFixture();
+      await page.route("**/api/inbox", (route) => {
+        const { operation, input } = route.request().postDataJSON() ?? {};
+        return operation === "TEAM_LIST" || operation === "TEAM_SHOW"
+          ? route.fulfill({ json: teams.execute(operation, input) })
+          : route.fallback();
+      });
+      await page.route(`**${invitationsPath}`, async (route) => {
+        expect(route.request().method()).toBe("POST");
+        expect(route.request().postDataJSON().email).toBe(rejectedEmail);
+        await fulfillError(page, route, 400, {
+          code: "INVITATION_EMAIL_INVALID",
+        });
+      });
+      await open(page, "support");
+      if (theme === "light") {
+        await page.getByRole("button", {
+          name: t("tenant.theme.switchLight"),
+          exact: true,
+        }).click();
+      }
+      const application = page.locator('[data-application-ready="true"]');
+      const capture = async (name: string) => {
+        await expect(application).toHaveAttribute("data-locale", locale);
+        await expect(application).toHaveCSS("color-scheme", theme);
+        await page.screenshot({
+          path: journeyCapturePath(name, testInfo.project.name, theme, locale),
+          animations: "disabled",
+          caret: "hide",
+          scale: "css",
+        });
+      };
+
+      const pendingStatus = t("tenant.status.inProgress");
+      const pending = page.getByRole("row").filter({
+        has: page.getByText(pendingStatus, { exact: true }),
+      });
+      const review = pending.getByRole("button", {
+        name: t("tenant.support.actions.review"),
+        exact: true,
+      });
+      const pendingLabel = pending.getByText(pendingStatus, { exact: true });
+      await pendingLabel.scrollIntoViewIfNeeded();
+      await expect(pendingLabel).toBeInViewport();
+      await capture("support-access");
+      await review.click();
+      const reviewDialog = page.getByRole("dialog");
+      await expect(
+        reviewDialog.getByText(pendingStatus, { exact: true }),
+      ).toBeVisible();
+      await expect(
+        reviewDialog.getByText(t("tenant.support.drawer.readOnly"), { exact: true }),
+      ).toBeVisible();
+      await capture("support-access-review");
+
+      await openTeam(page, teamData(true));
+      const supportTeams = page.getByRole("region", {
+        name: t("teamsAdmin.title"),
+        exact: true,
+      });
+      const selected = supportTeams.getByRole("button", {
+        name: /Synthetic customer support/u,
+      });
+      await selected.click();
+      await expect(selected).toHaveAttribute("aria-current", "true");
+      const teamName = supportTeams.getByRole("textbox", {
+        name: t("teamsAdmin.name"),
+        exact: true,
+      });
+      await expect(teamName).toHaveValue("Synthetic customer support");
+      await teamName.scrollIntoViewIfNeeded();
+      await expect(selected).toBeInViewport();
+      await expect(teamName).toBeInViewport();
+      await capture("support-teams");
+
+      const memberName = memberRow(page).getByText(member.display_name, {
+        exact: true,
+      });
+      await memberName.scrollIntoViewIfNeeded();
+      await expect(memberName).toBeInViewport();
+      await capture("team-access-members");
+      await page
+        .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
+        .click();
+      const invite = page.getByRole("dialog", {
+        name: t("tenant.team.invite.title"),
+      });
+      const email = invite.getByRole("textbox", {
+        name: t("tenant.team.invite.email"),
+        exact: true,
+      });
+      await expect(email).toBeFocused();
+      await capture("team-access-invite");
+      await email.fill(rejectedEmail);
+      await invite.getByRole("button", {
+        name: t("tenant.team.invite.send"),
+        exact: true,
+      }).click();
+      const alert = invite.getByRole("alert");
+      await expect(alert).toContainText(t("tenant.team.invite.email"));
+      await expect(email).toHaveAttribute("aria-invalid", "true");
+      await expect(email).toHaveAttribute("aria-describedby", "invite-member-error");
+      await alert.scrollIntoViewIfNeeded();
+      await expect(email).toBeInViewport();
+      await capture("team-access-invite-email-rejected");
+    });
+  }
+
   test("Team shows zero members and the empty invitation state", async ({
     page,
   }) => {
@@ -251,12 +382,8 @@ export function registerTeamActionJourneys(
         } else {
           expect(body.role).toBe("unknown_role");
         }
-        expectedErrors.set(page, { url: route.request().url(), status: 400 });
-        await route.fulfill({
-          status: 400,
-          json: {
-            code: field === "email" ? "INVITATION_EMAIL_INVALID" : "WORKSPACE_ROLE_INVALID",
-          },
+        await fulfillError(page, route, 400, {
+          code: field === "email" ? "INVITATION_EMAIL_INVALID" : "WORKSPACE_ROLE_INVALID",
         });
       });
       await openTeam(page, teamData(true));
@@ -268,7 +395,7 @@ export function registerTeamActionJourneys(
       const role = dialog.getByRole("combobox", { name: t("tenant.team.invite.role") });
       const send = dialog.getByRole("button", { name: t("tenant.team.invite.send") });
       if (field === "email") {
-        await email.fill(`${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`);
+        await email.fill(rejectedEmail);
       } else {
         await email.fill("invitee@example.test");
         await role.evaluate((select) => {
