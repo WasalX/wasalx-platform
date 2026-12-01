@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: wasalx-run-main-image-aliases-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   aliases:
     name: Advance main image aliases
@@ -24,6 +28,7 @@ jobs:
     # Keep the registry check and update together, including across the rollout.
     concurrency:
       group: release-main
+      cancel-in-progress: false
       queue: max
     permissions:
       actions: read

@@ -65,6 +65,16 @@ The infrastructure job runs `tofu fmt -check -recursive`, `tofu validate`, and t
 
 Run `pre-commit run --files <paths>` for the same source hooks locally. The Java hooks require JDK 21 or newer, and Hadolint uses Docker. Use `pnpm run format <paths>` for YAML, `ruff format <paths>` for Python, `shfmt -w -i 2 <paths>` for shell, or `pre-commit run ruby-format --hook-stage manual --files <paths>` for Ruby. Use `pre-commit run sql-format --hook-stage manual --files <paths>` on new SQL outside control API migrations. Applied migrations are immutable.
 
+## Hosted job cap
+
+Repository-owned workflows use **15 concurrent hosted job slots** across WasalX. The platform uses 13 and the Zammad add-on uses two. Each job takes one repository-level slot. A newer run supersedes an older run of the same pull request and workflow. Each push, merge-group, scheduled, and dispatch run has its own workflow group. The privacy workflow also uses a unique group for each run so every event is screened. [GitHub concurrency rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+
+The platform counts the existing release alias group as one slot to keep registry writes serialized across workflow revisions. Other runs already queued during rollout and reruns of older revisions retain the groups in their original workflow files.
+
+The 20-job budget leaves **five jobs** for GitHub-managed CodeQL default setup, which runs outside these workflows. Concurrent CodeQL runs in both repositories can exceed that allowance. [CodeQL follow-up #953](https://github.com/WasalX/wasalx-platform/issues/953)
+
+Each slot holds one running job and up to 100 pending jobs with **queue: max**. The platform can hold up to 1,300 pending jobs across its 13 slots. At twice the budgeted demand, the estimated worst backlog was about 28 pending jobs per slot per peak hour. Delivery treats a job cancelled because its slot was full as an infrastructure outage. Delivery authorizes one rerun and records the slot's pending depth and run link on [#952](https://github.com/WasalX/wasalx-platform/issues/952). The daily Delivery check records peak pending depth for each slot across both repositories.
+
 ## Test policy
 
 - The [application Playwright config](playwright.application.config.ts) selects the journeys that run at 820 px. Mark tablet coverage on each journey with `@tablet`.

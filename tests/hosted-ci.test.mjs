@@ -42,11 +42,12 @@ test("every hosted job queues in one of the platform's 13 slots", async () => {
       assert.equal(typeof group, "string", name);
       const fixed = /^wasalx-slot-(\d{2})$/u.exec(group);
       const matrix = /^wasalx-slot-\$\{\{ fromJSON\('(\["\d{2}"(?:,"\d{2}")*\])'\)\[strategy\.job-index\] \|\| '(\d{2})' \}\}$/u.exec(group);
-      assert(fixed || (matrix && job.strategy?.matrix), name + " must use a fixed slot or a bounded matrix slot list");
-      const assigned = fixed ? [fixed[1]] : [...JSON.parse(matrix[1]), matrix[2]];
+      assert(group === "release-main" || fixed || (matrix && job.strategy?.matrix),
+        name + " must use a fixed slot or a bounded matrix slot list");
+      const assigned = matrix ? [...JSON.parse(matrix[1]), matrix[2]].map(slot => "wasalx-slot-" + slot) : [group];
       jobSlots.set(name, assigned);
       for (const slot of assigned) {
-        assert(Number(slot) >= 1 && Number(slot) <= 13, name + " uses out-of-range slot " + slot);
+        assert.match(slot, /^(?:wasalx-slot-(?:0[1-9]|1[0-2])|release-main)$/u, name + " uses out-of-range slot " + slot);
         slots.add(slot);
       }
     }
@@ -2655,10 +2656,10 @@ test("PR image results gate affected changes while the merge queue requires the 
     assert.match(jobs[id].if, /github\.event_name != 'push'/u, id);
   }
   assert.equal(jobs.privacy.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
-  assert.deepEqual(publish.concurrency, { group: "release-${{ github.sha }}", "cancel-in-progress": false });
+  assert.deepEqual(publish.concurrency, { group: "wasalx-slot-11", "cancel-in-progress": false, queue: "max" });
   assert.equal(branch.publish.strategy["max-parallel"], 21);
   assert.equal(branch.manifest.needs, "publish");
-  assert.equal(branch.manifest.concurrency, undefined);
+  assert.deepEqual(branch.manifest.concurrency, { group: "wasalx-slot-03", "cancel-in-progress": false, queue: "max" });
   assert.equal(branch.aliases, undefined);
 
   const directory = await mkdtemp(join(tmpdir(), "wasalx-ci-image-results-"));
@@ -2812,7 +2813,7 @@ test("main alias updates report independently and use the exact successful CI at
   assert.match(aliases.if, /event == 'push'/u);
   assert.match(aliases.if, /head_branch == 'main'/u);
   assert.match(aliases.if, /conclusion == 'success'/u);
-  assert.deepEqual(aliases.concurrency, { group: "release-main", queue: "max" });
+  assert.deepEqual(aliases.concurrency, { group: "release-main", "cancel-in-progress": false, queue: "max" });
   assert.equal(aliases["continue-on-error"], undefined);
   assert.deepEqual(aliases.steps.find(step => step.uses?.startsWith("actions/checkout@")).with,
     { ref: "${{ github.sha }}", "fetch-depth": 0, "persist-credentials": false });

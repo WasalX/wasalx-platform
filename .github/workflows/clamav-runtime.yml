@@ -13,11 +13,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: clamav-runtime-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: wasalx-run-clamav-runtime-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   clamav-runtime:
+    concurrency:
+      group: wasalx-slot-05
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
