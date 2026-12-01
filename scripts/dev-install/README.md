@@ -90,8 +90,9 @@ are `config`, `pull`, `up -d --wait`, `down`, `ps`, `logs` and
 Set `PORTAL_PORT`, `IDENTITY_PORT` and `WASALX_DEV_POSTGRES_PORT` to the three
 assigned loopback ports in the private env file. Use a literal, single-quoted
 `WASALX_ADMIN_PASSWORD` so Compose and the host PostgreSQL tools get the same
-value. Configure the portal and identity public origins for the private ingress
-route. The receiving custodian provisions the initial healthy, attested baseline
+value. Set `WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL` to the Keycloak service URL on
+the internal bridge. Configure the portal and identity public origins for the
+private ingress route. The receiving custodian provisions the initial healthy, attested baseline
 and its candidate record, verified manifest and exact Git checkout in `source/`.
 After the agent records a candidate ID in `last-good.json`, it uses that
 candidate as its baseline.

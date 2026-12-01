@@ -15,8 +15,9 @@ const outside = (parent, path) => {
   const child = relative(parent, path);
   return !child || child === ".." || child.startsWith("../") || isAbsolute(child);
 };
+const requiredEnvironment = name => "$" + "{" + name + ":?Required DEV setting}";
 const published = (variable, target) => [
-  { host_ip: "127.0.0.1", published: "$" + "{" + variable + ":?Required DEV port}", target, protocol: "tcp" },
+  { host_ip: "127.0.0.1", published: requiredEnvironment(variable), target, protocol: "tcp" },
 ];
 
 // ClamAV's entrypoint uses a subset of Docker's default Linux capabilities.
@@ -97,7 +98,8 @@ export function render(model, { repository, projectRoot, assets, cgroup, limits,
   delete bootstrap.network_mode;
   bootstrap.networks = { "identity-runtime": null };
   Object.assign(bootstrap.environment, {
-    KEYCLOAK_BASE_URL: "http://keycloak:8080", WASALX_KEYCLOAK_BOOTSTRAP_MODE: "preserve-existing",
+    KEYCLOAK_BASE_URL: requiredEnvironment("WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL"),
+    WASALX_KEYCLOAK_BOOTSTRAP_MODE: "preserve-existing",
   });
   for (const name of ["portal", "control-api"]) {
     services[name].healthcheck.test = ["CMD", "node", "--input-type=module", "-e",
@@ -179,7 +181,7 @@ function verifyStack({ model, output }) {
 }
 
 const action = process.argv[2];
-if (["render", "plan", "admit-hosted", "postgres-env", "verify-stack"].includes(action)) {
+if (["render", "plan", "admit-hosted", "host-env", "verify-stack"].includes(action)) {
   try {
     const args = JSON.parse(readFileSync(0, "utf8"));
     let result;
@@ -193,6 +195,10 @@ if (["render", "plan", "admit-hosted", "postgres-env", "verify-stack"].includes(
     } else {
       const environment = parseEnv(readFileSync(args.envFile, "utf8"));
       const { WASALX_ADMIN_PASSWORD: password, WASALX_DEV_POSTGRES_PORT: port } = environment;
+      const bootstrap = new URL(environment.WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL);
+      assert.equal(bootstrap.href, bootstrap.origin + "/");
+      assert.ok(bootstrap.protocol === "http:" && bootstrap.hostname === "keycloak" && bootstrap.port === "8080",
+        "Keycloak bootstrap must target the project identity service");
       const ports = [environment.PORTAL_PORT, environment.IDENTITY_PORT, port];
       assert.ok(ports.every(value => /^\d{1,5}$/u.test(value ?? "") && Number(value) > 1023 && Number(value) < 65536));
       assert.equal(new Set(ports.map(Number)).size, 3, "duplicate loopback ports");
