@@ -948,7 +948,7 @@ ${step.run}`, { BASE: base, DIFF: diff, VERIFY: verify, SHA: sha });
 test("workflow lint requires verified tools, both embedded diagnostics, and clean workflows", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const job = jobs["workflow-lint"];
-  const seed = jobs["seed-tool-downloads"];
+  const seed = jobs["seed-caches"];
   const cache = job.steps.find(step => step.id === "workflow-tool-cache");
   const prepare = job.steps.find(step => step.name === "Prepare pinned workflow lint tools");
   const step = job.steps.find(step => step.name === "Lint workflows with actionlint");
@@ -2139,7 +2139,7 @@ test("browser jobs restore the pinned Playwright Chromium build before downloadi
   const { jobs: zammadJobs } = parse(await read(".github/workflows/zammad-compatibility.yml"));
   const browser = zammadJobs.compatibility.steps.find(step => step.uses === zammadAction);
   assert.equal(browser.if, "matrix.part == 'browser'");
-  assert.deepEqual(seed.find(step => step.uses === zammadAction).with, { seed: "true" });
+  assert.deepEqual(jobs["seed-zammad-cache"].steps.find(step => step.uses === zammadAction).with, { seed: "true" });
   const { runs: { steps: zammadSteps } } = parse(await read(zammadAction + "/action.yml"));
   const [pin, zammadRestore, zammadInstall, zammadSave] = zammadSteps;
   assert.match(pin.run, /require\('@playwright\/test\/package\.json'\)\.version/u);
@@ -2166,11 +2166,8 @@ test("main pushes only publish and seed caches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
-  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-tool-downloads", "seed-zammad-cache"]);
-  const toolSeed = jobs["seed-tool-downloads"];
-  assert.equal(toolSeed["continue-on-error"], true);
-  assert.equal(toolSeed.needs, undefined);
-  assert(!jobs["ci-gate"].needs.includes("seed-tool-downloads"));
+  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache"]);
+  const toolSeed = jobs["seed-zammad-cache"];
   const infraRestore = toolSeed.steps.find(step => step.id === "infra-tool-cache");
   for (const id of ["checks", "infra-validate"]) {
     const consumer = jobs[id].steps.find(step => step.name === infraRestore.name);
@@ -2233,13 +2230,14 @@ test("main pushes only publish and seed caches", async () => {
     { task: "save-build", "dependency-key": dependencyKey },
   ]);
   const lint = "pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache";
+  const prepare = jobs["workflow-lint"].steps.find(step => step.name === "Prepare pinned workflow lint tools");
   const java = seed.steps.find(step => step.name === "Prepare pinned Java source-hook jars");
   const sourceRuntime = seed.steps.find(step => step.id === "source-hook-runtime");
   const sourceInstall = seed.steps.find(step => step.name === "Install source hook environments");
   const playwrightVersion = jobs.storybook.steps.find(step => step.id === "playwright-version");
   const chromiumInstall = jobs.storybook.steps.find(step => step.name === "Install Playwright Chromium");
   assert.deepEqual(seed.steps.flatMap(step => step.run ?? []), [
-    lint, sourceRuntime.run, sourceInstall.run, java.run, playwrightVersion.run, chromiumInstall.run,
+    prepare.run, lint, sourceRuntime.run, sourceInstall.run, java.run, playwrightVersion.run, chromiumInstall.run,
   ]);
   const eslintSave = seed.steps.find(step => step.uses?.startsWith("actions/cache/save@")
     && step.with.path === ".git/hosted-eslint-cache");
@@ -2416,7 +2414,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   });
   assert.deepEqual(images.steps[images.steps.indexOf(imageBuilder) - 1],
     { if: imageBuilder.if, uses: buildxCache });
-  assert(jobs["seed-tool-downloads"].steps.some(step => step.uses === buildxCache && step.with.seed === "true"));
+  assert(jobs["seed-zammad-cache"].steps.some(step => step.uses === buildxCache && step.with.seed === "true"));
   const { runs: { steps: zammadBuild } } = parse(await read(".github/actions/zammad-compat-image/action.yml"));
   const zammadBuilder = zammadBuild.findIndex(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   assert.deepEqual(zammadBuild[zammadBuilder - 1], { if: zammadBuild[zammadBuilder].if, uses: buildxCache });
@@ -2731,7 +2729,9 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "tests/zammad-sidebar-component-harness.test.mjs",
       "scripts/release/simulation-portal-reply-browser.mjs",
       ":(glob)**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", "patches/",
-      ".github/actions/ci-pnpm/", ".github/actions/zammad-compat-image/", ".github/workflows/zammad-compatibility.yml", ".github/workflows/ci.yml",
+      ".github/actions/ci-pnpm/", ".github/actions/ci-buildx/", ".github/actions/zammad-chromium/",
+      ".github/actions/zammad-compat-image/", ".github/workflows/zammad-compatibility.yml",
+      "scripts/release/prepare-buildx-cache.sh", "scripts/release/fetch-verified-asset.sh", ".github/workflows/ci.yml",
     ].join(" ")],
   ]) {
     const detector = changes.steps.find(step => step.id === id);

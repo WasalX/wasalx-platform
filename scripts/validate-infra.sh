@@ -55,7 +55,7 @@ esac
 HELM_TARGET="${TOOL_OS}-${TOOL_ARCH}"
 HOST_PROVIDER_TARGET="${TOOL_OS}_${TOOL_ARCH}"
 
-prepare_verified_archive() {
+prepare_pinned_archive() {
   local archive_url="$1"
   local checksum_url="$2"
   local filename="$3"
@@ -177,7 +177,7 @@ prepare_tofu_providers() {
 }
 
 prepare_tofu_archive() {
-  prepare_verified_archive \
+  prepare_pinned_archive \
     "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/${TOFU_ARCHIVE}" \
     "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_SHA256SUMS" \
     "$TOFU_ARCHIVE" "$(tool_checksum tofu "$HOST_PROVIDER_TARGET")"
@@ -209,7 +209,7 @@ run_terraform_tests() {
 }
 
 TOFU_ARCHIVE="tofu_${TOFU_VERSION}_${HOST_PROVIDER_TARGET}.zip"
-if [[ "$mode" == --terraform-test-only ]]; then
+if [[ "${1:-}" == --terraform-test-only ]]; then
   export TF_DATA_DIR="$TOOLS_DIR/tofu-data"
   prepare_tofu_providers "$HOST_PROVIDER_TARGET"
   prepare_native_tofu
@@ -219,7 +219,7 @@ if [[ "$mode" == --terraform-test-only ]]; then
 fi
 
 HELM_ARCHIVE="helm-v${HELM_VERSION}-${HELM_TARGET}.tar.gz"
-prepare_verified_archive \
+prepare_pinned_archive \
   "https://get.helm.sh/${HELM_ARCHIVE}" \
   "https://get.helm.sh/${HELM_ARCHIVE}.sha256sum" \
   "$HELM_ARCHIVE" "$(tool_checksum helm "$HELM_TARGET")"
@@ -253,7 +253,7 @@ if [[ "$NATIVE_INFRA" == true ]]; then
     printf 'native promtool version differs from the pinned monitoring image\n' >&2
     exit 1
   }
-  prepare_verified_archive \
+  prepare_pinned_archive \
     "https://github.com/prometheus/prometheus/releases/download/v${PROMTOOL_VERSION}/${PROMTOOL_ARCHIVE}" \
     "https://github.com/prometheus/prometheus/releases/download/v${PROMTOOL_VERSION}/sha256sums.txt" \
     "$PROMTOOL_ARCHIVE" "$(tool_checksum promtool "$HELM_TARGET")"
