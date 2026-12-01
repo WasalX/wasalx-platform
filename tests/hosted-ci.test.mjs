@@ -504,6 +504,16 @@ test("CI job timeouts are covered by the measured limits", async () => {
         `Unit shard cap must cover the ${coldUnitSeconds}s cold-install estimate with margin`);
       continue;
     }
+    if (id === "installer-portal") {
+      const { before_vinext_seconds: before, vinext_to_finish_seconds: samples } = record.cold_archive_build;
+      const seconds = Object.values(samples).sort((a, b) => a - b);
+      assert(seconds.length >= 5 && [before, ...seconds].every(value => Number.isSafeInteger(value) && value > 0), id);
+      const coldSeconds = before + seconds[Math.ceil(seconds.length * 0.95) - 1];
+      const coldLimit = Math.ceil(coldSeconds * 1.25 / 60);
+      assert.equal(job["timeout-minutes"], Math.max(limit, coldLimit),
+        "Installer portal cap must cover the " + coldSeconds + "s cold-archive estimate with margin");
+      continue;
+    }
     // The base-upgrade sample preserves the cold-build allowance.
     const expectedLimit = separateZammad
       ? "${{ matrix.image == 'zammad' && " +
