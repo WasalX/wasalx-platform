@@ -54,6 +54,7 @@ def last_diagnostic(stderr):
 def registry_output(
     *command,
     timeout=None,
+    budget=None,
     delays=(10, 20),
     capture_stdout=True,
     retry_unknown_blob=False,
@@ -63,15 +64,22 @@ def registry_output(
     retry_go_proxy=False,
     report_failure=None,
 ):
-    """Use the failure callback in place of printing CLI diagnostics."""
+    """Apply the per-attempt timeout and optional budget across attempts and backoff."""
+    deadline = time.monotonic() + budget if budget is not None else None
     for attempt in range(len(delays) + 1):
+        attempt_timeout = timeout
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, budget)
+            attempt_timeout = min(timeout, remaining) if timeout is not None else remaining
         try:
             result = subprocess.run(
                 command,
                 check=True,
                 stdout=subprocess.PIPE if capture_stdout else None,
                 stderr=subprocess.PIPE,
-                timeout=timeout,
+                timeout=attempt_timeout,
             )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             diagnostic = (error.stderr or b"").decode("utf-8", errors="replace")
@@ -149,7 +157,9 @@ def registry_output(
                     or missing_bundle
                     or TRANSIENT.search(reason)
                 )
-            if not transient:
+            if not transient or (
+                deadline is not None and time.monotonic() + delays[attempt] >= deadline
+            ):
                 raise
             if report_failure is None:
                 failure = f"Transient registry transport failure in {command[0]}"

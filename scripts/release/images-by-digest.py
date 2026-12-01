@@ -815,6 +815,7 @@ def build(image, output, cache="off"):
             "io.wasalx.source.tree=" + tree,
             str(context),
             capture_stdout=False,
+            budget=420 if cache == "write" and image == "production-prometheus" else None,
             retry_go_proxy=cache == "write",
         )
         inspection = inspect_image(reference, row, commit, tree, directory, licenses)
@@ -1091,7 +1092,9 @@ def publish(receipt_path):
     }
     predicate_path = str(receipt_path) + ".predicate.json"
     write(predicate_path, predicate)
-    registry_output("cosign", "sign", "--yes", reference, retry_actions_oidc=True)
+    registry_output(
+        "cosign", "sign", "--yes", reference, budget=60, retry_actions_oidc=True
+    )
     registry_output(
         "cosign",
         "attest",
@@ -1101,6 +1104,7 @@ def publish(receipt_path):
         "--predicate",
         predicate_path,
         reference,
+        budget=60,
         retry_actions_oidc=True,
     )
     verify_signatures(reference, retry_missing_bundle=True)

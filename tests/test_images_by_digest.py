@@ -756,6 +756,23 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         self.assertEqual(sleep.call_args_list, [mock.call(10), mock.call(20)])
         self.assertEqual(logs.getvalue().count("Transient registry transport failure"), 2)
 
+    def test_registry_retry_shares_its_budget_across_attempts_and_backoff(self):
+        command = ("cosign", "sign", "image")
+        failure = subprocess.CalledProcessError(
+            1, command, stderr=b"identity token request to provider github-actions failed with status 503"
+        )
+        with (
+            patch.object(subprocess, "run", side_effect=failure) as run,
+            patch("time.monotonic", side_effect=[100, 100, 112, 122, 125]),
+            patch("time.sleep") as sleep,
+            redirect_stderr(io.StringIO()),
+            self.assertRaises(subprocess.CalledProcessError) as raised,
+        ):
+            images.registry_output(*command, timeout=20, budget=40, retry_actions_oidc=True)
+        self.assertIs(raised.exception, failure)
+        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [20, 18])
+        sleep.assert_called_once_with(10)
+
     def test_registry_failures_without_a_transient_cause_stop_immediately(self):
         cases = [
             (("docker", "buildx", "build"), b"unexpected HTTP status: 503\nERROR: failed to solve: exit code: 1"),
