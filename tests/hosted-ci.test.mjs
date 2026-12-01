@@ -36,7 +36,7 @@ test("runner jobs outside deploy and release queue in the platform's 12 slots", 
     for (const [id, job] of Object.entries(workflow.jobs)) {
       const name = file + ":" + id;
       if (job.uses || file === "deploy.yml" || file === "release.yml") {
-        assert.equal(job.concurrency, undefined, name + " must leave CI slots free");
+        if (name !== "ci.yml:publish") assert.equal(job.concurrency, undefined, name + " must leave CI slots free");
         if (job.uses) assert.equal(job["runs-on"], undefined, name);
         continue;
       }
@@ -68,11 +68,12 @@ test("runner jobs outside deploy and release queue in the platform's 12 slots", 
   }
 });
 
-test("two concurrent merge groups replay within the 60-minute queue deadline", () => {
+test("the measured merge group replays within the 60-minute queue deadline", () => {
   const { run, runnerSeconds, gates: [one, two] } = mergeGroupReplay();
   assert.deepEqual([one.length, two.length], [1, 2]);
   assert.equal(runnerSeconds, 10640);
-  assert(one[0] > 0 && one[0] <= Math.max(...two));
+  assert(one[0] > 0 && one[0] < 3600, "Depth 1 ci-gate finishes after " + one[0] + " seconds");
+  assert(one[0] <= Math.max(...two));
   assert(Math.max(...two) < 3600, "ci-gate finishes after " + Math.max(...two) + " seconds");
   console.log("Merge-group slot replay", JSON.stringify({ run, depth1Seconds: one, depth2Seconds: two }));
 });
@@ -2672,7 +2673,7 @@ test("PR image results gate affected changes while the merge queue requires the 
     assert.match(jobs[id].if, /github\.event_name != 'push'/u, id);
   }
   assert.equal(jobs.privacy.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
-  assert.equal(publish.concurrency, undefined);
+  assert.deepEqual(publish.concurrency, { group: "release-${{ github.sha }}", "cancel-in-progress": false });
   assert.equal(branch.publish.strategy["max-parallel"], 21);
   assert.equal(branch.manifest.needs, "publish");
   assert.deepEqual(branch.manifest.concurrency, { group: "wasalx-slot-03", "cancel-in-progress": false, queue: "max" });

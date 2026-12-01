@@ -1323,6 +1323,9 @@ jobs:
 
   publish:
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' }}
+    concurrency:
+      group: release-${{ github.sha }}
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: read
