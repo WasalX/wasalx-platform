@@ -382,7 +382,9 @@ jobs:
           node-version: '24.13.1'
           package-manager-cache: false
       - name: Test container DEV install and recovery
-        run: python3 -I -B scripts/dev-install/test_container_install.py -v
+        run: &test-container-install |
+          python3 -I -B scripts/dev-install/test_container_install.py -v
+          node --test scripts/dev-install/test-container-sandbox.mjs
       - name: Test disk proof and lease inputs
         run: &test-frozen-disk python3 -I -B scripts/dev-install/test_frozen_disk.py -v
       - name: Test the DEV handover and install packet seal
@@ -893,6 +895,9 @@ jobs:
         if: github.event_name != 'pull_request'
         run: python3 -I -B scripts/dev-install/test_dryrun.py --container
       - *integration-node
+      - name: Test container DEV install and recovery
+        if: github.event_name != 'pull_request'
+        run: *test-container-install
       - *integration-pnpm
       - name: Test native installer preimage capture
         run: >-

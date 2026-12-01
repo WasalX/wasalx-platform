@@ -186,6 +186,11 @@ export async function migrate(migrationsPath: string) {
   const manifestChecksum = createHash("sha256")
     .update(JSON.stringify(migrations.map(({ name, checksum }) => [name, checksum])))
     .digest("hex");
+  const devAttempt = process.env.WASALX_DEV_MIGRATION_ATTEMPT;
+  if (devAttempt && (!/^[a-f0-9]{40}-[1-9][0-9]*-[1-9][0-9]*$/.test(devAttempt) ||
+    manifestChecksum !== process.env.WASALX_DEV_MIGRATION_DIGEST)) {
+    throw new Error("DEV migration inputs differ from the admitted Git tree");
+  }
   if (!migrations.some(({ name }) => name === commercialGoBoundary)) {
     throw new Error(`Required migration ${commercialGoBoundary} is missing`);
   }
@@ -212,6 +217,7 @@ export async function migrate(migrationsPath: string) {
       const plan = parseMigrationSql(sql);
       if (plan.transactional) await client.query("BEGIN");
       try {
+        if (devAttempt) process.stdout.write(`DEV_MIGRATION_STARTED=${devAttempt}\n`);
         await executeMigrationSql(client, sql);
         await revokeMigrationLedgerAccess(client);
         await client.query("INSERT INTO public.wasalx_schema_migrations (name,checksum_sha256) VALUES ($1,$2)", [file, checksum]);

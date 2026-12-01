@@ -1,4 +1,4 @@
-"""Exercise the unattended container driver with recording Docker and PostgreSQL commands."""
+"""Exercise the installer using only the receiving wrapper's command surface."""
 
 import hashlib
 import json
@@ -11,118 +11,47 @@ import unittest
 
 
 HERE = Path(__file__).resolve().parent
-DRIVER = HERE / "container-install.py"
-FIXTURE_DOCKER = r"""
-import hashlib
+FAKE = r"""
 import json
 import os
 from pathlib import Path
 import sys
 
+root = Path(__file__).absolute().parent
+tool = Path(sys.argv[0]).name
 args = sys.argv[1:]
-scenario = os.environ["FIXTURE_SCENARIO"]
-root = Path(os.environ["FIXTURE_ROOT"])
-with (root / "calls").open("a") as log:
-    log.write(json.dumps(args) + "\n")
-source = Path.cwd()
-offer = json.loads((source.parent / "candidate.json").read_bytes())
-manifest = json.loads((source.parent / "images-manifest.json").read_bytes())
-new = offer["run"] == 2
-names = ("postgres", "control-api", "portal", "migrate", "keycloak", "keycloak-bootstrap")
-ids = {name: str(i) * 64 for i, name in enumerate(names, 1)}
-dependency = "postgres@sha256:" + "9" * 64
+with (root / "calls").open("a") as out:
+    out.write(json.dumps([tool, *args[:3]]) + "\n")
+if tool != "compose-wrapper":
+    if (os.environ["PGHOST"], os.environ["PGPORT"], os.environ["PGUSER"]) != ("127.0.0.1", "15432", "wasalx"):
+        raise SystemExit(44)
+    if tool == "pg_dump":
+        sys.stdout.buffer.write(b"fixture database")
+    elif tool == "psql":
+        print((root / "ledger").read_text())
+    elif tool == "pg_restore" and sys.stdin.buffer.read() != b"fixture database":
+        raise SystemExit(91)
+    raise SystemExit(0)
 
-if args[0] == "compose":
-    if args[2] != "wasalx-dev":
-        raise SystemExit(36)
-    files = [args[i + 1] for i, flag in enumerate(args) if flag == "-f"]
-    verbs = ("config", "ps", "exec", "pull", "up", "stop")
-    operation = next(i for i, arg in enumerate(args) if arg in verbs)
-    verb, *rest = args[operation:]
-    if verb == "config":
-        model = {"services": {name: {"image": dependency} for name in names}}
-        for name, product in (("portal", "portal"), ("control-api", "control-api"), ("migrate", "control-api")):
-            model["services"][name]["build"] = {"context": str(source), "dockerfile": "Dockerfile." + product}
-        for name in ("portal", "control-api"):
-            model["services"][name]["healthcheck"] = {"test": ["CMD", "node", "-e", "probe"]}
-        model["services"]["control-api"]["depends_on"] = {"migrate": {"condition": "service_completed_successfully"}}
-        model["services"]["portal"]["depends_on"] = {"keycloak-bootstrap": {"condition": "service_completed_successfully"}}
-        if len(files) == 3:
-            for name, pins in json.loads(Path(files[2]).read_bytes())["services"].items():
-                model["services"][name].update(pins)
-        print(json.dumps(model))
-    elif verb == "ps":
-        if rest == ["--status", "running", "--services"]:
-            print("postgres\nportal\ncontrol-api")
-        elif rest[-1] in ids:
-            print(ids[rest[-1]])
-        else:
-            print("\n".join(ids.values()))
-    elif verb == "exec":
-        service, tool = rest[1:3]
-        if tool == "pg_dump":
-            sys.stdout.buffer.write(b"fixture database")
-        elif tool == "pg_restore":
-            if sys.stdin.buffer.read() != b"fixture database":
-                raise SystemExit(91)
-        elif tool == "node" and new and scenario in ("bad-health", "restore"):
-            raise SystemExit(92)
-    elif verb == "up" and new and "migrate" in rest:
-        (root / "migration").unlink(missing_ok=True)
-elif args[:2] == ["image", "inspect"]:
-    reference = args[2]
-    row = next((row for row in manifest["images"].values() if row["pullReference"] == reference), None)
-    print(json.dumps([{"Id": row["configDigest"] if row else "sha256:" + "9" * 64, "RepoDigests": [reference],
-                       "Config": {"Labels": {"org.opencontainers.image.revision": offer["commit"],
-                                             "io.wasalx.source.tree": offer["tree"]}}}]))
-elif args[0] == "inspect":
-    if args[1] == "--format":
-        if args[-1] == ids["keycloak-bootstrap"]:
-            print(f'{ids["keycloak-bootstrap"]} created container:{ids["keycloak"]} preserve-existing')
-        elif (root / "migration").exists():
-            print("exited 2000-01-01T00:00:00.000Z")
-        else:
-            print("created 0001-01-01T00:00:00Z")
-    else:
-        rows = []
-        for name, identifier in ids.items():
-            product = {"portal": "portal", "control-api": "control-api", "migrate": "control-api"}.get(name)
-            row = manifest["images"].get(product)
-            one_shot = name in {"migrate", "keycloak-bootstrap"}
-            rows.append({
-                "Id": identifier, "Image": row["configDigest"] if row else "sha256:" + "9" * 64,
-                "Config": {"Image": row["pullReference"] if row else dependency,
-                           "Labels": {"com.docker.compose.project": "wasalx-dev", "com.docker.compose.service": name},
-                           "Healthcheck": {"Test": ["CMD", "node", "-e", "probe"]} if name in ("portal", "control-api") else None},
-                "RestartCount": 0, "HostConfig": {}, "State": {
-                    "Status": "exited" if one_shot else "running", "Running": not one_shot,
-                    "Paused": False, "ExitCode": 0, "Health": {"Status": "healthy"},
-                },
-            })
-        print(json.dumps(rows))
-elif args[0] == "ps":
-    if args[1] != "-aq":
-        raise SystemExit(93)
-    if not any(item.startswith("name=") for item in args):
-        print(ids["postgres"])
-elif args[0] in {"run", "exec"}:
-    migrations = []
-    for path in sorted((source / "services/control-api/migrations").glob("*.sql")):
-        raw = path.read_bytes()
-        migrations.append({
-            "name": path.name, "checksum_sha256": hashlib.sha256(raw).hexdigest(),
-            "blob": hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest(),
-        })
-    if args[0] == "run":
-        print(json.dumps(migrations))
-    elif "to_regclass" in args[-1]:
-        print("wasalx_schema_migrations")
-    else:
-        print(json.dumps([{k: v for k, v in migrations[0].items() if k != "blob"}]))
-elif args[0] == "start":
-    (root / "migration").touch()
-else:
-    raise SystemExit(94)
+verb = args[0]
+if not (args in (["config"], ["pull"], ["up", "-d", "--wait"], ["down"], ["ps"], ["logs"])
+        or (len(args) == 3 and verb == "exec" and args[2] == "health")):
+    raise SystemExit(92)
+model = json.loads((root / "deploy/compose.yaml").read_bytes())
+identifier = model["services"].get("migrate", {}).get("environment", {}).get("WASALX_DEV_MIGRATION_ATTEMPT", "")
+new = identifier.endswith("-2-1")
+scenario = (root / "scenario").read_text()
+if verb == "up":
+    (root / "running").write_text(identifier)
+    if new and scenario == "restore":
+        (root / "migration").write_text("migrate fixture | DEV_MIGRATION_STARTED=" + identifier)
+elif verb == "down":
+    (root / "running").unlink(missing_ok=True)
+    (root / "migration").unlink(missing_ok=True)
+elif verb == "logs" and (root / "migration").exists():
+    print((root / "migration").read_text())
+elif verb == "exec" and new and scenario in ("bad-health", "restore"):
+    raise SystemExit(93)
 """
 
 
@@ -137,20 +66,38 @@ class ContainerInstallerTest(unittest.TestCase):
         self.root = Path(temporary.name)
         self.state = self.root / "state"
         self.snapshots = self.root / "snapshots"
+        (self.root / "deploy").mkdir(mode=0o700)
         for path in (self.state, self.snapshots):
             path.mkdir(mode=0o700)
-        self.config_path = self.root / "config.json"
-        self.env = self.root / "dev.env"
-        self.env.touch(mode=0o600)
-        lock = self.root / "lock"
+        self.config = self.root / "config.json"
+        env = self.root / "deploy/dev.env"
+        env.touch(mode=0o600)
+        env.write_text("PORTAL_PORT=13000\nIDENTITY_PORT=13001\nWASALX_DEV_POSTGRES_PORT=15432\n"
+                       "WASALX_ADMIN_PASSWORD='synthetic # value'\n")
+        lock = self.state / "install.lock"
         lock.touch(mode=0o600)
-        fake = self.root / "docker"
-        fake.write_text(f"#!{sys.executable}\n" + FIXTURE_DOCKER, encoding="utf-8")
-        fake.chmod(0o700)
-        self.config = {"project": "wasalx-dev", "docker_command": [str(fake)], "env_file": str(self.env),
-                       "lock_file": str(lock), "snapshot_dir": str(self.snapshots), "baseline_candidate": None}
-        self.config_path.touch(mode=0o600)
-        write_json(self.config_path, self.config)
+        wrapper = self.root / "compose-wrapper"
+        wrapper.write_text(f"#!{sys.executable}\n" + FAKE, encoding="utf-8")
+        wrapper.chmod(0o700)
+        for name in ("pg_dump", "pg_restore", "psql"):
+            (self.root / name).symlink_to(wrapper)
+        self.recipe = self.root / "recipe.json"
+        self.config.touch(mode=0o600)
+        write_json(self.config, {
+            "project": "wasalx-dev", "project_dir": str(self.root), "state_dir": str(self.state),
+            "cgroup_parent": "sandbox.slice", "compose_command": [str(wrapper)], "env_file": str(env),
+            "lock_file": str(lock), "snapshot_dir": str(self.snapshots), "baseline_candidate": None,
+            "recipe": str(self.recipe),
+        })
+        self.names = ("control-api", "portal")
+        self.reference = "postgres@sha256:" + "9" * 64
+
+    def git(self, source, *args):
+        return subprocess.check_output(
+            ["git", *args], cwd=source, timeout=15, text=True, stderr=subprocess.DEVNULL,
+            env={**os.environ, "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
+                 "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"},
+        )
 
     def make_candidate(self, run, previous, *, pending=False, destructive=False):
         work = self.state / f"work-{run}"
@@ -169,29 +116,19 @@ class ContainerInstallerTest(unittest.TestCase):
             entries.append({"file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                             "destructive": destructive and index == 2})
         write_json(release / "migration-reviewed.json", entries)
-        catalog = [
-            {"id": name, "dockerfile": f"Dockerfile.{name}"} for name in ("control-api", "portal")
-        ]
         (source / "release").mkdir()
-        write_json(source / "release/installer-images.json", {"images": catalog})
-
-        def git(*args):
-            return subprocess.check_output(
-                ["git", *args], cwd=source, timeout=15, text=True, stderr=subprocess.DEVNULL,
-            ).strip()
-
-        git("init", "-q", "--object-format=sha1")
-        git("add", ".")
-        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", f"fixture {run}")
-        commit, tree = git("rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+        write_json(source / "release/installer-images.json", {"images": [{"id": name} for name in self.names]})
+        self.git(source, "init", "-q", "--object-format=sha1")
+        self.git(source, "add", ".")
+        self.git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", f"fixture {run}")
+        commit, tree = self.git(source, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
         identifier = f"{commit}-{run}-1"
         dest = self.state / identifier
         work.rename(dest)
         images = {}
-        for index, row in enumerate(catalog, 1):
-            name = row["id"]
-            reference = hashlib.sha256(f"{commit}:{name}".encode()).hexdigest()
-            digest, config = f"sha256:{reference}", "sha256:" + str(index) * 64
+        for index, name in enumerate(self.names, 1):
+            digest = "sha256:" + hashlib.sha256(f"{commit}:{name}".encode()).hexdigest()
+            config = "sha256:" + str(index) * 64
             images[name] = {
                 "image": name, "commit": commit, "tree": tree, "platform": "linux/amd64",
                 "status": "published", "verified": True, "digest": digest, "configDigest": config,
@@ -208,19 +145,31 @@ class ContainerInstallerTest(unittest.TestCase):
             "attempt": 1, "manifestDigest": "sha256:" + hashlib.sha256(manifest.read_bytes()).hexdigest(),
             "images": sorted(row["pullReference"] for row in images.values()),
         })
+        if run == 1:
+            write_json(self.root / "ledger", [{"name": entries[0]["file"], "checksum_sha256": entries[0]["sha256"]}])
         return dest, commit
 
     def fixtures(self, *, pending=False, destructive=False):
         baseline, commit = self.make_candidate(1, "a" * 40)
         write_json(self.state / "last-good.json", {"commit": commit, "id": baseline.name})
+        paths = ["release/installer-images.json"]
+        material = self.git(baseline / "source", "ls-tree", "HEAD", "--", *paths)
+        write_json(self.recipe, {
+            "model": {"services": {name: {"image": self.reference, "cgroup_parent": "sandbox.slice",
+                                         "mem_limit": 1048576, "environment": {}}
+                                   for name in (*self.names, "migrate", "postgres", "keycloak")}},
+            "products": {"portal": "portal", "control-api": "control-api", "migrate": "control-api"},
+            "sourcePaths": paths, "sourceHash": hashlib.sha256(material.encode()).hexdigest(),
+        })
         return self.make_candidate(2, commit, pending=pending, destructive=destructive)[0]
 
     def invoke(self, action, work, scenario="healthy"):
+        (self.root / "scenario").write_text(scenario)
         return subprocess.run(
-            [sys.executable, "-I", "-B", DRIVER, action, work, "--target", "dev"],
-            env={**os.environ, "WASALX_DEV_CONTAINER_CONFIG": str(self.config_path),
-                 "FIXTURE_ROOT": str(self.root), "FIXTURE_SCENARIO": scenario},
-            text=True, capture_output=True, timeout=25,
+            [sys.executable, "-I", "-B", HERE / "container-install.py", action, work, "--target", "dev"],
+            env={**os.environ, "WASALX_DEV_CONTAINER_CONFIG": str(self.config),
+                 "PATH": str(self.root) + os.pathsep + os.environ["PATH"]},
+            text=True, capture_output=True, timeout=30,
         )
 
     def expect(self, action, work, outcome, scenario="healthy"):
@@ -230,7 +179,7 @@ class ContainerInstallerTest(unittest.TestCase):
     def calls(self):
         return [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
 
-    def test_install_pin_health_and_keep_last_two_snapshots(self):
+    def test_install_pin_health_and_keep_two_snapshots(self):
         work = self.fixtures()
         for revision in ("a", "b"):
             dump = self.snapshots / f"{revision * 40}-1-1.dump"
@@ -238,43 +187,41 @@ class ContainerInstallerTest(unittest.TestCase):
             os.utime(dump, (1, 1 if revision == "a" else 2))
         self.expect("prepare", work, "PREPARED")
         self.expect("install", work, "HEALTHY")
-        refs = json.loads((work / "compose.digests.json").read_text())["services"]
-        self.assertEqual(set(refs), {"control-api", "migrate", "portal"})
-        self.assertEqual(refs["migrate"], refs["control-api"])
-        self.assertTrue(refs["portal"]["image"].startswith("ghcr.io/wasalx/portal@sha256:"))
-        self.assertTrue(any("pg_dump" in call for call in self.calls()))
+        services = json.loads((self.root / "deploy/compose.yaml").read_bytes())["services"]
+        self.assertEqual(services["migrate"]["image"], services["control-api"]["image"])
+        self.assertTrue(services["portal"]["image"].startswith("ghcr.io/wasalx/portal@sha256:"))
         self.assertEqual(sorted(path.stem for path in self.snapshots.glob("*.dump")), sorted([work.name, "b" * 40 + "-1-1"]))
-        before = sum("up" in call for call in self.calls())
+        before = self.calls().count(["compose-wrapper", "up", "-d", "--wait"])
         self.expect("install", work, "HEALTHY")
-        self.assertEqual(sum("up" in call for call in self.calls()), before)
+        self.assertEqual(self.calls().count(["compose-wrapper", "up", "-d", "--wait"]), before)
 
-    def test_failed_health_reups_previous_pins_without_restore(self):
+    def test_failed_health_reups_previous_without_restore(self):
         work = self.fixtures()
         result = self.invoke("install", work, "bad-health")
         self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
         self.expect("recover", work, "RESTORED", "bad-health")
-        self.assertTrue(any("up" in call and "last-good.json" not in call for call in self.calls()))
-        self.assertFalse(any("pg_restore" in call for call in self.calls()))
+        self.assertTrue((self.root / "running").read_text().endswith("-1-1"))
+        self.assertFalse(any(call[0] == "pg_restore" for call in self.calls()))
 
-    def test_migration_failure_restores_snapshot_before_reup(self):
+    def test_migration_restore_precedes_previous_up(self):
         work = self.fixtures(pending=True)
         result = self.invoke("install", work, "restore")
         self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
-        self.assertTrue(any(call[:2] == ["start", "--attach"] for call in self.calls()), result.stderr)
+        self.assertIn("Compose exec failed", result.stderr)
         self.expect("recover", work, "RESTORED", "restore")
         calls = self.calls()
-        restore = next(i for i, call in enumerate(calls) if "pg_restore" in call and "--create" in call)
-        self.assertTrue(any("stop" in call for call in calls[:restore]))
-        self.assertTrue(any("up" in call and "--wait" in call for call in calls[restore + 1:]))
+        restore = next(i for i, call in enumerate(calls) if call[:2] == ["pg_restore", "--clean"])
+        self.assertIn(["compose-wrapper", "down"], calls[:restore])
+        self.assertIn(["compose-wrapper", "up", "-d", "--wait"], calls[restore + 1:])
         self.expect("recover", work, "RESTORED", "restore")
-        self.assertEqual(sum("--create" in call and "pg_restore" in call for call in self.calls()), 1)
+        self.assertEqual(sum(call[:2] == ["pg_restore", "--clean"] for call in self.calls()), 1)
 
     def test_destructive_admission_has_no_runtime_cutover(self):
         work = self.fixtures(pending=True, destructive=True)
         self.expect("install", work, "GATE_FAILED")
-        self.assertFalse(any("up" in call or "stop" in call for call in self.calls()))
+        self.assertFalse(any(call[1] in ("up", "down") for call in self.calls()))
 
-    def test_declared_candidate_images_must_match_verified_manifest(self):
+    def test_declared_images_must_match_verified_manifest(self):
         work = self.fixtures()
         path = work / "candidate.json"
         offer = json.loads(path.read_bytes())
@@ -283,7 +230,7 @@ class ContainerInstallerTest(unittest.TestCase):
         result = self.invoke("prepare", work)
         self.assertEqual(result.stdout, "", "prepare admitted broken candidate image list")
         self.assertEqual(result.returncode, 1)
-        self.assertFalse((work / "compose.digests.json").exists())
+        self.assertFalse((self.root / "deploy/compose.yaml").exists())
 
 
 if __name__ == "__main__":

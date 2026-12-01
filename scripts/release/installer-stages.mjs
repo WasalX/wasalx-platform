@@ -183,14 +183,9 @@ export async function verifyMigrationInputs(context, imageId) {
   if (context.requireCompleteMigrationLedger) assert.deepEqual(ledger,
     packaged.map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })), "DEV migration ledger is not the complete exact candidate");
   if (context.target) {
-    assert.ok(ledger.length > 0, "target migration revision is missing");
-    assert.deepEqual(ledger, packaged.slice(0, ledger.length).map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })),
-      "target migration ledger is not an exact candidate prefix");
     const reviewed = JSON.parse(await execute("git", ["show",
       `${context.candidateSha}:scripts/release/migration-reviewed.json`], context.environment));
-    const pending = packaged.slice(ledger.length);
-    assertReviewedMigrations(pending, reviewed, { pendingOnly: true });
-    return pending.length;
+    return assertHostedMigrationLedger(packaged, ledger, reviewed);
   }
   // Check historical bytes, not clean-install/boundary policy (owned by migrate.ts).
   for (const row of ledger.filter(({ name }) => /^\d{4}_/u.test(name))) {
@@ -199,10 +194,13 @@ export async function verifyMigrationInputs(context, imageId) {
   }
 }
 
-export async function admitHostedMigrations(context, hosted) {
-  const migrationImage = hosted.images.find(({ id }) => id === "control-api");
-  assert.ok(context.model.services.migrate && migrationImage, "migration image missing from hosted candidate plan");
-  return verifyMigrationInputs(context, migrationImage.imageId);
+export function assertHostedMigrationLedger(migrations, ledger, reviewed) {
+  assert.ok(Array.isArray(ledger) && ledger.length > 0, "target migration revision is missing");
+  assert.deepEqual(ledger, migrations.slice(0, ledger.length).map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })),
+    "target migration ledger is not an exact candidate prefix");
+  const pending = migrations.slice(ledger.length);
+  assertReviewedMigrations(pending, reviewed, { pendingOnly: true });
+  return pending.length;
 }
 
 export function matchesCandidate(image, sha, tree, dockerfile, buildContextSha256) {
@@ -590,7 +588,11 @@ export async function executeStage(action, context) {
     return 0;
   }
   if (action === "admit-hosted") {
-    if (context.target) await admitHostedMigrations(context, hosted);
+    if (context.target) {
+      const migrationImage = hosted.images.find(({ id }) => id === "control-api");
+      assert.ok(model.services.migrate && migrationImage, "migration image missing from hosted candidate plan");
+      await verifyMigrationInputs(context, migrationImage.imageId);
+    }
     await verifyDependencies();
     const preserved = await preserveReplacement(context);
     await writeArtifactState(context, { schemaVersion: 1, kind: "compose-hosted-image-admission",

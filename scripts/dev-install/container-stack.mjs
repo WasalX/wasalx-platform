@@ -1,90 +1,171 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { repositoryDigestMatches } from "../installer-evidence.mjs";
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { parseEnv } from "node:util";
 import { readHostedInventory } from "../release/installer-hosted-images.mjs";
-import { admitHostedMigrations } from "../release/installer-stages.mjs";
-import { activeServiceNames, candidateIdForService, projectStack } from "../release/installer-stack.mjs";
-import { dockerSmokeHttp } from "../release/docker-smoke-http.mjs";
+import { assertHostedMigrationLedger } from "../release/installer-stages.mjs";
+import { activeServiceNames, candidateIdForService, oneShotServiceNames } from "../release/installer-stack.mjs";
 
-const action = process.argv[2];
-try {
-  const { offer, work, docker, compose, override, project } = JSON.parse(readFileSync(0, "utf8"));
-  const repository = process.cwd();
-  const catalog = JSON.parse(readFileSync("release/installer-images.json", "utf8"));
-  const context = {
-    candidateSha: offer.commit, candidateTree: offer.tree, catalog, project, target: "dev",
-    hostedImages: resolve(work, "images-manifest.json"), hostedImagesSha256: offer.manifestDigest.slice(7),
-  };
-  const inventory = await readHostedInventory(context);
-  const execute = (tool, args) => {
-    const prefix = tool === "docker" ? docker : [tool];
-    return execFileSync(prefix[0], [...prefix.slice(1), ...args], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000,
-      killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024,
-    }).trim();
-  };
-  const config = ["config", "--no-interpolate", "--no-env-resolution", "--format", "json"];
-  if (action === "plan") {
-    const model = JSON.parse(execute("docker", [...compose, "--profile", "*", ...config]));
-    const pins = {};
-    for (const [name, service] of Object.entries(model.services)) {
-      if (!service.build) continue;
-      const id = candidateIdForService(service, catalog);
-      assert.ok(id, "Compose build is absent from the published catalog");
-      pins[name] = { image: inventory.images[id].pullReference };
+const json = path => JSON.parse(readFileSync(path, "utf8"));
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+const digest = /@sha256:[0-9a-f]{64}$/u;
+const outside = (parent, path) => {
+  const child = relative(parent, path);
+  return !child || child === ".." || child.startsWith("../") || isAbsolute(child);
+};
+const published = (variable, target) => [
+  { host_ip: "127.0.0.1", published: "$" + "{" + variable + ":?Required DEV port}", target, protocol: "tcp" },
+];
+
+// ClamAV's entrypoint uses a subset of Docker's default Linux capabilities.
+const defaultCapabilities = "AUDIT_WRITE CHOWN DAC_OVERRIDE FOWNER FSETID KILL MKNOD NET_BIND_SERVICE NET_RAW SETFCAP SETGID SETPCAP SETUID SYS_CHROOT".split(" ");
+
+function sourceFingerprint(paths) {
+  return sha256(execFileSync("git", ["ls-tree", "HEAD", "--", ...paths], { timeout: 15_000 }));
+}
+
+export function assertSandbox(model, projectRoot, cgroup, checkBinds = false) {
+  assert.ok(Object.keys(model.services).length, "Compose services are missing");
+  assert.ok(!model.include && !model.configs && !model.secrets, "Compose imports are outside the sandbox");
+  for (const resources of [model.volumes, model.networks]) {
+    assert.ok(Object.values(resources ?? {}).every(item => !item?.external && !item?.driver_opts),
+      "external Compose resources are forbidden");
+  }
+  for (const [name, service] of Object.entries(model.services)) {
+    assert.match(service.image ?? "", digest, name + " needs a digest");
+    assert.ok(Number.isSafeInteger(service.mem_limit) && service.mem_limit > 0, name + " needs a memory limit");
+    assert.equal(service.cgroup_parent, cgroup, name + " has a different cgroup");
+    for (const key of ["build", "profiles", "privileged", "cap_add", "network_mode", "pid", "ipc",
+      "devices", "device_cgroup_rules", "volumes_from", "use_api_socket", "develop", "extends"]) {
+      assert.ok(!service[key], name + " has a forbidden property: " + key);
     }
-    assert.ok(pins.migrate && pins["control-api"] && pins.portal, "required product services are missing");
-    console.log(JSON.stringify(pins));
-  } else {
-    const runCompose = (...args) => execute("docker", [...compose, "-f", override, ...args]);
-    const model = JSON.parse(runCompose(...config));
-    const activeServices = activeServiceNames(model, ["full", "runtime-workers"]);
-    const references = new Set(), candidates = new Map();
-    for (const name of activeServices) {
-      const service = model.services[name];
-      const id = candidateIdForService(service, catalog);
-      assert.match(service.image ?? "", /@sha256:[0-9a-f]{64}$/u, "unpinned Compose image");
-      if (service.build) {
-        assert.equal(service.image, inventory.images[id]?.pullReference, "Compose image differs from verified candidate");
-        candidates.set(id, service.image);
+    for (const port of service.ports ?? []) assert.equal(port.host_ip, "127.0.0.1", name + " has a non-loopback port");
+    for (const mount of service.volumes ?? []) {
+      assert.ok(mount.type === "volume" || (mount.type === "bind" && mount.read_only === true
+        && isAbsolute(mount.source) && !outside(projectRoot, mount.source)), name + " has an unapproved mount");
+      if (checkBinds && mount.type === "bind") {
+        assert.equal(realpathSync(mount.source), mount.source, "bind crosses a symlink");
+        for (let path = mount.source; ; path = dirname(path)) {
+          const status = statSync(path);
+          assert.ok(status.uid === 0 && !(status.mode & 0o022), "bind path must be root-controlled");
+          if (path === projectRoot) break;
+        }
       }
-      references.add(service.image);
-    }
-    const inspectImage = reference => {
-      const [details] = JSON.parse(execute("docker", ["image", "inspect", reference]));
-      assert.ok(details.RepoDigests.some(digest => repositoryDigestMatches(reference, digest)),
-        "local image does not resolve to its pinned repository digest");
-      return details;
-    };
-    if (action === "admit-hosted") {
-      const migration = inventory.images["control-api"];
-      const details = inspectImage(migration.pullReference);
-      assert.equal(details.Id, migration.configDigest, "migration image config differs from hosted manifest");
-      const pending = await admitHostedMigrations({ ...context, model, command: execute },
-        { images: [{ id: "control-api", imageId: details.Id }] });
-      console.log(JSON.stringify(pending));
-    } else {
-      assert.equal(action, "smoke");
-      dockerSmokeHttp(runCompose, model);
-      const ids = runCompose("ps", "--all", "--quiet").split(/\s+/u).filter(Boolean);
-      assert.ok(ids.length);
-      const containers = JSON.parse(execute("docker", ["inspect", "--type", "container", ...ids])).map(row => {
-        const labels = row.Config.Labels;
-        assert.equal(labels["com.docker.compose.project"], project, "unexpected Compose project");
-        return { ...row, service: labels["com.docker.compose.service"] };
-      });
-      projectStack({
-        ...context, compose: model, containers, activeServices, repositoryRoot: repository,
-        imageInspections: [...references].map(reference => ({ reference, details: inspectImage(reference) })),
-        candidateImages: [...candidates].map(([id, reference]) => ({ id, reference })), fullCatalog: "active",
-      });
-      console.log("true");
     }
   }
-} catch {
-  // The Compose model and command errors can include values from the private environment.
-  console.error("DEV_CONTAINER_STACK_FAILED " + action);
-  process.exitCode = 1;
+}
+
+export function render(model, { repository, projectRoot, assets, cgroup, limits, catalog, smoke }) {
+  assert.ok(!outside(projectRoot, assets), "bind assets must be inside the project");
+  const products = {};
+  const paths = new Set(["compose.yaml", "compose.full.yaml"]);
+  const selected = activeServiceNames(model, ["full", "runtime-workers"]);
+  const services = Object.fromEntries(selected.map(name => [name, model.services[name]]));
+  for (const [name, service] of Object.entries(services)) {
+    if (service.build) {
+      const image = candidateIdForService(service, catalog);
+      assert.ok(image, name + " build missing from product catalog");
+      products[name] = image;
+      service.image = "example.test/placeholder@sha256:" + "0".repeat(64);
+      delete service.build;
+    }
+    delete service.profiles;
+    delete service.ports;
+    service.cgroup_parent = cgroup;
+    service.mem_limit = limits[name];
+    delete service.mem_reservation;
+    for (const mount of service.volumes ?? []) {
+      if (mount.type !== "bind") continue;
+      assert.ok(mount.read_only && !outside(repository, mount.source), name + " bind is outside the kit");
+      paths.add(relative(repository, mount.source));
+      mount.source = resolve(assets, relative(repository, mount.source));
+      mount.bind = { ...mount.bind, create_host_path: false };
+    }
+    if (name === "clamav" && service.cap_add) {
+      assert.ok(service.cap_add.every(cap => defaultCapabilities.includes(cap)), "ClamAV needs a nondefault capability");
+      service.cap_drop = defaultCapabilities.filter(cap => !service.cap_add.includes(cap));
+      delete service.cap_add;
+    }
+  }
+  services.portal.ports = published("PORTAL_PORT", 3000);
+  services.keycloak.ports = published("IDENTITY_PORT", 8080);
+  services.postgres.ports = published("WASALX_DEV_POSTGRES_PORT", 5432);
+  const bootstrap = services["keycloak-bootstrap"];
+  assert.equal(bootstrap.network_mode, "service:keycloak");
+  delete bootstrap.network_mode;
+  bootstrap.networks = { "identity-runtime": null };
+  Object.assign(bootstrap.environment, {
+    KEYCLOAK_BASE_URL: "http://keycloak:8080", WASALX_KEYCLOAK_BOOTSTRAP_MODE: "preserve-existing",
+  });
+  for (const name of ["portal", "control-api"]) {
+    services[name].healthcheck.test = ["CMD", "node", "--input-type=module", "-e",
+      smoke.replaceAll("$", "$$") + "\nawait checkSmokeHttp(" + JSON.stringify(name) + ", (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(3000) }), true);"];
+  }
+  const result = { ...(model.volumes && { volumes: model.volumes }), ...(model.networks && { networks: model.networks }), services };
+  for (const resources of [result.volumes, result.networks]) {
+    for (const resource of Object.values(resources ?? {})) delete resource.name;
+  }
+  const oneShots = oneShotServiceNames(result, selected);
+  assert.ok(["migrate", "keycloak-bootstrap"].every(service => oneShots.includes(service)),
+    "Compose must wait for the migration and bootstrap services to exit");
+  assertSandbox(result, projectRoot, cgroup);
+  const sourcePaths = [...paths].sort();
+  return { model: result, products, sourcePaths, sourceHash: sourceFingerprint(sourcePaths) };
+}
+
+function migrations() {
+  const folder = "services/control-api/migrations";
+  const rows = readdirSync(folder).filter(name => /^\d{4}_[a-z0-9_]+\.sql$/u.test(name)).sort()
+    .map(name => ({ name, checksum_sha256: sha256(readFileSync(resolve(folder, name))) }));
+  assert.ok(rows.length, "candidate has no migrations");
+  return rows;
+}
+
+async function plan({ offer, work, recipe, projectRoot, cgroup }) {
+  const catalog = json("release/installer-images.json");
+  const inventory = await readHostedInventory({
+    candidateSha: offer.commit, candidateTree: offer.tree, catalog, target: "dev",
+    hostedImages: resolve(work, "images-manifest.json"), hostedImagesSha256: offer.manifestDigest.slice(7),
+  });
+  const { model, products, sourcePaths, sourceHash } = json(recipe);
+  assert.equal(sourceFingerprint(sourcePaths), sourceHash, "receiving Compose recipe needs a reviewed refresh");
+  for (const [service, id] of Object.entries(products)) model.services[service].image = inventory.images[id].pullReference;
+  const rows = migrations();
+  Object.assign(model.services.migrate.environment, {
+    WASALX_DEV_MIGRATION_ATTEMPT: offer.id,
+    WASALX_DEV_MIGRATION_DIGEST: sha256(JSON.stringify(rows.map(({ name, checksum_sha256 }) => [name, checksum_sha256]))),
+  });
+  assertSandbox(model, projectRoot, cgroup, true);
+  assert.ok(Object.values(model.services).every(service => !service.image.startsWith("example.test/placeholder@")),
+    "unresolved product image");
+  return model;
+}
+
+const action = process.argv[2];
+if (["render", "plan", "admit-hosted", "postgres-env"].includes(action)) {
+  try {
+    const args = JSON.parse(readFileSync(0, "utf8"));
+    let result;
+    if (action === "render") {
+      result = render(json(args.input), { ...args, catalog: json("release/installer-images.json"),
+        smoke: readFileSync("scripts/release/docker-smoke-http.mjs", "utf8"), limits: json(args.limits) });
+    } else if (action === "plan") result = await plan(args);
+    else if (action === "admit-hosted") {
+      result = assertHostedMigrationLedger(migrations(), args.ledger, json("scripts/release/migration-reviewed.json"));
+    } else {
+      const environment = parseEnv(readFileSync(args.envFile, "utf8"));
+      const { WASALX_ADMIN_PASSWORD: password, WASALX_DEV_POSTGRES_PORT: port } = environment;
+      const ports = [environment.PORTAL_PORT, environment.IDENTITY_PORT, port];
+      assert.ok(ports.every(value => /^\d{1,5}$/u.test(value ?? "") && Number(value) > 1023 && Number(value) < 65536));
+      assert.equal(new Set(ports.map(Number)).size, 3, "duplicate loopback ports");
+      assert.ok(password && !/[\r\n]/u.test(password), "database credential missing");
+      result = { port, password };
+    }
+    console.log(JSON.stringify(result));
+  } catch {
+    console.error("DEV_CONTAINER_STACK_FAILED " + action);
+    process.exitCode = 1;
+  }
 }

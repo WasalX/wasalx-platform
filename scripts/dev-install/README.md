@@ -57,40 +57,79 @@ candidate files.
 
 ## Container installer configuration
 
-Point the deployment agent's `--driver` at a private executable wrapper that
-sets `WASALX_DEV_CONTAINER_CONFIG` and runs `container-install.py`. The agent
-limits the driver's inherited environment, so the wrapper sets the config path.
-Use the installed kit's Node.js and Python 3.11 or later.
+Point the agent's `--driver` at a private executable wrapper that sets
+`WASALX_DEV_CONTAINER_CONFIG` and runs `container-install.py`. Use the installed
+kit's Node.js, Python 3.11 or later, and the host PostgreSQL 17 client.
 
-The mode-0600 JSON config has these fields. The paths below are examples.
+The private JSON configuration uses the following fields. The paths and process
+command are placeholders.
 
 ```json
 {
   "project": "wasalx-dev",
-  "docker_command": ["/example/bin/docker"],
-  "env_file": "/example/dev/full.env",
-  "lock_file": "/example/dev/deploy.lock",
-  "snapshot_dir": "/example/dev/snapshots",
-  "baseline_candidate": "/example/dev/baseline/<candidate-id>"
+  "project_dir": "/example/project",
+  "state_dir": "/example/project/state",
+  "env_file": "/example/project/deploy/dev.env",
+  "lock_file": "/example/project/state/install.lock",
+  "snapshot_dir": "/example/project/snapshots",
+  "recipe": "/example/project/kit/dev-recipe.json",
+  "cgroup_parent": "example-dev.slice",
+  "compose_command": ["/example/bin/sudo", "-n", "/example/bin/project-compose"],
+  "baseline_candidate": "/example/project/baseline/<candidate-id>"
 }
 ```
 
-Provide a regular, private env file and pre-create the lock file and private
-snapshot directory. The Docker command is an argv prefix and must support both
-Compose and the inspect, start and isolated migration verification calls. The
-first unattended update needs a healthy baseline with its verified candidate
-record, manifest and exact checkout in `source/`. Set `baseline_candidate` to
-that retained directory. After the agent records its own candidate ID in
-`last-good.json`, set the field to `null` if the provisioning baseline has
-been retired.
+Provision the private paths before starting the agent. The installer's whole-run
+lock lives under `state_dir`. The Compose wrapper takes its own lock for each
+command. The driver writes the complete pinned model to `deploy/compose.yaml`
+and refuses a separate `deploy/compose.digest.yaml`. Its only wrapper commands
+are `config`, `pull`, `up -d --wait`, `down`, `ps`, `logs` and
+`exec SERVICE health`. Recovery keeps the project's named volumes.
 
-The installer keeps the two most recent control database dumps in the snapshot
-directory. With pending migrations it stops project writers and refreshes the
-dump before starting the migration container. Recovery restores that dump
-only when the migration container started, then reconciles and checks the
-previous good Compose stack. Failed snapshot or health verification leaves
-recovery fenced. Existing Keycloak uses preserve-existing mode and the
-pre-start network binding check.
+Set `PORTAL_PORT`, `IDENTITY_PORT` and `WASALX_DEV_POSTGRES_PORT` to the three
+assigned loopback ports in the private env file. Use a literal, single-quoted
+`WASALX_ADMIN_PASSWORD` so Compose and the host PostgreSQL tools get the same
+value. Configure the portal and identity public origins for the private ingress
+route. The receiving custodian provisions the initial healthy, attested baseline
+and its candidate record, verified manifest and exact Git checkout in `source/`.
+After the agent records a candidate ID in `last-good.json`, it uses that
+candidate as its baseline.
+
+### Render the receiving recipe
+
+From the reviewed repository checkout on a build machine, render the existing
+full model. The production installer does not need a Docker socket or a Compose
+renderer on the deploy account.
+
+```sh
+docker compose -f compose.yaml -f compose.full.yaml --profile full --profile runtime-workers \
+  config --no-interpolate --no-env-resolution --format json > "$MODEL"
+node scripts/dev-install/container-stack.mjs render < "$RENDER_INPUT" > "$RECIPE"
+```
+
+The render input JSON gives `input` (the rendered model path), `repository`
+(the exact checkout path), `projectRoot`, `assets` (the receiving kit path
+inside the project), `cgroup` and `limits` (path to a JSON object with a
+positive byte limit per service). Install the recipe and the referenced bind
+files under the root-controlled kit path on the receiving host. The agent
+checks the candidate's Compose and bind source identities against this recipe.
+Delivery and the receiving custodian must update the reviewed recipe and kit
+when those inputs change. A changed topology or bind file holds an update.
+
+The renderer keeps the existing one-shot dependencies, places Keycloak
+bootstrap on its internal bridge in preserve-existing mode, and puts the
+existing portal and API HTTP smoke code in their configured health checks.
+Compose waits for the one-shot exits and service health before the wrapper
+replays the portal, control API and Keycloak health checks.
+
+The host takes a compressed control database snapshot before admission and
+keeps the two newest dumps. For pending migrations the wrapper stops the
+project, starts only PostgreSQL and refreshes the snapshot with writers stopped.
+The host validates the applied ledger and pending Git migrations using the
+shared admission gate. The migration one-shot checks those packaged bytes
+before executing SQL. Recovery restores the snapshot only with a migration
+start marker for that candidate. A missing marker after an interrupted pending
+migration leaves recovery fenced for inspection.
 
 ## Installer dry run
 

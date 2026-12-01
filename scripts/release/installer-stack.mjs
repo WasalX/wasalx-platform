@@ -354,7 +354,7 @@ export function verifyCandidateScope(catalog, candidateIds, requiredIds, fullCat
   const selected = new Set(candidateIds);
   assert.ok(candidateIds.every((id) => catalogIds.has(id)), "candidate image is absent from release/installer-images.json");
   assert.ok(requiredIds.every((id) => selected.has(id)), "candidate image inventory does not cover the active stack");
-  const expected = fullCatalog === "active" ? [...new Set(requiredIds)] : fullCatalog ? [...catalogIds] : catalog.smokeImageIds;
+  const expected = fullCatalog ? [...catalogIds] : catalog.smokeImageIds;
   assert.ok(Array.isArray(expected), "release catalog smokeImageIds is missing");
   assert.deepEqual([...selected].sort(), [...expected].sort(),
     fullCatalog ? "full release requires every catalog image" : "Docker smoke requires the exact smoke image inventory");
