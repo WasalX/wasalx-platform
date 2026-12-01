@@ -989,7 +989,7 @@ exit 42
                 )
                 (state / "native-driver.py").write_text(
                     "import os, sys\n"
-                    "assert sys.argv[1] == '--check-environment'\n"
+                    "assert sys.argv[1] == '--verify-environment-snapshot'\n"
                     "assert sys.argv[3:] == ['--target', 'dev']\n"
                     "if os.environ['FIXTURE_FAILURE'] == 'environment':\n"
                     "    print('HOLD_DEV_DRIVER_GUEST_ENV')\n"

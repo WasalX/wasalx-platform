@@ -33,10 +33,10 @@ run="$(cat "$state/run-id")"
 }
 export LEASE_UNIT="${LEASE_PREFIX}-install-$run.service"
 
-/usr/bin/python3 -I -B "$state/native-driver.py" --check-environment "$state" --target dev
 if [[ "${4:-}" == --admit-only ]]; then
-  exit 0
+  exec /usr/bin/python3 -I -B "$state/native-driver.py" --check-environment "$state" --target dev
 fi
+/usr/bin/python3 -I -B "$state/native-driver.py" --verify-environment-snapshot "$state" --target dev
 
 unset DEV_STEP_CLAIM
 # Serialize admission with the other DEV steps without reserving a run yet.

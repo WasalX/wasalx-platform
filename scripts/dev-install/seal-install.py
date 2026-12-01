@@ -300,7 +300,9 @@ def admit_d1_environment(args):
     guest = bound_guest_identity(args, host)
     driver = run_path(str(TEMPLATES / "native-driver.py"))
     try:
-        return driver["guest_env_digest"](guest, args.source / RENDER["ENV_VALIDATOR"])
+        return driver["freeze_environment"](
+            guest, args.source / RENDER["ENV_VALIDATOR"]
+        )
     except driver["EnvironmentRefused"] as error:
         print(error, file=sys.stderr)
         return None
@@ -378,11 +380,13 @@ def seal(args):
         return 1
     for path in args.lease_receipt:
         HOST["private_file"](path)
+    driver = run_path(str(TEMPLATES / "native-driver.py"))
     run = {
         "tag": RENDER["guest_tag"](args.run_id),
         "commit": offer["commit"],
         "tree": offer["tree"],
         "env_sha256": args.env_sha256,
+        "env_snapshot": str(driver["snapshot_path"](args.env_sha256)),
     }
     output = args.output
     identity.update(

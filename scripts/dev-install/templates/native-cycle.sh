@@ -51,9 +51,6 @@ if [[ $# == 3 ]]; then
 fi
 [[ $# == 4 && "$4" == --lease ]]
 grep -Fqx "0::/system.slice/$LEASE_UNIT" /proc/self/cgroup
-if [[ "$action" == install ]]; then
-  install_environment
-fi
 dev_step_flock
 if [[ "$action" == install ]]; then
   test ! -e "$STATE/native-started" && test ! -L "$STATE/native-started" ||

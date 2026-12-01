@@ -135,8 +135,14 @@ class NativeHostTests(unittest.TestCase):
         work = self.packet.parent / "work"
         guest = work / "sealed/guest"
         guest.mkdir(parents=True)
+        snapshot = str(scope["snapshot_path"]("a" * 64))
         (guest / "packet.json").write_text(
-            json.dumps({"identity": {}, "run": {"env_sha256": "a" * 64}})
+            json.dumps(
+                {
+                    "identity": {},
+                    "run": {"env_sha256": "a" * 64, "env_snapshot": snapshot},
+                }
+            )
         )
         seal = {"checkout_env": lambda work: {"PATH": "/usr/bin"}, "NODE_BIN": "/node"}
 
@@ -170,7 +176,12 @@ class NativeHostTests(unittest.TestCase):
             json.dumps({"LEASE_PREFIX": "fixture"})
         )
         record = self.packet / "step-record"
-        seal = {"HOST": {"dev_step_record_path": lambda profile: record}}
+        seal = {
+            "HOST": {
+                "dev_step_record_path": lambda profile: record,
+                "step_receipt": lambda path: (json.loads(path.read_bytes()), ""),
+            }
+        }
         with patch.dict(scope, {"CONFIG": config, "private": lambda path: path}):
             with patch.dict(
                 scope, {"command": lambda *a, **kw: SimpleNamespace(stdout=b"inactive")}
@@ -184,8 +195,28 @@ class NativeHostTests(unittest.TestCase):
                 self.assertRaisesRegex(scope["Hold"], "HOLD_DEV_DRIVER_LEASE"),
             ):
                 scope["recovery_needs_lease"](self.packet, seal)
-            record.touch()
+            record.write_text(json.dumps({"run_id": RUN}))
             self.assertTrue(scope["recovery_needs_lease"](self.packet, seal))
+        record.write_text(json.dumps({"run_id": "20000101T010204Z"}))
+
+        def foreign_record_is_unstarted(module):
+            with patch.dict(
+                module,
+                {
+                    "CONFIG": config,
+                    "private": lambda path: path,
+                    "command": lambda *_a, **_kw: SimpleNamespace(stdout=b"inactive"),
+                },
+            ):
+                self.assertFalse(module["recovery_needs_lease"](self.packet, seal))
+
+        self.mutation(
+            "recovery-foreign-step",
+            "native-driver.py",
+            'if record["run_id"] == run:',
+            "if True:",
+            foreign_record_is_unstarted,
+        )
 
     def test_unstarted_recovery_refuses_invalid_environment_without_lock(self):
         scope = run_path(str(self.entry("native-driver.py")))["run"].__globals__
@@ -226,15 +257,22 @@ class NativeHostTests(unittest.TestCase):
         guest.mkdir()
         manifest = guest / "packet.json"
         identity = {"original_env": "/fixture/dev.env"}
-        raw = json.dumps({"identity": identity, "run": {"env_sha256": "a" * 64}})
+        snapshot = scope["snapshot_path"]("a" * 64)
+        raw = json.dumps(
+            {
+                "identity": identity,
+                "run": {"env_sha256": "a" * 64, "env_snapshot": str(snapshot)},
+            }
+        )
         manifest.write_text(raw)
         sums = f"{hashlib.sha256(manifest.read_bytes()).hexdigest()}  packet.json\n"
         (guest / "SHA256SUMS").write_text(sums)
         expected = hashlib.sha256(sums.encode()).hexdigest()
 
-        def digest(profile, validator):
+        def digest(profile, validator, frozen):
             self.assertEqual(profile, identity)
             self.assertEqual(validator, self.entry("preflight-full-env.mjs"))
+            self.assertEqual(frozen, snapshot)
             return "a" * 64
 
         with (
@@ -626,11 +664,9 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
         )
         marker = self.packet / "flock-attempt"
         marker.unlink()
-        for args in (["install"], ["install", "--lease"]):
-            with self.subTest(environment_refusal=args):
-                refused = run(source, args, "60", "inactive", "refused")
-                self.assertEqual((refused.returncode, refused.stdout), (22, ""))
-                self.assertFalse(marker.exists())
+        refused = run(source, ["install"], "60", "inactive", "refused")
+        self.assertEqual((refused.returncode, refused.stdout), (22, ""))
+        self.assertFalse(marker.exists())
 
         for token, before, after, args, runtime, unit_state in (
             (
@@ -684,7 +720,9 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                     scope,
                     {
                         "run": lambda *_: "REACHED_NATIVE_ACTION",
-                        "check_manual_environment": reached.append,
+                        "check_manual_environment": lambda path, *, validate: (
+                            reached.append((path, validate))
+                        ),
                     },
                 ),
                 patch("builtins.print"),
@@ -710,7 +748,21 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                     main(["--check-environment", str(self.packet), "--target", "dev"]),
                     0,
                 )
-                self.assertEqual(reached, [self.packet])
+                self.assertEqual(
+                    main(["--verify-environment-snapshot", str(self.packet)]), 75
+                )
+                self.assertEqual(
+                    main(
+                        [
+                            "--verify-environment-snapshot",
+                            str(self.packet),
+                            "--target",
+                            "dev",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(reached, [(self.packet, True), (self.packet, False)])
 
         self.mutation(
             "driver-target",
@@ -735,12 +787,18 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                     scope,
                     {
                         "run": lambda *_: "REACHED_NATIVE_ACTION",
-                        "check_manual_environment": reached.append,
+                        "check_manual_environment": lambda path, **_: reached.append(
+                            path
+                        ),
                     },
                 ),
                 patch("builtins.print"),
             ):
-                for action in ("install", "--check-environment"):
+                for action in (
+                    "install",
+                    "--check-environment",
+                    "--verify-environment-snapshot",
+                ):
                     self.assertEqual(
                         scope["main"]([action, str(self.packet), "--target", "dev"]), 75
                     )

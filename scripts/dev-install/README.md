@@ -255,8 +255,9 @@ root-owned mode-0700 directory with the guest payload at the packet's `STAGING`
 path.
 
 Pass the three required arguments to `run-install.sh`. Use `--admit-only`
-before opening the install lease. The same read-only admission runs again in
-the lease before the shared flock and step record.
+before opening the install lease. Admission and the install entry verify the
+sealed environment snapshot. The guest uses the same snapshot for preflight
+and replacement.
 
 | Argument | Value |
 | --- | --- |
@@ -520,10 +521,14 @@ D1 passes a mode-0700 job directory containing:
 
 Export the canonical DEV step lock path from the host identity. Pass the exact
 candidate checkout in a mode-0700 directory and the verified receipt's SHA-256.
-The D1 entry authenticates the receipt and runs the candidate validator before
-opening the shared lock. It passes the validated environment digest
-to the sealer and retains the lock on descriptor 7. The sealer checks that the
-previous DEV run is resolved.
+The D1 entry authenticates the receipt, validates the environment with the
+candidate's validator, and freezes those exact bytes before opening the shared
+lock. The unattended entry freezes the environment the same way. The snapshot
+is a root-owned mode-0600 file under the guest's root-owned mode-0700
+`/var/lib/wasalx-dev-environments` directory. Its name is the digest followed
+by `.env`. The seal binds that digest and path without copying environment
+values out of the guest. D1 retains the lock on descriptor 7 while the sealer
+checks that the previous dev run is resolved.
 
 ```sh
 bash "$KIT/scripts/dev-install/seal-d1.sh" --job "$JOB" --source "$SOURCE" \

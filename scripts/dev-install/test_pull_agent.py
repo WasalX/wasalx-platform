@@ -224,23 +224,30 @@ class MainDeploymentTests(unittest.TestCase):
                     "TOP": "/fixture/top.qcow2",
                     "TOP_DRIVE": "file=/fixture/top.qcow2,format=qcow2",
                     "DROPIN": str(dropin),
+                    "LEASE_PREFIX": "fixture",
                 }
             )
         )
         env_file = config / "dev.env"
+        snapshots = config / "snapshots"
+        step_record = config / "dev-step.run"
         identity = {"original_env": str(env_file)}
         events = []
         probes = []
 
-        def guest_command(_identity, script):
-            if "--input-type=module" in script:
-                probes.append("validate")
+        def guest_shell(script):
             search = shlex.quote(
                 f"PATH={Path(node).parent}:/usr/local/bin:/usr/bin:/bin"
             )
-            script = script.replace("PATH=/usr/local/bin:/usr/bin:/bin", search)
+            return 'sudo() { shift; "$@"; }\n' + script.replace(
+                "PATH=/usr/local/bin:/usr/bin:/bin", search
+            )
+
+        def guest_command(_identity, script):
+            if "--input-type=module" in script:
+                probes.append("validate")
             return subprocess.check_output(
-                ["bash", "-c", 'sudo() { shift; "$@"; }\n' + script],
+                ["bash", "-c", guest_shell(script)],
                 stdin=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 timeout=15,
@@ -262,15 +269,91 @@ class MainDeploymentTests(unittest.TestCase):
             events.append("checkout")
             return source
 
+        def dispatch(args, work):
+            host = work / "sealed/host"
+            packet = json.loads((work / "sealed/guest/packet.json").read_bytes())
+            run = packet["run"]
+            snapshot = Path(run["env_snapshot"])
+            remote = Mock(return_value=f"{run['env_sha256']}  {snapshot}\n")
+            with patch.dict(driver_scope, {"guest_command": remote}):
+                driver_scope["check_environment"](
+                    packet, host / "preflight-full-env.mjs"
+                )
+            script = guest_shell(remote.call_args.args[1])
+            write_settings(False, snapshot)
+            source = (HERE / "templates/native-cycle.sh").read_text()
+            check = (
+                '/usr/bin/python3 -I -B "$STATE/native-driver.py" --check-environment'
+            )
+            self.assertEqual(source.count(check), 1)
+            source = source.replace(check, "environment_check --check-environment")
+            (host / "host.env").write_text(
+                "LEASE_PREFIX=fixture\nENGINE_FREE=/bin/true\nINSTALL_SECONDS=60\n"
+            )
+            (host / "host-maintenance.py").write_text("print(60)\n")
+            (host / "dev-step-lock.sh").write_text(
+                'dev_step_flock() { touch "$STATE/flock-attempt"; }\n'
+            )
+            bin_dir = host / "bin"
+            bin_dir.mkdir()
+            launch = bin_dir / "systemd-run"
+            launch.write_text('#!/bin/sh\ntouch "$FIXTURE_LEASE_TRACE"\n')
+            launch.chmod(0o700)
+            prelude = (
+                "stat() { echo directory:0:700; }\n"
+                "environment_check() {\n"
+                f'  if (\n{script}\n  ) > /dev/null 2> "$STATE/validator-output"; then return; fi\n'
+                "  echo DEV_DEPLOY_ENV_REFUSED\n"
+                "  return 75\n"
+                "}\n"
+            )
+
+            def run_cycle(program):
+                return subprocess.run(
+                    ["bash", "-c", prelude + program, "fixture", *map(str, args[2:])],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=15,
+                    env=os.environ
+                    | {
+                        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                        "FIXTURE_LEASE_TRACE": str(host / "lease-attempt"),
+                    },
+                )
+
+            result = run_cycle(source)
+            self.assertEqual((result.returncode, result.stdout), (22, b""))
+            self.assertIn(
+                "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST",
+                (host / "validator-output").read_text(),
+            )
+            self.assertFalse((host / "lease-attempt").exists())
+            self.assertFalse((host / "flock-attempt").exists())
+            self.assertEqual(source.count("    install_environment\n"), 1)
+            run_cycle(source.replace("    install_environment\n", "    :\n"))
+            self.assertTrue((host / "lease-attempt").exists())
+            print(
+                "DEV_HOST_MUTATION_RED environment-dispatch",
+                flush=True,
+                file=sys.stderr,
+            )
+            return result
+
         def native_command(args, *_args, **_kwargs):
             work = self.state / self.identifier
+            if args[0] == "systemctl":
+                return subprocess.CompletedProcess(args, 0, stdout=b"inactive\n")
             if args[1] == "-c":
                 self.assertFalse(self.subject.active.exists())
                 events.append("seal-lock")
+                digest = sha256(env_file.read_bytes()).hexdigest()
                 self.assertEqual(
                     args[args.index("--env-sha256") + 1],
-                    sha256(env_file.read_bytes()).hexdigest(),
+                    digest,
                 )
+                snapshot = snapshots / f"{digest}.env"
+                self.assertEqual(snapshot.read_bytes(), env_file.read_bytes())
+                self.assertEqual(snapshot.stat().st_mode & 0o777, 0o600)
                 packet = work / "sealed/guest"
                 packet.mkdir(parents=True)
                 host = work / "sealed/host"
@@ -278,27 +361,34 @@ class MainDeploymentTests(unittest.TestCase):
                 (host / "preflight-full-env.mjs").write_bytes(
                     (work / "source" / render.ENV_VALIDATOR).read_bytes()
                 )
+                (host / "run-id").write_text("20000101T000000Z\n")
+                (host / "SHA256SUMS").write_text(
+                    sha256((host / "run-id").read_bytes()).hexdigest() + "  run-id\n"
+                )
                 (packet / "packet.json").write_text(
                     json.dumps(
                         {
                             "identity": identity,
                             "run": {
-                                "env_sha256": sha256(env_file.read_bytes()).hexdigest()
+                                "env_sha256": digest,
+                                "env_snapshot": str(snapshot),
                             },
                         }
                     )
                 )
                 if phase == "journal":
-                    write_settings(False)
+                    write_settings(False, snapshot)
             else:
                 self.assertTrue(self.subject.active.is_file())
                 self.assertEqual(Path(args[1]).name, "native-cycle.sh")
                 self.assertEqual(args[2], "install")
                 events.append("native-dispatch")
+                if phase == "dispatch":
+                    return dispatch(args, work)
             return subprocess.CompletedProcess(args, 0)
 
-        def write_settings(complete):
-            env_file.write_text(
+        def write_settings(complete, path=env_file):
+            path.write_text(
                 "".join(
                     f"{key}={value}\n"
                     for key, value in settings.items()
@@ -311,6 +401,11 @@ class MainDeploymentTests(unittest.TestCase):
                 )
             )
 
+        def sealed_snapshot():
+            work = self.state / self.identifier
+            packet = json.loads((work / "sealed/guest/packet.json").read_bytes())
+            return Path(packet["run"]["env_snapshot"])
+
         def image_archive(*_):
             events.append("image-preparation")
             if phase == "images":
@@ -318,8 +413,13 @@ class MainDeploymentTests(unittest.TestCase):
 
         def call_driver(args, *_):
             events.append(args[1])
-            if phase == "lease" and args[1] == "install":
-                write_settings(False)
+            if args[1] == "install":
+                if phase == "lease":
+                    write_settings(False, sealed_snapshot())
+                elif phase in ("valid", "dispatch"):
+                    write_settings(False)
+                elif phase == "recovering":
+                    raise RuntimeError("interrupted before dispatch")
             argv = [args[1], str(args[2]), *args[3:]]
             previous = os.umask(0o077)
             try:
@@ -352,6 +452,10 @@ class MainDeploymentTests(unittest.TestCase):
             "bind_active_generation": lambda *_: None,
             "sha256": lambda value: sha256(value).hexdigest(),
             "DISK": run_path(str(HERE / "templates/frozen-disk.py")),
+            "HOST": {
+                "dev_step_record_path": lambda _profile: step_record,
+                "step_receipt": lambda path: (json.loads(path.read_bytes()), ""),
+            },
         }
         with (
             patch.dict(
@@ -360,6 +464,7 @@ class MainDeploymentTests(unittest.TestCase):
                     "TOOLS": HERE,
                     "CONFIG": config,
                     "STATE": self.state,
+                    "ENV_SNAPSHOTS": snapshots,
                     "custody": lambda *_: None,
                     "private": lambda path: path,
                     "run_path": lambda _path: seal,
@@ -398,6 +503,17 @@ class MainDeploymentTests(unittest.TestCase):
                     ],
                     5,
                 ),
+                "dispatch": (
+                    [
+                        "prepare",
+                        "checkout",
+                        "image-preparation",
+                        "seal-lock",
+                        "install",
+                        "native-dispatch",
+                    ],
+                    5,
+                ),
                 "valid": (
                     [
                         "prepare",
@@ -412,6 +528,8 @@ class MainDeploymentTests(unittest.TestCase):
             }
             for phase, (order, probe_count) in expected.items():
                 with self.subTest(phase=phase):
+                    for snapshot in snapshots.glob("*.env"):
+                        snapshot.unlink()
                     write_settings(phase != "initial")
                     events.clear()
                     probes.clear()
@@ -426,6 +544,31 @@ class MainDeploymentTests(unittest.TestCase):
                         self.receipt.unlink()
                     self.assertEqual(events, order)
                     self.assertEqual(probes, ["validate"] * probe_count)
+
+            phase = "recovering"
+            self.receipt.unlink()
+            self.subject.good.unlink()
+            shutil.rmtree(self.state / self.identifier)
+            write_settings(True)
+            with self.assertRaisesRegex(RuntimeError, "interrupted before dispatch"):
+                self.subject.tick()
+            self.assertTrue(self.subject.active.is_file())
+            snapshot = sealed_snapshot()
+            write_settings(False, snapshot)
+            step_record.write_text(json.dumps({"run_id": "20000101T000100Z"}))
+            events.clear()
+            probes.clear()
+            self.subject.tick()
+            self.assertEqual(events, ["recover"])
+            self.assertEqual(probes, ["validate"])
+            self.assertEqual(
+                json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED"
+            )
+            self.assertFalse(self.subject.active.exists())
+            self.assertFalse((self.state / self.identifier).exists())
+            self.assertEqual(
+                json.loads(step_record.read_bytes())["run_id"], "20000101T000100Z"
+            )
 
     def test_gate_failure_never_invokes_installer(self):
         self.tick([], gate_ok=False).assert_not_called()

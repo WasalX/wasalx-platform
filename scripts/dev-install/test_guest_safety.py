@@ -442,7 +442,12 @@ class GuestSafetyTest(unittest.TestCase):
             json.dumps(
                 {
                     "identity": identity,
-                    "run": {"commit": COMMIT, "tree": TREE, "env_sha256": "3" * 64},
+                    "run": {
+                        "commit": COMMIT,
+                        "tree": TREE,
+                        "env_sha256": "3" * 64,
+                        "env_snapshot": str(work / "snapshot.env"),
+                    },
                 }
             )
         )
@@ -498,7 +503,7 @@ class GuestSafetyTest(unittest.TestCase):
                 "verify_held": verify_held,
                 "docker": api_stop,
             },
-            "probe.py": {"capture": capture, "verify_env": Mock()},
+            "probe.py": {"capture": capture, "verify_snapshot": Mock()},
             "image_archive.py": {"verify_image_archive": Mock(return_value={})},
         }
         scope = namespace(script, __file__=str(work / "guest-run.py"))

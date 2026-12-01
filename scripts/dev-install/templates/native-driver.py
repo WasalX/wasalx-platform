@@ -20,6 +20,7 @@ import tarfile
 INSTALL_ROOT = Path("/opt/wasalx-dev-deploy")
 TOOLS = INSTALL_ROOT / "platform/scripts/dev-install"
 FULL_ENV = Path("scripts/release/preflight-full-env.mjs")
+ENV_SNAPSHOTS = Path("/var/lib/wasalx-dev-environments")
 CONFIG = Path("/etc/wasalx-dev-deploy")
 STATE = Path("/var/lib/wasalx-dev-deploy")
 HEX = r"[0-9a-f]{40}"
@@ -129,40 +130,114 @@ def guest_command(identity, script):
     return command(argv, 60, stdout=subprocess.PIPE, check=True).stdout.decode("ascii")
 
 
-def guest_env_digest(identity, validator):
-    path = shlex.quote(identity["original_env"])
+def snapshot_path(digest):
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise EnvironmentRefused()
+    return ENV_SNAPSHOTS / f"{digest}.env"
+
+
+def snapshot_command(path, source=""):
+    # Env bytes stay inside the guest. Only publish the exact validated bytes.
+    program = """
+import hashlib, os, stat, sys, tempfile
+from pathlib import Path
+
+path, source = Path(sys.argv[1]), sys.argv[2]
+if source:
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+directory = path.parent.lstat()
+if (path.parent.resolve() != path.parent or not stat.S_ISDIR(directory.st_mode)
+    or (directory.st_uid, directory.st_gid) != (os.geteuid(), os.getegid())
+    or stat.S_IMODE(directory.st_mode) != 0o700):
+    sys.exit(75)
+if source and not os.path.lexists(path):
+    data = Path(source).read_bytes()
+    if hashlib.sha256(data).hexdigest() != path.stem:
+        sys.exit(75)
+    with tempfile.TemporaryDirectory(dir=path.parent) as scratch:
+        temp = Path(scratch) / "environment"
+        with temp.open("xb") as output:
+            os.fchmod(output.fileno(), 0o600)
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temp, path)
+    folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+info = path.lstat()
+if (not stat.S_ISREG(info.st_mode)
+    or (info.st_uid, info.st_gid) != (os.geteuid(), os.getegid())
+    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+    sys.exit(75)
+if source and hashlib.sha256(path.read_bytes()).hexdigest() != path.stem:
+    sys.exit(75)
+"""
+    return "sudo -n /usr/bin/python3 -I -B -c " + shlex.join(
+        [program, str(path), source]
+    )
+
+
+def guest_env_digest(identity, validator, snapshot=None):
+    selected = str(snapshot) if snapshot is not None else identity["original_env"]
+    path = shlex.quote(selected)
     digest = f"sudo -n sha256sum -- {path}"
-    payload = b64encode(validator.read_bytes()).decode("ascii")
-    program = (
-        "const {checkFullEnvironmentFile} = await import("
-        f"'data:text/javascript;base64,{payload}'); "
-        "if (!checkFullEnvironmentFile(process.argv[1])) process.exitCode = 1;"
-    )
-    check = (
-        "sudo -n /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C "
-        "timeout -k 2s 10s node --input-type=module --eval "
-        f"{shlex.quote(program)} -- {path}"
-    )
-    script = (
-        f"before=$({digest}) && {check} >&2 && after=$({digest}) && "
-        'test "$before" = "$after" && printf "%s\\n" "$after"'
-    )
+    script = digest
+    if validator is not None:
+        payload = b64encode(validator.read_bytes()).decode("ascii")
+        program = (
+            "const {checkFullEnvironmentFile} = await import("
+            f"'data:text/javascript;base64,{payload}'); "
+            "if (!checkFullEnvironmentFile(process.argv[1])) process.exitCode = 1;"
+        )
+        check = (
+            "sudo -n /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C "
+            "timeout -k 2s 10s node --input-type=module --eval "
+            f"{shlex.quote(program)} -- {path}"
+        )
+        script = (
+            f"before=$({digest}) && {check} >&2 && after=$({digest}) && "
+            'test "$before" = "$after" && printf "%s\\n" "$after"'
+        )
+    if snapshot is not None:
+        script = f"{snapshot_command(snapshot)} && {script}"
     try:
         line = guest_command(identity, script)
     except subprocess.SubprocessError as error:
         raise EnvironmentRefused() from error
     digest, _, name = line.rstrip("\n").partition("  ")
-    if not re.fullmatch(r"[0-9a-f]{64}", digest) or name != identity["original_env"]:
+    if not re.fullmatch(r"[0-9a-f]{64}", digest) or name != selected:
         raise EnvironmentRefused()
     return digest
 
 
+def freeze_environment(identity, validator, expected=None):
+    digest = guest_env_digest(identity, validator)
+    if expected is not None and expected != digest:
+        raise EnvironmentRefused()
+    try:
+        guest_command(
+            identity, snapshot_command(snapshot_path(digest), identity["original_env"])
+        )
+    except subprocess.SubprocessError as error:
+        raise EnvironmentRefused() from error
+    return digest
+
+
 def check_environment(packet, validator):
-    if guest_env_digest(packet["identity"], validator) != packet["run"]["env_sha256"]:
+    run = packet["run"]
+    digest = run["env_sha256"]
+    snapshot = snapshot_path(digest)
+    if (
+        run.get("env_snapshot") != str(snapshot)
+        or guest_env_digest(packet["identity"], validator, snapshot) != digest
+    ):
         raise EnvironmentRefused()
 
 
-def check_manual_environment(host):
+def check_manual_environment(host, *, validate=True):
     guest = Path(os.environ["STAGING"]).parent / "guest"
     sums = private(guest / "SHA256SUMS").read_bytes()
     raw = private(guest / "packet.json").read_bytes()
@@ -172,7 +247,8 @@ def check_manual_environment(host):
         and sums.splitlines().count(expected) == 1,
         "HOLD_DEV_DRIVER_SEAL",
     )
-    check_environment(json.loads(raw), private(host / "preflight-full-env.mjs"))
+    validator = private(host / "preflight-full-env.mjs") if validate else None
+    check_environment(json.loads(raw), validator)
 
 
 def unstarted_recovery(render, identity, previous):
@@ -374,8 +450,7 @@ def prepare(work, offer, raw, manifest, seal, env):
     (job / "original-dropin.conf").write_bytes(dropin.read_bytes())
     profile = job / "host-identity.json"
     profile.write_bytes(evidence["json_bytes"](identity))
-    if guest_env_digest(guest_identity, candidate_validator) != env_digest:
-        raise EnvironmentRefused()
+    freeze_environment(guest_identity, candidate_validator, env_digest)
     command(
         [
             "/bin/bash",
@@ -463,12 +538,25 @@ def verified_packet(work, offer, raw, seal):
 
 def recovery_needs_lease(host, seal):
     profile = json.loads(private(CONFIG / "host-identity.json").read_bytes())
-    if os.path.lexists(host / "native-started") or os.path.lexists(
-        seal["HOST"]["dev_step_record_path"](profile)
-    ):
-        return True
     run = (host / "run-id").read_text(encoding="ascii").strip()
     require(re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", run), "HOLD_DEV_DRIVER_SEAL")
+    started = host / "native-started"
+    if os.path.lexists(started):
+        require(
+            private(started).read_text(encoding="ascii") == run + "\n",
+            "HOLD_DEV_DRIVER_SEAL",
+        )
+        return True
+    helpers = seal["HOST"]
+    try:
+        record, _ = helpers["step_receipt"](
+            Path(helpers["dev_step_record_path"](profile))
+        )
+    except FileNotFoundError:
+        pass
+    else:
+        if record["run_id"] == run:
+            return True
     unit = f"{profile['LEASE_PREFIX']}-native-install-{run}.service"
     state = command(
         ["systemctl", "show", "-p", "ActiveState", "--value", unit],
@@ -541,14 +629,16 @@ def main(args):
             len(args) == 4
             and (
                 args[0] in ("prepare", "install", "recover")
-                or args[0] == "--check-environment"
+                or args[0] in ("--check-environment", "--verify-environment-snapshot")
             )
             and args[2:] == ["--target", "dev"],
             "HOLD_DEV_DRIVER_ARGUMENTS",
         )
         require(os.geteuid() == 0, "HOLD_DEV_DRIVER_CUSTODY")
-        if args[0] == "--check-environment":
-            check_manual_environment(Path(args[1]))
+        if args[0].startswith("--"):
+            check_manual_environment(
+                Path(args[1]), validate=args[0] == "--check-environment"
+            )
         else:
             print(run(args[0], Path(args[1])))
     except EnvironmentRefused as error:
