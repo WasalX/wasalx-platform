@@ -122,6 +122,8 @@ jobs:
           node-version: '24.13.1'
           package-manager-cache: false
       - name: Run Docker smoke with disposable keys
+        env:
+          WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
         run: |
           export DEV_SECRET_STORE_ENCRYPTION_KEY
           DEV_SECRET_STORE_ENCRYPTION_KEY=$(openssl rand -hex 32)

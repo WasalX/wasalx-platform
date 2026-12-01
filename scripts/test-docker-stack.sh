@@ -41,9 +41,13 @@ declare -A smoke_image_references=(
   [workspace-provider]="${qualified_provider_image}"
   [workspace-configurator]="${qualified_configurator_image}"
 )
-export WASALX_SMOKE_IMAGE_IDS="${!smoke_image_references[*]}"
+WASALX_SMOKE_IMAGES=""
+for image_id in "${!smoke_image_references[@]}"; do
+  WASALX_SMOKE_IMAGES+="${image_id}=${smoke_image_references[$image_id]} "
+done
+export WASALX_SMOKE_IMAGES
 node --test tests/installer-dev-recreatability.test.mjs
-unset WASALX_SMOKE_IMAGE_IDS
+unset WASALX_SMOKE_IMAGES
 if [[ "${1:-}" == "--preflight" ]]; then
   exit 0
 fi

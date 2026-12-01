@@ -39,7 +39,7 @@ async function renderCompose(t, project, overlay, profiles = [], interpolate = f
     cwd: repository,
     // Compose probes the Engine at startup even though this local render needs no daemon.
     env: {
-      ...process.env,
+      ...(interpolate ? { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot } : process.env),
       // The Go runtime can emit progress before Compose initializes debug logging.
       ...(observeRunner && {
         GODEBUG: [process.env.GODEBUG, "inittrace=1,schedtrace=1000,scheddetail=0"]
@@ -188,12 +188,11 @@ test("Smoke Compose overlay preserves disposable database settings and private p
   const catalog = JSON.parse(await readFile(new URL("../release/installer-images.json", import.meta.url), "utf8"));
   const active = activeServiceNames(compose);
   const oneShots = oneShotServiceNames(compose, active);
-  const serviceImages = new Map(active.filter(name => services[name].build)
-    .map(name => [services[name].build.dockerfile, services[name].image]));
-  const candidateImages = (process.env.WASALX_SMOKE_IMAGE_IDS ?? "").split(" ").filter(Boolean).map(id => {
-    const entry = catalog.images.find(image => image.id === id);
-    assert.ok(entry, `Smoke image missing from catalog: ${id}`);
-    return { id, reference: serviceImages.get(entry.dockerfile) ?? `wasalx/${id}:fixture` };
+  const candidateImages = (process.env.WASALX_SMOKE_IMAGES ?? "").trim().split(/\s+/u).map(entry => {
+    const [id, reference] = entry.split("=");
+    assert.ok(id && reference, "Docker smoke must supply its image references");
+    assert.ok(catalog.images.some(image => image.id === id), `Smoke image missing from catalog: ${id}`);
+    return { id, reference };
   });
   const candidateSha = "a".repeat(40);
   const candidateTree = "b".repeat(40);
