@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import { fixtureNetwork, fixtureNetworkArgs } from "./support/ci-fixture-network.mjs";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { access } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer as createNetServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs";
 import { pollFor } from "./support/poll-for.mjs";
-import { chromium } from "@playwright/test";
+import { testTls } from "./helpers/meta-simulation-fixture.mjs";
+import { chromium, expect } from "@playwright/test";
+import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
@@ -27,7 +32,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
   const suffix = `${process.pid}-${Date.now()}`;
   const pgName = `wasalx-mt-pg-${suffix}`;
   const redisName = `wasalx-mt-redis-${suffix}`;
-  const resources = { browser: undefined, control: undefined, portal: undefined, identity: undefined, admin: undefined, redis: undefined };
+  const resources = { browser: undefined, control: undefined, portal: undefined, identity: undefined, admin: undefined, redis: undefined, meta: undefined };
   const redisWasPresent = await succeeds("docker", ["image", "inspect", redisImage]);
   const failures = [];
   try {
@@ -66,6 +71,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await seed(resources.admin);
 
     resources.identity = await IdentityServer.start();
+    resources.meta = await startSliceSixMetaProvider();
     const controlPort = process.env.WASALX_E2E_CONTROL_PORT ?? await freePort();
     const portalPort = process.env.WASALX_E2E_PORTAL_PORT ?? await freePort();
     const controlOrigin = `http://127.0.0.1:${controlPort}`;
@@ -73,6 +79,8 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     resources.control = start("control-api", process.execPath, ["services/control-api/dist/cli.js", "serve"], {
       NODE_ENV: "development", PORT: String(controlPort), DATABASE_URL: appUrl, DATABASE_POOL_SIZE: "4",
       WAHA_OPERATOR_DATABASE_URL: appUrl, SECRET_CLEANUP_DATABASE_URL: appUrl, META_GRAPH_VERSION: "v24.0",
+      // Group operations have no recipient; every Graph request here is bound to the loopback provider.
+      META_GRAPH_BASE_URL: resources.meta.origin, NODE_EXTRA_CA_CERTS: resources.meta.ca, WASALX_TEST_RECIPIENT_ALLOWLIST: "*",
       REDIS_URL: redisUrl, WORKER_JOB_JWT_SECRET: "test-worker-secret-value-at-least-32-bytes",
       SECRET_SIDECAR_URL: resources.identity.origin, SECRET_SIDECAR_TOKEN: "test-read-token", SECRET_SIDECAR_WRITE_TOKEN: "test-write-token",
       OIDC_ISSUER: resources.identity.origin, OIDC_AUDIENCE: "wasalx-control-api", OIDC_JWKS_URI: `${resources.identity.origin}/jwks`,
@@ -191,6 +199,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSliceOneRoutes(resources, portalOrigin);
     await assertSignedTeamRoutes(t, resources, portalOrigin);
     await assertSliceFourWorkflowWrites(t, resources, portalOrigin);
+    await assertSignedSliceSixRoutes(t, resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
   } catch (error) {
@@ -202,6 +211,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await stop(resources.portal);
     await stop(resources.control);
     await resources.identity?.close().catch(() => undefined);
+    await resources.meta?.close().catch(error => failures.push(error));
     const cleanup = await Promise.allSettled([redisName, pgName].map(async name => {
       await command("docker", ["rm", "-f", name], true);
       const result = await boundedCommand("docker", ["container", "inspect", name]);
@@ -761,6 +771,479 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
   }
 }
 
+const sliceSixInstance = "32000000-0000-4000-8000-000000000002";
+
+const sliceSixMeta = {
+  connectionId: "85000000-0000-4000-8000-000000000001",
+  groupId: "85000000-0000-4000-8000-000000000002",
+  phoneId: "12025550142",
+  externalGroupId: "12025550143",
+  token: "synthetic-slice-six-meta-credential",
+  oldLink: "https://chat.whatsapp.com/SliceSixOldInvite",
+  newLink: "https://chat.whatsapp.com/SliceSixNewInvite",
+};
+
+async function startSliceSixMetaProvider() {
+  const tls = await testTls("127.0.0.1");
+  const directory = await mkdtemp(join(tmpdir(), "wasalx-slice-six-"));
+  const ca = join(directory, "ca.crt");
+  const calls = [];
+  let inviteLink = sliceSixMeta.oldLink;
+  const server = createHttpsServer({ key: tls.key, cert: tls.cert }, async (request, response) => {
+    try {
+      const path = new URL(request.url, "https://127.0.0.1").pathname;
+      const payload = await body(request);
+      assert.equal(request.headers.authorization, "Bearer " + sliceSixMeta.token);
+      calls.push([request.method, path, payload ? JSON.parse(payload) : null]);
+      if (path === "/v24.0/" + sliceSixMeta.phoneId + "/groups") {
+        return json(response, 200, request.method === "GET" ? { data: [] } : { request_id: "slice-six-create" });
+      }
+      if (path === "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link") {
+        if (request.method === "POST") inviteLink = sliceSixMeta.newLink;
+        return json(response, 200, { invite_link: inviteLink });
+      }
+      return json(response, 404, {});
+    } catch {
+      return json(response, 500, {});
+    }
+  });
+  const close = async () => {
+    if (server.listening) {
+      const closed = once(server, "close");
+      server.close();
+      server.closeAllConnections();
+      await closed;
+    }
+    await rm(directory, { recursive: true, force: true });
+  };
+  try {
+    await writeFile(ca, tls.ca, { mode: 0o600, flag: "wx" });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    return { origin: "https://127.0.0.1:" + server.address().port, ca, calls, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+async function assertSignedGroupProvider(context, admin, meta, origin, csrfToken) {
+  const collection = "/api/connections/" + sliceSixMeta.connectionId + "/meta/groups";
+  const link = collection + "/" + sliceSixMeta.groupId + "/invite-link";
+  const page = await context.newPage();
+  try {
+    await page.goto(origin + "/app");
+    // Invite management is an API surface. Use browser-origin requests through the signed portal session.
+    const request = (path, input) => page.evaluate(async ({ path, input, csrf, key }) => {
+      const response = await fetch(path, input === undefined ? {} : {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-wasalx-csrf": csrf, "idempotency-key": key },
+        body: JSON.stringify(input),
+      });
+      return { status: response.status, cache: response.headers.get("cache-control"), body: await response.json() };
+    }, { path, input, csrf: csrfToken, key: randomUUID() });
+
+    const initial = await request(link);
+    assert.equal(initial.status, 200, "initial invite read: " + (initial.body.error ?? "ok")
+      + " (provider requests: " + meta.calls.length + ")");
+    assert.deepEqual(initial.body, { inviteLink: sliceSixMeta.oldLink });
+    assert.match(initial.cache, /no-store/u);
+
+    const created = await request(collection, { subject: "Slice Six Official Group", joinApprovalMode: "approval_required" });
+    assert.equal(created.status, 202);
+    assert.equal(created.body.requestId, "slice-six-create");
+    assert.equal(created.body.duplicate, false);
+
+    const reset = await request(link + "/reset", {});
+    assert.equal(reset.status, 200, "reset invite: " + (reset.body.error ?? "ok"));
+    assert.equal(reset.body.inviteLink, sliceSixMeta.newLink);
+    assert.equal(reset.body.duplicate, false);
+    assert.match(reset.cache, /no-store/u);
+    assert.deepEqual((await request(link)).body, { inviteLink: sliceSixMeta.newLink });
+    assert.deepEqual(meta.calls, [
+      ["GET", "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link", null],
+      ["GET", "/v24.0/" + sliceSixMeta.phoneId + "/groups", null],
+      ["POST", "/v24.0/" + sliceSixMeta.phoneId + "/groups", {
+        messaging_product: "whatsapp", subject: "Slice Six Official Group", join_approval_mode: "approval_required",
+      }],
+      ["GET", "/v24.0/" + sliceSixMeta.phoneId + "/groups", null],
+      ["POST", "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link", { messaging_product: "whatsapp" }],
+      ["GET", "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link", null],
+    ]);
+    const { rows } = await withConnectionFixtureTenant(admin, client => client.query(`
+      SELECT id,action_type,state FROM meta_group_actions WHERE tenant_id=$1 AND connection_id=$2 ORDER BY action_type
+    `, [tenantB, sliceSixMeta.connectionId]));
+    assert.deepEqual(rows, [
+      { id: created.body.actionId, action_type: "CREATE_GROUP", state: "SUCCEEDED" },
+      { id: reset.body.actionId, action_type: "RESET_INVITE_LINK", state: "SUCCEEDED" },
+    ]);
+  } finally {
+    await page.close();
+  }
+}
+
+async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, redis }, origin) {
+  const actor = "30000000-0000-4000-8000-000000000003";
+  const groups = "/api/groups";
+  const profile = "/api/settings";
+  const defaults = "/api/group-workspace/settings";
+  const groupId = "83000000-0000-4000-8000-000000000201";
+  const binding = groups + "/" + groupId + "/binding";
+  const grants = "/api/group-workspace/groups/" + groupId + "/grants";
+  const grantId = randomUUID();
+  const reset = "/api/connections/" + sliceSixMeta.connectionId + "/meta/groups/" + sliceSixMeta.groupId + "/invite-link/reset";
+  const inbox = "/api/inbox";
+  const groupUpload = inbox + "/group-upload";
+  const historyGroup = "83000000-0000-4000-8000-000000000202";
+  const historyConnection = "83000000-0000-4000-8000-000000000203";
+  const { rows: [{ id: ruleSetId }] } = await withConnectionFixtureTenant(admin, async client => {
+    await client.query(`
+      INSERT INTO whatsapp_groups (id,tenant_id,connection_id,external_group_id,display_name)
+      SELECT ('83000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,$1,$2,
+             'slice-six-'||n||'@example.test','Slice Six Page '||lpad(n::text,3,'0')
+      FROM generate_series(1,201) AS sequence(n)
+    `, [tenantB, connectionB]);
+    await client.query(`
+      INSERT INTO group_workspace_grants (id,tenant_id,whatsapp_group_id,subject_type,subject_external_id,created_by)
+      VALUES ($1,$2,$3,'USER','42',$4)
+    `, [grantId, tenantB, groupId, actor]);
+
+    await client.query("UPDATE tenant_settings SET group_workspace_enabled=true,native_membership_sync_enabled=true WHERE tenant_id=$1", [tenantB]);
+    await client.query("UPDATE zammad_instances SET base_url=$3 WHERE tenant_id=$1 AND id=$2", [tenantB, sliceSixInstance, identity.origin]);
+    await client.query(`
+      INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference)
+      VALUES ($1,$2,'Slice Six History Connection','WAHA','GOWS','WORKING','secret://fixture/history')
+    `, [historyConnection, tenantB]);
+    await client.query(`
+      INSERT INTO provider_sessions (tenant_id,connection_id,opaque_session_id,state,session_storage_reference,ownership_state)
+      VALUES ($1,$2,'slice-six-history','WORKING','session://slice-six-history','ACTIVE')
+    `, [tenantB, historyConnection]);
+    await client.query(`
+      INSERT INTO whatsapp_groups (id,tenant_id,connection_id,external_group_id,display_name)
+      VALUES ($1,$2,$3,'120363000000201@g.us','Slice Six History')
+    `, [historyGroup, tenantB, historyConnection]);
+    await client.query(`
+      INSERT INTO group_workspace_settings (tenant_id,whatsapp_group_id,capture_enabled,enabled_at,retention_days,visibility,updated_by)
+      VALUES ($1,$2,true,'2026-11-28T00:00:00Z',90,'RESTRICTED',$3)
+    `, [tenantB, historyGroup, actor]);
+    await client.query(`
+      INSERT INTO event_inbox (id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status)
+      SELECT ('83100000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid, $1, $2, 'WAHA', 'slice-six-history-'||n,
+             'message.any', '{}', lpad(n::text,64,'0'), 'PROCESSED'
+      FROM generate_series(1,201) AS sequence(n)
+    `, [tenantB, historyConnection]);
+    await client.query(`
+      INSERT INTO normalized_messages (id,tenant_id,event_inbox_id,connection_id,external_message_id,external_group_id,
+        external_participant_id,message_text,provider_timestamp,provider_metadata,processing_status,history_captured_at)
+      SELECT event.id,$1,event.id,$2,event.provider_event_id,'120363000000201@g.us','12025550120@c.us','Slice Six message '||n,
+        '2026-11-28T23:30:00Z'::timestamptz-(201-n)*interval '1 second','{}','COMPLETE','2026-11-28T23:30:00Z'
+      FROM generate_series(1,201) AS sequence(n)
+      JOIN event_inbox event ON event.tenant_id=$1 AND event.connection_id=$2 AND event.provider_event_id='slice-six-history-'||n
+    `, [tenantB, historyConnection]);
+
+    const metaRef = "secret://" + tenantB + "/connections/" + sliceSixMeta.connectionId + "/meta";
+    await client.query(`
+      INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference,disclosure_version)
+      VALUES ($1,$2,'Slice Six Official','META','CLOUD_API','WORKING',$3,'2026-08-09')
+    `, [sliceSixMeta.connectionId, tenantB, metaRef]);
+    await client.query(`
+      INSERT INTO provider_sessions (tenant_id,connection_id,opaque_session_id,state,session_storage_reference,ownership_state)
+      VALUES ($1,$2,$3,'WORKING','meta-cloud://slice-six','ACTIVE')
+    `, [tenantB, sliceSixMeta.connectionId, sliceSixMeta.phoneId]);
+    await client.query(`
+      INSERT INTO whatsapp_groups (id,tenant_id,connection_id,external_group_id,display_name)
+      VALUES ($1,$2,$3,$4,'Existing official group')
+    `, [sliceSixMeta.groupId, tenantB, sliceSixMeta.connectionId, sliceSixMeta.externalGroupId]);
+    return client.query("SELECT id FROM rule_sets WHERE tenant_id=$1 AND name='Case fixture rules'", [tenantB]);
+  });
+
+  for (const role of ["tenant_owner", "tenant_admin", "supervisor", "agent", "auditor"]) {
+    await t.test("slice 6 signed groups and settings for " + role, async roleTest => {
+      await withConnectionFixtureTenant(admin, async client => {
+        const updated = await client.query("UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3",
+          [role, tenantB, actor]);
+        assert.equal(updated.rowCount, 1);
+        if (role !== "auditor") {
+          const projection = await client.query(`
+            UPDATE native_membership_projections
+            SET zammad_instance_id=$3,native_user_id='42',applied_revision=revision,sync_state='READY'
+            WHERE tenant_id=$1 AND user_id=$2 AND role=$4
+          `, [tenantB, actor, sliceSixInstance, role]);
+          assert.equal(projection.rowCount, 1);
+        }
+      });
+      const context = await browser.newContext({ locale: "en", timezoneId: "America/New_York" });
+      try {
+        const login = await context.request.get(origin + "/auth/login?tenant_id=" + tenantB + "&return_to=/app");
+        assert.equal(login.status(), 200);
+        assert.equal(login.url(), origin + "/app");
+        const { value: session } = await portalSession(context, redis, origin);
+        assert.equal(session.tenantId, tenantB);
+        assert.equal(session.role, role);
+
+        const headers = { origin, "x-wasalx-csrf": session.csrfToken };
+        const get = path => context.request.get(origin + path, { maxRedirects: 0 });
+        const write = (method, path, data) => context.request.fetch(origin + path, {
+          method, data,
+          headers: { ...headers, "content-type": "application/json", "idempotency-key": randomUUID() },
+        });
+        const read = async path => {
+          const response = await get(path);
+          assert.equal(response.status(), 200, path);
+          return response.json();
+        };
+        const deny = async (response, path, permission) => {
+          assert.equal(response.status(), 403, path);
+          assert.deepEqual(await response.json(), { error: `Role ${role} lacks ${permission}` }, path);
+        };
+
+        if (role === "tenant_owner") {
+          const before = await read(defaults);
+          const input = {
+            enabled: before.group_workspace_enabled, visibility: before.group_history_default_visibility,
+            retentionDays: before.group_history_default_retention_days === 41 ? 42 : 41, expectedVersion: before.version,
+          };
+          const accepted = await write("PUT", defaults, input);
+          assert.equal(accepted.status(), 200);
+          const saved = {
+            group_workspace_enabled: input.enabled,
+            group_history_default_retention_days: input.retentionDays,
+            group_history_default_visibility: input.visibility,
+            version: before.version + 1,
+          };
+          assert.deepEqual(await accepted.json(), { ...saved, duplicate: false });
+          const stale = await write("PUT", defaults, { ...input, retentionDays: 43 });
+          assert.equal(stale.status(), 409);
+          assert.match((await stale.json()).error, /settings changed/u);
+          for (const retentionDays of [0, 3651]) {
+            const rejected = await write("PUT", defaults, { ...input, retentionDays, expectedVersion: saved.version });
+            assert.equal(rejected.status(), 400, "retentionDays=" + retentionDays);
+            assert.match((await rejected.json()).error, /retentionDays is invalid/u);
+          }
+          assert.deepEqual(await read(defaults), saved);
+        }
+
+        if (role !== "auditor") {
+          await assertSignedGroupHistory({ admin, context, identity, role, write, groupId: historyGroup, actor, origin });
+        }
+        if (role === "tenant_owner") {
+          return;
+        }
+
+        const effects = () => tenantWriteEvidence(admin, [
+          "tenant_settings", "group_bindings", "group_workspace_grants", "meta_group_actions", "audit_events",
+        ]);
+        const before = await effects();
+        for (const path of [profile, defaults]) {
+          await deny(await write("PUT", path, { expectedVersion: 1 }), path, "settings:write");
+          if (role === "agent") await deny(await get(path), path, "settings:read");
+        }
+        if (role !== "tenant_admin") {
+          for (const [method, path, data] of [
+            ["POST", grants, { subjectType: "TEAM", subjectExternalId: "2" }],
+            ["DELETE", grants + "/" + grantId, undefined],
+            ["POST", groups + "/" + groupId + "/toggle", { enabled: false, expectedRevision: 1 }],
+            ["POST", groups + "/bulk-toggle", { enabled: false, ids: [groupId], expectedRevisions: { [groupId]: 1 } }],
+            ["POST", reset, {}],
+          ]) {
+            await deny(await write(method, path, data), path, "group:write");
+          }
+        }
+        if (role === "auditor") {
+          const target = { group_id: groupId };
+          const message = { ...target, message_id: randomUUID() };
+          const action = { ...message, request_token: randomUUID() };
+          const receipt = { ...target, operation_id: randomUUID(), kind: "SEND", action: "LOOKUP" };
+          for (const [operation, input] of [
+            ["GROUP_CHECK", target],
+            ["GROUP_LIST", { scope: "ALL" }],
+            ["GROUP_SHOW", target],
+            ["GROUP_MESSAGES", target],
+            ["GROUP_CONTEXT", message],
+            ["GROUP_PARTICIPANTS", { ...target, query: "" }],
+            ["GROUP_TICKETS", { ...target, state: "ALL" }],
+            ["GROUP_TEAMS", {}],
+            ["GROUP_READ", message],
+            ["GROUP_SEND", { ...target, request_token: randomUUID(), message: "Denied group message" }],
+            ["GROUP_REACTION", { ...action, emoji: "👍" }],
+            ["GROUP_CREATE_TICKET", { ...action, title: "Denied group ticket", target_group_id: "42" }],
+            ["GROUP_LINK_TICKET", { ...action, ticket_number: "1042" }],
+            ["GROUP_REPAIR_TICKET_LINK", { ...message, operation_id: randomUUID(), kind: "LINK" }],
+            ["GROUP_RECEIPT", receipt],
+            ["GROUP_TICKET_RECEIPT", { ...receipt, ...message, kind: "LINK" }],
+            ["GROUP_REMOVE_UPLOAD", { ...target, upload_cache_id: randomUUID(), upload_store_id: "42" }],
+          ]) {
+            await deny(await write("POST", inbox, { operation, input }), operation, "ticket:read");
+          }
+          await deny(await write("POST", inbox + "/group-media", { group_id: groupId, message_id: randomUUID() }),
+            "GROUP_MEDIA", "ticket:read");
+          await deny(await context.request.post(origin + groupUpload, {
+            headers, multipart: {
+              group_id: groupId, upload_cache_id: randomUUID(),
+              files: { name: "fixture.txt", mimeType: "text/plain", buffer: Buffer.from("Synthetic attachment") },
+            },
+          }), "GROUP_UPLOAD", "ticket:write");
+        }
+        assert.deepEqual(await effects(), before, role + " denial wrote tenant state");
+
+        if (role === "tenant_admin") {
+          const path = groups + "?q=Slice+Six+Page";
+          const first = await read(path + "&limit=200");
+          assert.deepEqual(first.map(({ display_name }) => display_name),
+            Array.from({ length: 200 }, (_, index) => "Slice Six Page " + String(index + 1).padStart(3, "0")));
+          const next = await read(path + "&limit=200&after=" + first.at(-1).id);
+          assert.deepEqual(next.map(({ id, display_name }) => [id, display_name]), [[groupId, "Slice Six Page 201"]]);
+          assert.deepEqual(await read(path + "&limit=200&after=" + groupId), []);
+          assert.equal((await get(path + "&limit=201")).status(), 400);
+          assert.equal((await get(groups + "?q=" + "x".repeat(161))).status(), 400);
+
+          const readback = await read(binding);
+          const input = {
+            ruleSetId, zammadGroupId: "2", acknowledgementTemplate: "Case {{reference}}", agentPrefix: "Agent:",
+            state: "DRAFT", expectedRevision: Number(readback.binding_revision ?? 0),
+          };
+          const names = ["Slice Six saved binding", "Slice Six competing binding"];
+          const results = await Promise.all(names.map(displayName => write("PUT", binding, { ...input, displayName })));
+          assert.deepEqual(results.map(result => result.status()).sort(), [200, 409]);
+          const winner = results.findIndex(result => result.status() === 200);
+          const saved = await read(binding);
+          assert.equal(Number(saved.binding_revision), input.expectedRevision + 1);
+          assert.equal(saved.display_name, names[winner]);
+          assert.equal((await results[winner].json()).revision, input.expectedRevision + 1);
+          assert.match((await results[1 - winner].json()).error, /configuration changed/u);
+          await roleTest.test("signed tenant administrator cannot write mailbox settings", async () => {
+            const deniedMailbox = await write("POST", inbox, {
+              operation: "MAILBOX_SAVE", input: { mailbox_id: "42", expected_version: "1", operation_id: randomUUID() },
+            });
+            assert.equal(deniedMailbox.status(), 403);
+            assert.match((await deniedMailbox.json()).error, /Customer email administration is unavailable/u);
+          });
+          await assertSignedGroupProvider(context, admin, meta, origin, session.csrfToken);
+        }
+
+        if (role === "agent") {
+          const malformed = await context.request.post(origin + groupUpload, {
+            headers, multipart: { group_id: groupId, upload_cache_id: randomUUID() },
+          });
+          assert.equal(malformed.status(), 400);
+          assert.deepEqual(await malformed.json(), { error: "Choose one supported file up to 50 MB" });
+        }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+}
+
+async function assertSignedGroupHistory({ admin, context, identity, role, write, groupId, actor, origin }) {
+  const groupAdmin = role === "tenant_owner" || role === "tenant_admin";
+  const inbox = (operation, input = {}) => write("POST", "/api/inbox", { operation, input });
+  const claims = { tenantId: tenantB, instanceId: sliceSixInstance, userId: "42", groupIds: [], groupAdmin };
+  let previousQuery = Promise.resolve();
+  const withTenant = (scope, run) => {
+    assert.equal(scope, tenantB);
+    const query = previousQuery.then(() => withConnectionFixtureTenant(admin, async client => {
+      await client.query("SET LOCAL ROLE wasalx_app");
+      return run(client);
+    }));
+    previousQuery = query.then(() => undefined, () => undefined);
+    return query;
+  };
+  const groups = new ZammadGroupWorkspaceController({
+    withTenant,
+    rows: (scope, sql, params) => withTenant(scope, async client => (await client.query(sql, params)).rows),
+  }, { verify: async () => claims }, { wake: async () => assert.fail("A revoked send woke delivery") });
+  identity.workspace = async ({ operation, input }) => {
+    switch (operation) {
+      case "GROUP_LIST":
+        return groups.groups("fixture", undefined, input.after, input.limit, input.scope, input.selected);
+      case "GROUP_SHOW": {
+        const page = await groups.groups("fixture", undefined, undefined, "1", "ALL", input.group_id);
+        assert.equal(page.items[0]?.id, input.group_id);
+        return page.items[0];
+      }
+      case "GROUP_MESSAGES": {
+        assert.ok(Object.keys(input).every(key => ["group_id", "before"].includes(key)));
+        const rows = await groups.messages("fixture", input.group_id, input.before, "51");
+        const items = rows.slice(0, 50);
+        return { items, next_cursor: rows.length > 50 ? items.at(-1).id : null };
+      }
+      case "GROUP_TICKETS":
+        return { items: [], next_cursor: null };
+      case "GROUP_CHECK":
+        return { allowed: true };
+      case "GROUP_SEND":
+        return groups.send("fixture", "group-workspace:42:" + input.request_token, input.group_id,
+          { message: input.message, agentDisplayName: "Synthetic Agent" });
+      default:
+        assert.fail("Unexpected native group operation: " + operation);
+    }
+  };
+  let grant;
+  try {
+    const zero = await inbox("GROUP_LIST", { scope: "ALL" });
+    assert.equal(zero.status(), 200);
+    assert.deepEqual((await zero.json()).items.map(({ id, access_scope }) => [id, access_scope]),
+      groupAdmin ? [[groupId, "UNASSIGNED"]] : [], role + " with zero grants");
+
+    ({ rows: [grant] } = await withConnectionFixtureTenant(admin, client => client.query(`
+      INSERT INTO group_workspace_grants (tenant_id,whatsapp_group_id,subject_type,subject_external_id,created_by)
+      VALUES ($1,$2,'USER','42',$3) RETURNING id
+    `, [tenantB, groupId, actor])));
+    const granted = await inbox("GROUP_LIST", { scope: "ALL" });
+    assert.equal(granted.status(), 200);
+    assert.deepEqual((await granted.json()).items.map(({ id, access_scope }) => [id, access_scope]), [[groupId, "MY"]]);
+
+    const texts = [];
+    let before;
+    for (const count of [50, 50, 50, 50, 1]) {
+      const result = await inbox("GROUP_MESSAGES", { group_id: groupId, ...(before ? { before } : {}) });
+      assert.equal(result.status(), 200, role + " history page");
+      const { items, next_cursor } = await result.json();
+      assert.equal(items.length, count);
+      texts.push(...items.map(({ message_text }) => message_text));
+      assert.equal(next_cursor, count < 50 ? null : items.at(-1).id);
+      before = next_cursor;
+    }
+    assert.deepEqual(texts, Array.from({ length: 201 }, (_, index) => "Slice Six message " + (201 - index)));
+
+    if (role === "tenant_admin") {
+      const page = await context.newPage();
+      try {
+        const displayed = new Intl.DateTimeFormat("en", {
+          dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York",
+        }).format(new Date("2026-11-28T23:30:00.000Z"));
+        await page.goto(origin + "/app?view=inbox&workspace=groups&group=" + groupId);
+        const message = page.getByRole("region", { name: "Group history" }).getByRole("listitem")
+          .filter({ hasText: "Slice Six message 201" });
+        await expect(message.locator("time")).toHaveAttribute("datetime", "2026-11-28T23:30:00.000Z");
+        await expect(message.locator("time")).toHaveText(displayed);
+      } finally {
+        await page.close();
+      }
+    }
+
+    if (role === "agent") {
+      const readEffects = () => tenantWriteEvidence(admin, ["delivery_outbox", "group_workspace_operation_receipts"]);
+      const before = await readEffects();
+      const prepared = { group_id: groupId, request_token: randomUUID(), message: "Prepared before revocation" };
+      const removed = await withConnectionFixtureTenant(admin, client =>
+        client.query("DELETE FROM group_workspace_grants WHERE tenant_id=$1 AND id=$2", [tenantB, grant.id]));
+      assert.equal(removed.rowCount, 1);
+      grant = undefined;
+      const stale = await inbox("GROUP_SEND", prepared);
+      assert.equal(stale.status(), 403);
+      assert.deepEqual(await stale.json(), { error: "Group access is unavailable", code: "GROUP_ACCESS_DENIED", group_id: groupId });
+      assert.deepEqual(await readEffects(), before);
+    }
+  } finally {
+    identity.workspace = undefined;
+    await previousQuery;
+    if (grant) await withConnectionFixtureTenant(admin, client =>
+      client.query("DELETE FROM group_workspace_grants WHERE tenant_id=$1 AND id=$2", [tenantB, grant.id]));
+  }
+}
+
 async function withConnectionFixtureTenant(admin, run) {
   await admin.query("BEGIN");
   try {
@@ -1112,12 +1595,35 @@ class IdentityServer {
     if (url.pathname === "/jwks") return json(response, 200, { keys: [this.jwk] });
     if (url.pathname === "/v1/resolve" && request.method === "POST") {
       const { reference } = JSON.parse(await body(request));
+      if (reference === "secret://" + tenantB + "/connections/" + sliceSixMeta.connectionId + "/meta") {
+        return json(response, 200, { accessToken: sliceSixMeta.token });
+      }
       if (reference !== `secret://tenants/${tenantB}/zammad/service`) return json(response, 404, {});
       return json(response, 200, {
         instance_id: "32000000-0000-4000-8000-000000000002",
         jwt_secret: "synthetic-zammad-signing-fixture-value",
         token: "synthetic-zammad-catalog-token",
       });
+    }
+
+    if (this.workspace && url.pathname === "/api/v1/wasalx/portal-workspace" && request.method === "POST") {
+      assert.equal(request.headers.authorization, "Token token=synthetic-zammad-catalog-token");
+      const envelope = await body(request);
+      const message = JSON.parse(envelope);
+      assert.equal(message.purpose, "wasalx.portal-workspace.v1");
+      assert.equal(message.tenant_id, tenantB);
+      assert.equal(message.instance_id, sliceSixInstance);
+      assert.equal(message.actor.subject, "subject-two-workspaces");
+      assert.equal(message.actor.native_user_id, "42");
+      const signed = [message.purpose, "POST", url.pathname, request.headers["x-wasalx-timestamp"], envelope].join("\n");
+      assert.equal(request.headers["x-wasalx-signature"],
+        createHmac("sha256", "synthetic-zammad-signing-fixture-value").update(signed).digest("hex"));
+      try {
+        return json(response, 200, await this.workspace(message));
+      } catch (error) {
+        if (error.getStatus?.() !== 404) throw error;
+        return json(response, 403, { code: "GROUP_ACCESS_DENIED", group_id: message.input.group_id });
+      }
     }
     if (url.pathname.startsWith("/api/v1/")) {
       if (request.method !== "GET" || request.headers.authorization !== "Token token=synthetic-zammad-catalog-token") {

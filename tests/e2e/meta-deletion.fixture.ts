@@ -14,13 +14,22 @@ export function registerUnavailableDeletionReceipt(locale: Locale, role: string)
       return route.fulfill({ json: { state: "UNAVAILABLE" } });
     });
 
-    for (const [fragment, expectedLookups] of [["invalid-code", []], [code, [{ code }]]] as const) {
-      await page.goto("about:blank");
-      await page.goto("/privacy/meta-deletion#" + fragment);
-      await expect(page.getByRole("heading", { name: copy["platform.deletion.state.UNAVAILABLE"], exact: true })).toBeVisible();
-      await expect(page.getByRole("alert")).toHaveCount(0);
-      await expect(page).toHaveURL(/\/privacy\/meta-deletion$/u);
-      expect(lookups).toEqual(expectedLookups);
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      lookups.length = 0;
+      const visibleStates: string[] = [];
+      for (const [fragment, expectedLookups] of [["invalid-code", []], [code, [{ code }]]] as const) {
+        await page.goto("about:blank");
+        await page.goto("/privacy/meta-deletion#" + fragment);
+        const main = page.getByRole("main");
+        await expect(main.getByRole("heading", { name: copy["platform.deletion.state.UNAVAILABLE"], exact: true })).toBeVisible();
+        await expect(main.getByRole("alert")).toHaveCount(0);
+        await expect(page).toHaveURL(/\/privacy\/meta-deletion$/u);
+        expect(lookups).toEqual(expectedLookups);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        visibleStates.push(await main.innerText());
+      }
+      expect(visibleStates[1]).toBe(visibleStates[0]);
     }
   });
 }

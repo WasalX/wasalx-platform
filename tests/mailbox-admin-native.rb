@@ -154,6 +154,34 @@ UserInfo.with_user_id(actor.id) do
       assert.call(response.media_type == 'application/json', "Signed portal #{operation} returned non-JSON (HTTP #{response.status})")
       [response.status, JSON.parse(response.body)]
     end
+
+    # Read the native list through the same signed route used by the tenant administrator.
+    previous_role = owner.portal_role
+    begin
+      owner.update!(portal_role: 'tenant_admin')
+      code, shown_mailbox = portal.call('MAILBOX_SHOW', { mailbox_id: id.to_s })
+      assert.call(code == 200 && shown_mailbox.dig('config', 'team_id') == group.id.to_s, 'tenant administrator mailbox read did not return the selected team')
+      now = Time.utc(2026, 11, 28, 23, 30)
+      Channel.insert_all!(Array.new(201) do
+        { area: 'Email::Account', active: false, group_id: group.id, options: {}, preferences: {},
+          created_by_id: actor.id, updated_by_id: actor.id, created_at: now, updated_at: now }
+      end)
+      expected_ids = Channel.where(area: 'Email::Account').order(:id).pluck(:id).map(&:to_s)
+      actual_ids = []
+      cursor = nil
+      expected_ids.each_slice(100) do |expected|
+        code, listing = portal.call('MAILBOX_LIST', cursor ? { before: cursor } : {})
+        assert.call(code == 200, 'signed mailbox page failed')
+        ids = listing.fetch('items').map { |row| row.fetch('id') }
+        assert.call(ids == expected, 'signed mailbox page dropped or reordered a channel')
+        actual_ids.concat(ids)
+        cursor = listing['next_cursor']
+        assert.call(cursor == (actual_ids.size < expected_ids.size ? expected.last : nil), 'signed mailbox cursor crossed its page')
+      end
+      assert.call(actual_ids[200] == expected_ids[200] && actual_ids.size == expected_ids.size, 'signed mailbox row 201 missing')
+    ensure
+      owner.update!(portal_role: previous_role)
+    end
     customer = ticket = expected_sender = nil
     Transaction.execute do
     customer = User.create!(login: "paused-mail-#{SecureRandom.hex(6)}", email: "customer-#{SecureRandom.hex(6)}@example.test",
@@ -211,6 +239,29 @@ UserInfo.with_user_id(actor.id) do
     code, created = portal.call('CREATE_TICKET', create.merge(operation_id: SecureRandom.uuid))
     assert.call(code == 200 && Ticket::Article.find(created.fetch('article_id')).preferences['email_address_id'] == expected_sender.id,
       'restored new email did not preserve native exact sender metadata')
+
+    # Run the installed native parser with the activated channel's receiving team.
+    message_id = "slice-six-#{SecureRandom.uuid}@example.test"
+    raw = [
+      "From: #{customer.email}",
+      "To: #{config.fetch('email')}",
+      'Date: Sat, 28 Nov 2026 23:30:00 +0000',
+      "Message-ID: <#{message_id}>",
+      'Subject: Synthetic inbox receiving-team proof',
+      'Content-Type: text/plain; charset=UTF-8',
+      '',
+      'A request received by the selected team.',
+    ].join("\r\n")
+    received, article = Channel::EmailParser.new.process(Channel.find(id), raw)
+    code, mailbox_readback = portal.call('MAILBOX_SHOW', { mailbox_id: id.to_s })
+    assert.call(code == 200 && mailbox_readback['active'] && mailbox_readback.dig('config', 'team_id') == group.id.to_s,
+      'signed mailbox readback did not retain the activated team')
+    assert.call(received.reload.group_id == group.id && article.reload.ticket_id == received.id &&
+      article.body.include?('A request received by the selected team.'), 'native inbound mail landed outside its selected team')
+    code, signed_ticket = portal.call('SHOW', { ticket_id: received.id.to_s })
+    assert.call(code == 200 && signed_ticket['id'] == received.id.to_s &&
+      signed_ticket['channel'] == 'email' && signed_ticket['team_id'] == group.id.to_s,
+      'signed inbox cannot read back the received email ticket in the configured team')
     # Outer transaction rolls back; no outbound after-commit job can escape.
 
     mandatory = Channel::Driver::Smtp.new.build_smtp_params({ host: host, port: 587, ssl: false, ssl_verify: true, openssl_verify_mode: 'peer', wasalx_require_starttls: true })
