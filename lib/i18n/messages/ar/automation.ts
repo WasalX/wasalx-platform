@@ -610,6 +610,7 @@ export const arabicAutomationMessages = {
   "routing.errors.unavailable": "توجيه العملاء غير متاح.",
   "routing.errors.externalDisabled": "اتصالات مصادر البيانات غير مفعلة لمساحة العمل هذه.",
   "routing.errors.create": "تعذر إنشاء مسودة التوجيه.",
+  "routing.errors.rejectedClient": "العميل {client} غير صالح. صحّح حقوله وقيم المطابقة، ثم أنشئ المسودة مرة أخرى.",
   "routing.errors.activate": "تعذر تفعيل إصدار التوجيه.",
   "routing.errors.copy": "تعذر نسخ نقطة نهاية webhook. اسمح لهذا الموقع بالوصول إلى الحافظة ثم أعد المحاولة.",
   "routing.errors.raw": "نص التوجيه غير صالح. صحّحه، أو حمّل الحقول الحالية للبدء من جديد.",

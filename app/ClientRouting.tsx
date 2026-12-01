@@ -7,6 +7,7 @@ import { formatDateTime as formatLocalizedDateTime, formatNumber } from "../lib/
 import { createLatestRequestFence, operatorResponseFailure } from "../lib/operator-ui";
 import { localizedUiError, normalizeUiErrorCode, type UiErrorCode } from "../lib/ui-error";
 import {
+  ClientRoutingRowError,
   parseClientRouting,
   type ClientRoutingDefinition,
 } from "../packages/core/src/client-routing";
@@ -543,7 +544,9 @@ export function ClientRouting({
       // Show the draft that was just created so it can be reviewed and activated.
       if (typeof created.id === "string") setSelectedId(created.id);
     } catch (problem) {
-      setError(message(problem, t("routing.errors.create"), locale));
+      setError(problem instanceof ClientRoutingRowError
+        ? t("routing.errors.rejectedClient", { client: isolate(problem.clientId) })
+        : message(problem, t("routing.errors.create"), locale));
     } finally {
       setBusy(false);
     }

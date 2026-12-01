@@ -22,7 +22,10 @@ failures or a registry command deadline. The immutable image push also retries
 the exact Docker error "unknown blob" within that same limit, logging each
 failed push attempt and its output. The first read-back after the push also
 retries Docker's missing-manifest error for the exact published digest with the
-same 10 and 20 second backoff. Each read-back call has its own timeout.
+same 10 and 20 second backoff, with a 20-second timeout per read.
+The Prometheus publication build has seven minutes for all build attempts and
+backoff. Each Cosign sign or attest command has one minute for its attempts and
+backoff. The existing publication job caps still apply.
 Immediately after uploading the Cosign signature and attestation, verification
 uses the same backoff for Cosign's
 `no valid bundles exist in registry` response. If verification fails, the
