@@ -26,6 +26,62 @@ const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
 
+test("every hosted job queues in one of the platform's 13 slots", async () => {
+  const directory = ".github/workflows";
+  const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  const slots = new Set();
+  const workflows = new Map(await Promise.all(files.map(async file => [file, parse(await read(join(directory, file)))])));
+  const jobSlots = new Map();
+  for (const [file, workflow] of workflows) {
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      const name = file + ":" + id;
+      assert(job.concurrency, name + " must have a job-level slot");
+      const { group, queue, "cancel-in-progress": cancel } = job.concurrency;
+      assert.equal(queue, "max", name);
+      assert.equal(cancel, false, name);
+      assert.equal(typeof group, "string", name);
+      const fixed = /^wasalx-slot-(\d{2})$/u.exec(group);
+      const matrix = /^wasalx-slot-\$\{\{ fromJSON\('(\["\d{2}"(?:,"\d{2}")*\])'\)\[strategy\.job-index\] \|\| '(\d{2})' \}\}$/u.exec(group);
+      assert(fixed || (matrix && job.strategy?.matrix), name + " must use a fixed slot or a bounded matrix slot list");
+      const assigned = fixed ? [fixed[1]] : [...JSON.parse(matrix[1]), matrix[2]];
+      jobSlots.set(name, assigned);
+      for (const slot of assigned) {
+        assert(Number(slot) >= 1 && Number(slot) <= 13, name + " uses out-of-range slot " + slot);
+        slots.add(slot);
+      }
+    }
+  }
+  assert.equal(slots.size, 13);
+  for (const [file, workflow] of workflows) {
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      if (!job.uses?.startsWith("./.github/workflows/")) continue;
+      const called = posix.basename(job.uses);
+      for (const child of Object.keys(workflows.get(called).jobs)) {
+        const held = jobSlots.get(file + ":" + id);
+        assert(!jobSlots.get(called + ":" + child).some(slot => held.includes(slot)),
+          file + ":" + id + " holds a slot required by " + called + ":" + child);
+      }
+    }
+  }
+});
+
+test("workflow concurrency supersedes only runs of the same pull request", async () => {
+  const directory = ".github/workflows";
+  const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  for (const file of files) {
+    const { concurrency } = parse(await read(join(directory, file)));
+    if (file === "privacy.yml") {
+      assert.deepEqual(concurrency, { group: "privacy-${{ github.run_id }}", "cancel-in-progress": false });
+      continue;
+    }
+    const workflow = file.replace(/\.ya?ml$/u, "");
+    assert.deepEqual(concurrency, {
+      group: "wasalx-run-" + workflow + "-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
+      "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }, file);
+  }
+});
+
 function runsFile(text, file, option) {
   return commands(text).some(command => {
     let w = words(command);
