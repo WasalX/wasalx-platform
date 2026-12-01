@@ -1005,9 +1005,13 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           };
           const accepted = await write("PUT", defaults, input);
           assert.equal(accepted.status(), 200);
-          const saved = await accepted.json();
-          assert.equal(saved.group_history_default_retention_days, input.retentionDays);
-          assert.equal(saved.version, before.version + 1);
+          const saved = {
+            group_workspace_enabled: input.enabled,
+            group_history_default_retention_days: input.retentionDays,
+            group_history_default_visibility: input.visibility,
+            version: before.version + 1,
+          };
+          assert.deepEqual(await accepted.json(), { ...saved, duplicate: false });
           const stale = await write("PUT", defaults, { ...input, retentionDays: 43 });
           assert.equal(stale.status(), 409);
           assert.match((await stale.json()).error, /settings changed/u);
