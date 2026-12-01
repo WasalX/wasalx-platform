@@ -242,3 +242,58 @@ test('native sign-in remains usable without appearance JavaScript', async ({ bro
     await expect(page.locator('[role="alert"]')).toBeVisible();
   } finally { await context.close(); }
 });
+
+test('native password recovery delivers one reset link and signs in with the new password', async ({ page }) => {
+  const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
+  const actor = fixtures.recovery;
+  const recipient = actor.username + '@example.test';
+  const callback = 'http://127.0.0.1:4173/';
+  const authorize = (state: string) => {
+    const challenge = createHash('sha256').update(randomBytes(32)).digest('base64url');
+    const query = new URLSearchParams({ client_id: 'wasalx-portal', redirect_uri: callback, response_type: 'code',
+      scope: 'openid', ui_locales: 'en', code_challenge: challenge, code_challenge_method: 'S256', prompt: 'login', state });
+    return base + '/realms/signin-review/protocol/openid-connect/auth?' + query;
+  };
+
+  await page.goto(authorize('recovery-request'));
+  await page.getByRole('link', { name: 'Forgot password?', exact: true }).click();
+  await page.locator('#username').fill(actor.username);
+  await page.locator('#kc-reset-password-form #kc-form-buttons').click();
+  await expect(page.getByText('If this account is eligible for recovery and delivery succeeds, reset instructions will arrive shortly.', { exact: true })).toBeVisible();
+
+  const mail = await readFile(process.env.WASALX_AUTH_TEST_RECOVERY_MAIL!, 'utf8');
+  const accepted = mail.trim().split('\n').map(line => JSON.parse(line)).filter(row => row.type === 'accepted');
+  expect(accepted.map(row => row.recipients)).toEqual([[recipient]]);
+  const raw: string = Buffer.from(accepted[0].bytesBase64, 'base64').toString('utf8');
+  const plain = raw.split(/\r?\n--/u).find(part => /^Content-Type: text\/plain\b/imu.test(part));
+  expect(Boolean(plain), 'reset email contains a plain-text part').toBe(true);
+  const [headers, ...parts] = plain!.split(/\r?\n\r?\n/u);
+  const payload = parts.join('\n\n');
+  const message = /^Content-Transfer-Encoding: base64\b/imu.test(headers!)
+    ? Buffer.from(payload, 'base64').toString('utf8')
+    : payload.replace(/=\r?\n/gu, '').replace(/=([0-9a-f]{2})/giu, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  const link = message.match(/https?:\/\/[^\s<>"]+\/realms\/signin-review\/login-actions\/action-token\?[^\s<>"]+/u)?.[0];
+  expect(Boolean(link), 'reset email contains the action link').toBe(true);
+  const action = new URL(link!);
+  expect(action.origin).toBe(base);
+  expect(action.searchParams.has('key')).toBe(true);
+
+  await page.goto(action.href);
+  const password = 'Qa9!' + randomBytes(24).toString('hex');
+  await page.locator('#password-new').fill(password);
+  await page.locator('#password-confirm').fill(password);
+  await page.locator('#kc-passwd-update-form #kc-submit').click();
+  await expect(page.locator('#password-new')).toHaveCount(0);
+
+  await page.context().clearCookies();
+  await page.goto(authorize('recovery-completed-signin'));
+  await page.locator('#username').fill(actor.username);
+  await page.locator('#password').fill(password);
+  const authorization = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === new URL(callback).origin && url.searchParams.has('code')
+      && url.searchParams.get('state') === 'recovery-completed-signin';
+  });
+  await page.locator('#kc-login').click();
+  expect((await authorization).status()).toBe(200);
+});
