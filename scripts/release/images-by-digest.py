@@ -786,6 +786,7 @@ def build(image, output, cache="off"):
             "docker",
             "buildx",
             "build",
+            "--progress=plain",
             "--platform",
             "linux/amd64",
             "--output",
@@ -814,6 +815,7 @@ def build(image, output, cache="off"):
             "io.wasalx.source.tree=" + tree,
             str(context),
             capture_stdout=False,
+            retry_go_proxy=cache == "write",
         )
         inspection = inspect_image(reference, row, commit, tree, directory, licenses)
         if image == "foundation-postgres":
@@ -1089,7 +1091,7 @@ def publish(receipt_path):
     }
     predicate_path = str(receipt_path) + ".predicate.json"
     write(predicate_path, predicate)
-    registry_output("cosign", "sign", "--yes", reference)
+    registry_output("cosign", "sign", "--yes", reference, retry_actions_oidc=True)
     registry_output(
         "cosign",
         "attest",
@@ -1099,6 +1101,7 @@ def publish(receipt_path):
         "--predicate",
         predicate_path,
         reference,
+        retry_actions_oidc=True,
     )
     verify_signatures(reference, retry_missing_bundle=True)
     pull(reference)

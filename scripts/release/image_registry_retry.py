@@ -25,6 +25,18 @@ MISSING_BUNDLE = re.compile(
     r"(?:error(?: during command execution)?: )?no valid bundles exist in registry",
     re.IGNORECASE,
 )
+ACTIONS_OIDC_STATUS = re.compile(
+    r"\bidentity token request to provider github-actions failed with status ([1-5]\d{2})\b"
+)
+BUILDKIT_FAILED_STEP = re.compile(
+    r'^#(\d+) ERROR: process "[^\n]+" did not complete successfully: exit code: [1-9]\d*$',
+    re.MULTILINE,
+)
+GO_PROXY_ERROR = re.compile(
+    r"\breading https://proxy\.golang\.org/\S+: ([45]\d{2})\b"
+    r'|\b(?:Get|read) "https://proxy\.golang\.org/[^"\s]+": '
+    r"stream error: stream ID \d+; INTERNAL_ERROR; received from peer\b"
+)
 TERMINAL = re.compile(
     HTTP_STATUS + r"(?:400|401|403|404|405|409|422)\b"
     r"|\b(?:unauthorized|denied|forbidden|authentication required|invalid credentials|manifest unknown|"
@@ -47,6 +59,8 @@ def registry_output(
     retry_unknown_blob=False,
     retry_missing_manifest=False,
     retry_missing_bundle=False,
+    retry_actions_oidc=False,
+    retry_go_proxy=False,
     report_failure=None,
 ):
     """Use the failure callback in place of printing CLI diagnostics."""
@@ -61,6 +75,10 @@ def registry_output(
             )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             diagnostic = (error.stderr or b"").decode("utf-8", errors="replace")
+            reason = last_diagnostic(error.stderr)
+            oidc_status = (
+                ACTIONS_OIDC_STATUS.search(reason) if retry_actions_oidc else None
+            )
             if report_failure is not None:
                 report_failure(attempt + 1, error)
             else:
@@ -71,30 +89,67 @@ def registry_output(
                     )
                     if error.stdout:
                         sys.stderr.write(error.stdout.decode("utf-8", errors="replace"))
-                if diagnostic:
+                if oidc_status:
+                    print(
+                        f"Actions OIDC identity token request failed with HTTP {oidc_status[1]}.",
+                        file=sys.stderr,
+                    )
+                elif diagnostic:
                     sys.stderr.write(diagnostic)
-            reason = last_diagnostic(error.stderr)
-            unknown_blob = retry_unknown_blob and diagnostic.strip() == "unknown blob"
+            if attempt == len(delays) or (
+                isinstance(error, subprocess.CalledProcessError) and error.returncode <= 0
+            ):
+                raise
+            stripped = diagnostic.strip()
+            unknown_blob = retry_unknown_blob and stripped == "unknown blob"
             manifest = (
-                MISSING_MANIFEST.fullmatch(diagnostic.strip())
-                if retry_missing_manifest
-                else None
+                MISSING_MANIFEST.fullmatch(stripped) if retry_missing_manifest else None
             )
-            missing_manifest = manifest is not None and (
-                f"{manifest[1]}/{manifest[2]}@{manifest[3]}" == command[-1]
+            missing_manifest = retry_missing_manifest and (
+                stripped == f"ERROR: {command[-1]}: not found"
+                or (
+                    manifest is not None
+                    and f"{manifest[1]}/{manifest[2]}@{manifest[3]}" == command[-1]
+                )
             )
             missing_bundle = retry_missing_bundle and MISSING_BUNDLE.fullmatch(reason)
-            if attempt == len(delays) or TERMINAL.search(diagnostic):
-                raise
-            if not isinstance(error, subprocess.TimeoutExpired) and (
-                error.returncode <= 0
-                or not (
+            go_proxy = False
+            failed_steps = (
+                BUILDKIT_FAILED_STEP.findall(diagnostic) if retry_go_proxy else []
+            )
+            if len(failed_steps) == 1:
+                # BuildKit repeats the command and Dockerfile after the failure.
+                # Classify only output produced by the failed RUN step.
+                step_output = "\n".join(
+                    re.findall(
+                        rf"^#{failed_steps[0]} \d+(?:\.\d+)? (.+)$",
+                        diagnostic,
+                        re.MULTILINE,
+                    )
+                )
+                proxy_errors = GO_PROXY_ERROR.findall(step_output)
+                go_proxy = (
+                    bool(proxy_errors)
+                    and all(not status.startswith("4") for status in proxy_errors)
+                    and not TERMINAL.search(step_output)
+                    and "SECURITY ERROR" not in step_output
+                )
+            if oidc_status:
+                transient = oidc_status[1].startswith("5")
+            elif go_proxy:
+                transient = True
+            elif TERMINAL.search(diagnostic):
+                transient = False
+            elif isinstance(error, subprocess.TimeoutExpired):
+                transient = True
+            else:
+                transient = (
                     unknown_blob
                     or missing_manifest
                     or missing_bundle
                     or TRANSIENT.search(reason)
                 )
-            ):
+            if not transient:
                 raise
             if report_failure is None:
                 failure = f"Transient registry transport failure in {command[0]}"
@@ -104,6 +159,10 @@ def registry_output(
                     failure = "Published image manifest is not yet visible"
                 elif missing_bundle:
                     failure = "Cosign registry lookup returned no valid bundles"
+                elif oidc_status:
+                    failure = "Transient Actions OIDC identity token failure"
+                elif go_proxy:
+                    failure = "Transient Go module proxy failure"
                 print(
                     f"{failure}; retrying in {delays[attempt]} seconds.",
                     file=sys.stderr,
