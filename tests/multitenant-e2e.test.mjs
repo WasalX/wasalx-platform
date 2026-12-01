@@ -79,7 +79,8 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     resources.control = start("control-api", process.execPath, ["services/control-api/dist/cli.js", "serve"], {
       NODE_ENV: "development", PORT: String(controlPort), DATABASE_URL: appUrl, DATABASE_POOL_SIZE: "4",
       WAHA_OPERATOR_DATABASE_URL: appUrl, SECRET_CLEANUP_DATABASE_URL: appUrl, META_GRAPH_VERSION: "v24.0",
-      META_GRAPH_BASE_URL: resources.meta.origin, NODE_EXTRA_CA_CERTS: resources.meta.ca,
+      // Group operations have no recipient; every Graph request here is bound to the loopback provider.
+      META_GRAPH_BASE_URL: resources.meta.origin, NODE_EXTRA_CA_CERTS: resources.meta.ca, WASALX_TEST_RECIPIENT_ALLOWLIST: "*",
       REDIS_URL: redisUrl, WORKER_JOB_JWT_SECRET: "test-worker-secret-value-at-least-32-bytes",
       SECRET_SIDECAR_URL: resources.identity.origin, SECRET_SIDECAR_TOKEN: "test-read-token", SECRET_SIDECAR_WRITE_TOKEN: "test-write-token",
       OIDC_ISSUER: resources.identity.origin, OIDC_AUDIENCE: "wasalx-control-api", OIDC_JWKS_URI: `${resources.identity.origin}/jwks`,
@@ -1090,6 +1091,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           assert.deepEqual(next.map(({ id, display_name }) => [id, display_name]), [[groupId, "Slice Six Page 201"]]);
           assert.deepEqual(await read(path + "&limit=200&after=" + groupId), []);
           assert.equal((await get(path + "&limit=201")).status(), 400);
+          assert.equal((await get(groups + "?q=" + "x".repeat(161))).status(), 400);
 
           const readback = await read(binding);
           const input = {

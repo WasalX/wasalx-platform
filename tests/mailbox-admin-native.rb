@@ -259,8 +259,9 @@ UserInfo.with_user_id(actor.id) do
     assert.call(received.reload.group_id == group.id && article.reload.ticket_id == received.id &&
       article.body.include?('A request received by the selected team.'), 'native inbound mail landed outside its selected team')
     code, signed_ticket = portal.call('SHOW', { ticket_id: received.id.to_s })
-    assert.call(code == 200 && signed_ticket['id'] == received.id.to_s && signed_ticket['channel'] == 'email',
-      'signed inbox cannot read back the received email ticket')
+    assert.call(code == 200 && signed_ticket['id'] == received.id.to_s &&
+      signed_ticket['channel'] == 'email' && signed_ticket['team_id'] == group.id.to_s,
+      'signed inbox cannot read back the received email ticket in the configured team')
     # Outer transaction rolls back; no outbound after-commit job can escape.
 
     mandatory = Channel::Driver::Smtp.new.build_smtp_params({ host: host, port: 587, ssl: false, ssl_verify: true, openssl_verify_mode: 'peer', wasalx_require_starttls: true })
