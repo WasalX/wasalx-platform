@@ -779,6 +779,59 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             run.assert_called_once()
             sleep.assert_not_called()
 
+    def test_main_image_build_retries_only_transient_go_module_proxy_errors(self):
+        proxy = "https://proxy.golang.org/example.org/mod/@v/v1.0.0.zip"
+        stream = f'read "{proxy}": stream error: stream ID 91; INTERNAL_ERROR; received from peer'
+        unavailable = f"reading {proxy}: 503 Service Unavailable"
+        cases = (
+            (stream, 1, True),
+            (unavailable, 1, True),
+            (stream, 3, False),
+            (unavailable, 3, False),
+            (f"reading {proxy}: 403 Forbidden", 1, False),
+            (unavailable.replace("proxy.golang.org", "other.example.test"), 1, False),
+            (unavailable + "\n#19 269.0 verifying example.org/mod: checksum mismatch", 1, False),
+        )
+        image = "production-prometheus"
+        commit, tree = "a" * 40, "b" * 40
+        env = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main",
+               "GITHUB_REPOSITORY": images.REPOSITORY}
+        for cause, failures, recovered in cases:
+            builds = []
+
+            def execute(args, **kwargs):
+                if args[0] == "git":
+                    with tarfile.open(args[5].removeprefix("--output="), "w") as archive:
+                        dockerfile = "Dockerfile." + image
+                        archive.add(ROOT / dockerfile, arcname=dockerfile)
+                else:
+                    self.assertEqual(args[:3], ("docker", "buildx", "build"))
+                    builds.append(args)
+                    if len(builds) <= failures:
+                        command = 'process "/bin/sh -c go list" did not complete successfully: exit code: 1\n'
+                        stderr = (f"#19 269.0 example.org/mod@v1.0.0: {cause}\n"
+                                  f"#19 ERROR: {command}"
+                                  "  | case \"$output\" in *'checksum mismatch'*) exit 1 ;;\n"
+                                  f"ERROR: failed to solve: {command}")
+                        raise subprocess.CalledProcessError(1, args, stderr=stderr.encode())
+                return subprocess.CompletedProcess(args, 0)
+
+            with (self.subTest(cause=cause, recovered=recovered), tempfile.TemporaryDirectory() as directory,
+                  patch.dict(os.environ, env, clear=True), patch.object(images, "coordinates", return_value=(commit, tree)),
+                  patch.object(images, "run", return_value="1794938086"), patch.object(images, "inspect_image", return_value={}),
+                  patch.object(subprocess, "run", side_effect=execute), patch("time.sleep") as sleep,
+                  redirect_stderr(io.StringIO())):
+                path = Path(directory) / "receipt.json"
+                if recovered:
+                    images.build(image, path, cache="write")
+                    self.assertEqual(json.loads(path.read_text())["status"], "built")
+                else:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        images.build(image, path, cache="write")
+                    self.assertFalse(path.exists())
+                self.assertEqual(builds, [builds[0]] * (failures + int(recovered)))
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in (10, 20)[:len(builds) - 1]])
+
     def test_publication_verification_retries_missing_cosign_bundles(self):
         reference = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
         common = ("--certificate-identity", images.MAIN_PUBLISHER,
@@ -838,16 +891,21 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         missing_diagnostic = (f"ERROR: httpReadSeeker: failed open: content at "
                               f"https://ghcr.io/v2/wasalx/zammad-nginx/manifests/{digest} not found: not found\n").encode()
         missing = subprocess.CalledProcessError(1, inspect, stderr=missing_diagnostic)
+        missing_reference = subprocess.CalledProcessError(
+            1, inspect, stderr=f"ERROR: {inspect[-1]}: not found\n".encode())
         wrong_digest = subprocess.CalledProcessError(
             1, inspect, stderr=missing_diagnostic.replace(digest.encode(), b"sha256:" + b"9" * 64))
+        unavailable = subprocess.CalledProcessError(1, inspect, stderr=b"unexpected HTTP status: 503")
         pushed = subprocess.CompletedProcess(command, 0, stdout=f"digest: {digest}".encode())
         inspected = subprocess.CompletedProcess(inspect, 0, stdout=manifest)
         signing = [subprocess.CompletedProcess((), 0, stdout=b"")] * 4
         cases = [
             ("push recovers", [failure, pushed, inspected, *signing], 2, 1, [10], True),
             ("push exhausted", [failure] * 3, 3, 0, [10, 20], False),
-            ("digest becomes visible", [pushed, missing, inspected, *signing], 1, 2, [10], True),
-            ("digest remains missing", [pushed, missing, missing, missing], 1, 3, [10, 20], False),
+            ("manifest becomes visible", [pushed, missing, inspected, *signing], 1, 2, [10], True),
+            ("digest becomes visible", [pushed, missing_reference, inspected, *signing], 1, 2, [10], True),
+            ("digest remains missing", [pushed, missing_reference, missing_reference, missing_reference], 1, 3, [10, 20], False),
+            ("read-back 503 recovers", [pushed, unavailable, inspected, *signing], 1, 2, [10], True),
             ("read-back timeout recovers",
              [pushed, subprocess.TimeoutExpired(inspect, 20), inspected, *signing], 1, 2, [10], True),
             ("different digest fails immediately", [pushed, wrong_digest], 1, 1, [], False),
@@ -868,24 +926,78 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 else:
                     with self.assertRaises(subprocess.CalledProcessError) as raised:
                         images.publish(path)
-                    self.assertEqual(raised.exception.returncode, 1)
+                    self.assertIs(raised.exception, results[push_count + inspect_count - 1])
                     self.assertEqual(json.loads(path.read_text()), receipt)
                     self.assertFalse(path.with_suffix(".json.predicate.json").exists())
                     self.assertEqual(run.call_count, push_count + inspect_count)
-            commands = [call.args[0] for call in run.call_args_list]
-            self.assertEqual(commands[:push_count], [command] * push_count)
-            read_back = mock.call(inspect, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
-            self.assertEqual(run.call_args_list[push_count:push_count + inspect_count], [read_back] * inspect_count)
-            self.assertEqual(
-                logs.getvalue().count("Published image manifest is not yet visible; retrying"),
-                results[:-1].count(missing),
-            )
-            self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
-            push_failures = results.count(failure)
-            for attempt in range(1, push_failures + 1):
-                self.assertIn(f"Image push attempt {attempt}/3 failed.", logs.getvalue())
-            self.assertEqual(logs.getvalue().count(diagnostic.decode()), push_failures)
-            self.assertEqual(logs.getvalue().count("unknown blob\n"), push_failures)
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(commands[:push_count], [command] * push_count)
+                read_back = mock.call(inspect, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+                self.assertEqual(run.call_args_list[push_count:push_count + inspect_count], [read_back] * inspect_count)
+                self.assertEqual(
+                    logs.getvalue().count("Published image manifest is not yet visible; retrying"),
+                    results[:-1].count(missing) + results[:-1].count(missing_reference),
+                )
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
+                push_failures = results.count(failure)
+                for attempt in range(1, push_failures + 1):
+                    self.assertIn(f"Image push attempt {attempt}/3 failed.", logs.getvalue())
+                self.assertEqual(logs.getvalue().count(diagnostic.decode()), push_failures)
+                self.assertEqual(logs.getvalue().count("unknown blob\n"), push_failures)
+
+    def test_publication_retries_only_actions_oidc_5xx_for_signing(self):
+        commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64
+        inspection = {"configDigest": "sha256:" + "2" * 64, "addonLicenses": {}}
+        manifest = json.dumps({"mediaType": "application/vnd.oci.image.manifest.v1+json",
+                               "config": {"digest": inspection["configDigest"]}}).encode()
+        env = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_WORKFLOW_SHA": commit,
+               "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
+        receipt = {"image": "control-api", "reference": f"ghcr.io/wasalx/control-api:{commit}",
+                   "commit": commit, "tree": tree, "status": "built", "inspection": inspection,
+                   "sourceArchiveDigest": "", "addonSource": None, "dockerfileDigest": ""}
+        for action, status, failures, recovered in (
+            ("sign", 503, 1, True), ("attest", 500, 1, True), ("sign", 503, 3, False),
+            ("attest", 403, 1, False),
+        ):
+            calls = []
+
+            def execute(args, **kwargs):
+                if args[:2] == ("docker", "push"):
+                    output = f"digest: {digest}".encode()
+                elif args[:3] == ("docker", "buildx", "imagetools"):
+                    output = manifest
+                elif args[:2] == ("cosign", action):
+                    calls.append(args)
+                    if len(calls) <= failures:
+                        stderr = (f"error during command execution: retrieving ID token: identity token request to provider "
+                                  f'github-actions failed with status {status}: "fixture response body"\n')
+                        raise subprocess.CalledProcessError(1, args, stderr=stderr.encode())
+                    output = b""
+                else:
+                    self.assertEqual(args[:2], ("cosign", "sign" if action == "attest" else "attest"))
+                    output = b""
+                return subprocess.CompletedProcess(args, 0, stdout=output)
+
+            with (self.subTest(action=action, status=status, recovered=recovered),
+                  tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, env, clear=True),
+                  patch.object(images, "coordinates", return_value=(commit, tree)), patch.object(images, "pull"),
+                  patch.object(images, "inspect_image", return_value=inspection),
+                  patch.object(images, "verify_signatures") as verify, patch.object(subprocess, "run", side_effect=execute),
+                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
+                path = Path(directory) / "receipt.json"
+                images.write(path, receipt)
+                if recovered:
+                    images.publish(path)
+                    verify.assert_called_once()
+                    self.assertEqual(json.loads(path.read_text())["status"], "published")
+                else:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        images.publish(path)
+                    verify.assert_not_called()
+                    self.assertEqual(json.loads(path.read_text())["status"], "built")
+                self.assertEqual(calls, [calls[0]] * (failures + int(recovered)))
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in (10, 20)[:len(calls) - 1]])
+                self.assertNotIn("fixture response body", logs.getvalue())
 
     def test_mirror_publication_uses_active_and_staged_compose_pins(self):
         compose = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())
