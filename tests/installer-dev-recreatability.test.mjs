@@ -214,7 +214,13 @@ test("Smoke Compose overlay preserves disposable database settings and private p
       Config: { Image: image, Healthcheck: { Test: healthcheck?.test } },
       HostConfig: { RestartPolicy: { Name: restart } },
       RestartCount: 0,
-      State: { Running: !oneShot, Status: oneShot ? "exited" : "running", ExitCode: 0, Health: { Status: "healthy" } },
+      State: {
+        Running: !oneShot,
+        Paused: false,
+        Status: oneShot ? "exited" : "running",
+        ExitCode: 0,
+        Health: { Status: "healthy" },
+      },
     };
   });
   const inputs = { compose, containers, imageInspections, catalog, candidateImages, candidateSha, candidateTree };
