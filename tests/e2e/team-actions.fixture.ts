@@ -288,6 +288,21 @@ export function registerTeamActionJourneys(
       await expect(
         reviewDialog.getByText(t("tenant.support.drawer.readOnly"), { exact: true }),
       ).toBeVisible();
+      // Every fact row is full and no cell at the inline end keeps a divider (#920).
+      const facts = await reviewDialog.locator(".support-request-facts").evaluate((list) => {
+        const box = list.getBoundingClientRect();
+        return Array.from(list.children, (cell) => {
+          const rect = cell.getBoundingClientRect();
+          const style = getComputedStyle(cell);
+          const endGap = style.direction === "rtl" ? rect.left - box.left : box.right - rect.right;
+          return { top: rect.top, full: Math.abs(rect.width - box.width) < 1, atEnd: Math.abs(endGap) < 1, endBorder: style.borderInlineEndWidth };
+        });
+      });
+      expect(facts.length).toBeGreaterThan(0);
+      for (const cell of facts) {
+        expect(cell.full || facts.filter((other) => other.top === cell.top).length > 1).toBe(true);
+        if (cell.atEnd) expect(cell.endBorder).toBe("0px");
+      }
       await capture("support-access-review", "support");
 
       await open(page, "team");
@@ -302,6 +317,24 @@ export function registerTeamActionJourneys(
       });
       await selected.click();
       await expect(selected).toHaveAttribute("aria-current", "true");
+      // The edited team carries the accent wash and a full 1 px accent ring (#920).
+      const selection = await selected.evaluate((button) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--wx-color-accent)";
+        probe.style.backgroundColor = "var(--wx-color-accent-wash)";
+        button.appendChild(probe);
+        const tokens = getComputedStyle(probe);
+        const accent = tokens.color;
+        const wash = tokens.backgroundColor;
+        probe.remove();
+        const style = getComputedStyle(button);
+        const ring = ["top", "right", "bottom", "left"].map((side) =>
+          ["width", "style", "color"].map((part) => style.getPropertyValue(`border-${side}-${part}`)).join(" "),
+        );
+        return { accent, wash, background: style.backgroundColor, ring };
+      });
+      expect(selection.background).toBe(selection.wash);
+      expect(selection.ring).toEqual(Array(4).fill(`1px solid ${selection.accent}`));
       const teamName = supportTeams.getByRole("textbox", {
         name: t("teamsAdmin.name"),
         exact: true,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { formatCurrency, formatDateTime, formatDuration, formatNumber, formatRelativeTime } from "../../lib/i18n/format.ts";
+import { formatCurrency, formatDateTime, formatDuration, formatInitials, formatNumber, formatRelativeTime } from "../../lib/i18n/format.ts";
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import { ScrollRegion } from "../tenant-ui";
 import { LocaleSwitcher } from "../LocaleSwitcher";
@@ -297,7 +297,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
           <a aria-current={activeSection === "support" ? "page" : undefined} href="#support" onClick={() => closeMobileNavigation(setMobileNavigationOpen, mobileNavigationButton)}>{t("platform.navigation.support")}</a>
         </nav>
         <div className={styles.operatorCard}>
-          <span className={styles.avatar}>{initials(operator.displayName)}</span>
+          <span className={styles.avatar}>{formatInitials(operator.displayName, locale) || "OP"}</span>
           <span><b dir="auto">{operator.displayName}</b><small>{t("platform.operator.mfaTime", { time: formatDateTime(operator.authenticatedAt * 1_000, locale, { hour: "2-digit", minute: "2-digit" }) })}</small></span>
           <button aria-label={t("platform.actions.signOut")} disabled={signingOut} onClick={signOut}><MarketingIcon name="signOut" /></button>
         </div>
@@ -690,7 +690,6 @@ function stateLabel(value: string, t: Translator) {
 }
 function failureStatus(failure: unknown) { return failure && typeof failure === "object" && "status" in failure ? failure.status : null; }
 function number(value: number | string) { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; }
-function initials(value: string) { return value.split(/\s+/u).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "OP"; }
 function formatQuantity(value: string, locale: "en" | "ar") { const parsed = Number(value); return Number.isFinite(parsed) ? formatNumber(parsed, locale, { maximumFractionDigits: 2, notation: parsed > 999_999 ? "compact" : "standard" }) : value; }
 function formatMicros(value: number, currency: string, locale: "en" | "ar") { return formatCurrency(value / 1_000_000, currency === "USD" ? "USD" : "SAR", locale); }
 function recordTotal(value: Record<string, number | string>) { return Object.values(value).reduce<number>((total, entry) => total + number(entry), 0); }
