@@ -724,7 +724,7 @@ services:
 
   zammad-elasticsearch:
     profiles: [full]
-    image: elasticsearch:9.4.8@sha256:7d23da0662fd93355ac005abaca0e128ed8ed64ed92fd80cc5b3da6d5fcdc5f7
+    image: elasticsearch:9.4.10@sha256:8d06903adadc1b217e0163228a5d3e45bfe28874fbef4f5c0cbb62cb9cc5aebb
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
