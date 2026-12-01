@@ -1,10 +1,10 @@
-"""One hosted comparison. Raw traces stay in runner scratch."""
+"""One hosted stress run per render path. Raw traces stay in runner scratch."""
 
+import json
+import math
 import os
 from pathlib import Path
 import re
-import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,19 +22,24 @@ def runner_pressure():
 def events(trace):
     unfinished = {}
     rows = []
-    for line in trace.read_text(errors="replace").splitlines():
-        fields = line.split(maxsplit=2)
-        if len(fields) != 3 or not fields[0].isdigit():
-            continue
-        pid, stamp, call = fields
-        stamp = float(stamp)
-        if call.endswith("<unfinished ...>"):
-            unfinished[pid] = (stamp, call.removesuffix("<unfinished ...>"))
-            continue
-        if call.startswith("<... ") and pid in unfinished:
-            stamp, prefix = unfinished.pop(pid)
-            call = prefix + call.split(" resumed>", 1)[-1]
-        rows.append((stamp, pid, call))
+    with trace.open(errors="replace") as lines:
+        for line in lines:
+            fields = line.strip().split(maxsplit=2)
+            if len(fields) != 3 or not fields[0].isdigit():
+                continue
+            pid, stamp, call = fields
+            stamp = float(stamp)
+            if call.endswith("<unfinished ...>"):
+                unfinished[pid] = (stamp, call.removesuffix("<unfinished ...>"))
+                continue
+            if call.startswith("<... ") and pid in unfinished:
+                stamp, prefix = unfinished.pop(pid)
+                call = prefix + call.split(" resumed>", 1)[-1]
+            if call.startswith(("execve(", "+++", "connect(", "write(1", "write(2", "getdents64(")) or (
+                "HTTP/1." in call or "/_ping HTTP/" in call or
+                re.search(r'\.env|compose[^"/]*\.(?:json|ya?ml)|wasalx-native-hash-', call)
+            ):
+                rows.append((stamp, pid, call))
     return sorted(rows)
 
 
@@ -42,11 +47,12 @@ def elapsed_ms(start, end):
     return "unseen" if start is None or end is None else f"{(end - start) * 1000:.1f}"
 
 
-def summarize(trace):
+def render_phases(trace, samples):
+    observed_pids = {str(sample["pid"]) for sample in samples if sample.get("pid")}
     renders = []
     for stamp, pid, call in events(trace):
         executable = re.match(r'execve\("[^"]*/(docker(?:-compose)?)",', call)
-        if executable and '"config"' in call and (
+        if pid in observed_pids and executable and '"config"' in call and (
             not renders or renders[-1]["ended"] is not None
         ):
             renders.append({
@@ -98,10 +104,33 @@ def summarize(trace):
             elif "wasalx-native-hash-" in call:
                 run["context_ms"] = max(run["context_ms"], ms)
             run["dir_reads"] += int(call.startswith("getdents64("))
-    for i, run in enumerate(renders, 1):
+    return {run["pid"]: run for run in renders}
+
+
+def report_renders(samples, phases):
+    times = sorted(sample["elapsed_ms"] for sample in samples)
+    failures = sum(sample["status"] != 0 or sample["timed_out"] for sample in samples)
+    tail = [sample for sample in samples if sample["elapsed_ms"] > 3000]
+    peak_cpu = max((sample["cpu_stall_us"] for sample in samples), default=0)
+    peak_io = max((sample["io_stall_us"] for sample in samples), default=0)
+    print(f"renders={len(samples)} phases_observed={len(phases)} failures={failures} over_3s={len(tail)}")
+    if times:
+        p50 = times[math.ceil(len(times) * .50) - 1]
+        p99 = times[math.ceil(len(times) * .99) - 1]
+        print(f"p50_ms={p50:.1f} p99_ms={p99:.1f} max_ms={times[-1]:.1f}")
+        print(f"max_cpu_stall_us={peak_cpu} max_io_stall_us={peak_io}")
+    for sample in tail:
+        prefix = (
+            f'render={sample["index"]} pid={sample.get("pid")} wall_ms={sample["elapsed_ms"]:.1f} '
+            f'status={sample["status"]} timed_out={sample["timed_out"]} signal={sample["signal"]} '
+            f'cpu_stall_us={sample["cpu_stall_us"]} io_stall_us={sample["io_stall_us"]}'
+        )
+        run = phases.get(str(sample.get("pid")))
+        if run is None:
+            print(f"{prefix} phases=unseen")
+            continue
         print(
-            f'render={i} pid={run["pid"]} '
-            f'total_ms={elapsed_ms(run["start"], run["ended"])} '
+            f'{prefix} exec_to_exit_ms={elapsed_ms(run["start"], run["ended"])} '
             f'cli_to_config_ms={elapsed_ms(run["start"], run["plugin"])} '
             f'metadata_ms={elapsed_ms(run["metadata"], run["metadata_exit"])} '
             f'config_to_first_stdout_ms={elapsed_ms(run["plugin"], run["output"])} '
@@ -113,29 +142,22 @@ def summarize(trace):
             f'directory_reads={run["dir_reads"]} go_init_ms={run["init_ms"]} '
             f'go_sched_ms={run["sched_ms"]} debug_writes={run["debug_writes"]}',
         )
-    return len(renders)
+    return failures
 
 
 sample = sys.argv[1]
 env = dict(os.environ)
 with tempfile.TemporaryDirectory() as scratch:
     root = Path(scratch)
+    sample_file = root / "samples"
+    env["COMPOSE_MEASUREMENT_SAMPLES"] = str(sample_file)
+    preload = ["--import", "./.github/compose-render-stress.mjs"]
     if sample == "dev-offline":
         env["WASALX_DEV_COMPOSE_BINARY"] = "/usr/libexec/docker/cli-plugins/docker-compose"
-        args = ["node", "--test", "tests/installer-dev-recreatability.test.mjs"]
+        args = ["node", *preload, "--test", "tests/installer-dev-recreatability.test.mjs"]
     else:
-        docker = shutil.which("docker")
-        if docker is None:
-            raise SystemExit("Docker CLI unavailable")
-        shim = root / "docker"
-        shim.write_text(f'#!/bin/sh\nexec {shlex.quote(docker)} --debug "$@"\n')
-        shim.chmod(0o700)
-        env["PATH"] = f'{root}:{env["PATH"]}'
-        env["GODEBUG"] = "inittrace=1,schedtrace=1000,scheddetail=0"
-        if sample == "portal-offline":
-            env.update(DOCKER_CONTEXT="", DOCKER_HOST="tcp://127.0.0.1:0", DOCKER_TLS="", DOCKER_TLS_VERIFY="")
         args = [
-            "node", "--experimental-strip-types", "--import", "./tests/helpers/operator-input-fixtures.mjs",
+            "node", *preload, "--experimental-strip-types", "--import", "./tests/helpers/operator-input-fixtures.mjs",
             "--test", "--test-concurrency=1", "--test-name-pattern=ServiceHash normalizes build",
             "tests/installer-preimage.test.mjs",
         ]
@@ -152,14 +174,13 @@ with tempfile.TemporaryDirectory() as scratch:
     print(f"test_exit={result.returncode} wall_ms={elapsed} cpu_stall_us={cpu} io_stall_us={io}")
     print(f"test_stdout_bytes={len(result.stdout)} test_stderr_bytes={len(result.stderr)}")
     for line in re.findall(
-        rb"Candidate Compose render took \d+(?:\.\d+)? ms"
-        rb"|Docker Compose failed \((?:exit=\d+|ETIMEDOUT|SIGTERM), \d+ ms\)"
-        rb"|Runner CPU/I/O stall during render \(us\): (?:\d+|unavailable)/(?:\d+|unavailable)"
+        rb"Docker Compose failed \((?:exit=\d+|ETIMEDOUT|SIGTERM), \d+ ms\)"
         rb"|spawnSync docker(?:-compose)? ETIMEDOUT",
         result.stdout + result.stderr,
     ):
         print(line.decode("ascii"))
-    count = summarize(trace) if trace.is_file() else 0
-    print(f"render_count={count}")
-    if count == 0 or result.returncode:
+    samples = [json.loads(line) for line in sample_file.read_text().splitlines()] if sample_file.is_file() else []
+    phases = render_phases(trace, samples) if trace.is_file() else {}
+    failures = report_renders(samples, phases)
+    if len(samples) != 200 or len(phases) != len(samples) or failures or result.returncode:
         raise SystemExit(result.returncode or 1)

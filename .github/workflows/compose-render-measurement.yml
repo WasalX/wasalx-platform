@@ -12,11 +12,11 @@ jobs:
   measurement:
     name: Measure ${{ matrix.sample }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
-        sample: [portal-host, portal-offline, dev-offline]
+        sample: [portal-host, dev-offline]
     env:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     steps:
