@@ -96,6 +96,40 @@ class NativeHostTests(unittest.TestCase):
         expected = "HOLD_DEV_DRIVER_CUSTODY" if os.geteuid() else "HOLD_DEV_DRIVER_WORK"
         self.assertEqual((result.returncode, result.stderr.strip()), (75, expected))
 
+    def test_invalid_environment_refuses_before_prepare_side_effects(self):
+        scope = run_path(str(self.entry("native-driver.py")))["prepare"].__globals__
+        work = self.packet.parent / "work"
+        work.mkdir()
+        config = self.packet.parent / "config"
+        config.mkdir()
+        (config / "host-identity.json").write_text(
+            json.dumps({"GHCR_PULL_HOURS_UTC": [23, 15]})
+        )
+        guest = {"original_env": "/fixture/dev.env"}
+        raw = b"verified offer"
+
+        def refuse(*args):
+            self.assertEqual(args[0], guest)
+            raise scope["Hold"]("HOLD_DEV_DRIVER_GUEST_ENV")
+
+        seal = {
+            "RENDER": {"load_identity": lambda path: guest},
+            "RECEIPTS": {"json_bytes": lambda offer: raw},
+        }
+        with (
+            patch.dict(
+                scope,
+                {
+                    "CONFIG": config,
+                    "private": lambda path: path,
+                    "guest_env_digest": refuse,
+                },
+            ),
+            self.assertRaisesRegex(scope["Hold"], "HOLD_DEV_DRIVER_GUEST_ENV"),
+        ):
+            scope["prepare"](work, {}, raw, b"manifest", seal, {})
+        self.assertEqual(list(work.iterdir()), [])
+
     def test_driver_terminal_receipts_are_handled_by_agent(self):
         driver = run_path(str(self.entry("native-driver.py")))
         agent = run_path(str(HERE / "templates/dev-deploy.py"))
