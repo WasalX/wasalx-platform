@@ -41,6 +41,7 @@ INSTALL_PHASE_STEPS = {
 }
 INSTALL_PHASES = tuple(INSTALL_PHASE_STEPS)
 INSTALL_ADMISSION_HOLDS = {
+    "environment": "HOLD_DEV_DRIVER_GUEST_ENV",
     "late-start": "HOLD_INSTALL_WINDOW_TOO_SHORT",
     "late-after-claim": "HOLD_INSTALL_WINDOW_TOO_SHORT",
     "finished-bundle": "HOLD_DEV_INSTALL_ALREADY_STARTED",
@@ -986,6 +987,15 @@ exit 42
                     "export GUEST_USER=fixture GUEST_ADDRESS=127.0.0.1 GUEST_PORT=22\n",
                     encoding="ascii",
                 )
+                (state / "native-driver.py").write_text(
+                    "import os, sys\n"
+                    "assert sys.argv[1] == '--verify-environment-snapshot'\n"
+                    "assert sys.argv[3:] == ['--target', 'dev']\n"
+                    "if os.environ['FIXTURE_FAILURE'] == 'environment':\n"
+                    "    print('HOLD_DEV_DRIVER_GUEST_ENV')\n"
+                    "    raise SystemExit(75)\n",
+                    encoding="ascii",
+                )
                 (staging / "old-held-readback.py").touch()
                 (state / "probe-up.py").write_text(
                     "import os\n"
@@ -1229,7 +1239,7 @@ class GuestTest(unittest.TestCase):
                 (
                     "separate environment",
                     "templates/probe.py",
-                    '"--env-file", str(original),',
+                    '"--env-file", str(path),',
                     '"--env-file", str(support / "preflight.env"),',
                     1,
                     "probe rejected the installed environment model",

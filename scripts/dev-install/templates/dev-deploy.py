@@ -26,11 +26,15 @@ NATIVE_TIMEOUT = 18 * 3600
 CANDIDATE_ID = r"[0-9a-f]{40}-[1-9][0-9]*-[1-9][0-9]*"
 COMMAND_ERRORS = (subprocess.SubprocessError, OSError, ValueError)
 GATE_ERRORS = (ValueError, KeyError, TypeError, BadZipFile, PULL["Pending"])
+PREPARED = b"DEV_DEPLOY_PREPARED"
+ENV_REFUSED = b"DEV_DEPLOY_ENV_REFUSED"
 INSTALL_RECEIPTS = {
+    ENV_REFUSED: "DEPLOY_FAILED",
     b"DEV_DEPLOY_HEALTHY": "DEPLOYED",
     b"DEV_DEPLOY_GATE_FAILED": "GATE_FAILED",
 }
 RECOVERY_RECEIPTS = {
+    ENV_REFUSED: "DEPLOY_FAILED",
     b"DEV_DEPLOY_HEALTHY": "DEPLOYED",
     b"DEV_DEPLOY_RESTORED": "ROLLED_BACK",
     b"DEV_DEPLOY_UNCHANGED": "DEPLOY_FAILED",
@@ -197,6 +201,10 @@ class Deployment:
         try:
             args = [self.driver, action, work, "--target", "dev"]
             return command(args, work, NATIVE_TIMEOUT).strip()
+        except subprocess.CalledProcessError as error:
+            if error.returncode == 75 and (error.output or b"").strip() == ENV_REFUSED:
+                return ENV_REFUSED
+            return None
         except COMMAND_ERRORS:
             return None
 
@@ -297,8 +305,10 @@ class Deployment:
             return
         candidate["manifestDigest"] = PULL["content_digest"](manifest.read_bytes())
         record(work / "candidate.json", candidate)
-        # Journal intent before handing over to the local installer. An interrupted
-        # tick asks the same driver for recovery before it can select another build.
+        if self.invoke("prepare", candidate) != PREPARED:
+            self.finish(candidate, "DEPLOY_FAILED")
+            return
+        # Preparation cannot start a native lease. Journal only admitted installs.
         record(self.active, candidate)
         receipt = self.invoke("install", candidate)
         if outcome := INSTALL_RECEIPTS.get(receipt):

@@ -21,6 +21,7 @@ GUEST_ENTRY = "guest-run.py"
 GUEST_CHECKS = ("transfer.sh", "guard-closed.py", "old-held-readback.py")
 SCRIPTS = ("dispatch.py", "probe.py", "receive.py", GUEST_ENTRY, *GUEST_CHECKS)
 STAGE_CONFIG = Path("scripts/release/compose-stage-config.json")
+ENV_VALIDATOR = Path("scripts/release/preflight-full-env.mjs")
 ARCHIVE_SOURCES = tuple(
     Path("scripts/release") / name
     for name in ("image_archive.py", "installer-stages.mjs")
@@ -197,7 +198,15 @@ def guest_tag(run_id):
 
 
 def render_host(
-    identity, run_id, commit, receipts, bundle, *, guest_sha256=None, installed=None
+    identity,
+    run_id,
+    commit,
+    receipts,
+    bundle,
+    *,
+    guest_sha256=None,
+    installed=None,
+    validator=None,
 ):
     fields = set(HOST_PATHS) | HOST_PATTERNS.keys() | set(HOST_NUMBERS) | {"TOP_CHAIN"}
     optional = {"DEV_STEP_RECORD", "LEASE_RECEIPT_SHA256S", "LEASE_RECEIPT_POLICY"}
@@ -289,6 +298,9 @@ def render_host(
         name: (TEMPLATES / name).read_text(encoding="utf-8").encode()
         for name in HOST_SCRIPTS
     }
+    files[ENV_VALIDATOR.name] = (
+        ROOT / ENV_VALIDATOR if validator is None else validator
+    ).read_bytes()
     env = {
         **identity,
         **leases,

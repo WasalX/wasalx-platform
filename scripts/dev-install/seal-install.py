@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from runpy import run_path
 import shutil
 import subprocess
@@ -145,6 +146,12 @@ def verify_source(source, offer):
             != (HERE.parents[1] / name).read_bytes()
         ):
             raise ValueError("candidate render kit differs from installed kit")
+    validator = RENDER["ENV_VALIDATOR"]
+    if (
+        read_git("show", f"{commit}:{validator.as_posix()}")
+        != (source / validator).read_bytes()
+    ):
+        raise ValueError("candidate environment validator differs from its tree")
 
 
 def bind_active_generation(identity, previous):
@@ -240,13 +247,7 @@ def publish_packet(packet, output):
     return 0
 
 
-def seal(args):
-    for path in (args.job, args.job / "staging", args.output.parent):
-        private_directory(path)
-    if not RENDER["absolute_path"](str(args.output)) or os.path.lexists(args.output):
-        raise ValueError("expected a fresh absolute output directory")
-    if not HOST["RUN_ID"].fullmatch(args.run_id):
-        raise ValueError("invalid run ID")
+def verified_offer(args):
     raw = private_bytes(args.job / "verified.json")
     offer = json.loads(raw)
     if raw != RECEIPTS["json_bytes"](offer) or sha256(raw) != args.verified_sha256:
@@ -261,6 +262,61 @@ def seal(args):
             principal="wasalx-dev-pull",
             namespace=RECEIPTS["PULL_NAMESPACE"],
         )
+    return raw, offer
+
+
+def bound_guest_identity(args, identity):
+    owner_only(args.guest_identity)
+    guest_identity = RENDER["load_identity"](args.guest_identity)
+    bindings = {
+        "GUEST_HOSTNAME": "expected_hostname",
+        "GUEST_USER": "guest_user",
+        "GUEST_ADDRESS": "guest_address",
+        "GUEST_PORT": "guest_port",
+        "GUEST_KEY": "ssh_key",
+        "GUEST_KNOWN_HOSTS": "ssh_known_hosts",
+        "REVIEW_SUFFIX": "review_origin_suffix",
+        "PORTAL_ORIGIN": "portal_origin",
+        "IDENTITY_ORIGIN": "identity_origin",
+    }
+    if any(
+        identity[host_key] != guest_identity[guest_key]
+        for host_key, guest_key in bindings.items()
+    ):
+        raise ValueError("host and guest packet identities disagree")
+    return guest_identity
+
+
+def admit_d1_environment(args):
+    if not args.pull_allowed_signers or args.env_sha256 is not None:
+        raise ValueError("invalid D1 environment admission")
+    _, offer = verified_offer(args)
+    verify_source(args.source, offer)
+    owner_only(args.host_identity)
+    host = json.loads(args.host_identity.read_bytes())
+    lock = host["DEV_STEP_LOCK"]
+    if not RENDER["absolute_path"](lock) or os.environ.get("DEV_STEP_LOCK") != lock:
+        raise ValueError("D1 step lock identity mismatch")
+    guest = bound_guest_identity(args, host)
+    driver = run_path(str(TEMPLATES / "native-driver.py"))
+    try:
+        return driver["freeze_environment"](
+            guest, args.source / RENDER["ENV_VALIDATOR"]
+        )
+    except driver["EnvironmentRefused"] as error:
+        print(error, file=sys.stderr)
+        return None
+
+
+def seal(args):
+    for path in (args.job, args.job / "staging", args.output.parent):
+        private_directory(path)
+    if not RENDER["absolute_path"](str(args.output)) or os.path.lexists(args.output):
+        raise ValueError("expected a fresh absolute output directory")
+    if not HOST["RUN_ID"].fullmatch(args.run_id):
+        raise ValueError("invalid run ID")
+    raw, offer = verified_offer(args)
+    if args.pull_allowed_signers:
         coordinate = {
             "tag": offer["tag"],
             "release_asset_digest": offer["release_asset_digest"],
@@ -318,34 +374,19 @@ def seal(args):
     original = private_bytes(args.job / "original-dropin.conf")
     if sha256(original) != identity["ORIGINAL_SHA"]:
         raise ValueError("D1 original drop-in digest mismatch")
-    owner_only(args.guest_identity)
-    guest_identity = RENDER["load_identity"](args.guest_identity)
-    bindings = {
-        "GUEST_HOSTNAME": "expected_hostname",
-        "GUEST_USER": "guest_user",
-        "GUEST_ADDRESS": "guest_address",
-        "GUEST_PORT": "guest_port",
-        "GUEST_KEY": "ssh_key",
-        "GUEST_KNOWN_HOSTS": "ssh_known_hosts",
-        "REVIEW_SUFFIX": "review_origin_suffix",
-        "PORTAL_ORIGIN": "portal_origin",
-        "IDENTITY_ORIGIN": "identity_origin",
-    }
-    if any(
-        identity[host_key] != guest_identity[guest_key]
-        for host_key, guest_key in bindings.items()
-    ):
-        raise ValueError("host and guest packet identities disagree")
+    guest_identity = bound_guest_identity(args, identity)
     if HOST["private_file"](args.seal_key).st_mode & 0o077:
         print("HOLD_DEV_SEAL_KEY_CUSTODY", file=sys.stderr)
         return 1
     for path in args.lease_receipt:
         HOST["private_file"](path)
+    driver = run_path(str(TEMPLATES / "native-driver.py"))
     run = {
         "tag": RENDER["guest_tag"](args.run_id),
         "commit": offer["commit"],
         "tree": offer["tree"],
         "env_sha256": args.env_sha256,
+        "env_snapshot": str(driver["snapshot_path"](args.env_sha256)),
     }
     output = args.output
     identity.update(
@@ -367,6 +408,7 @@ def seal(args):
             host,
             guest_sha256=guest_digest,
             installed=output / "host",
+            validator=args.source / RENDER["ENV_VALIDATOR"],
         )
         files.update({name: (host / name).read_bytes() for name in HOST_STAGE})
         files.update(
@@ -434,13 +476,26 @@ def main():
     admission = parser.add_mutually_exclusive_group(required=True)
     admission.add_argument("--pull-allowed-signers", type=Path)
     admission.add_argument("--main-actions-read", type=Path)
-    for name in ("run-id", "env-sha256", "verified-sha256"):
+    for name in ("run-id", "verified-sha256"):
         parser.add_argument(f"--{name}", required=True)
+    parser.add_argument("--env-sha256")
+    parser.add_argument("--admit-d1-environment", action="store_true")
     parser.add_argument("--lease-receipt", type=Path, action="append", default=[])
     parser.add_argument("--guest-image-archive", type=Path)
     os.umask(0o077)
     try:
-        return seal(parser.parse_args())
+        args = parser.parse_args()
+        if args.admit_d1_environment:
+            digest = admit_d1_environment(args)
+            if digest is None:
+                return 75
+            print(digest, flush=True)
+            return 0
+        if not isinstance(args.env_sha256, str) or not re.fullmatch(
+            r"[a-f0-9]{64}", args.env_sha256
+        ):
+            raise ValueError("missing environment admission digest")
+        return seal(args)
     except (
         OSError,
         ValueError,

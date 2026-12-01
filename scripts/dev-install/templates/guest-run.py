@@ -113,9 +113,9 @@ def run(preflight_only):
     )
     binding = bootstrap_binding(rows, expected=expected)
     repo, private = HERE / "source", HERE / "private"
-    env_file = Path(identity["original_env"])
-    private_umask = int(identity["private_umask"], 8)
-    probe["verify_env"](env_file, run["env_sha256"], private_umask)
+    env_file = Path(run["env_snapshot"])
+    verify_env = probe["verify_snapshot"]
+    verify_env(env_file, run["env_sha256"])
     environment = {
         "PATH": os.environ["PATH"],
         "HOME": str(private),
@@ -143,7 +143,7 @@ def run(preflight_only):
     )
     if preflight_only:
         stage("preflight", *origins, seconds=identity["probe_seconds"])
-        probe["verify_env"](env_file, run["env_sha256"], private_umask)
+        verify_env(env_file, run["env_sha256"])
         print(
             "NATIVE_PREFLIGHT=PASS stock_bind_mount_readability=true running_dev_state=true"
         )
@@ -197,7 +197,7 @@ def run(preflight_only):
     guard()
     after = hold["containers"]()
     hold["verify_held"](after, never_started=True)
-    probe["verify_env"](env_file, run["env_sha256"], private_umask)
+    verify_env(env_file, run["env_sha256"])
     if (
         identity_snapshot(rows) != identity_snapshot(after)
         or bootstrap_binding(after, expected=expected) != binding

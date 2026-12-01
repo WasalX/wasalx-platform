@@ -9,6 +9,16 @@ import stat
 import subprocess
 
 
+def verify_snapshot(path, expected):
+    owner = path.parent.lstat()
+    info = path.lstat()
+    if (not stat.S_ISDIR(owner.st_mode)
+            or (owner.st_uid, owner.st_gid, stat.S_IMODE(owner.st_mode)) != (0, 0, 0o700)
+            or (info.st_uid, info.st_gid) != (0, 0)):
+        raise SystemExit("environment snapshot custody mismatch")
+    verify_env(path, expected, 0o077)
+
+
 def verify_env(path, expected, private_umask):
     info = path.lstat()
     if (path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode)
@@ -37,8 +47,15 @@ def main():
     os.umask(private_umask)
     support = Path("/home") / identity["guest_user"] / f"dev-signed-{run['tag']}-dev"
     repo = support / "source"
-    original = Path(identity["original_env"])
-    verify_env(original, run["env_sha256"], private_umask)
+    path = Path(run.get("env_snapshot", identity["original_env"]))
+
+    def verify():
+        if "env_snapshot" in run:
+            verify_snapshot(path, run["env_sha256"])
+        else:
+            verify_env(path, run["env_sha256"], private_umask)
+
+    verify()
     environment = {
         "PATH": os.environ["PATH"],
         "HOME": identity["probe_home"],
@@ -52,12 +69,12 @@ def main():
     }
     capture(repo, [
         "node", "scripts/release/installer-stages.mjs", "preflight",
-        "--env-file", str(original), "--project-name", identity["project"],
+        "--env-file", str(path), "--project-name", identity["project"],
         "--capture-dev-preimages", str(support / "private/preimages.json"),
         "--dev-review-origin", identity["portal_origin"],
         "--dev-review-identity-origin", identity["identity_origin"],
     ], environment, identity["probe_seconds"])
-    verify_env(original, run["env_sha256"], private_umask)
+    verify()
 
 
 if __name__ == "__main__":
