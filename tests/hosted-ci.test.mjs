@@ -2404,9 +2404,11 @@ test("main checks the rebuilt foundation PostgreSQL image before publishing it",
 
 test("Prometheus build and publication share one deadline", async t => {
   const { publish } = parse(await read(".github/workflows/branch-image.yml")).jobs;
-  const build = publish.steps.find(step => step.name.startsWith("Build without cache"));
-  const push = publish.steps.find(step => step.name.startsWith("Publish, sign"));
-  assert(publish.steps.findIndex(step => step.uses === cosignAction) < publish.steps.indexOf(build));
+  const build = publish.steps.find(step => step.name === "Build without cache imports, export layers and inspect");
+  const push = publish.steps.find(step => step.name === "Publish, sign, attest and inspect the published digest");
+  const install = publish.steps.findIndex(step => step.uses === cosignAction);
+  assert(build && push);
+  assert(install >= 0 && install < publish.steps.indexOf(build));
   const directory = await mkdtemp(join(tmpdir(), "ci-publication-deadline-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const output = join(directory, "env");

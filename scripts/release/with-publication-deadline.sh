@@ -6,7 +6,7 @@ if [[ "$IMAGE" != production-prometheus ]]; then
 fi
 
 : "${PROMETHEUS_PUBLICATION_DEADLINE:?Prometheus publication deadline is required}"
-read -r uptime _ < /proc/uptime
+read -r uptime _ </proc/uptime
 now=${uptime%%.*}
 remaining=$((PROMETHEUS_PUBLICATION_DEADLINE - now))
 if ((remaining <= 0)); then
