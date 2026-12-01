@@ -2284,6 +2284,7 @@ test("signing, promotion and nightly workflows use the same Cosign pin", async (
 
   const installJobs = {
     "branch-image": ["publish"],
+    "main-image-aliases": ["aliases"],
     release: ["stg", "prod"],
     "nightly-install": ["nightly-install"],
     "zammad-compatibility": [],
@@ -2475,7 +2476,9 @@ test("main alias updates report independently and use the exact successful CI at
   assert(aliases.steps.indexOf(resolve) < aliases.steps.indexOf(download));
   assert(aliases.steps.indexOf(download) < aliases.steps.indexOf(validate));
   assert.deepEqual(aliases.steps.slice(aliases.steps.indexOf(validate) + 1).map(step => step.if),
-    Array(3).fill("steps.publication.outputs.ready == 'true'"));
+    Array(4).fill("steps.publication.outputs.ready == 'true'"));
+  const install = aliases.steps.findIndex(step => step.uses === cosignAction);
+  assert(aliases.steps.indexOf(validate) < install && install < aliases.steps.length - 1);
   assert.equal(aliases.steps.at(-1).run,
     'python3 scripts/release/advance-main-image-aliases.py "$RUNNER_TEMP/publication/images-manifest.json"');
   assert.equal(aliases.steps.at(-1)["continue-on-error"], undefined);
