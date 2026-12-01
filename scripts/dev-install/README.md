@@ -9,17 +9,17 @@ per-digest provenance policy used for release promotion, then passes the
 verified manifest and its checksum to the local installer. A candidate must
 descend from the last healthy installed commit.
 
-The local installer uses the existing native preflight, `admit-hosted`
-migration check, preserve-existing identity bootstrap, quiesced replacement
-and smoke stages. Its recovery path must restore the previous installed build
-and prove health, including after an interrupted run. The [overlay
-install and discard](#start-the-install-on-dev) supplies the rollback boundary.
-Keep the guard, held-service checks and action-time preimages in that path.
+The container installer runs one full Compose project, `wasalx-dev`, on the
+DEV host. It takes the configured deploy lock, snapshots the control database,
+validates the full environment and applies the existing hosted migration gate
+to the exact candidate. It pins product services to the verified image digests
+and uses the repository's Compose files. It checks portal and control API HTTP
+health and verifies container identity, digest and state before accepting the
+candidate.
 
-The agent calls the configured local executable as
-`install <candidate-dir> --target dev` or `recover <candidate-dir> --target dev`.
-The adapter requires this target and forwards it to every hosted installer
-stage, including preflight. The directory contains `candidate.json` and
+The agent calls the configured executable as `prepare`, `install`, or
+`recover <candidate-dir> --target dev`. Preparation verifies the candidate
+source, environment and image inputs before the agent journals an install. The directory contains `candidate.json` and
 `images-manifest.json`. The installer binds the exact commit, tree and
 manifest checksum before executing candidate code or loading images. It uses
 stderr for private diagnostics and emits one terminal line on stdout.
@@ -55,9 +55,57 @@ Actions read credential for the manifest and OCI attestation checks. All
 GitHub writes go through the relay. The local installer receives only the
 candidate files.
 
+## Container installer configuration
+
+Point the deployment agent's `--driver` at a private executable wrapper that
+sets `WASALX_DEV_CONTAINER_CONFIG` and runs `container-install.py`. The agent
+limits the driver's inherited environment, so the wrapper sets the config path.
+Use the installed kit's Node.js and Python 3.11 or later.
+
+The mode-0600 JSON config has these fields. The paths below are examples.
+
+```json
+{
+  "project": "wasalx-dev",
+  "docker_command": ["/example/bin/docker"],
+  "env_file": "/example/dev/full.env",
+  "lock_file": "/example/dev/deploy.lock",
+  "snapshot_dir": "/example/dev/snapshots",
+  "baseline_candidate": "/example/dev/baseline/<candidate-id>"
+}
+```
+
+Provide a regular, private env file and pre-create the lock file and private
+snapshot directory. The Docker command is an argv prefix and must support both
+Compose and the inspect, start and isolated migration verification calls. The
+first unattended update needs a healthy baseline with its verified candidate
+record, manifest and exact checkout in `source/`. Set `baseline_candidate` to
+that retained directory. After the agent records its own candidate ID in
+`last-good.json`, set the field to `null` if the provisioning baseline has
+been retired.
+
+The installer keeps the two most recent control database dumps in the snapshot
+directory. With pending migrations it stops project writers and refreshes the
+dump before starting the migration container. Recovery restores that dump
+only when the migration container started, then reconciles and checks the
+previous good Compose stack. Failed snapshot or health verification leaves
+recovery fenced. Existing Keycloak uses preserve-existing mode and the
+pre-start network binding check.
+
 ## Installer dry run
 
-Run the same dry-run as CI with `python3 -I -B scripts/dev-install/test_dryrun.py --container`.
+The CI container deployment test is
+`python3 -I -B scripts/dev-install/test_container_install.py -v`. It exercises
+the real driver and validation with recording Docker, Compose and PostgreSQL
+commands.
+
+## Legacy VM installer
+
+The container path does not use the QMP, frozen disk, generation promotion,
+guest phase or overlay templates below. The templates and their CI coverage
+remain during the transition.
+
+Run the legacy dry-run as CI with `python3 -I -B scripts/dev-install/test_dryrun.py --container`.
 It uses the example identity, a disposable Git bundle, and network-disabled dispatcher and guest containers.
 The fixture runs the native bind-mount, hostname, and review-origin checks and exercises a hung capture
 holding the native stage lock. SSH and Compose calls use recording fakes.
