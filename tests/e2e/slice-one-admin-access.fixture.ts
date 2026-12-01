@@ -109,11 +109,9 @@ export function registerSliceOneAdminAndAccessJourneys(
     await page
       .getByRole("button", { name: t("routing.versions.new"), exact: true })
       .click();
-    const editor = page
-      .locator("form")
-      .filter({
-        has: page.getByRole("heading", { name: t("routing.editor.title") }),
-      });
+    const editor = page.locator("form").filter({
+      has: page.getByRole("heading", { name: t("routing.editor.title") }),
+    });
     await expect(editor).toBeVisible();
     return editor;
   };
