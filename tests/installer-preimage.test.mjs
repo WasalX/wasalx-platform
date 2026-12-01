@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import fsPromises from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -152,9 +152,18 @@ test("dev preflight overlaps container reads and retains every filesystem diff",
       return diffs.get(args[1]);
     } });
   const { snapshot } = await preserveReplacement(context);
-  assert.equal(peak, rows.length);
+  assert.equal(peak, Math.min(rows.length, availableParallelism()));
   assert.deepEqual(snapshot.containers.map(({ id, rootfsChanges }) => [id, rootfsChanges]),
     [...diffs.entries()].sort(([left], [right]) => left.localeCompare(right)));
+  const refused = { ...context, privateDirectory: `${context.privateDirectory}-refused` };
+  const capture = refused.command;
+  refused.command = (program, args, ...options) => {
+    if (args[0] === "diff" && args[1] === rows[0].Id) throw new Error("fixture diff refused");
+    assert.ok(!(args[0] === "image" && args[1] === "tag"));
+    return capture(program, args, ...options);
+  };
+  await assert.rejects(preserveReplacement(refused), /fixture diff refused/u);
+  await assert.rejects(readFile(resolve(refused.privateDirectory, "replacement-before-fixture.json")), { code: "ENOENT" });
 });
 
 for (const [description, running, restartPolicy, build] of [
