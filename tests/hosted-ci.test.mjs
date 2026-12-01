@@ -406,6 +406,15 @@ test("CI job timeouts are covered by the measured limits", async () => {
     // The review step can make two shell API calls and ten bounded Python calls.
     const reviewBudget = id === "ci-gate" ? 5 : 0;
     const limit = Math.max(timeout, retryBudget, reviewBudget);
+    if (id === "checks") {
+      const { setup_seconds, estimated_shard_seconds } = record.unit_cold_install;
+      assert([setup_seconds, estimated_shard_seconds].every(seconds => Number.isSafeInteger(seconds) && seconds > 0), id);
+      const coldUnitSeconds = setup_seconds + estimated_shard_seconds;
+      const unitLimit = Math.max(limit, Math.ceil((coldUnitSeconds / 60) * 1.25));
+      assert.equal(job["timeout-minutes"], "${{ matrix.mode == 'unit' && " + unitLimit + " || " + limit + " }}",
+        `Unit shard cap must cover the ${coldUnitSeconds}s cold-install estimate with margin`);
+      continue;
+    }
     // The base-upgrade sample preserves the cold-build allowance.
     const expectedLimit = separateZammad
       ? "${{ matrix.image == 'zammad' && " +

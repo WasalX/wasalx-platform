@@ -294,6 +294,17 @@
       "first_run": 46132757022,
       "last_run": 46282951591,
       "p95_minutes": 2.2333,
+      "unit_cold_install": {
+        "issue": 948,
+        "run": 46694211698,
+        "job": 142809587113,
+        "sample_basis": "Unit 2/2 on a first-attempt merge group with a changed lockfile. The job was cancelled during the shard. Estimate the full job from the observed time before the shard starts and the typical shard duration.",
+        "setup_seconds": 117,
+        "pnpm_setup_seconds": 84,
+        "registry_retry_seconds": 10,
+        "observed_shard_seconds": 76,
+        "estimated_shard_seconds": 80
+      },
       "legs": {
         "Collection": { "runs": 200, "p95_minutes": 0.9167 },
         "Lint": { "runs": 194, "p95_minutes": 1.1 },
