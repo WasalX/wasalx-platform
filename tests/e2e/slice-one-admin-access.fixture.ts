@@ -297,14 +297,12 @@ export function registerSliceOneAdminAndAccessJourneys(
       .click();
     const assignments = page.locator("#bot-panel-assignments");
     await assignments
-      .getByLabel(t("bot.assignments.connection"), { exact: true })
+      .locator("#bot-assignment-connection")
       .selectOption(connectionId);
     await assignments
-      .getByLabel(t("bot.assignments.flow"), { exact: true })
+      .locator("#bot-assignment-flow")
       .selectOption(saved.familyId);
-    await assignments
-      .getByLabel(t("bot.assignments.teamReference"), { exact: true })
-      .selectOption(team.id);
+    await assignments.locator("#bot-assignment-zammad").selectOption(team.id);
     await assignments
       .getByRole("button", { name: t("bot.assignments.confirm"), exact: true })
       .click();
