@@ -554,6 +554,28 @@ class GuestSafetyTest(unittest.TestCase):
 
                 self.mutation("runner-" + name, source, before, "False", check)
 
+    def test_runner_uses_a_separate_replacement_preimage_budget(self):
+        source = (TEMPLATES / "guest-run.py").read_text()
+        for preflight_only, expected in (
+            (True, [60]),
+            (False, [90, 60]),
+        ):
+            with (
+                self.subTest(preflight_only=preflight_only),
+                tempfile.TemporaryDirectory() as directory,
+                redirect_stdout(io.StringIO()),
+            ):
+                fx = self.runner_fixture(source, Path(directory))
+                fx.scope["run"](preflight_only=preflight_only)
+                self.assertEqual(
+                    [
+                        call.args[3]
+                        for call in fx.capture.call_args_list
+                        if call.args[1][2] == "preflight"
+                    ],
+                    expected,
+                )
+
     def test_runner_stops_at_each_failed_stage(self):
         source = (TEMPLATES / "guest-run.py").read_text()
         install_order = [

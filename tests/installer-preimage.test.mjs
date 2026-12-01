@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import fsPromises from "node:fs/promises";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { execFile, spawnSync } from "node:child_process";
+import os, { tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { syncBuiltinESMExports } from "node:module";
 import test from "node:test";
+import { promisify, stripVTControlCharacters } from "node:util";
 import { runInNewContext } from "node:vm";
 import { assertRetainedPreimage, composePreimage, composeServiceHash, preserveReplacement, recreateRefusals, resolveComposeServiceReferences, sha256, firstDifference, writeArtifactState } from "../scripts/release/installer-artifacts.mjs";
 import { assertRollbackInventory, rollbackStatePath } from "../scripts/release/installer-rollback-state.mjs";
@@ -49,7 +51,7 @@ test("retained preimage rejects an added or removed mount", async () => {
   ]) await assert.rejects(compareRetainedMounts(current), /Mounts preimage changed/u);
 });
 
-async function rerenderFixture(t, subject = {}) {
+async function rerenderFixture(t, subject = {}, extra = []) {
   if (process.platform !== "win32") t.mock.method(process, "getuid", () => 0);
   const root = await mkdtemp(join(tmpdir(), "wasalx-rerender-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -57,6 +59,7 @@ async function rerenderFixture(t, subject = {}) {
   await mkdir(candidate); await mkdir(deployed);
   const file = join(deployed, "compose.json"), model = { services: {
     subject: { image: "subject:old", ...subject }, peer: { image: "peer:old" }, other: { image: "other:old" },
+    ...Object.fromEntries(extra.map((name) => [name, { image: name + ":old" }])),
   } };
   await writeFile(file, JSON.stringify(model));
   const rows = Object.keys(model.services).map((name) => ({ Id: sha256(name), Image: imageId,
@@ -131,6 +134,131 @@ test("replacement capture records an exited non-target mismatch and refuses to u
   calls.length = 0;
   await assert.rejects(executeStage("replace", context), { rollbackFields });
   assert.ok(calls.every((args) => args[0] === "info" || args[0] === "image" && args[1] === "inspect"));
+});
+
+function stageSource(path) {
+  return readFile(new URL("../scripts/release/installer-stages.mjs", import.meta.url), "utf8").then((source) => {
+    const start = source.indexOf(path[0]);
+    const end = source.indexOf(path[1], start);
+    assert.ok(start >= 0 && end > start);
+    return source.slice(start, end).replace(/^export /gmu, "");
+  });
+}
+
+async function preimageRunners(repository) {
+  const source = await stageSource(["function commandStderrTail(", "\nexport function enterComposeStageLock("]);
+  return runInNewContext(source + "\n({ run, runBuffered })", {
+    assert, Buffer, repository, spawnSync, bufferedExecFile: promisify(execFile), stripVTControlCharacters,
+  });
+}
+
+test("buffered preimage commands match synchronous output and refusals", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "wasalx-commands-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { run, runBuffered } = await preimageRunners(directory);
+  const result = async (runner, program, args) => {
+    try { return { output: await runner(program, args, process.env) }; }
+    catch (error) { return { refusal: error.message }; }
+  };
+  for (const [program, args, expected] of [
+    [process.execPath, ["-e", 'process.stdout.write("  fixture output\\n")'], { output: "fixture output" }],
+    [process.execPath, ["-e", 'process.stderr.write("fixture refused"); process.exit(7)'], { refusal: /fixture refused/u }],
+    [resolve(directory, "missing-command"), [], { refusal: /subprocess failed/u }],
+    [process.execPath, ["-e", 'process.stdout.write("x".repeat(1024 * 1024 + 1))'], { refusal: /subprocess failed/u }],
+  ]) {
+    const actual = await result(runBuffered, program, args);
+    assert.deepEqual(actual, await result(run, program, args));
+    if (expected.refusal) assert.match(actual.refusal, expected.refusal);
+    else assert.deepEqual(actual, expected);
+  }
+});
+
+test("signed dev preflight overlaps four reads and retains evidence in census order", async (t) => {
+  const { context, rows, model } = await rerenderFixture(t, {}, ["worker-a", "worker-b"]);
+  const reportedCpus = t.mock.method(os, "availableParallelism", () => 1);
+  syncBuiltinESMExports();
+  t.after(() => { reportedCpus.mock.restore(); syncBuiltinESMExports(); });
+  for (const row of rows) {
+    const service = row.Config.Labels["com.docker.compose.service"];
+    row.Config.Labels["com.docker.compose.config-hash"] = sha256(JSON.stringify(model.services[service]));
+  }
+  const { command, repository: root } = context;
+  const { runBuffered } = await preimageRunners(root);
+  const order = rows.map(({ Id }) => Id).sort();
+  const diffs = new Map(order.map((id, index) => [id, "C /fixture-" + index]));
+  const started = [], finished = [], dispatches = [];
+  let active = 0, peak = 0, snapshot, releaseFirst;
+  const secondFinished = new Promise((resolve) => { releaseFirst = resolve; });
+  const bufferedDocker = async (program, args, ...options) => {
+    if (args[0] !== "diff") return command(program, args, ...options);
+    const id = args[1];
+    started.push(id);
+    active++;
+    peak = Math.max(peak, active);
+    for (let turn = [4, 1, 3, 2, 1][order.indexOf(id)]; turn > 0; turn--) {
+      await new Promise(setImmediate);
+    }
+    if (id === order[0] && active > 1) await secondFinished;
+    const diff = await runBuffered(process.execPath, ["-e", "process.stdout.write(process.argv[1])", diffs.get(id)], process.env);
+    finished.push(id);
+    if (id === order[1]) releaseFirst();
+    active--;
+    return diff;
+  };
+
+  const stage = await stageSource(["export async function executeStage(", "\nclass DockerImageNotFoundError"]);
+  const noop = () => {};
+  const empty = () => [];
+  const dispatch = runInNewContext(stage + "\nexecuteStage", {
+    assert, run: command, runBuffered: bufferedDocker, activeServiceNames: empty, composeProfiles: [],
+    assertRepositoryBindMountsReadable: noop, devInspect: () => rows, captureDevReviewAuth: noop,
+    async preserveReplacement(input) {
+      assert.equal(input.command, bufferedDocker, "signed dev capture did not select the buffered reader");
+      ({ snapshot } = await preserveReplacement({ ...context, candidateSha: input.candidateSha, candidateTree: input.candidateTree,
+        target: input.target, capturePreimage: input.capturePreimage, command: input.command }));
+    },
+  });
+  const candidate = "a".repeat(40);
+  const argv = ["node", "scripts/release/installer-stages.mjs", "preflight", "--env-file", resolve(root, "fixture.env"),
+    "--project-name", "wasalx-live", "--target", "dev", "--capture-preimage",
+    "--dev-review-origin", "https://portal.example.test", "--dev-review-identity-origin", "https://identity.example.test"];
+  const mainSource = await stageSource(["async function main()", "\nif (process.argv[1]"]);
+  const main = runInNewContext(mainSource + "\nmain", {
+    assert, process: { argv, env: {}, execPath: "node", stdout: { write: noop } }, resolve, isAbsolute,
+    stages: ["preflight"], shaPattern: /^[a-f0-9]{40}$/u, composeProfiles: [], preflight: "preflight-full-env.mjs",
+    devSkipPublicWebhookPreflightFlag: "--dev-skip-public-webhook-preflight", devFreshHeldFlag: "--dev-fresh-held", devSimulatorFlag: "--dev-simulator",
+    devGuestComposeFiles: empty, devWebhookPreflightOverlay: empty, devReviewAuthEnvironment: () => ({}),
+    devReviewAuthConfiguration: noop, assertInstallHostname: noop, platform: () => "linux", arch: () => "x64",
+    enterComposeStageLock: () => null, repository: root, statfs: () => ({ bavail: 20, bsize: 1024 ** 3 }),
+    verifyBuildContext: () => Buffer.from("fixture"), readFile: () => Buffer.from('{"tenantProvisioning":{}}'),
+    sha256, createCandidatePlan: empty, homedir: () => root,
+    run(program, args) {
+      if (program === "node") return 0;
+      if (args[0] === "context") return "default";
+      if (args[0] === "rev-parse") return candidate;
+      return args[0] === "status" ? "" : "{}";
+    },
+    executeStage(action, input) {
+      dispatches.push([action, input.target, input.capturePreimage, input.hostedImages]);
+      return dispatch(action, input);
+    },
+    reportStageFailure(_stage, error) { throw error; },
+  });
+  assert.equal(await main(), 0);
+  assert.deepEqual(dispatches, [["preflight", "dev", true, undefined]]);
+  assert.equal(peak, 4);
+  assert.deepEqual(started, order);
+  assert.notDeepEqual(finished, started);
+  assert.deepEqual(snapshot.containers.map(({ id, rootfsChanges }) => [id, rootfsChanges]), [...diffs]);
+
+  const refused = { ...context, target: "dev", capturePreimage: true, privateDirectory: context.privateDirectory + "-refused" };
+  refused.command = (program, args, ...options) => {
+    if (args[0] === "diff" && args[1] === order[0]) throw new Error("fixture diff refused");
+    assert.ok(!(args[0] === "image" && args[1] === "tag"));
+    return command(program, args, ...options);
+  };
+  await assert.rejects(preserveReplacement(refused), /fixture diff refused/u);
+  await assert.rejects(readFile(resolve(refused.privateDirectory, "replacement-before-fixture.json")), { code: "ENOENT" });
 });
 
 for (const [description, running, restartPolicy, build] of [

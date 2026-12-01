@@ -490,6 +490,7 @@ Keep `scripts/dev-install/seal-install.py`, `scripts/dev-install/render.py`,
 `scripts/dev-install/templates/`, and `scripts/release/compose-stage-config.json`
 relative to that root. Use the checkout or archive of the approved revision so
 the main-admission verifier and its repository-relative inputs stay together.
+The replacement preflight uses up to four concurrent readers and a separate capture budget defined in [the guest runner](templates/guest-run.py). The budget covers the full stage, including the final census and retained proofs. Other probes keep the packet's shared budget.
 Refresh the installed kit after any change to `installer-stages.mjs` before unattended deploys resume.
 Give the D1 service the existing owner-only guest and host
 identity files, the pinned pull allowed-signers file, and a separate owner-only
