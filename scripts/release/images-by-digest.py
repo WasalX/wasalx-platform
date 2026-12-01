@@ -299,6 +299,8 @@ exit(image_inputs(base) == image_inputs(candidate))
             )
             for ref in (PR_BASE, "HEAD")
         ]
+        if contents[0] == contents[1]:
+            return False
         return (
             subprocess.run(
                 ["ruby", "-rpsych", "-e", projection],
