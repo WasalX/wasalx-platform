@@ -134,7 +134,7 @@ export function registerConnectionAccessJourneys(
       "tenant.connection.authorization.qr.show",
       "tenant.connection.authorization.pairing.useInstead",
       "tenant.connection.authorization.pairing.request",
-    ]) {
+    ] as const) {
       await expect(
         detail.getByRole("button", { name: t(key), exact: true }),
       ).toHaveCount(0);
