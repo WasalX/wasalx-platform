@@ -205,14 +205,17 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
   }));
   const runsTofu = /^\s+"\$\{TOFU\[@\]\}" -chdir=infra\/terraform test -no-color$/mu.test(validation)
     && /^run_terraform_tests$/mu.test(validation);
+  const dockerSmoke = "scripts/test-docker-stack.sh";
+  const smokeSource = await read(dockerSmoke);
 
   function runnerRuns(runner, file) {
     const command = runnerText(runner);
     if (runsFile(command, file)) return true;
     switch (runner) {
       case "checks":
-        return file.endsWith(".py") && unitWrappers.some(source =>
-          referencesFile(source, file) || referencesFile(source, file.replace(/^tests\//u, "./")));
+        return (runsFile(command, dockerSmoke, "--preflight") && runsFile(smokeSource, file))
+          || (file.endsWith(".py") && unitWrappers.some(source =>
+            referencesFile(source, file) || referencesFile(source, file.replace(/^tests\//u, "./"))));
       case "infra-validate":
         return commands(command).includes("bash scripts/validate-infra.sh")
           && (runsFile(validation, file) || (runsTofu && tofuFile(file)));
@@ -593,12 +596,18 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
     push: { tags: ["v*-rc.*"] },
   });
   assert.deepEqual(jobs["nightly-guard"].permissions, { actions: "read" });
-  for (const name of ["nightly-install", "frozen-disk-qemu", "zammad-compatibility"]) {
+  for (const name of ["nightly-install", "frozen-disk-qemu", "zammad-compatibility", "docker-smoke"]) {
     assert.equal(jobs[name].needs, "nightly-guard", name);
     assert.match(jobs[name].if, /!cancelled\(\) && needs\.nightly-guard\.outputs\.skip != 'true'/u, name);
   }
   assert.match(jobs["zammad-compatibility"].if,
     /github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.full_nightly\)/u);
+  const smokeRuntime = jobs["docker-smoke"];
+  assert.equal(smokeRuntime.if, jobs["zammad-compatibility"].if);
+  const runtimeStep = smokeRuntime.steps.find(step => runsFile(step.run ?? "", "scripts/test-docker-stack.sh"));
+  assert.ok(runtimeStep);
+  assert.equal(runtimeStep.if, undefined);
+  assert.equal(runtimeStep["continue-on-error"], undefined);
   assert.match(job.if, /\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/u);
   assert.match(job.if, /github\.event_name == 'workflow_dispatch'/u);
   assert.deepEqual(permissions, { contents: "read" });
@@ -1198,7 +1207,9 @@ test("CI gates integration and infrastructure and runs portal integration files 
   assert.deepEqual(integration.permissions, { contents: "read" });
   assert.match(integration.services.postgres.image, /^postgres:[^@]+@sha256:[a-f0-9]{64}$/u);
   const devPreflightFile = "tests/installer-dev-recreatability.test.mjs";
-  const devPreflightSteps = jobs.checks.steps.filter(step => runsFile(step.run ?? "", devPreflightFile));
+  const smokeScript = "scripts/test-docker-stack.sh";
+  assert(runsFile(await read(smokeScript), devPreflightFile));
+  const devPreflightSteps = jobs.checks.steps.filter(step => runsFile(step.run ?? "", smokeScript, "--preflight"));
   assert.equal(devPreflightSteps.length, 1);
   assert.equal(devPreflightSteps[0].if, "matrix.mode == 'unit' && matrix.shard == 1");
   assert.match(devPreflightSteps[0].env?.WASALX_DEV_COMPOSE_BINARY ?? "", /^\/.*\/docker-compose$/u);
