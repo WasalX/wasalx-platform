@@ -1,0 +1,89 @@
+name: Install pinned CI Chromium
+description: Verify and extract the Playwright Chromium archives used by Linux CI.
+inputs:
+  variant:
+    description: Full Chromium or the Chromium headless shell.
+    default: browser
+  browsers-path:
+    description: Destination for the Playwright browser installation.
+    default: ""
+  seed:
+    description: Save the verified archives on a main push.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - id: pins
+      shell: bash
+      env:
+        VARIANT: ${{ inputs.variant }}
+        PLAYWRIGHT_VERSION: 1.62.1
+        CHROME_RELEASE: https://storage.googleapis.com/chrome-for-testing-public/151.0.7922.34/linux64
+        CHROMIUM_REVISION: "1234"
+        CHROMIUM_SHA256: ae8736ac28bc69278551500f219fc749575648263c43ec5990749eff43b9fcf8
+        CHROMIUM_SHELL_SHA256: 3cfc2bd00d1bafcf8a68dc74c9c92bb7150ddc8d26ade948a776316e1cec4f14
+        FFMPEG_RELEASE: https://cdn.playwright.dev/builds/ffmpeg
+        FFMPEG_REVISION: "1011"
+        FFMPEG_SHA256: ebc74fc5b94830176a3c2914ae96bd8bc7f6a91f4f33890230f84a172ee61ccc
+      run: |
+        version=$(node -p "require('@playwright/test/package.json').version")
+        if [[ "$version" != "$PLAYWRIGHT_VERSION" || "$RUNNER_OS/$RUNNER_ARCH" != Linux/X64 ]]; then
+          echo "::error::No Chromium archive pin for Playwright $version on $RUNNER_OS/$RUNNER_ARCH"
+          exit 1
+        fi
+        case "$VARIANT" in
+          browser) name=chrome; directory=chromium; checksum=$CHROMIUM_SHA256 ;;
+          shell) name=chrome-headless-shell; directory=chromium_headless_shell; checksum=$CHROMIUM_SHELL_SHA256 ;;
+          *) echo "::error::Unknown Chromium variant: $VARIANT"; exit 1 ;;
+        esac
+        {
+          echo "version=$version"
+          echo "chromium-url=$CHROME_RELEASE/$name-linux64.zip"
+          echo "chromium-directory=$directory-$CHROMIUM_REVISION"
+          echo "chromium-executable=$name-linux64/$name"
+          echo "chromium-sha256=$checksum"
+          echo "ffmpeg-url=$FFMPEG_RELEASE/$FFMPEG_REVISION/ffmpeg-linux.zip"
+          echo "ffmpeg-directory=ffmpeg-$FFMPEG_REVISION"
+          echo "ffmpeg-sha256=$FFMPEG_SHA256"
+        } >> "$GITHUB_OUTPUT"
+    - id: chromium-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
+      with:
+        path: ${{ runner.temp }}/ci-chromium-archives/${{ inputs.variant }}
+        key: playwright-archives-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.version }}-${{ steps.pins.outputs.chromium-sha256 }}-${{ steps.pins.outputs.ffmpeg-sha256 }}
+    - name: Verify and extract Chromium archives
+      shell: bash
+      env:
+        ARCHIVES: ${{ runner.temp }}/ci-chromium-archives/${{ inputs.variant }}
+        BROWSERS_PATH: ${{ inputs.browsers-path }}
+        CHROMIUM_URL: ${{ steps.pins.outputs.chromium-url }}
+        CHROMIUM_DIRECTORY: ${{ steps.pins.outputs.chromium-directory }}
+        CHROMIUM_EXECUTABLE: ${{ steps.pins.outputs.chromium-executable }}
+        CHROMIUM_SHA256: ${{ steps.pins.outputs.chromium-sha256 }}
+        FFMPEG_URL: ${{ steps.pins.outputs.ffmpeg-url }}
+        FFMPEG_DIRECTORY: ${{ steps.pins.outputs.ffmpeg-directory }}
+        FFMPEG_SHA256: ${{ steps.pins.outputs.ffmpeg-sha256 }}
+      run: |
+        browsers="${BROWSERS_PATH:-$RUNNER_TEMP/ci-chromium}"
+        chromium_zip="$ARCHIVES/${CHROMIUM_URL##*/}"
+        ffmpeg_zip="$ARCHIVES/${FFMPEG_URL##*/}"
+        mkdir -p "$ARCHIVES"
+        bash scripts/release/fetch-verified-asset.sh --cache "$CHROMIUM_URL" "$chromium_zip" "$CHROMIUM_SHA256"
+        bash scripts/release/fetch-verified-asset.sh --cache "$FFMPEG_URL" "$ffmpeg_zip" "$FFMPEG_SHA256"
+        mkdir -p "$browsers"
+        mkdir "$browsers/$CHROMIUM_DIRECTORY" "$browsers/$FFMPEG_DIRECTORY"
+        unzip -q "$chromium_zip" -d "$browsers/$CHROMIUM_DIRECTORY"
+        unzip -q "$ffmpeg_zip" -d "$browsers/$FFMPEG_DIRECTORY"
+        test -x "$browsers/$CHROMIUM_DIRECTORY/$CHROMIUM_EXECUTABLE"
+        test -x "$browsers/$FFMPEG_DIRECTORY/ffmpeg-linux"
+        echo "PLAYWRIGHT_BROWSERS_PATH=$browsers" >> "$GITHUB_ENV"
+    - if: >-
+        inputs.seed == 'true' && steps.chromium-cache.outputs.cache-hit != 'true' &&
+        github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        github.repository == 'WasalX/wasalx-platform'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/ci-chromium-archives/${{ inputs.variant }}
+        key: ${{ steps.chromium-cache.outputs.cache-primary-key }}

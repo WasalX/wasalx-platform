@@ -1090,6 +1090,7 @@ bash() {
   shift
   command bash "$FETCH_HELPER" "$@"
 }
+export -f bash
 curl() {
   local output
   local url
@@ -1154,6 +1155,7 @@ python3() {
       BIN_MIRROR_BASE: "",
       ACTIONLINT_SHA256: sha256, SHELLCHECK_SHA256: sha256, PYFLAKES_SHA256: sha256,
       RELEASE_CONTENTS: release,
+      DOWNLOAD_BUDGET: "30s",
       FAIL_DOWNLOAD: "", DISABLE_NETWORK: "0", ASSET_618: "none", ACTIONLINT_VERSION: "1.17.1", SHELLCHECK_VERSION: "0.11.0", PYFLAKES_VERSION: "3.4.0",
       MISSING: "", FIXTURE_STATUS: "1", REAL_STATUS: "0",
       ...overrides,
@@ -2187,56 +2189,114 @@ ${lint.run}`, {});
   assert.match(await readFile(summary, "utf8"), /Event workflow_dispatch ran both full unit shards/u);
 });
 
-test("browser jobs restore the pinned Playwright Chromium build before downloading it", async () => {
+test("browser jobs share the pinned Chromium archive installer and only main seeds the caches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const path = "${{ github.workspace }}/.wrangler/ci-chromium";
+  const action = "./.github/actions/ci-chromium";
   const onMiss = "steps.chromium-cache.outputs.cache-hit != 'true'";
-  for (const id of ["storybook", "portal-browser-build", "keycloak-identity", "seed-caches"]) {
+  for (const id of ["storybook", "portal-browser-build", "keycloak-identity"]) {
     const job = jobs[id];
-    const restoreIndex = job.steps.findIndex(step => step.id === "chromium-cache");
-    assert(restoreIndex > 0, id);
-    const [version, restore, install] = job.steps.slice(restoreIndex - 1, restoreIndex + 2);
-    assert.equal(version.id, "playwright-version", id);
-    assert.match(version.run, /require\('@playwright\/test\/package\.json'\)\.version/u, id);
-    assert.match(restore.uses, /^actions\/cache\/restore@[a-f0-9]{40}$/u, id);
-    assert.deepEqual(restore.with, {
-      path,
-      key: "playwright-chromium-no-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}",
-    }, id);
-    assert.equal(install.if, onMiss, id);
-    assert.equal(install.env.PLAYWRIGHT_BROWSERS_PATH, path, id);
-    assert.equal(install.run, "pnpm exec playwright install --no-shell chromium", id);
-    if (id !== "seed-caches") assert.equal(job.env.PLAYWRIGHT_BROWSERS_PATH, path, id);
+    const install = job.steps.find(step => step.uses === action);
+    assert.equal(install.if, undefined, id);
+    assert.deepEqual(install.with, { "browsers-path": path }, id);
+    assert.equal(job.env.PLAYWRIGHT_BROWSERS_PATH, path, id);
   }
-  const seed = jobs["seed-caches"].steps;
-  const save = seed[seed.findIndex(step => step.name === "Install Playwright Chromium") + 1];
-  assert.match(save.uses, /^actions\/cache\/save@[a-f0-9]{40}$/u);
-  assert.equal(save.if, onMiss);
-  assert.deepEqual(save.with, { path, key: "${{ steps.chromium-cache.outputs.cache-primary-key }}" });
+  assert.deepEqual(jobs["seed-caches"].steps.find(step => step.uses === action).with, { seed: "true" });
 
-  const zammadAction = "./.github/actions/zammad-chromium";
   const { jobs: zammadJobs } = parse(await read(".github/workflows/zammad-compatibility.yml"));
-  const browser = zammadJobs.compatibility.steps.find(step => step.uses === zammadAction);
+  const browser = zammadJobs.compatibility.steps.find(step => step.uses === action);
   assert.equal(browser.if, "matrix.part == 'browser'");
-  assert.deepEqual(jobs["seed-zammad-cache"].steps.find(step => step.uses === zammadAction).with, { seed: "true" });
-  const { runs: { steps: zammadSteps } } = parse(await read(zammadAction + "/action.yml"));
-  const [pin, zammadRestore, zammadInstall, zammadSave] = zammadSteps;
-  assert.match(pin.run, /require\('@playwright\/test\/package\.json'\)\.version/u);
-  assert(zammadRestore.with.key.includes("steps.playwright.outputs.version"));
-  assert.equal(zammadInstall.if, onMiss);
-  assert.equal(zammadInstall.run, "pnpm exec playwright install --only-shell chromium");
-  assert.match(zammadSave.if, /github\.event_name == 'push'.*refs\/heads\/main/u);
-  assert.deepEqual(zammadSave.with, {
-    path: zammadRestore.with.path, key: "${{ steps.chromium-cache.outputs.cache-primary-key }}",
+  assert.deepEqual(browser.with, { variant: "shell" });
+  assert.deepEqual(jobs["seed-zammad-cache"].steps.find(step => step.uses === action).with, { variant: "shell", seed: "true" });
+  const { inputs, runs: { steps: [pin, restore, install, save] } } = parse(await read(action + "/action.yml"));
+  assert.equal(inputs.variant.default, "browser");
+  assert.equal(inputs.seed.default, "false");
+  assert.equal(pin.env.PLAYWRIGHT_VERSION, JSON.parse(await read("package.json")).devDependencies["@playwright/test"]);
+  assert.match(restore.uses, /^actions\/cache\/restore@[a-f0-9]{40}$/u);
+  assert.equal(restore.env.SEGMENT_DOWNLOAD_TIMEOUT_MINS, "1");
+  assert.deepEqual(restore.with, {
+    path: "${{ runner.temp }}/ci-chromium-archives/${{ inputs.variant }}",
+    key: "playwright-archives-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.version }}-${{ steps.pins.outputs.chromium-sha256 }}-${{ steps.pins.outputs.ffmpeg-sha256 }}",
+  });
+  assert.equal(install.if, undefined);
+  assert.equal(install["continue-on-error"], undefined);
+  assert.equal(install.env.ARCHIVES, restore.with.path);
+  assert.match(save.uses, /^actions\/cache\/save@[a-f0-9]{40}$/u);
+  assert(save.if.includes(onMiss));
+  assert.match(save.if, /inputs\.seed == 'true'.*github\.event_name == 'push'.*github\.ref == 'refs\/heads\/main'.*github\.repository == 'WasalX\/wasalx-platform'/u);
+  assert.deepEqual(save.with, {
+    path: restore.with.path, key: "${{ steps.chromium-cache.outputs.cache-primary-key }}",
   });
 
-  for (const [id, job] of Object.entries(jobs)) {
+  for (const job of [...Object.values(jobs), zammadJobs.compatibility]) {
     for (const step of job.steps ?? []) {
-      if (!step.with?.path?.includes(".wrangler/ci-chromium")) continue;
-      if (step.uses?.startsWith("actions/cache/restore@")) {
-        assert.equal(step.env?.SEGMENT_DOWNLOAD_TIMEOUT_MINS, "1", id);
+      assert(!/pnpm exec playwright install (?:--only-shell|--no-shell) chromium/u.test(step.run ?? ""));
+      assert(!step.with?.path?.includes(".wrangler/ci-chromium"));
+    }
+  }
+});
+
+test("Chromium refuses wrong checksums before extracting cached or downloaded archives", async t => {
+  const { runs: { steps: [,, install] } } = parse(await read(".github/actions/ci-chromium/action.yml"));
+  const root = await mkdtemp(join(tmpdir(), "ci-chromium-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const helper = fileURLToPath(new URL("../scripts/release/fetch-verified-asset.sh", import.meta.url));
+  const contents = "trusted archive";
+  const sha256 = createHash("sha256").update(contents).digest("hex");
+  const mocks = [
+    'bash() { shift; command bash "$FETCH_HELPER" "$@"; }',
+    'curl() {',
+    '  [[ "$CACHE_HIT" == false ]] || exit 99',
+    '  while [[ "$1" != --output ]]; do shift; done',
+    '  printf "%s" "$ARCHIVE_CONTENTS" > "$2"',
+    '}',
+    'export -f curl',
+    'unzip() {',
+    '  local entry=ffmpeg-linux',
+    '  if [[ "$2" == */chromium.zip ]]; then entry=chrome-linux64/chrome; fi',
+    '  mkdir -p "$(dirname "$4/$entry")"',
+    '  printf "#!/bin/sh\\n" > "$4/$entry"',
+    '  chmod +x "$4/$entry"',
+    '}',
+    "",
+  ].join("\n");
+  for (const cacheHit of [true, false]) {
+    for (const valid of [true, false]) {
+      const label = (cacheHit ? "cache" : "download") + (valid ? "-valid" : "-corrupt");
+      const directory = join(root, label);
+      const archives = join(directory, "archives");
+      const browsers = join(directory, "browsers");
+      const githubEnv = join(directory, "github-env");
+      const fixture = valid ? contents : "corrupt archive";
+      await mkdir(archives, { recursive: true });
+      if (cacheHit) {
+        await writeFile(join(archives, "chromium.zip"), fixture);
+        await writeFile(join(archives, "ffmpeg.zip"), contents);
       }
-      if (id !== "seed-caches") assert(!/^actions\/cache(?:\/save)?@/u.test(step.uses ?? ""), id);
+      const result = runWorkflowScript(mocks + install.run, {
+        ARCHIVES: archives.replaceAll("\\", "/"),
+        BROWSERS_PATH: browsers.replaceAll("\\", "/"),
+        GITHUB_ENV: githubEnv.replaceAll("\\", "/"),
+        FETCH_HELPER: helper.replaceAll("\\", "/"),
+        CHROMIUM_URL: "https://fixture.example.invalid/chromium.zip",
+        CHROMIUM_DIRECTORY: "chromium-1",
+        CHROMIUM_EXECUTABLE: "chrome-linux64/chrome",
+        CHROMIUM_SHA256: sha256,
+        FFMPEG_URL: "https://fixture.example.invalid/ffmpeg.zip",
+        FFMPEG_DIRECTORY: "ffmpeg-1",
+        FFMPEG_SHA256: sha256,
+        CACHE_HIT: String(cacheHit),
+        ARCHIVE_CONTENTS: fixture,
+        BIN_MIRROR_BASE: "",
+      }, directory);
+      assert.ifError(result.error);
+      assert.equal(result.status, valid ? 0 : 2, label + ": " + result.stderr);
+      if (valid) {
+        assert.match(await readFile(githubEnv, "utf8"), /^PLAYWRIGHT_BROWSERS_PATH=/u);
+      } else {
+        assert.match(result.stderr, /failed pinned checksum verification: chromium\.zip/u);
+        await assert.rejects(stat(browsers), { code: "ENOENT" });
+      }
     }
   }
 });
@@ -2313,10 +2373,8 @@ test("main pushes only publish and seed caches", async () => {
   const prepareSourceTools = seed.steps.find(step => step.name === "Prepare pinned source-hook tools");
   const sourceRuntime = seed.steps.find(step => step.id === "source-hook-runtime");
   const sourceInstall = seed.steps.find(step => step.name === "Install source hook environments");
-  const playwrightVersion = jobs.storybook.steps.find(step => step.id === "playwright-version");
-  const chromiumInstall = jobs.storybook.steps.find(step => step.name === "Install Playwright Chromium");
   assert.deepEqual(seed.steps.flatMap(step => step.run ?? []), [
-    prepare.run, sourceRuntime.run, sourceInstall.run, prepareSourceTools.run, lint, playwrightVersion.run, chromiumInstall.run,
+    prepare.run, sourceRuntime.run, sourceInstall.run, prepareSourceTools.run, lint,
   ]);
   const eslintSave = seed.steps.find(step => step.uses?.startsWith("actions/cache/save@")
     && step.with.path === ".git/hosted-eslint-cache");
@@ -2762,7 +2820,8 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
   assert.equal(job.needs, "changes");
   assert.equal(job.if, "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false') }}");
   assert.deepEqual(job.permissions, { contents: "read" });
-  assert.deepEqual(job.steps.slice(-2).map(({ run, if: condition }) => [run, condition]), [
+  assert.deepEqual(job.steps.slice(-3).map(({ run, if: condition }) => [run, condition]), [
+    ["timeout --verbose --kill-after=2s 25s bash scripts/validate-infra.sh --prepare-tools-only", undefined],
     ["bash scripts/validate-infra.sh", undefined],
     ["bash scripts/validate-infra.sh --terraform-test-only", undefined],
   ]);
@@ -2787,7 +2846,8 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "scripts/release/installer-stack.mjs", "scripts/release/compose-stage-lock.mjs",
       "scripts/release/compose-stage-config.json", "scripts/release/image_registry_retry.py",
       ".github/workflows/ci.yml"].join(" ")],
-    ["integration", [".github/workflows/ci.yml", "scripts/test-postgres-integration.mjs",
+    ["integration", [".github/workflows/ci.yml", ".github/actions/ci-chromium/", "scripts/release/fetch-verified-asset.sh",
+      "scripts/test-postgres-integration.mjs",
       "scripts/postgres-scenario-registry.mjs", "services/control-api/", "services/connector-worker/", "packages/", "infra/docker/postgres/",
       "infra/docker/full/postgres/", ":(glob)tests/*postgres*.mjs", "tests/meta-routing-fixture.mjs",
       "tests/group-designation-evidence.mjs", "tests/fixtures/", "tests/helpers/", "tests/support/",
@@ -2808,7 +2868,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "tests/zammad-sidebar-component-harness.test.mjs",
       "scripts/release/simulation-portal-reply-browser.mjs",
       ":(glob)**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", "patches/",
-      ".github/actions/ci-pnpm/", ".github/actions/ci-buildx/", ".github/actions/zammad-chromium/",
+      ".github/actions/ci-pnpm/", ".github/actions/ci-buildx/", ".github/actions/ci-chromium/",
       ".github/actions/zammad-compat-image/", ".github/workflows/zammad-compatibility.yml",
       "scripts/release/prepare-buildx-cache.sh", "scripts/release/fetch-verified-asset.sh", ".github/workflows/ci.yml",
     ].join(" ")],
@@ -2938,7 +2998,7 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     ["tests/simulation-portal-reply-browser.test.mjs", true],
     ["tests/zammad-sidebar-component-harness.test.mjs", true],
     [".github/actions/zammad-compat-image/action.yml", true],
-    [".github/actions/zammad-chromium/action.yml", true],
+    [".github/actions/ci-chromium/action.yml", true],
     [".github/actions/ci-buildx/action.yml", true],
     ["scripts/release/prepare-buildx-cache.sh", true],
     ["scripts/release/fetch-verified-asset.sh", true],
