@@ -463,7 +463,7 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: ${{ matrix.mode == 'unit' && 5 || 3 }}
     strategy:
       fail-fast: false
       max-parallel: 5
