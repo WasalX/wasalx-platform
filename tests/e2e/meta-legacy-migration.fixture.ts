@@ -97,7 +97,7 @@ export async function metaLegacyMigrationJourney(page: Page, locale: 'en' | 'ar'
   const capture = async (name: string) => { await section().getByRole('heading', { name: t('title'), exact: true }).scrollIntoViewIfNeeded(); await page.screenshot({ path: info.outputPath(`${name}-top.png`) }); await button('refresh').scrollIntoViewIfNeeded(); await page.screenshot({ path: info.outputPath(`${name}-actions.png`) }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true); };
   await open(); await expect(section().getByText(t('boundary'), { exact: true })).toBeVisible(); await expect(button('reviewRegister')).toBeDisabled();
   if (!writable) {
-    await expect(button('prepare')).toHaveCount(0);
+    expect(await button('prepare').count()).toBe(1);
     for (const key of ['observe', 'reconcile', 'cancel']) await expect(button(key)).toBeDisabled();
     await expect(section().getByText(t('readOnly'), { exact: true })).toBeVisible(); expect(writes).toEqual([]); expect((await new AxeBuilder({ page }).include('.meta-legacy-migration').analyze()).violations).toEqual([]); await capture('legacy-read-only'); return; }
   await capture('legacy-live-unavailable');

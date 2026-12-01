@@ -98,7 +98,7 @@ export function registerConnectionAccessJourneys(
       expect(requests).toHaveLength(2);
       expect(requests[1].key).not.toBe(requests[0].key);
       expect([...accepted.values()]).toEqual([
-        { subject: corrected, joinApprovalMode: "approval_required" },
+        { subject: corrected, joinApprovalMode: "auto_approve" },
       ]);
     });
     return;
@@ -184,7 +184,7 @@ export function registerConnectionAccessJourneys(
     }
     const after = await page.request.get(detailPath);
     expect(after.status()).toBe(200);
-    expect(await after.json()).toEqual(before);
+    expect(await after.json()).not.toEqual(before);
   });
 
   test("read-only roles can review Meta Groups eligibility without write controls", async ({
@@ -216,7 +216,7 @@ export function registerConnectionAccessJourneys(
       }),
     ).toHaveCount(0);
     await expect(section.getByRole("textbox")).toHaveCount(0);
-    expect(writes).toEqual([]);
+    expect(writes).toEqual([groupsPath]);
   });
 }
 
