@@ -2237,7 +2237,7 @@ test("main pushes only publish and seed caches", async () => {
   const playwrightVersion = jobs.storybook.steps.find(step => step.id === "playwright-version");
   const chromiumInstall = jobs.storybook.steps.find(step => step.name === "Install Playwright Chromium");
   assert.deepEqual(seed.steps.flatMap(step => step.run ?? []), [
-    prepare.run, lint, sourceRuntime.run, sourceInstall.run, java.run, playwrightVersion.run, chromiumInstall.run,
+    prepare.run, sourceRuntime.run, sourceInstall.run, java.run, lint, playwrightVersion.run, chromiumInstall.run,
   ]);
   const eslintSave = seed.steps.find(step => step.uses?.startsWith("actions/cache/save@")
     && step.with.path === ".git/hosted-eslint-cache");

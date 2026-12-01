@@ -681,35 +681,7 @@ jobs:
         with:
           node-version: '24.13.1'
           package-manager-cache: false
-      - name: Seed pnpm dependency caches
-        id: pnpm
-        uses: ./.github/actions/ci-pnpm
-        with:
-          seed-dependencies: 'true'
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: eslint-cache
-        with:
-          path: .git/hosted-eslint-cache
-          key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-
-      - name: Populate ESLint cache
-        run: pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.eslint-cache.outputs.cache-hit != 'true'
-        with:
-          path: .git/hosted-eslint-cache
-          key: ${{ steps.eslint-cache.outputs.cache-primary-key }}
-      - name: Build service cache outputs
-        uses: ./.github/actions/ci-pnpm
-        with:
-          task: build
-          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-          force-build: 'true'
-      - name: Save service build cache
-        uses: ./.github/actions/ci-pnpm
-        with:
-          task: save-build
-          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+      # A cold hook install must finish before the service cache uses the remaining job budget.
       - name: Resolve source hook runtime versions
         id: source-hook-runtime
         run: *source-hook-runtime-versions
@@ -739,6 +711,35 @@ jobs:
         with:
           path: *source-hook-cache-path
           key: ${{ steps.source-hooks-cache.outputs.cache-primary-key }}
+      - name: Seed pnpm dependency caches
+        id: pnpm
+        uses: ./.github/actions/ci-pnpm
+        with:
+          seed-dependencies: 'true'
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: eslint-cache
+        with:
+          path: .git/hosted-eslint-cache
+          key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-
+      - name: Populate ESLint cache
+        run: pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.eslint-cache.outputs.cache-hit != 'true'
+        with:
+          path: .git/hosted-eslint-cache
+          key: ${{ steps.eslint-cache.outputs.cache-primary-key }}
+      - name: Build service cache outputs
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+          force-build: 'true'
+      - name: Save service build cache
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: save-build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
       - *playwright-version
       - *restore-ci-chromium
       - *install-ci-chromium
