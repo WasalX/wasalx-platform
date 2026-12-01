@@ -43,6 +43,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          NIGHTLY_WINDOW_HOURS: '19'
         run: |
           api() {
             local response
@@ -56,13 +57,13 @@ jobs:
             local now runs run_id event admitted
             now=$(date -u +%s) || return 2
             runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-install.yml/runs?branch=main&per_page=100" |
-              jq -r --arg current "$GITHUB_RUN_ID" --argjson now "$now" '
+              jq -r --arg current "$GITHUB_RUN_ID" --argjson now "$now" --argjson hours "$NIGHTLY_WINDOW_HOURS" '
                 .workflow_runs[]
                 | select((.id | tostring) != $current and .conclusion != "cancelled")
                 | select(.event == "schedule" or .event == "workflow_dispatch")
                 | select(.run_started_at != null)
                 | (.run_started_at | fromdateiso8601) as $started
-                | select($started >= ($now - 20 * 60 * 60) and $started <= $now)
+                | select($started >= ($now - $hours * 60 * 60) and $started <= $now)
                 | [.id, .event] | @tsv
               ') || return 2
             [[ -n "$runs" ]] || return 1
@@ -79,7 +80,7 @@ jobs:
                         .conclusion != "skipped" and .conclusion != "cancelled"))))
                 ') || return 2
               if [[ "$admitted" == true ]]; then
-                echo "::notice::Skipping nightly. Run $run_id started within the last 20 hours."
+                echo "::notice::Skipping nightly. Run $run_id started within the last $NIGHTLY_WINDOW_HOURS hours."
                 return 0
               fi
             done <<< "$runs"

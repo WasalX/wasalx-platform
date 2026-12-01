@@ -615,11 +615,11 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
 
 test("the nightly guard only skips for a recent admitted main run", async () => {
   const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
-  const script = jobs["nightly-guard"].steps.find(step => step.id === "recent").run;
+  const { run: script, env: { NIGHTLY_WINDOW_HOURS } } = jobs["nightly-guard"].steps.find(step => step.id === "recent");
   const directory = await mkdtemp(join(tmpdir(), "nightly-guard-"));
   const output = join(directory, "output").replaceAll("\\", "/");
   const calls = join(directory, "calls").replaceAll("\\", "/");
-  const recent = { id: 1, event: "schedule", run_started_at: "2026-01-02T03:00:00Z", conclusion: null };
+  const recent = { id: 1, event: "schedule", run_started_at: "2026-01-02T04:00:00Z", conclusion: null };
   const admitted = { name: "nightly-guard", conclusion: "success",
     steps: [{ name: "Admit full nightly", conclusion: "success" }] };
   const fixture = String.raw`
@@ -639,8 +639,9 @@ timeout() {
 `;
   try {
     for (const [name, runs, runJobs, decision, requests] of [
-      ["old and current runs", [{ ...recent, run_started_at: "2026-01-02T02:59:59Z" }, { ...recent, id: 2 }], [], "", 1],
+      ["old and current runs", [{ ...recent, run_started_at: "2026-01-02T03:59:59Z" }, { ...recent, id: 2 }], [], "", 1],
       ["admitted scheduled run", [recent], [admitted], "skip", 2],
+      ["failed nightly", [{ ...recent, conclusion: "failure" }], [admitted], "skip", 2],
       ["admitted full dispatch", [{ ...recent, event: "workflow_dispatch" }], [admitted], "skip", 2],
       ["already-started pre-rollout schedule", [recent], [{ name: "nightly-install", status: "in_progress" }], "skip", 2],
       ["cancelled run", [{ ...recent, conclusion: "cancelled" }], [admitted], "", 1],
@@ -653,7 +654,7 @@ timeout() {
       await writeFile(calls, "");
       const result = runWorkflowScript(fixture + script, {
         NOW: String(Date.parse("2026-01-02T23:00:00Z") / 1000), GITHUB_REPOSITORY: "example/repo",
-        GITHUB_RUN_ID: "2", GITHUB_OUTPUT: output, CALLS: calls,
+        GITHUB_RUN_ID: "2", GITHUB_OUTPUT: output, CALLS: calls, NIGHTLY_WINDOW_HOURS,
         RUNS: runs ? JSON.stringify({ workflow_runs: runs }) : "",
         JOBS: runJobs ? JSON.stringify({ jobs: runJobs }) : "",
       }, directory);
@@ -666,6 +667,19 @@ timeout() {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("the nightly guard leaves a trigger within 25 hours before scheduler delay", async () => {
+  const { on, jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const { env } = jobs["nightly-guard"].steps.find(step => step.id === "recent");
+  const slots = on.schedule.map(({ cron }) => {
+    const [minute, hour] = cron.split(" ").map(Number);
+    return hour * 60 + minute;
+  }).sort((a, b) => a - b);
+  const nextSlots = [...slots.slice(1), slots[0] + 24 * 60];
+  const longestInterval = Math.max(...slots.map((slot, index) => nextSlots[index] - slot));
+  // A trigger at the exact cutoff skips, so the next nominal trigger is the worst case.
+  assert(Number(env.NIGHTLY_WINDOW_HOURS) * 60 + longestInterval <= 25 * 60);
 });
 
 test("nightly registry probe reports blocked only for a TCP rejection", async () => {
