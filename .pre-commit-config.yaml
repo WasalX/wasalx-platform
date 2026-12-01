@@ -37,6 +37,7 @@ repos:
         name: shellcheck
         entry: bash .github/run-source-style-shellcheck.sh
         language: system
+        args: ['--']
         types: [shell]
         require_serial: true
       - id: shfmt

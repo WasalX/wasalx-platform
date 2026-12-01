@@ -3228,6 +3228,7 @@ test("source hook environments use the same runtime-specific key and save only o
   const shellcheck = localHooks.find(hook => hook.id === "shellcheck");
   assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-shellcheck\.sh --prefetch/u);
   assert.deepEqual(shellcheck.types, ["shell"]);
+  assert.deepEqual(shellcheck.args, ["--"]);
   assert.equal(shellcheck.require_serial, true);
   assert.match(await read(".github/run-source-style-shellcheck.sh"), /fetch-verified-asset\.sh --cache/u);
   assert.deepEqual(shfmt.args, ["--diff", "--indent", "2"]);
