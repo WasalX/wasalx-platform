@@ -70,6 +70,8 @@ def config_from_environment():
     require(config["project"] == "wasalx-dev", "project: expected the DEV Compose project")
     require(config["env_file"] == config["project_dir"] / "deploy/dev.env", "env_file: wrapper path mismatch")
     require(config["lock_file"].parent == config["state_dir"], "lock_file: must be under state_dir")
+    require(all(config[key].is_relative_to(config["project_dir"]) for key in ("state_dir", "snapshot_dir")),
+            "state and snapshots must be inside the project")
     require(re.fullmatch(r"[a-z0-9-]+\.slice", config["cgroup_parent"]), "invalid Compose cgroup")
     cmd = config["compose_command"]
     require(isinstance(cmd, list) and cmd and all(isinstance(part, str) and part and "\0" not in part for part in cmd)
@@ -175,8 +177,8 @@ class Installation:
         record(self.compose_file, model)
         self.compose("config")
 
-    def health(self):
-        self.compose("ps")
+    def health(self, model):
+        self.stage("verify-stack", {"model": model, "output": self.compose("ps").decode()})
         for service in ("portal", "control-api", "keycloak"):
             self.compose("exec", service, "health")
 
@@ -224,6 +226,7 @@ class Installation:
             "PGPASSWORD": credentials["password"], "PGCONNECT_TIMEOUT": "10",
         }
         if action == "prepare":
+            record(self.work / "compose.prepared.json", current)
             return "PREPARED"
         state = json.loads(self.journal.read_bytes()) if self.journal.exists() else {
             "phase": "unchanged", "env": env_digest, "recipe": binding(self.config["recipe"]),
@@ -233,7 +236,7 @@ class Installation:
         phase = state["phase"]
         if phase == "healthy":
             self.activate(current)
-            self.health()
+            self.health(current)
             return "HEALTHY"
         old = self.baseline()
         if action == "recover":
@@ -249,7 +252,7 @@ class Installation:
             self.compose("pull", seconds=720)
         except ValueError as error:
             self.activate(old)
-            self.health()
+            self.health(old)
             print(f"DEV_CONTAINER_ADMISSION_FAILED: {error if isinstance(error, Refusal) else type(error).__name__}", file=sys.stderr)
             return "GATE_FAILED"
 
@@ -264,7 +267,7 @@ class Installation:
         state.update(phase="replacing", snapshot=binding(self.snapshot))
         record(self.journal, state)
         self.up(current)
-        self.health()
+        self.health(current)
         record(self.journal, {**state, "phase": "healthy"})
         return "HEALTHY"
 
@@ -272,12 +275,13 @@ class Installation:
         phase = state["phase"]
         if phase in ("unchanged", "restored"):
             self.activate(old)
-            self.health()
+            self.health(old)
             return "UNCHANGED" if phase == "unchanged" else "RESTORED"
         if phase == "replacing" and state["pending"]:
             marker = f"DEV_MIGRATION_STARTED={self.offer['id']}"
             logs = self.compose("logs", seconds=90).decode(errors="replace")
-            require(any(line.rsplit("|", 1)[-1].strip() == marker for line in logs.splitlines()),
+            require(any("migrate" in line.partition("|")[0] and line.partition("|")[2].strip() == marker
+                        for line in logs.splitlines()),
                     "pending migration start has no durable evidence")
             state["phase"] = phase = "restore-database"
             record(self.journal, state)
@@ -297,7 +301,7 @@ class Installation:
         self.activate(old)
         self.compose("pull", seconds=720)
         self.up(old)
-        self.health()
+        self.health(old)
         record(self.journal, {**state, "phase": "restored"})
         return "RESTORED"
 

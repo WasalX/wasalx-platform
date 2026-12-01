@@ -129,7 +129,12 @@ async function plan({ offer, work, recipe, projectRoot, cgroup }) {
     candidateSha: offer.commit, candidateTree: offer.tree, catalog, target: "dev",
     hostedImages: resolve(work, "images-manifest.json"), hostedImagesSha256: offer.manifestDigest.slice(7),
   });
+  assert.deepEqual(offer.images, Object.values(inventory.images).map(row => row.pullReference).sort(),
+    "declared candidate images differ from the verified manifest");
   const { model, products, sourcePaths, sourceHash } = json(recipe);
+  assert.equal(products.portal, "portal");
+  assert.equal(products.migrate, "control-api");
+  assert.equal(products["control-api"], products.migrate);
   assert.equal(sourceFingerprint(sourcePaths), sourceHash, "receiving Compose recipe needs a reviewed refresh");
   for (const [service, id] of Object.entries(products)) model.services[service].image = inventory.images[id].pullReference;
   const rows = migrations();
@@ -143,8 +148,38 @@ async function plan({ offer, work, recipe, projectRoot, cgroup }) {
   return model;
 }
 
+function verifyStack({ model, output }) {
+  const services = activeServiceNames(model);
+  const oneShots = new Set(oneShotServiceNames(model, services));
+  const lines = output.trimEnd().split(/\r?\n/u);
+  const header = lines.findIndex(line => /\bIMAGE\s+COMMAND\s+SERVICE\s+CREATED\s+STATUS\b/u.test(line));
+  assert.ok(header >= 0, "Compose ps inventory header is missing");
+  const positions = Object.fromEntries(["IMAGE", "COMMAND", "SERVICE", "CREATED", "STATUS", "PORTS"]
+    .map(name => [name, lines[header].indexOf(name)]));
+  const running = new Set();
+  for (const line of lines.slice(header + 1)) {
+    if (!line.trim()) continue;
+    const service = line.slice(positions.SERVICE, positions.CREATED).trim();
+    const image = line.slice(positions.IMAGE, positions.COMMAND).trim();
+    const status = line.slice(positions.STATUS, positions.PORTS < 0 ? undefined : positions.PORTS).trim();
+    assert.ok(model.services[service], "unexpected service in Compose project");
+    assert.equal(image, model.services[service].image, "running service image differs from the admitted digest");
+    if (oneShots.has(service)) {
+      assert.match(status, /^Exited \(0\)/u, "Compose one-shot did not succeed");
+    } else {
+      assert.ok(!running.has(service), "duplicate running service");
+      assert.match(status, /^Up(?:\s|$)/u, "Compose service is not running");
+      assert.doesNotMatch(status, /\((?:unhealthy|health: starting)\)/u);
+      running.add(service);
+    }
+  }
+  assert.deepEqual([...running].sort(), services.filter(service => !oneShots.has(service)),
+    "Compose running service inventory differs from the admitted model");
+  return true;
+}
+
 const action = process.argv[2];
-if (["render", "plan", "admit-hosted", "postgres-env"].includes(action)) {
+if (["render", "plan", "admit-hosted", "postgres-env", "verify-stack"].includes(action)) {
   try {
     const args = JSON.parse(readFileSync(0, "utf8"));
     let result;
@@ -152,6 +187,7 @@ if (["render", "plan", "admit-hosted", "postgres-env"].includes(action)) {
       result = render(json(args.input), { ...args, catalog: json("release/installer-images.json"),
         smoke: readFileSync("scripts/release/docker-smoke-http.mjs", "utf8"), limits: json(args.limits) });
     } else if (action === "plan") result = await plan(args);
+    else if (action === "verify-stack") result = verifyStack(args);
     else if (action === "admit-hosted") {
       result = assertHostedMigrationLedger(migrations(), args.ledger, json("scripts/release/migration-reviewed.json"));
     } else {

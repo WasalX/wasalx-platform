@@ -217,7 +217,11 @@ export async function migrate(migrationsPath: string) {
       const plan = parseMigrationSql(sql);
       if (plan.transactional) await client.query("BEGIN");
       try {
-        if (devAttempt) process.stdout.write(`DEV_MIGRATION_STARTED=${devAttempt}\n`);
+        if (devAttempt) {
+          await new Promise<void>((resolve, reject) => {
+            process.stdout.write(`DEV_MIGRATION_STARTED=${devAttempt}\n`, error => error ? reject(error) : resolve());
+          });
+        }
         await executeMigrationSql(client, sql);
         await revokeMigrationLedgerAccess(client);
         await client.query("INSERT INTO public.wasalx_schema_migrations (name,checksum_sha256) VALUES ($1,$2)", [file, checksum]);

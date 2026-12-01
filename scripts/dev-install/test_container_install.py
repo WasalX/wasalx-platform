@@ -48,6 +48,13 @@ if verb == "up":
 elif verb == "down":
     (root / "running").unlink(missing_ok=True)
     (root / "migration").unlink(missing_ok=True)
+elif verb == "ps":
+    def row(*values):
+        return "  ".join(str(value).ljust(width) for value, width in zip(values, (15, 110, 10, 15, 10, 15, 5)))
+    print(row("NAME", "IMAGE", "COMMAND", "SERVICE", "CREATED", "STATUS", "PORTS"))
+    for name, service in model["services"].items():
+        if name != "migrate":
+            print(row(name, service["image"], "node", name, "-", "Up", ""))
 elif verb == "logs" and (root / "migration").exists():
     print((root / "migration").read_text())
 elif verb == "exec" and new and scenario in ("bad-health", "restore"):
@@ -161,6 +168,11 @@ class ContainerInstallerTest(unittest.TestCase):
             "products": {"portal": "portal", "control-api": "control-api", "migrate": "control-api"},
             "sourcePaths": paths, "sourceHash": hashlib.sha256(material.encode()).hexdigest(),
         })
+        fixture = json.loads(self.recipe.read_bytes())
+        fixture["model"]["services"]["control-api"]["depends_on"] = {
+            "migrate": {"condition": "service_completed_successfully"},
+        }
+        write_json(self.recipe, fixture)
         return self.make_candidate(2, commit, pending=pending, destructive=destructive)[0]
 
     def invoke(self, action, work, scenario="healthy"):

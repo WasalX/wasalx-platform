@@ -19,7 +19,8 @@ candidate.
 
 The agent calls the configured executable as `prepare`, `install`, or
 `recover <candidate-dir> --target dev`. Preparation verifies the candidate
-source, environment and image inputs before the agent journals an install. The directory contains `candidate.json` and
+source, environment and image inputs before the agent journals an install. It writes the pinned
+model to the private candidate directory as `compose.prepared.json`. The directory contains `candidate.json` and
 `images-manifest.json`. The installer binds the exact commit, tree and
 manifest checksum before executing candidate code or loading images. It uses
 stderr for private diagnostics and emits one terminal line on stdout.
