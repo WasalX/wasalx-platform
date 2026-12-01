@@ -4,7 +4,8 @@ export async function checkSmokeHttp(service, request = fetch) {
     if (!response.ok) throw new Error("Control API is not ready");
     return;
   }
-  if (service !== "portal") throw new Error("Unknown Docker smoke HTTP service");
+  if (service !== "portal")
+    throw new Error("Unknown Docker smoke HTTP service");
 
   const origin = "http://127.0.0.1:3000";
   const health = await request(origin + "/api/health");
