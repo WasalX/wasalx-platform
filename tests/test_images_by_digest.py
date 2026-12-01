@@ -439,6 +439,9 @@ set -- 'example=1.2.3'
         rows = images.matrix()["include"]
         for path in ["scripts/release/images-by-digest.py", "scripts/release/image_registry_retry.py",
                      ".github/workflows/ci.yml",
+                     ".github/actions/ci-buildx/action.yml",
+                     "scripts/release/prepare-buildx-cache.sh",
+                     "scripts/release/fetch-verified-asset.sh",
                      ".dockerignore", ".gitattributes", "scripts/release/.gitattributes",
                      "Dockerfile.portal.dockerignore", "infra/docker/Dockerfile.zammad.dockerignore",
                      "infra/docker/.gitattributes", "scripts/release/product-images.json", "zammad-addon.json"]:

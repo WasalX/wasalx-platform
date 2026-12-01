@@ -13,7 +13,7 @@ mode=${1:-}
 prerequisites=(curl shasum)
 case "$mode" in
   --terraform-test-only) prerequisites+=(unzip) ;;
-  --render-secret-adapter) prerequisites+=(tar) ;;
+  --render-secret-adapter | --prepare-tools-only) prerequisites+=(tar) ;;
   *)
     prerequisites+=(tar ruby)
     if [[ "$NATIVE_INFRA" == true ]]; then prerequisites+=(unzip); else prerequisites+=(docker); fi
@@ -22,7 +22,7 @@ esac
 for tool in "${prerequisites[@]}"; do
   command -v "$tool" >/dev/null || { printf 'missing infrastructure prerequisite: %s\n' "$tool" >&2; exit 1; }
 done
-if [[ "$mode" != --terraform-test-only && "$mode" != --render-secret-adapter ]]; then ruby -ryaml -e 'YAML.load_stream("--- {}")'; fi
+if [[ "$mode" != --terraform-test-only && "$mode" != --render-secret-adapter && "$mode" != --prepare-tools-only ]]; then ruby -ryaml -e 'YAML.load_stream("--- {}")'; fi
 
 HELM_VERSION="4.2.0"
 TOFU_VERSION="1.12.1"
@@ -55,15 +55,15 @@ esac
 HELM_TARGET="${TOOL_OS}-${TOOL_ARCH}"
 HOST_PROVIDER_TARGET="${TOOL_OS}_${TOOL_ARCH}"
 
-prepare_verified_archive() {
+prepare_pinned_archive() {
   local archive_url="$1"
   local checksum_url="$2"
   local filename="$3"
   local archive="$CACHE_DIR/$filename"
   local checksum="$CACHE_DIR/$filename.sha256"
-  local expected actual
+  local expected="$4" actual upstream
 
-  if [[ ! -s "$archive" || ! -s "$checksum" ]]; then
+  if [[ ! -e "$archive" ]]; then
     local pending_archive="$TOOLS_DIR/$filename.pending"
     local pending_checksum="$TOOLS_DIR/$filename.sha256.pending"
     if ! curl --proto '=https' --proto-redir '=https' --tlsv1.2 --http1.1 --fail --location --silent --show-error \
@@ -72,7 +72,11 @@ prepare_verified_archive() {
       rm -f "$pending_archive" "$pending_checksum"
       return 1
     fi
-    expected=$(awk -v file="$filename" 'NF == 1 || $2 == file { print $1; exit }' "$pending_checksum")
+    upstream=$(awk -v file="$filename" 'NF == 1 || $2 == file { print $1; exit }' "$pending_checksum")
+    if [[ "$upstream" != "$expected" ]]; then
+      printf 'upstream infrastructure tool checksum differs from the source pin: %s\n' "$filename" >&2
+      return 1
+    fi
     if bash "$workspace_root/scripts/release/fetch-verified-asset.sh" "$archive_url" "$pending_archive" "$expected"; then
       :
     else
@@ -84,9 +88,8 @@ prepare_verified_archive() {
     install -m 0600 "$pending_checksum" "$checksum"
   fi
 
-  expected=$(awk -v file="$filename" 'NF == 1 || $2 == file { print $1; exit }' "$checksum")
   actual=$(shasum -a 256 "$archive" | awk '{print $1}')
-  [[ -n "$expected" && "$expected" == "$actual" ]] || {
+  [[ "$expected" == "$actual" ]] || {
     printf 'cached infrastructure tool failed checksum verification: %s\n' "$filename" >&2
     rm -f "$archive" "$checksum"
     return 1
@@ -152,6 +155,9 @@ provider_checksum() {
 # Source-verified 2026-11-07 against the Prometheus and OpenTofu release manifests recorded in W7 r2 REPORT.md.
 tool_checksum() {
   case "$1:$2" in
+    helm:darwin-arm64) printf '%s\n' f13f959015447b6bc309f9fd506509926543988a39035c088b52522ec95e2acb ;;
+    helm:linux-amd64) printf '%s\n' 97dbeb971be4ac4b27e3839976d9564c0fb35c6f3b1da89dd1e292d236af4096 ;;
+    helm:linux-arm64) printf '%s\n' 1f8de130dfbd04de64978e7b852a7a547be1404956a366608276d2520b678670 ;;
     promtool:darwin-arm64) printf '%s\n' 28d1f1224b2a22f84c801487fad4b3bd58f94a8cb58cf9340557e787030c9703 ;;
     promtool:linux-amd64) printf '%s\n' 962b812371aff838d152b6ff2d56fdb7a6396f5542f48ebf73421b9721f0d103 ;;
     promtool:linux-arm64) printf '%s\n' fbd8e5e0f6ad2e7d053e717739186caee4fd0cab2cf9335bfc86c292fe2a2bfe ;;
@@ -165,44 +171,16 @@ tool_checksum() {
   esac
 }
 
-prepare_pinned_archive() {
-  local archive_url="$1"
-  local checksum_url="$2"
-  local filename="$3"
-  local expected="$4"
-  local archive="$CACHE_DIR/$filename"
-  local checksum="$CACHE_DIR/$filename.sha256"
-  local actual upstream
-
-  if [[ ! -s "$archive" ]]; then
-    local pending_archive="$TOOLS_DIR/$filename.pending"
-    local pending_checksum="$TOOLS_DIR/$filename.sha256.pending"
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --http1.1 --fail --location --silent --show-error \
-      --retry 3 --retry-delay 2 --retry-max-time 120 --connect-timeout 20 --max-time 120 \
-      --output "$pending_checksum" "$checksum_url"
-    upstream=$(awk -v file="$filename" 'NF == 1 || $2 == file { print $1; exit }' "$pending_checksum")
-    [[ "$upstream" == "$expected" ]] || {
-      printf 'upstream infrastructure tool checksum differs from the source pin: %s\n' "$filename" >&2
-      rm -f "$pending_archive" "$pending_checksum"
-      return 1
-    }
-    bash "$workspace_root/scripts/release/fetch-verified-asset.sh" "$archive_url" "$pending_archive" "$expected"
-    install -m 0600 "$pending_archive" "$archive"
-    install -m 0600 "$pending_checksum" "$checksum"
-  fi
-
-  actual=$(shasum -a 256 "$archive" | awk '{print $1}')
-  [[ "$expected" == "$actual" ]] || {
-    printf 'cached infrastructure tool failed source checksum verification: %s\n' "$filename" >&2
-    rm -f "$archive" "$checksum"
-    return 1
-  }
-  cp "$archive" "$TOOLS_DIR/$filename"
-}
-
 prepare_tofu_providers() {
   prepare_pinned_provider kubernetes 2.38.0 "$1" "$(provider_checksum kubernetes "$1")"
   prepare_pinned_provider helm 2.17.0 "$1" "$(provider_checksum helm "$1")"
+}
+
+prepare_tofu_archive() {
+  prepare_pinned_archive \
+    "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/${TOFU_ARCHIVE}" \
+    "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_SHA256SUMS" \
+    "$TOFU_ARCHIVE" "$(tool_checksum tofu "$HOST_PROVIDER_TARGET")"
 }
 
 prepare_native_tofu() {
@@ -214,11 +192,7 @@ prepare_native_tofu() {
     '    include = ["registry.opentofu.org/hashicorp/helm", "registry.opentofu.org/hashicorp/kubernetes"]' \
     '  }' \
     '}' > "$TOOLS_DIR/tofurc-host"
-  local TOFU_ARCHIVE="tofu_${TOFU_VERSION}_${HOST_PROVIDER_TARGET}.zip"
-  prepare_pinned_archive \
-    "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/${TOFU_ARCHIVE}" \
-    "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_SHA256SUMS" \
-    "$TOFU_ARCHIVE" "$(tool_checksum tofu "$HOST_PROVIDER_TARGET")"
+  prepare_tofu_archive
   unzip -q "$TOOLS_DIR/$TOFU_ARCHIVE" -d "$TOOLS_DIR/tofu"
   export TF_CLI_CONFIG_FILE="$TOOLS_DIR/tofurc-host"
   TOFU=("$TOOLS_DIR/tofu/tofu")
@@ -234,6 +208,7 @@ run_terraform_tests() {
   "${TOFU[@]}" -chdir=infra/terraform test -no-color
 }
 
+TOFU_ARCHIVE="tofu_${TOFU_VERSION}_${HOST_PROVIDER_TARGET}.zip"
 if [[ "${1:-}" == --terraform-test-only ]]; then
   export TF_DATA_DIR="$TOOLS_DIR/tofu-data"
   prepare_tofu_providers "$HOST_PROVIDER_TARGET"
@@ -244,10 +219,15 @@ if [[ "${1:-}" == --terraform-test-only ]]; then
 fi
 
 HELM_ARCHIVE="helm-v${HELM_VERSION}-${HELM_TARGET}.tar.gz"
-prepare_verified_archive \
+prepare_pinned_archive \
   "https://get.helm.sh/${HELM_ARCHIVE}" \
   "https://get.helm.sh/${HELM_ARCHIVE}.sha256sum" \
-  "$HELM_ARCHIVE"
+  "$HELM_ARCHIVE" "$(tool_checksum helm "$HELM_TARGET")"
+if [[ "$mode" == --prepare-tools-only ]]; then
+  prepare_tofu_providers "$HOST_PROVIDER_TARGET"
+  prepare_tofu_archive
+  exit 0
+fi
 tar -xzf "$TOOLS_DIR/$HELM_ARCHIVE" -C "$TOOLS_DIR"
 HELM="$TOOLS_DIR/$HELM_TARGET/helm"
 [[ "$("$HELM" version --short)" == "v${HELM_VERSION}+"* ]]

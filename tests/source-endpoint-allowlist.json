@@ -64,6 +64,8 @@
   { "path": "scripts/release/meta-legacy-dev-contract.mjs", "literal": "https://graph.facebook.com", "reason": "Asserts the synthetic transport presents the public Graph origin." },
   { "path": "scripts/release/meta-routing-fixture.mjs", "literal": "https://graph.facebook.com", "reason": "Pins the canonical Graph origin in the synthetic routing fixture." },
   { "path": "scripts/release/meta-runtime-descriptor.mjs", "literal": "https://graph.facebook.com", "reason": "Asserts the verified transport descriptor uses the canonical Graph origin." },
+  { "path": ".github/run-source-style-shellcheck.sh", "literal": "https://github.com/koalaman/shellcheck/releases/download/", "reason": "Downloads the selected ShellCheck release by version and verifies its SHA-256." },
+  { "path": ".github/run-source-style-shfmt.sh", "literal": "https://github.com/mvdan/sh/releases/download/", "reason": "Downloads the selected shfmt release by version and verifies its SHA-256." },
   { "path": "scripts/release/prepare-buildx-cache.sh", "literal": "https://github.com/docker/buildx/releases/download/v", "reason": "Downloads the selected Buildx version from its upstream release." },
   { "path": "scripts/release/prepare-ruby.mjs", "literal": "https://github.com/yaml/libyaml/releases/download/0.2.5/yaml-0.2.5.tar.gz", "reason": "Upstream source for the versioned Ruby build or its dependencies." },
   { "path": "scripts/release/prepare-ruby.mjs", "literal": "https://github.com/libffi/libffi/releases/download/v3.4.7/libffi-3.4.7.tar.gz", "reason": "Upstream source for the versioned Ruby build or its dependencies." },

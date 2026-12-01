@@ -35,6 +35,9 @@ RERUN_ALL = {
     "scripts/release/images-by-digest.py",  # Selects, builds, and inspects images.
     "scripts/release/image_registry_retry.py",  # Shared by image builds and publishing.
     ".github/workflows/ci.yml",  # Configures the PR image build jobs and their inputs.
+    ".github/actions/ci-buildx/action.yml",
+    "scripts/release/prepare-buildx-cache.sh",
+    "scripts/release/fetch-verified-asset.sh",
     CATALOG_PATH,  # Supplies the Dockerfile and image matrix.
     "zammad-addon.json",  # Pins the public add-on source passed to image builds.
 }

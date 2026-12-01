@@ -41,9 +41,11 @@ jobs:
       - &fetch-addon
         name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
-      - name: Install Playwright Chromium
+      - name: Install Chromium system dependencies
         if: matrix.part == 'browser'
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install-deps chromium
+      - if: matrix.part == 'browser'
+        uses: ./.github/actions/zammad-chromium
       - name: Preload the pinned mailbox fixture image
         run: |
           # The fixture uses pull_policy: never and cannot rely on BuildKit's cache.
