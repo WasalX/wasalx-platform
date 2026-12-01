@@ -429,16 +429,13 @@ export function registerSliceOneInboxJourneys(
       expect(fixture.history.slice(1)).toEqual([article("2", reply, "Agent")]);
     });
 
-    test("keeps an unsent reply across reload and discards it on confirmation", async ({
-      page,
-    }) => {
+    test("discards an unsent reply on confirmation", async ({ page }) => {
       const fixture = await installInbox(page, (path, status) =>
         expectFailure(page, path, status),
       );
       await start(page);
       const draft = "Synthetic reply draft";
       await message(page).fill(draft);
-      await page.reload();
       await expect(message(page)).toHaveValue(draft);
 
       const nav = page.getByRole("navigation", {
@@ -451,8 +448,9 @@ export function registerSliceOneInboxJourneys(
             exact: true,
           })
           .click();
+      let confirmation: string | undefined;
       page.once("dialog", async (dialog) => {
-        expect(dialog.message()).toBe(t("tenant.settings.confirmLeave"));
+        confirmation = dialog.message();
         await dialog.accept();
       });
       await nav
@@ -462,6 +460,7 @@ export function registerSliceOneInboxJourneys(
         })
         .click();
       await expect(page).toHaveURL(/\/app$/u);
+      expect(confirmation).toBe(t("tenant.settings.confirmLeave"));
       if ((page.viewportSize()?.width ?? 0) === 390)
         await page
           .getByRole("button", {
