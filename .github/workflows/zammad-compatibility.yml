@@ -45,7 +45,9 @@ jobs:
         if: matrix.part == 'browser'
         run: pnpm exec playwright install-deps chromium
       - if: matrix.part == 'browser'
-        uses: ./.github/actions/zammad-chromium
+        uses: ./.github/actions/ci-chromium
+        with:
+          variant: shell
       - name: Preload the pinned mailbox fixture image
         run: |
           # The fixture uses pull_policy: never and cannot rely on BuildKit's cache.

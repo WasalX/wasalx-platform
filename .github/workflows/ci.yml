@@ -92,7 +92,8 @@ jobs:
         run: |
           needed=true
           if git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
-            .github/workflows/ci.yml scripts/test-postgres-integration.mjs scripts/postgres-scenario-registry.mjs \
+            .github/workflows/ci.yml .github/actions/ci-chromium/ scripts/release/fetch-verified-asset.sh \
+            scripts/test-postgres-integration.mjs scripts/postgres-scenario-registry.mjs \
             services/control-api/ services/connector-worker/ packages/ infra/docker/postgres/ infra/docker/full/postgres/ \
             ':(glob)tests/*postgres*.mjs' tests/meta-routing-fixture.mjs tests/group-designation-evidence.mjs \
             tests/fixtures/ tests/helpers/ tests/support/ \
@@ -114,7 +115,7 @@ jobs:
             scripts/run-application-e2e.mjs scripts/application-e2e-pool.mjs scripts/release/ \
             playwright.application.config.ts next.config.ts vite.config.ts hosting.json tsconfig.json \
             cloudflare-env.d.ts next-env.d.ts ':(glob)**/package.json' pnpm-lock.yaml pnpm-workspace.yaml \
-            patches/ .npmrc .github/actions/ci-pnpm/ .github/workflows/ci.yml; then
+            patches/ .npmrc .github/actions/ci-pnpm/ .github/actions/ci-chromium/ .github/workflows/ci.yml; then
             needed=false
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
@@ -127,7 +128,8 @@ jobs:
             app/fonts/ public/ tests/e2e/keycloak-signin.spec.ts tests/hosted-keycloak-identity.mjs \
             tests/support/hosted-keycloak-cleanup.mjs \
             playwright.identity.config.ts package.json pnpm-lock.yaml pnpm-workspace.yaml patches/ .npmrc \
-            .dockerignore .github/actions/ci-pnpm/ .github/workflows/ci.yml; then
+            .dockerignore .github/actions/ci-pnpm/ .github/actions/ci-chromium/ \
+            scripts/release/fetch-verified-asset.sh .github/workflows/ci.yml; then
             needed=false
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
@@ -141,7 +143,8 @@ jobs:
             ':(glob)tests/*-browser.mjs' tests/storybook-static-contract.test.mjs \
             scripts/serve-storybook-static.mjs scripts/storybook-visual-regression.mjs \
             playwright.storybook.config.ts package.json pnpm-lock.yaml pnpm-workspace.yaml \
-            patches/ .npmrc tsconfig.json .github/actions/ci-pnpm/ .github/workflows/ci.yml; then
+            patches/ .npmrc tsconfig.json .github/actions/ci-pnpm/ .github/actions/ci-chromium/ \
+            scripts/release/fetch-verified-asset.sh .github/workflows/ci.yml; then
             needed=false
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
@@ -168,7 +171,7 @@ jobs:
             tests/zammad-sidebar-component-harness.test.mjs \
             scripts/release/simulation-portal-reply-browser.mjs \
             ':(glob)**/package.json' pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches/ \
-            .github/actions/ci-pnpm/ .github/actions/ci-buildx/ .github/actions/zammad-chromium/ \
+            .github/actions/ci-pnpm/ .github/actions/ci-buildx/ .github/actions/ci-chromium/ \
             .github/actions/zammad-compat-image/ .github/workflows/zammad-compatibility.yml \
             scripts/release/prepare-buildx-cache.sh scripts/release/fetch-verified-asset.sh \
             "${workflow_paths[@]}"; then
@@ -250,12 +253,18 @@ jobs:
           key: workflow-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.ACTIONLINT_SHA256 }}-${{ env.SHELLCHECK_SHA256 }}-${{ env.PYFLAKES_SHA256 }}
       - &prepare-workflow-tools
         name: Prepare pinned workflow lint tools
+        env:
+          DOWNLOAD_BUDGET: ${{ github.event_name == 'push' && '150s' || '30s' }}
         run: |
-          tools="$RUNNER_TEMP/workflow-tools"
-          mkdir -p "$tools"
-          bash scripts/release/fetch-verified-asset.sh --cache "$ACTIONLINT_URL" "$tools/actionlint.tar.gz" "$ACTIONLINT_SHA256"
-          bash scripts/release/fetch-verified-asset.sh --cache "$SHELLCHECK_URL" "$tools/shellcheck.tar.gz" "$SHELLCHECK_SHA256"
-          bash scripts/release/fetch-verified-asset.sh --cache "$PYFLAKES_URL" "$tools/${PYFLAKES_URL##*/}" "$PYFLAKES_SHA256"
+          prepare_workflow_tools() {
+            local tools="$RUNNER_TEMP/workflow-tools"
+            mkdir -p "$tools"
+            bash scripts/release/fetch-verified-asset.sh --cache "$ACTIONLINT_URL" "$tools/actionlint.tar.gz" "$ACTIONLINT_SHA256"
+            bash scripts/release/fetch-verified-asset.sh --cache "$SHELLCHECK_URL" "$tools/shellcheck.tar.gz" "$SHELLCHECK_SHA256"
+            bash scripts/release/fetch-verified-asset.sh --cache "$PYFLAKES_URL" "$tools/${PYFLAKES_URL##*/}" "$PYFLAKES_SHA256"
+          }
+          export -f prepare_workflow_tools
+          timeout --verbose --kill-after=2s "$DOWNLOAD_BUDGET" bash -e -c prepare_workflow_tools
       - name: Lint workflows with actionlint
         run: |
           tools="$RUNNER_TEMP/workflow-tools"
@@ -322,28 +331,11 @@ jobs:
         run: pnpm run build:storybook
       - name: Check the built story index
         run: node --test tests/storybook-static-contract.test.mjs
-      - &playwright-version
-        name: Read the installed Playwright version
-        id: playwright-version
-        run: |
-          version=$(node -p "require('@playwright/test/package.json').version")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - &restore-ci-chromium
-        name: Restore Playwright Chromium cache
-        id: chromium-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        env:
-          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
-        with:
-          path: *ci-chromium-path
-          key: playwright-chromium-no-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
       - &install-ci-chromium
         name: Install Playwright Chromium
-        if: steps.chromium-cache.outputs.cache-hit != 'true'
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: *ci-chromium-path
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '0'
-        run: pnpm exec playwright install --no-shell chromium
+        uses: ./.github/actions/ci-chromium
+        with:
+          browsers-path: *ci-chromium-path
       - name: Audit stories and compare design system screenshots
         env:
           TMPDIR: /dev/shm
@@ -748,15 +740,9 @@ jobs:
         with:
           task: save-build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-      - *playwright-version
-      - *restore-ci-chromium
-      - *install-ci-chromium
-      - name: Save Playwright Chromium cache
-        if: steps.chromium-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/ci-chromium
         with:
-          path: *ci-chromium-path
-          key: ${{ steps.chromium-cache.outputs.cache-primary-key }}
+          seed: 'true'
 
   seed-zammad-cache:
     if: *main-cache-seed
@@ -786,8 +772,9 @@ jobs:
           node-version: '24.22.3'
           package-manager-cache: false
       - uses: ./.github/actions/ci-pnpm
-      - uses: ./.github/actions/zammad-chromium
+      - uses: ./.github/actions/ci-chromium
         with:
+          variant: shell
           seed: 'true'
       - name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
@@ -871,8 +858,6 @@ jobs:
       - *integration-pnpm
       - name: Build the portal
         run: pnpm run build
-      - *playwright-version
-      - *restore-ci-chromium
       - *install-ci-chromium
       - name: Package portal and Chromium
         run: tar -czf portal-browser.tar.gz dist packages/observability/dist .wrangler/ci-chromium
@@ -1064,8 +1049,6 @@ jobs:
       - *integration-checkout
       - *integration-node
       - *integration-pnpm
-      - *playwright-version
-      - *restore-ci-chromium
       - *install-ci-chromium
       - name: Build the pinned Keycloak image and run the isolated identity cases
         env:
@@ -1119,6 +1102,8 @@ jobs:
       - name: Restore pinned infrastructure tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: *infra-tool-cache
+      - name: Prepare pinned infrastructure tools
+        run: timeout --verbose --kill-after=2s 25s bash scripts/validate-infra.sh --prepare-tools-only
       - name: Validate infrastructure
         run: bash scripts/validate-infra.sh
       - name: Validate native OpenTofu setup
