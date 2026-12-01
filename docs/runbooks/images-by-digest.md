@@ -25,7 +25,10 @@ retries Docker's missing-manifest error for the exact published digest with the
 same 10 and 20 second backoff, with a 20-second timeout per read.
 The Prometheus publication build has seven minutes for all build attempts and
 backoff. Each Cosign sign or attest command has one minute for its attempts and
-backoff. The existing publication job caps still apply.
+backoff. The Prometheus build and publish steps also share a deadline starting
+at the first job step. The deadline allows 505 seconds for work and five seconds
+for termination, leaving 30 seconds of the nine-minute job cap for runner
+startup, receipt upload and cleanup.
 Immediately after uploading the Cosign signature and attestation, verification
 uses the same backoff for Cosign's
 `no valid bundles exist in registry` response. If verification fails, the
@@ -49,9 +52,14 @@ a manifest from a newer attempt fails the alias job before registry access.
 The serialized job advances each `main` discovery alias only when the commit
 descends from the revision on the current alias. The job summary identifies the source commit,
 CI run and attempt. It records advanced and verified aliases, aliases kept at
-the expected digest, and skipped moves when the revision or ancestry is unknown
-or the update would move backwards. A registry failure or digest mismatch fails
-the alias workflow. Earlier moves may already have landed when an update fails.
+the expected digest, and skipped moves when the initial revision or ancestry
+cannot be determined. When the alias serves a different digest, its revision
+label identifies which commit to verify. The job keeps the digest with a notice
+only if the commit matches the candidate or is a strict descendant on main and
+Cosign verifies both the signature and attestation for that commit. This keeps
+the first digest when a rerun publishes different bytes for the same commit.
+A registry failure or mismatch without verified provenance fails the alias
+workflow. Earlier moves may already have landed when an update fails.
 The CI result, exact-SHA tags and manifest receipts retain their publication
 outcomes independently of the alias run.
 Resolve the alias once, then use only `@sha256:<manifest digest>`.
