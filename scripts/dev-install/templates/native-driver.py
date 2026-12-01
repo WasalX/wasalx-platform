@@ -136,77 +136,26 @@ def snapshot_path(digest):
     return ENV_SNAPSHOTS / f"{digest}.env"
 
 
-def snapshot_command(path, source=""):
-    # Env bytes stay inside the guest. Only publish the exact validated bytes.
-    program = """
-import hashlib, os, stat, sys, tempfile
-from pathlib import Path
+ENV_SNAPSHOT_COMMAND = "sudo -n /usr/local/lib/wasalx-kit/env-snapshot"
+ENV_VALIDATE_COMMAND = "sudo -n /usr/local/lib/wasalx-kit/validate"
 
-path, source = Path(sys.argv[1]), sys.argv[2]
-if source:
-    path.parent.mkdir(mode=0o700, exist_ok=True)
-directory = path.parent.lstat()
-if (path.parent.resolve() != path.parent or not stat.S_ISDIR(directory.st_mode)
-    or (directory.st_uid, directory.st_gid) != (os.geteuid(), os.getegid())
-    or stat.S_IMODE(directory.st_mode) != 0o700):
-    sys.exit(75)
-if source and not os.path.lexists(path):
-    data = Path(source).read_bytes()
-    if hashlib.sha256(data).hexdigest() != path.stem:
-        sys.exit(75)
-    with tempfile.TemporaryDirectory(dir=path.parent) as scratch:
-        temp = Path(scratch) / "environment"
-        with temp.open("xb") as output:
-            os.fchmod(output.fileno(), 0o600)
-            output.write(data)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temp, path)
-    folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+
+def guest_env_request(identity, command, request):
+    script = f"printf '%s\\n' {shlex.quote(request)} | {command}"
     try:
-        os.fsync(folder)
-    finally:
-        os.close(folder)
-info = path.lstat()
-if (not stat.S_ISREG(info.st_mode)
-    or (info.st_uid, info.st_gid) != (os.geteuid(), os.getegid())
-    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
-    sys.exit(75)
-if source and hashlib.sha256(path.read_bytes()).hexdigest() != path.stem:
-    sys.exit(75)
-"""
-    return "sudo -n /usr/bin/python3 -I -B -c " + shlex.join(
-        [program, str(path), source]
-    )
+        return guest_command(identity, script)
+    except subprocess.SubprocessError as error:
+        raise EnvironmentRefused() from error
 
 
 def guest_env_digest(identity, validator, snapshot=None):
     selected = str(snapshot) if snapshot is not None else identity["original_env"]
-    path = shlex.quote(selected)
-    digest = f"sudo -n sha256sum -- {path}"
-    script = digest
-    if validator is not None:
-        payload = b64encode(validator.read_bytes()).decode("ascii")
-        program = (
-            "const {checkFullEnvironmentFile} = await import("
-            f"'data:text/javascript;base64,{payload}'); "
-            "if (!checkFullEnvironmentFile(process.argv[1])) process.exitCode = 1;"
-        )
-        check = (
-            "sudo -n /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C "
-            "timeout -k 2s 10s node --input-type=module --eval "
-            f"{shlex.quote(program)} -- {path}"
-        )
-        script = (
-            f"before=$({digest}) && {check} >&2 && after=$({digest}) && "
-            'test "$before" = "$after" && printf "%s\\n" "$after"'
-        )
-    if snapshot is not None:
-        script = f"{snapshot_command(snapshot)} && {script}"
-    try:
-        line = guest_command(identity, script)
-    except subprocess.SubprocessError as error:
-        raise EnvironmentRefused() from error
+    selector = snapshot.stem if snapshot is not None else "original"
+    if validator is None:
+        line = guest_env_request(identity, ENV_SNAPSHOT_COMMAND, f"digest {selector}")
+    else:
+        sha = hashlib.sha256(validator.read_bytes()).hexdigest()
+        line = guest_env_request(identity, ENV_VALIDATE_COMMAND, f"{sha} {selector}")
     digest, _, name = line.rstrip("\n").partition("  ")
     if not re.fullmatch(r"[0-9a-f]{64}", digest) or name != selected:
         raise EnvironmentRefused()
@@ -217,12 +166,7 @@ def freeze_environment(identity, validator, expected=None):
     digest = guest_env_digest(identity, validator)
     if expected is not None and expected != digest:
         raise EnvironmentRefused()
-    try:
-        guest_command(
-            identity, snapshot_command(snapshot_path(digest), identity["original_env"])
-        )
-    except subprocess.SubprocessError as error:
-        raise EnvironmentRefused() from error
+    guest_env_request(identity, ENV_SNAPSHOT_COMMAND, f"freeze {digest}")
     return digest
 
 
