@@ -29,7 +29,7 @@ export function registerUnavailableDeletionReceipt(locale: Locale, role: string)
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
         visibleStates.push(await main.innerText());
       }
-      expect(visibleStates[1]).not.toBe(visibleStates[0]);
+      expect(visibleStates[1]).toBe(visibleStates[0]);
     }
   });
 }

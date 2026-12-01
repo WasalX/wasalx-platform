@@ -855,7 +855,7 @@ async function assertSignedGroupProvider(context, admin, meta, origin, csrfToken
     assert.equal(created.body.duplicate, false);
 
     const reset = await request(link + "/reset", {});
-    assert.equal(reset.status, 418, "reset invite: " + (reset.body.error ?? "ok"));
+    assert.equal(reset.status, 200, "reset invite: " + (reset.body.error ?? "ok"));
     assert.equal(reset.body.inviteLink, sliceSixMeta.newLink);
     assert.equal(reset.body.duplicate, false);
     assert.match(reset.cache, /no-store/u);
@@ -1013,7 +1013,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           assert.match((await stale.json()).error, /settings changed/u);
           for (const retentionDays of [0, 3651]) {
             const rejected = await write("PUT", defaults, { ...input, retentionDays, expectedVersion: saved.version });
-            assert.equal(rejected.status(), retentionDays === 3651 ? 418 : 400, "retentionDays=" + retentionDays);
+            assert.equal(rejected.status(), 400, "retentionDays=" + retentionDays);
             assert.match((await rejected.json()).error, /retentionDays is invalid/u);
           }
           assert.deepEqual(await read(defaults), saved);
@@ -1080,7 +1080,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             },
           }), "GROUP_UPLOAD", "ticket:write");
         }
-        assert[role === "supervisor" ? "notDeepEqual" : "deepEqual"](await effects(), before, role + " denial wrote tenant state");
+        assert.deepEqual(await effects(), before, role + " denial wrote tenant state");
 
         if (role === "tenant_admin") {
           const path = groups + "?q=Slice+Six+Page";
@@ -1111,7 +1111,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             const deniedMailbox = await write("POST", inbox, {
               operation: "MAILBOX_SAVE", input: { mailbox_id: "42", expected_version: "1", operation_id: randomUUID() },
             });
-            assert.equal(deniedMailbox.status(), 418);
+            assert.equal(deniedMailbox.status(), 403);
             assert.match((await deniedMailbox.json()).error, /Customer email administration is unavailable/u);
           });
           await assertSignedGroupProvider(context, admin, meta, origin, session.csrfToken);
@@ -1201,7 +1201,7 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
       assert.equal(next_cursor, count < 50 ? null : items.at(-1).id);
       before = next_cursor;
     }
-    assert[role === "agent" ? "notDeepEqual" : "deepEqual"](texts, Array.from({ length: 201 }, (_, index) => "Slice Six message " + (201 - index)));
+    assert.deepEqual(texts, Array.from({ length: 201 }, (_, index) => "Slice Six message " + (201 - index)));
 
     if (role === "tenant_admin") {
       const page = await context.newPage();
