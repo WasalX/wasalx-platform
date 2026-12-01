@@ -31,7 +31,9 @@ jobs:
 
   authorize-host:
     needs: verify-release
-    environment: prod
+    environment:
+      name: prod
+      deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:

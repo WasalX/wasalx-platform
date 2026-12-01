@@ -117,6 +117,12 @@ test("release promotion reads the staging switch and reports a disabled deployme
   }
 });
 
+test("production authorization keeps the reviewer gate and leaves deployment evidence to the host", async () => {
+  const { jobs } = parse(await readFile(new URL("../.github/workflows/production-deploy.yml", import.meta.url), "utf8"));
+  assert.equal(jobs["authorize-host"].needs, "verify-release");
+  assert.deepEqual(jobs["authorize-host"].environment, { name: "prod", deployment: false });
+});
+
 test("release promotion verifies the registry's exact manifest bytes", () => {
   const image = "registry.example/fixture/worker";
   const tag = "v1.2.3-rc.1";

@@ -57,7 +57,8 @@ From the reviewed App context, dispatch
 tag. The workflow verifies the release asset checksum, tag commit, complete
 image catalog, provenance and successful unattended dev record. The owner
 approves its `prod` job in GitHub. A successful workflow authorizes the host to
-apply the release. The host records deployment and rollback outcomes separately.
+apply the release. The authorization job leaves the deployment record to the
+host, which records the deployment and rollback outcomes.
 
 Supply the production kit with private configuration and a short-lived GitHub
 credential with read access to Actions, contents and deployments. Run the
