@@ -18,15 +18,16 @@ criteria below.
    the secret adapter. Dependency review runs on the pull request.
 3. **Clean security state.** This platform repository and its Zammad add-on
    repository each have zero open high or critical CodeQL and Dependabot alerts.
-4. **Proven as an RC.** `release.yml` publishes the RC in the `stg` GitHub
-   environment. Deploy its digests to staging using the [non-production
-   admission checks](runbooks/images-by-digest.md#non-production-admission),
-   including the [reviewed migration ledger](../DELIVERY.md#deploys) for pending
-   migrations. Use [`deploy.yml`](../.github/workflows/deploy.yml) to record the
-   staging tag and the [unattended dev deployment record](../scripts/dev-install/README.md#unattended-dev-deploys)
-   for the same commit and digests. Require passing smoke, the held-service
-   proofs, and verified rollback. Complete a 24-hour soak with no new blocking
-   findings.
+4. **Proven as an RC.** After [RC publication](../.github/workflows/release.yml),
+   qualify its exact commit and digests on DEV under the
+   [staging mode](../DELIVERY.md#environments). Use the [unattended DEV deployment
+   record](../scripts/dev-install/README.md#unattended-dev-deploys) to verify the
+   commit, digests, [non-production admission checks](../DELIVERY.md#deploys)
+   and deployment outcome. Require passing smoke, the held-service proofs and
+   a rollback to the previous release followed by a health check. Record the
+   rehearsal with the DEV deployment. Track the
+   [per-RC rollback rehearsal gap](../DELIVERY.md#deviations) until that evidence
+   is available. Complete a 24-hour soak with no new blocking findings.
 5. **Approved through the production gate.** The owner approves each production
    deployment as the `prod` GitHub environment's required reviewer. That
    approval gives GO for the deployment. See [Deploys](../DELIVERY.md#deploys).

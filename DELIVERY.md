@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard v1.29.28.
+Follows engineering standard v1.29.35.
 
 WasalX Delivery owns this document, releases, deploys, rollback, and alerts. See [Test policy](#test-policy) for QA and CI ownership.
 
@@ -94,11 +94,21 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 
 ## Environments
 
+`staging: none`. DEV is the only environment in service and receives the [release-candidate checks](docs/release.md).
+
 | Environment | Use and data |
 | --- | --- |
 | `dev` | Every green `main` build, unattended, no backup. Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
-| `stg` | Release rehearsal with synthetic data only. Not yet in service. |
-| `prod` | Live workloads with authorized tenant data. Not yet in service. |
+| `stg` | Configured for synthetic data only. Not in service. |
+| `prod` | Reserved for live workloads with authorized tenant data. Not in service yet. |
+
+The pipeline has no staging deployment step. The [release workflow](.github/workflows/release.yml) uses the `stg` GitHub environment to publish verified RC digests. The [deploy workflow](.github/workflows/deploy.yml) records deployment evidence.
+
+### Runtime
+
+Run application environments as containers on the host. Deploy the same CI-built artifacts by digest from one Compose definition with the same services, versions and health checks. Supply environment-specific configuration and mount secrets at run time. Keep application containers stateless, with data in databases or named SSD volumes. Give each container a health check and CPU and memory limits, and cap the environment as a whole through a systemd slice and Compose `cgroup_parent`. Set both limits in private environment configuration from measured peaks with headroom. The sum of environment caps fits within the host's capacity. Use the last good digests and a database snapshot for rollback. Use private access by default and publish ports or endpoints only with owner approval.
+
+The [DEV migration (#166)](https://github.com/WasalX/wasalx-platform/issues/166) starts with the [container installer (#951)](https://github.com/WasalX/wasalx-platform/pull/951). The [legacy VM path](#dev-safety-rules) still uses QEMU frozen disks and disk generations for recovery. The current [Compose files](compose.yaml) and [production Helm configuration](infra/helm/wasalx/values.yaml) define different service models. The Compose configuration still passes some credentials through container environment variables, publishes host ports by default, and lacks a complete set of container and environment limits. These are runtime convergence items under #166.
 
 ## Releases
 
@@ -116,7 +126,7 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 
 ## Deploys
 
-The `dev` and `stg` deploy gate has two checks. Both environments hold only synthetic data.
+The non-production deploy gate has two checks. DEV holds only synthetic data.
 
 1. Verify build provenance with `gh attestation verify` for each image digest to be deployed.
 2. Check migrations above the target environment's current revision against the [reviewed migration ledger](scripts/release/migration-reviewed.json). Admission refuses a pending file that is unlisted, has a different SHA-256, or is marked destructive.
@@ -204,4 +214,4 @@ WasalX Delivery records deviations. A deviation that relaxes a rule protecting s
 | Design principles: HCL linter | OpenTofu checks canonical formatting and validates configuration. A dedicated lint pass adds a separate plugin runtime to the capped infrastructure job and needs a timing and rule baseline. | 2026-12-14 |
 | Principles and practice: Source-style coverage | Edits to existing files in other languages enter the gate as their formatting and lint baselines land. Control API migrations remain outside SQLFluff until hosted coverage proves the PostgreSQL dialect parses them. [Tracking issue #233](https://github.com/WasalX/wasalx-platform/issues/233) | 2026-12-14 |
 | CI/CD: Nightly full test suite on `main` at no cost | Only the installer rehearsal runs nightly. Main pushes do not rerun the test suite (see the full-suite row above). | 2026-12-14 |
-| Security and privacy: Staging rollback rehearsal for every release candidate | Staging is not in service. Once it is, rehearse recovery using the [rollback procedure](#rollback) outside the deploy gate. | 2026-12-14 |
+| Security and privacy: Rollback rehearsal on dev for every release candidate | The DEV installer recovers on failure, and the RC-tagged installer rehearsal runs on a disposable runner. DEV still needs a deploy, rollback and health rehearsal with a deployment record for each RC. [Tracking issue #235](https://github.com/WasalX/wasalx-platform/issues/235) | 2026-12-14 |
