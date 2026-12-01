@@ -25,6 +25,19 @@ verified_asset_sha256() {
   if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'
 }
 
+download_asset_upstream() {
+  local url="$1" output="$2" http_status
+  local -a args=(--proto '=https' --proto-redir '=https' --tlsv1.2 --http1.1
+    --fail --location --silent --show-error --retry-max-time 120 --connect-timeout 20 --max-time 120
+    --output "$output")
+  if ! http_status=$(curl "${args[@]}" --retry 3 --write-out '%{http_code}' "$url"); then
+    # GitHub asset redirects can return 618, outside curl's transient status list.
+    [[ "$http_status" == 618 ]] || return 1
+    sleep 2
+    curl "${args[@]}" --header 'Cache-Control: no-cache' "$url" || return 1
+  fi
+}
+
 fetch_verified_asset() (
 [[ $# == 3 && "$1" == https://* && -n "$2" && "$3" =~ ^[0-9a-f]{64}$ ]] || {
   printf 'usage: fetch-verified-asset.sh <https-url> <output> <sha256>\n' >&2
@@ -45,15 +58,7 @@ if [[ -z "$mirror" ]] || ! mirror_status=$(curl --proto '=http,https' --max-redi
   --connect-timeout 3 --max-time 8 --write-out '%{http_code}' --output "$pending" "$mirror/${url#https://}") ||
   [[ ! "$mirror_status" =~ ^2[0-9]{2}$ ]]; then
   rm -f "$pending"
-  upstream_args=(--proto '=https' --proto-redir '=https' --tlsv1.2 --http1.1
-    --fail --location --silent --show-error --retry-max-time 120 --connect-timeout 20 --max-time 120
-    --output "$pending")
-  if ! http_status=$(curl "${upstream_args[@]}" --retry 3 --write-out '%{http_code}' "$url"); then
-    # GitHub asset redirects can return 618, outside curl's transient status list.
-    [[ "$http_status" == 618 ]] || exit 1
-    sleep 2
-    curl "${upstream_args[@]}" --header 'Cache-Control: no-cache' "$url" || exit 1
-  fi
+  download_asset_upstream "$url" "$pending" || exit 1
 fi
 actual=$(verified_asset_sha256 "$pending")
 [[ "$actual" == "$expected" ]] || {

@@ -153,6 +153,7 @@ test("release assets use one bounded mirror attempt and reject corrupt bytes bef
     assert.doesNotMatch(source, /--retry-all-errors/u);
     const infra = await read("scripts/validate-infra.sh");
     const prepare = infra.split("prepare_pinned_archive() {")[1].split("prepare_pinned_provider() {")[0];
+    assert.match(prepare, /download_asset_upstream "\$checksum_url" "\$pending_checksum"/u);
     assert(prepare.indexOf('"$checksum_url"') < prepare.indexOf("fetch-verified-asset.sh"), "Helm/Tofu metadata must come directly from upstream before mirror bytes");
     assert.doesNotMatch(infra, /TOFU_CONTAINER|archive_status/, "archive failures cannot fall back to Docker");
   } finally { await rm(directory, { recursive: true, force: true }); }

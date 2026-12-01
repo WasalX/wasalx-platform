@@ -29,6 +29,8 @@ TOFU_VERSION="1.12.1"
 # Keep equal to the digest-pinned Prometheus image in compose.full.yaml.
 PROMTOOL_VERSION="3.13.1"
 workspace_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=scripts/release/fetch-verified-asset.sh
+source "$workspace_root/scripts/release/fetch-verified-asset.sh"
 TOOLS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/wasalx-infra-tools.XXXXXX")"
 CACHE_DIR="${WASALX_INFRA_TOOL_CACHE:-${workspace_root}/.wasalx-infra-tool-cache}"
 trap 'rm -rf "$TOOLS_DIR"' EXIT
@@ -66,9 +68,8 @@ prepare_pinned_archive() {
   if [[ ! -e "$archive" ]]; then
     local pending_archive="$TOOLS_DIR/$filename.pending"
     local pending_checksum="$TOOLS_DIR/$filename.sha256.pending"
-    if ! curl --proto '=https' --proto-redir '=https' --tlsv1.2 --http1.1 --fail --location --silent --show-error \
-      --retry 3 --retry-delay 2 --retry-max-time 120 --connect-timeout 20 --max-time 120 \
-      --output "$pending_checksum" "$checksum_url"; then
+    if ! download_asset_upstream "$checksum_url" "$pending_checksum"; then
+      printf 'could not download upstream checksum for infrastructure tool: %s\n' "$filename" >&2
       rm -f "$pending_archive" "$pending_checksum"
       return 1
     fi
