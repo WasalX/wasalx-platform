@@ -242,20 +242,20 @@ test('native password recovery delivers one reset link and signs in with the new
   await page.goto(authorize('recovery-request'));
   await page.getByRole('link', { name: 'Forgot password?', exact: true }).click();
   await page.locator('#username').fill(actor.username);
-  await page.locator('#kc-reset-password-form input[type="submit"]').click();
-  await expect(page.locator('[role="alert"]').filter({ visible: true })).toBeVisible();
+  await page.locator('#kc-reset-password-form #kc-form-buttons').click();
+  await expect(page.getByText('If this account is eligible for recovery and delivery succeeds, reset instructions will arrive shortly.', { exact: true })).toBeVisible();
 
   const mail = await readFile(process.env.WASALX_AUTH_TEST_RECOVERY_MAIL!, 'utf8');
   const accepted = mail.trim().split('\n').map(line => JSON.parse(line)).filter(row => row.type === 'accepted');
   expect(accepted.map(row => row.recipients)).toEqual([[recipient]]);
-  const raw = Buffer.from(accepted[0].bytesBase64, 'base64').toString('utf8');
+  const raw: string = Buffer.from(accepted[0].bytesBase64, 'base64').toString('utf8');
   const plain = raw.split(/\r?\n--/u).find(part => /^Content-Type: text\/plain\b/imu.test(part));
   expect(Boolean(plain), 'reset email contains a plain-text part').toBe(true);
   const [headers, ...parts] = plain!.split(/\r?\n\r?\n/u);
   const payload = parts.join('\n\n');
   const message = /^Content-Transfer-Encoding: base64\b/imu.test(headers!)
     ? Buffer.from(payload, 'base64').toString('utf8')
-    : payload.replace(/=\r?\n/gu, '').replace(/=([0-9a-f]{2})/giu, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    : payload.replace(/=\r?\n/gu, '').replace(/=([0-9a-f]{2})/giu, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
   const link = message.match(/https?:\/\/[^\s<>"]+\/realms\/signin-review\/login-actions\/action-token\?[^\s<>"]+/u)?.[0];
   expect(Boolean(link), 'reset email contains the action link').toBe(true);
   const action = new URL(link!);
@@ -266,7 +266,7 @@ test('native password recovery delivers one reset link and signs in with the new
   const password = 'Qa9!' + randomBytes(24).toString('hex');
   await page.locator('#password-new').fill(password);
   await page.locator('#password-confirm').fill(password);
-  await page.locator('#kc-passwd-update-form input[name="login"]').click();
+  await page.locator('#kc-passwd-update-form #kc-submit').click();
   await expect(page.locator('#password-new')).toHaveCount(0);
 
   await page.context().clearCookies();
