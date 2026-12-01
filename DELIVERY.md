@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard v1.29.28.
+Follows engineering standard v1.29.36.
 
 WasalX Delivery owns this document, releases, deploys, rollback, and alerts. See [Test policy](#test-policy) for QA and CI ownership.
 
@@ -88,7 +88,7 @@ The daily Delivery check records each merge group's elapsed time from run creati
 
 - Fix each defect at its root cause, and show the cause with evidence (a reproduction, log, trace, or measurement) in its issue or PR. Don't work around it: no one-off special cases, suppressed errors, skipped checks, allowlist entries for real defects, raised retries or timeouts, or manual steps in place of a fix. If the root fix is blocked, name the blocker and wait on it. Rolling back to the last good release during an incident is not a workaround.
 - Code that takes untrusted or varied input, such as parsers, limits, boundaries, and time zones, gets property and edge-case tests. Each bug that reached `main` adds its failing case as a regression test.
-- Fix a failing test or the defect it found. Keep required checks and lint rules in place. CI must pass on its first attempt without skipping tests or widening timeouts. File a flaky test as a High-priority bug and fix it or revert the change that introduced it.
+- Fix a failing test or the defect it found. Keep required checks and lint rules in place. CI must pass on its first attempt without skipping tests or widening timeouts. File a flaky test as a High-priority bug and fix it or revert the change that introduced it. For a failure seen only on one PR against a clean `main` history, require repeat data or a mechanism independent of the PR before calling it flaky, and add assertion messages that identify the cause.
 - WasalX QA owns tests at every layer, the end-to-end journey catalogue, samples and fixtures, coverage, failing and flaky tests, and nightly suite results. File a red nightly run as a bug the same day with the run linked. QA runs the pre-release sweep. WasalX Delivery owns the [merge gate](#branching-and-merging), pipeline faults, and [CI speed](#checks).
 - Revert the offending change if `main` or the merge queue stays red for 30 minutes. Replacements must preserve the original regression coverage. A test file that only detects changes may be removed after two weeks of evidence. Keep authorization, privacy, migration, and concurrency tests.
 - Record known Node unit-test failures in [test-quarantine.json](scripts/test-quarantine.json) with the runner file path, exact test name, owner, and UTC expiry date (`expiresOn`, `YYYY-MM-DD`). The hosted unit reporter labels matching failures and keeps their failing result. A row expires at midnight UTC on its expiry date and fails the unit check.
@@ -111,11 +111,21 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 
 ## Environments
 
+`staging: none`. DEV is the only environment in service and receives the [release-candidate checks](docs/release.md).
+
 | Environment | Use and data |
 | --- | --- |
 | `dev` | Every green `main` build, unattended, no backup. Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
-| `stg` | Release rehearsal with synthetic data only. Not yet in service. |
-| `prod` | Live workloads with authorized tenant data. Not yet in service. |
+| `stg` | Configured for synthetic data only. Not in service. |
+| `prod` | Reserved for live workloads with authorized tenant data. Not in service yet. |
+
+The pipeline has no staging deployment step. The [release workflow](.github/workflows/release.yml) uses the `stg` GitHub environment to publish verified RC digests. The [deploy workflow](.github/workflows/deploy.yml) records deployment evidence.
+
+### Runtime
+
+Run application environments as containers on the host. Deploy the same CI-built artifacts by digest from one Compose definition with the same services, versions and health checks. Supply environment-specific configuration and mount secrets at run time. Keep application containers stateless, with data in databases or named SSD volumes. Give each container a health check and CPU and memory limits, and cap the environment as a whole through a systemd slice and Compose `cgroup_parent`. Set both limits in private environment configuration from measured peaks with headroom. The sum of environment caps fits within the host's capacity. Use the last good digests and a database snapshot for rollback. Use private access by default and publish ports or endpoints only with owner approval.
+
+The DEV runtime move ([#166](https://github.com/WasalX/wasalx-platform/issues/166), container installer in [#951](https://github.com/WasalX/wasalx-platform/pull/951)) covers the remaining differences. The [legacy VM path](#dev-safety-rules) still uses QEMU frozen disks and disk generations for recovery. The current [Compose files](compose.yaml) and [production Helm configuration](infra/helm/wasalx/values.yaml) define different service models. The Compose configuration still passes some credentials through container environment variables, publishes host ports by default, and lacks a complete set of container and environment limits.
 
 ## Releases
 
@@ -133,7 +143,7 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 
 ## Deploys
 
-The `dev` and `stg` deploy gate has two checks. Both environments hold only synthetic data.
+The non-production deploy gate has two checks. DEV holds only synthetic data.
 
 1. Verify build provenance with `gh attestation verify` for each image digest to be deployed.
 2. Check migrations above the target environment's current revision against the [reviewed migration ledger](scripts/release/migration-reviewed.json). Admission refuses a pending file that is unlisted, has a different SHA-256, or is marked destructive.
@@ -151,13 +161,13 @@ A passing deploy needs no backup, restore proof, full review list, or production
 
 - A Redis minor upgrade can raise the on-disk RDB format. An older Redis image cannot read data written in the newer format. In production, restore a pre-upgrade Redis backup before starting the older image.
 - **dev** — The agent asks the local installer to restore the last good build on failure and requires a healthy readback before it continues. Use the [installer runbook](scripts/dev-install/README.md) to resolve an unverified recovery.
-- **Staging and production** — Redeploy the digests in `images-manifest.json` from the last good release for that environment through its deploy gate. A `prod` dispatch waits for the `prod` reviewer's approval. Use a release candidate tag for `stg` and a stable tag for `prod`. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. Set `environment` to `stg` or `prod` and use the same last good tag for the dispatch ref and the `ref` input. Run the health checks. For production, retain the result with the deployment record. See the [release procedure](docs/release.md).
+- **Production** — Redeploy the digests in `images-manifest.json` from the last good stable release through the production deploy gate. The `prod` dispatch waits for the `prod` reviewer's approval. Run the health checks and retain the result with the deployment record. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. See the [release procedure](docs/release.md). Staging is not in service.
 
   ```bash
-  gh workflow run deploy.yml --ref "$tag" -f environment="$environment" -f ref="$tag"
+  gh workflow run deploy.yml --ref "$tag" -f environment=prod -f ref="$tag"
   ```
 
-  Set `tag` to the last good tag and `environment` to the target. Agents use the reviewed GitHub App helper for the dispatch.
+  Set `tag` to the last good stable tag. Agents use the reviewed GitHub App helper for the dispatch.
 
 ## DEV safety rules
 
@@ -221,4 +231,4 @@ WasalX Delivery records deviations. A deviation that relaxes a rule protecting s
 | Design principles: HCL linter | OpenTofu checks canonical formatting and validates configuration. A dedicated lint pass adds a separate plugin runtime to the capped infrastructure job and needs a timing and rule baseline. | 2026-12-14 |
 | Principles and practice: Source-style coverage | Edits to existing files in other languages enter the gate as their formatting and lint baselines land. Control API migrations remain outside SQLFluff until hosted coverage proves the PostgreSQL dialect parses them. [Tracking issue #233](https://github.com/WasalX/wasalx-platform/issues/233) | 2026-12-14 |
 | CI/CD: Nightly full test suite on `main` at no cost | Only the installer rehearsal runs nightly. Main pushes do not rerun the test suite (see the full-suite row above). | 2026-12-14 |
-| Security and privacy: Staging rollback rehearsal for every release candidate | Staging is not in service. Once it is, rehearse recovery using the [rollback procedure](#rollback) outside the deploy gate. | 2026-12-14 |
+| Security and privacy: Rollback rehearsal on dev for every release candidate | The DEV installer recovers on failure, and the RC-tagged installer rehearsal runs on a disposable runner. DEV still needs a deploy, rollback and health rehearsal with a deployment record for each RC. [Tracking issue #235](https://github.com/WasalX/wasalx-platform/issues/235) | 2026-12-14 |
