@@ -150,6 +150,79 @@ jq() { "$TEST_PYTHON" -c 'import json, sys; print(json.dumps(bool(json.load(sys.
         self.assertEqual(len(selected), 21)
         self.assertEqual([row["image"] for row in selected], [row["image"] for row in images.catalog()])
 
+    def test_pr_matrix_ignores_isolated_dev_installer_workflow_edits(self):
+        before = """\
+name: ci
+on: [pull_request, merge_group]
+jobs:
+  dev-install-dryrun:
+    runs-on: ubuntu-24.04
+    steps:
+      - &shared
+        run: git --version
+      - run: python3 -B scripts/dev-install/test_dryrun.py
+  pr-images:
+    runs-on: ubuntu-24.04
+    steps:
+      - *shared
+      - run: docker --version
+"""
+        dev_only = before.replace(
+            "      - run: python3 -B scripts/dev-install/test_dryrun.py\n",
+            "      - run: python3 -B scripts/dev-install/test_dryrun.py\n"
+            "      - run: python3 -B scripts/dev-install/test_guest_safety.py\n",
+        )
+        catalog = images.catalog()
+        all_images = [row["image"] for row in catalog]
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            workflow = repo / ".github/workflows/ci.yml"
+            command = repo / "scripts/release/images-by-digest.py"
+            for path in [
+                "scripts/release/images-by-digest.py", "scripts/release/image_registry_retry.py",
+                images.CATALOG_PATH, "zammad-addon.json",
+                *(row["dockerfile"] for row in catalog),
+            ]:
+                target = repo / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((ROOT / path).read_bytes())
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=CI Fixture", "-c",
+                     "user.email=ci-fixture@users.noreply.github.com", *args],
+                    cwd=repo, timeout=10, stderr=subprocess.PIPE, text=True,
+                ).strip()
+
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text(before, encoding="utf-8")
+            git("init", "--quiet")
+            git("add", ".")
+            git("commit", "--quiet", "-m", "Fixture base")
+            base = git("rev-parse", "HEAD")
+            cases = [
+                ("dev step", dev_only, False, []),
+                ("dev step with Docker input", dev_only, True, ["portal"]),
+                ("shared anchor", dev_only.replace("git --version", "git version"), False, all_images),
+                ("image step", dev_only.replace("docker --version", "docker version"), False, all_images),
+                ("workflow scope", dev_only.replace("name: ci", "name: changed"), False, all_images),
+                ("unreadable workflow", dev_only + "invalid:", False, all_images),
+            ]
+            for label, candidate, change_dockerfile, expected in cases:
+                with self.subTest(label=label):
+                    git("checkout", "--detach", "--quiet", base)
+                    workflow.write_text(candidate, encoding="utf-8")
+                    if change_dockerfile:
+                        dockerfile = repo / "Dockerfile.portal"
+                        dockerfile.write_bytes(dockerfile.read_bytes() + b"\n# Fixture change\n")
+                    git("add", ".")
+                    git("commit", "--quiet", "-m", "Fixture candidate")
+                    output = subprocess.check_output(
+                        [sys.executable, "-B", str(command), "matrix", "--pull-request"],
+                        cwd=repo, timeout=10, text=True,
+                    )
+                    self.assertEqual([row["image"] for row in json.loads(output)["include"]], expected)
+
     def test_portal_contact_email_is_passed_without_logging_commands(self):
         dockerfile = (ROOT / "Dockerfile.portal").read_text()
         build_stage = dockerfile.split(" AS build\n", 1)[1].split("\nFROM ", 1)[0]
