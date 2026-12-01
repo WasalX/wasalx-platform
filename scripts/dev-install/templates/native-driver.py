@@ -19,6 +19,7 @@ import tarfile
 
 INSTALL_ROOT = Path("/opt/wasalx-dev-deploy")
 TOOLS = INSTALL_ROOT / "platform/scripts/dev-install"
+FULL_ENV = Path("scripts/release/preflight-full-env.mjs")
 CONFIG = Path("/etc/wasalx-dev-deploy")
 STATE = Path("/var/lib/wasalx-dev-deploy")
 HEX = r"[0-9a-f]{40}"
@@ -35,6 +36,11 @@ LEASE_RECEIPTS = {
 
 class Hold(ValueError):
     pass
+
+
+class EnvironmentRefused(Hold):
+    def __init__(self):
+        super().__init__("HOLD_DEV_DRIVER_GUEST_ENV")
 
 
 def require(condition, token):
@@ -134,16 +140,52 @@ def guest_command(identity, script, *, lock_env=None):
     ).stdout.decode("ascii")
 
 
-def guest_env_digest(identity):
-    line = guest_command(
-        identity, f"sudo -n sha256sum -- {shlex.quote(identity['original_env'])}"
-    )
+def guest_env_digest(identity, validator=None):
+    path = shlex.quote(identity["original_env"])
+    digest = f"sudo -n sha256sum -- {path}"
+    script = digest
+    if validator is not None:
+        payload = b64encode(validator.read_bytes()).decode("ascii")
+        program = (
+            "const {checkFullEnvironmentFile} = await import("
+            f"'data:text/javascript;base64,{payload}'); "
+            "if (!checkFullEnvironmentFile(process.argv[1])) process.exitCode = 1;"
+        )
+        check = (
+            "sudo -n /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C "
+            "timeout -k 2s 10s node --input-type=module --eval "
+            f"{shlex.quote(program)} -- {path}"
+        )
+        script = (
+            f"before=$({digest}) && {check} >&2 && after=$({digest}) && "
+            'test "$before" = "$after" && printf "%s\\n" "$after"'
+        )
+    try:
+        line = guest_command(identity, script)
+    except subprocess.SubprocessError as error:
+        raise EnvironmentRefused() from error
     digest, _, name = line.rstrip("\n").partition("  ")
-    require(
-        re.fullmatch(r"[0-9a-f]{64}", digest) and name == identity["original_env"],
-        "HOLD_DEV_DRIVER_GUEST_ENV",
-    )
+    if not re.fullmatch(r"[0-9a-f]{64}", digest) or name != identity["original_env"]:
+        raise EnvironmentRefused()
     return digest
+
+
+def check_manual_environment(host):
+    guest = Path(os.environ["STAGING"]).parent / "guest"
+    sums = private(guest / "SHA256SUMS").read_bytes()
+    raw = private(guest / "packet.json").read_bytes()
+    expected = f"{hashlib.sha256(raw).hexdigest()}  packet.json".encode()
+    require(
+        hashlib.sha256(sums).hexdigest() == os.environ["GUEST_PACKET_SHA256"]
+        and sums.splitlines().count(expected) == 1,
+        "HOLD_DEV_DRIVER_SEAL",
+    )
+    packet = json.loads(raw)
+    digest = guest_env_digest(
+        packet["identity"], private(host / "preflight-full-env.mjs")
+    )
+    if digest != packet["run"]["env_sha256"]:
+        raise EnvironmentRefused()
 
 
 def unstarted_recovery(seal, previous, env):
@@ -313,6 +355,9 @@ def prepare(work, offer, raw, manifest, seal, env):
     guest = private(CONFIG / "guest-identity.packet.json")
     token = private(CONFIG / "actions-read")
     key = private(CONFIG / "seal-key")
+    guest_identity = render["load_identity"](guest)
+    validator = TOOLS.parent.parent / FULL_ENV
+    env_digest = guest_env_digest(guest_identity, validator)
     job = work / "native-inputs"
     job.mkdir(mode=0o700)
     (job / "verified.json").write_bytes(raw)
@@ -322,11 +367,13 @@ def prepare(work, offer, raw, manifest, seal, env):
         work, f"{evidence['GITHUB_WEB']}{evidence['REPO']}.git", offer, env
     )
     seal["verify_source"](source, offer)
+    candidate_validator = source / FULL_ENV
+    if candidate_validator.read_bytes() != validator.read_bytes():
+        env_digest = guest_env_digest(guest_identity, candidate_validator)
     archive = job / "images.tar"
     image_archive(
         archive, offer, manifest, identity["ROOT_FLOOR_BYTES"], pull_hours, env
     )
-    env_digest = guest_env_digest(render["load_identity"](guest))
     now = datetime.now(timezone.utc)
     utc = "%Y-%m-%dT%H:%M:%SZ"
     run = now.strftime("%Y%m%dT%H%M%SZ")
@@ -438,6 +485,25 @@ def verified_packet(work, offer, raw, seal):
     return host
 
 
+def recovery_needs_lease(host, seal):
+    profile = json.loads(private(CONFIG / "host-identity.json").read_bytes())
+    if os.path.lexists(host / "native-started") or os.path.lexists(
+        seal["HOST"]["dev_step_record_path"](profile)
+    ):
+        return True
+    run = (host / "run-id").read_text(encoding="ascii").strip()
+    require(re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", run), "HOLD_DEV_DRIVER_SEAL")
+    unit = f"{profile['LEASE_PREFIX']}-native-install-{run}.service"
+    state = command(
+        ["systemctl", "show", "-p", "ActiveState", "--value", unit],
+        10,
+        capture_output=True,
+        check=True,
+    ).stdout.strip()
+    require(state in (b"inactive", b"failed"), "HOLD_DEV_DRIVER_LEASE")
+    return False
+
+
 def run(action, work):
     offer, raw, manifest = candidate(work)
     path = TOOLS / "seal-install.py"
@@ -451,6 +517,7 @@ def run(action, work):
         TOOLS / "templates/frozen-disk.py",
         TOOLS / "templates/dev-step-lock.sh",
         TOOLS.parent / "release/image_archive.py",
+        TOOLS.parent.parent / FULL_ENV,
     ):
         custody(member, stat.S_ISREG)
     seal = run_path(str(path))
@@ -466,6 +533,12 @@ def run(action, work):
     host = verified_packet(work, offer, raw, seal)
     if action == "prepare":
         return "DEV_DEPLOY_PREPARED"
+    if action == "install":
+        guest = json.loads(private(work / "sealed/guest/packet.json").read_bytes())
+        if guest_env_digest(guest["identity"]) != guest["run"]["env_sha256"]:
+            raise EnvironmentRefused()
+    elif not recovery_needs_lease(host, seal):
+        return unstarted_recovery(seal, offer["previousCommit"], env)
     result = command(
         ["/bin/bash", host / "native-cycle.sh", action, host, offer["previousCommit"]],
         MAX_LEASE + 1800,
@@ -482,12 +555,22 @@ def main(args):
     try:
         require(
             len(args) == 4
-            and args[0] in ("prepare", "install", "recover")
+            and (
+                args[0] in ("prepare", "install", "recover")
+                or args[0] == "--check-environment"
+            )
             and args[2:] == ["--target", "dev"],
             "HOLD_DEV_DRIVER_ARGUMENTS",
         )
         require(os.geteuid() == 0, "HOLD_DEV_DRIVER_CUSTODY")
-        print(run(args[0], Path(args[1])))
+        if args[0] == "--check-environment":
+            check_manual_environment(Path(args[1]))
+        else:
+            print(run(args[0], Path(args[1])))
+    except EnvironmentRefused as error:
+        print(error, file=sys.stderr)
+        print("DEV_DEPLOY_ENV_REFUSED")
+        return 75
     except Hold as error:
         print(error, file=sys.stderr)
         return 75
