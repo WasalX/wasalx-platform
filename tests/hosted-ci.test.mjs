@@ -2284,7 +2284,7 @@ test("signing, promotion and nightly workflows use the same Cosign pin", async (
 
   const installJobs = {
     "branch-image": ["publish"],
-    release: ["stg", "prod"],
+    release: ["stg", "rc-publish", "prod"],
     "nightly-install": ["nightly-install"],
     "zammad-compatibility": [],
   };
