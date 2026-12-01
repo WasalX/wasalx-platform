@@ -22,6 +22,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: wasalx-run-nightly-install-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   nightly-guard:
     if: >-
@@ -30,7 +34,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     concurrency:
-      group: nightly-install-admission
+      group: wasalx-slot-04
+      cancel-in-progress: false
       queue: max
     permissions:
       actions: read
@@ -105,6 +110,10 @@ jobs:
     uses: ./.github/workflows/zammad-compatibility.yml
 
   docker-smoke:
+    concurrency:
+      group: wasalx-slot-06
+      cancel-in-progress: false
+      queue: max
     needs: nightly-guard
     if: *full-nightly
     name: Docker smoke runtime
@@ -135,6 +144,10 @@ jobs:
           bash scripts/test-docker-stack.sh
 
   frozen-disk-qemu:
+    concurrency:
+      group: wasalx-slot-07
+      cancel-in-progress: false
+      queue: max
     needs: nightly-guard
     if: >-
       !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
@@ -158,6 +171,10 @@ jobs:
           sudo bash scripts/dev-install/test_frozen_disk_qemu.sh
 
   nightly-install:
+    concurrency:
+      group: wasalx-slot-09
+      cancel-in-progress: false
+      queue: max
     needs: nightly-guard
     if: >-
       !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&

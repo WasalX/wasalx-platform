@@ -65,6 +65,22 @@ The infrastructure job runs `tofu fmt -check -recursive`, `tofu validate`, and t
 
 Run `pre-commit run --files <paths>` for the same source hooks locally. The Java hooks require JDK 21 or newer, and Hadolint uses Docker. Use `pnpm run format <paths>` for YAML, `ruff format <paths>` for Python, `shfmt -w -i 2 <paths>` for shell, or `pre-commit run ruby-format --hook-stage manual --files <paths>` for Ruby. Use `pre-commit run sql-format --hook-stage manual --files <paths>` on new SQL outside control API migrations. Applied migrations are immutable.
 
+## Hosted job cap
+
+The **20-job budget** assigns 12 fixed slots to the platform, two to the Zammad add-on, one job to deploy and release operations, and five jobs to GitHub-managed workflows. Reusable workflow callers do not use runners. Their runner jobs use the fixed slots. Zammad browser and native compatibility each have a dedicated slot. The gate shares a slot with one-minute jobs.
+
+A newer run supersedes an older run of the same pull request and workflow. Push, merge-group, scheduled, and ordinary dispatch runs have separate workflow groups. The privacy workflow uses a unique group for each run so every event is screened. Deploy keeps its per-environment and per-receipt groups. Release keeps its per-tag group through stable preflight and promotion. Approval waits hold only those groups. Overlapping operations can exceed the one-job allowance. [GitHub concurrency rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+
+The platform counts the existing release alias group as one slot to keep registry writes serialized across workflow revisions. Other runs already queued during rollout and reruns of older revisions retain the groups in their original workflow files.
+
+The **five-job allowance** covers CodeQL default setup, Dependabot Updates, and any other GitHub-managed jobs. Both repositories run Dependabot Updates on Actions. Overlapping managed workloads can exceed the allowance. [Platform Dependabot run](https://github.com/WasalX/wasalx-platform/actions/runs/46687756498) · [Add-on Dependabot run](https://github.com/WasalX/wasalx-zammad-addon/actions/runs/46458593203) · [CodeQL follow-up #953](https://github.com/WasalX/wasalx-platform/issues/953)
+
+Each slot holds one running job and up to 100 pending jobs with **queue: max**. The platform can hold up to 1,200 pending jobs across its 12 slots. Delivery treats a job cancelled because its slot was full as an infrastructure outage. Delivery authorizes one rerun and records the slot's pending depth and run link on [#952](https://github.com/WasalX/wasalx-platform/issues/952). The daily Delivery check records peak pending depth for each slot across both repositories.
+
+Apply this cap with a merge-queue build depth of **one** and a **60-minute** check response deadline. The [slot replay](scripts/ci-slot-replay.mjs) uses observed durations and dependency delays from a [measured merge-group run](https://github.com/WasalX/wasalx-platform/actions/runs/46711353490). At depth two it models simultaneous arrivals on otherwise idle slots, leaving too little margin for other traffic.
+
+The daily Delivery check records each merge group's elapsed time from run creation to ci-gate completion against the 60-minute deadline. Raise the depth to two only after a replay with recent measurements includes at least 20 seconds of runner pickup per slot handoff, one competing Zammad compatibility run, and one main-push run, and leaves at least 15 minutes before the deadline. The daily check's measured merge-group durations must agree with the replay. [Runner-work reduction #511](https://github.com/WasalX/wasalx-platform/issues/511)
+
 ## Test policy
 
 - The [application Playwright config](playwright.application.config.ts) selects the journeys that run at 820 px. Mark tablet coverage on each journey with `@tablet`.
