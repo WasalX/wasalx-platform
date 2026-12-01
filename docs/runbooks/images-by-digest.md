@@ -46,9 +46,12 @@ a manifest from a newer attempt fails the alias job before registry access.
 The serialized job advances each `main` discovery alias only when the commit
 descends from the revision on the current alias. The job summary identifies the source commit,
 CI run and attempt. It records advanced and verified aliases, aliases kept at
-the expected digest, and skipped moves when the revision or ancestry is unknown
-or the update would move backwards. A registry failure or digest mismatch fails
-the alias workflow. Earlier moves may already have landed when an update fails.
+the expected digest, and skipped moves when the initial revision or ancestry
+cannot be determined. When the alias serves a different digest, the job reads
+the revision from that immutable digest and checks that it is a strict descendant
+of the candidate on main. It keeps that digest and reports a notice. A registry
+failure or a mismatch without that proof fails the alias workflow. Earlier moves
+may already have landed when an update fails.
 The CI result, exact-SHA tags and manifest receipts retain their publication
 outcomes independently of the alias run.
 Resolve the alias once, then use only `@sha256:<manifest digest>`.

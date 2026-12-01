@@ -1157,7 +1157,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 with self.assertRaisesRegex(ValueError, "requires a main push"):
                     images.publish("unused")
 
-    def test_main_alias_advances_to_a_descendant_and_skips_a_late_older_publish_or_unknown_revision(self):
+    def test_main_alias_advances_to_a_descendant_and_keeps_newer_or_unknown_tags(self):
         raw = b'{"schemaVersion":2}'
         digest = images.sha256(raw)
         repository = "ghcr.io/wasalx/portal"
@@ -1180,7 +1180,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             older, newer = commit("older"), commit("newer")
             images.write(catalog_path, [{"image": "another-image"}])
             git_run(["git", "add", images.CATALOG_PATH], cwd=directory, check=True)
-            commit("catalog changed on main")
+            latest = commit("catalog changed on main")
+            git_run(["git", "update-ref", "refs/remotes/origin/main", latest], cwd=directory, check=True)
             current = older
 
             def registry(*command, **kwargs):
@@ -1191,9 +1192,10 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     current = newer
                     return None
                 self.assertEqual(command[3], "inspect")
-                self.assertEqual(command[-1], alias)
                 if command[4] == "--raw":
+                    self.assertEqual(command[-1], alias)
                     return raw
+                self.assertIn(command[-1], (alias, reference))
                 self.assertEqual(command[4:-1], ("--format", "{{json .Image.Config.Labels}}"))
                 return json.dumps({"org.opencontainers.image.revision": current}).encode()
 
@@ -1207,7 +1209,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     if expected is None:
                         current = None
                     tree = images.run("git", "rev-parse", f"{candidate}^{{tree}}", cwd=directory)
-                    write_alias_manifest(manifest, alias_manifest(candidate, tree, catalog, digest=digest))
+                    candidate_digest = digest if candidate == newer else images.sha256(b"old manifest")
+                    write_alias_manifest(manifest, alias_manifest(candidate, tree, catalog, digest=candidate_digest))
                     with patch.dict(os.environ, alias_environment(directory, candidate)):
                         aliases.advance_main_aliases(manifest)
                     self.assertEqual(current, expected)
@@ -1215,13 +1218,15 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             messages = summary.read_text(encoding="utf-8")
             self.assertIn(f"Advanced `{alias}` from `{older}` to `{newer}`", messages)
             self.assertIn(f"Kept `{alias}` at `{newer}`.", messages)
-            self.assertIn(f"Skipped `{alias}` at `{newer}` because `{older}` does not descend from it", messages)
+            newer_message = f"Kept `{alias}` at newer main revision `{newer}` (`{digest}`)."
+            self.assertIn(newer_message, messages)
+            self.assertIn(f"::notice::{newer_message}", stdout.getvalue().splitlines())
             self.assertIn(f"Skipped `{alias}` because its current revision could not be determined", messages)
 
             warnings = [line for line in stdout.getvalue().splitlines() if line.startswith("::warning::")]
             self.assertEqual(warnings, [f"::warning::{line[2:]}" for line in messages.splitlines()
                                         if line.startswith("- Skipped ")])
-            self.assertEqual(len(warnings), 2)
+            self.assertEqual(len(warnings), 1)
 
     def test_main_alias_retries_create_and_raw_inspect_independently(self):
         raw = b'{"schemaVersion":2}'
@@ -1267,7 +1272,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         commit = "a" * 40
         for current in ("b" * 40, commit):
             labels = json.dumps({"org.opencontainers.image.revision": current}).encode()
-            responses = [labels, b"wrong"] if current == commit else [labels, None, b"wrong"]
+            responses = [labels, b"wrong", b"{}"] if current == commit else [labels, None, b"wrong", b"{}"]
             with (self.subTest(current=current),
                   patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
                   patch.object(aliases, "registry_output", side_effect=responses) as registry,
@@ -1275,6 +1280,44 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 aliases.advance_alias(reference, commit)
             self.assertEqual(run.call_count, int(current != commit))
             self.assertEqual(registry.call_count, len(responses))
+
+    def test_alias_digest_mismatch_requires_a_newer_commit_on_main(self):
+        repository = "ghcr.io/wasalx/portal"
+        commit, other = "a" * 40, "b" * 40
+        reference = repository + "@" + images.sha256(b"candidate manifest")
+        raw = b"observed manifest"
+        observed = repository + "@" + images.sha256(raw)
+
+        def labels(revision):
+            return json.dumps({"org.opencontainers.image.revision": revision}).encode()
+
+        cases = (
+            ("newer", other, [0, 0], True),
+            ("older", other, [1], False),
+            ("unknown", None, [], False),
+            ("off-main", other, [0, 1], False),
+            ("same commit", commit, [], False),
+        )
+        for name, revision, statuses, accepted in cases:
+            with (
+                self.subTest(name=name),
+                patch.object(aliases, "registry_output", side_effect=[labels(commit), raw, labels(revision)]) as registry,
+                patch.object(subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], status) for status in statuses
+                ]) as git,
+            ):
+                if accepted:
+                    message, annotation = aliases.advance_alias(reference, commit)
+                    self.assertEqual(annotation, "notice")
+                    self.assertIn(other, message)
+                else:
+                    with self.assertRaisesRegex(ValueError, "alias digest mismatch"):
+                        aliases.advance_alias(reference, commit)
+                self.assertEqual(
+                    registry.call_args_list[-1],
+                    mock.call(*aliases.IMAGETOOLS, "inspect", "--format", "{{json .Image.Config.Labels}}", observed, timeout=20),
+                )
+                self.assertEqual(git.call_count, len(statuses))
 
     def test_alias_lookup_skips_missing_alias_and_fails_fast_on_denied_access(self):
         reference = "ghcr.io/wasalx/portal@" + images.sha256(b"manifest")

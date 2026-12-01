@@ -16,19 +16,40 @@ IMAGETOOLS = ("docker", "buildx", "imagetools")
 POSITIVE_INTEGER = re.compile(r"[1-9][0-9]*")
 
 
+def image_revision(reference):
+    config = registry_output(
+        *IMAGETOOLS,
+        "inspect",
+        "--format",
+        "{{json .Image.Config.Labels}}",
+        reference,
+        timeout=20,
+    )
+    try:
+        revision = json.loads(config)["org.opencontainers.image.revision"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if isinstance(revision, str) and images.SHA.fullmatch(revision):
+        return revision
+    return None
+
+
+def ancestry_status(ancestor, descendant):
+    try:
+        return subprocess.run(
+            ["git", "merge-base", "--is-ancestor", ancestor, descendant],
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        ).returncode
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def advance_alias(reference, commit):
     repository, digest = reference.split("@")
     alias = repository + ":main"
     try:
-        config = registry_output(
-            *IMAGETOOLS,
-            "inspect",
-            "--format",
-            "{{json .Image.Config.Labels}}",
-            alias,
-            timeout=20,
-        )
-        current = json.loads(config)["org.opencontainers.image.revision"]
+        current = image_revision(alias)
     except subprocess.CalledProcessError as error:
         reason = last_diagnostic(error.stderr).lower()
         if "manifest unknown" not in reason and not reason.endswith(
@@ -36,34 +57,18 @@ def advance_alias(reference, commit):
         ):
             raise
         current = None
-    except (ValueError, KeyError, TypeError):
-        current = None
-
-    if not isinstance(current, str) or not images.SHA.fullmatch(current):
+    if current is None:
         return (
             f"Skipped `{alias}` because its current revision could not be determined.",
-            True,
+            "warning",
         )
-    if current != commit:
-        try:
-            ancestry = subprocess.run(
-                ["git", "merge-base", "--is-ancestor", current, commit],
-                stderr=subprocess.DEVNULL,
-                timeout=10,
-            ).returncode
-        except (OSError, subprocess.SubprocessError):
-            ancestry = None
-        if ancestry == 1:
-            return (
-                f"Skipped `{alias}` at `{current}` because `{commit}` does not descend from it.",
-                True,
-            )
-        if ancestry != 0:
-            return (
-                f"Skipped `{alias}` because ancestry from `{current}` could not be verified.",
-                True,
-            )
-
+    ancestry = ancestry_status(current, commit) if current != commit else 1
+    if ancestry not in (0, 1):
+        return (
+            f"Skipped `{alias}` because ancestry from `{current}` could not be verified.",
+            "warning",
+        )
+    if ancestry == 0:
         # Every attempt tags the same immutable digest under the serialized alias job.
         registry_output(
             *IMAGETOOLS,
@@ -76,11 +81,24 @@ def advance_alias(reference, commit):
             capture_stdout=False,
         )
     raw = registry_output(*IMAGETOOLS, "inspect", "--raw", alias, timeout=20)
-    if images.sha256(raw) != digest:
+    observed_digest = images.sha256(raw)
+    if observed_digest != digest:
+        revision = image_revision(f"{repository}@{observed_digest}")
+        if (
+            revision is not None
+            and revision != commit
+            and ancestry_status(commit, revision) == 0
+            and ancestry_status(revision, "refs/remotes/origin/main") == 0
+        ):
+            return (
+                f"Kept `{alias}` at newer main revision `{revision}` "
+                f"(`{observed_digest}`).",
+                "notice",
+            )
         raise ValueError(f"Discovery alias digest mismatch for {alias}")
-    if current == commit:
-        return f"Kept `{alias}` at `{current}`.", False
-    return f"Advanced `{alias}` from `{current}` to `{commit}`.", False
+    if ancestry != 0:
+        return f"Kept `{alias}` at `{commit}`.", None
+    return f"Advanced `{alias}` from `{current}` to `{commit}`.", None
 
 
 def publication_event():
@@ -220,14 +238,14 @@ def advance_main_aliases(manifest_path, *, validate_only=False):
         for row in manifest["images"].values():
             reference = row["pullReference"]
             try:
-                message, skipped = advance_alias(reference, commit)
+                message, annotation = advance_alias(reference, commit)
             except (OSError, subprocess.SubprocessError, ValueError):
                 alias = reference.split("@", 1)[0] + ":main"
                 message = f"Failed to verify `{alias}` at `{commit}`. The alias may have changed."
                 print(f"::error::{message}")
                 summary.write(f"- {message}\n")
                 raise
-            print(f"::warning::{message}" if skipped else message)
+            print(f"::{annotation}::{message}" if annotation else message)
             summary.write(f"- {message}\n")
 
 
