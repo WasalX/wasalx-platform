@@ -23,6 +23,7 @@ STAGES = (
 )
 BOOTSTRAPS = ("keycloak", "keycloak-bootstrap", "zammad-runtime-bootstrap")
 KEYCLOAK_MODE = "WASALX_KEYCLOAK_BOOTSTRAP_MODE"
+CAPTURE_PREIMAGE_SECONDS = 90
 
 
 def stage_command(stage, env_file, project, *args):
@@ -171,9 +172,7 @@ def run(preflight_only):
     ):
         raise ValueError("dev API drain failed")
 
-    stage(
-        "preflight", "--capture-preimage", *origins, seconds=identity["probe_seconds"]
-    )
+    stage("preflight", "--capture-preimage", *origins, seconds=CAPTURE_PREIMAGE_SECONDS)
     archive = HERE / "images.tar"
     if archive.is_file():
         load_candidate_images(archive, manifest)

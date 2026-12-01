@@ -988,7 +988,7 @@ async function main() {
   assert.ok(!imageSource || (["preflight", "preload-hosted", "admit-hosted", "replace", "smoke"].includes(action)
     && !devPreimagesFile && !captureDevPreimagesFile && (action === "preflight" || hostedImages)), "invalid rehearsal stage");
   // The disposable GitHub Actions rehearsal uses signed bundles and starts with an empty database.
-  const target = hostedImages && !imageSource ? installTarget : undefined;
+  const target = !imageSource && (hostedImages || (action === "preflight" && installTarget === "dev")) ? installTarget : undefined;
   let devRecord;
   if (devPreimagesFile) {
     const bytes = await readFile(devPreimagesFile);

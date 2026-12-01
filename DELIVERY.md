@@ -140,7 +140,7 @@ A passing deploy needs no backup, restore proof, full review list, or production
 
 ## DEV safety rules
 
-- Prove the guard after every boot before proceeding. Verify that held services remain stopped. Keep the preimage guard at 60 seconds.
+- Prove the guard after every boot before proceeding. Verify that held services remain stopped. Use the [guest runner's capture-specific guard](scripts/dev-install/templates/guest-run.py) for replacement preimages and retain the shared budget for other probes.
 - Hold the frozen-disk lock, verify the immutable flag and exact disk identity, and check the backing chain and disk integrity. Compute a full hash for each new base version, before committing a change to the base, and daily while frozen.
 - Stop on any failed proof. Preserve the evidence and use the authorized recovery path before admitting another attempt.
 

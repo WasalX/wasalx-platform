@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, link, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { availableParallelism, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 import { activeServiceNames, devContainerPreimage, devPreservedServices, devValueDigest } from "./installer-stack.mjs";
 import { assertRollbackInventory, observeRollbackState, produceRollbackSafety, readOptionalState, rollbackStatePath } from "./installer-rollback-state.mjs";
@@ -240,7 +240,7 @@ export async function preserveReplacement(context) {
     };
     const containers = [];
     // Four readers fit the dev preflight guard while the census and writes stay serialized.
-    const readers = context.target === "dev" && context.capturePreimage ? Math.min(4, availableParallelism()) : 1;
+    const readers = context.target === "dev" && context.capturePreimage ? 4 : 1;
     let next = 0, refused = false;
     const outcomes = await Promise.allSettled(Array.from({ length: Math.min(readers, rows.length) }, async () => {
       while (!refused && next < rows.length) {
