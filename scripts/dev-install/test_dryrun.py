@@ -1239,7 +1239,7 @@ class GuestTest(unittest.TestCase):
                 (
                     "separate environment",
                     "templates/probe.py",
-                    '"--env-file", str(original),',
+                    '"--env-file", str(path),',
                     '"--env-file", str(support / "preflight.env"),',
                     1,
                     "probe rejected the installed environment model",
