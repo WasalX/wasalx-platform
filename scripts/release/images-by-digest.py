@@ -23,6 +23,8 @@ REPOSITORY = "WasalX/wasalx-platform"
 SOURCE = "https://github.com/" + REPOSITORY
 MAIN_PUBLISHER = SOURCE + "/.github/workflows/branch-image.yml@refs/heads/main"
 CATALOG_PATH = "scripts/release/product-images.json"
+CI_WORKFLOW = ".github/workflows/ci.yml"
+PR_BASE = "HEAD^1"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SHA = re.compile(r"[0-9a-f]{40}")
 ADDON_STAGED = (
@@ -34,7 +36,7 @@ ADDON_STAGED = (
 RERUN_ALL = {
     "scripts/release/images-by-digest.py",  # Selects, builds, and inspects images.
     "scripts/release/image_registry_retry.py",  # Shared by image builds and publishing.
-    ".github/workflows/ci.yml",  # Configures the PR image build jobs and their inputs.
+    CI_WORKFLOW,  # Configures the PR image build jobs and their inputs.
     ".github/actions/ci-buildx/action.yml",
     "scripts/release/prepare-buildx-cache.sh",
     "scripts/release/fetch-verified-asset.sh",
@@ -258,6 +260,59 @@ def context_sources(text):
     return paths
 
 
+def isolated_installer_steps():
+    """Check whether the PR changes only steps private to the installer dry run."""
+    projection = r"""
+def field(mapping, name)
+  abort unless mapping.is_a?(Psych::Nodes::Mapping)
+  pairs = mapping.children.each_slice(2).select do |key, _|
+    key.is_a?(Psych::Nodes::Scalar) && key.value == name
+  end
+  abort unless pairs.size == 1
+  pairs.first.last
+end
+
+def image_inputs(source)
+  document = Psych.parse_stream(source)
+  abort unless document.children.size == 1
+  jobs = field(document.children.first.root, "jobs")
+  steps = field(field(jobs, "dev-install-dryrun"), "steps")
+  abort unless steps.is_a?(Psych::Nodes::Sequence)
+
+  # An anchor or alias can connect a step to another workflow job.
+  steps.children.reject! do |step|
+    step.none? { |node| node.respond_to?(:anchor) && node.anchor }
+  end
+  document.to_yaml
+end
+
+base, candidate = STDIN.read.split("\0", 2)
+exit(image_inputs(base) == image_inputs(candidate))
+"""
+    try:
+        contents = [
+            subprocess.check_output(
+                ["git", "cat-file", "blob", ref + ":" + CI_WORKFLOW],
+                cwd=ROOT,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+            for ref in (PR_BASE, "HEAD")
+        ]
+        return (
+            subprocess.run(
+                ["ruby", "-rpsych", "-e", projection],
+                input=b"\0".join(contents),
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def changed_images(rows, paths, *, pull_request=False):
     inputs = {}
     for row in rows:
@@ -293,7 +348,10 @@ def changed_images(rows, paths, *, pull_request=False):
     for path in paths:
         name = PurePosixPath(path).name
         if pull_request and (
-            path in RERUN_ALL
+            (
+                path in RERUN_ALL
+                and (path != CI_WORKFLOW or not isolated_installer_steps())
+            )
             or name == ".gitattributes"
             or name.endswith(".dockerignore")
         ):
@@ -1252,7 +1310,7 @@ if __name__ == "__main__":
         except Exception:
             sys.exit("Loaded image config verification failed")
     elif args.command == "matrix":
-        base = "HEAD^1" if args.pull_request else args.base_sha
+        base = PR_BASE if args.pull_request else args.base_sha
         paths = changed_paths(base) if base is not None else None
         print(
             json.dumps(

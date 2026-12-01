@@ -206,7 +206,7 @@ jobs:
                 ("shared anchor", dev_only.replace("git --version", "git version"), False, all_images),
                 ("image step", dev_only.replace("docker --version", "docker version"), False, all_images),
                 ("workflow scope", dev_only.replace("name: ci", "name: changed"), False, all_images),
-                ("unreadable workflow", dev_only + "invalid:", False, all_images),
+                ("unreadable workflow", dev_only + "invalid: [", False, all_images),
             ]
             for label, candidate, change_dockerfile, expected in cases:
                 with self.subTest(label=label):
