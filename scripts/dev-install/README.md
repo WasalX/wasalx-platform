@@ -119,6 +119,23 @@ storage floors. The renderer sets the engine and poweroff paths and calculates
 `POWEROFF_SHA` from the rendered poweroff helper. Both checksum lists include the
 driver and helpers.
 
+Before using the driver or D1, render the guest tools from the reviewed kit:
+
+```sh
+python3 -I -B scripts/dev-install/render.py --guest-tools-identity "$GUEST_IDENTITY" --output "$GUEST_TOOLS_PACKET"
+```
+
+Use the `write_files` entries in the sealed `cloud-config.yaml` in the guest's
+root provisioning. The executables and validator revisions live under
+`/usr/local/lib/wasalx-kit`. Keep that directory and its parents root-owned and
+unwritable by the deploy user. The `0440` sudoers drop-in grants only the fixed
+snapshot and validation commands. Keep the existing guest grant while the
+legacy checkout, guard and install commands still need it.
+
+Provision each reviewed validator revision before a candidate uses it. Keep the
+installed kit's validator available through the transition. The driver requests
+the exact validator by SHA-256 and holds deploys if those bytes are unavailable.
+
 The driver takes `{prepare|install|recover} <candidate-directory> --target dev`.
 Preparation validates the existing dev environment before checkout, image pulls
 or the shared native step. It uses the same full environment preflight as the
