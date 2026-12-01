@@ -609,6 +609,7 @@ export const englishAutomationMessages = {
   "routing.errors.unavailable": "Client routing is unavailable.",
   "routing.errors.externalDisabled": "Data source connections are not enabled for this workspace.",
   "routing.errors.create": "The routing draft could not be created.",
+  "routing.errors.rejectedClient": "Client {client} is not valid. Correct its fields and match values, then create the draft again.",
   "routing.errors.activate": "The routing version could not be activated.",
   "routing.errors.copy": "The webhook endpoint could not be copied. Allow clipboard access for this site, then try again.",
   "routing.errors.raw": "The routing text is not valid. Correct it, or load the current fields to start again.",
