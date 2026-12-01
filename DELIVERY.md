@@ -73,7 +73,9 @@ A newer run supersedes an older run of the same pull request and workflow. Push,
 
 The platform counts the existing release alias group as one slot to keep registry writes serialized across workflow revisions. Other runs already queued during rollout and reruns of older revisions retain the groups in their original workflow files.
 
-The **five-job allowance** covers CodeQL default setup, Dependabot Updates, and any other GitHub-managed jobs. Both repositories run Dependabot Updates on Actions. Overlapping managed workloads can exceed the allowance. [Platform Dependabot run](https://github.com/WasalX/wasalx-platform/actions/runs/46687756498) · [Add-on Dependabot run](https://github.com/WasalX/wasalx-zammad-addon/actions/runs/46458593203) · [CodeQL follow-up #953](https://github.com/WasalX/wasalx-platform/issues/953)
+The **five-job reserve** covers Dependabot Updates and any other GitHub-managed jobs. Both repositories run Dependabot Updates on Actions. Overlapping managed workloads can exceed the reserve. [Platform Dependabot run](https://github.com/WasalX/wasalx-platform/actions/runs/46687756498) · [Add-on Dependabot run](https://github.com/WasalX/wasalx-zammad-addon/actions/runs/46458593203)
+
+[CodeQL](.github/workflows/codeql.yml) uses the default query suite on PRs, main pushes, and a weekly schedule. Its language jobs share platform slots 05 through 09. The [add-on workflow](https://github.com/WasalX/wasalx-zammad-addon/blob/main/.github/workflows/codeql.yml) shares the add-on's existing slots. The [job timing sample](.github/ci-timings.json) records CodeQL's initial budget from the managed scan durations.
 
 Each slot holds one running job and up to 100 pending jobs with **queue: max**. The platform can hold up to 1,200 pending jobs across its 12 slots. Delivery treats a job cancelled because its slot was full as an infrastructure outage. Delivery authorizes one rerun and records the slot's pending depth and run link on [#952](https://github.com/WasalX/wasalx-platform/issues/952). The daily Delivery check records peak pending depth for each slot across both repositories.
 

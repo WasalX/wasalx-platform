@@ -68,6 +68,18 @@ test("runner jobs outside deploy and release queue in the platform's 12 slots", 
   }
 });
 
+test("CodeQL languages use five existing platform slots", async () => {
+  const { jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
+  assert.deepEqual(analyze.strategy.matrix.language, [
+    "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
+  ]);
+  assert.deepEqual(jobSlots(analyze), [
+    "wasalx-slot-05", "wasalx-slot-06", "wasalx-slot-09", "wasalx-slot-07", "wasalx-slot-08", "wasalx-slot-08",
+  ]);
+  const { codeql } = JSON.parse(await read(".github/ci-timings.json"));
+  assert.equal(analyze["timeout-minutes"], Math.ceil(codeql.p95_minutes * 1.25));
+});
+
 test("the measured merge group replays within the 60-minute queue deadline", () => {
   const { run, runnerSeconds, gates: [one, two] } = mergeGroupReplay();
   assert.deepEqual([one.length, two.length], [1, 2]);
