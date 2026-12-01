@@ -1455,7 +1455,7 @@ test("Docker smoke may reuse only a complete, explicitly verified local image se
   ]) {
     assert.match(smoke, new RegExp(`docker build "\\$\\{build_args\\[@\\]\\}" --file ${dockerfile.replaceAll(".", "\\.")}`));
   }
-  assert.match(smoke, /git archive "\$WASALX_CANDIDATE_SHA" \| tar -x -C "\$configurator_context"/u);
+  assert.match(smoke, /git -c core\.autocrlf=false archive "\$WASALX_CANDIDATE_SHA" \| tar -x -C "\$configurator_context"/u);
   assert.match(smoke, /\(cd "\$configurator_context" && node scripts\/fetch-zammad-addon\.mjs\)/u);
   assert.match(smoke, /docker build "\$\{build_args\[@\]\}" --file "\$configurator_context\/Dockerfile\.workspace-configurator"/u);
   assert.match(smoke, /node scripts\/release\/installer-stack\.mjs "\$project" [\\\s]+--compose-file compose\.yaml --compose-file compose\.smoke\.yaml/u);

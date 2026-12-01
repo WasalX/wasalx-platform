@@ -182,7 +182,10 @@ test("Smoke Compose overlay preserves disposable database settings and private p
   assert.deepEqual(services.postgres.healthcheck.test,
     ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U wasalx -d wasalx"]);
   assertSmokePorts(compose);
-  assert.match(services["secret-sidecar"].environment.DEV_SECRET_STORE_ENCRYPTION_KEY, /^[a-f0-9]{64}$/u);
+  const sidecarKey = services["secret-sidecar"].environment.DEV_SECRET_STORE_ENCRYPTION_KEY;
+  const decodedKey = Buffer.from(sidecarKey, "base64");
+  assert.equal(decodedKey.length, 32, "Smoke sidecar needs a 32-byte encryption key");
+  assert.equal(decodedKey.toString("base64"), sidecarKey, "Smoke sidecar needs canonical base64");
   assert.ok(services["control-api"].environment.INVITATION_TOKEN_ENCRYPTION_PUBLIC_KEY);
 
   const catalog = JSON.parse(await readFile(new URL("../release/installer-images.json", import.meta.url), "utf8"));

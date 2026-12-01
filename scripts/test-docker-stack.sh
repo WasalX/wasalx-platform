@@ -124,7 +124,7 @@ if [[ "$skip_build" == "true" ]]; then
 else
   # The pinned add-on is outside the platform checkout and the verifier requires a clean tree.
   configurator_context="$(mktemp -d)"
-  git archive "$WASALX_CANDIDATE_SHA" | tar -x -C "$configurator_context"
+  git -c core.autocrlf=false archive "$WASALX_CANDIDATE_SHA" | tar -x -C "$configurator_context"
   (cd "$configurator_context" && node scripts/fetch-zammad-addon.mjs)
   for service in portal control-api connector-worker secret-sidecar invitation-mailer identity-policy-activator; do
     "${compose[@]}" build \
