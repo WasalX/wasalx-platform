@@ -3349,6 +3349,7 @@ test("host review covers production and outside access while DEV credentials sta
   const hosts = "hosts-networks-and-firewalls";
   const secrets = "secrets-and-credentials";
   const realData = "personal-and-customer-data";
+  const releaseGates = "repo-settings-branch-protection-and-release-gates";
   const matches = (path, globs) => globs.some(glob => posix.matchesGlob(path, glob));
 
   for (const path of [
@@ -3356,10 +3357,16 @@ test("host review covers production and outside access while DEV credentials sta
     "compose.full.yaml",
     "infra/helm/wasalx/templates/networkpolicy.yaml",
     "infra/terraform/main.tf",
+    "scripts/dev-install/templates/guard-closed.py",
     "scripts/preflight-production.sh",
     "services/tenant-provisioner/src/kubernetes.ts",
     "services/workspace-provider/src/kubernetes.ts",
   ]) assert(matches(path, classes[hosts]), path);
+
+  for (const path of [
+    "infra/docker/full/keycloak/wasalx-realm.json",
+    "infra/helm/wasalx/Chart.yaml",
+  ]) assert(matches(path, classes.production), path);
 
   for (const path of [
     "compose.smoke.yaml",
@@ -3369,7 +3376,6 @@ test("host review covers production and outside access while DEV credentials sta
     "infra/terraform/tests/production_plan.tftest.hcl",
     "scripts/dev-install/templates/frozen-disk.py",
     "scripts/dev-install/templates/generation-promotion.sh",
-    "scripts/dev-install/templates/guard-closed.py",
     "scripts/dev-install/test_frozen_disk_qemu.sh",
   ]) assert(!Object.values(classes).some(globs => matches(path, globs)), path);
 
@@ -3392,6 +3398,24 @@ test("host review covers production and outside access while DEV credentials sta
       "scripts/dev-install/templates/wasalx-dev-pull.service",
     ]],
     [realData, ["packages/core/src/meta-account-policy.ts", "packages/core/src/meta-routing.ts"]],
+    [releaseGates, [
+      "scripts/dev-install/pull-verify.mjs",
+      "scripts/dev-install/render.py",
+      "scripts/dev-install/seal-d1.sh",
+      "scripts/dev-install/seal-install.py",
+      "scripts/dev-install/templates/dev-deploy.py",
+      "scripts/dev-install/templates/dev-guest-phase.sh",
+      "scripts/dev-install/templates/guest-run.py",
+      "scripts/dev-install/templates/install-or-discard.sh",
+      "scripts/dev-install/templates/native-cycle.sh",
+      "scripts/dev-install/templates/native-driver.py",
+      "scripts/dev-install/templates/old-held-readback.py",
+      "scripts/dev-install/templates/overlay-action.sh",
+      "scripts/dev-install/templates/pull-agent.py",
+      "scripts/dev-install/templates/receive.py",
+      "scripts/dev-install/templates/run-install.sh",
+      "scripts/dev-install/templates/transfer.sh",
+    ]],
   ]) for (const path of paths) {
     assert(matches(path, classes[category]), path);
     assert(!matches(path, classes[hosts]), path);

@@ -108,7 +108,7 @@ The pipeline has no staging deployment step. The [release workflow](.github/work
 
 Run application environments as containers on the host. Deploy the same CI-built artifacts by digest from one Compose definition with the same services, versions and health checks. Supply environment-specific configuration and mount secrets at run time. Keep application containers stateless, with data in databases or named SSD volumes. Give each container a health check and CPU and memory limits, and cap the environment as a whole through a systemd slice and Compose `cgroup_parent`. Set both limits in private environment configuration from measured peaks with headroom. The sum of environment caps fits within the host's capacity. Use the last good digests and a database snapshot for rollback. Use private access by default and publish ports or endpoints only with owner approval.
 
-The [DEV migration (#166)](https://github.com/WasalX/wasalx-platform/issues/166) starts with the [container installer (#951)](https://github.com/WasalX/wasalx-platform/pull/951). The [legacy VM path](#dev-safety-rules) still uses QEMU frozen disks and disk generations for recovery. The current [Compose files](compose.yaml) and [production Helm configuration](infra/helm/wasalx/values.yaml) define different service models. The Compose configuration still passes some credentials through container environment variables, publishes host ports by default, and lacks a complete set of container and environment limits. These are runtime convergence items under #166.
+The DEV runtime move ([#166](https://github.com/WasalX/wasalx-platform/issues/166), container installer in [#951](https://github.com/WasalX/wasalx-platform/pull/951)) covers the remaining differences. The [legacy VM path](#dev-safety-rules) still uses QEMU frozen disks and disk generations for recovery. The current [Compose files](compose.yaml) and [production Helm configuration](infra/helm/wasalx/values.yaml) define different service models. The Compose configuration still passes some credentials through container environment variables, publishes host ports by default, and lacks a complete set of container and environment limits.
 
 ## Releases
 
@@ -144,13 +144,13 @@ A passing deploy needs no backup, restore proof, full review list, or production
 
 - A Redis minor upgrade can raise the on-disk RDB format. An older Redis image cannot read data written in the newer format. In production, restore a pre-upgrade Redis backup before starting the older image.
 - **dev** — The agent asks the local installer to restore the last good build on failure and requires a healthy readback before it continues. Use the [installer runbook](scripts/dev-install/README.md) to resolve an unverified recovery.
-- **Staging and production** — Redeploy the digests in `images-manifest.json` from the last good release for that environment through its deploy gate. A `prod` dispatch waits for the `prod` reviewer's approval. Use a release candidate tag for `stg` and a stable tag for `prod`. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. Set `environment` to `stg` or `prod` and use the same last good tag for the dispatch ref and the `ref` input. Run the health checks. For production, retain the result with the deployment record. See the [release procedure](docs/release.md).
+- **Production** — Redeploy the digests in `images-manifest.json` from the last good stable release through the production deploy gate. The `prod` dispatch waits for the `prod` reviewer's approval. Run the health checks and retain the result with the deployment record. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. See the [release procedure](docs/release.md). Staging is not in service.
 
   ```bash
-  gh workflow run deploy.yml --ref "$tag" -f environment="$environment" -f ref="$tag"
+  gh workflow run deploy.yml --ref "$tag" -f environment=prod -f ref="$tag"
   ```
 
-  Set `tag` to the last good tag and `environment` to the target. Agents use the reviewed GitHub App helper for the dispatch.
+  Set `tag` to the last good stable tag. Agents use the reviewed GitHub App helper for the dispatch.
 
 ## DEV safety rules
 
