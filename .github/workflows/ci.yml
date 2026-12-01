@@ -161,6 +161,7 @@ jobs:
           needed=true
           if [[ -n "$BASE" ]] && git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
             compose.full.yaml .dockerignore infra/docker/Dockerfile.zammad infra/docker/full/zammad/ \
+            public/fonts/ \
             zammad-addon.json zammad-package/ build/zammad/ release/installer-images.json \
             ':(glob)scripts/*zammad*' ':(glob)scripts/contracts/*mailbox*' scripts/release/operator-input.mjs \
             app/AttachmentFilePicker.tsx app/Inbox.tsx app/TicketInbox.tsx app/GroupInbox.tsx app/api/inbox/attachment/ lib/i18n/ \
@@ -489,11 +490,11 @@ jobs:
         with:
           node-version: '24.13.1'
           package-manager-cache: false
-      - name: Test DEV Compose preflight
+      - name: Test DEV and smoke Compose preflights
         if: matrix.mode == 'unit' && matrix.shard == 1
         env:
           WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
-        run: node --test tests/installer-dev-recreatability.test.mjs
+        run: bash scripts/test-docker-stack.sh --preflight
       - name: Check image publication contracts
         if: matrix.mode == 'lint'
         run: |

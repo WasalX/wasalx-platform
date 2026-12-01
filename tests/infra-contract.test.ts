@@ -1453,14 +1453,19 @@ test("Docker smoke may reuse only a complete, explicitly verified local image se
     "Dockerfile.tenant-provisioner",
     "Dockerfile.tenant-workspace-controller",
     "Dockerfile.workspace-provider",
-    "Dockerfile.workspace-configurator",
   ]) {
     assert.match(smoke, new RegExp(`docker build "\\$\\{build_args\\[@\\]\\}" --file ${dockerfile.replaceAll(".", "\\.")}`));
   }
-  assert.match(smoke,/node "\$\{WASALX_STACK_VERIFY_SCRIPT:\?Set WASALX_STACK_VERIFY_SCRIPT\}" "\$project" [\\\s]+--compose-file compose\.yaml --compose-file compose\.smoke\.yaml/u);
-  assert.match(smoke, /<title>Operational overview · WasalX<\/title>/);
-  assert.match(smoke, /Operational overview/);
-  assert.doesNotMatch(smoke, /Operations control plane/);
+  assert.match(smoke, /git -c core\.autocrlf=false archive "\$WASALX_CANDIDATE_SHA" \| tar -x -C "\$configurator_context"/u);
+  assert.match(smoke, /\(cd "\$configurator_context" && node scripts\/fetch-zammad-addon\.mjs\)/u);
+  assert.match(smoke, /docker build "\$\{build_args\[@\]\}" --file "\$configurator_context\/Dockerfile\.workspace-configurator"/u);
+  assert.match(smoke, /node scripts\/release\/installer-stack\.mjs "\$project" [\\\s]+--compose-file compose\.yaml --compose-file compose\.smoke\.yaml/u);
+  assert.match(smoke, /exec -T portal node --input-type=module - portal < scripts\/release\/docker-smoke-http\.mjs/u);
+  assert.match(smoke, /exec -T control-api node --input-type=module - control-api < scripts\/release\/docker-smoke-http\.mjs/u);
+  const httpProbes = await read("scripts/release/docker-smoke-http.mjs");
+  assert.match(httpProbes, /<title>Operational overview · WasalX<\/title>/);
+  assert.match(httpProbes, /Operational overview/);
+  assert.doesNotMatch(httpProbes, /Operations control plane/);
 });
 
 

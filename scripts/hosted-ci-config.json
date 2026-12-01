@@ -35,10 +35,6 @@
     "tests/rendered-html.test.mjs": {
       "runner": "portal-integration",
       "reason": "Starts the built portal to check server-rendered HTML."
-    },
-    "scripts/test-docker-stack.sh": {
-      "runner": "docker:smoke",
-      "reason": "not run in CI: see DELIVERY.md#deviations for the Docker stack smoke exception."
     }
   }
 }
