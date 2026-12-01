@@ -273,7 +273,11 @@ test('native password recovery delivers one reset link and signs in with the new
   await page.goto(authorize('recovery-completed-signin'));
   await page.locator('#username').fill(actor.username);
   await page.locator('#password').fill(password);
+  const authorization = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === new URL(callback).origin && url.searchParams.has('code')
+      && url.searchParams.get('state') === 'recovery-completed-signin';
+  });
   await page.locator('#kc-login').click();
-  await page.waitForURL(url => url.origin === new URL(callback).origin && url.searchParams.has('code')
-    && url.searchParams.get('state') === 'recovery-completed-signin');
+  expect((await authorization).status()).toBe(200);
 });
