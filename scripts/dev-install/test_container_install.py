@@ -68,7 +68,7 @@ elif verb == "down":
     (root / "migration").unlink(missing_ok=True)
 elif verb == "ps":
     def row(*values):
-        return "  ".join(str(value).ljust(width) for value, width in zip(values, (15, 110, 10, 15, 10, 15, 5)))
+        return "  ".join(str(value).ljust(width) for value, width in zip(values, (32, 110, 10, 32, 10, 15, 5)))
     print(row("NAME", "IMAGE", "COMMAND", "SERVICE", "CREATED", "STATUS", "PORTS"))
     for name, service in model["services"].items():
         if name != "migrate":
