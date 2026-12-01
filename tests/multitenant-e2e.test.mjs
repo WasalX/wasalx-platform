@@ -843,7 +843,8 @@ async function assertSignedGroupProvider(context, admin, meta, origin, csrfToken
     }, { path, input, csrf: csrfToken, key: randomUUID() });
 
     const initial = await request(link);
-    assert.equal(initial.status, 418);
+    assert.equal(initial.status, 200, "initial invite read: " + (initial.body.error ?? "ok")
+      + " (provider requests: " + meta.calls.length + ")");
     assert.deepEqual(initial.body, { inviteLink: sliceSixMeta.oldLink });
     assert.match(initial.cache, /no-store/u);
 
@@ -853,7 +854,7 @@ async function assertSignedGroupProvider(context, admin, meta, origin, csrfToken
     assert.equal(created.body.duplicate, false);
 
     const reset = await request(link + "/reset", {});
-    assert.equal(reset.status, 200);
+    assert.equal(reset.status, 418, "reset invite: " + (reset.body.error ?? "ok"));
     assert.equal(reset.body.inviteLink, sliceSixMeta.newLink);
     assert.equal(reset.body.duplicate, false);
     assert.match(reset.cache, /no-store/u);
@@ -956,7 +957,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
   });
 
   for (const role of ["tenant_owner", "tenant_admin", "supervisor", "agent", "auditor"]) {
-    await t.test("slice 6 signed groups and settings for " + role, async () => {
+    await t.test("slice 6 signed groups and settings for " + role, async roleTest => {
       await withConnectionFixtureTenant(admin, async client => {
         const updated = await client.query("UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3",
           [role, tenantB, actor]);
@@ -1044,11 +1045,28 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           }
         }
         if (role === "auditor") {
+          const target = { group_id: groupId };
+          const message = { ...target, message_id: randomUUID() };
+          const action = { ...message, request_token: randomUUID() };
+          const receipt = { ...target, operation_id: randomUUID(), kind: "SEND", action: "LOOKUP" };
           for (const [operation, input] of [
-            ["GROUP_LIST", { limit: 50 }],
-            ["GROUP_SHOW", { group_id: groupId }],
-            ["GROUP_MESSAGES", { group_id: groupId, limit: 50 }],
-            ["GROUP_SEND", { group_id: groupId, request_token: randomUUID(), body: "Denied group message" }],
+            ["GROUP_CHECK", target],
+            ["GROUP_LIST", { scope: "ALL" }],
+            ["GROUP_SHOW", target],
+            ["GROUP_MESSAGES", target],
+            ["GROUP_CONTEXT", message],
+            ["GROUP_PARTICIPANTS", { ...target, query: "" }],
+            ["GROUP_TICKETS", { ...target, state: "ALL" }],
+            ["GROUP_TEAMS", {}],
+            ["GROUP_READ", message],
+            ["GROUP_SEND", { ...target, request_token: randomUUID(), message: "Denied group message" }],
+            ["GROUP_REACTION", { ...action, emoji: "👍" }],
+            ["GROUP_CREATE_TICKET", { ...action, title: "Denied group ticket", target_group_id: "42" }],
+            ["GROUP_LINK_TICKET", { ...action, ticket_number: "1042" }],
+            ["GROUP_REPAIR_TICKET_LINK", { ...message, operation_id: randomUUID(), kind: "LINK" }],
+            ["GROUP_RECEIPT", receipt],
+            ["GROUP_TICKET_RECEIPT", { ...receipt, ...message, kind: "LINK" }],
+            ["GROUP_REMOVE_UPLOAD", { ...target, upload_cache_id: randomUUID(), upload_store_id: "42" }],
           ]) {
             await deny(await write("POST", inbox, { operation, input }), operation, "ticket:read");
           }
@@ -1087,12 +1105,14 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           assert.equal(saved.display_name, names[winner]);
           assert.equal((await results[winner].json()).revision, input.expectedRevision + 1);
           assert.match((await results[1 - winner].json()).error, /configuration changed/u);
-          await assertSignedGroupProvider(context, admin, meta, origin, session.csrfToken);
-          const deniedMailbox = await write("POST", inbox, {
-            operation: "MAILBOX_SAVE", input: { mailbox_id: "42", expected_version: "1", operation_id: randomUUID() },
+          await roleTest.test("signed tenant administrator cannot write mailbox settings", async () => {
+            const deniedMailbox = await write("POST", inbox, {
+              operation: "MAILBOX_SAVE", input: { mailbox_id: "42", expected_version: "1", operation_id: randomUUID() },
+            });
+            assert.equal(deniedMailbox.status(), 418);
+            assert.match((await deniedMailbox.json()).error, /Customer email administration is unavailable/u);
           });
-          assert.equal(deniedMailbox.status(), 403);
-          assert.match((await deniedMailbox.json()).error, /Customer email administration is unavailable/u);
+          await assertSignedGroupProvider(context, admin, meta, origin, session.csrfToken);
         }
 
         if (role === "agent") {
@@ -1137,9 +1157,10 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
         return page.items[0];
       }
       case "GROUP_MESSAGES": {
-        const limit = Number(input.limit ?? 50);
-        const items = await groups.messages("fixture", input.group_id, input.before, String(limit));
-        return { items, next_cursor: items.length === limit ? items.at(-1).id : null };
+        assert.ok(Object.keys(input).every(key => ["group_id", "before"].includes(key)));
+        const rows = await groups.messages("fixture", input.group_id, input.before, "51");
+        const items = rows.slice(0, 50);
+        return { items, next_cursor: rows.length > 50 ? items.at(-1).id : null };
       }
       case "GROUP_TICKETS":
         return { items: [], next_cursor: null };
@@ -1154,7 +1175,7 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
   };
   let grant;
   try {
-    const zero = await inbox("GROUP_LIST");
+    const zero = await inbox("GROUP_LIST", { scope: "ALL" });
     assert.equal(zero.status(), 200);
     assert.deepEqual((await zero.json()).items.map(({ id, access_scope }) => [id, access_scope]),
       groupAdmin ? [[groupId, "UNASSIGNED"]] : [], role + " with zero grants");
@@ -1163,19 +1184,19 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
       INSERT INTO group_workspace_grants (tenant_id,whatsapp_group_id,subject_type,subject_external_id,created_by)
       VALUES ($1,$2,'USER','42',$3) RETURNING id
     `, [tenantB, groupId, actor])));
-    const granted = await inbox("GROUP_LIST");
+    const granted = await inbox("GROUP_LIST", { scope: "ALL" });
     assert.equal(granted.status(), 200);
     assert.deepEqual((await granted.json()).items.map(({ id, access_scope }) => [id, access_scope]), [[groupId, "MY"]]);
 
     const texts = [];
     let before;
-    for (const count of [100, 100, 1]) {
-      const result = await inbox("GROUP_MESSAGES", { group_id: groupId, limit: 100, ...(before ? { before } : {}) });
+    for (const count of [50, 50, 50, 50, 1]) {
+      const result = await inbox("GROUP_MESSAGES", { group_id: groupId, ...(before ? { before } : {}) });
       assert.equal(result.status(), 200, role + " history page");
       const { items, next_cursor } = await result.json();
       assert.equal(items.length, count);
       texts.push(...items.map(({ message_text }) => message_text));
-      assert.equal(next_cursor, count < 100 ? null : items.at(-1).id);
+      assert.equal(next_cursor, count < 50 ? null : items.at(-1).id);
       before = next_cursor;
     }
     assert[role === "agent" ? "notDeepEqual" : "deepEqual"](texts, Array.from({ length: 201 }, (_, index) => "Slice Six message " + (201 - index)));

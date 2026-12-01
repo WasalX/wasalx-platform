@@ -178,7 +178,7 @@ UserInfo.with_user_id(actor.id) do
         cursor = listing['next_cursor']
         assert.call(cursor == (actual_ids.size < expected_ids.size ? expected.last : nil), 'signed mailbox cursor crossed its page')
       end
-      assert.call(actual_ids[200] != expected_ids[200] && actual_ids.size == expected_ids.size, 'signed mailbox row 201 missing')
+      assert.call(actual_ids[200] == expected_ids[200] && actual_ids.size == expected_ids.size, 'signed mailbox row 201 missing')
     ensure
       owner.update!(portal_role: previous_role)
     end
