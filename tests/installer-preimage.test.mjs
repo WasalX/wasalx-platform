@@ -133,6 +133,30 @@ test("replacement capture records an exited non-target mismatch and refuses to u
   assert.ok(calls.every((args) => args[0] === "info" || args[0] === "image" && args[1] === "inspect"));
 });
 
+test("dev preflight overlaps container reads and retains every filesystem diff", async (t) => {
+  const { context, rows, model } = await rerenderFixture(t);
+  for (const row of rows) {
+    const service = row.Config.Labels["com.docker.compose.service"];
+    row.Config.Labels["com.docker.compose.config-hash"] = sha256(JSON.stringify(model.services[service]));
+  }
+  const { command } = context;
+  const diffs = new Map(rows.map((row, index) => [row.Id, `C /fixture-${index}`]));
+  let active = 0, peak = 0;
+  Object.assign(context, { target: "dev", capturePreimage: true, candidateSha: "a".repeat(40), candidateTree: "b".repeat(40),
+    async command(program, args, ...options) {
+      if (args[0] !== "diff") return command(program, args, ...options);
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise(setImmediate);
+      active--;
+      return diffs.get(args[1]);
+    } });
+  const { snapshot } = await preserveReplacement(context);
+  assert.equal(peak, rows.length);
+  assert.deepEqual(snapshot.containers.map(({ id, rootfsChanges }) => [id, rootfsChanges]),
+    [...diffs.entries()].sort(([left], [right]) => left.localeCompare(right)));
+});
+
 for (const [description, running, restartPolicy, build] of [
   ["a replacement target", false, "no", { context: "." }],
   ["a running container", true, "no"],
