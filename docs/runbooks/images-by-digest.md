@@ -47,11 +47,13 @@ The serialized job advances each `main` discovery alias only when the commit
 descends from the revision on the current alias. The job summary identifies the source commit,
 CI run and attempt. It records advanced and verified aliases, aliases kept at
 the expected digest, and skipped moves when the initial revision or ancestry
-cannot be determined. When the alias serves a different digest, the job reads
-the revision from that immutable digest and checks that it is a strict descendant
-of the candidate on main. It keeps that digest and reports a notice. A registry
-failure or a mismatch without that proof fails the alias workflow. Earlier moves
-may already have landed when an update fails.
+cannot be determined. When the alias serves a different digest, its revision
+label identifies which commit to verify. The job keeps the digest with a notice
+only if the commit matches the candidate or is a strict descendant on main and
+Cosign verifies both the signature and attestation for that commit. This keeps
+the first digest when a rerun publishes different bytes for the same commit.
+A registry failure or mismatch without verified provenance fails the alias
+workflow. Earlier moves may already have landed when an update fails.
 The CI result, exact-SHA tags and manifest receipts retain their publication
 outcomes independently of the alias run.
 Resolve the alias once, then use only `@sha256:<manifest digest>`.

@@ -83,19 +83,23 @@ def advance_alias(reference, commit):
     raw = registry_output(*IMAGETOOLS, "inspect", "--raw", alias, timeout=20)
     observed_digest = images.sha256(raw)
     if observed_digest != digest:
-        revision = image_revision(f"{repository}@{observed_digest}")
-        if (
-            revision is not None
-            and revision != commit
-            and ancestry_status(commit, revision) == 0
-            and ancestry_status(revision, "refs/remotes/origin/main") == 0
-        ):
-            return (
-                f"Kept `{alias}` at newer main revision `{revision}` "
-                f"(`{observed_digest}`).",
-                "notice",
+        observed = f"{repository}@{observed_digest}"
+        revision = image_revision(observed)
+        if revision is None or (
+            revision != commit
+            and (
+                ancestry_status(commit, revision) != 0
+                or ancestry_status(revision, "refs/remotes/origin/main") != 0
             )
-        raise ValueError(f"Discovery alias digest mismatch for {alias}")
+        ):
+            raise ValueError(f"Discovery alias digest mismatch for {alias}")
+        images.verify_signatures(observed, commit=revision)
+        relation = "same" if revision == commit else "newer"
+        return (
+            f"Kept `{alias}` at {relation} main revision `{revision}` "
+            f"(`{observed_digest}`).",
+            "notice",
+        )
     if ancestry != 0:
         return f"Kept `{alias}` at `{commit}`.", None
     return f"Advanced `{alias}` from `{current}` to `{commit}`.", None
@@ -239,7 +243,7 @@ def advance_main_aliases(manifest_path, *, validate_only=False):
             reference = row["pullReference"]
             try:
                 message, annotation = advance_alias(reference, commit)
-            except (OSError, subprocess.SubprocessError, ValueError):
+            except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
                 alias = reference.split("@", 1)[0] + ":main"
                 message = f"Failed to verify `{alias}` at `{commit}`. The alias may have changed."
                 print(f"::error::{message}")

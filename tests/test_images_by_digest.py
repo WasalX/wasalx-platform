@@ -1203,6 +1203,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             summary = Path(directory) / "summary.md"
             with patch.object(aliases.images, "ROOT", Path(directory)), \
                     patch.object(aliases, "registry_output", side_effect=registry) as registry_calls, \
+                    patch.object(aliases.images, "verify_signatures") as verify, \
                     patch.object(subprocess, "run", side_effect=lambda command, **kw: git_run(command, **{"cwd": directory, **kw})), \
                     redirect_stdout(io.StringIO()) as stdout:
                 for candidate, expected in ((newer, newer), (newer, newer), (older, newer), (older, None)):
@@ -1215,6 +1216,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                         aliases.advance_main_aliases(manifest)
                     self.assertEqual(current, expected)
                 self.assertEqual(sum(call.args[3] == "create" for call in registry_calls.call_args_list), 1)
+                verify.assert_called_once_with(reference, commit=newer)
             messages = summary.read_text(encoding="utf-8")
             self.assertIn(f"Advanced `{alias}` from `{older}` to `{newer}`", messages)
             self.assertIn(f"Kept `{alias}` at `{newer}`.", messages)
@@ -1296,7 +1298,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             ("older", other, [1], False),
             ("unknown", None, [], False),
             ("off-main", other, [0, 1], False),
-            ("same commit", commit, [], False),
+            ("same commit without verified provenance", commit, [], False),
         )
         for name, revision, statuses, accepted in cases:
             with (
@@ -1305,19 +1307,74 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 patch.object(subprocess, "run", side_effect=[
                     subprocess.CompletedProcess([], status) for status in statuses
                 ]) as git,
+                patch.object(aliases.images, "verify_signatures") as verify,
             ):
                 if accepted:
                     message, annotation = aliases.advance_alias(reference, commit)
                     self.assertEqual(annotation, "notice")
                     self.assertIn(other, message)
+                    verify.assert_called_once_with(observed, commit=other)
+                elif revision == commit:
+                    verify.side_effect = RuntimeError("no matching signatures")
+                    with self.assertRaisesRegex(RuntimeError, "no matching signatures"):
+                        aliases.advance_alias(reference, commit)
+                    verify.assert_called_once_with(observed, commit=commit)
                 else:
                     with self.assertRaisesRegex(ValueError, "alias digest mismatch"):
                         aliases.advance_alias(reference, commit)
+                    verify.assert_not_called()
                 self.assertEqual(
                     registry.call_args_list[-1],
                     mock.call(*aliases.IMAGETOOLS, "inspect", "--format", "{{json .Image.Config.Labels}}", observed, timeout=20),
                 )
                 self.assertEqual(git.call_count, len(statuses))
+
+    def test_same_commit_rerun_keeps_the_original_signed_digest(self):
+        repository = "ghcr.io/wasalx/connector-worker"
+        commit = "a" * 40
+        labels = json.dumps({"org.opencontainers.image.revision": commit}).encode()
+        raw = b"first attempt manifest"
+        observed = f"{repository}@{images.sha256(raw)}"
+        rebuilt = f"{repository}@{images.sha256(b'second attempt manifest')}"
+        with (
+            patch.object(aliases, "registry_output", side_effect=[labels, raw, labels]) as registry,
+            patch.object(aliases.images, "verify_signatures") as verify,
+            patch.object(subprocess, "run") as git,
+        ):
+            message, annotation = aliases.advance_alias(rebuilt, commit)
+        self.assertEqual(annotation, "notice")
+        self.assertIn("same main revision", message)
+        self.assertIn(images.sha256(raw), message)
+        self.assertEqual([call.args[3] for call in registry.call_args_list], ["inspect"] * 3)
+        self.assertEqual(registry.call_args.args[-1], observed)
+        verify.assert_called_once_with(observed, commit=commit)
+        git.assert_not_called()
+
+    def test_alias_forged_revision_cannot_pass_provenance_verification(self):
+        repository = "ghcr.io/wasalx/connector-worker"
+        commit, newer = "a" * 40, "b" * 40
+        labels = json.dumps({"org.opencontainers.image.revision": commit}).encode()
+        raw = b"unverified manifest"
+        observed = f"{repository}@{images.sha256(raw)}"
+        candidate = f"{repository}@{images.sha256(b'candidate manifest')}"
+        for claim, diagnostic in (
+            (commit, b"no matching signatures"),
+            (newer, b"certificate identity mismatch"),
+        ):
+            observed_labels = json.dumps({"org.opencontainers.image.revision": claim}).encode()
+            failure = subprocess.CalledProcessError(1, "cosign", stderr=diagnostic)
+            with (
+                self.subTest(claim=claim),
+                patch.object(aliases, "registry_output", side_effect=[labels, raw, observed_labels]) as registry,
+                patch.object(aliases, "ancestry_status", return_value=0),
+                patch.object(aliases.images, "registry_output", side_effect=failure) as cosign,
+                self.assertRaisesRegex(RuntimeError, diagnostic.decode()),
+            ):
+                aliases.advance_alias(candidate, commit)
+            self.assertEqual([call.args[3] for call in registry.call_args_list], ["inspect"] * 3)
+            cosign.assert_called_once()
+            self.assertEqual(cosign.call_args.args[:2], ("cosign", "verify"))
+            self.assertEqual(cosign.call_args.args[-3:], ("--certificate-github-workflow-sha", claim, observed))
 
     def test_alias_lookup_skips_missing_alias_and_fails_fast_on_denied_access(self):
         reference = "ghcr.io/wasalx/portal@" + images.sha256(b"manifest")
@@ -1558,8 +1615,10 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                    "docker/setup-buildx-action", "docker/login-action", "sigstore/cosign-installer"}
         actions = re.findall(r"uses: (\S+)", text + alias_workflow)
         cosign_action = "./.github/actions/cosign"
-        self.assertEqual(actions.count(cosign_action), 1)
-        actions.remove(cosign_action)
+        self.assertEqual(actions.count(cosign_action), 2)
+        self.assertEqual(text.count(f"uses: {cosign_action}"), 1)
+        self.assertEqual(alias_workflow.count(f"uses: {cosign_action}"), 1)
+        actions = [action for action in actions if action != cosign_action]
         install = (ROOT / cosign_action / "action.yml").read_text()
         nested = re.findall(r"uses: (\S+)", install)
         self.assertEqual(len(nested), 1)
