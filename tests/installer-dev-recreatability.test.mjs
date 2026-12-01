@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { composePreimage, composeProfiles, resolveComposeServiceReferences, sha256 } from "../scripts/release/installer-artifacts.mjs";
+import { waitForComposeBinary } from "./support/compose-readiness.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const fixture = name => new URL(`./fixtures/dev-live-compose/${name}`, import.meta.url);
@@ -61,6 +62,7 @@ test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t =>
     encoding: "utf8",
     windowsHide: true,
   };
+  waitForComposeBinary(invocation, options);
   const pressureBefore = observeRunner ? await runnerPressure() : null;
   const renderWallTime = new Date().toISOString();
   const renderStart = process.hrtime.bigint();

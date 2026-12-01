@@ -221,6 +221,7 @@ async function nativeHashFixture(t, [binary, ...prefix] = ["docker"]) {
   t.after(() => rm(root, { recursive: true, force: true }));
   const file = join(root, "compose.json");
   const command = async (_name, args, environment) => {
+    waitForComposeBinary([binary, ...prefix, args[0]], { env: environment });
     const started = performance.now();
     const result = spawnSync(binary, [...prefix, ...args], {
       env: environment, encoding: "utf8", timeout: 10_000, windowsHide: true,
