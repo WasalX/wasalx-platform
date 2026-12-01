@@ -187,6 +187,42 @@ class NativeHostTests(unittest.TestCase):
             record.touch()
             self.assertTrue(scope["recovery_needs_lease"](self.packet, seal))
 
+    def test_manual_environment_uses_the_sealed_guest_and_validator(self):
+        scope = run_path(str(self.entry("native-driver.py")))[
+            "check_manual_environment"
+        ].__globals__
+        guest = self.packet.parent / "guest"
+        guest.mkdir()
+        manifest = guest / "packet.json"
+        identity = {"original_env": "/fixture/dev.env"}
+        raw = json.dumps({"identity": identity, "run": {"env_sha256": "a" * 64}})
+        manifest.write_text(raw)
+        sums = f"{hashlib.sha256(manifest.read_bytes()).hexdigest()}  packet.json\n"
+        (guest / "SHA256SUMS").write_text(sums)
+        expected = hashlib.sha256(sums.encode()).hexdigest()
+
+        def digest(profile, validator):
+            self.assertEqual(profile, identity)
+            self.assertEqual(validator, self.entry("preflight-full-env.mjs"))
+            return "a" * 64
+
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "STAGING": str(self.packet.parent / "staging"),
+                    "GUEST_PACKET_SHA256": expected,
+                },
+            ),
+            patch.dict(
+                scope, {"private": lambda path: path, "guest_env_digest": digest}
+            ),
+        ):
+            scope["check_manual_environment"](self.packet)
+            manifest.write_text("{}")
+            with self.assertRaisesRegex(scope["Hold"], "HOLD_DEV_DRIVER_SEAL"):
+                scope["check_manual_environment"](self.packet)
+
     def test_driver_terminal_receipts_are_handled_by_agent(self):
         driver = run_path(str(self.entry("native-driver.py")))
         agent = run_path(str(HERE / "templates/dev-deploy.py"))

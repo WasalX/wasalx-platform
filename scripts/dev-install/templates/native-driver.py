@@ -38,6 +38,11 @@ class Hold(ValueError):
     pass
 
 
+class EnvironmentRefused(Hold):
+    def __init__(self):
+        super().__init__("HOLD_DEV_DRIVER_GUEST_ENV")
+
+
 def require(condition, token):
     if not condition:
         raise Hold(token)
@@ -152,19 +157,35 @@ def guest_env_digest(identity, validator=None):
             f"{shlex.quote(program)} -- {path}"
         )
         script = (
-            f'before=$({digest}) && {check} >&2 && after=$({digest}) && '
+            f"before=$({digest}) && {check} >&2 && after=$({digest}) && "
             'test "$before" = "$after" && printf "%s\\n" "$after"'
         )
     try:
         line = guest_command(identity, script)
     except subprocess.SubprocessError as error:
-        raise Hold("HOLD_DEV_DRIVER_GUEST_ENV") from error
+        raise EnvironmentRefused() from error
     digest, _, name = line.rstrip("\n").partition("  ")
-    require(
-        re.fullmatch(r"[0-9a-f]{64}", digest) and name == identity["original_env"],
-        "HOLD_DEV_DRIVER_GUEST_ENV",
-    )
+    if not re.fullmatch(r"[0-9a-f]{64}", digest) or name != identity["original_env"]:
+        raise EnvironmentRefused()
     return digest
+
+
+def check_manual_environment(host):
+    guest = Path(os.environ["STAGING"]).parent / "guest"
+    sums = private(guest / "SHA256SUMS").read_bytes()
+    raw = private(guest / "packet.json").read_bytes()
+    expected = f"{hashlib.sha256(raw).hexdigest()}  packet.json".encode()
+    require(
+        hashlib.sha256(sums).hexdigest() == os.environ["GUEST_PACKET_SHA256"]
+        and sums.splitlines().count(expected) == 1,
+        "HOLD_DEV_DRIVER_SEAL",
+    )
+    packet = json.loads(raw)
+    digest = guest_env_digest(
+        packet["identity"], private(host / "preflight-full-env.mjs")
+    )
+    if digest != packet["run"]["env_sha256"]:
+        raise EnvironmentRefused()
 
 
 def unstarted_recovery(seal, previous, env):
@@ -514,10 +535,8 @@ def run(action, work):
         return "DEV_DEPLOY_PREPARED"
     if action == "install":
         guest = json.loads(private(work / "sealed/guest/packet.json").read_bytes())
-        require(
-            guest_env_digest(guest["identity"]) == guest["run"]["env_sha256"],
-            "HOLD_DEV_DRIVER_GUEST_ENV",
-        )
+        if guest_env_digest(guest["identity"]) != guest["run"]["env_sha256"]:
+            raise EnvironmentRefused()
     elif not recovery_needs_lease(host, seal):
         return unstarted_recovery(seal, offer["previousCommit"], env)
     result = command(
@@ -536,12 +555,22 @@ def main(args):
     try:
         require(
             len(args) == 4
-            and args[0] in ("prepare", "install", "recover")
+            and (
+                args[0] in ("prepare", "install", "recover")
+                or args[0] == "--check-environment"
+            )
             and args[2:] == ["--target", "dev"],
             "HOLD_DEV_DRIVER_ARGUMENTS",
         )
         require(os.geteuid() == 0, "HOLD_DEV_DRIVER_CUSTODY")
-        print(run(args[0], Path(args[1])))
+        if args[0] == "--check-environment":
+            check_manual_environment(Path(args[1]))
+        else:
+            print(run(args[0], Path(args[1])))
+    except EnvironmentRefused as error:
+        print(error, file=sys.stderr)
+        print("DEV_DEPLOY_ENV_REFUSED")
+        return 75
     except Hold as error:
         print(error, file=sys.stderr)
         return 75

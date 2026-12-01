@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 
-if [[ $# != 3 || -z "$1" || "$2" != /* || "$3" != /* ]]; then
+if [[ $# -lt 3 || $# -gt 4 || -z "$1" || "$2" != /* || "$3" != /* || ($# == 4 && "$4" != --admit-only) ]]; then
   echo 'HOLD_DEV_INSTALL_INPUTS: expected unit user, absolute sealed bundle path and absolute DEV step lock path' >&2
   exit 75
 fi
@@ -32,6 +32,11 @@ run="$(cat "$state/run-id")"
   exit 75
 }
 export LEASE_UNIT="${LEASE_PREFIX}-install-$run.service"
+
+/usr/bin/python3 -I -B "$state/native-driver.py" --check-environment "$state" --target dev
+if [[ "${4:-}" == --admit-only ]]; then
+  exit 0
+fi
 
 unset DEV_STEP_CLAIM
 # Serialize admission with the other DEV steps without reserving a run yet.

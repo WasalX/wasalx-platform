@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 from runpy import run_path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -158,7 +159,13 @@ class MainDeploymentTests(unittest.TestCase):
 
     def test_success_records_exact_images_and_does_not_redeploy(self):
         self.assertEqual(
-            self.tick([b"DEV_DEPLOY_HEALTHY"]).call_args.args[0], "install"
+            [
+                call.args[0]
+                for call in self.tick(
+                    [self.module["PREPARED"], b"DEV_DEPLOY_HEALTHY"]
+                ).call_args_list
+            ],
+            ["prepare", "install"],
         )
         data = json.loads(self.receipt.read_bytes())
         self.assertEqual(data["result"], "DEPLOYED")
@@ -170,6 +177,214 @@ class MainDeploymentTests(unittest.TestCase):
         )
         self.assertFalse(self.subject.active.exists())
         self.tick([]).assert_not_called()
+
+    def test_real_environment_admission_controls_native_dispatch(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        validator = HERE.parent.parent / render.ENV_VALIDATOR
+        fields = json.loads(
+            subprocess.check_output(
+                [
+                    node,
+                    "--input-type=module",
+                    "--eval",
+                    "const mod = await import(process.argv[1]); "
+                    "console.log(JSON.stringify(mod.fullEnvironmentCredentialNames));",
+                    validator.as_uri(),
+                ],
+                stdin=subprocess.DEVNULL,
+                timeout=10,
+            )
+        )
+        settings = {key: f"fixture-{index}" for index, key in enumerate(fields)}
+        settings.update(
+            PUBLIC_WEBHOOK_BASE_URL="https://webhook.fixture.internal",
+            WASALX_FULL_INVITATION_EMAIL_PROVIDER_URL="https://mail.fixture.internal",
+            WASALX_FULL_INVITATION_EMAIL_FROM="sender" + "@" + "fixture.internal",
+            WASALX_FULL_KEYCLOAK_SMTP_FROM="identity" + "@" + "fixture.internal",
+            WASALX_FULL_QUALIFICATION_OWNER_EMAIL="owner" + "@" + "fixture.internal",
+            WASALX_FULL_KEYCLOAK_SMTP_PORT="587",
+            DEV_SECRET_STORE_ENCRYPTION_KEY=base64.b64encode(b"x" * 32).decode(),
+            WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST="[]",
+            WASALX_KEYCLOAK_PASSWORD_RESET_ENABLED="false",
+        )
+        driver = run_path(str(HERE / "templates/native-driver.py"))
+        driver_scope = driver["run"].__globals__
+        agent_scope = self.subject.tick.__globals__
+        config = self.state / "config"
+        config.mkdir()
+        dropin = config / "drive.conf"
+        dropin.touch()
+        (config / "host-identity.json").write_text(
+            json.dumps(
+                {
+                    "GHCR_PULL_HOURS_UTC": [23, 15],
+                    "ROOT_FLOOR_BYTES": 1,
+                    "DEV_STEP_LOCK": "/fixture/lock",
+                    "TOP": "/fixture/top.qcow2",
+                    "TOP_DRIVE": "file=/fixture/top.qcow2,format=qcow2",
+                    "DROPIN": str(dropin),
+                }
+            )
+        )
+        env_file = config / "dev.env"
+        identity = {"original_env": str(env_file)}
+        events = []
+        probes = []
+
+        def guest_command(_identity, script, *, lock_env=None):
+            if lock_env is not None:
+                events.append("recovery-lock")
+            if "--input-type=module" in script:
+                probes.append("validate")
+            search = shlex.quote(
+                f"PATH={Path(node).parent}:/usr/local/bin:/usr/bin:/bin"
+            )
+            script = script.replace("PATH=/usr/local/bin:/usr/bin:/bin", search)
+            return subprocess.check_output(
+                ["bash", "-c", 'sudo() { shift; "$@"; }\n' + script],
+                stdin=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=15,
+                text=True,
+            )
+
+        def checkout(work, *_):
+            source = work / "source"
+            path = source / render.ENV_VALIDATOR
+            path.parent.mkdir(parents=True)
+            path.write_bytes(
+                validator.read_bytes() + b"\n// candidate validator fixture\n"
+            )
+            events.append("checkout")
+            return source
+
+        def native_command(args, *_args, **_kwargs):
+            work = self.state / self.identifier
+            if args[1] == "-c":
+                self.assertFalse(self.subject.active.exists())
+                events.append("seal-lock")
+                self.assertEqual(
+                    args[args.index("--env-sha256") + 1],
+                    sha256(env_file.read_bytes()).hexdigest(),
+                )
+                packet = work / "sealed/guest"
+                packet.mkdir(parents=True)
+                (packet / "packet.json").write_text(
+                    json.dumps(
+                        {
+                            "identity": identity,
+                            "run": {
+                                "env_sha256": sha256(env_file.read_bytes()).hexdigest()
+                            },
+                        }
+                    )
+                )
+            else:
+                self.assertTrue(self.subject.active.is_file())
+                self.assertEqual(Path(args[1]).name, "native-cycle.sh")
+                self.assertEqual(args[2], "install")
+                events.append("native-dispatch")
+            return subprocess.CompletedProcess(args, 0)
+
+        def call_driver(args, *_):
+            events.append(args[1])
+            argv = [args[1], str(args[2]), *args[3:]]
+            previous = os.umask(0o077)
+            try:
+                with (
+                    redirect_stdout(io.StringIO()) as output,
+                    redirect_stderr(io.StringIO()),
+                    patch.object(os, "geteuid", return_value=0),
+                ):
+                    status = driver["main"](argv)
+            finally:
+                os.umask(previous)
+            raw = output.getvalue().encode()
+            if status:
+                raise subprocess.CalledProcessError(status, args, output=raw)
+            return raw
+
+        seal = {
+            "RECEIPTS": agent_scope["PULL"] | {"GITHUB_WEB": "https://github.com/"},
+            "RENDER": {
+                "load_identity": lambda _path: identity,
+                "write_packet": render.write_packet,
+                "absolute_path": lambda value: value.startswith("/"),
+            },
+            "checkout_env": lambda _work: {"PATH": "/usr/bin"},
+            "NODE_BIN": str(Path(node).parent),
+            "verify_source": lambda *_: None,
+            "bind_active_generation": lambda *_: None,
+            "sha256": lambda value: sha256(value).hexdigest(),
+            "DISK": {"Hold": driver["Hold"]},
+        }
+        with (
+            patch.dict(
+                driver_scope,
+                {
+                    "TOOLS": HERE,
+                    "CONFIG": config,
+                    "STATE": self.state,
+                    "custody": lambda *_: None,
+                    "private": lambda path: path,
+                    "run_path": lambda _path: seal,
+                    "guest_command": guest_command,
+                    "checkout": checkout,
+                    "image_archive": lambda *_: events.append("image-preparation"),
+                    "command": native_command,
+                    "verified_packet": lambda work, *_: work / "sealed/host",
+                },
+            ),
+            patch.dict(
+                agent_scope,
+                {
+                    "fetch_manifest": Mock(return_value=RAW),
+                    "verify_manifest": Mock(return_value=PRODUCT_REFS),
+                    "command": call_driver,
+                },
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+            for complete in (False, True):
+                with self.subTest(complete=complete):
+                    env_file.write_text(
+                        "".join(
+                            f"{key}={value}\n"
+                            for key, value in settings.items()
+                            if complete
+                            or key
+                            not in (
+                                "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST",
+                                "WASALX_KEYCLOAK_PASSWORD_RESET_ENABLED",
+                            )
+                        )
+                    )
+                    events.clear()
+                    probes.clear()
+                    self.subject.tick()
+                    self.assertFalse(self.subject.active.exists())
+                    result = json.loads(self.receipt.read_bytes())["result"]
+                    if complete:
+                        self.assertEqual(result, "DEPLOYED")
+                        self.assertEqual(
+                            events,
+                            [
+                                "prepare",
+                                "checkout",
+                                "image-preparation",
+                                "seal-lock",
+                                "install",
+                                "native-dispatch",
+                            ],
+                        )
+                        self.assertEqual(probes, ["validate", "validate"])
+                    else:
+                        self.assertEqual(result, "DEPLOY_FAILED")
+                        self.assertEqual(events, ["prepare"])
+                        self.assertEqual(probes, ["validate"])
+                        self.assertFalse((self.state / self.identifier).exists())
+                        self.receipt.unlink()
 
     def test_gate_failure_never_invokes_installer(self):
         self.tick([], gate_ok=False).assert_not_called()
@@ -192,16 +407,31 @@ class MainDeploymentTests(unittest.TestCase):
             self.subject.tick()
         self.assertTrue((old / "cache" / "data").is_file())
         self.assertFalse(orphan.exists())
-        self.tick([b"DEV_DEPLOY_HEALTHY"]).assert_called_once()
+        self.assertEqual(
+            self.tick([self.module["PREPARED"], b"DEV_DEPLOY_HEALTHY"]).call_count,
+            2,
+        )
         self.assertFalse(old.exists())
         self.assertTrue(old_receipt.is_file())
         self.assertTrue((self.state / self.identifier / "candidate.json").is_file())
         self.assertTrue(unrelated.is_dir())
 
-    def test_failed_install_recovers_previous_build(self):
-        install = self.tick([None, b"DEV_DEPLOY_RESTORED"])
+    def test_refusal_after_prepare_clears_the_journal_without_recovery(self):
+        calls = self.tick([self.module["PREPARED"], self.module["ENV_REFUSED"]])
         self.assertEqual(
-            [call.args[0] for call in install.call_args_list], ["install", "recover"]
+            [call.args[0] for call in calls.call_args_list], ["prepare", "install"]
+        )
+        self.assertEqual(
+            json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED"
+        )
+        self.assertFalse(self.subject.active.exists())
+        self.assertFalse((self.state / self.identifier).exists())
+
+    def test_failed_install_recovers_previous_build(self):
+        install = self.tick([self.module["PREPARED"], None, b"DEV_DEPLOY_RESTORED"])
+        self.assertEqual(
+            [call.args[0] for call in install.call_args_list],
+            ["prepare", "install", "recover"],
         )
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "ROLLED_BACK")
         self.assertFalse(self.subject.good.exists())
@@ -211,7 +441,7 @@ class MainDeploymentTests(unittest.TestCase):
         candidate = {"id": self.identifier}
         work = self.state / self.identifier
         invoke = self.subject.invoke
-        for action in ("install", "recover"):
+        for action in ("prepare", "install", "recover"):
             with self.subTest(action=action):
                 run = Mock(return_value=b"DEV_DEPLOY_HEALTHY\n")
                 with patch.dict(invoke.__globals__, {"command": run}):
@@ -251,7 +481,7 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertFalse(self.subject.active.exists())
 
     def test_unverified_rollback_blocks_later_install(self):
-        self.tick([None, None])
+        self.tick([self.module["PREPARED"], None, None])
         self.assertEqual(
             json.loads(self.receipt.read_bytes())["result"], "RECOVERY_REQUIRED"
         )
@@ -262,7 +492,7 @@ class MainDeploymentTests(unittest.TestCase):
         self.api.json.assert_not_called()
 
     def test_manual_recovery_keeps_the_proven_candidate_work(self):
-        self.tick([None, None])
+        self.tick([self.module["PREPARED"], None, None])
         receipt = json.loads(self.receipt.read_bytes())
         self.assertEqual(receipt["result"], "RECOVERY_REQUIRED")
         proven = {key: receipt[key] for key in ("id", "commit")}
@@ -320,7 +550,10 @@ class MainDeploymentTests(unittest.TestCase):
             self.assertFalse((self.state / "backoff-until").exists())
             self.assertFalse((self.state / self.identifier).exists())
         transport_error.assert_called_once()
-        self.tick([b"DEV_DEPLOY_HEALTHY"]).assert_called_once()
+        self.assertEqual(
+            self.tick([self.module["PREPARED"], b"DEV_DEPLOY_HEALTHY"]).call_count,
+            2,
+        )
 
     def test_attestation_data_error_records_gate_failure(self):
         scope = self.subject.tick.__globals__
@@ -1635,7 +1868,11 @@ class SealTest(unittest.TestCase):
         kit = kit_root / "scripts/dev-install"
         shutil.copytree(HERE / "templates", kit / "templates")
         for root in (kit_root, self.work / "source"):
-            for name in (render.STAGE_CONFIG, *render.ARCHIVE_SOURCES):
+            for name in (
+                render.STAGE_CONFIG,
+                render.ENV_VALIDATOR,
+                *render.ARCHIVE_SOURCES,
+            ):
                 destination = root / name
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(render.ROOT / name, destination)

@@ -145,6 +145,12 @@ def verify_source(source, offer):
             != (HERE.parents[1] / name).read_bytes()
         ):
             raise ValueError("candidate render kit differs from installed kit")
+    validator = RENDER["ENV_VALIDATOR"]
+    if (
+        read_git("show", f"{commit}:{validator.as_posix()}")
+        != (source / validator).read_bytes()
+    ):
+        raise ValueError("candidate environment validator differs from its tree")
 
 
 def bind_active_generation(identity, previous):
@@ -367,6 +373,7 @@ def seal(args):
             host,
             guest_sha256=guest_digest,
             installed=output / "host",
+            validator=args.source / RENDER["ENV_VALIDATOR"],
         )
         files.update({name: (host / name).read_bytes() for name in HOST_STAGE})
         files.update(

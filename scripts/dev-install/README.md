@@ -124,7 +124,8 @@ Preparation validates the existing dev environment before checkout, image pulls
 or the shared native step. It uses the same full environment preflight as the
 installer and revalidates if the candidate changes that validator. Install
 checks the sealed environment digest before starting the native lease. The
-signed guest checks still verify the environment at action time.
+signed guest checks still verify the environment at action time. The agent
+records a failed admission without opening a recovery journal or lease.
 
 Preparation stages the exact main checkout and pulls only its verified product
 image digests into the local engine. It saves the attested images for offline
@@ -251,7 +252,9 @@ seal before starting any packet script and stages the host packet in a
 root-owned mode-0700 directory with the guest payload at the packet's `STAGING`
 path.
 
-Pass exactly three required arguments to `run-install.sh`.
+Pass the three required arguments to `run-install.sh`. Use `--admit-only`
+before opening the install lease. The same read-only admission runs again in
+the lease before the shared flock and step record.
 
 | Argument | Value |
 | --- | --- |
@@ -266,6 +269,7 @@ unit on DEV with the configured identity and install lease properties:
 
 ```sh
 # Root is required to access the sealed packet, freeze the base disk and switch the system VM to its overlay.
+/bin/bash "$DEV_INSTALL_BUNDLE/run-install.sh" "$DEV_UNIT_USER" "$DEV_INSTALL_BUNDLE" "$DEV_STEP_LOCK" --admit-only &&
 systemd-run --unit="${LEASE_PREFIX}-install-$RUN_ID.service" --uid="$DEV_UNIT_USER" --wait \
   -p RuntimeMaxSec="$INSTALL_RUNTIME" -p TimeoutStopSec=30 -p KillMode=control-group \
   -p CPUQuota=800% -p MemoryMax=8G -p MemorySwapMax=0 -p CPUWeight=10 -p IOWeight=10 \
