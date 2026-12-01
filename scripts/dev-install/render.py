@@ -22,6 +22,7 @@ GUEST_CHECKS = ("transfer.sh", "guard-closed.py", "old-held-readback.py")
 SCRIPTS = ("dispatch.py", "probe.py", "receive.py", GUEST_ENTRY, *GUEST_CHECKS)
 STAGE_CONFIG = Path("scripts/release/compose-stage-config.json")
 ENV_VALIDATOR = Path("scripts/release/preflight-full-env.mjs")
+GUEST_TOOLS = PurePosixPath("/usr/local/lib/wasalx-kit")
 ARCHIVE_SOURCES = tuple(
     Path("scripts/release") / name
     for name in ("image_archive.py", "installer-stages.mjs")
@@ -181,6 +182,37 @@ def render_guest_checks(identity):
             ("old-held-readback.py", b"None  # render:held", policy),
         )
     }
+
+
+def render_guest_tools(identity, bundle):
+    validator = (ROOT / ENV_VALIDATOR).read_bytes()
+    digest = hashlib.sha256(validator).hexdigest()
+    snapshot = GUEST_TOOLS / "env-snapshot"
+    validate = GUEST_TOOLS / "validate"
+    sudoers = "".join(
+        f'{identity["guest_user"]} ALL=(root) NOPASSWD: NOSETENV: {command} ""\n'
+        for command in (snapshot, validate)
+    )
+    files = (
+        (snapshot, "0555", (TEMPLATES / "env-snapshot.py").read_text(encoding="utf-8")),
+        (validate, "0555", f'#!/bin/sh\nexec {snapshot} validate "$@"\n'),
+        (GUEST_TOOLS / "original-env", "0400", identity["original_env"] + "\n"),
+        (GUEST_TOOLS / f"validators/{digest}.mjs", "0444", validator.decode("utf-8")),
+        ("/etc/sudoers.d/wasalx-kit", "0440", sudoers),
+    )
+    cloud_config = {
+        "write_files": [
+            {
+                "path": str(path),
+                "owner": "root:root",
+                "permissions": mode,
+                "content": content,
+            }
+            for path, mode, content in files
+        ],
+    }
+    contents = "#cloud-config\n" + json.dumps(cloud_config, indent=2) + "\n"
+    write_packet(bundle, {"cloud-config.yaml": contents.encode()})
 
 
 def absolute_path(value):
@@ -386,6 +418,7 @@ def main():
     kind.add_argument("--identity", type=Path)
     kind.add_argument("--host-identity", type=Path)
     kind.add_argument("--pull-identity", type=Path)
+    kind.add_argument("--guest-tools-identity", type=Path)
     parser.add_argument("--run-id")
     parser.add_argument("--lease-receipt", type=Path, action="append", default=[])
     parser.add_argument("--output", type=Path, required=True)
@@ -410,7 +443,7 @@ def main():
             args.lease_receipt,
             args.output,
         )
-    elif args.pull_identity:
+    elif args.pull_identity or args.guest_tools_identity:
         if any(
             (
                 args.run_id,
@@ -422,9 +455,12 @@ def main():
             )
         ):
             parser.error(
-                "run coordinates and lease receipts do not apply to --pull-identity"
+                "run coordinates and lease receipts do not apply to identity-only packets"
             )
-        render_pull(json.loads(args.pull_identity.read_bytes()), args.output)
+        if args.pull_identity:
+            render_pull(json.loads(args.pull_identity.read_bytes()), args.output)
+        else:
+            render_guest_tools(load_identity(args.guest_tools_identity), args.output)
     else:
         if (
             args.run_id

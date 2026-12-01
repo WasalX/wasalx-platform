@@ -82,6 +82,31 @@ DIGEST = "sha256:" + sha256(RAW).hexdigest()
 RELEASE_AUTHOR = {"login": "github-actions[bot]", "type": "Bot"}
 
 
+def provision_fixture_guest_tools(identity, directory, node):
+    tools = directory / "guest-tools"
+    packet = directory / "guest-tools-packet"
+    render.render_guest_tools(identity, packet)
+    _, body = (packet / "cloud-config.yaml").read_text().split("\n", 1)
+    for entry in json.loads(body)["write_files"]:
+        path = Path(entry["path"])
+        if not path.is_relative_to(render.GUEST_TOOLS):
+            continue
+        target = tools / path.relative_to(render.GUEST_TOOLS)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        content = entry["content"]
+        if path.name == "env-snapshot":
+            content = content.replace(
+                "/var/lib/wasalx-dev-environments", str(directory / "snapshots")
+            ).replace(
+                "/usr/local/bin:/usr/bin:/bin", f"{Path(node).parent}:/usr/bin:/bin"
+            )
+        if path.name == "validate":
+            content = content.replace(str(render.GUEST_TOOLS), shlex.quote(str(tools)))
+        target.write_text(content)
+        target.chmod(int(entry["permissions"], 8))
+    return tools
+
+
 class MainDeploymentTests(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
@@ -232,19 +257,19 @@ class MainDeploymentTests(unittest.TestCase):
         snapshots = config / "snapshots"
         step_record = config / "dev-step.run"
         identity = {"original_env": str(env_file)}
+        tools = provision_fixture_guest_tools(
+            identity | {"guest_user": "fixture"}, config, node
+        )
         events = []
         probes = []
 
         def guest_shell(script):
-            search = shlex.quote(
-                f"PATH={Path(node).parent}:/usr/local/bin:/usr/bin:/bin"
-            )
             return 'sudo() { shift; "$@"; }\n' + script.replace(
-                "PATH=/usr/local/bin:/usr/bin:/bin", search
+                str(render.GUEST_TOOLS), shlex.quote(str(tools))
             )
 
         def guest_command(_identity, script):
-            if "--input-type=module" in script:
+            if f"{render.GUEST_TOOLS}/validate" in script:
                 probes.append("validate")
             return subprocess.check_output(
                 ["bash", "-c", guest_shell(script)],
@@ -266,6 +291,14 @@ class MainDeploymentTests(unittest.TestCase):
                 )
                 self.assertNotEqual(data, validator.read_bytes())
             path.write_bytes(data + b"\n// candidate validator fixture\n")
+            digest = sha256(path.read_bytes()).hexdigest()
+            installed = tools / "validators" / f"{digest}.mjs"
+            if phase == "unprovisioned":
+                self.assertFalse(installed.exists())
+            else:
+                installed.write_bytes(
+                    b"// corrupt validator\n" if phase == "corrupt" else path.read_bytes()
+                )
             events.append("checkout")
             return source
 
@@ -491,6 +524,8 @@ class MainDeploymentTests(unittest.TestCase):
             expected = {
                 "initial": (["prepare"], 1),
                 "candidate": (["prepare", "checkout"], 2),
+                "unprovisioned": (["prepare", "checkout"], 2),
+                "corrupt": (["prepare", "checkout"], 2),
                 "images": (["prepare", "checkout", "image-preparation"], 3),
                 "journal": (
                     ["prepare", "checkout", "image-preparation", "seal-lock"],
@@ -2217,14 +2252,15 @@ class SealTest(unittest.TestCase):
         ssh = bin_dir / "ssh"
         node = shutil.which("node")
         self.assertIsNotNone(node)
+        tools = provision_fixture_guest_tools(guest, self.work, node)
         ssh.write_text(
             "#!/usr/bin/python3 -IB\n"
             "import os,sys\n"
             "script = sys.argv[-1]\n"
             'prefix = \'hostname() { printf %s "$FIXTURE_GUEST_HOSTNAME"; }; '
             'sudo() { shift; "$@"; }; \'\n'
-            "script = script.replace('PATH=/usr/local/bin:/usr/bin:/bin', "
-            "os.environ['FIXTURE_NODE_PATH'])\n"
+            f"script = script.replace({str(render.GUEST_TOOLS)!r}, "
+            "os.environ['FIXTURE_GUEST_TOOLS'])\n"
             "os.execv('/bin/bash',['bash','-c',prefix+script])\n"
         )
         ssh.chmod(0o700)
@@ -2248,9 +2284,7 @@ class SealTest(unittest.TestCase):
                 "DEV_STEP_LOCK": str(self.lock),
                 "FIXTURE_LOCK_TRACE": str(trace),
                 "FIXTURE_GUEST_HOSTNAME": guest["expected_hostname"],
-                "FIXTURE_NODE_PATH": shlex.quote(
-                    f"PATH={Path(node).parent}:/usr/local/bin:/usr/bin:/bin"
-                ),
+                "FIXTURE_GUEST_TOOLS": shlex.quote(str(tools)),
             },
         )
         self.assertEqual(result.returncode, 75, result.stderr)
