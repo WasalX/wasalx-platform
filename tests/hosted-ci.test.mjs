@@ -1332,7 +1332,7 @@ prepare_pinned_archive "$ARCHIVE_URL" "$CHECKSUM_URL" tool.tar.gz "$ACTIONLINT_S
 
 test("local Docker smoke stages configurator inputs from the working tree", async t => {
   const smoke = await read("scripts/test-docker-stack.sh");
-  const staging = smoke.match(/^  if \[\[ "\$\{GITHUB_ACTIONS:-\}" == true \]\]; then\r?\n[\s\S]*?^  fi$/mu)?.[0];
+  const staging = smoke.match(/^ {2}if \[\[ "\$\{GITHUB_ACTIONS:-\}" == true \]\]; then\r?\n[\s\S]*?^ {2}fi$/mu)?.[0];
   assert.ok(staging, "missing configurator staging branches");
   const directory = await mkdtemp(join(tmpdir(), "wasalx-configurator-context-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
