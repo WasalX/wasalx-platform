@@ -10,11 +10,11 @@ verified manifest and its checksum to the local installer. A candidate must
 descend from the last healthy installed commit.
 
 The container installer runs one full Compose project, `wasalx-dev`, on the
-DEV host. It takes the configured deploy lock, snapshots the control database,
+DEV host. It takes the configured deploy lock, snapshots the three product databases,
 validates the full environment and applies the existing hosted migration gate
 to the exact candidate. It pins product services to the verified image digests
 and uses the repository's Compose files. It checks portal and control API HTTP
-health and verifies container identity, digest and state before accepting the
+health and verifies container identity, digest, state, issuer and secure sign-in before accepting the
 candidate.
 
 The agent calls the configured executable as `prepare`, `install`, or
@@ -73,8 +73,6 @@ command are placeholders.
   "env_file": "/example/project/deploy/dev.env",
   "lock_file": "/example/project/state/install.lock",
   "snapshot_dir": "/example/project/snapshots",
-  "recipe": "/example/project/kit/dev-recipe.json",
-  "cgroup_parent": "example-dev.slice",
   "compose_command": ["/example/bin/sudo", "-n", "/example/bin/project-compose"],
   "baseline_candidate": "/example/project/baseline/<candidate-id>"
 }
@@ -87,51 +85,44 @@ and refuses a separate `deploy/compose.digest.yaml`. Its only wrapper commands
 are `config`, `pull`, `up -d --wait`, `down`, `ps`, `logs` and
 `exec SERVICE health`. Recovery keeps the project's named volumes.
 
-Set `PORTAL_PORT`, `IDENTITY_PORT` and `WASALX_DEV_POSTGRES_PORT` to the three
-assigned loopback ports in the private env file. Use a literal, single-quoted
-`WASALX_ADMIN_PASSWORD` so Compose and the host PostgreSQL tools get the same
-value. Set `WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL` to the Keycloak service URL on
-the internal bridge. Configure the portal and identity public origins for the
-private ingress route. The receiving custodian provisions the initial healthy, attested baseline
-and its candidate record, verified manifest and exact Git checkout in `source/`.
-After the agent records a candidate ID in `last-good.json`, it uses that
-candidate as its baseline.
+Set the app and identity listener ports with PORTAL_PORT and IDENTITY_PORT.
+Give control, Keycloak and Zammad distinct loopback PostgreSQL ports via
+WASALX_DEV_POSTGRES_PORT, WASALX_DEV_KEYCLOAK_POSTGRES_PORT and
+WASALX_DEV_ZAMMAD_POSTGRES_PORT. Supply the approved WASALX_DEV_CGROUP_PARENT
+and WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL in the env file. Quote database
+passwords literally for both Compose and the host PostgreSQL tools.
 
-### Render the receiving recipe
+### Published Compose model
 
-From the reviewed repository checkout on a build machine, render the existing
-full model. The production installer does not need a Docker socket or a Compose
-renderer on the deploy account.
+The publication workflow renders and admits a DEV Compose model for that
+candidate. Its dev-compose.json travels with the image manifest and includes
+the bytes of former bind inputs, addressed by their checksum. The scoped
+Compose wrapper seeds those bytes in a project-owned named volume. Services
+mount only their read-only, content-addressed subpaths.
 
-```sh
-docker compose -f compose.yaml -f compose.full.yaml --profile full --profile runtime-workers \
-  config --no-interpolate --no-env-resolution --format json > "$MODEL"
-node scripts/dev-install/container-stack.mjs render < "$RENDER_INPUT" > "$RECIPE"
-```
+The pull agent checks the publication attempt, source identity, manifest and
+Compose checksums. The driver prepares the exact model and writes
+compose.prepared.json plus its binding in the candidate directory. Recovery
+reads the last-good candidate's prepared model, even after a topology or
+asset change. A pre-cutover registry or PostgreSQL connection failure reports
+DEPLOY_FAILED and can retry the same publication. Child diagnostics are
+private in state/installer.stderr.log.
 
-The render input JSON gives `input` (the rendered model path), `repository`
-(the exact checkout path), `projectRoot`, `assets` (the receiving kit path
-inside the project), `cgroup` and `limits` (path to a JSON object with a
-positive byte limit per service). Install the recipe and the referenced bind
-files under the root-controlled kit path on the receiving host. The agent
-checks the candidate's Compose and bind source identities against this recipe.
-Delivery and the receiving custodian must update the reviewed recipe and kit
-when those inputs change. A changed topology or bind file holds an update.
+The host validates the applied ledger and pending Git migrations through the
+shared admission gate. With the application writers stopped, the host takes
+a compressed snapshot of each PostgreSQL database and keeps the two newest
+sets. Once candidate startup starts, Keycloak and Zammad can migrate their own
+databases. Recovery after a failed cutover restores the complete database set
+before starting the previous build.
 
-The renderer keeps the existing one-shot dependencies, places Keycloak
-bootstrap on its internal bridge in preserve-existing mode, and puts the
-existing portal and API HTTP smoke code in their configured health checks.
-Compose waits for the one-shot exits and service health before the wrapper
-replays the portal, control API and Keycloak health checks.
-
-The host takes a compressed control database snapshot before admission and
-keeps the two newest dumps. For pending migrations the wrapper stops the
-project, starts only PostgreSQL and refreshes the snapshot with writers stopped.
-The host validates the applied ledger and pending Git migrations using the
-shared admission gate. The migration one-shot checks those packaged bytes
-before executing SQL. Recovery restores the snapshot only with a migration
-start marker for that candidate. A missing marker after an interrupted pending
-migration leaves recovery fenced for inspection.
+For first bring-up on fresh storage, use --prepare-only on the pull agent
+with the approved current successful commit as its baseline-file value. It
+prints the prepared candidate directory name and leaves the stack untouched.
+Bring up that model through the scoped wrapper with the initial reviewed
+Keycloak bootstrap settings. After returning to preserve-existing, use
+verify <candidate-dir> --target dev to prove the running digests, services
+and public sign-in redirect. Record the healthy candidate as last-good before
+enabling unattended updates.
 
 ## Installer dry run
 

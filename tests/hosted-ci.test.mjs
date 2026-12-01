@@ -2783,7 +2783,7 @@ test("main alias updates report independently and use the exact successful CI at
   const bind = manifest.steps.find(step => step.name === "Bind manifest bytes to this publishing attempt");
   const upload = manifest.steps.find(step => step.uses?.startsWith("actions/upload-artifact@"));
   assert.equal(upload.with.name, "images-manifest");
-  assert.deepEqual(upload.with.path.trim().split("\n"), ["images-manifest.json", "images-manifest-attempt.json"]);
+  assert.deepEqual(upload.with.path.trim().split("\n"), ["images-manifest.json", "images-manifest-attempt.json", "dev-compose.json"]);
   assert(manifest.steps.indexOf(bind) < manifest.steps.indexOf(upload));
   const directory = await mkdtemp(join(tmpdir(), "wasalx-publication-outcome-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2794,11 +2794,14 @@ test("main alias updates report independently and use the exact successful CI at
     const manifestPath = join(directory, "images-manifest.json");
     const raw = JSON.stringify({ commit, publicationComplete }, null, 2) + "\n";
     await writeFile(manifestPath, raw);
+    const compose = JSON.stringify({ model: {} });
+    await writeFile(join(directory, "dev-compose.json"), compose);
     const binding = runWorkflowScript(bind.run, { GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2" }, directory);
     assert.equal(binding.status, 0, binding.stderr);
     assert.equal(await readFile(manifestPath, "utf8"), raw);
     assert.deepEqual(JSON.parse(await readFile(join(directory, "images-manifest-attempt.json"), "utf8")), {
       runId: "123", runAttempt: "2", manifestSha256: "sha256:" + createHash("sha256").update(raw).digest("hex"),
+      composeSha256: "sha256:" + createHash("sha256").update(compose).digest("hex"),
     });
     const result = runWorkflowScript(report, {
       GITHUB_SHA: commit, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,

@@ -1,28 +1,27 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { readFileSync, readdirSync, lstatSync, realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 import { parseEnv } from "node:util";
+import { gzipSync } from "node:zlib";
 import { readHostedInventory } from "../release/installer-hosted-images.mjs";
 import { assertHostedMigrationLedger } from "../release/installer-stages.mjs";
 import {
   activeServiceNames,
   candidateIdForService,
   oneShotServiceNames,
+  devReviewAuthConfiguration,
+  verifyDevReviewPublicRedirect,
 } from "../release/installer-stack.mjs";
 
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const digest = /@sha256:[0-9a-f]{64}$/u;
-const outside = (parent, path) => {
-  const child = relative(parent, path);
-  return (
-    !child || child === ".." || child.startsWith("../") || isAbsolute(child)
-  );
-};
+const pendingImage = "example.test/placeholder@sha256:" + "0".repeat(64);
 const requiredEnvironment = (name) =>
   "$" + "{" + name + ":?Required DEV setting}";
+const cgroup = requiredEnvironment("WASALX_DEV_CGROUP_PARENT");
 const published = (variable, target) => [
   {
     host_ip: "127.0.0.1",
@@ -31,26 +30,40 @@ const published = (variable, target) => [
     protocol: "tcp",
   },
 ];
-
-// ClamAV's entrypoint uses a subset of Docker's default Linux capabilities.
+const databases = [
+  [
+    "postgres",
+    "wasalx",
+    "wasalx",
+    "WASALX_DEV_POSTGRES_PORT",
+    "WASALX_ADMIN_PASSWORD",
+  ],
+  [
+    "keycloak-postgresql",
+    "keycloak",
+    "keycloak",
+    "WASALX_DEV_KEYCLOAK_POSTGRES_PORT",
+    "WASALX_FULL_KEYCLOAK_DB_PASSWORD",
+  ],
+  [
+    "zammad-postgresql",
+    "zammad",
+    "zammad_production",
+    "WASALX_DEV_ZAMMAD_POSTGRES_PORT",
+    "WASALX_FULL_ZAMMAD_DB_PASSWORD",
+  ],
+];
 const defaultCapabilities =
   "AUDIT_WRITE CHOWN DAC_OVERRIDE FOWNER FSETID KILL MKNOD NET_BIND_SERVICE NET_RAW SETFCAP SETGID SETPCAP SETUID SYS_CHROOT".split(
     " ",
   );
+const safeSecurityOption = /^no-new-privileges(?:(?::|=)true)?$/u;
 
-function sourceFingerprint(paths) {
-  return sha256(
-    execFileSync("git", ["ls-tree", "HEAD", "--", ...paths], {
-      timeout: 15_000,
-    }),
-  );
-}
-
-export function assertSandbox(model, projectRoot, cgroup, checkBinds = false) {
+export function assertSandbox(model) {
   assert.ok(Object.keys(model.services).length, "Compose services are missing");
   assert.ok(
     !model.include && !model.configs && !model.secrets,
-    "Compose imports are outside the sandbox",
+    "Compose imports are forbidden",
   );
   for (const resources of [model.volumes, model.networks]) {
     assert.ok(
@@ -85,9 +98,22 @@ export function assertSandbox(model, projectRoot, cgroup, checkBinds = false) {
       "use_api_socket",
       "develop",
       "extends",
+      "userns_mode",
+      "uts",
+      "cgroup",
+      "sysctls",
     ]) {
-      assert.ok(!service[key], name + " has a forbidden property: " + key);
+      assert.ok(
+        !Object.hasOwn(service, key),
+        name + " has a forbidden property: " + key,
+      );
     }
+    assert.ok(
+      (service.security_opt ?? []).every((option) =>
+        safeSecurityOption.test(option),
+      ),
+      name + " has an unsafe security option",
+    );
     for (const port of service.ports ?? [])
       assert.equal(
         port.host_ip,
@@ -95,74 +121,117 @@ export function assertSandbox(model, projectRoot, cgroup, checkBinds = false) {
         name + " has a non-loopback port",
       );
     for (const mount of service.volumes ?? []) {
-      assert.ok(
-        mount.type === "volume" ||
-          (mount.type === "bind" &&
-            mount.read_only === true &&
-            isAbsolute(mount.source) &&
-            !outside(projectRoot, mount.source)),
-        name + " has an unapproved mount",
-      );
-      if (checkBinds && mount.type === "bind") {
-        assert.equal(
-          realpathSync(mount.source),
-          mount.source,
-          "bind crosses a symlink",
+      assert.ok(mount.type === "volume", name + " has an unapproved mount");
+      if (mount.source === "dev-assets" && name !== "dev-assets") {
+        assert.ok(
+          mount.read_only &&
+            /^[a-f0-9]{64}\/[^/]/u.test(mount.volume?.subpath ?? ""),
+          "candidate assets must be read-only and content-addressed",
         );
-        for (let path = mount.source; ; path = dirname(path)) {
-          const status = statSync(path);
-          assert.ok(
-            status.uid === 0 && !(status.mode & 0o022),
-            "bind path must be root-controlled",
-          );
-          if (path === projectRoot) break;
-        }
       }
     }
   }
 }
 
-export function render(
-  model,
-  { repository, projectRoot, assets, cgroup, limits, catalog, smoke },
-) {
+function filesAt(repository, source, files) {
+  const name = relative(repository, source);
   assert.ok(
-    !outside(projectRoot, assets),
-    "bind assets must be inside the project",
+    name &&
+      !isAbsolute(name) &&
+      !name.split("/").includes("..") &&
+      realpathSync(source) === source,
+    "Compose asset must stay within the checked-out tree",
   );
+  const mode = lstatSync(source);
+  if (mode.isDirectory()) {
+    for (const entry of readdirSync(source).sort())
+      filesAt(repository, resolve(source, entry), files);
+  } else {
+    assert.ok(mode.isFile(), "Compose asset must be a regular file");
+    files[name] = [
+      mode.mode & 0o111 ? 0o755 : 0o644,
+      readFileSync(source).toString("base64"),
+    ];
+  }
+  return name;
+}
+
+// Create a read-only snapshot for each asset set. An interrupted seed leaves
+// the previous candidate's files intact in the same project-owned volume.
+const seed = String.raw`
+const fs = require("node:fs");
+const { dirname, resolve, sep } = require("node:path");
+const { gunzipSync } = require("node:zlib");
+const [key, ...chunks] = process.argv.slice(1);
+const root = "/seed/" + key;
+if (!/^[a-f0-9]{64}$/.test(key)) process.exit(1);
+if (fs.existsSync(root)) process.exit(0);
+const temporary = root + ".tmp";
+fs.rmSync(temporary, { recursive: true, force: true });
+fs.mkdirSync(temporary, { mode: 0o755 });
+const bytes = gunzipSync(Buffer.from(chunks.join(""), "base64"), { maxOutputLength: 4 * 1024 * 1024 });
+if (require("node:crypto").createHash("sha256").update(bytes).digest("hex") !== key) process.exit(1);
+for (const [name, [mode, value]] of Object.entries(JSON.parse(bytes))) {
+  const file = resolve(temporary, name);
+  if (!file.startsWith(temporary + sep)) process.exit(1);
+  fs.mkdirSync(dirname(file), { recursive: true, mode: 0o755 });
+  fs.writeFileSync(file, Buffer.from(value, "base64"), { mode, flag: "wx" });
+}
+fs.renameSync(temporary, root);
+`;
+
+export function render(model, { repository, catalog, smoke }) {
   const products = {};
-  const paths = new Set(["compose.yaml", "compose.full.yaml"]);
+  const files = {};
   const selected = activeServiceNames(model, ["full", "runtime-workers"]);
   const services = Object.fromEntries(
     selected.map((name) => [name, model.services[name]]),
   );
+  assert.ok(
+    !services["dev-assets"] && !model.volumes?.["dev-assets"],
+    "reserved DEV asset name is in use",
+  );
+  const mounts = [];
   for (const [name, service] of Object.entries(services)) {
     if (service.build) {
       const image = candidateIdForService(service, catalog);
       assert.ok(image, name + " build missing from product catalog");
       products[name] = image;
-      service.image = "example.test/placeholder@sha256:" + "0".repeat(64);
+      service.image = pendingImage;
       delete service.build;
     }
     delete service.profiles;
     delete service.ports;
     service.cgroup_parent = cgroup;
-    service.mem_limit = limits[name];
+    const memory = /^(\d+)([kmg]?)$/iu.exec(
+      String(service.mem_limit ?? 1024 ** 3),
+    );
+    assert.ok(memory, "unsupported Compose memory limit");
+    service.mem_limit =
+      Number(memory[1]) *
+      1024 ** " kmg".indexOf(memory[2].toLowerCase() || " ");
     delete service.mem_reservation;
-    for (const mount of service.volumes ?? []) {
-      if (mount.type !== "bind") continue;
-      assert.ok(
-        mount.read_only && !outside(repository, mount.source),
-        name + " bind is outside the kit",
-      );
-      paths.add(relative(repository, mount.source));
-      mount.source = resolve(assets, relative(repository, mount.source));
-      mount.bind = { ...mount.bind, create_host_path: false };
-    }
+    service.volumes = (service.volumes ?? []).map((mount) => {
+      if (mount.type !== "bind") return mount;
+      assert.ok(mount.read_only, name + " uses a writable bind");
+      const path = filesAt(repository, mount.source, files);
+      const volume = {};
+      mounts.push([volume, path]);
+      service.depends_on = {
+        ...service.depends_on,
+        "dev-assets": { condition: "service_completed_successfully" },
+      };
+      return {
+        type: "volume",
+        source: "dev-assets",
+        target: mount.target,
+        read_only: true,
+        volume,
+      };
+    });
     if (name === "clamav" && service.cap_add) {
       assert.ok(
         service.cap_add.every((cap) => defaultCapabilities.includes(cap)),
-        "ClamAV needs a nondefault capability",
       );
       service.cap_drop = defaultCapabilities.filter(
         (cap) => !service.cap_add.includes(cap),
@@ -172,15 +241,16 @@ export function render(
   }
   services.portal.ports = published("PORTAL_PORT", 3000);
   services.keycloak.ports = published("IDENTITY_PORT", 8080);
-  services.postgres.ports = published("WASALX_DEV_POSTGRES_PORT", 5432);
+  for (const [service, , , port] of databases)
+    services[service].ports = published(port, 5432);
   const bootstrap = services["keycloak-bootstrap"];
   assert.equal(bootstrap.network_mode, "service:keycloak");
   delete bootstrap.network_mode;
   bootstrap.networks = { "identity-runtime": null };
-  Object.assign(bootstrap.environment, {
-    KEYCLOAK_BASE_URL: requiredEnvironment("WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL"),
-    WASALX_KEYCLOAK_BOOTSTRAP_MODE: "preserve-existing",
-  });
+  bootstrap.environment.KEYCLOAK_BASE_URL = requiredEnvironment(
+    "WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL",
+  );
+  bootstrap.environment.WASALX_KEYCLOAK_BOOTSTRAP_MODE = "preserve-existing";
   for (const name of ["portal", "control-api"]) {
     services[name].healthcheck.test = [
       "CMD",
@@ -193,29 +263,56 @@ export function render(
         ", (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(3000) }), true);",
     ];
   }
+  const bytes = JSON.stringify(files);
+  assert.ok(
+    Buffer.byteLength(bytes) <= 4 * 1024 * 1024,
+    "DEV assets exceed the extraction bound",
+  );
+  const key = sha256(bytes);
+  const chunks = gzipSync(bytes)
+    .toString("base64")
+    .match(/.{1,24000}/gu);
+  assert.ok(
+    chunks.join("").length <= 768 * 1024,
+    "DEV assets exceed the publication bound",
+  );
+  for (const [volume, path] of mounts)
+    Object.assign(volume, { nocopy: true, subpath: key + "/" + path });
+  services["dev-assets"] = {
+    image: bootstrap.image,
+    cgroup_parent: cgroup,
+    mem_limit: 128 * 1024 ** 2,
+    cap_drop: ["ALL"],
+    security_opt: ["no-new-privileges:true"],
+    read_only: true,
+    entrypoint: ["node", "-e"],
+    command: [seed, key, ...chunks],
+    networks: { core: null },
+    volumes: [
+      {
+        type: "volume",
+        source: "dev-assets",
+        target: "/seed",
+        volume: { nocopy: true },
+      },
+    ],
+  };
   const result = {
-    ...(model.volumes && { volumes: model.volumes }),
-    ...(model.networks && { networks: model.networks }),
+    volumes: { ...model.volumes, "dev-assets": {} },
+    networks: model.networks,
     services,
   };
   for (const resources of [result.volumes, result.networks]) {
     for (const resource of Object.values(resources ?? {})) delete resource.name;
   }
-  const oneShots = oneShotServiceNames(result, selected);
+  const oneShots = oneShotServiceNames(result, Object.keys(services));
   assert.ok(
-    ["migrate", "keycloak-bootstrap"].every((service) =>
-      oneShots.includes(service),
+    ["migrate", "keycloak-bootstrap", "dev-assets"].every((name) =>
+      oneShots.includes(name),
     ),
-    "Compose must wait for the migration and bootstrap services to exit",
   );
-  assertSandbox(result, projectRoot, cgroup);
-  const sourcePaths = [...paths].sort();
-  return {
-    model: result,
-    products,
-    sourcePaths,
-    sourceHash: sourceFingerprint(sourcePaths),
-  };
+  assertSandbox(result);
+  return { model: result, products };
 }
 
 function migrations() {
@@ -231,7 +328,58 @@ function migrations() {
   return rows;
 }
 
-async function plan({ offer, work, recipe, projectRoot, cgroup }) {
+export function renderPublication(manifestPath) {
+  const repository = process.cwd();
+  const command = [
+    "compose",
+    "-f",
+    "compose.yaml",
+    "-f",
+    "compose.full.yaml",
+    "--profile",
+    "full",
+    "--profile",
+    "runtime-workers",
+    "config",
+    "--no-interpolate",
+    "--no-env-resolution",
+    "--format",
+    "json",
+  ];
+  const model = JSON.parse(
+    execFileSync("docker", command, {
+      timeout: 30_000,
+      maxBuffer: 8 * 1024 * 1024,
+    }),
+  );
+  const catalog = json("release/installer-images.json");
+  const result = render(model, {
+    repository,
+    catalog,
+    smoke: readFileSync("scripts/release/docker-smoke-http.mjs", "utf8"),
+  });
+  const manifestBytes = readFileSync(manifestPath);
+  const manifest = JSON.parse(manifestBytes);
+  for (const [service, id] of Object.entries(result.products)) {
+    if (manifest.images[id])
+      result.model.services[service].image = manifest.images[id].pullReference;
+  }
+  assertSandbox(result.model);
+  const rows = migrations();
+  return {
+    ...result,
+    commit: manifest.commit,
+    tree: manifest.tree,
+    manifestDigest: "sha256:" + sha256(manifestBytes),
+    migrationDigest: sha256(
+      JSON.stringify(
+        rows.map(({ name, checksum_sha256 }) => [name, checksum_sha256]),
+      ),
+    ),
+  };
+}
+
+async function plan({ offer, work }) {
   const catalog = json("release/installer-images.json");
   const inventory = await readHostedInventory({
     candidateSha: offer.commit,
@@ -246,39 +394,124 @@ async function plan({ offer, work, recipe, projectRoot, cgroup }) {
     Object.values(inventory.images)
       .map((row) => row.pullReference)
       .sort(),
-    "declared candidate images differ from the verified manifest",
   );
-  const { model, products, sourcePaths, sourceHash } = json(recipe);
+  const publication = json(resolve(work, "dev-compose.json"));
+  assert.equal(publication.commit, offer.commit);
+  assert.equal(publication.tree, offer.tree);
+  assert.equal(publication.manifestDigest, offer.publishedManifestDigest);
+  const { model, products } = publication;
   assert.equal(products.portal, "portal");
   assert.equal(products.migrate, "control-api");
   assert.equal(products["control-api"], products.migrate);
-  assert.equal(
-    sourceFingerprint(sourcePaths),
-    sourceHash,
-    "receiving Compose recipe needs a reviewed refresh",
-  );
   for (const [service, id] of Object.entries(products))
-    model.services[service].image = inventory.images[id].pullReference;
+    assert.equal(
+      model.services[service].image,
+      inventory.images[id].pullReference,
+    );
+  assert.ok(
+    Object.values(model.services).every(
+      (service) => service.image !== pendingImage,
+    ),
+  );
   const rows = migrations();
-  Object.assign(model.services.migrate.environment, {
-    WASALX_DEV_MIGRATION_ATTEMPT: offer.id,
-    WASALX_DEV_MIGRATION_DIGEST: sha256(
+  assert.equal(
+    publication.migrationDigest,
+    sha256(
       JSON.stringify(
         rows.map(({ name, checksum_sha256 }) => [name, checksum_sha256]),
       ),
     ),
-  });
-  assertSandbox(model, projectRoot, cgroup, true);
-  assert.ok(
-    Object.values(model.services).every(
-      (service) => !service.image.startsWith("example.test/placeholder@"),
-    ),
-    "unresolved product image",
   );
+  Object.assign(model.services.migrate.environment, {
+    WASALX_DEV_MIGRATION_ATTEMPT: offer.id,
+    WASALX_DEV_MIGRATION_DIGEST: publication.migrationDigest,
+  });
+  assertSandbox(model);
   return model;
 }
 
-function verifyStack({ model, output }) {
+function authConfiguration(environment) {
+  const suffix = environment.WASALX_DEV_REVIEW_ORIGIN_SUFFIX;
+  assert.match(suffix ?? "", /^\.[a-z0-9.-]+$/u);
+  process.env.WASALX_DEV_REVIEW_ORIGIN_SUFFIX = suffix;
+  const value = devReviewAuthConfiguration({
+    portalOrigin: environment.WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN,
+    identityOrigin: environment.WASALX_DEV_REVIEW_IDENTITY_ORIGIN,
+  });
+  for (const [name, expected] of Object.entries(value.portal))
+    assert.equal(environment["WASALX_DEV_REVIEW_" + name], expected);
+  return value;
+}
+
+export async function verifySignIn(environment, request = fetch) {
+  const value = authConfiguration(environment);
+  const response = await request(
+    new URL(
+      "/realms/wasalx/.well-known/openid-configuration",
+      value.identityOrigin,
+    ),
+    {
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    },
+  );
+  assert.ok(response.ok, "DEV identity discovery failed");
+  assert.equal(
+    (await response.json()).issuer,
+    value.portal.OIDC_ISSUER,
+    "DEV identity issuer does not match",
+  );
+  return verifyDevReviewPublicRedirect(value, { fetch: request });
+}
+
+function hostEnvironment(environment) {
+  authConfiguration(environment);
+  const bootstrap = new URL(environment.WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL);
+  assert.ok(
+    bootstrap.href === bootstrap.origin + "/" &&
+      bootstrap.protocol === "http:" &&
+      bootstrap.hostname === "keycloak" &&
+      bootstrap.port === "8080",
+    "bootstrap must target the project identity service",
+  );
+  assert.match(
+    environment.WASALX_DEV_CGROUP_PARENT ?? "",
+    /^[a-z0-9-]+\.slice$/u,
+  );
+  const ports = [
+    environment.PORTAL_PORT,
+    environment.IDENTITY_PORT,
+    ...databases.map(([, , , port]) => environment[port]),
+  ];
+  assert.ok(
+    ports.every(
+      (port) =>
+        /^\d{1,5}$/u.test(port ?? "") &&
+        Number(port) > 1023 &&
+        Number(port) < 65536,
+    ),
+  );
+  assert.equal(
+    new Set(ports.map(Number)).size,
+    ports.length,
+    "duplicate loopback ports",
+  );
+  return databases.map(([service, user, database, port, password]) => {
+    assert.ok(
+      environment[password] && !/[\r\n]/u.test(environment[password]),
+      "database credential missing",
+    );
+    return {
+      service,
+      user,
+      database,
+      port: environment[port],
+      password: environment[password],
+    };
+  });
+}
+
+export function verifyStack({ model, output }) {
   const services = activeServiceNames(model);
   const oneShots = new Set(oneShotServiceNames(model, services));
   const lines = output.trimEnd().split(/\r?\n/u);
@@ -330,64 +563,36 @@ function verifyStack({ model, output }) {
 }
 
 const action = process.argv[2];
-if (
-  ["render", "plan", "admit-hosted", "host-env", "verify-stack"].includes(
-    action,
-  )
-) {
+if (action) {
   try {
-    const args = JSON.parse(readFileSync(0, "utf8"));
-    let result;
-    if (action === "render") {
-      result = render(json(args.input), {
-        ...args,
-        catalog: json("release/installer-images.json"),
-        smoke: readFileSync("scripts/release/docker-smoke-http.mjs", "utf8"),
-        limits: json(args.limits),
-      });
-    } else if (action === "plan") result = await plan(args);
-    else if (action === "verify-stack") result = verifyStack(args);
-    else if (action === "admit-hosted") {
-      result = assertHostedMigrationLedger(
-        migrations(),
-        args.ledger,
-        json("scripts/release/migration-reviewed.json"),
-      );
-    } else {
-      const environment = parseEnv(readFileSync(args.envFile, "utf8"));
-      const {
-        WASALX_ADMIN_PASSWORD: password,
-        WASALX_DEV_POSTGRES_PORT: port,
-      } = environment;
-      const bootstrap = new URL(environment.WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL);
-      assert.equal(bootstrap.href, bootstrap.origin + "/");
-      assert.ok(
-        bootstrap.protocol === "http:" &&
-          bootstrap.hostname === "keycloak" &&
-          bootstrap.port === "8080",
-        "Keycloak bootstrap must target the project identity service",
-      );
-      const ports = [environment.PORTAL_PORT, environment.IDENTITY_PORT, port];
-      assert.ok(
-        ports.every(
-          (value) =>
-            /^\d{1,5}$/u.test(value ?? "") &&
-            Number(value) > 1023 &&
-            Number(value) < 65536,
-        ),
-      );
-      assert.equal(
-        new Set(ports.map(Number)).size,
-        3,
-        "duplicate loopback ports",
-      );
-      assert.ok(
-        password && !/[\r\n]/u.test(password),
-        "database credential missing",
-      );
-      result = { port, password };
+    if (action === "publish")
+      console.log(JSON.stringify(renderPublication(process.argv[3])));
+    else {
+      const args = JSON.parse(readFileSync(0, "utf8"));
+      let result;
+      if (action === "plan") result = await plan(args);
+      else if (action === "verify-stack") result = verifyStack(args);
+      else if (action === "admit-hosted") {
+        try {
+          result = assertHostedMigrationLedger(
+            migrations(),
+            args.ledger,
+            json("scripts/release/migration-reviewed.json"),
+          );
+          result = { pending: result };
+        } catch (error) {
+          if (error.code !== "ERR_ASSERTION") throw error;
+          result = { refused: true };
+        }
+      } else if (action === "host-env")
+        result = hostEnvironment(parseEnv(readFileSync(args.envFile, "utf8")));
+      else if (action === "verify-sign-in")
+        result = await verifySignIn(
+          parseEnv(readFileSync(args.envFile, "utf8")),
+        );
+      else throw new Error("unknown DEV action");
+      console.log(JSON.stringify(result));
     }
-    console.log(JSON.stringify(result));
   } catch {
     console.error("DEV_CONTAINER_STACK_FAILED " + action);
     process.exitCode = 1;

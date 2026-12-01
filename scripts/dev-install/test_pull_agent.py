@@ -297,7 +297,9 @@ class MainDeploymentTests(unittest.TestCase):
                 self.assertFalse(installed.exists())
             else:
                 installed.write_bytes(
-                    b"// corrupt validator\n" if phase == "corrupt" else path.read_bytes()
+                    b"// corrupt validator\n"
+                    if phase == "corrupt"
+                    else path.read_bytes()
                 )
             events.append("checkout")
             return source
@@ -872,6 +874,48 @@ class MainDeploymentTests(unittest.TestCase):
         raw, _ = self.archive(extra=True)
         with self.assertRaisesRegex(ValueError, "artifact members"):
             parse(raw, agent.content_digest(raw), source)
+
+    def test_archive_binds_candidate_compose_to_the_same_publication(self):
+        raw, manifest = self.archive()
+        source = {"run": 12, "attempt": 3, "commit": COMMIT, "tree": TREE}
+        parse = self.module["manifest_archive"]
+        for commit in (COMMIT, MOVED):
+            compose = json.dumps(
+                {
+                    "commit": commit,
+                    "tree": TREE,
+                    "manifestDigest": agent.content_digest(manifest),
+                }
+            ).encode()
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, "w") as files:
+                files.writestr(agent.ASSET, manifest)
+                files.writestr("dev-compose.json", compose)
+                files.writestr(
+                    "images-manifest-attempt.json",
+                    json.dumps(
+                        {
+                            "runId": "12",
+                            "runAttempt": "3",
+                            "manifestSha256": agent.content_digest(manifest),
+                            "composeSha256": agent.content_digest(compose),
+                        }
+                    ),
+                )
+            publication = archive.getvalue()
+            checksum = agent.content_digest(publication)
+            if commit == COMMIT:
+                self.assertEqual(
+                    parse(publication, checksum, source, self.state), manifest
+                )
+                self.assertEqual(
+                    (self.state / "dev-compose.json").read_bytes(), compose
+                )
+            else:
+                with self.assertRaisesRegex(
+                    ValueError, "Compose publication identity mismatch"
+                ):
+                    parse(publication, checksum, source, self.state)
 
     def test_fetch_manifest_refuses_invalid_artifacts_before_download(self):
         fetch = self.module["fetch_manifest"]

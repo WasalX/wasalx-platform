@@ -2,6 +2,7 @@
 """Install or recover a digest-pinned DEV stack through the scoped Compose wrapper."""
 
 import argparse
+from contextlib import suppress
 import fcntl
 import hashlib
 import json
@@ -69,8 +70,6 @@ def config_from_environment():
         "snapshot_dir",
         "lock_file",
         "env_file",
-        "recipe",
-        "cgroup_parent",
         "compose_command",
         "baseline_candidate",
     }
@@ -82,8 +81,9 @@ def config_from_environment():
         config[key] = path_of(config[key], key, Path.is_dir)
     for key in ("lock_file", "env_file"):
         config[key] = path_of(config[key], key, Path.is_file)
-    for key, kind in (("project_dir", Path.is_dir), ("recipe", Path.is_file)):
-        config[key] = path_of(config[key], key, kind, private=False)
+    config["project_dir"] = path_of(
+        config["project_dir"], "project_dir", Path.is_dir, private=False
+    )
     if config["baseline_candidate"] is not None:
         config["baseline_candidate"] = path_of(
             config["baseline_candidate"], "baseline_candidate", Path.is_dir
@@ -105,10 +105,6 @@ def config_from_environment():
             for key in ("state_dir", "snapshot_dir")
         ),
         "state and snapshots must be inside the project",
-    )
-    require(
-        re.fullmatch(r"[a-z0-9-]+\.slice", config["cgroup_parent"]),
-        "invalid Compose cgroup",
     )
     cmd = config["compose_command"]
     require(
@@ -144,6 +140,10 @@ def candidate(work):
         offer["manifestDigest"] == binding(work / PULL["ASSET"]),
         "candidate manifest checksum mismatch",
     )
+    require(
+        offer["composeDigest"] == binding(work / "dev-compose.json"),
+        "candidate Compose checksum mismatch",
+    )
     return offer
 
 
@@ -154,7 +154,7 @@ class Installation:
         self.offer = candidate(work)
         self.source = work / "source"
         self.journal = work / "container-install.json"
-        self.snapshot = config["snapshot_dir"] / f"{work.name}.dump"
+        self.log = config["state_dir"] / "installer.stderr.log"
         self.compose_file = config["project_dir"] / "deploy/compose.yaml"
         self.env_file = config["env_file"]
         require(
@@ -186,23 +186,32 @@ class Installation:
         check=True,
     ):
         try:
-            with subprocess.Popen(
-                args,
-                cwd=cwd or self.config["project_dir"],
-                env=self.env | (env or {}),
-                start_new_session=True,
-                pass_fds=(self.lock,),
-                stderr=subprocess.DEVNULL,
-                stdin=subprocess.PIPE
-                if data is not None
-                else source or subprocess.DEVNULL,
-                stdout=output or subprocess.PIPE,
-            ) as child:
+            with (
+                self.log.open("ab") as diagnostics,
+                subprocess.Popen(
+                    args,
+                    cwd=cwd or self.config["project_dir"],
+                    env=self.env | (env or {}),
+                    start_new_session=True,
+                    pass_fds=(self.lock,),
+                    stderr=diagnostics,
+                    stdin=subprocess.PIPE
+                    if data is not None
+                    else source or subprocess.DEVNULL,
+                    stdout=output or subprocess.PIPE,
+                ) as child,
+            ):
                 try:
                     stdout, _ = child.communicate(data, timeout=seconds)
                 except subprocess.TimeoutExpired:
-                    os.killpg(child.pid, signal.SIGKILL)
-                    child.wait()
+                    with suppress(ProcessLookupError):
+                        os.killpg(child.pid, signal.SIGTERM)
+                    try:
+                        child.communicate(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        with suppress(ProcessLookupError):
+                            os.killpg(child.pid, signal.SIGKILL)
+                        child.communicate(timeout=10)
                     raise
                 if child.returncode and check:
                     raise Refusal(f"{description} failed")
@@ -265,18 +274,34 @@ class Installation:
             )
         )
 
-    def plan(self, work, offer):
-        return self.stage(
-            "plan",
+    def prepare(self):
+        model = self.stage("plan", {"offer": self.offer, "work": str(self.work)})
+        path = self.work / "compose.prepared.json"
+        record(path, model)
+        record(
+            self.work / "compose.prepared-binding.json",
             {
-                "offer": offer,
-                "work": str(work),
-                "recipe": str(self.config["recipe"]),
-                "projectRoot": str(self.config["project_dir"]),
-                "cgroup": self.config["cgroup_parent"],
+                "commit": self.offer["commit"],
+                "manifestDigest": self.offer["manifestDigest"],
+                "composeDigest": self.offer["composeDigest"],
+                "preparedDigest": binding(path),
             },
-            source=work / "source",
         )
+
+    @staticmethod
+    def prepared(work, offer):
+        path = work / "compose.prepared.json"
+        require(
+            json.loads((work / "compose.prepared-binding.json").read_bytes())
+            == {
+                "commit": offer["commit"],
+                "manifestDigest": offer["manifestDigest"],
+                "composeDigest": offer["composeDigest"],
+                "preparedDigest": binding(path),
+            },
+            "prepared Compose binding mismatch",
+        )
+        return json.loads(path.read_bytes())
 
     def baseline(self):
         good = self.work.parent / "last-good.json"
@@ -299,8 +324,7 @@ class Installation:
             == previous.get("commit", old["commit"]),
             "last-good commit mismatch",
         )
-        self.checkout(path, old)
-        return self.plan(path, old)
+        return self.prepared(path, old)
 
     def compose(self, *args, seconds=30):
         return self.run(
@@ -319,49 +343,103 @@ class Installation:
         )
         for service in ("portal", "control-api", "keycloak"):
             self.compose("exec", service, "health")
+        self.stage("verify-sign-in", {"envFile": str(self.env_file)})
 
     def up(self, model):
         self.activate(model)
         self.compose("up", "-d", "--wait", seconds=720)
 
-    def postgres(self, tool, *args, **kwargs):
-        return self.run([tool, *args], tool, env=self.pg_env, **kwargs)
+    def postgres(self, service, tool, *args, **kwargs):
+        db = self.databases[service]
+        env = {
+            "PGHOST": "127.0.0.1",
+            "PGPORT": db["port"],
+            "PGUSER": db["user"],
+            "PGPASSWORD": db["password"],
+            "PGCONNECT_TIMEOUT": "10",
+        }
+        return self.run([tool, *args], tool, env=env, **kwargs)
 
-    def snapshot_database(self):
-        temporary = self.snapshot.with_suffix(".tmp")
-        with temporary.open("wb") as output:
-            self.postgres(
-                "pg_dump", "-Fc", "-w", "--dbname=wasalx", seconds=1200, output=output
-            )
-            require(output.tell() > 0, "pg_dump produced an empty snapshot")
-            output.flush()
-            os.fsync(output.fileno())
-        temporary.replace(self.snapshot)
-        directory = os.open(self.snapshot.parent, os.O_DIRECTORY)
+    def snapshot_path(self, service):
+        return self.config["snapshot_dir"] / f"{self.work.name}.{service}.dump"
+
+    def clear_temporary_dumps(self):
+        for path in self.config["snapshot_dir"].glob("*.tmp"):
+            identifier, separator, service = path.stem.partition(".")
+            if (
+                separator
+                and service in self.databases
+                and CANDIDATE_ID.fullmatch(identifier)
+            ):
+                path.unlink()
+
+    def snapshot_databases(self):
+        digests = {}
+        for service, db in self.databases.items():
+            path = self.snapshot_path(service)
+            temporary = path.with_suffix(".tmp")
+            with temporary.open("wb") as output:
+                self.postgres(
+                    service,
+                    "pg_dump",
+                    "-Fc",
+                    "-w",
+                    "--dbname=" + db["database"],
+                    seconds=1200,
+                    output=output,
+                )
+                require(output.tell() > 0, "pg_dump produced an empty snapshot")
+                output.flush()
+                os.fsync(output.fileno())
+            temporary.replace(path)
+            digests[service] = binding(path)
+        directory = os.open(self.config["snapshot_dir"], os.O_DIRECTORY)
         try:
             os.fsync(directory)
         finally:
             os.close(directory)
-        previous = sorted(
-            (
-                item
-                for item in self.snapshot.parent.glob("*.dump")
-                if item != self.snapshot and CANDIDATE_ID.fullmatch(item.stem)
+        previous = {}
+        for path in self.config["snapshot_dir"].glob("*.dump"):
+            identifier, separator, service = path.stem.partition(".")
+            if (
+                separator
+                and service in self.databases
+                and CANDIDATE_ID.fullmatch(identifier)
+                and identifier != self.work.name
+            ):
+                previous.setdefault(identifier, {})[service] = path
+        complete = [
+            key
+            for key, paths in previous.items()
+            if paths.keys() == self.databases.keys()
+        ]
+        keep = max(
+            complete,
+            key=lambda key: max(
+                path.stat().st_mtime_ns for path in previous[key].values()
             ),
-            key=lambda item: item.stat().st_mtime_ns,
-            reverse=True,
+            default=None,
         )
-        for item in previous[1:]:
-            item.unlink()
+        for identifier, paths in previous.items():
+            if identifier != keep:
+                for path in paths.values():
+                    path.unlink()
+        return digests
 
     def database_only(self, model):
-        return {**model, "services": {"postgres": model["services"]["postgres"]}}
+        names = set(self.databases) | {"dev-assets"}
+        return {
+            **model,
+            "services": {
+                name: service
+                for name, service in model["services"].items()
+                if name in names
+            },
+        }
 
     def execute(self, action):
-        self.checkout(self.work, self.offer, fetch=action != "recover")
-        current = self.plan(self.work, self.offer)
-        env_digest = binding(self.env_file)
-        if action in ("prepare", "install"):
+        if action == "prepare":
+            self.checkout(self.work, self.offer, fetch=True)
             self.run(
                 [
                     "node",
@@ -371,30 +449,29 @@ class Installation:
                 ],
                 "full environment preflight",
             )
-        credentials = self.stage("host-env", {"envFile": str(self.env_file)})
-        self.pg_env = {
-            "PGHOST": "127.0.0.1",
-            "PGPORT": credentials["port"],
-            "PGUSER": "wasalx",
-            "PGPASSWORD": credentials["password"],
-            "PGCONNECT_TIMEOUT": "10",
+        self.databases = {
+            db["service"]: db
+            for db in self.stage(
+                "host-env", {"envFile": str(self.env_file)}, source=self.work
+            )
         }
+        self.clear_temporary_dumps()
         if action == "prepare":
-            record(self.work / "compose.prepared.json", current)
+            self.prepare()
             return "PREPARED"
+        current = self.prepared(self.work, self.offer)
+        if action == "verify":
+            self.health(current)
+            return "HEALTHY"
+        env_digest = binding(self.env_file)
         state = (
             json.loads(self.journal.read_bytes())
             if self.journal.exists()
-            else {
-                "phase": "unchanged",
-                "env": env_digest,
-                "recipe": binding(self.config["recipe"]),
-            }
+            else {"phase": "unchanged", "env": env_digest}
         )
         require(
-            state["env"] == env_digest
-            and state["recipe"] == binding(self.config["recipe"]),
-            "deployment inputs changed during the transaction",
+            state["env"] == env_digest,
+            "deployment environment changed during the transaction",
         )
         phase = state["phase"]
         if phase == "healthy":
@@ -403,14 +480,13 @@ class Installation:
             return "HEALTHY"
         old = self.baseline()
         if action == "recover":
-            return self.recover(old, state)
+            return self.recover(current, old, state)
         require(phase == "unchanged", "interrupted deployment requires recover")
 
-        self.activate(old)
-        self.snapshot_database()
         try:
             ledger = json.loads(
                 self.postgres(
+                    "postgres",
                     "psql",
                     "-XqwAt",
                     "--dbname=wasalx",
@@ -420,79 +496,74 @@ class Installation:
                     PG_QUERY,
                 )
             )
-            pending = self.stage("admit-hosted", {"ledger": ledger})
-            self.activate(current)
-            self.compose("pull", seconds=720)
-        except ValueError as error:
+        except Refusal:
+            return "RETRYABLE"
+        self.checkout(self.work, self.offer)
+        admission = self.stage("admit-hosted", {"ledger": ledger})
+        if admission.get("refused"):
             self.activate(old)
             self.health(old)
-            print(
-                f"DEV_CONTAINER_ADMISSION_FAILED: {error if isinstance(error, Refusal) else type(error).__name__}",
-                file=sys.stderr,
-            )
             return "GATE_FAILED"
-
-        state.update(phase="preparing", pending=pending)
-        record(self.journal, state)
-        if pending:
-            # Refresh the snapshot with application writers stopped.
+        self.activate(current)
+        try:
+            self.compose("pull", seconds=720)
+        except Refusal:
             self.activate(old)
-            self.compose("down", seconds=180)
-            self.up(self.database_only(old))
-            self.snapshot_database()
-        state.update(phase="replacing", snapshot=binding(self.snapshot))
+            return "RETRYABLE"
+
+        # PostgreSQL, Keycloak and Zammad may all write during startup.
+        state["phase"] = "preparing"
+        record(self.journal, state)
+        self.activate(old)
+        self.compose("down", seconds=180)
+        self.up(self.database_only(old))
+        state.update(phase="replacing", snapshots=self.snapshot_databases())
         record(self.journal, state)
         self.up(current)
         self.health(current)
         record(self.journal, {**state, "phase": "healthy"})
         return "HEALTHY"
 
-    def recover(self, old, state):
+    def recover(self, current, old, state):
         phase = state["phase"]
         if phase in ("unchanged", "restored"):
             self.activate(old)
             self.health(old)
             return "UNCHANGED" if phase == "unchanged" else "RESTORED"
-        if phase == "replacing" and state["pending"]:
-            marker = f"DEV_MIGRATION_STARTED={self.offer['id']}"
-            logs = self.compose("logs", seconds=90).decode(errors="replace")
+        if phase in ("replacing", "restore-databases"):
             require(
-                any(
-                    "migrate" in line.partition("|")[0]
-                    and line.partition("|")[2].strip() == marker
-                    for line in logs.splitlines()
-                ),
-                "pending migration start has no durable evidence",
+                set(state["snapshots"]) == self.databases.keys(),
+                "snapshot inventory mismatch",
             )
-            state["phase"] = phase = "restore-database"
+            for service, expected in state["snapshots"].items():
+                path = self.snapshot_path(service)
+                require(binding(path) == expected, "snapshot checksum mismatch")
+                with path.open("rb") as source:
+                    self.postgres(service, "pg_restore", "--list", source=source)
+            state["phase"] = "restore-databases"
             record(self.journal, state)
-        if phase == "restore-database":
+            self.activate(current)
             self.compose("down", seconds=180)
             self.up(self.database_only(old))
-            require(
-                binding(self.snapshot) == state["snapshot"],
-                "snapshot checksum mismatch",
-            )
-            with self.snapshot.open("rb") as source:
-                self.postgres("pg_restore", "--list", source=source)
-                source.seek(0)
-                self.postgres(
-                    "pg_restore",
-                    "--clean",
-                    "--if-exists",
-                    "--create",
-                    "--exit-on-error",
-                    "-w",
-                    "--dbname=postgres",
-                    source=source,
-                    seconds=1200,
-                )
-            state["phase"] = "database-restored"
+            for service in self.databases:
+                with self.snapshot_path(service).open("rb") as source:
+                    self.postgres(
+                        service,
+                        "pg_restore",
+                        "--clean",
+                        "--if-exists",
+                        "--create",
+                        "--exit-on-error",
+                        "-w",
+                        "--dbname=postgres",
+                        source=source,
+                        seconds=1200,
+                    )
+            state["phase"] = "databases-restored"
             record(self.journal, state)
         else:
             require(
-                phase in ("preparing", "replacing", "database-restored"),
-                "unknown recovery phase",
+                phase in ("preparing", "databases-restored"), "unknown recovery phase"
             )
         self.activate(old)
         self.compose("pull", seconds=720)
@@ -504,7 +575,7 @@ class Installation:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "install", "recover"))
+    parser.add_argument("action", choices=("prepare", "install", "recover", "verify"))
     parser.add_argument("candidate_dir", type=Path)
     parser.add_argument("--target", required=True, choices=("dev",))
     args = parser.parse_args()

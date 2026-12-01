@@ -187,7 +187,8 @@ export async function migrate(migrationsPath: string) {
     .update(JSON.stringify(migrations.map(({ name, checksum }) => [name, checksum])))
     .digest("hex");
   const devAttempt = process.env.WASALX_DEV_MIGRATION_ATTEMPT;
-  if (devAttempt && (!/^[a-f0-9]{40}-[1-9][0-9]*-[1-9][0-9]*$/.test(devAttempt) ||
+  if ((devAttempt !== undefined || process.env.WASALX_DEV_MIGRATION_DIGEST !== undefined) &&
+    (!devAttempt || !/^[a-f0-9]{40}-[1-9][0-9]*-[1-9][0-9]*$/.test(devAttempt) ||
     manifestChecksum !== process.env.WASALX_DEV_MIGRATION_DIGEST)) {
     throw new Error("DEV migration inputs differ from the admitted Git tree");
   }
