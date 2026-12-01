@@ -1,0 +1,38 @@
+name: Authorize production deployment
+
+on:
+  workflow_dispatch:
+
+permissions: {contents: read}
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify-release:
+    if: github.repository == 'WasalX/wasalx-platform' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {actions: read, contents: read, deployments: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify published release and healthy dev deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/release/admit-production.sh "$GITHUB_REF_NAME" "$(git rev-parse HEAD)" "$RUNNER_TEMP"
+          source scripts/release/image-manifest.sh
+          attest_release_manifest "$RUNNER_TEMP/images-manifest.json" "$(git rev-parse HEAD)" >/dev/null
+          jq -r '"Release commit `\(.commit)`\n", (.images[].pullReference | "- `\(.)`")' \
+            "$RUNNER_TEMP/images-manifest.json" >> "$GITHUB_STEP_SUMMARY"
+
+  authorize-host:
+    needs: verify-release
+    environment: prod
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo 'Production host execution authorized. Host receipt records the deployment outcome.' >> "$GITHUB_STEP_SUMMARY"

@@ -15,13 +15,34 @@ defaults:
     shell: bash
 
 jobs:
-  stg:
+  rc-environments:
     if: ${{ github.repository == 'WasalX/wasalx-platform' && contains(github.ref_name, '-rc.') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    outputs:
+      staging: ${{ steps.config.outputs.staging }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the staging switch
+        id: config
+        run: |
+          staging=$(jq -er '.stagingEnabled | if type == "boolean" then tostring else error("Invalid stagingEnabled") end' \
+            .github/release-environments.json)
+          printf 'staging=%s\n' "$staging" >> "$GITHUB_OUTPUT"
+          if [[ "$staging" == false ]]; then
+            echo 'Staging is disabled. Publishing the release candidate without a staging deployment.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  stg:
+    needs: rc-environments
+    if: ${{ needs.rc-environments.outputs.staging == 'true' }}
     environment: stg
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions: {actions: read, contents: write, packages: write}
-    steps:
+    steps: &promote-rc
       - name: Require a release candidate tag
         run: '[[ "$GITHUB_REF_NAME" == v*-rc.* ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,6 +62,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/release/promote-tag.sh
+
+  rc-publish:
+    needs: rc-environments
+    if: ${{ needs.rc-environments.outputs.staging == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {actions: read, contents: write, packages: write}
+    steps: *promote-rc
 
   stable-preflight:
     if: ${{ !contains(github.ref_name, '-rc.') }}

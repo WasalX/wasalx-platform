@@ -94,8 +94,8 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 | Environment | Use and data |
 | --- | --- |
 | `dev` | Every green `main` build, unattended, no backup. Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
-| `stg` | Release rehearsal with synthetic data only. Not yet in service. |
-| `prod` | Live workloads with authorized tenant data. Not yet in service. |
+| `stg` | Configured for release rehearsal with synthetic data only. Disabled by the [staging switch](.github/release-environments.json). |
+| `prod` | Live workloads with authorized tenant data. The alpha uses a dedicated VM separate from dev and its rollback base, reachable only through the existing tunnel, with monitoring and alerts enabled. The host and tunnel values live in private deployment configuration. |
 
 ## Releases
 
@@ -123,21 +123,22 @@ Each control API migration PR adds its ledger entry with the file's SHA-256. The
 A passing deploy needs no backup, restore proof, full review list, or production-style packet. If a deploy is held, post the cause and expected fix time within the hour.
 
 - The custody process gives dev a short-lived Actions read credential and passes unacknowledged receipt files to the App relay in observation order. The relay opens a private Bug for failed attempts and dispatches the [recording workflow](.github/workflows/deploy.yml) to create the GitHub `dev` deployment with the exact commit, verified digests, and terminal status.
-- The owner is the `prod` environment's required reviewer and approves each production deployment there. Only that approval gives GO to release a deployment to production.
+- The owner is the `prod` environment's required reviewer and approves each production deployment there. The [production deploy workflow](.github/workflows/production-deploy.yml) requests this approval for an immutable published stable release with the exact commit and image digests in a healthy unattended dev record.
 - The [dev deployment agent](scripts/dev-install/README.md#unattended-dev-deploys) checks for the newest green main publication and deploys it through the local installer. It records the exact commit, image digests, and terminal outcome for each attempt.
-- Before changing production state, verify the backup is restorable and retain the previous installed state. Run health checks after replacement and record health and recovery evidence for production.
+- Before replacing production, snapshot the VM disk and verify the snapshot's integrity and identity. After replacement, confirm health and the installed release identity. Keep the last two verified snapshots on the server and preserve the snapshot needed by an in-progress rollback. See the [production host procedure](docs/release.md#production-host-deployment).
 
 ### Rollback
 
-- A Redis minor upgrade can raise the on-disk RDB format. An older Redis image cannot read data written in the newer format. In production, restore a pre-upgrade Redis backup before starting the older image.
+- A Redis minor upgrade can raise the on-disk RDB format. Restore the snapshot's pre-upgrade Redis data with the previous release because the older Redis image cannot read data written in the newer format.
 - **dev** — The agent asks the local installer to restore the last good build on failure and requires a healthy readback before it continues. Use the [installer runbook](scripts/dev-install/README.md) to resolve an unverified recovery.
-- **Staging and production** — Redeploy the digests in `images-manifest.json` from the last good release for that environment through its deploy gate. A `prod` dispatch waits for the `prod` reviewer's approval. Use a release candidate tag for `stg` and a stable tag for `prod`. Record the rollback with the [`deploy.yml`](.github/workflows/deploy.yml) `workflow_dispatch`. Set `environment` to `stg` or `prod` and use the same last good tag for the dispatch ref and the `ref` input. Run the health checks. For production, retain the result with the deployment record. See the [release procedure](docs/release.md).
+- **Staging** — When enabled, redeploy the last good release candidate's digests through the staging gate and record the rollback with [`deploy.yml`](.github/workflows/deploy.yml). Use the same tag for the dispatch ref and input, then check health.
+- **Production** — Restore the verified VM disk snapshot, including its data, in one step and check the previous release's health. The host automatically restores it after a failed replacement or health check. If interrupted, resolve recovery before applying another release. Retain the host receipt. See the [production host procedure](docs/release.md#production-host-deployment).
 
   ```bash
-  gh workflow run deploy.yml --ref "$tag" -f environment="$environment" -f ref="$tag"
+  gh workflow run deploy.yml --ref "$tag" -f environment=stg -f ref="$tag"
   ```
 
-  Set `tag` to the last good tag and `environment` to the target. Agents use the reviewed GitHub App helper for the dispatch.
+  For staging, set `tag` to the last good release candidate. Agents use the reviewed GitHub App helper for the dispatch.
 
 ## DEV safety rules
 
@@ -195,7 +196,7 @@ WasalX Delivery records deviations. A deviation that relaxes a rule protecting s
 | CI/CD: Run the full suite on main and merge groups | Main pushes publish images and seed caches. The queue qualifies the source tree before it reaches main. | 2026-12-14 |
 | CI/CD: Hosted CI coverage for [Docker stack smoke](scripts/test-docker-stack.sh) | On 2026-11-30, the external Node preflight's assertions and fixtures were still unavailable. Retirement requires a repository-owned copy of those assertions and synthetic fixtures. [Hosted smoke overlay validation #559](https://github.com/WasalX/wasalx-platform/issues/559) and [exception tracking #376](https://github.com/WasalX/wasalx-platform/issues/376). | 2026-12-03 |
 | CI/CD: `ci-gate` runs `if: always()` with no skip condition | `ci-gate` skips `push` runs on main. Those runs only publish images and seed caches (see the row above). Pull requests and the merge queue always run the gate. A failed publish job still fails the main run. | 2026-12-14 |
-| Security and privacy: Automatic production backups and quarterly restore tests | There is no production data yet. The [control-plane backup and restore runbook](docs/runbooks/control-plane-backup-restore.md) covers enabling backups, installing the quarterly timer, and recording the first successful host rehearsal. | 2026-12-14 |
+| Security and privacy: Production backups during the alpha | Owner decision of 2026-12-01. Production runs on a self-hosted VM with on-server release snapshots and no off-server backup. A cloud host with backups will replace it before wider use. | 2026-12-15 |
 | Design principles: FreeMarker formatter and linter | The Keycloak theme is exercised in the hosted identity job. The available FreeMarker editor formatters lack a verified CI formatter and lint pair for the theme's directives and expressions. | 2026-12-14 |
 | Design principles: Dockerfile formatter | Hadolint checks Dockerfiles. A formatter still needs compatibility proof for the BuildKit flags and multiline commands used by the image builds. | 2026-12-14 |
 | Design principles: Non-workflow YAML linter | Prettier checks YAML formatting. actionlint covers GitHub Actions workflows, leaving Compose and other YAML configuration without lint coverage. | 2026-12-14 |

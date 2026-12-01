@@ -499,6 +499,7 @@ jobs:
         if: matrix.mode == 'lint'
         run: |
           python3 -B -m unittest discover -s tests -p 'test_images_by_digest.py' -v
+          python3 -I -B tests/test_production_deploy.py -v
           node --test tests/fetch-zammad-addon.test.mjs
           ruby tests/zammad-database-entrypoint.test.rb
       - name: Check production secret adapter readiness

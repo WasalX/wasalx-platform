@@ -45,11 +45,12 @@ test("release promotion uses existing tags and the intended environment protecti
   assert.deepEqual(workflow.permissions, { contents: "read" });
   const { jobs } = workflow;
   const preflight = jobs["stable-preflight"];
-  assert.deepEqual(Object.keys(jobs).sort(), ["prod", "stable-preflight", "stg"]);
+  assert.deepEqual(Object.keys(jobs).sort(), ["prod", "rc-environments", "rc-publish", "stable-preflight", "stg"]);
   assert(!Object.hasOwn(preflight, "environment"));
   assert.deepEqual(preflight.permissions, { actions: "read", contents: "read" });
   assert.equal(jobs.prod.needs, "stable-preflight");
-  assert(!Object.hasOwn(jobs.stg, "needs"));
+  assert.equal(jobs.stg.needs, "rc-environments");
+  assert.equal(jobs["rc-publish"].needs, "rc-environments");
   const commands = [script, helper, ...preflight.steps.map(step => step.run ?? "")];
   for (const name of ["prod", "stg"]) {
     const job = jobs[name];
@@ -72,7 +73,14 @@ test("release promotion uses existing tags and the intended environment protecti
   assert(lines.includes('download_main_image_manifest "$commit" "$directory"'));
   assert.match(helper, /--workflow ci\.yml --branch main[^\n]*\n\s*--event push --commit "\$commit" --status success/u);
   assert(lines.includes('  if [[ "$GITHUB_REF_NAME" == v*-rc.* ]]; then flags+=(--prerelease); fi'));
-  assert.equal(jobs.stg.if, "${{ github.repository == 'WasalX/wasalx-platform' && contains(github.ref_name, '-rc.') }}");
+  assert.equal(jobs["rc-environments"].if, "${{ github.repository == 'WasalX/wasalx-platform' && contains(github.ref_name, '-rc.') }}");
+  assert.equal(jobs.stg.if, "${{ needs.rc-environments.outputs.staging == 'true' }}");
+  assert.equal(jobs["rc-publish"].if, "${{ needs.rc-environments.outputs.staging == 'false' }}");
+  assert(!Object.hasOwn(jobs["rc-publish"], "environment"));
+  assert.deepEqual(jobs["rc-publish"].steps, jobs.stg.steps);
+  const environment = JSON.parse(await readFile(new URL("../.github/release-environments.json", import.meta.url), "utf8"));
+  assert.equal(environment.stagingEnabled, false);
+  assert(jobs["rc-environments"].steps.some(step => step.run?.includes("Staging is disabled")));
   assert.equal(jobs.stg.steps[0].run, '[[ "$GITHUB_REF_NAME" == v*-rc.* ]]');
   assert.equal(jobs.prod.if, "${{ !contains(github.ref_name, '-rc.') }}");
   assert.equal(preflight.if, jobs.prod.if);
