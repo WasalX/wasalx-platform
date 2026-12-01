@@ -3,7 +3,7 @@
 ## Project facts
 
 - Repos: [WasalX/wasalx-platform](https://github.com/WasalX/wasalx-platform) (trunk `main`) and [WasalX/wasalx-zammad-addon](https://github.com/WasalX/wasalx-zammad-addon). The private [project board](https://github.com/orgs/WasalX/projects/1) holds the Project brief.
-- Environments: `dev`, `stg` and `prod` ([use and data rules](DELIVERY.md#environments)). Release plan: the [repo milestones](https://github.com/WasalX/wasalx-platform/milestones).
+- Environments: `dev` is in service, `stg` is not in service, and `prod` is not in service yet ([use and data rules](DELIVERY.md#environments)). Release plan: the [repo milestones](https://github.com/WasalX/wasalx-platform/milestones).
 - Lead threads: WasalX Master, WasalX Delivery, WasalX QA and WasalX Design. UI project: yes.
 - Links: [DELIVERY.md](DELIVERY.md), [DESIGN.md](DESIGN.md) and [SECURITY.md](SECURITY.md). The project follows the private portfolio engineering standard and delivery-orchestration skill.
 - Only the owner decides money (any paid service), access only the owner can grant, production deployments, destructive operations on real data, making private things public, and closing the project. Leads decide the rest within their scopes.
@@ -57,7 +57,7 @@ Driving the running app: [docs/verification.md](docs/verification.md).
 
 ## Critical paths
 
-[.github/critical-paths.json](.github/critical-paths.json) maps the critical classes to WasalX paths (every `package.json` change included); the review procedure is in [DELIVERY.md](DELIVERY.md#branching-and-merging). Classes: production; secrets and credentials; real people's or customer data (the server is the exposure boundary); making anything public; hosts, networks and firewalls; repo settings and release gates, which include removing, skipping or weakening an existing test (`ci-gate` flags these). An unlisted change in a class still needs review. WasalX records no safety-critical domain rules. Everything else merges on green required CI with no review.
+[.github/critical-paths.json](.github/critical-paths.json) maps the critical classes to WasalX paths (every `package.json` change included). See [DELIVERY.md](DELIVERY.md#branching-and-merging) for the review procedure. The classes cover production, secrets and credentials, real people's or customer data (the server is the exposure boundary), making anything public, production hosts and VMs, hosts holding real data, any network, firewall, tailnet or access-control rule that opens outside access, and repo settings and release gates (including removing, skipping or weakening an existing test, which `ci-gate` flags). DEV, CI and test host changes outside the critical classes merge on passing required CI with a ready rollback. An unlisted change in a class still needs review. WasalX records no safety-critical domain rules. Other changes merge on green required CI with no review.
 
 ## Data safety
 
