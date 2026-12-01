@@ -120,9 +120,15 @@ storage floors. The renderer sets the engine and poweroff paths and calculates
 driver and helpers.
 
 The driver takes `{prepare|install|recover} <candidate-directory> --target dev`.
+Preparation validates the existing dev environment before checkout, image pulls
+or the shared native step. It uses the same full environment preflight as the
+installer and revalidates if the candidate changes that validator. Install
+checks the sealed environment digest before starting the native lease. The
+signed guest checks still verify the environment at action time.
+
 Preparation stages the exact main checkout and pulls only its verified product
-image digests into the local engine. It saves the matching config IDs for
-offline guest load. Set `GHCR_PULL_HOURS_UTC` to the approved daily start and end
+image digests into the local engine. It saves the attested images for offline
+guest load. Set `GHCR_PULL_HOURS_UTC` to the approved daily start and end
 hours in the private host identity. Cached digests need no registry access.
 Preparation leaves the VM and its services running. Install
 verifies the packet with the pinned signer before starting the bounded native

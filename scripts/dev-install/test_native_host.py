@@ -130,6 +130,63 @@ class NativeHostTests(unittest.TestCase):
             scope["prepare"](work, {}, raw, b"manifest", seal, {})
         self.assertEqual(list(work.iterdir()), [])
 
+    def test_changed_sealed_environment_refuses_before_native_lease(self):
+        scope = run_path(str(self.entry("native-driver.py")))["run"].__globals__
+        work = self.packet.parent / "work"
+        guest = work / "sealed/guest"
+        guest.mkdir(parents=True)
+        (guest / "packet.json").write_text(
+            json.dumps({"identity": {}, "run": {"env_sha256": "a" * 64}})
+        )
+        seal = {"checkout_env": lambda work: {"PATH": "/usr/bin"}, "NODE_BIN": "/node"}
+
+        def native(*args, **kwargs):
+            self.fail("The native lease started with a changed environment")
+
+        with (
+            patch.dict(
+                scope,
+                {
+                    "candidate": lambda work: ({}, b"", b""),
+                    "custody": lambda *args: None,
+                    "private": lambda path: path,
+                    "run_path": lambda path: seal,
+                    "verified_packet": lambda *args: self.packet,
+                    "guest_env_digest": lambda identity: "b" * 64,
+                    "command": native,
+                },
+            ),
+            self.assertRaisesRegex(scope["Hold"], "HOLD_DEV_DRIVER_GUEST_ENV"),
+        ):
+            scope["run"]("install", work)
+
+    def test_unstarted_sealed_candidate_preserves_recovery_admission(self):
+        scope = run_path(str(self.entry("native-driver.py")))[
+            "recovery_needs_lease"
+        ].__globals__
+        config = self.packet.parent / "config"
+        config.mkdir()
+        (config / "host-identity.json").write_text(
+            json.dumps({"LEASE_PREFIX": "fixture"})
+        )
+        record = self.packet / "step-record"
+        seal = {"HOST": {"dev_step_record_path": lambda profile: record}}
+        with patch.dict(scope, {"CONFIG": config, "private": lambda path: path}):
+            with patch.dict(
+                scope, {"command": lambda *a, **kw: SimpleNamespace(stdout=b"inactive")}
+            ):
+                self.assertFalse(scope["recovery_needs_lease"](self.packet, seal))
+            with (
+                patch.dict(
+                    scope,
+                    {"command": lambda *a, **kw: SimpleNamespace(stdout=b"active")},
+                ),
+                self.assertRaisesRegex(scope["Hold"], "HOLD_DEV_DRIVER_LEASE"),
+            ):
+                scope["recovery_needs_lease"](self.packet, seal)
+            record.touch()
+            self.assertTrue(scope["recovery_needs_lease"](self.packet, seal))
+
     def test_driver_terminal_receipts_are_handled_by_agent(self):
         driver = run_path(str(self.entry("native-driver.py")))
         agent = run_path(str(HERE / "templates/dev-deploy.py"))
