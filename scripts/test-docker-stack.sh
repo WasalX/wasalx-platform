@@ -52,6 +52,7 @@ if [[ "${1:-}" == "--preflight" ]]; then
   exit 0
 fi
 
+configurator_context=""
 cleanup() {
   local status=$?
   if (( status != 0 )); then
@@ -66,6 +67,9 @@ cleanup() {
   fi
   "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
   docker image rm "$provisioner_image" "$controller_image" "$provider_image" "$configurator_image" >/dev/null 2>&1 || true
+  if [[ -n "${configurator_context:-}" ]]; then
+    rm -rf -- "$configurator_context" || true
+  fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -118,6 +122,10 @@ if [[ "$skip_build" == "true" ]]; then
     fi
   done
 else
+  # The pinned add-on is outside the platform checkout and the verifier requires a clean tree.
+  configurator_context="$(mktemp -d)"
+  git archive "$WASALX_CANDIDATE_SHA" | tar -x -C "$configurator_context"
+  (cd "$configurator_context" && node scripts/fetch-zammad-addon.mjs)
   for service in portal control-api connector-worker secret-sidecar invitation-mailer identity-policy-activator; do
     "${compose[@]}" build \
       --build-arg "WASALX_CANDIDATE_SHA=${WASALX_CANDIDATE_SHA}" \
@@ -127,7 +135,8 @@ else
   docker build "${build_args[@]}" --file Dockerfile.tenant-provisioner --tag "$provisioner_image" .
   docker build "${build_args[@]}" --file Dockerfile.tenant-workspace-controller --tag "$controller_image" .
   docker build "${build_args[@]}" --file Dockerfile.workspace-provider --tag "$provider_image" .
-  docker build "${build_args[@]}" --file Dockerfile.workspace-configurator --tag "$configurator_image" .
+  docker build "${build_args[@]}" --file "$configurator_context/Dockerfile.workspace-configurator" \
+    --tag "$configurator_image" "$configurator_context"
 fi
 "${compose[@]}" up --detach --wait
 

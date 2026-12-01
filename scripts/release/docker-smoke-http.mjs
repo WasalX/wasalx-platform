@@ -9,13 +9,22 @@ export async function checkSmokeHttp(service, request = fetch) {
   const origin = "http://127.0.0.1:3000";
   const health = await request(origin + "/api/health");
   if (!health.ok) throw new Error("Portal is unhealthy");
-  const [publicResponse, appResponse] = await Promise.all([request(origin + "/"), request(origin + "/app")]);
-  const [publicBody, appBody] = await Promise.all([publicResponse.text(), appResponse.text()]);
+  const [publicResponse, appResponse] = await Promise.all([
+    request(origin + "/"),
+    request(origin + "/app"),
+  ]);
+  const [publicBody, appBody] = await Promise.all([
+    publicResponse.text(),
+    appResponse.text(),
+  ]);
   if (!publicResponse.ok || !publicBody.includes('<h1 id="marketing-title"')) {
     throw new Error("Public site did not render");
   }
-  if (!appResponse.ok || !appBody.includes("<title>Operational overview · WasalX</title>")
-    || !appBody.includes("Operational overview")) {
+  if (
+    !appResponse.ok ||
+    !appBody.includes("<title>Operational overview · WasalX</title>") ||
+    !appBody.includes("Operational overview")
+  ) {
     throw new Error("Portal application shell did not render");
   }
 }
