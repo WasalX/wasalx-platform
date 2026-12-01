@@ -203,6 +203,14 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertFalse(self.subject.active.exists())
         self.tick([]).assert_not_called()
 
+    def test_retryable_failure_leaves_publication_eligible(self):
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        self.assertFalse(self.subject.active.exists())
+        self.assertFalse(self.receipt.exists())
+        self.assertFalse(self.subject.good.exists())
+        self.tick([self.module["PREPARED"], b"DEV_DEPLOY_HEALTHY"])
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOYED")
+
     def test_real_environment_admission_controls_native_dispatch(self):
         node = shutil.which("node")
         self.assertIsNotNone(node)

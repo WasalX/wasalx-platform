@@ -2866,7 +2866,8 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
   for (const [id, diffPaths] of [
     ["infra", paths],
     ["dev-install", ["scripts/dev-install/", "scripts/release/installer-stages.mjs",
-      "scripts/release/installer-stack.mjs", "scripts/release/compose-stage-lock.mjs",
+      "scripts/release/installer-stack.mjs", ".github/workflows/branch-image.yml",
+      "compose.yaml", "compose.full.yaml", "scripts/release/compose-stage-lock.mjs",
       "scripts/release/compose-stage-config.json", "scripts/release/image_registry_retry.py",
       ".github/workflows/ci.yml"].join(" ")],
     ["integration", [".github/workflows/ci.yml", ".github/actions/ci-chromium/", "scripts/release/fetch-verified-asset.sh",
