@@ -25,6 +25,8 @@ import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixtur
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
+import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
+import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import {
   consumeExpectedTeamActionError,
@@ -2074,3 +2076,6 @@ if (role === "tenant_owner") {
     expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
   );
 }
+
+registerSliceOneInboxJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
+registerSliceOneAdminAndAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
