@@ -302,6 +302,22 @@ export function registerTeamActionJourneys(
         .locator(".avatar");
       await expect(supportAvatar).toHaveText("NW");
       await expect(supportAvatar).not.toContainText("·");
+      // At 390 px the requests table stacks, so operator, status and Review need no sideways scroll (#934).
+      if (testInfo.project.name === "mobile-390") {
+        const viewport = page.viewportSize()?.width ?? 0;
+        const supportRow = page.locator(".support-requests tr", { hasText: "Nora · WasalX Support" });
+        expect(
+          await page.locator(".support-requests table").evaluate((table) => (table.parentElement ? table.parentElement.scrollWidth - table.parentElement.clientWidth : -1)),
+        ).toBe(0);
+        for (const target of [
+          supportRow.locator("td").first(),
+          supportRow.locator(".status"),
+          supportRow.getByRole("button", { name: t("tenant.support.actions.review"), exact: true }),
+        ]) {
+          const box = await target.boundingBox();
+          expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
+        }
+      }
       await capture("support-access", "support");
       await review.click();
       const reviewDialog = page.getByRole("dialog");
