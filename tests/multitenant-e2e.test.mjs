@@ -939,7 +939,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
       JOIN event_inbox event ON event.tenant_id=$1 AND event.connection_id=$2 AND event.provider_event_id='slice-six-history-'||n
     `, [tenantB, historyConnection]);
 
-    const metaRef = "secret://tenants/" + tenantB + "/connections/" + sliceSixMeta.connectionId + "/meta";
+    const metaRef = "secret://" + tenantB + "/connections/" + sliceSixMeta.connectionId + "/meta";
     await client.query(`
       INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference,disclosure_version)
       VALUES ($1,$2,'Slice Six Official','META','CLOUD_API','WORKING',$3,'2026-08-09')
@@ -1113,12 +1113,15 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
   const groupAdmin = role === "tenant_owner" || role === "tenant_admin";
   const inbox = (operation, input = {}) => write("POST", "/api/inbox", { operation, input });
   const claims = { tenantId: tenantB, instanceId: sliceSixInstance, userId: "42", groupIds: [], groupAdmin };
+  let previousQuery = Promise.resolve();
   const withTenant = (scope, run) => {
     assert.equal(scope, tenantB);
-    return withConnectionFixtureTenant(admin, async client => {
+    const query = previousQuery.then(() => withConnectionFixtureTenant(admin, async client => {
       await client.query("SET LOCAL ROLE wasalx_app");
       return run(client);
-    });
+    }));
+    previousQuery = query.then(() => undefined, () => undefined);
+    return query;
   };
   const groups = new ZammadGroupWorkspaceController({
     withTenant,
@@ -1149,7 +1152,6 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
         assert.fail("Unexpected native group operation: " + operation);
     }
   };
-  const grants = "/api/group-workspace/groups/" + groupId + "/grants";
   let grant;
   try {
     const zero = await inbox("GROUP_LIST");
@@ -1209,6 +1211,7 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
     }
   } finally {
     identity.workspace = undefined;
+    await previousQuery;
     if (grant) await withConnectionFixtureTenant(admin, client =>
       client.query("DELETE FROM group_workspace_grants WHERE tenant_id=$1 AND id=$2", [tenantB, grant.id]));
   }
@@ -1565,7 +1568,7 @@ class IdentityServer {
     if (url.pathname === "/jwks") return json(response, 200, { keys: [this.jwk] });
     if (url.pathname === "/v1/resolve" && request.method === "POST") {
       const { reference } = JSON.parse(await body(request));
-      if (reference === "secret://tenants/" + tenantB + "/connections/" + sliceSixMeta.connectionId + "/meta") {
+      if (reference === "secret://" + tenantB + "/connections/" + sliceSixMeta.connectionId + "/meta") {
         return json(response, 200, { accessToken: sliceSixMeta.token });
       }
       if (reference !== `secret://tenants/${tenantB}/zammad/service`) return json(response, 404, {});

@@ -14,7 +14,7 @@ export function registerUnavailableDeletionReceipt(locale: Locale, role: string)
       return route.fulfill({ json: { state: "UNAVAILABLE" } });
     });
 
-    for (const width of [1440, 390]) {
+    for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       lookups.length = 0;
       const visibleStates: string[] = [];
