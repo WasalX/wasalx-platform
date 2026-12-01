@@ -19,6 +19,7 @@ import { MarketingIcon } from "./MarketingIcon";
 import { formatDuration, formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, shouldPauseAutomaticRefresh, unmatchedReviewItems } from "../lib/operator-ui.ts";
+import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { ListPagingControl, useListPaging } from "./list-paging";
 import { listAccessDenied } from "../lib/list-page.ts";
@@ -720,6 +721,8 @@ function TenantWasalXApp({
   const signOut = async () => {
     if (signingOut || !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
     leavingConfirmed.current = true;
+    // A kept Inbox reply is customer-facing text; it must not outlive the session on a shared machine.
+    try { window.sessionStorage.removeItem(inboxDraftStorageKey(inboxRecoveryScope)); } catch { /* Closing the tab still discards session storage. */ }
     setSigningOut(true);
     try {
       const response = await fetch("/auth/logout", {

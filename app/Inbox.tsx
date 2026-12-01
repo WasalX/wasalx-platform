@@ -10,7 +10,7 @@ import { useVisibleRefresh } from "./use-visible-refresh";
 import styles from "./Inbox.module.css";
 import { FullTicketArticle, NewTicketDialog, TicketAttachmentPicker, TicketTeamPicker } from "./TicketInbox";
 import type { InboxArticleContent, InboxCreateInput, InboxCreateOptions, InboxUpload } from "../lib/inbox-contract";
-import { parseInboxPending, parseInboxCreatePending } from "../lib/inbox-contract";
+import { parseInboxPending, parseInboxCreatePending, inboxDraftStorageKey, parseInboxDrafts } from "../lib/inbox-contract";
 
 type Intent = { operation: "REPLY" | "UPDATE"; input: Record<string, unknown>; draftKey?: string };
 type UploadBinding = { ticket_id: string } | { create_group_id: string };
@@ -192,6 +192,30 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     }, 0);
     return () => window.clearTimeout(timer);
   }, [storageKey, createStorageKey, t]);
+
+  const draftStorageKey = inboxDraftStorageKey(recoveryScope);
+  const [draftsReady, setDraftsReady] = useState<string | null>(null);
+  const restoredDrafts = useRef<{ key: string; value: Record<string, string> } | null>(null);
+  useEffect(() => {
+    // The ref keeps the read across a development remount, whose cleanup has already forgotten the stored copy.
+    if (restoredDrafts.current?.key !== draftStorageKey) {
+      let value: Record<string, string> = {};
+      try { value = parseInboxDrafts(sessionStorage.getItem(draftStorageKey)); } catch { /* Unavailable or malformed storage starts without a kept draft. */ }
+      restoredDrafts.current = { key: draftStorageKey, value };
+    }
+    const saved = restoredDrafts.current.value;
+    const timer = window.setTimeout(() => { setDrafts(current => ({ ...saved, ...current })); setDraftsReady(draftStorageKey); }, 0);
+    // Leaving the Inbox (after the unsaved-changes confirmation) discards its drafts; a reload never runs this cleanup.
+    return () => { window.clearTimeout(timer); try { sessionStorage.removeItem(draftStorageKey); } catch { /* Closing the tab still discards session storage. */ } };
+  }, [draftStorageKey]);
+  useEffect(() => {
+    if (draftsReady !== draftStorageKey) return;
+    // An unconfirmed send is not kept: after a reload, its receipt check decides whether it was sent.
+    const sending = unknown?.operation === "REPLY" ? `${String(unknown.input.ticket_id)}:` : null;
+    const kept = Object.entries(drafts).filter(([key, value]) => value.trim() && !(sending && key.startsWith(sending)));
+    try { if (kept.length) sessionStorage.setItem(draftStorageKey, JSON.stringify(Object.fromEntries(kept))); else sessionStorage.removeItem(draftStorageKey); }
+    catch { /* The draft stays in memory when storage is unavailable or full. */ }
+  }, [drafts, draftsReady, draftStorageKey, unknown]);
 
   const detailId = detail?.id;
   useEffect(() => {

@@ -476,5 +476,156 @@ export function registerSliceOneInboxJourneys(
       expect(fixture.sends).toEqual([]);
       expect(fixture.history).toHaveLength(1);
     });
+
+    const kept =
+      locale === "ar" ? "ردّ تجريبي محفوظ" : "Synthetic kept reply";
+    const draftKeys = (page: Page) =>
+      page.evaluate(() =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("wasalx:inbox-draft:"),
+        ),
+      );
+    const heading = (page: Page, title: string) =>
+      page.getByRole("heading", { name: title, exact: true });
+
+    test("keeps an unsent reply across a reload and clears it on send", async ({
+      page,
+    }) => {
+      const fixture = await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      await start(page);
+      await message(page).fill(kept);
+      await expect.poll(() => draftKeys(page)).toHaveLength(1);
+
+      await page.reload();
+      await expect(heading(page, first.title)).toBeVisible();
+      await expect(message(page)).toHaveValue(kept);
+      await preview(page, kept);
+      const saved = page.waitForResponse((response) =>
+        isInboxResponse(response, "REPLY"),
+      );
+      await send(page).click();
+      expect((await saved).status()).toBe(200);
+      await expect(message(page)).toHaveValue("");
+      await expect.poll(() => draftKeys(page)).toEqual([]);
+
+      await page.reload();
+      await expect(page.locator('[data-article-id="2"]')).toContainText(kept);
+      await expect(message(page)).toHaveValue("");
+      expect(fixture.history.slice(1)).toEqual([article("2", kept, "Agent")]);
+    });
+
+    test("keeps an unsent reply to its own conversation and workspace", async ({
+      page,
+    }) => {
+      const fixture = await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      await start(page);
+      await message(page).fill(kept);
+      await expect.poll(() => draftKeys(page)).toHaveLength(1);
+      const [own] = await draftKeys(page);
+      const foreign = own.replace(
+        /^(wasalx:inbox-draft:)[^:]+/u,
+        "$1synthetic-other-workspace",
+      );
+      expect(foreign).not.toBe(own);
+      const foreignDraft = JSON.stringify({
+        [`${older.id}:reply`]: "Synthetic other workspace draft",
+        [`${first.id}:reply`]: "Synthetic other workspace draft",
+      });
+      await page.evaluate(
+        ([key, value]) => sessionStorage.setItem(key, value),
+        [foreign, foreignDraft],
+      );
+
+      await page.goto(`/app?view=inbox&ticket=${older.number}`);
+      await expect(heading(page, older.title)).toBeVisible();
+      await expect(message(page)).toHaveValue("");
+      await page.goto(`/app?view=inbox&ticket=${first.number}`);
+      await expect(heading(page, first.title)).toBeVisible();
+      await expect(message(page)).toHaveValue(kept);
+      expect(
+        await page.evaluate((key) => sessionStorage.getItem(key), foreign),
+      ).toBe(foreignDraft);
+      expect(fixture.sends).toEqual([]);
+    });
+
+    test("signing out leaves no unsent reply in the tab", async ({ page }) => {
+      await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      const logouts: string[] = [];
+      await page.route("**/auth/logout", (route) => {
+        logouts.push(route.request().method());
+        return route.fulfill({ json: { redirectTo: "/app?view=inbox" } });
+      });
+      await start(page);
+      await message(page).fill(kept);
+      await expect.poll(() => draftKeys(page)).toHaveLength(1);
+
+      const confirmations: string[] = [];
+      page.on("dialog", async (dialog) => {
+        if (dialog.type() === "confirm") confirmations.push(dialog.message());
+        await dialog.accept();
+      });
+      if ((page.viewportSize()?.width ?? 0) === 390)
+        await page
+          .getByRole("button", {
+            name: t("tenant.sidebar.openNavigation"),
+            exact: true,
+          })
+          .click();
+      await page
+        .getByRole("button", { name: t("tenant.profile.signOut"), exact: true })
+        .click();
+      await page.waitForURL(/\/app\?view=inbox$/u);
+      await expect(
+        page.locator('[data-application-ready="true"]'),
+      ).toBeVisible();
+      expect(confirmations).toEqual([t("tenant.settings.confirmLeave")]);
+      expect(logouts).toEqual(["POST"]);
+      expect(await draftKeys(page)).toEqual([]);
+      await ticket(page).click();
+      await expect(heading(page, first.title)).toBeVisible();
+      await expect(message(page)).toHaveValue("");
+    });
+
+    test("replies normally when the tab cannot keep a draft", async ({
+      page,
+    }) => {
+      await page.addInitScript(() => {
+        for (const name of ["getItem", "setItem", "removeItem"] as const) {
+          const original = Storage.prototype[name] as unknown as (
+            this: Storage,
+            ...args: string[]
+          ) => unknown;
+          Object.defineProperty(Storage.prototype, name, {
+            configurable: true,
+            value(this: Storage, ...args: string[]) {
+              if (args[0]?.startsWith("wasalx:inbox-draft:"))
+                throw new DOMException("Synthetic blocked storage", "SecurityError");
+              return original.apply(this, args);
+            },
+          });
+        }
+      });
+      const fixture = await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      await start(page);
+      await message(page).fill(kept);
+      await page.reload();
+      await expect(heading(page, first.title)).toBeVisible();
+      await expect(message(page)).toHaveValue("");
+
+      await message(page).fill(kept);
+      await preview(page, kept);
+      await send(page).click();
+      await expect(page.locator('[data-article-id="2"]')).toContainText(kept);
+      await expect(message(page)).toHaveValue("");
+      expect(fixture.history.slice(1)).toEqual([article("2", kept, "Agent")]);
+    });
   });
 }
