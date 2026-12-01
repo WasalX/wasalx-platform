@@ -317,6 +317,7 @@ th,td,td small,.status,.timeline :where(p,small),.audit-note small,.support-layo
 .mailbox-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--wx-space-2); min-inline-size: 0; }
 .mailbox-list > li > button { min-inline-size: 0; max-inline-size: 100%; justify-content: flex-start; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .mailbox-list > li > span { color: var(--muted); font-size: var(--wx-font-size-1); overflow-wrap: anywhere; }
+.mailbox-list > li > span > small { display: block; font-size: inherit; }
 .settings-form > label > textarea { min-inline-size: 0; max-inline-size: 100%; border: 1px solid var(--border); border-radius: var(--wx-radius-control); background: var(--surface-2); color: var(--text); padding: var(--wx-space-3); font: inherit; resize: vertical; }
 .settings-form > label > textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .settings-form > label.check, .modal > label.check { flex-direction: row; align-items: flex-start; min-block-size: 2.75rem; color: var(--text); line-height: 1.5; }
