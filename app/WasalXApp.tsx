@@ -713,10 +713,14 @@ function TenantWasalXApp({
   }, [mutationHeaders, t]);
   const leavingConfirmed = useRef(false);
   // Unsaved settings drafts mark themselves data-unsaved; warn before a reload, tab close or language switch discards them.
+  // Capture runs before the screens' own guards, so a confirmed sign-out stops them and asks only once.
   useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => { if (!leavingConfirmed.current && document.querySelector('[data-unsaved="true"]')) event.preventDefault(); };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    const warn = (event: BeforeUnloadEvent) => {
+      if (leavingConfirmed.current) event.stopImmediatePropagation();
+      else if (document.querySelector('[data-unsaved="true"]')) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn, { capture: true });
+    return () => window.removeEventListener("beforeunload", warn, { capture: true });
   }, []);
   const signOut = async () => {
     if (signingOut || !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
@@ -1124,7 +1128,7 @@ function TenantWasalXApp({
                   selectGroup={(group, message) => navigate("inbox", { workspace: "groups", ...(group ? { group, message } : {}) })}
                   selectMode={mode => navigate("inbox", mode === "groups" ? { workspace: "groups", ...(targetGroupId ? { group: targetGroupId, message: targetGroupMessageId ?? undefined } : {}) } : targetTicketNumber ? { ticket: targetTicketNumber } : {})}
                   selectTicket={ticket => navigate("inbox", ticket ? { ticket } : {})}
-                  canWrite={can(role, "ticket:write")} scope={inboxScope} recoveryScope={inboxRecoveryScope} owner={role === "tenant_owner"} />
+                  canWrite={can(role, "ticket:write")} scope={inboxScope} recoveryScope={inboxRecoveryScope} owner={role === "tenant_owner"} signingOut={signingOut} />
               </Suspense>
             )}
             {view === "cases" && (

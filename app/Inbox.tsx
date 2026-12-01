@@ -22,10 +22,10 @@ function inboxFailureKey(status: number | undefined, owner: boolean) {
   return status === 503 ? "inbox.serviceUnavailable" : "inbox.failed";
 }
 
-export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWrite, scope, recoveryScope = scope, active = true, selectSource, isOwner = false }: {
+export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWrite, scope, recoveryScope = scope, active = true, selectSource, isOwner = false, signingOut = false }: {
   mutationHeaders: Record<string, string>; targetTicketNumber: string | null;
   selectSource?: (source: import("../lib/inbox-contract").InboxSourceContext) => void;
-  selectTicket: (number: string | null) => void; canWrite: boolean; scope: string; recoveryScope?: string; active?: boolean; isOwner?: boolean;
+  selectTicket: (number: string | null) => void; canWrite: boolean; scope: string; recoveryScope?: string; active?: boolean; isOwner?: boolean; signingOut?: boolean;
 }) {
   const { t, locale } = useI18n();
   const deniedKey = inboxFailureKey(403, isOwner);
@@ -209,7 +209,8 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     return () => { window.clearTimeout(timer); try { sessionStorage.removeItem(draftStorageKey); } catch { /* Closing the tab still discards session storage. */ } };
   }, [draftStorageKey]);
   useEffect(() => {
-    if (draftsReady !== draftStorageKey) return;
+    // Sign-out has already cleared the kept reply; text typed while it runs must not outlive the session.
+    if (signingOut || draftsReady !== draftStorageKey) return;
     // An unconfirmed send is not kept: after a reload, its receipt check decides whether it was sent.
     // Recovered after a reload, the send no longer names its draft, so every new draft of that conversation waits; restored ones were never the sent text.
     const sending = unknown?.operation === "REPLY" ? unknown : null;
@@ -219,7 +220,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     const kept = Object.entries(drafts).filter(([key, value]) => value.trim() && !waits(key, value));
     try { if (kept.length) sessionStorage.setItem(draftStorageKey, JSON.stringify(Object.fromEntries(kept))); else sessionStorage.removeItem(draftStorageKey); }
     catch { /* The draft stays in memory when storage is unavailable or full. */ }
-  }, [drafts, draftsReady, draftStorageKey, unknown]);
+  }, [drafts, draftsReady, draftStorageKey, unknown, signingOut]);
 
   const detailId = detail?.id;
   useEffect(() => {
