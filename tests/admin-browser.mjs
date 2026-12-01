@@ -387,8 +387,32 @@ async function mailboxVerificationTime() {
   await trace.closeContext(test.context);
 }
 
+async function mailboxVerificationTimeArabic() {
+  const verifiedAt = "2026-11-28T23:30:00.000Z";
+  const timezoneId = "Asia/Riyadh";
+  const test = await setup("settings", "ar", fixture => {
+    Object.assign(fixture.mailboxes[0], { verification: "VERIFIED", verification_completed_at: verifiedAt });
+    // A stale instant on an unverified row must stay hidden.
+    Object.assign(fixture.mailboxes[1], { verification: "NOT_VERIFIED", verification_completed_at: verifiedAt });
+  }, { width: 390, height: 844 }, timezoneId);
+  const { page, t } = test;
+  const row = page.getByRole("listitem").filter({ hasText: "support@example.invalid" });
+  await expect(row.getByText(t("mailboxes.verification.VERIFIED"), { exact: true })).toBeVisible();
+  const localized = new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-arab", { dateStyle: "medium", timeStyle: "short", timeZone: timezoneId })
+    .format(new Date(verifiedAt));
+  assert.match(localized, /[٠-٩]/u);
+  const time = row.locator('time[datetime="' + verifiedAt + '"]');
+  await expect(time).toHaveText(localized);
+  await expect(row.locator("small")).toContainText(t("mailboxes.verifiedAt"));
+  const box = await time.boundingBox();
+  assert.ok(box && box.x >= 0 && box.x + box.width <= 390, "verification time must fit a 390 px viewport");
+  await expect(page.getByRole("listitem").filter({ hasText: "billing@example.invalid" }).locator("time")).toHaveCount(0);
+  await trace.closeContext(test.context);
+}
+
 try {
   await mailboxVerificationTime();
+  await mailboxVerificationTimeArabic();
   for (const locale of ["en", "ar"]) {
     await teamsListRecovery(locale);
     await teamsJourney(locale);

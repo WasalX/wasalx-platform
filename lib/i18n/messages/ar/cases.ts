@@ -319,6 +319,7 @@ export const arabicCaseMessages = {
   "mailboxes.verification.VERIFIED": "تم التحقق للإعدادات المحفوظة",
   "mailboxes.verification.FAILED": "فشل التحقق",
   "mailboxes.verification.UNKNOWN": "التحقق غير مؤكد",
+  "mailboxes.verifiedAt": "اكتمل في",
   "ticketExtras.newTicket": "تذكرة جديدة",
   "ticketExtras.team": "الفريق المسؤول",
   "ticketExtras.chooseTeam": "اختر فريقًا",
