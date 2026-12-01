@@ -332,5 +332,5 @@ th,td,td small,.status,.timeline :where(p,small),.audit-note small,.support-layo
 @media (max-width: 480px) { .mailbox-list > li { grid-template-columns: minmax(0, 1fr); } }
 .connection-detail-disconnect input:focus-visible { outline-color: var(--danger); }
 @media (forced-colors: none) { .search input:focus-visible { outline-color: transparent; } }
-/* One rule marks every field the server rejected (DESIGN.md Inputs); :is() keeps it above each screen's own field and :focus rules. */
-:is(input,select,textarea)[aria-invalid="true"],:is(input,select,textarea)[aria-invalid="true"]:focus{border-color:var(--danger)}:is(input,select,textarea)[aria-invalid="true"]:focus{box-shadow:none;outline:2px solid var(--danger);outline-offset:2px}
+/* One rule marks every field the server rejected (DESIGN.md Inputs); :not(#aria-invalid-field) matches every field but gives the rule ID specificity, so it outranks each screen's class-level field and :focus rules whatever their load order. */
+:is(input,select,textarea)[aria-invalid="true"]:not(#aria-invalid-field){border-color:var(--danger)}:is(input,select,textarea)[aria-invalid="true"]:not(#aria-invalid-field):focus{box-shadow:none;outline:2px solid var(--danger);outline-offset:2px}
