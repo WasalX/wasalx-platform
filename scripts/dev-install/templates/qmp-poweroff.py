@@ -9,7 +9,7 @@ import sys
 import time
 
 
-LIMIT = 90
+LIMIT = 300
 MAX_LINE = 65536
 
 
