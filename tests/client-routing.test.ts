@@ -159,5 +159,5 @@ test("fails closed when an external ownership source disappears but another sour
 test("rejected client rows carry the row id for translated alerts",()=>{
   const invalid={...definition,clients:[{...definition.clients[0],id:"synthetic-rejected-client",matchers:[{kind:"EMAIL",sourceId:"manual",value:"invalid-email"}]}]};
   assert.throws(()=>parseClientRouting(invalid),error=>error instanceof ClientRoutingRowError&&error.clientId==="synthetic-rejected-client"&&error.message==="Client synthetic-rejected-client: Routing email is invalid");
-  assert.throws(()=>parseClientRouting({...definition,clients:[{...definition.clients[0],id:"Bad Id"}]}),error=>!(error instanceof ClientRoutingRowError)&&/Client id is invalid/.test(error.message));
+  assert.throws(()=>parseClientRouting({...definition,clients:[{...definition.clients[0],id:"Bad Id"}]}),error=>error instanceof Error&&!(error instanceof ClientRoutingRowError)&&/Client id is invalid/.test(error.message));
 });
