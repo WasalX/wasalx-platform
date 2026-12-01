@@ -1012,7 +1012,9 @@ bash() {
   command bash "$FETCH_HELPER" "$@"
 }
 curl() {
-  local url="${!#}" output
+  local output
+  local url
+  for url; do :; done
   if [[ "$DISABLE_NETWORK" == 1 || "$url" == "$FAIL_DOWNLOAD" ]]; then return 7; fi
   if [[ "$url" == "$ACTIONLINT_URL" && "$ASSET_618" != none ]]; then
     printf 'attempt\n' >> "$RUNNER_TEMP/asset-attempts"
@@ -2133,6 +2135,22 @@ test("browser jobs restore the pinned Playwright Chromium build before downloadi
   assert.equal(save.if, onMiss);
   assert.deepEqual(save.with, { path, key: "${{ steps.chromium-cache.outputs.cache-primary-key }}" });
 
+  const zammadAction = "./.github/actions/zammad-chromium";
+  const { jobs: zammadJobs } = parse(await read(".github/workflows/zammad-compatibility.yml"));
+  const browser = zammadJobs.compatibility.steps.find(step => step.uses === zammadAction);
+  assert.equal(browser.if, "matrix.part == 'browser'");
+  assert.deepEqual(seed.find(step => step.uses === zammadAction).with, { seed: "true" });
+  const { runs: { steps: zammadSteps } } = parse(await read(zammadAction + "/action.yml"));
+  const [pin, zammadRestore, zammadInstall, zammadSave] = zammadSteps;
+  assert.match(pin.run, /require\('@playwright\/test\/package\.json'\)\.version/u);
+  assert(zammadRestore.with.key.includes("steps.playwright.outputs.version"));
+  assert.equal(zammadInstall.if, onMiss);
+  assert.equal(zammadInstall.run, "pnpm exec playwright install --only-shell chromium");
+  assert.match(zammadSave.if, /github\.event_name == 'push'.*refs\/heads\/main/u);
+  assert.deepEqual(zammadSave.with, {
+    path: zammadRestore.with.path, key: "${{ steps.chromium-cache.outputs.cache-primary-key }}",
+  });
+
   for (const [id, job] of Object.entries(jobs)) {
     for (const step of job.steps ?? []) {
       if (!step.with?.path?.includes(".wrangler/ci-chromium")) continue;
@@ -2384,8 +2402,27 @@ test("PR image results gate affected changes while the merge queue requires the 
   const imageBuilder = images.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   const publisherBuilder = branch.publish.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   assert.equal(imageBuilder.uses, publisherBuilder.uses);
-  assert.equal(imageBuilder.with.version, publisherBuilder.with.version);
-  assert.equal(imageBuilder.with["cache-binary"], true);
+  const buildxCache = "./.github/actions/ci-buildx";
+  const { runs: { steps: buildxSteps } } = parse(await read(buildxCache + "/action.yml"));
+  const [pin, restore, prepare, save] = buildxSteps;
+  assert(pin.run.includes("version=" + publisherBuilder.with.version));
+  assert.match(pin.run, /sha256=[a-f0-9]{64}/u);
+  assert.match(restore.uses, /^actions\/cache\/restore@[a-f0-9]{40}$/u);
+  assert.match(restore.with.key, /steps\.pin\.outputs\.version.*steps\.pin\.outputs\.sha256/u);
+  assert.match(prepare.run, /prepare-buildx-cache\.sh --hosted --install/u);
+  assert.match(save.if, /github\.event_name == 'push'.*refs\/heads\/main/u);
+  assert.deepEqual(save.with, {
+    path: restore.with.path, key: "${{ steps.buildx-cache.outputs.cache-primary-key }}",
+  });
+  assert.deepEqual(images.steps[images.steps.indexOf(imageBuilder) - 1],
+    { if: imageBuilder.if, uses: buildxCache });
+  assert(jobs["seed-tool-downloads"].steps.some(step => step.uses === buildxCache && step.with.seed === "true"));
+  const { runs: { steps: zammadBuild } } = parse(await read(".github/actions/zammad-compat-image/action.yml"));
+  const zammadBuilder = zammadBuild.findIndex(step => step.uses?.startsWith("docker/setup-buildx-action@"));
+  assert.deepEqual(zammadBuild[zammadBuilder - 1], { if: zammadBuild[zammadBuilder].if, uses: buildxCache });
+  assert.equal(zammadBuild[zammadBuilder].with.version, undefined);
+  assert.equal(imageBuilder.with.version, undefined);
+  assert.equal(imageBuilder.with["cache-binary"], false);
   assert.equal(publisherBuilder.with["cache-binary"], false);
   assert.equal(imageBuilder.with.cleanup, false);
   assert.equal(images["continue-on-error"], undefined);
@@ -2822,6 +2859,10 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     ["tests/simulation-portal-reply-browser.test.mjs", true],
     ["tests/zammad-sidebar-component-harness.test.mjs", true],
     [".github/actions/zammad-compat-image/action.yml", true],
+    [".github/actions/zammad-chromium/action.yml", true],
+    [".github/actions/ci-buildx/action.yml", true],
+    ["scripts/release/prepare-buildx-cache.sh", true],
+    ["scripts/release/fetch-verified-asset.sh", true],
     ["tests/support/ci-fixture-network.mjs", true],
     [".github/workflows/zammad-compatibility.yml", true],
     [".github/workflows/ci.yml", false],
