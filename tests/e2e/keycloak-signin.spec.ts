@@ -279,5 +279,5 @@ test('native password recovery delivers one reset link and signs in with the new
       && url.searchParams.get('state') === 'recovery-completed-signin';
   });
   await page.locator('#kc-login').click();
-  expect((await authorization).status()).toBe(418);
+  expect((await authorization).status()).toBe(200);
 });
