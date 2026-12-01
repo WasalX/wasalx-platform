@@ -751,7 +751,7 @@ export function createCandidatePlan(catalog, compose) {
   return plan;
 }
 
-function commandStderrTail(stderr, environment) {
+export function commandStderrTail(stderr, environment) {
   if (!stderr) return "";
   const source = stripVTControlCharacters(stderr);
   const values = Object.values(environment ?? process.env).filter(Boolean)
