@@ -17,8 +17,8 @@ const results = [];
 const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 const story = (surface, locale) => `${base}/iframe.html?id=product-administration--${surface === "teams" ? "support-teams" : surface === "settings" ? "mailbox-settings" : "mailbox-administration"}-${locale === "ar" ? "arabic" : "english"}`;
 
-async function setup(surface, locale, configure, viewport = { width: 1440, height: 1000 }) {
-  const context = await trace.newContext({ viewport });
+async function setup(surface, locale, configure, viewport = { width: 1440, height: 1000 }, timezoneId) {
+  const context = await trace.newContext({ viewport, timezoneId });
   const page = await context.newPage(), fixture = adminFixture();
   configure?.(fixture);
   await fixture.install(page);
@@ -372,7 +372,23 @@ async function mailboxJourney(surface, locale) {
   await trace.closeContext(test.context);
 }
 
+async function mailboxVerificationTime() {
+  const verifiedAt = "2026-11-28T23:30:00.000Z";
+  const timezoneId = "America/New_York";
+  const test = await setup("settings", "en", fixture => {
+    Object.assign(fixture.mailboxes[0], { verification: "VERIFIED", verification_completed_at: verifiedAt });
+  }, { width: 390, height: 844 }, timezoneId);
+  const { page, t } = test;
+  const row = page.getByRole("listitem").filter({ hasText: "support@example.invalid" });
+  await expect(row.getByText(t("mailboxes.verification.VERIFIED"), { exact: true })).toBeVisible();
+  const localized = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: timezoneId })
+    .format(new Date(verifiedAt));
+  await expect(row.locator('time[datetime="' + verifiedAt + '"]')).toHaveText(localized);
+  await trace.closeContext(test.context);
+}
+
 try {
+  await mailboxVerificationTime();
   for (const locale of ["en", "ar"]) {
     await teamsListRecovery(locale);
     await teamsJourney(locale);
