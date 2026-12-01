@@ -152,7 +152,7 @@ class NativeHostTests(unittest.TestCase):
                     "private": lambda path: path,
                     "run_path": lambda path: seal,
                     "verified_packet": lambda *args: self.packet,
-                    "guest_env_digest": lambda identity: "b" * 64,
+                    "guest_env_digest": lambda *_: "b" * 64,
                     "command": native,
                 },
             ),
@@ -186,6 +186,37 @@ class NativeHostTests(unittest.TestCase):
                 scope["recovery_needs_lease"](self.packet, seal)
             record.touch()
             self.assertTrue(scope["recovery_needs_lease"](self.packet, seal))
+
+    def test_unstarted_recovery_refuses_invalid_environment_without_lock(self):
+        scope = run_path(str(self.entry("native-driver.py")))["run"].__globals__
+        seal = {
+            "checkout_env": lambda _work: {"PATH": "/usr/bin"},
+            "NODE_BIN": "/node",
+            "RENDER": {"load_identity": lambda _path: {}},
+        }
+
+        def no_lock(*_args, **_options):
+            self.fail("Unstarted recovery reached a shared command")
+
+        def refuse(*_):
+            raise scope["EnvironmentRefused"]()
+
+        with (
+            patch.dict(
+                scope,
+                {
+                    "candidate": lambda _work: ({}, b"", b""),
+                    "custody": lambda *_: None,
+                    "run_path": lambda _path: seal,
+                    "private": lambda path: path,
+                    "guest_env_digest": refuse,
+                    "command": no_lock,
+                    "unstarted_recovery": no_lock,
+                },
+            ),
+            self.assertRaises(scope["EnvironmentRefused"]),
+        ):
+            scope["run"]("recover", self.packet.parent / "unsealed")
 
     def test_manual_environment_uses_the_sealed_guest_and_validator(self):
         scope = run_path(str(self.entry("native-driver.py")))[
@@ -550,20 +581,27 @@ stat() { echo directory:0:700; }
 grep() { [[ "${*: -1}" == /proc/self/cgroup ]]; }
 lease_runtime() { echo "$FIXTURE_RUNTIME"; }
 systemctl() { echo "$FIXTURE_UNIT_STATE"; }
-dev_step_flock() { :; }
+dev_step_flock() { touch "$STATE/flock-attempt"; }
+environment_check() {
+  if [[ "$FIXTURE_ENVIRONMENT" == refused ]]; then
+    echo DEV_DEPLOY_ENV_REFUSED
+    return 75
+  fi
+}
 hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
 """
         seams = {
             'source "$STATE/host.env"': 'source "$STATE/host.env"\nENGINE_FREE=/bin/true',
             'source "$STATE/dev-step-lock.sh"': ":",
             '/usr/bin/python3 -I -B "$STATE/host-maintenance.py" lease-runtime': "lease_runtime",
+            '/usr/bin/python3 -I -B "$STATE/native-driver.py" --check-environment': "environment_check",
         }
         for before, after in seams.items():
             self.assertIn(before, source)
             source = source.replace(before, after)
         (self.packet / "native-started").touch()
 
-        def run(program, args, runtime, unit_state):
+        def run(program, args, runtime, unit_state, environment="valid"):
             return self.shell_entry(
                 prelude + program,
                 args[0],
@@ -571,7 +609,11 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                 "a" * 40,
                 *args[1:],
                 env=env
-                | {"FIXTURE_RUNTIME": runtime, "FIXTURE_UNIT_STATE": unit_state},
+                | {
+                    "FIXTURE_RUNTIME": runtime,
+                    "FIXTURE_UNIT_STATE": unit_state,
+                    "FIXTURE_ENVIRONMENT": environment,
+                },
             )
 
         self.assertEqual(
@@ -582,6 +624,14 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
             run(source, ["recover", "--lease"], "60", "inactive").stdout.strip(),
             "FIXTURE_STEP_CLAIMED",
         )
+        marker = self.packet / "flock-attempt"
+        marker.unlink()
+        for args in (["install"], ["install", "--lease"]):
+            with self.subTest(environment_refusal=args):
+                refused = run(source, args, "60", "inactive", "refused")
+                self.assertEqual((refused.returncode, refused.stdout), (22, ""))
+                self.assertFalse(marker.exists())
+
         for token, before, after, args, runtime, unit_state in (
             (
                 "HOLD_LEASE_RUNTIME",

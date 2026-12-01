@@ -100,7 +100,7 @@ def candidate(work):
     return offer, raw, manifest
 
 
-def guest_command(identity, script, *, lock_env=None):
+def guest_command(identity, script):
     argv = [
         "ssh",
         "-n",
@@ -126,40 +126,27 @@ def guest_command(identity, script, *, lock_env=None):
         f"{identity['guest_user']}@{identity['guest_address']}",
         f'test "$(hostname)" = {shlex.quote(identity["expected_hostname"])} && {script}',
     ]
-    if lock_env is not None:
-        argv = [
-            "/bin/bash",
-            "-c",
-            'source "$1"; shift; dev_step_flock; dev_step_record check && exec "$@"',
-            "dev-readback",
-            TOOLS / "templates/dev-step-lock.sh",
-            *argv,
-        ]
-    return command(
-        argv, 60, env=lock_env, stdout=subprocess.PIPE, check=True
-    ).stdout.decode("ascii")
+    return command(argv, 60, stdout=subprocess.PIPE, check=True).stdout.decode("ascii")
 
 
-def guest_env_digest(identity, validator=None):
+def guest_env_digest(identity, validator):
     path = shlex.quote(identity["original_env"])
     digest = f"sudo -n sha256sum -- {path}"
-    script = digest
-    if validator is not None:
-        payload = b64encode(validator.read_bytes()).decode("ascii")
-        program = (
-            "const {checkFullEnvironmentFile} = await import("
-            f"'data:text/javascript;base64,{payload}'); "
-            "if (!checkFullEnvironmentFile(process.argv[1])) process.exitCode = 1;"
-        )
-        check = (
-            "sudo -n /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C "
-            "timeout -k 2s 10s node --input-type=module --eval "
-            f"{shlex.quote(program)} -- {path}"
-        )
-        script = (
-            f"before=$({digest}) && {check} >&2 && after=$({digest}) && "
-            'test "$before" = "$after" && printf "%s\\n" "$after"'
-        )
+    payload = b64encode(validator.read_bytes()).decode("ascii")
+    program = (
+        "const {checkFullEnvironmentFile} = await import("
+        f"'data:text/javascript;base64,{payload}'); "
+        "if (!checkFullEnvironmentFile(process.argv[1])) process.exitCode = 1;"
+    )
+    check = (
+        "sudo -n /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C "
+        "timeout -k 2s 10s node --input-type=module --eval "
+        f"{shlex.quote(program)} -- {path}"
+    )
+    script = (
+        f"before=$({digest}) && {check} >&2 && after=$({digest}) && "
+        'test "$before" = "$after" && printf "%s\\n" "$after"'
+    )
     try:
         line = guest_command(identity, script)
     except subprocess.SubprocessError as error:
@@ -168,6 +155,11 @@ def guest_env_digest(identity, validator=None):
     if not re.fullmatch(r"[0-9a-f]{64}", digest) or name != identity["original_env"]:
         raise EnvironmentRefused()
     return digest
+
+
+def check_environment(packet, validator):
+    if guest_env_digest(packet["identity"], validator) != packet["run"]["env_sha256"]:
+        raise EnvironmentRefused()
 
 
 def check_manual_environment(host):
@@ -180,20 +172,10 @@ def check_manual_environment(host):
         and sums.splitlines().count(expected) == 1,
         "HOLD_DEV_DRIVER_SEAL",
     )
-    packet = json.loads(raw)
-    digest = guest_env_digest(
-        packet["identity"], private(host / "preflight-full-env.mjs")
-    )
-    if digest != packet["run"]["env_sha256"]:
-        raise EnvironmentRefused()
+    check_environment(json.loads(raw), private(host / "preflight-full-env.mjs"))
 
 
-def unstarted_recovery(seal, previous, env):
-    render = seal["RENDER"]
-    identity = render["load_identity"](private(CONFIG / "guest-identity.packet.json"))
-    host = json.loads(private(CONFIG / "host-identity.json").read_bytes())
-    lock = host["DEV_STEP_LOCK"]
-    require(render["absolute_path"](lock), "HOLD_DEV_DRIVER_LOCK")
+def unstarted_recovery(render, identity, previous):
     scripts = render["render_guest_checks"](identity)
     commands = []
     for name in ("guard-closed.py", "old-held-readback.py"):
@@ -202,15 +184,7 @@ def unstarted_recovery(seal, previous, env):
             f"printf %s '{payload}' | base64 -d | "
             f"sudo -n env EXPECTED_DEV_COMMIT={previous} /usr/bin/python3 -I -B -",
         )
-    guest_command(
-        identity,
-        " && ".join(commands),
-        lock_env=env
-        | {
-            "DEV_STEP_LOCK": lock,
-            "DEV_STEP_RECORD": seal["HOST"]["dev_step_record_path"](host),
-        },
-    )
+    guest_command(identity, " && ".join(commands))
     return LEASE_RECEIPTS["recover", 21]
 
 
@@ -400,6 +374,8 @@ def prepare(work, offer, raw, manifest, seal, env):
     (job / "original-dropin.conf").write_bytes(dropin.read_bytes())
     profile = job / "host-identity.json"
     profile.write_bytes(evidence["json_bytes"](identity))
+    if guest_env_digest(guest_identity, candidate_validator) != env_digest:
+        raise EnvironmentRefused()
     command(
         [
             "/bin/bash",
@@ -525,26 +501,34 @@ def run(action, work):
     env["PATH"] = f"{run_path(str(deploy))['NODE_BIN']}:{env['PATH']}"
     if not os.path.lexists(work / "sealed"):
         if action == "recover":
-            return unstarted_recovery(seal, offer["previousCommit"], env)
+            render = seal["RENDER"]
+            identity = render["load_identity"](
+                private(CONFIG / "guest-identity.packet.json")
+            )
+            guest_env_digest(identity, TOOLS.parent.parent / FULL_ENV)
+            return unstarted_recovery(render, identity, offer["previousCommit"])
         try:
             prepare(work, offer, raw, manifest, seal, env)
         except seal["DISK"]["Hold"] as error:
             raise Hold("HOLD_DEV_DRIVER_GENERATION") from error
     host = verified_packet(work, offer, raw, seal)
-    if action == "prepare":
-        return "DEV_DEPLOY_PREPARED"
-    if action == "install":
+    if action in ("prepare", "install") or not recovery_needs_lease(host, seal):
         guest = json.loads(private(work / "sealed/guest/packet.json").read_bytes())
-        if guest_env_digest(guest["identity"]) != guest["run"]["env_sha256"]:
-            raise EnvironmentRefused()
-    elif not recovery_needs_lease(host, seal):
-        return unstarted_recovery(seal, offer["previousCommit"], env)
+        check_environment(guest, private(host / "preflight-full-env.mjs"))
+        if action == "prepare":
+            return "DEV_DEPLOY_PREPARED"
+        if action == "recover":
+            return unstarted_recovery(
+                seal["RENDER"], guest["identity"], offer["previousCommit"]
+            )
     result = command(
         ["/bin/bash", host / "native-cycle.sh", action, host, offer["previousCommit"]],
         MAX_LEASE + 1800,
         env=env,
         stdout=sys.stderr,
     ).returncode
+    if action == "install" and result == 22:
+        raise EnvironmentRefused()
     receipt = LEASE_RECEIPTS.get((action, result))
     require(receipt, "HOLD_DEV_DRIVER_LEASE")
     return receipt

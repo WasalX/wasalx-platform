@@ -232,9 +232,7 @@ class MainDeploymentTests(unittest.TestCase):
         events = []
         probes = []
 
-        def guest_command(_identity, script, *, lock_env=None):
-            if lock_env is not None:
-                events.append("recovery-lock")
+        def guest_command(_identity, script):
             if "--input-type=module" in script:
                 probes.append("validate")
             search = shlex.quote(
@@ -253,9 +251,14 @@ class MainDeploymentTests(unittest.TestCase):
             source = work / "source"
             path = source / render.ENV_VALIDATOR
             path.parent.mkdir(parents=True)
-            path.write_bytes(
-                validator.read_bytes() + b"\n// candidate validator fixture\n"
-            )
+            data = validator.read_bytes()
+            if phase == "candidate":
+                data = data.replace(
+                    b"const invalid = new Set();",
+                    b'const invalid = new Set(["D1_FIXTURE_REQUIRED"]);',
+                )
+                self.assertNotEqual(data, validator.read_bytes())
+            path.write_bytes(data + b"\n// candidate validator fixture\n")
             events.append("checkout")
             return source
 
@@ -270,6 +273,11 @@ class MainDeploymentTests(unittest.TestCase):
                 )
                 packet = work / "sealed/guest"
                 packet.mkdir(parents=True)
+                host = work / "sealed/host"
+                host.mkdir()
+                (host / "preflight-full-env.mjs").write_bytes(
+                    (work / "source" / render.ENV_VALIDATOR).read_bytes()
+                )
                 (packet / "packet.json").write_text(
                     json.dumps(
                         {
@@ -280,6 +288,8 @@ class MainDeploymentTests(unittest.TestCase):
                         }
                     )
                 )
+                if phase == "journal":
+                    write_settings(False)
             else:
                 self.assertTrue(self.subject.active.is_file())
                 self.assertEqual(Path(args[1]).name, "native-cycle.sh")
@@ -287,8 +297,29 @@ class MainDeploymentTests(unittest.TestCase):
                 events.append("native-dispatch")
             return subprocess.CompletedProcess(args, 0)
 
+        def write_settings(complete):
+            env_file.write_text(
+                "".join(
+                    f"{key}={value}\n"
+                    for key, value in settings.items()
+                    if complete
+                    or key
+                    not in (
+                        "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST",
+                        "WASALX_KEYCLOAK_PASSWORD_RESET_ENABLED",
+                    )
+                )
+            )
+
+        def image_archive(*_):
+            events.append("image-preparation")
+            if phase == "images":
+                write_settings(False)
+
         def call_driver(args, *_):
             events.append(args[1])
+            if phase == "lease" and args[1] == "install":
+                write_settings(False)
             argv = [args[1], str(args[2]), *args[3:]]
             previous = os.umask(0o077)
             try:
@@ -302,6 +333,9 @@ class MainDeploymentTests(unittest.TestCase):
                 os.umask(previous)
             raw = output.getvalue().encode()
             if status:
+                self.assertEqual(
+                    (status, raw.strip()), (75, self.module["ENV_REFUSED"])
+                )
                 raise subprocess.CalledProcessError(status, args, output=raw)
             return raw
 
@@ -317,7 +351,7 @@ class MainDeploymentTests(unittest.TestCase):
             "verify_source": lambda *_: None,
             "bind_active_generation": lambda *_: None,
             "sha256": lambda value: sha256(value).hexdigest(),
-            "DISK": {"Hold": driver["Hold"]},
+            "DISK": run_path(str(HERE / "templates/frozen-disk.py")),
         }
         with (
             patch.dict(
@@ -331,7 +365,7 @@ class MainDeploymentTests(unittest.TestCase):
                     "run_path": lambda _path: seal,
                     "guest_command": guest_command,
                     "checkout": checkout,
-                    "image_archive": lambda *_: events.append("image-preparation"),
+                    "image_archive": image_archive,
                     "command": native_command,
                     "verified_packet": lambda work, *_: work / "sealed/host",
                 },
@@ -346,45 +380,52 @@ class MainDeploymentTests(unittest.TestCase):
             ),
             redirect_stdout(io.StringIO()),
         ):
-            for complete in (False, True):
-                with self.subTest(complete=complete):
-                    env_file.write_text(
-                        "".join(
-                            f"{key}={value}\n"
-                            for key, value in settings.items()
-                            if complete
-                            or key
-                            not in (
-                                "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST",
-                                "WASALX_KEYCLOAK_PASSWORD_RESET_ENABLED",
-                            )
-                        )
-                    )
+            expected = {
+                "initial": (["prepare"], 1),
+                "candidate": (["prepare", "checkout"], 2),
+                "images": (["prepare", "checkout", "image-preparation"], 3),
+                "journal": (
+                    ["prepare", "checkout", "image-preparation", "seal-lock"],
+                    4,
+                ),
+                "lease": (
+                    [
+                        "prepare",
+                        "checkout",
+                        "image-preparation",
+                        "seal-lock",
+                        "install",
+                    ],
+                    5,
+                ),
+                "valid": (
+                    [
+                        "prepare",
+                        "checkout",
+                        "image-preparation",
+                        "seal-lock",
+                        "install",
+                        "native-dispatch",
+                    ],
+                    5,
+                ),
+            }
+            for phase, (order, probe_count) in expected.items():
+                with self.subTest(phase=phase):
+                    write_settings(phase != "initial")
                     events.clear()
                     probes.clear()
                     self.subject.tick()
                     self.assertFalse(self.subject.active.exists())
                     result = json.loads(self.receipt.read_bytes())["result"]
-                    if complete:
+                    if phase == "valid":
                         self.assertEqual(result, "DEPLOYED")
-                        self.assertEqual(
-                            events,
-                            [
-                                "prepare",
-                                "checkout",
-                                "image-preparation",
-                                "seal-lock",
-                                "install",
-                                "native-dispatch",
-                            ],
-                        )
-                        self.assertEqual(probes, ["validate", "validate"])
                     else:
                         self.assertEqual(result, "DEPLOY_FAILED")
-                        self.assertEqual(events, ["prepare"])
-                        self.assertEqual(probes, ["validate"])
                         self.assertFalse((self.state / self.identifier).exists())
                         self.receipt.unlink()
+                    self.assertEqual(events, order)
+                    self.assertEqual(probes, ["validate"] * probe_count)
 
     def test_gate_failure_never_invokes_installer(self):
         self.tick([], gate_ok=False).assert_not_called()
@@ -461,6 +502,16 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertEqual(
             json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED"
         )
+
+    def test_unstarted_recovery_environment_refusal_closes_active_journal(self):
+        candidate = {"id": self.identifier, "commit": COMMIT, "previousCommit": MOVED}
+        self.module["record"](self.subject.active, candidate)
+        recovered = self.tick([self.module["ENV_REFUSED"]])
+        recovered.assert_called_once_with("recover", candidate)
+        self.assertEqual(
+            json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED"
+        )
+        self.assertFalse(self.subject.active.exists())
 
     def test_persisted_deployment_finishes_before_new_discovery(self):
         candidate = {"id": self.identifier, "commit": COMMIT, "previousCommit": MOVED}
@@ -1997,6 +2048,69 @@ class SealTest(unittest.TestCase):
             "--env-sha256",
             "e" * 64,
         ]
+
+    def test_d1_environment_refusal_never_attempts_the_step_lock(self):
+        self.prepare()
+        trace = self.work / "lock-attempt"
+        kit = self.sealer.parent
+        runner = kit / "seal-d1.sh"
+        script = (HERE / runner.name).read_text()
+        boundary = "\ndev_step_flock\n"
+        self.assertEqual(script.count(boundary), 1)
+        runner.write_text(
+            script.replace(boundary, '\ntouch "$FIXTURE_LOCK_TRACE"\ndev_step_flock\n')
+        )
+        guest_path = self.args[self.args.index("--guest-identity") + 1]
+        guest = json.loads(guest_path.read_bytes())
+        invalid_environment = self.work / "env"
+        invalid_environment.touch()
+        guest["original_env"] = str(invalid_environment)
+        guest_path.write_text(json.dumps(guest))
+        bin_dir = self.work / "bin"
+        bin_dir.mkdir()
+        ssh = bin_dir / "ssh"
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        ssh.write_text(
+            "#!/usr/bin/python3 -IB\n"
+            "import os,sys\n"
+            "script = sys.argv[-1]\n"
+            'prefix = \'hostname() { printf %s "$FIXTURE_GUEST_HOSTNAME"; }; '
+            'sudo() { shift; "$@"; }; \'\n'
+            "script = script.replace('PATH=/usr/local/bin:/usr/bin:/bin', "
+            "os.environ['FIXTURE_NODE_PATH'])\n"
+            "os.execv('/bin/bash',['bash','-c',prefix+script])\n"
+        )
+        ssh.chmod(0o700)
+        result = subprocess.run(
+            [
+                "bash",
+                runner,
+                *self.args[4:-2],
+                "--seal-key",
+                self.key,
+                "--verified-sha256",
+                sha256(self.verified).hexdigest(),
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=os.environ
+            | {
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "DEV_STEP_LOCK": str(self.lock),
+                "FIXTURE_LOCK_TRACE": str(trace),
+                "FIXTURE_GUEST_HOSTNAME": guest["expected_hostname"],
+                "FIXTURE_NODE_PATH": shlex.quote(
+                    f"PATH={Path(node).parent}:/usr/local/bin:/usr/bin:/bin"
+                ),
+            },
+        )
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertIn("WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST", result.stderr)
+        self.assertFalse(trace.exists())
+        self.assertFalse(self.output.exists())
 
     def stage_checksums(self):
         (self.staging / "DEV-SHA256SUMS").write_text(

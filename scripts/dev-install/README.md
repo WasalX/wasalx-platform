@@ -122,8 +122,10 @@ driver and helpers.
 The driver takes `{prepare|install|recover} <candidate-directory> --target dev`.
 Preparation validates the existing dev environment before checkout, image pulls
 or the shared native step. It uses the same full environment preflight as the
-installer and revalidates if the candidate changes that validator. Install
-checks the sealed environment digest before starting the native lease. The
+installer and revalidates if the candidate changes that validator. It repeats
+validation before the seal lock and before the agent records active intent.
+The installer validates the sealed environment before the native lease and
+again before claiming the shared step. The
 signed guest checks still verify the environment at action time. The agent
 records a failed admission without opening a recovery journal or lease.
 
@@ -389,7 +391,8 @@ exits 0. Missing or invalid handback evidence prints
 `HOLD_DEV_STEP_HANDBACK` and exits 75. A terminal marker, owner exit or an
 old start time leaves the record in place.
 
-D1 uses the same path and treats a failed `flock -n "$DEV_STEP_LOCK" true` probe as busy.
+D1 uses the same path. Let `seal-d1.sh` validate the candidate environment
+before probing or taking the shared lock.
 The host provisions the dedicated root-owned mode-0755 directory and empty
 root-owned marker via `tmpfiles.d`. Steps open the marker read-only. Leave it
 in place between steps so every probe uses the same inode. Install
@@ -494,9 +497,11 @@ commit and tree. DEV uses the [non-production installer checks](../../docs/runbo
 ### Seal an admitted D1 candidate
 
 After authenticating the VERIFIED receipt and its chain, D1 stages the digest-pinned
-images and invokes the installed sealer. The report unit keeps its unprivileged account and configuration.
+images and invokes the installed D1 sealing entry. The report unit keeps its
+unprivileged account and configuration.
 Install the reviewed kit in a repository-shaped directory under `$KIT`.
-Keep `scripts/dev-install/seal-install.py`, `scripts/dev-install/render.py`,
+Keep `scripts/dev-install/seal-d1.sh`, `scripts/dev-install/seal-install.py`,
+`scripts/dev-install/render.py`,
 `scripts/dev-install/templates/`, and `scripts/release/compose-stage-config.json`
 relative to that root. Use the checkout or archive of the approved revision so
 the main-admission verifier and its repository-relative inputs stay together.
@@ -504,7 +509,7 @@ The replacement preflight uses up to four concurrent readers and a separate capt
 Refresh the installed kit after any change to `installer-stages.mjs` before unattended deploys resume.
 Give the D1 service the existing owner-only guest and host
 identity files, the pinned pull allowed-signers file, and a separate owner-only
-Ed25519 seal key. D1 supplies the private environment digest and its new run ID.
+Ed25519 seal key. D1 supplies its new run ID.
 Keep the files and rendered packets in private host storage.
 
 D1 passes a mode-0700 job directory containing:
@@ -513,18 +518,18 @@ D1 passes a mode-0700 job directory containing:
 - `staging/DEV-SHA256SUMS`, listing the admitted `images-manifest.json` in that directory. The sealer supplies the reviewed transfer and readbacks.
 - `original-dropin.conf`, bound to the original guest boot configuration.
 
-Run the sealer while retaining descriptor 7 on the canonical DEV step lock
-using `dev_step_flock` from the existing lock helper. The sealer checks that the
-lock is held and any previous DEV run has been resolved. Pass the exact
-candidate checkout in a mode-0700 directory and the verified receipt's SHA-256
-from D1 admission. The sealer also verifies the pull signature against the
-installed allowed-signers file before rendering.
+Export the canonical DEV step lock path from the host identity. Pass the exact
+candidate checkout in a mode-0700 directory and the verified receipt's SHA-256.
+The D1 entry authenticates the receipt and runs the candidate validator before
+opening the shared lock. It passes the validated environment digest
+to the sealer and retains the lock on descriptor 7. The sealer checks that the
+previous DEV run is resolved.
 
 ```sh
-python3 -I -B "$KIT/scripts/dev-install/seal-install.py" --job "$JOB" --source "$SOURCE" \
+bash "$KIT/scripts/dev-install/seal-d1.sh" --job "$JOB" --source "$SOURCE" \
   --guest-identity "$GUEST_IDENTITY" --host-identity "$HOST_IDENTITY" \
   --pull-allowed-signers "$PULL_ALLOWED_SIGNERS" \
-  --verified-sha256 "$VERIFIED_SHA256" --env-sha256 "$ENV_SHA256" \
+  --verified-sha256 "$VERIFIED_SHA256" \
   --run-id "$RUN_ID" --seal-key "$SEAL_KEY" --output "$PACKET"
 ```
 

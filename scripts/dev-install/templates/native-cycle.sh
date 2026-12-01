@@ -18,6 +18,17 @@ run="$(cat "$STATE/run-id")"
 export LEASE_UNIT="$LEASE_PREFIX-native-$action-$run.service"
 unset DEV_STEP_CLAIM
 
+install_environment() {
+  local receipt
+  if receipt=$(/usr/bin/python3 -I -B "$STATE/native-driver.py" --check-environment "$STATE" --target dev); then
+    return
+  fi
+  if [[ "$receipt" == DEV_DEPLOY_ENV_REFUSED ]]; then
+    exit 22
+  fi
+  exit 75
+}
+
 if [[ $# == 3 ]]; then
   "$ENGINE_FREE" "$ENGINE_RUN"
   runtime="$(/usr/bin/python3 -I -B "$STATE/host-maintenance.py" lease-runtime rollback)"
@@ -29,6 +40,9 @@ if [[ $# == 3 ]]; then
     echo HOLD_LEASE_RUNTIME
     exit 75
   }
+  if [[ "$action" == install ]]; then
+    install_environment
+  fi
   exec systemd-run --unit="$LEASE_UNIT" --wait --pipe --collect --quiet \
     -p CPUQuota=800% -p MemoryMax=8G -p MemorySwapMax=0 -p CPUWeight=10 -p IOWeight=10 \
     -p Nice=19 -p IOSchedulingClass=idle -p UMask=0077 -p RuntimeMaxSec="$runtime" \
@@ -37,6 +51,9 @@ if [[ $# == 3 ]]; then
 fi
 [[ $# == 4 && "$4" == --lease ]]
 grep -Fqx "0::/system.slice/$LEASE_UNIT" /proc/self/cgroup
+if [[ "$action" == install ]]; then
+  install_environment
+fi
 dev_step_flock
 if [[ "$action" == install ]]; then
   test ! -e "$STATE/native-started" && test ! -L "$STATE/native-started" ||
