@@ -2231,13 +2231,13 @@ test("main pushes only publish and seed caches", async () => {
   ]);
   const lint = "pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache";
   const prepare = jobs["workflow-lint"].steps.find(step => step.name === "Prepare pinned workflow lint tools");
-  const java = seed.steps.find(step => step.name === "Prepare pinned Java source-hook jars");
+  const prepareSourceTools = seed.steps.find(step => step.name === "Prepare pinned source-hook tools");
   const sourceRuntime = seed.steps.find(step => step.id === "source-hook-runtime");
   const sourceInstall = seed.steps.find(step => step.name === "Install source hook environments");
   const playwrightVersion = jobs.storybook.steps.find(step => step.id === "playwright-version");
   const chromiumInstall = jobs.storybook.steps.find(step => step.name === "Install Playwright Chromium");
   assert.deepEqual(seed.steps.flatMap(step => step.run ?? []), [
-    prepare.run, sourceRuntime.run, sourceInstall.run, java.run, lint, playwrightVersion.run, chromiumInstall.run,
+    prepare.run, sourceRuntime.run, sourceInstall.run, prepareSourceTools.run, lint, playwrightVersion.run, chromiumInstall.run,
   ]);
   const eslintSave = seed.steps.find(step => step.uses?.startsWith("actions/cache/save@")
     && step.with.path === ".git/hosted-eslint-cache");
@@ -3128,7 +3128,7 @@ test("source hook environments use the same runtime-specific key and save only o
   assert.match(lintRestore.uses, /^actions\/cache\/restore@/u);
   assert.equal(lintRestore.uses, seedRestore.uses);
   assert.deepEqual(lintRestore.with, seedRestore.with);
-  assert.equal(lintRestore.with.key, "pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml') }}");
+  assert.equal(lintRestore.with.key, "pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh') }}");
   assert.deepEqual(lintRestore.with.path.trim().split("\n"), ["~/.cache/pre-commit", ".git/source-hook-pipx"]);
   assert.equal(lintRestore.with["restore-keys"], undefined);
   assert(!checks.some(step => step.uses?.startsWith("actions/cache/save@") && step.with?.path === lintRestore.with.path));
@@ -3138,10 +3138,23 @@ test("source hook environments use the same runtime-specific key and save only o
   assert.equal(install.if, "steps.source-hooks-cache.outputs.cache-hit != 'true'");
   assert.match(install.run, /pipx run --python python3 .* pre-commit install-hooks/u);
   assert.equal(save.if, install.if);
-  const java = seed.find(step => step.name === "Prepare pinned Java source-hook jars");
-  assert(seed.indexOf(seedRestore) < seed.indexOf(install) && seed.indexOf(install) < seed.indexOf(java) && seed.indexOf(java) < seed.indexOf(save));
-  assert.match(java.run, /safe_load_file\("\.pre-commit-config\.yaml"\)/u);
-  assert.match(java.run, /bash \.github\/run-source-style-java\.sh "\$url" "\$digest" --prefetch/u);
+  const prepareSourceTools = seed.find(step => step.name === "Prepare pinned source-hook tools");
+  assert(seed.indexOf(seedRestore) < seed.indexOf(install) && seed.indexOf(install) < seed.indexOf(prepareSourceTools) && seed.indexOf(prepareSourceTools) < seed.indexOf(save));
+  assert.match(prepareSourceTools.run, /safe_load_file\("\.pre-commit-config\.yaml"\)/u);
+  assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-java\.sh "\$url" "\$digest" --prefetch/u);
+  assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-shfmt\.sh --prefetch/u);
+  const hookConfig = parse(await read(".pre-commit-config.yaml"));
+  const localHooks = hookConfig.repos.find(repo => repo.repo === "local").hooks;
+  const shfmt = localHooks.find(hook => hook.id === "shfmt");
+  const shellcheck = localHooks.find(hook => hook.id === "shellcheck");
+  assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-shellcheck\.sh --prefetch/u);
+  assert.deepEqual(shellcheck.types, ["shell"]);
+  assert.equal(shellcheck.require_serial, true);
+  assert.match(await read(".github/run-source-style-shellcheck.sh"), /fetch-verified-asset\.sh --cache/u);
+  assert.deepEqual(shfmt.args, ["--diff", "--indent", "2"]);
+  assert.deepEqual(shfmt.types, ["shell"]);
+  assert.deepEqual(shfmt.exclude_types, ["csh", "tcsh", "zsh"]);
+  assert.match(await read(".github/run-source-style-shfmt.sh"), /fetch-verified-asset\.sh --cache/u);
   for (const name of ["Check source style", "Prove Java, Dockerfile and YAML source hooks"]) {
     assert.equal(checks.find(step => step.name === name).env.PIPX_HOME, install.env.PIPX_HOME);
   }

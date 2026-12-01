@@ -52,7 +52,7 @@ if [[ -z "$mirror" ]] || ! mirror_status=$(curl --proto '=http,https' --max-redi
     # GitHub asset redirects can return 618, outside curl's transient status list.
     [[ "$http_status" == 618 ]] || exit 1
     sleep 2
-    curl "${upstream_args[@]}" "$url" || exit 1
+    curl "${upstream_args[@]}" --header 'Cache-Control: no-cache' "$url" || exit 1
   fi
 fi
 actual=$(verified_asset_sha256 "$pending")

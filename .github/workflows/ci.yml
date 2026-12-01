@@ -571,7 +571,7 @@ jobs:
           path: &source-hook-cache-path |
             ~/.cache/pre-commit
             .git/source-hook-pipx
-          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml') }}
+          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh') }}
       - name: Check source style
         if: matrix.mode == 'lint'
         shell: bash
@@ -602,6 +602,10 @@ jobs:
           printf 'FROM busybox\n' > "$proof/bad/Dockerfile.fixture"
           printf 'enabled: true\n' > "$proof/good/fixture.yaml"
           printf 'enabled:    true\n' > "$proof/bad/fixture.yaml"
+          printf '#!/usr/bin/env bash\nif true; then\n  echo ok\nfi\n' > "$proof/good/fixture.sh"
+          printf '#!/usr/bin/env bash\nif true; then\n echo ok\nfi\n' > "$proof/bad/fixture.sh"
+          printf "#!/usr/bin/env bash\necho \"\$1\"\n" > "$proof/good/shellcheck.sh"
+          printf "#!/usr/bin/env bash\necho \$1\n" > "$proof/bad/shellcheck.sh"
 
           pre_commit=(pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit run --color never)
           prove_hook() {
@@ -618,6 +622,8 @@ jobs:
           prove_hook java-lint Fixture.java Unused.java UnusedImports
           prove_hook hadolint Dockerfile.fixture Dockerfile.fixture DL3006
           prove_hook prettier fixture.yaml fixture.yaml 'Code style issues found'
+          prove_hook shfmt fixture.sh fixture.sh '---'
+          prove_hook shellcheck shellcheck.sh shellcheck.sh SC2086
       - name: Report pull request size
         if: github.event_name == 'pull_request' && matrix.mode == 'lint'
         continue-on-error: true
@@ -694,7 +700,7 @@ jobs:
         env:
           PIPX_HOME: *source-hook-pipx
         run: pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit install-hooks
-      - name: Prepare pinned Java source-hook jars
+      - name: Prepare pinned source-hook tools
         run: |
           pins=$(ruby -ryaml -e '
             hooks = YAML.safe_load_file(".pre-commit-config.yaml").fetch("repos").flat_map { |repo| repo.fetch("hooks") }
@@ -705,6 +711,8 @@ jobs:
           while IFS=$'\t' read -r url digest; do
             bash .github/run-source-style-java.sh "$url" "$digest" --prefetch
           done <<< "$pins"
+          bash .github/run-source-style-shellcheck.sh --prefetch
+          bash .github/run-source-style-shfmt.sh --prefetch
       - name: Save source hook environments
         if: steps.source-hooks-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
