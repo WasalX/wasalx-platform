@@ -39,7 +39,9 @@ def approved_release(run_id, reviewer_id):
         or not TAG.fullmatch(tag)
         or not COMMIT.fullmatch(commit)
     ):
-        raise ValueError("Expected a successful production authorization for a stable tag")
+        raise ValueError(
+            "Expected a successful production authorization for a stable tag"
+        )
     if not any(
         approval["state"] == "approved"
         and approval["user"]["id"] == reviewer_id
@@ -53,7 +55,9 @@ def approved_release(run_id, reviewer_id):
 def private_path(path):
     info = path.stat()
     if info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise ValueError("Production configuration and state must be private to the operator")
+        raise ValueError(
+            "Production configuration and state must be private to the operator"
+        )
     return path
 
 
@@ -79,13 +83,20 @@ class Host:
                 for argv in self.steps.values()
             )
         ):
-            raise ValueError("Invalid production disk, host steps or timeout configuration")
+            raise ValueError(
+                "Invalid production disk, host steps or timeout configuration"
+            )
 
     def load(self):
         if self.file.exists():
             self.state = json.loads(private_path(self.file).read_bytes())
         else:
-            self.state = {"lastRun": 0, "active": None, "rollback": None, "snapshots": []}
+            self.state = {
+                "lastRun": 0,
+                "active": None,
+                "rollback": None,
+                "snapshots": [],
+            }
         for row in self.state["snapshots"]:
             self.check_snapshot(row["snapshot"], row["snapshot"]["id"])
 
@@ -112,6 +123,11 @@ class Host:
             text=True,
             timeout=self.timeout,
             check=False,
+            env={
+                key: value
+                for key, value in os.environ.items()
+                if key not in {"GH_TOKEN", "GITHUB_TOKEN"}
+            },
         )
         if result.returncode:
             raise ValueError(f"Production host step {name} failed")
@@ -146,7 +162,9 @@ class Host:
     def verify(self, snapshot):
         inspected = self.step("verify", snapshot, evidence=True)
         if inspected != snapshot:
-            raise ValueError("Production snapshot integrity or identity could not be verified")
+            raise ValueError(
+                "Production snapshot integrity or identity could not be verified"
+            )
 
     def prune(self):
         while len(self.state["snapshots"]) > 2:
@@ -159,13 +177,17 @@ class Host:
 
     def deploy(self, run_id, tag, manifest):
         if self.state["active"] is not None:
-            raise ValueError("Restore and verify the interrupted production deployment first")
+            raise ValueError(
+                "Restore and verify the interrupted production deployment first"
+            )
         if run_id <= self.state["lastRun"]:
             raise ValueError("Production authorization was already used or superseded")
         previous = self.health()
         identity = {
             "commit": manifest["commit"],
-            "images": sorted(row["pullReference"] for row in manifest["images"].values()),
+            "images": sorted(
+                row["pullReference"] for row in manifest["images"].values()
+            ),
         }
         snapshot_id = f"release-{run_id}"
         snapshot = self.step(
@@ -183,7 +205,9 @@ class Host:
             self.health(identity)
         except (ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError):
             self.rollback()
-            raise ValueError("Production replacement failed and the previous release was restored") from None
+            raise ValueError(
+                "Production replacement failed and the previous release was restored"
+            ) from None
 
         self.state.update(active=None, rollback=row)
         self.save()
@@ -223,19 +247,35 @@ def main():
                 return
             reviewer = config["reviewer_id"]
             if type(reviewer) is not int or reviewer <= 0 or args.run <= 0:
-                raise ValueError("A production owner and authorization run are required")
+                raise ValueError(
+                    "A production owner and authorization run are required"
+                )
             tag, commit = approved_release(args.run, reviewer)
             with tempfile.TemporaryDirectory() as directory:
                 subprocess.run(
-                    ["bash", "scripts/release/admit-production.sh", tag, commit, directory],
+                    [
+                        "bash",
+                        "scripts/release/admit-production.sh",
+                        tag,
+                        commit,
+                        directory,
+                    ],
                     cwd=ROOT,
                     env=dict(os.environ, GITHUB_REPOSITORY=REPO),
                     check=True,
                     timeout=120,
                 )
-                manifest = json.loads((Path(directory) / "images-manifest.json").read_bytes())
+                manifest = json.loads(
+                    (Path(directory) / "images-manifest.json").read_bytes()
+                )
                 host.deploy(args.run, tag, manifest)
-    except (ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError) as error:
+    except (
+        ValueError,
+        OSError,
+        TypeError,
+        KeyError,
+        subprocess.SubprocessError,
+    ) as error:
         parser.exit(1, f"Production operation stopped: {error}\n")
 
 

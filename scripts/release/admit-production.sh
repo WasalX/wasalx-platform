@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# shellcheck source=scripts/release/image-manifest.sh
+# shellcheck source=/dev/null
 source "$(dirname "$0")/image-manifest.sh"
 
 tag=$1 commit=$2 directory=$3
@@ -60,14 +60,14 @@ record=$(gh api --paginate --slurp --method GET "$endpoint/deployments" -f sha="
   echo 'No healthy unattended dev deployment for the release commit' >&2
   exit 1
 }
-receipt_id=$(jq -er .payload.receipt_id <<< "$record")
-payload=$(jq -c '.payload | del(.receipt_id)' <<< "$record")
+receipt_id=$(jq -er .payload.receipt_id <<<"$record")
+payload=$(jq -c '.payload | del(.receipt_id)' <<<"$record")
 receipt=$(validate_dev_receipt "$commit" "$receipt_id" "$payload")
-jq -e --argjson images "$images" '(.images | sort) == $images' <<< "$receipt" >/dev/null || {
+jq -e --argjson images "$images" '(.images | sort) == $images' <<<"$receipt" >/dev/null || {
   echo 'Verified dev image digests differ from the published release' >&2
   exit 1
 }
-deployment=$(jq -er .id <<< "$record")
+deployment=$(jq -er .id <<<"$record")
 gh api --paginate --slurp "$endpoint/deployments/$deployment/statuses" |
   jq -e '
     add | map(select(.state != "inactive")) | first

@@ -60,8 +60,8 @@ approves its `prod` job in GitHub. A successful workflow authorizes the host to
 apply the release. The host records deployment and rollback outcomes separately.
 
 Supply the production kit with private configuration and a short-lived GitHub
-Actions read credential, as with dev. Run the reviewed kit from outside the
-disk being replaced. Set `state_dir` to an existing private directory on that
+credential with read access to Actions, contents and deployments. Run the
+reviewed kit from outside the disk being replaced. Set `state_dir` to an existing private directory on that
 same durable control side of the disk boundary. The config also specifies
 `disk_id`, the GitHub account ID for `reviewer_id`, `step_timeout_seconds`, and
 `steps` as named absolute command argument arrays. The kit passes each step one

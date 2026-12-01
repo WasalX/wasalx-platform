@@ -110,7 +110,9 @@ bash scripts/release/admit-production.sh "$FIXTURE_TAG" "$FIXTURE_COMMIT" "$1"
             with self.subTest(options=options):
                 result = self.admit(**options)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertRegex(result.stderr, "No healthy unattended|successful health status")
+                self.assertRegex(
+                    result.stderr, "No healthy unattended|successful health status"
+                )
 
     def test_refuses_digest_mismatch(self):
         result = self.admit(image="ghcr.io/wasalx/portal@sha256:" + "d" * 64)
@@ -139,7 +141,11 @@ bash scripts/release/admit-production.sh "$FIXTURE_TAG" "$FIXTURE_COMMIT" "$1"
             "status": "completed",
             "conclusion": "success",
         }
-        approval = {"state": "approved", "user": {"id": 7}, "environments": [{"name": "prod"}]}
+        approval = {
+            "state": "approved",
+            "user": {"id": 7},
+            "environments": [{"name": "prod"}],
+        }
         approved = KIT["approved_release"]
         with patch.dict(
             approved.__globals__,
