@@ -13,6 +13,7 @@ import { assertRollbackInventory, rollbackStatePath } from "../scripts/release/i
 import { diagnosePreimageRerender } from "../scripts/release/diagnose-preimage-rerender.mjs";
 import { devValueDigest } from "../scripts/release/installer-stack.mjs";
 import { executeStage } from "../scripts/release/installer-stages.mjs";
+import { formatComposeFailure, waitForComposeBinary } from "./support/compose-readiness.mjs";
 
 const id = "c".repeat(64);
 const imageId = `sha256:${"d".repeat(64)}`;
@@ -348,24 +349,14 @@ async function nativeHashFixture(t, [binary, ...prefix] = ["docker"]) {
   t.after(() => rm(root, { recursive: true, force: true }));
   const file = join(root, "compose.json");
   const command = async (_name, args, environment) => {
+    waitForComposeBinary([binary, ...prefix, args[0]], { env: environment });
     const started = performance.now();
     const result = spawnSync(binary, [...prefix, ...args], {
       env: environment, encoding: "utf8", timeout: 10_000, windowsHide: true,
     });
     if (result.status !== 0) {
       const elapsed = Math.round(performance.now() - started);
-      const outcome = result.status === null
-        ? (result.error?.code ?? result.signal ?? "unknown")
-        : `exit=${result.status}`;
-      const stderr = result.stderr ?? "";
-      // Allow only fixed Docker phrases in public logs. Raw output can contain private input.
-      const reasons = stderr.toLowerCase().match(
-        /unable to resolve docker endpoint|context not found|failed to fetch metadata|is not a docker command|cannot connect to the docker daemon|connection refused|permission denied|context deadline exceeded|no such file or directory|no configuration file provided|invalid interpolation format/gu,
-      );
-      const detail = stderr
-        ? `${Buffer.byteLength(stderr)} bytes, sha256=${sha256(stderr)}${reasons ? ` (${[...new Set(reasons)].join("; ")})` : ""}`
-        : "empty";
-      throw new Error(`Docker Compose failed (${outcome}, ${elapsed} ms), stderr ${detail}`);
+      throw new Error(`Docker Compose failed ${formatComposeFailure(result, elapsed)}`);
     }
     return result.stdout.trim();
   };
@@ -374,10 +365,63 @@ async function nativeHashFixture(t, [binary, ...prefix] = ["docker"]) {
   return { root, file, command, arguments_, context };
 }
 
+test("native Compose waits for the first binary start before bounding renders", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wasalx-compose-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const calls = join(root, "calls");
+  const stub = String.raw`
+    import { appendFileSync, existsSync } from "node:fs";
+    import { MessageChannel } from "node:worker_threads";
+    const [calls, compose, action] = process.argv.slice(1);
+    if (compose !== "compose") process.exit(2);
+    const version = action === "version";
+    const first = !existsSync(calls);
+    appendFileSync(calls, (version ? "version" : "config") + "\n");
+    if (first) {
+      await new Promise((release) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.once("message", () => {
+          port1.close();
+          port2.close();
+          release();
+        });
+        port1.ref();
+        // Only the readiness command can release a cold start in this fixture.
+        if (version) port2.postMessage("ready");
+      });
+    }
+    if (!version) process.stdout.write('{"services":{}}');
+  `;
+  const { command, arguments_ } = await nativeHashFixture(t, [
+    process.execPath, "--input-type=module", "--eval", stub, "--", calls,
+  ]);
+  const args = [...arguments_, "config", "--format", "json"];
+  assert.deepEqual(JSON.parse(await command("docker", args, process.env)), { services: {} });
+  assert.deepEqual(JSON.parse(await command("docker", args, process.env)), { services: {} });
+  assert.equal(await readFile(calls, "utf8"), "version\nconfig\nconfig\n");
+});
+
+test("native Compose readiness failure is redacted and reused", () => {
+  const invocation = [
+    process.execPath, "--eval",
+    "process.stderr.write('permission denied: fixture-private-value'); process.exitCode = 255;",
+    "--",
+  ];
+  const wait = () => waitForComposeBinary(invocation, { env: process.env });
+  let failure;
+  assert.throws(wait, (error) => {
+    failure = error;
+    return /^Docker Compose binary-readiness wait failed \(exit=255, \d+ ms\), stderr \d+ bytes, sha256=[a-f0-9]{64} \(permission denied\)$/u.test(error.message);
+  });
+  assert.throws(wait, (error) => error === failure);
+});
+
 test("native Compose fixture reports exit 255 with redacted stderr and elapsed time", async (t) => {
   const stderr = "Cannot connect to the Docker daemon at unix:///fixture/daemon.sock: permission denied\nfixture-private-value";
   const { command, arguments_ } = await nativeHashFixture(t, [
-    process.execPath, "--eval", `process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = 255;`, "--",
+    process.execPath, "--eval",
+    `if (process.argv[2] !== "version") { process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = 255; }`,
+    "--",
   ]);
   await assert.rejects(
     command("docker", [...arguments_, "config", "--format", "json"], process.env),
