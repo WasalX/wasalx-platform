@@ -57,7 +57,7 @@ Driving the running app: [docs/verification.md](docs/verification.md).
 
 ## Critical paths
 
-[.github/critical-paths.json](.github/critical-paths.json) maps the critical classes to WasalX paths (every `package.json` change included); the review procedure is in [DELIVERY.md](DELIVERY.md#branching-and-merging). Classes: production; secrets and credentials; real people's or customer data (the server is the exposure boundary); making anything public; hosts, networks and firewalls; repo settings and release gates. An unlisted change in a class still needs review. WasalX records no safety-critical domain rules. Everything else merges on green required CI with no review.
+[.github/critical-paths.json](.github/critical-paths.json) maps the critical classes to WasalX paths (every `package.json` change included); the review procedure is in [DELIVERY.md](DELIVERY.md#branching-and-merging). Classes: production; secrets and credentials; real people's or customer data (the server is the exposure boundary); making anything public; hosts, networks and firewalls; repo settings and release gates, which include removing, skipping or weakening an existing test (`ci-gate` flags these). An unlisted change in a class still needs review. WasalX records no safety-critical domain rules. Everything else merges on green required CI with no review.
 
 ## Data safety
 
