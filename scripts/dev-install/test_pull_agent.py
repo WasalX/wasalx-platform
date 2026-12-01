@@ -288,7 +288,8 @@ class MainDeploymentTests(unittest.TestCase):
             self.assertEqual(source.count(check), 1)
             source = source.replace(check, "environment_check --check-environment")
             (host / "host.env").write_text(
-                "LEASE_PREFIX=fixture\nENGINE_FREE=/bin/true\nINSTALL_SECONDS=60\n"
+                "LEASE_PREFIX=fixture\nENGINE_FREE=/bin/true\n"
+                "ENGINE_RUN=20000101T000000Z\nINSTALL_SECONDS=60\n"
             )
             (host / "host-maintenance.py").write_text("print(60)\n")
             (host / "dev-step-lock.sh").write_text(
@@ -322,7 +323,9 @@ class MainDeploymentTests(unittest.TestCase):
                 )
 
             result = run_cycle(source)
-            self.assertEqual((result.returncode, result.stdout), (22, b""))
+            self.assertEqual(
+                (result.returncode, result.stdout), (22, b""), result.stderr
+            )
             self.assertIn(
                 "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST",
                 (host / "validator-output").read_text(),
