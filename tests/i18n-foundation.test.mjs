@@ -13,6 +13,7 @@ import {
   formatBytes,
   formatDateTime,
   formatDuration,
+  formatInitials,
   formatNumber,
   formatPastRelativeTime,
   formatRelativeTime,
@@ -103,6 +104,13 @@ test("locale request admission cancels a chunked oversized body before reading t
   assert.equal(pulls, 2);
   assert.equal(cancelled, true);
   assert.equal(stream.locked, false);
+});
+
+test("avatar initials use only name parts that start with a letter or digit", () => {
+  assert.equal(formatInitials("Sam · WasalX Support", "en"), "SW");
+  assert.equal(formatInitials("سارة · دعم واصل", "ar"), "سد");
+  assert.equal(formatInitials("— 2nd line team", "en"), "2L");
+  assert.equal(formatInitials("· ·", "en"), "");
 });
 
 test("English and Arabic dictionaries have exact key parity", () => {

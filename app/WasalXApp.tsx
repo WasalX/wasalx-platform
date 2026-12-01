@@ -16,7 +16,7 @@ import { InlineConfirmation, ModalDialog } from "./ModalDialog";
 import type { TriggerRule } from "../lib/domain";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
-import { formatDuration, formatNumber } from "../lib/i18n/format.ts";
+import { formatDuration, formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, shouldPauseAutomaticRefresh, unmatchedReviewItems } from "../lib/operator-ui.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
@@ -554,8 +554,8 @@ function TenantWasalXApp({
       window.removeEventListener("pageshow",restore);
     };
   }, [verifyWorkspaces, maskShell, runtime, signingOut]);
-  const userInitials = user.displayName.split(/\s+/u).filter(Boolean).map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "U";
-  const initialsFor=(name:string)=>name.split(/\s+/u).filter(Boolean).map(part=>Array.from(part)[0]??"").join("").slice(0,2).toLocaleUpperCase(locale)||"W";
+  const userInitials = formatInitials(user.displayName, locale) || "U";
+  const initialsFor=(name:string)=>formatInitials(name, locale)||"W";
   const workspaceInitials=initialsFor(String(liveData.tenant.name));
   const loadOpenReviews = useCallback(async (signal?: AbortSignal) => {
     if (runtime === "D1" || !canReadReview) return;
