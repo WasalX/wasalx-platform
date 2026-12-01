@@ -88,7 +88,8 @@ def main(args):
             require(re.fullmatch(rf"{DIGEST} {SELECTOR}", request))
             validator, selector = request.split(" ")
         else:
-            require(not args and re.fullmatch(rf"(?:digest {SELECTOR}|freeze {DIGEST})", request))
+            require(not args)
+            require(re.fullmatch(rf"(?:digest {SELECTOR}|freeze {DIGEST})", request))
             action, selector = request.split(" ")
             if action == "freeze":
                 data = original().read_bytes()
