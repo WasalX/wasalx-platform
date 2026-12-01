@@ -655,6 +655,29 @@ phase fresh-smoke 3m node scripts/release/installer-stages.mjs smoke
   assert.equal((await readFile(join(directory, "installer.log"), "utf8")).trim(), diagnostic);
 });
 
+test("nightly registry staging reports a redacted Docker failure", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "nightly-registry-diagnostic-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const script = await read("scripts/release/installer-nightly.sh");
+  const phase = script.match(/^phase\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  const failure = script.match(/^failure\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  assert.ok(phase && failure, "nightly stage reporting is missing");
+  const result = runWorkflowScript(`
+work=$FIXTURE_WORK
+diagnostics=$work
+${failure}
+${phase}
+phase registry-stage 12m bash -c '
+  echo "private captured input"
+  echo "docker: Error response from daemon: port is already allocated (password=$FIXTURE_VALUE)" >&2
+  exit 125
+'
+`, { FIXTURE_WORK: directory.replaceAll("\\", "/"), FIXTURE_VALUE: "fixture-private-value" }, repository);
+  assert.equal(result.status, 125, result.error?.message ?? result.stderr);
+  assert.match(result.stderr, /command=bash \(registry-stage\) exit=125 reason=docker: Error response from daemon: port is already allocated \(password=\[redacted\]/u);
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-private-value|private captured input/u);
+});
+
 test("nightly installer uses the active full Compose mirror without a second digest pin", async () => {
   const full = parse(await read("compose.full.yaml"), { logLevel: "silent" });
   const nightly = parse(await read("scripts/release/installer-nightly.compose.yaml"), { logLevel: "silent" });
