@@ -149,6 +149,16 @@ test("placeholders share one rule whose subtle text token meets 4.5:1 on the fie
   assert.deepEqual(rules, ["app/globals.css: ::placeholder{color:var(--subtle);opacity:1}"]);
 });
 
+test("rejected fields share one aria-invalid rule: danger border, and danger outline on focus (issue 919)", async () => {
+  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
+  const rules = [];
+  for (const path of files) for (const [rule] of (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/[^{}]*\[aria-invalid[^{]*\{[^}]*\}/gu)) rules.push(`${path}: ${rule.trim()}`);
+  assert.deepEqual(rules, [
+    'app/globals.css: :is(input,select,textarea)[aria-invalid="true"],:is(input,select,textarea)[aria-invalid="true"]:focus{border-color:var(--danger)}',
+    'app/globals.css: :is(input,select,textarea)[aria-invalid="true"]:focus{box-shadow:none;outline:2px solid var(--danger);outline-offset:2px}',
+  ]);
+});
+
 test("every status badge's text meets 4.5:1 on its own tint over every surface in both themes", async () => {
   const tokens = await read("app/design-system/tokens.css");
   const globals = await read("app/globals.css");
