@@ -25,7 +25,10 @@ retries Docker's missing-manifest error for the exact published digest with the
 same 10 and 20 second backoff, with a 20-second timeout per read.
 The Prometheus publication build has seven minutes for all build attempts and
 backoff. Each Cosign sign or attest command has one minute for its attempts and
-backoff. The existing publication job caps still apply.
+backoff. The Prometheus build and publish steps also share a deadline starting
+at the first job step. The deadline allows 505 seconds for work and five seconds
+for termination, leaving 30 seconds of the nine-minute job cap for runner
+startup, receipt upload and cleanup.
 Immediately after uploading the Cosign signature and attestation, verification
 uses the same backoff for Cosign's
 `no valid bundles exist in registry` response. If verification fails, the

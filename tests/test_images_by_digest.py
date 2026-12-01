@@ -773,6 +773,20 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [20, 18])
         sleep.assert_called_once_with(10)
 
+    def test_registry_retry_does_not_start_a_command_after_its_budget_expires(self):
+        command = ("docker", "buildx", "build")
+        with (
+            patch("time.monotonic", side_effect=[100, 105]),
+            patch.object(subprocess, "run") as run,
+            patch("time.sleep") as sleep,
+            self.assertRaises(subprocess.TimeoutExpired) as raised,
+        ):
+            images.registry_output(*command, budget=5)
+        self.assertEqual(raised.exception.cmd, command)
+        self.assertEqual(raised.exception.timeout, 5)
+        run.assert_not_called()
+        sleep.assert_not_called()
+
     def test_registry_failures_without_a_transient_cause_stop_immediately(self):
         cases = [
             (("docker", "buildx", "build"), b"unexpected HTTP status: 503\nERROR: failed to solve: exit code: 1"),
@@ -823,6 +837,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                         archive.add(ROOT / dockerfile, arcname=dockerfile)
                 else:
                     self.assertEqual(args[:3], ("docker", "buildx", "build"))
+                    self.assertEqual(kwargs["timeout"], 420)
                     builds.append(args)
                     if len(builds) <= failures:
                         command = 'process "/bin/sh -c go list" did not complete successfully: exit code: 1\n'
@@ -837,7 +852,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                   patch.dict(os.environ, env, clear=True), patch.object(images, "coordinates", return_value=(commit, tree)),
                   patch.object(images, "run", return_value="1794938086"), patch.object(images, "inspect_image", return_value={}),
                   patch.object(subprocess, "run", side_effect=execute), patch("time.sleep") as sleep,
-                  redirect_stderr(io.StringIO())):
+                  patch("time.monotonic", return_value=100), redirect_stderr(io.StringIO())):
                 path = Path(directory) / "receipt.json"
                 if recovered:
                     images.build(image, path, cache="write")
@@ -979,6 +994,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             calls = []
 
             def execute(args, **kwargs):
+                if args[0] == "cosign" and args[1] in ("sign", "attest"):
+                    self.assertEqual(kwargs["timeout"], 60)
                 if args[:2] == ("docker", "push"):
                     output = f"digest: {digest}".encode()
                 elif args[:3] == ("docker", "buildx", "imagetools"):
@@ -1000,7 +1017,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                   patch.object(images, "coordinates", return_value=(commit, tree)), patch.object(images, "pull"),
                   patch.object(images, "inspect_image", return_value=inspection),
                   patch.object(images, "verify_signatures") as verify, patch.object(subprocess, "run", side_effect=execute),
-                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
+                  patch("time.sleep") as sleep, patch("time.monotonic", return_value=100),
+                  redirect_stderr(io.StringIO()) as logs):
                 path = Path(directory) / "receipt.json"
                 images.write(path, receipt)
                 if recovered:
