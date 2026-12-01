@@ -1,5 +1,5 @@
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
-import { auditWorkspaceJourney } from "./audit-workspace.fixture";
+import { auditWorkspaceJourney, registerAuditPagingJourney } from "./audit-workspace.fixture";
 import { consumeExpectedPrivacyResponse, registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
 import { consumeExpectedLegacyDenial, metaLegacyMigrationJourney } from "./meta-legacy-migration.fixture";
 import { consumeExpectedRoutingDenial, installMetaRoutingReadFixture, metaRoutingJourney } from "./meta-routing.fixture";
@@ -9,7 +9,7 @@ import { consumeExpectedAddAccessDenial, metaAddAccessJourney } from "./meta-add
 import {consumeExpectedActivationDenial,metaSavedActivationJourney} from "./meta-saved-activation.fixture";
 import {consumeExpectedNumberReleaseDenial,metaNumberReleaseJourney} from "./meta-number-release.fixture";
 import { consumeExpectedReconnectDenial, metaReconnectJourney } from "./meta-reconnect.fixture";
-import { metaDeletionStatusJourney } from "./meta-deletion.fixture";
+import { metaDeletionStatusJourney, registerUnavailableDeletionReceipt } from "./meta-deletion.fixture";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { handoffRetryJourney } from "./handoff-retry.fixture";
 import { fixedHandoffOwnerJourney, nativeRoutingSyncJourney } from "./native-routing-sync.fixture";
@@ -25,6 +25,8 @@ import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixtur
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
+import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
+import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import {
   consumeExpectedTeamActionError,
@@ -34,6 +36,8 @@ import { expect, test, type Page } from "@playwright/test";
 
 const role = process.env.WASALX_E2E_ROLE ?? "tenant_owner";
 registerPrivacySettingsJourneys("en", role);
+registerAuditPagingJourney("en", role);
+registerUnavailableDeletionReceipt("en", role);
 if (role === "tenant_owner") registerOperationsScreenshots("en");
 test("Audit uses localized workspace actions and truthful actors with permitted CSV export", { tag: "@tablet" }, async ({ page }, testInfo) => {
   await auditWorkspaceJourney(page, "en", role, testInfo);
@@ -2072,3 +2076,6 @@ if (role === "tenant_owner") {
     expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
   );
 }
+
+registerSliceOneInboxJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
+registerSliceOneAdminAndAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));

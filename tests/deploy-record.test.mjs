@@ -17,25 +17,32 @@ test("deploy records only manifests admitted by the selected environment", async
   ]);
   const workflow = parse(source);
   assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
-  const { environment, ref, receipt_code: receiptCode } = workflow.on.workflow_dispatch.inputs;
-  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ["environment", "ref", "receipt_code"]);
+  const { environment, ref, dev_receipt: devReceipt, dev_receipt_id: receiptId } = workflow.on.workflow_dispatch.inputs;
+  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ["environment", "ref", "dev_receipt_id", "dev_receipt"]);
   assert.equal(environment.type, "choice");
   assert.equal(environment.required, true);
   assert.deepEqual(environment.options, ["dev", "stg", "prod"]);
   assert.equal(ref.type, "string");
   assert.equal(ref.required, true);
-  assert.equal(receiptCode.type, "string");
-  assert.equal(receiptCode.required, false);
+  assert.equal(devReceipt.type, "string");
+  assert.equal(devReceipt.required, false);
+  assert.equal(receiptId.type, "string");
+  assert.equal(receiptId.required, false);
 
   assert.deepEqual(workflow.permissions, { contents: "read" });
-  assert.deepEqual(Object.keys(workflow.jobs), ["record"]);
+  assert.deepEqual(Object.keys(workflow.jobs), ["record", "record-dev-receipt"]);
   const job = workflow.jobs.record;
   assert.equal(job.environment, "${{ inputs.environment }}");
+  assert.equal(job.if, "${{ !inputs.dev_receipt_id && !inputs.dev_receipt }}");
   assert.deepEqual(workflow.concurrency, {
-    group: `deploy-${job.environment}`,
+    group: "deploy-${{ inputs.dev_receipt_id || inputs.environment }}",
     "cancel-in-progress": false,
   });
   assert.deepEqual(job.permissions, { actions: "read", contents: "read" });
+  const receiptJob = workflow.jobs["record-dev-receipt"];
+  assert.equal(receiptJob.if, "${{ inputs.dev_receipt_id || inputs.dev_receipt }}");
+  assert.equal(receiptJob.environment, undefined);
+  assert.deepEqual(receiptJob.permissions, { actions: "read", contents: "read", deployments: "write" });
   assert.doesNotMatch(source, /\benvironment_url\b/u);
 
   const [step] = job.steps.filter(({ run }) => run);
@@ -43,9 +50,15 @@ test("deploy records only manifests admitted by the selected environment", async
     GH_TOKEN: "${{ github.token }}",
     DEPLOY_ENVIRONMENT: "${{ inputs.environment }}",
     DEPLOY_REF: "${{ inputs.ref }}",
-    DEPLOY_RECEIPT_CODE: "${{ inputs.receipt_code }}",
+  });
+  const receiptStep = receiptJob.steps.find(({ run }) => run);
+  assert.deepEqual(receiptStep.env, {
+    ...step.env,
+    DEV_RECEIPT_ID: "${{ inputs.dev_receipt_id }}",
+    DEV_RECEIPT: "${{ inputs.dev_receipt }}",
   });
   assert.doesNotMatch(step.run, /\$\{\{/u);
+  assert.doesNotMatch(receiptStep.run, /\$\{\{/u);
   assert.match(step.run, /dev\)\s+\[\[ "\$DEPLOY_REF" =~ \^\[0-9a-fA-F\]\{40\}\$ \]\]/u);
   assert.match(step.run, /stg\|prod\)\s+\[\[ "\$DEPLOY_REF" =~ \^v\[A-Za-z0-9_\.-\]\{0,127\}\$ \]\]/u);
   assert.match(step.run, /if \[\[ "\$DEPLOY_ENVIRONMENT" == stg \]\]; then\s+\[\[ "\$DEPLOY_REF" == v\*-rc\.\* \]\]/u);
@@ -64,6 +77,7 @@ test("deploy records only manifests admitted by the selected environment", async
 test("deploy validation executes refusals and records valid manifests", async t => {
   const workflow = parse(await readFile(workflowFile, "utf8"));
   const step = workflow.jobs.record.steps.find(({ name }) => name === "Validate ref and record image digests");
+  const receiptStep = workflow.jobs["record-dev-receipt"].steps.find(({ run }) => run);
   const directory = await mkdtemp(join(tmpdir(), "wasalx-deploy-test-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
 
@@ -97,6 +111,7 @@ test("deploy validation executes refusals and records valid manifests", async t 
   await Promise.all([
     copyFile(manifestHelper, join(directory, "scripts", "release", "image-manifest.sh")),
     writeFile(join(directory, "validate.sh"), step.run),
+    writeFile(join(directory, "receipt.sh"), receiptStep.run),
     writeFile(join(directory, "fixture-env"), 'export PATH="$PWD/bin:$PATH"\n'),
     writeFile(join(directory, "manifest.json"), JSON.stringify({ commit, images: { portal: { digest } } })),
     writeFile(join(directory, "bin", "gh"), String.raw`#!/usr/bin/env bash
@@ -104,6 +119,39 @@ set -euo pipefail
 printf '%s\n' "$*" >> gh-calls
 case "$1 $2" in
   'api repos/fixture/deploy-record/compare/${commit}...main') echo identical ;;
+  'api repos/fixture/deploy-record/actions/runs/17/attempts/2')
+    cat run.json
+    ;;
+  'api --method')
+    case "$3 $6" in
+      'GET repos/fixture/deploy-record/deployments')
+        if [[ -n "$REPLAY_RECEIPT" ]]; then
+          jq -cs '[[{id: 41, payload: .[0].payload}]]' deployment.json
+        else
+          echo '[[]]'
+        fi
+        ;;
+      'POST -')
+        case "$4" in
+          'repos/fixture/deploy-record/deployments')
+            cat > deployment.json
+            echo '{"id":41,"sha":"${commit}"}'
+            ;;
+          'repos/fixture/deploy-record/deployments/41/statuses') cat > status.json ;;
+          *) exit 2 ;;
+        esac
+        ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  'api --paginate')
+    [[ "$4" == 'repos/fixture/deploy-record/deployments/41/statuses' ]]
+    if [[ -n "$REPLAY_RECEIPT" ]]; then
+      jq -cs '[.]' status.json
+    else
+      echo '[[]]'
+    fi
+    ;;
   'run list') echo 123 ;;
   'run view') echo 1 ;;
   'run download'|'release download')
@@ -121,8 +169,10 @@ esac
   const tag = ref => `refs/tags/${ref}`;
   const semicolon = "v1;touch semicolon-marker";
   const substitution = "v1$(touch substitution-marker)";
-  const invalidReceipt = "Invalid DEV receipt code";
-  const wrongEnvironment = "Receipt codes require the dev environment";
+  const image = "ghcr.io/wasalx/portal@" + digest;
+  const deployed = { run: 17, attempt: 2, result: "DEPLOYED", images: [image] };
+  const greenRun = { id: 17, run_attempt: 2, status: "completed", conclusion: "success", head_sha: commit,
+    head_repository: { full_name: "fixture/deploy-record" }, head_branch: "main", event: "push", path: ".github/workflows/ci.yml" };
   const scenarios = [
     ["prod refuses an RC tag", "prod", rc, tag(rc), "Production refuses release candidate tags"],
     ["prod refuses an uppercase RC tag", "prod", "v1.2.3-RC.1", tag("v1.2.3-RC.1"), "Production refuses release candidate tags"],
@@ -136,45 +186,40 @@ esac
     ["deploy refuses an empty environment", "", commit, main, "Unknown deployment environment"],
     ["deploy refuses an unknown environment", "qa", commit, main, "Unknown deployment environment"],
     ["dev records a main commit", "dev", commit.toUpperCase(), main],
-    ["dev records digests with an empty receipt code", "dev", commit, main, null, ""],
     ["stg records a release candidate", "stg", rc, tag(rc)],
-    ["prod records a final release with an empty receipt code", "prod", release, tag(release), null, ""],
-    ...["STAGED", "VERIFIED", "INSTALL_PASS_HELD", "DISCARD_PASS"].map(code =>
-      [`dev succeeds after recording ${code}`, "dev", commit, main, null, code]),
-    ...["CLASS_HALTED", "HOLD_A", "HOLD_INSTALL_2", `HOLD_${"A".repeat(40)}`].map(code =>
-      [`dev fails after recording ${code}`, "dev", commit, main, null, code, 1]),
-    ["dev refuses an unknown receipt code", "dev", commit, main, invalidReceipt, "UNKNOWN"],
-    ["dev refuses a shell separator in the receipt code", "dev", commit, main, invalidReceipt, "STAGED;touch semicolon-marker"],
-    ["dev refuses command substitution in the receipt code", "dev", commit, main, invalidReceipt, "HOLD_$(touch substitution-marker)"],
-    ["dev refuses a multiline receipt code", "dev", commit, main, invalidReceipt, "STAGED\nVERIFIED"],
-    ["dev refuses a lowercase receipt code", "dev", commit, main, invalidReceipt, "staged"],
-    ["dev refuses a lowercase HOLD stage", "dev", commit, main, invalidReceipt, "HOLD_install"],
-    ["dev refuses an empty HOLD stage", "dev", commit, main, invalidReceipt, "HOLD_"],
-    ["dev refuses a HOLD stage starting with a digit", "dev", commit, main, invalidReceipt, "HOLD_1INSTALL"],
-    ["dev refuses a HOLD stage longer than 40 characters", "dev", commit, main, invalidReceipt, `HOLD_${"A".repeat(41)}`],
-    ["stg refuses a receipt code", "stg", rc, tag(rc), wrongEnvironment, "STAGED"],
-    ["prod refuses a receipt code", "prod", release, tag(release), wrongEnvironment, "STAGED"],
+    ["prod records a final release", "prod", release, tag(release)],
+    ["dev records an unattended deployment", "dev", commit, main, null, deployed],
+    ["dev records a failed deployment without deactivating the healthy one", "dev", commit, main, null, { ...deployed, result: "ROLLED_BACK" }],
+    ["dev refuses a mismatched publication attempt", "dev", commit, main, null, deployed, { ...greenRun, run_attempt: 1 }, 1],
+    ["stg refuses an unattended receipt", "stg", rc, tag(rc), "Unattended receipts require a dev dispatch from main", deployed],
+    ["dev refuses an unattended receipt dispatched from a feature branch", "dev", commit, "refs/heads/feature", "Unattended receipts require a dev dispatch from main", deployed],
   ];
 
-  for (const [name, environment, ref, dispatchRef, refusal, receiptCode, status = 0] of scenarios) {
+  for (const [name, environment, ref, dispatchRef, refusal, receipt, sourceRun = greenRun, status = 0] of scenarios) {
     await t.test(name, async () => {
-      await Promise.all([writeFile(summary, ""), writeFile(ghCalls, "")]);
-      const result = spawnSync(bash, ["--noprofile", "--norc", "-euo", "pipefail", "validate.sh"], {
+      await Promise.all([writeFile(summary, ""), writeFile(ghCalls, ""), writeFile(join(directory, "run.json"), JSON.stringify(sourceRun))]);
+      const script = receipt ? "receipt.sh" : "validate.sh";
+      const args = ["--noprofile", "--norc", "-euo", "pipefail", script];
+      const runOptions = {
         ...options,
         env: {
           ...env,
           BASH_ENV: "./fixture-env",
           DEPLOY_ENVIRONMENT: environment,
           DEPLOY_REF: ref,
-          DEPLOY_RECEIPT_CODE: receiptCode,
+          ...(receipt && { DEV_RECEIPT_ID: commit + "-17-2", DEV_RECEIPT: JSON.stringify(receipt) }),
           GITHUB_REF: dispatchRef,
           GITHUB_REPOSITORY: "fixture/deploy-record",
+          GITHUB_SERVER_URL: "https://github.example.invalid",
+          GITHUB_RUN_ID: "31",
+          REPLAY_RECEIPT: "",
           GITHUB_STEP_SUMMARY: "summary",
           GIT_TRACE: "1",
           GH_TOKEN: "fixture",
-          RUNNER_TEMP: refusal && receiptCode ? "./missing-runner-temp" : ".",
+          RUNNER_TEMP: ".",
         },
-      });
+      };
+      const result = spawnSync(bash, args, runOptions);
       assert.ifError(result.error);
       const diagnostic = result.stdout + result.stderr;
       const recorded = await readFile(summary, "utf8");
@@ -188,8 +233,43 @@ esac
         assert.equal(existsSync(join(directory, "substitution-marker")), false);
       } else {
         assert.equal(result.status, status, diagnostic);
-        const receipt = receiptCode ? `\nReceipt code \`${receiptCode}\`\n` : "";
-        assert.equal(recorded, `### Image digests for \`${ref}\` (${environment})\n\nSource commit \`${commit}\`\n\n- \`portal\` \`${digest}\`\n${receipt}`);
+        if (receipt) {
+          const calls = await readFile(ghCalls, "utf8");
+          assert.match(calls, /actions\/runs\/17\/attempts\/2/u);
+          if (status !== 0) {
+            assert.doesNotMatch(calls, /\bdeployments\b/u);
+            assert.equal(recorded, "");
+            return;
+          }
+          assert.ok(recorded.includes(`dev deployment ${receipt.result}`));
+          assert.ok(recorded.includes(image));
+          assert.ok(recorded.includes(commit));
+          assert.deepEqual(JSON.parse(await readFile(join(directory, "deployment.json"), "utf8")), {
+            ref: commit, environment: "dev", task: "deploy:unattended", auto_merge: false,
+            required_contexts: [], production_environment: false, payload: { ...receipt, receipt_id: `${commit}-17-2` },
+          });
+          const healthy = receipt.result === "DEPLOYED";
+          assert.deepEqual(JSON.parse(await readFile(join(directory, "status.json"), "utf8")), {
+            state: healthy ? "success" : "failure", description: receipt.result,
+            log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/31", auto_inactive: healthy,
+          });
+          await writeFile(ghCalls, "");
+          const replay = spawnSync(bash, args, { ...runOptions, env: { ...runOptions.env, REPLAY_RECEIPT: "1" } });
+          assert.ifError(replay.error);
+          assert.equal(replay.status, 0, replay.stderr);
+          assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+          await writeFile(ghCalls, "");
+          const conflict = spawnSync(bash, args, {
+            ...runOptions,
+            env: { ...runOptions.env, REPLAY_RECEIPT: "1", DEV_RECEIPT: JSON.stringify({ ...receipt, images: [image.replace(/a{64}$/u, "b".repeat(64))] }) },
+          });
+          assert.ifError(conflict.error);
+          assert.ok(conflict.status > 0, conflict.stderr);
+          assert.match(conflict.stderr, /conflicting dev deployment receipt/u);
+          assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+          return;
+        }
+        assert.equal(recorded, `### Image digests for \`${ref}\` (${environment})\n\nSource commit \`${commit}\`\n\n- \`portal\` \`${digest}\`\n`);
       }
     });
   }

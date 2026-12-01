@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import fsPromises from "node:fs/promises";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { execFile, spawnSync } from "node:child_process";
+import os, { tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { syncBuiltinESMExports } from "node:module";
 import test from "node:test";
+import { promisify, stripVTControlCharacters } from "node:util";
 import { runInNewContext } from "node:vm";
 import { assertRetainedPreimage, composePreimage, composeServiceHash, preserveReplacement, recreateRefusals, resolveComposeServiceReferences, sha256, firstDifference, writeArtifactState } from "../scripts/release/installer-artifacts.mjs";
 import { assertRollbackInventory, rollbackStatePath } from "../scripts/release/installer-rollback-state.mjs";
 import { diagnosePreimageRerender } from "../scripts/release/diagnose-preimage-rerender.mjs";
 import { devValueDigest } from "../scripts/release/installer-stack.mjs";
 import { executeStage } from "../scripts/release/installer-stages.mjs";
+import { formatComposeFailure, waitForComposeBinary } from "./support/compose-readiness.mjs";
 
 const id = "c".repeat(64);
 const imageId = `sha256:${"d".repeat(64)}`;
@@ -49,7 +52,7 @@ test("retained preimage rejects an added or removed mount", async () => {
   ]) await assert.rejects(compareRetainedMounts(current), /Mounts preimage changed/u);
 });
 
-async function rerenderFixture(t, subject = {}) {
+async function rerenderFixture(t, subject = {}, extra = []) {
   if (process.platform !== "win32") t.mock.method(process, "getuid", () => 0);
   const root = await mkdtemp(join(tmpdir(), "wasalx-rerender-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -57,6 +60,7 @@ async function rerenderFixture(t, subject = {}) {
   await mkdir(candidate); await mkdir(deployed);
   const file = join(deployed, "compose.json"), model = { services: {
     subject: { image: "subject:old", ...subject }, peer: { image: "peer:old" }, other: { image: "other:old" },
+    ...Object.fromEntries(extra.map((name) => [name, { image: name + ":old" }])),
   } };
   await writeFile(file, JSON.stringify(model));
   const rows = Object.keys(model.services).map((name) => ({ Id: sha256(name), Image: imageId,
@@ -131,6 +135,131 @@ test("replacement capture records an exited non-target mismatch and refuses to u
   calls.length = 0;
   await assert.rejects(executeStage("replace", context), { rollbackFields });
   assert.ok(calls.every((args) => args[0] === "info" || args[0] === "image" && args[1] === "inspect"));
+});
+
+function stageSource(path) {
+  return readFile(new URL("../scripts/release/installer-stages.mjs", import.meta.url), "utf8").then((source) => {
+    const start = source.indexOf(path[0]);
+    const end = source.indexOf(path[1], start);
+    assert.ok(start >= 0 && end > start);
+    return source.slice(start, end).replace(/^export /gmu, "");
+  });
+}
+
+async function preimageRunners(repository) {
+  const source = await stageSource(["function commandStderrTail(", "\nexport function enterComposeStageLock("]);
+  return runInNewContext(source + "\n({ run, runBuffered })", {
+    assert, Buffer, repository, spawnSync, bufferedExecFile: promisify(execFile), stripVTControlCharacters,
+  });
+}
+
+test("buffered preimage commands match synchronous output and refusals", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "wasalx-commands-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { run, runBuffered } = await preimageRunners(directory);
+  const result = async (runner, program, args) => {
+    try { return { output: await runner(program, args, process.env) }; }
+    catch (error) { return { refusal: error.message }; }
+  };
+  for (const [program, args, expected] of [
+    [process.execPath, ["-e", 'process.stdout.write("  fixture output\\n")'], { output: "fixture output" }],
+    [process.execPath, ["-e", 'process.stderr.write("fixture refused"); process.exit(7)'], { refusal: /fixture refused/u }],
+    [resolve(directory, "missing-command"), [], { refusal: /subprocess failed/u }],
+    [process.execPath, ["-e", 'process.stdout.write("x".repeat(1024 * 1024 + 1))'], { refusal: /subprocess failed/u }],
+  ]) {
+    const actual = await result(runBuffered, program, args);
+    assert.deepEqual(actual, await result(run, program, args));
+    if (expected.refusal) assert.match(actual.refusal, expected.refusal);
+    else assert.deepEqual(actual, expected);
+  }
+});
+
+test("signed dev preflight overlaps four reads and retains evidence in census order", async (t) => {
+  const { context, rows, model } = await rerenderFixture(t, {}, ["worker-a", "worker-b"]);
+  const reportedCpus = t.mock.method(os, "availableParallelism", () => 1);
+  syncBuiltinESMExports();
+  t.after(() => { reportedCpus.mock.restore(); syncBuiltinESMExports(); });
+  for (const row of rows) {
+    const service = row.Config.Labels["com.docker.compose.service"];
+    row.Config.Labels["com.docker.compose.config-hash"] = sha256(JSON.stringify(model.services[service]));
+  }
+  const { command, repository: root } = context;
+  const { runBuffered } = await preimageRunners(root);
+  const order = rows.map(({ Id }) => Id).sort();
+  const diffs = new Map(order.map((id, index) => [id, "C /fixture-" + index]));
+  const started = [], finished = [], dispatches = [];
+  let active = 0, peak = 0, snapshot, releaseFirst;
+  const secondFinished = new Promise((resolve) => { releaseFirst = resolve; });
+  const bufferedDocker = async (program, args, ...options) => {
+    if (args[0] !== "diff") return command(program, args, ...options);
+    const id = args[1];
+    started.push(id);
+    active++;
+    peak = Math.max(peak, active);
+    for (let turn = [4, 1, 3, 2, 1][order.indexOf(id)]; turn > 0; turn--) {
+      await new Promise(setImmediate);
+    }
+    if (id === order[0] && active > 1) await secondFinished;
+    const diff = await runBuffered(process.execPath, ["-e", "process.stdout.write(process.argv[1])", diffs.get(id)], process.env);
+    finished.push(id);
+    if (id === order[1]) releaseFirst();
+    active--;
+    return diff;
+  };
+
+  const stage = await stageSource(["export async function executeStage(", "\nclass DockerImageNotFoundError"]);
+  const noop = () => {};
+  const empty = () => [];
+  const dispatch = runInNewContext(stage + "\nexecuteStage", {
+    assert, run: command, runBuffered: bufferedDocker, activeServiceNames: empty, composeProfiles: [],
+    assertRepositoryBindMountsReadable: noop, devInspect: () => rows, captureDevReviewAuth: noop,
+    async preserveReplacement(input) {
+      assert.equal(input.command, bufferedDocker, "signed dev capture did not select the buffered reader");
+      ({ snapshot } = await preserveReplacement({ ...context, candidateSha: input.candidateSha, candidateTree: input.candidateTree,
+        target: input.target, capturePreimage: input.capturePreimage, command: input.command }));
+    },
+  });
+  const candidate = "a".repeat(40);
+  const argv = ["node", "scripts/release/installer-stages.mjs", "preflight", "--env-file", resolve(root, "fixture.env"),
+    "--project-name", "wasalx-live", "--target", "dev", "--capture-preimage",
+    "--dev-review-origin", "https://portal.example.test", "--dev-review-identity-origin", "https://identity.example.test"];
+  const mainSource = await stageSource(["async function main()", "\nif (process.argv[1]"]);
+  const main = runInNewContext(mainSource + "\nmain", {
+    assert, process: { argv, env: {}, execPath: "node", stdout: { write: noop } }, resolve, isAbsolute,
+    stages: ["preflight"], shaPattern: /^[a-f0-9]{40}$/u, composeProfiles: [], preflight: "preflight-full-env.mjs",
+    devSkipPublicWebhookPreflightFlag: "--dev-skip-public-webhook-preflight", devFreshHeldFlag: "--dev-fresh-held", devSimulatorFlag: "--dev-simulator",
+    devGuestComposeFiles: empty, devWebhookPreflightOverlay: empty, devReviewAuthEnvironment: () => ({}),
+    devReviewAuthConfiguration: noop, assertInstallHostname: noop, platform: () => "linux", arch: () => "x64",
+    enterComposeStageLock: () => null, repository: root, statfs: () => ({ bavail: 20, bsize: 1024 ** 3 }),
+    verifyBuildContext: () => Buffer.from("fixture"), readFile: () => Buffer.from('{"tenantProvisioning":{}}'),
+    sha256, createCandidatePlan: empty, homedir: () => root,
+    run(program, args) {
+      if (program === "node") return 0;
+      if (args[0] === "context") return "default";
+      if (args[0] === "rev-parse") return candidate;
+      return args[0] === "status" ? "" : "{}";
+    },
+    executeStage(action, input) {
+      dispatches.push([action, input.target, input.capturePreimage, input.hostedImages]);
+      return dispatch(action, input);
+    },
+    reportStageFailure(_stage, error) { throw error; },
+  });
+  assert.equal(await main(), 0);
+  assert.deepEqual(dispatches, [["preflight", "dev", true, undefined]]);
+  assert.equal(peak, 4);
+  assert.deepEqual(started, order);
+  assert.notDeepEqual(finished, started);
+  assert.deepEqual(snapshot.containers.map(({ id, rootfsChanges }) => [id, rootfsChanges]), [...diffs]);
+
+  const refused = { ...context, target: "dev", capturePreimage: true, privateDirectory: context.privateDirectory + "-refused" };
+  refused.command = (program, args, ...options) => {
+    if (args[0] === "diff" && args[1] === order[0]) throw new Error("fixture diff refused");
+    assert.ok(!(args[0] === "image" && args[1] === "tag"));
+    return command(program, args, ...options);
+  };
+  await assert.rejects(preserveReplacement(refused), /fixture diff refused/u);
+  await assert.rejects(readFile(resolve(refused.privateDirectory, "replacement-before-fixture.json")), { code: "ENOENT" });
 });
 
 for (const [description, running, restartPolicy, build] of [
@@ -214,20 +343,91 @@ test("read-only preimage class finder visits every owned container, reports fami
   assert.doesNotMatch(lines.join("\n"), /PRIVATE_SENTINEL|never-print-this/u);
 });
 
-async function nativeHashFixture(t) {
+async function nativeHashFixture(t, [binary, ...prefix] = ["docker"]) {
   if (process.platform !== "win32") t.mock.method(process, "getuid", () => 0);
   const root = await mkdtemp(join(tmpdir(), "wasalx-native-hash-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const file = join(root, "compose.json");
   const command = async (_name, args, environment) => {
-    const result = spawnSync("docker", args, { env: environment, encoding: "utf8", timeout: 10_000, windowsHide: true });
-    assert.equal(result.status, 0, result.stderr);
+    waitForComposeBinary([binary, ...prefix, args[0]], { env: environment });
+    const started = performance.now();
+    const result = spawnSync(binary, [...prefix, ...args], {
+      env: environment, encoding: "utf8", timeout: 10_000, windowsHide: true,
+    });
+    if (result.status !== 0) {
+      const elapsed = Math.round(performance.now() - started);
+      throw new Error(`Docker Compose failed ${formatComposeFailure(result, elapsed)}`);
+    }
     return result.stdout.trim();
   };
   const arguments_ = ["compose", "--project-directory", root, "--project-name", "fixture", "--profile", "full", "--file", file];
   const context = { project: "fixture", environment: process.env, command };
   return { root, file, command, arguments_, context };
 }
+
+test("native Compose waits for the first binary start before bounding renders", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wasalx-compose-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const calls = join(root, "calls");
+  const stub = String.raw`
+    import { appendFileSync, existsSync } from "node:fs";
+    import { MessageChannel } from "node:worker_threads";
+    const [calls, compose, action] = process.argv.slice(1);
+    if (compose !== "compose") process.exit(2);
+    const version = action === "version";
+    const first = !existsSync(calls);
+    appendFileSync(calls, (version ? "version" : "config") + "\n");
+    if (first) {
+      await new Promise((release) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.once("message", () => {
+          port1.close();
+          port2.close();
+          release();
+        });
+        port1.ref();
+        // Only the readiness command can release a cold start in this fixture.
+        if (version) port2.postMessage("ready");
+      });
+    }
+    if (!version) process.stdout.write('{"services":{}}');
+  `;
+  const { command, arguments_ } = await nativeHashFixture(t, [
+    process.execPath, "--input-type=module", "--eval", stub, "--", calls,
+  ]);
+  const args = [...arguments_, "config", "--format", "json"];
+  assert.deepEqual(JSON.parse(await command("docker", args, process.env)), { services: {} });
+  assert.deepEqual(JSON.parse(await command("docker", args, process.env)), { services: {} });
+  assert.equal(await readFile(calls, "utf8"), "version\nconfig\nconfig\n");
+});
+
+test("native Compose readiness failure is redacted and reused", () => {
+  const invocation = [
+    process.execPath, "--eval",
+    "process.stderr.write('permission denied: fixture-private-value'); process.exitCode = 255;",
+    "--",
+  ];
+  const wait = () => waitForComposeBinary(invocation, { env: process.env });
+  let failure;
+  assert.throws(wait, (error) => {
+    failure = error;
+    return /^Docker Compose binary-readiness wait failed \(exit=255, \d+ ms\), stderr \d+ bytes, sha256=[a-f0-9]{64} \(permission denied\)$/u.test(error.message);
+  });
+  assert.throws(wait, (error) => error === failure);
+});
+
+test("native Compose fixture reports exit 255 with redacted stderr and elapsed time", async (t) => {
+  const stderr = "Cannot connect to the Docker daemon at unix:///fixture/daemon.sock: permission denied\nfixture-private-value";
+  const { command, arguments_ } = await nativeHashFixture(t, [
+    process.execPath, "--eval",
+    `if (process.argv[2] !== "version") { process.stderr.write(${JSON.stringify(stderr)}); process.exitCode = 255; }`,
+    "--",
+  ]);
+  await assert.rejects(
+    command("docker", [...arguments_, "config", "--format", "json"], process.env),
+    { message: /^Docker Compose failed \(exit=255, \d+ ms\), stderr \d+ bytes, sha256=[a-f0-9]{64} \(cannot connect to the docker daemon; permission denied\)$/u },
+  );
+});
 
 test("Compose hash refuses non-root POSIX execution before writing private inputs", { skip: process.platform === "win32" }, async (t) => {
   t.mock.method(process, "getuid", () => 1000);

@@ -164,20 +164,24 @@ export function validateFullEnvironment(environment) {
   return true;
 }
 
-async function main() {
+export function checkFullEnvironmentFile(path) {
   let variables = ["ENV_FILE"];
   try {
-    const [flag, path, ...rest] = process.argv.slice(2);
-    if (flag !== "--env-file" || !path || rest.length > 0 || !isAbsolute(path)) throw new Error("invalid arguments");
+    if (!path || !isAbsolute(path)) throw new Error("invalid environment file");
     process.loadEnvFile(path);
     validateFullEnvironment(process.env);
     process.stdout.write("full environment preflight passed\n");
-    return;
+    return true;
   } catch (error) {
     if (error instanceof FullEnvironmentPreflightError) variables = error.variables;
   }
   process.stderr.write(`full environment preflight failed: ${variables.join(", ")}\n`);
-  process.exitCode = 1;
+  return false;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (import.meta.url.startsWith("file:") && process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [flag, path, ...rest] = process.argv.slice(2);
+  if (!checkFullEnvironmentFile(flag === "--env-file" && rest.length === 0 ? path : undefined)) {
+    process.exitCode = 1;
+  }
+}

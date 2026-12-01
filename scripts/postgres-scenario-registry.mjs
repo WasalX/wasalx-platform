@@ -6,7 +6,7 @@ import { join } from "node:path";
 export const postgresScenarioGroups = [
   // Keep the shared fixtures and the direct-identity history from before migration 0171 together.
   [ // 88.4 s
-    "migrations", "sharedCore", "metaDirectIdentity", "metaTemplatePreparation",
+    "migrations", "sharedCore", "metaDirectIdentity", "metaTemplatePreparation", "listPaging",
     "metaAccountIdentitySuccessor", "metaCostHistoricalRepair", "metaLegacyNullBilling",
     "metaCostFactInterleavings", "metaAccountPolicy", "metaCostProducer", "metaCostTariffAdmissions",
     "metaPricingObservations", "metaBillingDiagnostics", "nativeRouting",

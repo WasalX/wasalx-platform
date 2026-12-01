@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
+import { createSmtpBoundary } from "../scripts/contracts/smtp-simulation-server.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 
@@ -17,15 +18,21 @@ assert.match(image, /^wasalx\/ci-keycloak:[0-9]+-[0-9]+$/u);
 const container = image.replace("wasalx/ci-keycloak:", "wasalx-ci-keycloak-");
 const callbackOrigin = "http://127.0.0.1:4173";
 const realmName = "signin-review";
+const identityOrigin = "http://127.0.0.1:4174";
+const recoveryUsername = "signin-recovery";
+const recoveryRecipient = recoveryUsername + "@example.test";
 const realmPath = "infra/docker/full/keycloak/wasalx-realm.json";
 let scratch;
-let callbacks = 0;
+let smtp;
+const callbacks = new Map();
 const callback = createServer((request, response) => {
-  if (request.method !== "GET" || !new URL(request.url, callbackOrigin).searchParams.has("code")) {
+  const params = new URL(request.url, callbackOrigin).searchParams;
+  if (request.method !== "GET" || !params.has("code")) {
     response.writeHead(404).end();
     return;
   }
-  callbacks++;
+  const state = params.get("state") ?? "";
+  callbacks.set(state, (callbacks.get(state) ?? 0) + 1);
   response.writeHead(200, { "cache-control": "no-store" }).end();
 });
 const docker = async (...args) => (await execute("docker", args)).stdout.trim();
@@ -46,12 +53,13 @@ async function runCases(env) {
     console.log(JSON.stringify({ case: spec.title, line: first?.error?.location?.line ?? spec.line,
       status: first?.status ?? "unreported", durationMs: first?.duration }));
   }
-  console.log(JSON.stringify({ expected: 3, executed, passed, authorizationCallbacks: callbacks }));
+  console.log(JSON.stringify({ expected: 4, executed, passed, authorizationCallbacks: [...callbacks.values()].reduce((a, b) => a + b, 0) }));
   assert.equal(report.errors.length, 0);
-  assert.equal(cases.length, 3);
-  assert.equal(executed, 3);
-  assert.equal(passed, 3);
-  assert.equal(callbacks, 2);
+  assert.equal(cases.length, 4);
+  assert.equal(executed, 4);
+  assert.equal(passed, 4);
+  assert.equal(callbacks.get(""), 2);
+  assert.equal(callbacks.get("recovery-completed-signin"), 1);
   assert.equal(execution.code, undefined);
 }
 
@@ -73,6 +81,12 @@ try {
   assert(client);
   realm.realm = realmName;
   realm.resetPasswordAllowed = true;
+  const journal = join(scratch, "synthetic-reset-mail.jsonl");
+  smtp = createSmtpBoundary({ journal, allowedRecipients: [recoveryRecipient] });
+  smtp.listen(0, "127.0.0.1");
+  await once(smtp, "listening");
+  realm.smtpServer = { host: "127.0.0.1", port: String(smtp.address().port), from: "identity@example.test",
+    auth: "false", starttls: "false", ssl: "false" };
   realm.clients = [{ ...client, redirectUris: [callbackOrigin + "/"], webOrigins: [callbackOrigin],
     attributes: { "pkce.code.challenge.method": client.attributes["pkce.code.challenge.method"] } }];
   const actors = Object.fromEntries(["en", "ar"].map(locale => [locale, {
@@ -80,15 +94,16 @@ try {
     password: "Qa9!" + randomBytes(24).toString("hex"),
     secret: randomBytes(32).toString("hex"),
   }]));
+  actors.recovery = { username: recoveryUsername, password: "Qa9!" + randomBytes(24).toString("hex") };
   realm.users = Object.entries(actors).map(([locale, actor]) => ({
     username: actor.username, enabled: true, emailVerified: true,
     email: actor.username + "@example.test", firstName: "Synthetic", lastName: "Identity",
-    attributes: { locale: [locale] },
+    attributes: { locale: [locale === "recovery" ? "en" : locale] },
     credentials: [
       { type: "password", value: actor.password, temporary: false },
-      { type: "otp", secretData: JSON.stringify({ value: actor.secret }),
+      ...(actor.secret ? [{ type: "otp", secretData: JSON.stringify({ value: actor.secret }),
         credentialData: JSON.stringify({ subType: realm.otpPolicyType, algorithm: realm.otpPolicyAlgorithm,
-          digits: realm.otpPolicyDigits, period: realm.otpPolicyPeriod, counter: realm.otpPolicyInitialCounter }) },
+          digits: realm.otpPolicyDigits, period: realm.otpPolicyPeriod, counter: realm.otpPolicyInitialCounter }) }] : []),
     ],
   }));
   const fixturesPath = join(scratch, "actors.json");
@@ -103,8 +118,8 @@ try {
   const mount = (source, target) => ["--mount", "type=bind,source=" + resolve(source) + ",target=" + target + ",readonly"];
   const theme = "/opt/keycloak/themes/wasalx";
   containerId = await docker("run", "--detach", "--init", "--name", container,
-    "--log-driver", "local", "--publish", "127.0.0.1::8080",
-    "--env", "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST=[]",
+    "--log-driver", "local", "--network", "host",
+    "--env", "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST=" + JSON.stringify([recoveryRecipient]),
     "--env", "WASALX_KEYCLOAK_PASSWORD_RESET_ENABLED=true",
     "--env", "WASALX_PORTAL_PUBLIC_ORIGIN=" + callbackOrigin,
     ...mount(realmFile, "/opt/keycloak/data/import/" + realmName + "-realm.json"),
@@ -112,12 +127,10 @@ try {
     ...mount("app/fonts", theme + "/login/resources/fonts"),
     ...mount("public", theme + "/login/resources/shared"),
     imageId, "--verbose", "start-dev", "--db=dev-mem", "--import-realm",
+    "--http-host=127.0.0.1", "--http-port=" + new URL(identityOrigin).port,
     "--spi-email-sender--provider=wasalx-fenced", "--spi-email-template--provider=wasalx-fenced");
   assert.match(containerId, /^[0-9a-f]{64}$/u);
-  phase = "Keycloak loopback port";
-  const published = await docker("port", containerId, "8080/tcp");
-  assert.match(published, /^127\.0\.0\.1:[0-9]+$/u);
-  const origin = "http://" + published;
+  const origin = identityOrigin;
   const issuer = origin + "/realms/" + realmName;
   phase = "Keycloak realm readiness";
   const discovered = await pollFor(async () => {
@@ -132,7 +145,8 @@ try {
 
   phase = "registered cases";
   await runCases({ ...process.env, WASALX_AUTH_TEST_ORIGIN: origin,
-    WASALX_AUTH_TEST_FIXTURES: fixturesPath, WASALX_AUTH_TEST_BROWSER_PATH: chromium.executablePath() });
+    WASALX_AUTH_TEST_FIXTURES: fixturesPath, WASALX_AUTH_TEST_BROWSER_PATH: chromium.executablePath(),
+    WASALX_AUTH_TEST_RECOVERY_MAIL: journal });
 } catch (error) {
   console.error("Identity browser job failed during " + phase + " (" + error.name + ")");
   if (containerId && phase !== "registered cases") {
@@ -159,6 +173,11 @@ try {
   }
   process.exitCode = 1;
 } finally {
+  if (smtp?.listening) {
+    const closed = once(smtp, "close");
+    smtp.close();
+    await closed;
+  }
   const failures = await cleanupKeycloakIdentity({ docker, image, container, callback, scratch });
   if (failures.length) {
     console.error("Identity fixture cleanup failed: " + failures.join(", "));

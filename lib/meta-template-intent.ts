@@ -45,6 +45,7 @@ export function isTemplatePage(v: unknown, sourceId: string): v is MetaTemplateP
   if (!record(v) || !(v.currentPlan === null || isTemplateView(v.currentPlan, sourceId))) return false;
   if (v.prepare === null) return true;
   return record(v.prepare) && revision(v.prepare.accountRevision) && revision(v.prepare.bindingRevision)
+    && (v.prepare.nextTargetCursor === undefined || v.prepare.nextTargetCursor === null || templateUuid(v.prepare.nextTargetCursor))
     && Array.isArray(v.prepare.targets) && v.prepare.targets.length <= 5000 && v.prepare.targets.every(connection);
 }
 

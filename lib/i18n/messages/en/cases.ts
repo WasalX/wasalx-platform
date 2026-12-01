@@ -377,6 +377,7 @@ export const englishCaseMessages = {
   "mailboxes.verification.VERIFIED": "Verified for saved settings",
   "mailboxes.verification.FAILED": "Verification failed",
   "mailboxes.verification.UNKNOWN": "Verification unconfirmed",
+  "mailboxes.verifiedAt": "Completed",
   "mailboxes.currentTeam": "Current support team",
   "mailboxes.templateReview": "An administrator must review the notification templates before email can be activated.",
   "inbox.email.sent": "Sent to the mail server. Delivery to the recipient is not confirmed.",

@@ -2,6 +2,7 @@ import {
   expect,
   test,
   type ConsoleMessage,
+  type Locator,
   type Page,
   type Request,
   type Route,
@@ -12,6 +13,7 @@ import {
   formatRelativeTime,
 } from "../../lib/i18n/format.ts";
 import { languageTag } from "../../lib/i18n/locales.ts";
+import { pluralCategory } from "../../lib/i18n/translate.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
@@ -109,6 +111,21 @@ export function registerTeamActionJourneys(
   const invitationRow = (page: Page, email: string) =>
     page.getByRole("article").filter({ hasText: email });
   const notice = (page: Page) => page.locator('.team-feedback[role="status"]');
+
+  // A rejected field's border and focus outline both take the theme's danger token (issue 919).
+  async function expectDangerField(field: Locator) {
+    await field.focus();
+    const colors = await field.evaluate((input) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--danger)";
+      input.parentElement?.appendChild(probe);
+      const danger = getComputedStyle(probe).color;
+      probe.remove();
+      const style = getComputedStyle(input);
+      return { danger, border: style.borderTopColor, outline: style.outlineColor, outlineStyle: style.outlineStyle };
+    });
+    expect([colors.border, colors.outline, colors.outlineStyle]).toEqual([colors.danger, colors.danger, "solid"]);
+  }
 
   async function openTeam(page: Page, data: TeamAccessData) {
     await page.clock.setFixedTime(new Date(now));
@@ -279,6 +296,28 @@ export function registerTeamActionJourneys(
       await approvedLabel.scrollIntoViewIfNeeded();
       await expect(pendingLabel).toBeInViewport();
       await expect(approvedLabel).toBeInViewport();
+      // Avatar initials skip the "·" separator in operator names (#920).
+      const supportAvatar = page
+        .locator(".support-requests tr", { hasText: "Nora · WasalX Support" })
+        .locator(".avatar");
+      await expect(supportAvatar).toHaveText("NW");
+      await expect(supportAvatar).not.toContainText("·");
+      // At 390 px the requests table stacks, so operator, status and Review need no sideways scroll (#934).
+      if (testInfo.project.name === "mobile-390") {
+        const viewport = page.viewportSize()?.width ?? 0;
+        const supportRow = page.locator(".support-requests tr", { hasText: "Nora · WasalX Support" });
+        expect(
+          await page.locator(".support-requests table").evaluate((table) => (table.parentElement ? table.parentElement.scrollWidth - table.parentElement.clientWidth : -1)),
+        ).toBe(0);
+        for (const target of [
+          supportRow.locator("td").first(),
+          supportRow.locator(".status"),
+          supportRow.getByRole("button", { name: t("tenant.support.actions.review"), exact: true }),
+        ]) {
+          const box = await target.boundingBox();
+          expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
+        }
+      }
       await capture("support-access", "support");
       await review.click();
       const reviewDialog = page.getByRole("dialog");
@@ -288,6 +327,21 @@ export function registerTeamActionJourneys(
       await expect(
         reviewDialog.getByText(t("tenant.support.drawer.readOnly"), { exact: true }),
       ).toBeVisible();
+      // Every fact row is full and no cell at the inline end keeps a divider (#920).
+      const facts = await reviewDialog.locator(".support-request-facts").evaluate((list) => {
+        const box = list.getBoundingClientRect();
+        return Array.from(list.children, (cell) => {
+          const rect = cell.getBoundingClientRect();
+          const style = getComputedStyle(cell);
+          const endGap = style.direction === "rtl" ? rect.left - box.left : box.right - rect.right;
+          return { top: rect.top, full: Math.abs(rect.width - box.width) < 1, atEnd: Math.abs(endGap) < 1, endBorder: style.borderInlineEndWidth };
+        });
+      });
+      expect(facts.length).toBeGreaterThan(0);
+      for (const cell of facts) {
+        expect(cell.full || facts.filter((other) => other.top === cell.top).length > 1).toBe(true);
+        if (cell.atEnd) expect(cell.endBorder).toBe("0px");
+      }
       await capture("support-access-review", "support");
 
       await open(page, "team");
@@ -302,6 +356,24 @@ export function registerTeamActionJourneys(
       });
       await selected.click();
       await expect(selected).toHaveAttribute("aria-current", "true");
+      // The edited team carries the accent wash and a full 1 px accent ring (#920).
+      const selection = await selected.evaluate((button) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--wx-color-accent)";
+        probe.style.backgroundColor = "var(--wx-color-accent-wash)";
+        button.appendChild(probe);
+        const tokens = getComputedStyle(probe);
+        const accent = tokens.color;
+        const wash = tokens.backgroundColor;
+        probe.remove();
+        const style = getComputedStyle(button);
+        const ring = ["top", "right", "bottom", "left"].map((side) =>
+          ["width", "style", "color"].map((part) => style.getPropertyValue(`border-${side}-${part}`)).join(" "),
+        );
+        return { accent, wash, background: style.backgroundColor, ring };
+      });
+      expect(selection.background).toBe(selection.wash);
+      expect(selection.ring).toEqual(Array(4).fill(`1px solid ${selection.accent}`));
       const teamName = supportTeams.getByRole("textbox", {
         name: t("teamsAdmin.name"),
         exact: true,
@@ -330,6 +402,29 @@ export function registerTeamActionJourneys(
       expect(await page.evaluate(() => window.scrollY)).toBeLessThan(
         supportTeamsScroll,
       );
+      await expect(
+        page.getByRole("region", { name: t("tenant.team.summary.label") }).getByText(
+          t("tenant.team.summary.identities.one").replace("{count}", new Intl.NumberFormat(languageTag(locale)).format(1)),
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
+        invitationRow(page, invitation.email).getByText(t("tenant.role.agent"), { exact: true }),
+      ).toHaveCount(1);
+      if (testInfo.project.name === "mobile-390") {
+        const viewport = page.viewportSize()?.width ?? 0;
+        const membersTable = page.getByRole("table").filter({ has: memberRow(page) });
+        expect(
+          await membersTable.evaluate((table) => (table.parentElement ? table.parentElement.scrollWidth - table.parentElement.clientWidth : -1)),
+        ).toBe(0);
+        for (const target of [
+          memberRow(page).locator("td").nth(2),
+          memberRow(page).getByRole("button", { name: t("tenant.team.actions.manage"), exact: true }),
+        ]) {
+          const box = await target.boundingBox();
+          expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
+        }
+      }
       await capture("team-access-members");
       await page
         .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
@@ -352,6 +447,7 @@ export function registerTeamActionJourneys(
       await expect(alert).toContainText(t("tenant.team.invite.email"));
       await expect(email).toHaveAttribute("aria-invalid", "true");
       await expect(email).toHaveAttribute("aria-describedby", "invite-member-error");
+      await expectDangerField(email);
       await alert.scrollIntoViewIfNeeded();
       await expect(email).toBeInViewport();
       await capture("team-access-invite-email-rejected");
@@ -372,7 +468,7 @@ export function registerTeamActionJourneys(
     const zero = new Intl.NumberFormat(languageTag(locale)).format(0);
     await expect(
       summary.getByText(
-        t("tenant.team.summary.identities").replace("{count}", zero),
+        t(`tenant.team.summary.identities.${pluralCategory(locale, 0)}`).replace("{count}", zero),
         { exact: true },
       ),
     ).toBeVisible();
@@ -478,6 +574,7 @@ export function registerTeamActionJourneys(
         "aria-describedby",
         (await dialog.getByRole("alert").getAttribute("id")) ?? "missing alert id",
       );
+      await expectDangerField(rejected);
       if (field === "email") await email.fill("invitee@example.test");
       else await role.selectOption("agent");
       await expect(rejected).not.toHaveAttribute("aria-invalid");

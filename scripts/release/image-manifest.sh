@@ -1,5 +1,71 @@
 #!/usr/bin/env bash
 
+validate_dev_receipt() {
+  local commit=$1 id=$2 receipt=$3
+  jq -ces --arg commit "$commit" --arg id "$id" '
+    if length == 1 then .[0] else error("expected one dev receipt") end
+    | if type == "object" and (keys == ["attempt", "images", "result", "run"])
+        and (.run | type == "number" and . > 0 and . == floor)
+        and (.attempt | type == "number" and . > 0 and . == floor)
+        and $id == ("\($commit)-\(.run)-\(.attempt)")
+        and (.result | IN("DEPLOYED", "GATE_FAILED", "DEPLOY_FAILED", "ROLLED_BACK", "RECOVERY_REQUIRED"))
+        and (.images | type == "array" and length <= 100)
+        and (.result == "GATE_FAILED" or (.images | length > 0))
+        and all(.images[]; type == "string" and test("\\Aghcr\\.io/wasalx/[a-z0-9]+(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}\\z"))
+      then .
+      else error("invalid dev receipt") end
+  ' <<< "$receipt"
+}
+
+record_dev_receipt() {
+  local commit=${1,,} id=$2 receipt=$3 result run attempt run_info
+  local endpoint deployment payload state log_url statuses recorded
+  receipt=$(validate_dev_receipt "$commit" "$id" "$receipt") || return
+  require_main_ancestor "$commit" || return
+  read -r run attempt result < <(jq -r '[.run, .attempt, .result] | @tsv' <<< "$receipt") || return
+  run_info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt") || return
+  jq -e --arg commit "$commit" --arg repo "$GITHUB_REPOSITORY" --argjson run "$run" --argjson attempt "$attempt" '
+    .head_sha == $commit and .head_repository.full_name == $repo and .head_branch == "main"
+    and .path == ".github/workflows/ci.yml" and .event == "push" and .id == $run and .run_attempt == $attempt
+    and .status == "completed" and .conclusion == "success"
+  ' <<< "$run_info" >/dev/null || return
+
+  endpoint="repos/$GITHUB_REPOSITORY/deployments"
+  payload=$(jq -c --arg id "$id" '. + {receipt_id: $id}' <<< "$receipt") || return
+  deployment=$(gh api --method GET --paginate --slurp "$endpoint" \
+    -f sha="$commit" -f environment=dev -f task=deploy:unattended | jq -er --argjson payload "$payload" '
+      add | map(if (.payload | type) == "string" then .payload |= fromjson else . end)
+      | map(select(.payload.receipt_id == $payload.receipt_id))
+      | if length == 0 then ""
+        elif length == 1 and .[0].payload == $payload then .[0].id
+        else error("conflicting dev deployment receipt") end
+    ') || return
+  if [[ -z "$deployment" ]]; then
+    deployment=$(jq -cn --arg ref "$commit" --argjson payload "$payload" '
+      {ref: $ref, environment: "dev", task: "deploy:unattended", auto_merge: false,
+       required_contexts: [], production_environment: false, payload: $payload}
+    ' | gh api --method POST "$endpoint" --input - | jq -er --arg sha "$commit" 'select(.sha == $sha) | .id // error("missing deployment ID")') || return
+  fi
+  [[ "$deployment" =~ ^[1-9][0-9]*$ ]] || return 1
+
+  state=failure
+  if [[ "$result" == DEPLOYED ]]; then state=success; fi
+  log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  statuses=$(gh api --paginate --slurp "$endpoint/$deployment/statuses") || return
+  recorded=$(jq -er --arg state "$state" --arg result "$result" '
+    any(.[][]; .state == $state and .description == $result) | tostring
+  ' <<< "$statuses") || return
+  if [[ "$recorded" == false ]]; then
+    jq -cn --arg state "$state" --arg result "$result" --arg url "$log_url" '
+      {state: $state, description: $result, log_url: $url, auto_inactive: ($state == "success")}
+    ' | gh api --method POST "$endpoint/$deployment/statuses" --input - >/dev/null || return
+  fi
+  jq -r --arg commit "$commit" --arg deployment "$deployment" '
+    "### dev deployment \(.result)\n\nCommit `\($commit)` · CI run \(.run) attempt \(.attempt) · Deployment \($deployment)\n",
+    (.images[] | "- `\(.)`")
+  ' <<< "$receipt"
+}
+
 require_tag_commit() {
   local tag_ref=$1 commit=$2 refs
   refs=$(git ls-remote --exit-code origin "$tag_ref" "${tag_ref}^{}") || return
@@ -132,19 +198,35 @@ download_nightly_image_manifest() {
 
 # Verify the canonical publication, then bind a complete list to the RC manifest.
 attest_release_manifest() {
-  local manifest=$1 commit=$2 refs ref
+  local manifest=$1 commit=$2 refs ref diagnostic status
   refs=$(jq -er --arg commit "$commit" '
     select(.commit == $commit and .publicationComplete == true)
     | .images | to_entries[]
-    | if (.key | test("^[a-z0-9-]+$")) and (.value.digest | test("^sha256:[a-f0-9]{64}$"))
+    | if (.key | test("\\A[a-z0-9]+(-[a-z0-9]+)*\\z")) and (.value.digest | test("\\Asha256:[a-f0-9]{64}\\z"))
         and .value.pullReference == ("ghcr.io/wasalx/" + .key + "@" + .value.digest)
       then .value.pullReference else error("invalid image reference") end
-  ' "$manifest") || return
+  ' "$manifest") || {
+    status=$?
+    case $status in
+      1|4|5) return 65 ;;
+      *) return "$status" ;;
+    esac
+  }
   while IFS= read -r ref; do
-    timeout 30s gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
+    status=0
+    diagnostic=$(timeout 30s gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
       --bundle-from-oci --predicate-type https://slsa.dev/provenance/v0.2 \
       --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/branch-image.yml" \
-      --source-ref refs/heads/main --source-digest "$commit" >&2 || return
+      --source-ref refs/heads/main --source-digest "$commit" 2>&1) || status=$?
+    if [[ -n "$diagnostic" ]]; then printf '%s\n' "$diagnostic" >&2; fi
+    if (( status == 0 )); then continue; fi
+    if (( status != 1 )) || grep -Eiq \
+      '(HTTP(/[0-9.]+)?|status code)[ :]+(401|403|408|429|5[0-9]{2})|deadline exceeded|timed out|timeout|connection (reset|refused|aborted|closed)|no such host|network (error|is unreachable)|temporary failure|\bEOF\b|broken pipe|server misbehaving|GOAWAY|TLS handshake|rate.limit|authentication required|bad credentials' \
+      <<< "$diagnostic"; then
+      return "$status"
+    fi
+    # EX_DATAERR tells the deploy agent that the evidence failed verification.
+    return 65
   done <<< "$refs"
   jq '. + {verifiedProvenance: ([.images[].digest] | unique)}' "$manifest"
 }

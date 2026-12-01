@@ -66,3 +66,15 @@ export function parseInboxPending(raw: string | null): { ticket_id: string; oper
     || "kind" in value && (typeof value.kind !== "string" || !["REPLY", "UPDATE"].includes(value.kind))) throw new Error("Invalid recovery metadata");
   return { ticket_id: value.ticket_id, operation_id: value.operation_id, kind: "kind" in value && value.kind === "REPLY" ? "REPLY" : "UPDATE" };
 }
+// Unsent replies live only in this tab's session storage, one entry per workspace and staff member (scope).
+export const inboxDraftStorageKey = (scope: string) => `wasalx:inbox-draft:${scope}`;
+export function parseInboxDrafts(raw: string | null): Record<string, string> {
+  if (raw === null) return {};
+  if (raw.length > 1_048_576) throw new Error("Invalid draft recovery");
+  const value: unknown = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid draft recovery");
+  const entries = Object.entries(value);
+  if (entries.some(([key, text]) => !/^[1-9][0-9]{0,15}:(?:reply|note)$/u.test(key) || typeof text !== "string" || !text.trim() || text.length > 4096))
+    throw new Error("Invalid draft recovery");
+  return Object.fromEntries(entries) as Record<string, string>;
+}

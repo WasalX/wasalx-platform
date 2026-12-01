@@ -152,7 +152,7 @@ test("release assets use one bounded mirror attempt and reject corrupt bytes bef
     assert.match(source, /--proto '=https' --proto-redir '=https'[\s\S]*--retry-max-time 120/u);
     assert.doesNotMatch(source, /--retry-all-errors/u);
     const infra = await read("scripts/validate-infra.sh");
-    const prepare = infra.split("prepare_verified_archive() {")[1].split("prepare_pinned_provider() {")[0];
+    const prepare = infra.split("prepare_pinned_archive() {")[1].split("prepare_pinned_provider() {")[0];
     assert(prepare.indexOf('"$checksum_url"') < prepare.indexOf("fetch-verified-asset.sh"), "Helm/Tofu metadata must come directly from upstream before mirror bytes");
     assert.doesNotMatch(infra, /TOFU_CONTAINER|archive_status/, "archive failures cannot fall back to Docker");
   } finally { await rm(directory, { recursive: true, force: true }); }
@@ -224,6 +224,9 @@ test("infrastructure validation keeps Docker on fullruntime and pins native clou
     /unsupported infrastructure validation platform/,
   ]) assert.match(script, platform);
   for (const checksum of [
+    "f13f959015447b6bc309f9fd506509926543988a39035c088b52522ec95e2acb",
+    "97dbeb971be4ac4b27e3839976d9564c0fb35c6f3b1da89dd1e292d236af4096",
+    "1f8de130dfbd04de64978e7b852a7a547be1404956a366608276d2520b678670",
     "620fd5d0fbc2d7a24ac6b420a4922e6093020358162a62fa8cbd37b2bac1d22e",
     "2d0a5babfa73604b3fefc9dab9c87f91c77fce756c2e32b294e9f1290aed26c0",
     "96eecc9f94938a0bc35b8a63d2c4a5f972395e44206620db06760b730d0471fc",

@@ -51,10 +51,14 @@ test('actual template proxy fences current actor/workspace, permission, CSRF, ex
       assert.equal(call[1], id(1)); assert.equal(call[2], suffix.replace(/^\//u, '')); assert.equal(call[3], method);
       assert.deepEqual(call[4], value); assert.equal(call[5], method === 'POST' ? id(3) : undefined);
     }
+    assert.equal((await invoke(`?cursor=${id(8)}`, 'GET')).status, 200);
+    assert.equal(fixture.templateCalls.at(-1)?.[6], id(8));
     const denials: Array<[string, 'GET' | 'POST', unknown, Record<string, string>, number]> = [
       ['', 'GET', undefined, { 'x-wasalx-template-actor': 'other' }, 403], ['', 'GET', undefined, { 'x-wasalx-template-workspace': id(11) }, 403],
       ['', 'POST', create, { origin: 'https://foreign.example' }, 403], ['', 'POST', create, { 'x-wasalx-csrf': 'wrong' }, 403], ['', 'POST', create, { cookie: '' }, 401],
       ['', 'POST', create, { 'idempotency-key': 'invalid' }, 400], ['?tenant=foreign', 'GET', undefined, {}, 400],
+      ['?cursor=bad', 'GET', undefined, {}, 400], [`?cursor=${id(8)}`, 'POST', create, {}, 400],
+      [`/${id(2)}?cursor=${id(8)}`, 'GET', undefined, {}, 400],
       [`/${id(2)}/register`, 'POST', create, {}, 404], [`/${id(2)}/copy/resolve/extra`, 'POST', copy, {}, 404],
       ['', 'POST', '{', {}, 400], ['', 'POST', { ...create, phoneNumberId: 'secret' }, {}, 400],
       [`/${id(2)}/copy`, 'POST', { ...copy, choices: [id(6), id(6)] }, {}, 400],

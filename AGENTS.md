@@ -46,10 +46,10 @@ Driving the running app: [docs/verification.md](docs/verification.md).
 ## Coding rules
 
 - If these instructions disagree with code or configuration, the code wins and this file is fixed in the same PR.
-- One reviewable PR per change, naming its issue, with scope, checks and evidence tied to its head. Keep unrelated changes, secrets, generated artifacts and test evidence out of source commits. Search for something to reuse before adding a module, table, configuration key, workflow or dependency, and say what you searched.
+- One reviewable PR per change; body starts `Closes #n` or `Refs #n` (or `No issue: <reason>`), then `What:`, `Why:`, `Test:` and `Changelog:` (one user line or `none`). Keep unrelated changes, secrets, generated artifacts and test evidence out of source commits. Search for something to reuse before adding a module, table, configuration key, workflow or dependency, and say what you searched.
 - Read environment, host and tenant values from configuration. Store business configuration as schema-validated rows, versioned, changed through optimistic concurrency and immutable after activation; reject invalid rows and name the rejected row.
 - Fail closed at tenant, identity, authorization, secret and external-action boundaries. Deny by default on the server and test each role. Validate inputs against their schemas at every trust boundary. Preserve idempotency, durable leases and redacted audit evidence.
-- Instants are stored and compared in UTC and shown in the user's time zone. Jobs, webhooks and message handlers are idempotent; outbound calls have timeouts and bounded retries with backoff. Lists that can grow are paginated.
+- Instants are stored and compared in UTC and shown in the user's time zone. Jobs, webhooks and message handlers are idempotent; outbound calls have timeouts and bounded retries with backoff.
 - Runtime warnings carry a request or trace ID and identify people and records by ID only.
 - UI work uses Impeccable, checks RTL, and verifies affected operator journeys in a real browser.
 - Trace affected journeys across UI, API, database, workers and integrations, and say whether evidence is simulated, live-provider or deployed. Docs change in the same PR.
@@ -57,13 +57,13 @@ Driving the running app: [docs/verification.md](docs/verification.md).
 
 ## Critical paths
 
-[.github/critical-paths.json](.github/critical-paths.json) maps the critical classes to WasalX paths (every `package.json` change included); the review procedure is in [DELIVERY.md](DELIVERY.md#branching-and-merging). Classes: production; secrets and credentials; real people's or customer data (the server is the exposure boundary); making anything public; hosts, networks and firewalls; repo settings and release gates. An unlisted change in a class still needs review. WasalX records no safety-critical domain rules. Everything else merges on green required CI with no review.
+[.github/critical-paths.json](.github/critical-paths.json) maps the critical classes to WasalX paths (every `package.json` change included); the review procedure is in [DELIVERY.md](DELIVERY.md#branching-and-merging). Classes: production; secrets and credentials; real people's or customer data (the server is the exposure boundary); making anything public; hosts, networks and firewalls; repo settings and release gates, which include removing, skipping or weakening an existing test (`ci-gate` flags these). An unlisted change in a class still needs review. WasalX records no safety-critical domain rules. Everything else merges on green required CI with no review.
 
 ## Data safety
 
-- Migrations are additive and compatible, tested for existing-data upgrade, tenant isolation, failure recovery and rollback (see hard limit 4).
-- Before changing persistent data, confirm its tenancy and recovery path and verify a restorable backup. Destructive operations on real data need the owner's approval. Tests use synthetic fixtures and disposable infrastructure.
-- Personal data held: staff identity and sessions, customer contacts, messages and media references, privacy records, WhatsApp data-deletion receipts, help-desk and identity-provider data, object storage and backups, data sent to outside processors, and logs. Resolved cases, media and group history are kept 1 to 3,650 days (default 90) per tenant; exports expire within 168 hours. Where each lives, how long it is kept and how it is deleted: [docs/personal-data.md](docs/personal-data.md).
+- Migrations are additive and compatible, tested for existing-data upgrade, tenant isolation, failure recovery and rollback.
+- Before changing persistent data, confirm its tenancy and recovery path and verify a restorable backup. Tests use disposable infrastructure.
+- Personal data, where it lives, how long it is kept and how it is deleted: [docs/personal-data.md](docs/personal-data.md).
 
 ## Privacy
 

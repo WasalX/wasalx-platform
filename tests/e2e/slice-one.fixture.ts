@@ -29,7 +29,7 @@ export function registerSliceOneJourneys(
 ) {
   const t = createTranslator(getMessages(locale));
 
-  if (role === "supervisor") {
+  if (role === "supervisor" || role === "tenant_admin") {
     test("Cases distinguishes load failure, an empty list, and the last older page", async ({
       page,
       request,

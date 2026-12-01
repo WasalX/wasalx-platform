@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./list-page": {
+      "types": "./dist/list-page.d.ts",
+      "default": "./dist/list-page.js"
+    },
     "./business-hours": {
       "types": "./dist/business-hours.d.ts",
       "default": "./dist/business-hours.js"

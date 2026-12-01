@@ -218,8 +218,7 @@ export async function preserveReplacement(context) {
     if (error.code !== "ENOENT") throw error;
     const host = await dockerIdentity(context), rows = await inspectOwned(context);
     const version = await context.command("docker", ["compose", "version", "--short"], context.environment);
-    const containers = [];
-    for (const row of rows) {
+    const capture = async (row) => {
       assert.ok(row.HostConfig && Array.isArray(row.Mounts), "complete private container preimage unavailable");
       const images = JSON.parse(await context.command("docker", ["image", "inspect", row.Image], context.environment));
       assert.equal(images[0]?.Id, row.Image, "old image preimage unavailable");
@@ -229,14 +228,29 @@ export async function preserveReplacement(context) {
       if (reportDiff) process.stdout.write(`native docker diff service=${service} started\n`);
       const rootfsChanges = String(await context.command("docker", ["diff", row.Id], context.environment)).trim();
       if (reportDiff) process.stdout.write(`native docker diff service=${service} elapsed=${Math.round(performance.now() - started)}ms\n`);
-      containers.push({ id: row.Id, image: row.Image, service,
+      const networks = [];
+      for (const name of Object.keys(row.NetworkSettings?.Networks ?? {})) {
+        const [inspect] = JSON.parse(await context.command("docker", ["network", "inspect", name], context.environment));
+        networks.push({ name, inspect });
+      }
+      return { id: row.Id, image: row.Image, service,
         running: row.State.Running, exitCode: row.State.ExitCode, inspect: row, imageInspect: images[0],
-        rollbackTag: rollbackTag(context.project, row.Id),
-        rootfsChanges,
-        networks: await Promise.all(Object.keys(row.NetworkSettings?.Networks ?? {}).map(async (name) => ({ name,
-          inspect: JSON.parse(await context.command("docker", ["network", "inspect", name], context.environment))[0] }))),
-        compose: await composePreimage(row, context, images[0], version, rows, { outsideReplacementTargets: !targets.includes(service) }) });
-    }
+        rollbackTag: rollbackTag(context.project, row.Id), rootfsChanges, networks,
+        compose: await composePreimage(row, context, images[0], version, rows, { outsideReplacementTargets: !targets.includes(service) }) };
+    };
+    const containers = [];
+    // Four readers fit the dev preflight guard while the census and writes stay serialized.
+    const readers = context.target === "dev" && context.capturePreimage ? 4 : 1;
+    let next = 0, refused = false;
+    const outcomes = await Promise.allSettled(Array.from({ length: Math.min(readers, rows.length) }, async () => {
+      while (!refused && next < rows.length) {
+        const index = next++;
+        try { containers[index] = await capture(rows[index]); }
+        catch (error) { refused = true; throw error; }
+      }
+    }));
+    const failure = outcomes.find(({ status }) => status === "rejected");
+    if (failure) throw failure.reason;
     assert.deepEqual((await inspectOwned(context)).map(devContainerPreimage), rows.map(devContainerPreimage), "container census changed during capture");
     const buildTags = [];
     for (const image of context.plan) {

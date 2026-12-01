@@ -9,9 +9,8 @@ shift 2
 cache=${PRE_COMMIT_HOME:-${XDG_CACHE_HOME:-"$HOME/.cache"}/pre-commit}/java
 jar="$cache/$digest/${url##*/}"
 mkdir -p "$cache/$digest"
-if [[ ! -f "$jar" ]] || ! printf '%s  %s\n' "$digest" "$jar" | shasum -a 256 --check --status; then
-  bash scripts/release/fetch-verified-asset.sh "$url" "$jar" "$digest"
-fi
+bash scripts/release/fetch-verified-asset.sh --cache "$url" "$jar" "$digest"
+[[ "${1:-}" != --prefetch ]] || exit 0
 
 java_home=${JAVA_HOME_21_X64:-${JAVA_HOME:-}}
 exec "${java_home:+$java_home/bin/}java" -jar "$jar" "$@"

@@ -2,13 +2,18 @@ import { NextResponse } from "next/server";
 import { isControlPlaneBackend, isFixtureBackend } from "../../../../lib/backend";
 import { createPrivacyRequest, getPrivacyRequests } from "../../../../lib/control-plane-data";
 import { authenticatePortalRequest, authErrorResponse, requirePermission } from "../../../../lib/request-auth";
+import { fixtureListPage, listPageResponse, listQuery } from "../../../../lib/list-page.ts";
 
 export async function GET(request: Request) {
   try {
     const principal = await authenticatePortalRequest(request, "privacy:read");
-    if (isFixtureBackend()) return NextResponse.json(await (await import("../../../../lib/fixture-data")).getPrivacyRequests(principal.role !== "auditor"));
+    const query = listQuery(new URL(request.url).searchParams);
+    if (isFixtureBackend()) {
+      const rows = await (await import("../../../../lib/fixture-data")).getPrivacyRequests(principal.role !== "auditor");
+      return listPageResponse(fixtureListPage(rows, query));
+    }
     if (!isControlPlaneBackend()) return unavailable();
-    return NextResponse.json(await getPrivacyRequests());
+    return listPageResponse(await getPrivacyRequests(query));
   } catch (error) {
     return authErrorResponse(error);
   }

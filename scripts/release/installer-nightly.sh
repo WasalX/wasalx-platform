@@ -71,6 +71,7 @@ fi
 
 phase() {
   local name=$1 limit=$2 started=$SECONDS status=0 command reason arg
+  local -a output=("$work/$name.raw" "$work/$name.stderr")
   shift 2
   command=$1
   case "$1" in
@@ -85,7 +86,7 @@ phase() {
       ;;
     docker) command='docker compose' ;;
   esac
-  timeout "$limit" "$@" > "$work/$name.raw" 2>&1 || status=$?
+  timeout "$limit" "$@" > "${output[0]}" 2> "${output[1]}" || status=$?
   printf '%s exit=%s elapsed=%ss\n' "$name" "$status" "$((SECONDS - started))" | tee -a "$diagnostics/phases.log"
   # Copy only installer control messages, never an env file, Compose logs or inspect payloads.
   sed -nE '/^remote full stage [a-z-]+ (passed \(operator authentication\/live acceptance separate\)|failed; inspect before retry|reason: [[:print:]]+)$/p;
@@ -93,10 +94,10 @@ phase() {
     /^exact stack verification reason: check=([a-z0-9-]+|installer-stack\.mjs:[0-9]+) reason=[[:print:]]{1,180}$/p;
     /^flock: cannot open lock file \/tmp\/wasalx-compose-stage\.lock: [[:print:]]+$/p;
     /^unrecreatable fields: \[("[a-zA-Z0-9_.-]+"(,|\]))+$/p;
-    /^hosted bundle staging reason: [[:print:]]+$/p' "$work/$name.raw" >> "$diagnostics/installer.log"
+    /^hosted bundle staging reason: [[:print:]]+$/p' "${output[@]}" >> "$diagnostics/installer.log"
   if [[ "$name" == bundles ]]; then
     sed -nE '/^hosted bundle staging timing: route=(token|manifests|referrers|blobs) requests=[0-9]+ total_ms=[0-9]+ p95_ms=[0-9]+ max_ms=[0-9]+ http_404=[0-9]+ http_429=[0-9]+ transport_errors=[0-9]+$/p' \
-      "$work/$name.raw" | tee -a "$diagnostics/installer.log"
+      "${output[@]}" | tee -a "$diagnostics/installer.log"
   elif [[ "$name" == registry-stage ]]; then
     sed -nE '/^registry-stage source=[a-zA-Z0-9._:\/-]+@sha256:[0-9a-f]{64}$/p' "$work/$name.raw" >> "$diagnostics/installer.log"
   elif [[ "$name" == native-preflight ]]; then
@@ -104,7 +105,7 @@ phase() {
       "$work/$name.raw" | tee -a "$diagnostics/installer.log"
     if (( status != 0 )); then
       sed -nE '/^native docker diff service=[a-z0-9][a-z0-9_-]{0,62} (started|elapsed=[0-9]+ms)$/p' \
-        "$work/$name.raw" | tail -n 1 | sed -n '/ started$/p' | tee -a "$diagnostics/installer.log"
+        "${output[@]}" | tail -n 1 | sed -n '/ started$/p' | tee -a "$diagnostics/installer.log"
     fi
   fi
   if (( status != 0 )); then
@@ -113,11 +114,18 @@ phase() {
       /^remote full (stage [a-z-]+|qualification) reason: [[:print:]]+$/p;
       /^exact stack verification reason: check=([a-z0-9-]+|installer-stack\.mjs:[0-9]+) reason=[[:print:]]{1,180}$/p;
       /^flock: cannot open lock file \/tmp\/wasalx-compose-stage\.lock: [[:print:]]+$/p;
-      /^hosted bundle staging reason: [[:print:]]+$/p' "$work/$name.raw" | tail -n 1)
+      /^hosted bundle staging reason: [[:print:]]+$/p' "${output[@]}" | tail -n 1)
+    if [[ -z "$reason" && -s "${output[1]}" ]]; then
+      reason=$(node --input-type=module -e '
+        import { readFileSync } from "node:fs";
+        import { commandStderrTail } from "./scripts/release/installer-stages.mjs";
+        process.stdout.write(commandStderrTail(readFileSync(0, "utf8")));
+      ' < "${output[1]}" 2>/dev/null) || reason=
+    fi
     if (( status == 124 )); then
       reason="stage exceeded its $limit deadline${reason:+ ($reason)}"
     fi
-    failure "$status" "$command ($name)" "${reason:-stage failed without a redacted child diagnostic}"
+    failure "$status" "$command ($name)" "${reason:-child exited with status $status (no diagnostic on stderr)}"
     exit "$status"
   fi
 }

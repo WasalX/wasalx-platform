@@ -1,4 +1,5 @@
 import { getSupportAccessRequests } from "../../../lib/data";
+import { listPageResponse, listQuery } from "../../../lib/list-page.ts";
 import {
   authenticatePortalRequest,
   authErrorResponse,
@@ -7,9 +8,7 @@ import {
 export async function GET(request: Request) {
   try {
     await authenticatePortalRequest(request, "support:read");
-    return Response.json(await getSupportAccessRequests(), {
-      headers: { "cache-control": "private, no-store" },
-    });
+    return listPageResponse(await getSupportAccessRequests(listQuery(new URL(request.url).searchParams)));
   } catch (error) {
     return authErrorResponse(error);
   }

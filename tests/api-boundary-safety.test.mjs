@@ -12,8 +12,25 @@ import { createTranslator } from "../lib/i18n/translate.ts";
 import { arabicCommonMessages } from "../lib/i18n/messages/ar/common.ts";
 import { operatorFailureMessage } from "../lib/operator-ui.ts";
 import { localizedUiError } from "../lib/ui-error.ts";
+import { fixtureListPage, listPageResponse } from "../lib/list-page.ts";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
+
+test("array list pages preserve tied rows, signal the last page, and reject invalid bounds", async () => {
+  const ids = [1, 2, 3].map(index => "81000000-0000-4000-8000-" + String(index).padStart(12, "0"));
+  const rows = ids.map(id => ({ id, created_at: "2026-11-25T00:00:00Z" }));
+  const first = listPageResponse(fixtureListPage(rows, { limit: "2" }));
+  const cursor = first.headers.get("x-next-cursor");
+  assert.equal(cursor, ids[1]);
+  assert.equal(first.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual((await first.json()).map(row => row.id), [ids[2], ids[1]]);
+  const last = listPageResponse(fixtureListPage(rows, { limit: "2", cursor }));
+  assert.equal(last.headers.get("x-next-cursor"), null);
+  assert.deepEqual((await last.json()).map(row => row.id), [ids[0]]);
+  assert.deepEqual(fixtureListPage(rows, { cursor: "81000000-0000-4000-8000-000000000099" }).items, []);
+  assert.throws(() => fixtureListPage(rows, { limit: "201" }), { status: 400 });
+  assert.throws(() => fixtureListPage(rows, { cursor: "invalid" }), { status: 400 });
+});
 
 test("logical UI retries retain one idempotency key through every bridge", async () => {
   const [botUi, routingUi, botRoute, bridge, botController, botService, retryRoute, deliveries] = await Promise.all([

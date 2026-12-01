@@ -6,6 +6,7 @@ import {
   type MetaTemplatePreparationCreateResult, type MetaTemplatePreparationActionResult,
 } from '@wasalx/core/meta-template-preparation-contract';
 import { assertMetaTransitionWriter } from './meta-account-transition.js';
+import { listLimit, takeListPage } from './list-pagination.js';
 type Actor = { tenantId: string; connectionId: string; userId: string; appId: string; requestId: string };
 type ObjectRow = Record<string, unknown>;
 function record(v: unknown): ObjectRow { return v !== null && typeof v === 'object' && !Array.isArray(v) ? v as ObjectRow : {}; }
@@ -95,10 +96,14 @@ export async function readMetaTemplatePreparation(client: PoolClient, actor: Act
     originalCopy: plan.copy_outcome && plan.attempted_at ? { outcome: plan.copy_outcome, attemptedAt: date(plan.attempted_at)! } : null,
     pendingAction, canCutOver: false };
 }
-export async function readMetaTemplatePreparationPage(client: PoolClient, actor: Actor): Promise<MetaTemplatePreparationPage> {
+export async function readMetaTemplatePreparationPage(client: PoolClient, actor: Actor, cursor: string | null = null): Promise<MetaTemplatePreparationPage> {
   const connection = (await client.query<{ provider: string }>('SELECT provider FROM connections WHERE tenant_id=$1 AND id=$2', [actor.tenantId, actor.connectionId])).rows[0];
   if (!connection || connection.provider !== 'META') throw new NotFoundException('Meta connection not found.');
-  const prepare = (await client.query<{ value: MetaTemplatePreparationPage['prepare'] }>(
-    'SELECT app.meta_template_preparation_targets($1,$2,$3) AS value', [actor.connectionId, actor.userId, actor.appId])).rows[0]?.value ?? null;
+  const limit = listLimit(undefined);
+  const result = (await client.query<{ value: MetaTemplatePreparationPage['prepare'] }>(
+    'SELECT app.meta_template_preparation_targets($1,$2,$3,$4,$5) AS value',
+    [actor.connectionId, actor.userId, actor.appId, cursor, limit + 1])).rows[0]?.value ?? null;
+  const page = result && takeListPage(result.targets, limit, row => row.id);
+  const prepare = result && page ? { ...result, targets: page.items, nextTargetCursor: page.next_cursor } : null;
   return { prepare, currentPlan: await readMetaTemplatePreparation(client, actor) };
 }

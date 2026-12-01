@@ -189,7 +189,7 @@ test("lists every data-service health state while exposing only usable bindings 
   ];
   let statement="";
   const service=new BotFlowsService({rows:async(_tenant,sql)=>{statement=sql;return rows}},null,null);
-  const owner=await service.listRoutingIntegrations(principal);
+  const { items: owner } = await service.listRoutingIntegrations(principal);
   assert.deepEqual(owner.map(row=>row.state),["CONNECTED","CONNECTED","CONNECTING","REVOKED"]);
   assert.equal(owner[0].binding_reference,rows[0].secret_reference);
   assert.equal(owner[1].binding_reference,rows[1].secret_reference);
@@ -197,7 +197,7 @@ test("lists every data-service health state while exposing only usable bindings 
   assert.equal(owner.every(row=>!Object.hasOwn(row,"secret_reference")&&!Object.hasOwn(row,"external_account_id")),true);
   assert.match(statement,/app\.list_client_routing_integrations\(\)/u);
   assert.doesNotMatch(statement,/external_account_id/u);
-  const auditor=await service.listRoutingIntegrations({...principal,role:"auditor"});
+  const { items: auditor } = await service.listRoutingIntegrations({...principal,role:"auditor"});
   assert.equal(auditor.every(row=>row.binding_reference===null&&!Object.hasOwn(row,"secret_reference")&&!Object.hasOwn(row,"external_account_id")),true);
 });
 
@@ -698,4 +698,10 @@ test("deployment configuration keeps external routing connectors explicitly defa
   assert.match(helmWorkloads,/or \(eq \$name "api"\) \(eq \$name "worker"\)[\s\S]*CLIENT_ROUTING_EXTERNAL_CONNECTORS_ENABLED[\s\S]*configMapKeyRef/);
   assert.match(helmValues,/externalRoutingConnectorsEnabled: false/);
   assert.match(helmValues,/notionOAuthClientId: ""/);assert.match(helmValues,/notionOAuthClientSecretReference: ""/);
+});
+
+test("names the rejected client row when a routing draft is invalid",()=>{
+  const service=new BotFlowsService({withTenant:async()=>assert.fail("database must not be reached")},null,null);
+  const invalid={...definition,clients:[{...definition.clients[0],id:"synthetic-rejected-client",matchers:[{kind:"EMAIL",sourceId:"manual",value:"invalid-email"}]}]};
+  assert.throws(()=>service.createRouting(principal,"routing","request",invalid),error=>error?.getStatus?.()===400&&/^Client synthetic-rejected-client: Routing email is invalid$/u.test(error.message));
 });

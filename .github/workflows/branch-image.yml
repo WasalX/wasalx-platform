@@ -85,7 +85,14 @@ jobs:
       - name: Require GitHub-hosted execution
         env:
           HOSTED_KIND: ${{ runner.environment }}
-        run: test "$HOSTED_KIND" = github-hosted
+        run: |
+          test "$HOSTED_KIND" = github-hosted
+          if [[ "$IMAGE" == production-prometheus ]]; then
+            read -r uptime _ < /proc/uptime
+            now=${uptime%%.*}
+            # Allow 5 seconds to terminate a command and 30 for runner overhead.
+            echo "PROMETHEUS_PUBLICATION_DEADLINE=$((now + 505))" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -115,21 +122,25 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - if: steps.image.outputs.pending == 'false'
+        uses: ./.github/actions/cosign
       - name: Build without cache imports, export layers and inspect
         if: steps.image.outputs.pending == 'false'
         env:
           PUBLIC_CONTACT_EMAIL: ${{ matrix.image == 'portal' && vars.PUBLIC_CONTACT_EMAIL || '' }}
-        run: python3 scripts/release/images-by-digest.py build --cache write --image "$IMAGE" --output "records/$IMAGE.json"
+        run: >-
+          bash scripts/release/with-publication-deadline.sh
+          python3 scripts/release/images-by-digest.py build --cache write --image "$IMAGE" --output "records/$IMAGE.json"
       - name: Verify foundation PostgreSQL compatibility
         if: matrix.image == 'foundation-postgres' && steps.image.outputs.pending == 'false'
         run: |
           reference=$(jq -er .reference "records/$IMAGE.json")
           bash scripts/release/test-foundation-postgres.sh "$reference"
-      - if: steps.image.outputs.pending == 'false'
-        uses: ./.github/actions/cosign
       - name: Publish, sign, attest and inspect the published digest
         if: steps.image.outputs.pending == 'false'
-        run: python3 scripts/release/images-by-digest.py publish --output "records/$IMAGE.json"
+        run: >-
+          bash scripts/release/with-publication-deadline.sh
+          python3 scripts/release/images-by-digest.py publish --output "records/$IMAGE.json"
       - name: Record pending add-on source
         if: steps.image.outputs.pending == 'true'
         run: python3 scripts/release/images-by-digest.py pending --image "$IMAGE" --output "records/$IMAGE.json"
