@@ -263,7 +263,7 @@ jobs:
       - &prepare-workflow-tools
         name: Prepare pinned workflow lint tools
         env:
-          DOWNLOAD_BUDGET: ${{ github.event_name == 'push' && '150s' || '30s' }}
+          DOWNLOAD_BUDGET: 30s
         run: |
           prepare_workflow_tools() {
             local tools="$RUNNER_TEMP/workflow-tools"
@@ -392,7 +392,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -492,7 +492,7 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.mode == 'unit' && 5 || 3 }}
+    timeout-minutes: ${{ matrix.mode == 'unit' && 5 || matrix.mode == 'lint' && 5 || 3 }}
     strategy:
       fail-fast: false
       max-parallel: 5
@@ -1447,6 +1447,30 @@ jobs:
         run: |
           [[ "$REVIEW_BASE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          review_gh=$(command -v gh)
+          export REVIEW_GH="$review_gh"
+          retry_dir=$(mktemp -d "$RUNNER_TEMP/review-api.XXXXXX")
+          trap 'rm -rf -- "$retry_dir"' EXIT
+          cat > "$retry_dir/gh" <<'BASH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          response=$(mktemp)
+          trap 'rm -f -- "$response"' EXIT
+          # Leave time for backoff and termination inside the verifier's 20s API limit.
+          for limit in 5s 11s; do
+            if timeout --kill-after=1s "$limit" "$REVIEW_GH" "$@" > "$response"; then
+              cat "$response"
+              exit 0
+            else
+              status=$?
+            fi
+            printf 'Review API read failed (exit %s, limit %s).\n' "$status" "$limit" >&2
+            if [[ "$limit" == 5s ]]; then sleep 1; fi
+          done
+          exit "$status"
+          BASH
+          chmod +x "$retry_dir/gh"
+          export PATH="$retry_dir:$PATH"
           review_files() {
             timeout --kill-after=1s 20s gh api "repos/$GITHUB_REPOSITORY/contents/.github?ref=$1" --jq '
               [.[] | select(.name == "critical-paths.json" or .name == "critical-review.py") |

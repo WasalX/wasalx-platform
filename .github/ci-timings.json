@@ -281,7 +281,17 @@
       "runs": 18,
       "first_run": 46199308168,
       "last_run": 46252022480,
-      "p95_minutes": 0.85
+      "p95_minutes": 0.85,
+      "registry_retry_sample": {
+        "measured_at": "2026-12-01",
+        "runs": 26,
+        "first_run": 46648072529,
+        "last_run": 46741125022,
+        "sample_basis": "First-attempt PR jobs that reached the container dry-run. The sandbox estimate uses successful job steps, including any image fetch.",
+        "preflight_p95_seconds": 48,
+        "sandbox_step_p95_seconds": 39,
+        "cancelled_job": 142853409942
+      }
     },
     "typescript-comparison": {
       "runs": 81,
@@ -304,6 +314,19 @@
         "registry_retry_seconds": 10,
         "observed_shard_seconds": 76,
         "estimated_shard_seconds": 80
+      },
+      "lint_cold_install": {
+        "measured_at": "2026-12-01",
+        "runs": 5,
+        "p95_minutes": 2.35,
+        "sample_basis": "First-attempt Lint jobs with a confirmed pnpm-modules cache miss. The limit pairs the measured non-install tail with the slow shared pnpm setup observed in unit_cold_install.",
+        "samples": [
+          { "run": 46690208852, "job": 142795199335, "event": "pull_request", "seconds": 141, "pnpm_setup_seconds": 20 },
+          { "run": 46694211698, "job": 142809587212, "event": "merge_group", "seconds": 132, "pnpm_setup_seconds": 23 },
+          { "run": 46694420469, "job": 142810341968, "event": "merge_group", "seconds": 112, "pnpm_setup_seconds": 22 },
+          { "run": 46697179321, "job": 142820303844, "event": "merge_group", "seconds": 110, "pnpm_setup_seconds": 19 },
+          { "run": 46711353490, "job": 142871399496, "event": "merge_group", "seconds": 135, "pnpm_setup_seconds": 22 }
+        ]
       },
       "legs": {
         "Collection": { "runs": 200, "p95_minutes": 0.9167 },
