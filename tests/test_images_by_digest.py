@@ -902,12 +902,12 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         cases = [
             ("push recovers", [failure, pushed, inspected, *signing], 2, 1, [10], True),
             ("push exhausted", [failure] * 3, 3, 0, [10, 20], False),
-            ("manifest becomes visible", [pushed, missing, inspected, *signing], 1, 2, [1], True),
-            ("digest becomes visible", [pushed, missing_reference, inspected, *signing], 1, 2, [1], True),
-            ("digest remains missing", [pushed, missing_reference, missing_reference, missing_reference], 1, 3, [1, 2], False),
-            ("read-back 503 fails immediately", [pushed, unavailable, inspected, *signing], 1, 1, [], False),
-            ("read-back timeout fails immediately",
-             [pushed, subprocess.TimeoutExpired(inspect, 20), inspected, *signing], 1, 1, [], False),
+            ("manifest becomes visible", [pushed, missing, inspected, *signing], 1, 2, [10], True),
+            ("digest becomes visible", [pushed, missing_reference, inspected, *signing], 1, 2, [10], True),
+            ("digest remains missing", [pushed, missing_reference, missing_reference, missing_reference], 1, 3, [10, 20], False),
+            ("read-back 503 recovers", [pushed, unavailable, inspected, *signing], 1, 2, [10], True),
+            ("read-back timeout recovers",
+             [pushed, subprocess.TimeoutExpired(inspect, 20), inspected, *signing], 1, 2, [10], True),
             ("different digest fails immediately", [pushed, wrong_digest], 1, 1, [], False),
         ]
         for name, results, push_count, inspect_count, delays, published in cases:
@@ -924,26 +924,26 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     self.assertEqual((record["digest"], record["status"]), (digest, "published"))
                     self.assertTrue(record["verified"])
                 else:
-                    with self.assertRaises((subprocess.CalledProcessError, subprocess.TimeoutExpired)) as raised:
+                    with self.assertRaises(subprocess.CalledProcessError) as raised:
                         images.publish(path)
                     self.assertIs(raised.exception, results[push_count + inspect_count - 1])
                     self.assertEqual(json.loads(path.read_text()), receipt)
                     self.assertFalse(path.with_suffix(".json.predicate.json").exists())
                     self.assertEqual(run.call_count, push_count + inspect_count)
-            commands = [call.args[0] for call in run.call_args_list]
-            self.assertEqual(commands[:push_count], [command] * push_count)
-            read_back = mock.call(inspect, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
-            self.assertEqual(run.call_args_list[push_count:push_count + inspect_count], [read_back] * inspect_count)
-            self.assertEqual(
-                logs.getvalue().count("Published image manifest is not yet visible; retrying"),
-                results[:-1].count(missing) + results[:-1].count(missing_reference),
-            )
-            self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
-            push_failures = results.count(failure)
-            for attempt in range(1, push_failures + 1):
-                self.assertIn(f"Image push attempt {attempt}/3 failed.", logs.getvalue())
-            self.assertEqual(logs.getvalue().count(diagnostic.decode()), push_failures)
-            self.assertEqual(logs.getvalue().count("unknown blob\n"), push_failures)
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(commands[:push_count], [command] * push_count)
+                read_back = mock.call(inspect, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+                self.assertEqual(run.call_args_list[push_count:push_count + inspect_count], [read_back] * inspect_count)
+                self.assertEqual(
+                    logs.getvalue().count("Published image manifest is not yet visible; retrying"),
+                    results[:-1].count(missing) + results[:-1].count(missing_reference),
+                )
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
+                push_failures = results.count(failure)
+                for attempt in range(1, push_failures + 1):
+                    self.assertIn(f"Image push attempt {attempt}/3 failed.", logs.getvalue())
+                self.assertEqual(logs.getvalue().count(diagnostic.decode()), push_failures)
+                self.assertEqual(logs.getvalue().count("unknown blob\n"), push_failures)
 
     def test_publication_retries_only_actions_oidc_5xx_for_signing(self):
         commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64

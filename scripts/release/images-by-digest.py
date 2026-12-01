@@ -1039,9 +1039,7 @@ def publish(receipt_path):
         "--raw",
         reference,
         timeout=20,
-        delays=(1, 2),
         retry_missing_manifest=True,
-        retry_transport=False,
     )
     # The digest is checked over registry bytes by the client; never hash whitespace-normalized JSON.
     verify_manifest(json.loads(raw), receipt["inspection"]["configDigest"])

@@ -59,7 +59,6 @@ def registry_output(
     retry_unknown_blob=False,
     retry_missing_manifest=False,
     retry_missing_bundle=False,
-    retry_transport=True,
     retry_actions_oidc=False,
     retry_go_proxy=False,
     report_failure=None,
@@ -142,13 +141,13 @@ def registry_output(
             elif TERMINAL.search(diagnostic):
                 transient = False
             elif isinstance(error, subprocess.TimeoutExpired):
-                transient = retry_transport
+                transient = True
             else:
                 transient = (
                     unknown_blob
                     or missing_manifest
                     or missing_bundle
-                    or (retry_transport and TRANSIENT.search(reason))
+                    or TRANSIENT.search(reason)
                 )
             if not transient:
                 raise
