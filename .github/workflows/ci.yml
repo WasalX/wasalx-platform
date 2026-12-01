@@ -491,11 +491,11 @@ jobs:
         with:
           node-version: '24.13.1'
           package-manager-cache: false
-      - name: Test DEV Compose preflight
+      - name: Test DEV and smoke Compose preflights
         if: matrix.mode == 'unit' && matrix.shard == 1
         env:
           WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
-        run: node --test tests/installer-dev-recreatability.test.mjs
+        run: bash scripts/test-docker-stack.sh --preflight
       - name: Check image publication contracts
         if: matrix.mode == 'lint'
         run: |

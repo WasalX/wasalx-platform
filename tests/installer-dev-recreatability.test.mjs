@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { composePreimage, composeProfiles, resolveComposeServiceReferences, sha256 } from "../scripts/release/installer-artifacts.mjs";
+import { activeServiceNames, assertSmokePorts, oneShotServiceNames, projectStack } from "../scripts/release/installer-stack.mjs";
+import { checkSmokeHttp } from "../scripts/release/docker-smoke-http.mjs";
 import { waitForComposeBinary } from "./support/compose-readiness.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
@@ -25,15 +27,7 @@ function runnerPressure() {
   );
 }
 
-test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t => {
-  const composeFile = "compose-config.scrubbed.yaml";
-  const factsFile = "container-facts.scrubbed.json";
-  const [composeBytes, factsBytes, checksums] = await Promise.all([
-    readFile(fixture(composeFile)), readFile(fixture(factsFile)), readFile(fixture("SHA256SUMS"), "utf8"),
-  ]);
-  assert.equal(checksums.trim(), `${sha256(composeBytes)}  ${composeFile}\n${sha256(factsBytes)}  ${factsFile}`);
-  const live = JSON.parse(composeBytes);
-  const { project, compose_version: version, containers, preflight } = JSON.parse(factsBytes);
+async function renderCompose(t, project, overlay, profiles = [], interpolate = false) {
   const composeBinary = process.env.WASALX_DEV_COMPOSE_BINARY;
   const observeRunner = process.platform === "linux" && composeBinary !== undefined;
   const invocation = [
@@ -76,12 +70,12 @@ test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t =>
       "--file",
       "compose.yaml",
       "--file",
-      "compose.full.yaml",
-      ...composeProfiles.flatMap((profile) => ["--profile", profile]),
+      overlay,
+      ...profiles.flatMap((profile) => ["--profile", profile]),
       "--project-name",
       project,
       "config",
-      "--no-interpolate",
+      ...(interpolate ? [] : ["--no-interpolate"]),
       "--no-env-resolution",
       "--format",
       "json",
@@ -111,11 +105,23 @@ test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t =>
     assert.equal(
       render.status,
       0,
-      `Docker Compose config failed (${render.signal ?? render.status})`,
+      `Docker Compose config failed for ${overlay} (${render.signal ?? render.status})`,
     );
   }
-  t.diagnostic(`Candidate Compose render took ${elapsed} ms`);
-  const candidate = JSON.parse(render.stdout);
+  t.diagnostic(`Candidate Compose render with ${overlay} took ${elapsed} ms`);
+  return JSON.parse(render.stdout);
+}
+
+test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t => {
+  const composeFile = "compose-config.scrubbed.yaml";
+  const factsFile = "container-facts.scrubbed.json";
+  const [composeBytes, factsBytes, checksums] = await Promise.all([
+    readFile(fixture(composeFile)), readFile(fixture(factsFile)), readFile(fixture("SHA256SUMS"), "utf8"),
+  ]);
+  assert.equal(checksums.trim(), `${sha256(composeBytes)}  ${composeFile}\n${sha256(factsBytes)}  ${factsFile}`);
+  const live = JSON.parse(composeBytes);
+  const { project, compose_version: version, containers, preflight } = JSON.parse(factsBytes);
+  const candidate = await renderCompose(t, project, "compose.full.yaml", composeProfiles);
 
   const deployed = await mkdtemp(join(tmpdir(), "wasalx-dev-compose-fixture-"));
   t.after(() => rm(deployed, { recursive: true, force: true }));
@@ -165,4 +171,74 @@ test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t =>
     }
     assert.deepEqual(refusals.sort(), expectedRefusals);
   }
+});
+
+test("Smoke Compose overlay preserves disposable database settings and private ports", async t => {
+  const compose = await renderCompose(t, "wasalx-smoke-fixture", "compose.smoke.yaml", [], true);
+  const { services } = compose;
+  assert.deepEqual(services.postgres.command, [
+    "postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off",
+  ], "Smoke PostgreSQL must start with the settings checked by docker:smoke");
+  assert.deepEqual(services.postgres.healthcheck.test,
+    ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U wasalx -d wasalx"]);
+  assertSmokePorts(compose);
+  assert.match(services["secret-sidecar"].environment.DEV_SECRET_STORE_ENCRYPTION_KEY, /^[a-f0-9]{64}$/u);
+  assert.ok(services["control-api"].environment.INVITATION_TOKEN_ENCRYPTION_PUBLIC_KEY);
+
+  const catalog = JSON.parse(await readFile(new URL("../release/installer-images.json", import.meta.url), "utf8"));
+  const active = activeServiceNames(compose);
+  const oneShots = oneShotServiceNames(compose, active);
+  const serviceImages = new Map(active.filter(name => services[name].build)
+    .map(name => [services[name].build.dockerfile, services[name].image]));
+  const candidateImages = (process.env.WASALX_SMOKE_IMAGE_IDS ?? "").split(" ").filter(Boolean).map(id => {
+    const entry = catalog.images.find(image => image.id === id);
+    assert.ok(entry, `Smoke image missing from catalog: ${id}`);
+    return { id, reference: serviceImages.get(entry.dockerfile) ?? `wasalx/${id}:fixture` };
+  });
+  const candidateSha = "a".repeat(40);
+  const candidateTree = "b".repeat(40);
+  const references = new Set([...active.map(name => services[name].image), ...candidateImages.map(image => image.reference)]);
+  const imageInspections = [...references].map((reference, index) => ({
+    reference,
+    details: {
+      Id: `sha256:${index.toString(16).padStart(64, "0")}`,
+      RepoDigests: reference.includes("@") ? [reference.replace(/:[^/@]+@/u, "@")] : [],
+      Config: { Labels: { "org.opencontainers.image.revision": candidateSha, "io.wasalx.source.tree": candidateTree } },
+    },
+  }));
+  const containers = active.map(service => {
+    const { image, healthcheck, restart } = services[service];
+    const oneShot = oneShots.includes(service);
+    return {
+      service,
+      Image: imageInspections.find(entry => entry.reference === image).details.Id,
+      Config: { Image: image, Healthcheck: { Test: healthcheck?.test } },
+      HostConfig: { RestartPolicy: { Name: restart } },
+      RestartCount: 0,
+      State: { Running: !oneShot, Status: oneShot ? "exited" : "running", ExitCode: 0, Health: { Status: "healthy" } },
+    };
+  });
+  const inputs = { compose, containers, imageInspections, catalog, candidateImages, candidateSha, candidateTree };
+  assert.equal(projectStack(inputs).services.length, active.length);
+  assert.throws(() => projectStack({ ...inputs, candidateTree: "c".repeat(40) }), /another source tree/u);
+});
+
+test("Smoke HTTP probes require healthy services and the expected page markup", async () => {
+  const responses = {
+    "/api/health": "",
+    "/": '<h1 id="marketing-title">Synthetic portal</h1>',
+    "/app": "<title>Operational overview · WasalX</title><h1>Operational overview</h1>",
+    "/health/ready": "",
+  };
+  const fixtureRequest = (broken, status = 200) => async url => {
+    const { pathname } = new URL(url);
+    assert.ok(Object.hasOwn(responses, pathname), `Unexpected smoke request: ${pathname}`);
+    return pathname === broken ? new Response("", { status }) : new Response(responses[pathname]);
+  };
+  await checkSmokeHttp("portal", fixtureRequest());
+  await checkSmokeHttp("control-api", fixtureRequest());
+  await assert.rejects(checkSmokeHttp("portal", fixtureRequest("/api/health", 503)), /Portal is unhealthy/u);
+  await assert.rejects(checkSmokeHttp("portal", fixtureRequest("/")), /Public site did not render/u);
+  await assert.rejects(checkSmokeHttp("portal", fixtureRequest("/app")), /Portal application shell did not render/u);
+  await assert.rejects(checkSmokeHttp("control-api", fixtureRequest("/health/ready", 503)), /Control API is not ready/u);
 });

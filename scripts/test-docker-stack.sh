@@ -8,13 +8,46 @@ esac
 
 repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repository"
-node --test "${WASALX_PRIVATE_INPUT_021:?Set WASALX_PRIVATE_INPUT_021}"
+case "$#:${1:-}" in
+  0:|1:--preflight) ;;
+  *) printf 'Usage: %s [--preflight]\n' "$0" >&2; exit 2 ;;
+esac
 project="wasalx-smoke-$$"
 compose=(docker compose --file compose.yaml --file compose.smoke.yaml --project-name "$project")
 provisioner_image="wasalx/tenant-provisioner:smoke-${project}"
 controller_image="wasalx/tenant-workspace-controller:smoke-${project}"
 provider_image="wasalx/workspace-provider:smoke-${project}"
 configurator_image="wasalx/workspace-configurator:smoke-${project}"
+skip_build="${WASALX_DOCKER_SMOKE_SKIP_BUILD:-false}"
+qualified_provisioner_image="$provisioner_image"
+qualified_controller_image="$controller_image"
+qualified_provider_image="$provider_image"
+qualified_configurator_image="$configurator_image"
+if [[ "$skip_build" == "true" ]]; then
+  qualified_provisioner_image="wasalx/tenant-provisioner:local"
+  qualified_controller_image="wasalx/tenant-workspace-controller:local"
+  qualified_provider_image="wasalx/workspace-provider:local"
+  qualified_configurator_image="wasalx/workspace-configurator:local"
+fi
+declare -A smoke_image_references=(
+  [portal]="wasalx/portal:local"
+  [control-api]="wasalx/control-api:local"
+  [connector-worker]="wasalx/connector-worker:local"
+  [secret-sidecar]="wasalx/dev-secret-sidecar:local"
+  [invitation-mailer]="wasalx/invitation-mailer:local"
+  [identity-policy-activator]="wasalx/identity-policy-activator:local"
+  [tenant-provisioner]="${qualified_provisioner_image}"
+  [tenant-workspace-controller]="${qualified_controller_image}"
+  [workspace-provider]="${qualified_provider_image}"
+  [workspace-configurator]="${qualified_configurator_image}"
+)
+export WASALX_SMOKE_IMAGE_IDS="${!smoke_image_references[*]}"
+node --test tests/installer-dev-recreatability.test.mjs
+unset WASALX_SMOKE_IMAGE_IDS
+if [[ "${1:-}" == "--preflight" ]]; then
+  exit 0
+fi
+
 cleanup() {
   local status=$?
   if (( status != 0 )); then
@@ -37,11 +70,7 @@ export DOCKER_BUILDKIT=1
 export COMPOSE_PROFILES=""
 export WASALX_CANDIDATE_SHA="${WASALX_CANDIDATE_SHA:-$(git rev-parse HEAD)}"
 export WASALX_CANDIDATE_TREE="${WASALX_CANDIDATE_TREE:-$(git rev-parse 'HEAD^{tree}')}"
-skip_build="${WASALX_DOCKER_SMOKE_SKIP_BUILD:-false}"
-qualified_provisioner_image="$provisioner_image"
-qualified_controller_image="$controller_image"
-qualified_provider_image="$provider_image"
-qualified_configurator_image="$configurator_image"
+"${compose[@]}" config --quiet
 
 if [[ "$skip_build" != "true" ]]; then
   minimum_free_bytes="${WASALX_DOCKER_SMOKE_MIN_FREE_BYTES:-10737418240}"
@@ -67,10 +96,6 @@ if [[ "$skip_build" != "true" ]]; then
 fi
 
 if [[ "$skip_build" == "true" ]]; then
-  qualified_provisioner_image="wasalx/tenant-provisioner:local"
-  qualified_controller_image="wasalx/tenant-workspace-controller:local"
-  qualified_provider_image="wasalx/workspace-provider:local"
-  qualified_configurator_image="wasalx/workspace-configurator:local"
   for image in \
     wasalx/portal:local \
     wasalx/control-api:local \
@@ -105,9 +130,8 @@ fi
 settings="$("${compose[@]}" exec -T postgres psql --username wasalx --dbname wasalx --tuples-only --no-align --command "SELECT current_setting('fsync') || '|' || current_setting('synchronous_commit') || '|' || current_setting('full_page_writes')")"
 [[ "$settings" == 'off|off|off' ]]
 
-"${compose[@]}" exec -T portal node -e "fetch('http://127.0.0.1:3000/api/health').then(async response=>{if(!response.ok)throw new Error(await response.text())})"
-"${compose[@]}" exec -T portal node -e "Promise.all([fetch('http://127.0.0.1:3000/'),fetch('http://127.0.0.1:3000/app')]).then(async ([publicResponse,appResponse])=>{const [publicBody,appBody]=await Promise.all([publicResponse.text(),appResponse.text()]);if(!publicResponse.ok||!publicBody.includes('<h1 id=\"marketing-title\"'))throw new Error('Public site did not render');if(!appResponse.ok||!appBody.includes('<title>Operational overview · WasalX</title>')||!appBody.includes('Operational overview'))throw new Error('Portal application shell did not render')})"
-"${compose[@]}" exec -T control-api node -e "fetch('http://127.0.0.1:3001/health/ready').then(async response=>{if(!response.ok)throw new Error(await response.text())})"
+"${compose[@]}" exec -T portal node --input-type=module - portal < scripts/release/docker-smoke-http.mjs
+"${compose[@]}" exec -T control-api node --input-type=module - control-api < scripts/release/docker-smoke-http.mjs
 
 migration_count="$("${compose[@]}" exec -T postgres psql --username wasalx --dbname wasalx --tuples-only --no-align --command 'SELECT count(*) FROM wasalx_schema_migrations')"
 expected_migration_count="$(find services/control-api/migrations -maxdepth 1 -type f -name '*.sql' | wc -l | tr -d '[:space:]')"
@@ -133,19 +157,8 @@ fi
   exit 1
 }
 
-declare -A smoke_image_references=(
-  [portal]="wasalx/portal:local"
-  [control-api]="wasalx/control-api:local"
-  [connector-worker]="wasalx/connector-worker:local"
-  [secret-sidecar]="wasalx/dev-secret-sidecar:local"
-  [invitation-mailer]="wasalx/invitation-mailer:local"
-  [identity-policy-activator]="wasalx/identity-policy-activator:local"
-  [tenant-provisioner]="${qualified_provisioner_image}"
-  [tenant-workspace-controller]="${qualified_controller_image}"
-  [workspace-provider]="${qualified_provider_image}"
-  [workspace-configurator]="${qualified_configurator_image}"
-)
 smoke_candidate_args=()
+smoke_catalog_ids="$(node -p "require('./release/installer-images.json').smokeImageIds.join('\n')")"
 while IFS= read -r image_id; do
   reference="${smoke_image_references[$image_id]:-}"
   if [[ -z "$reference" ]]; then
@@ -153,9 +166,9 @@ while IFS= read -r image_id; do
     exit 2
   fi
   smoke_candidate_args+=(--candidate-image "${image_id}=${reference}")
-done < <(node -e "const c=JSON.parse(require('node:fs').readFileSync(process.env.WASALX_IMAGE_CATALOG,'utf8')); for (const id of c.smokeImageIds ?? []) console.log(id)")
+done <<< "$smoke_catalog_ids"
 
-node "${WASALX_STACK_VERIFY_SCRIPT:?Set WASALX_STACK_VERIFY_SCRIPT}" "$project" \
+node scripts/release/installer-stack.mjs "$project" \
   --compose-file compose.yaml --compose-file compose.smoke.yaml \
   "${smoke_candidate_args[@]}"
 printf '{"portal":"healthy","control_api":"healthy","connector_worker":"healthy","migrations":%s,"tenant_context":"fail_closed","runtime_roles":"isolated","exact_stack":"verified"}\n' "$migration_count"

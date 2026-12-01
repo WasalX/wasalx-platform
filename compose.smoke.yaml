@@ -1,6 +1,6 @@
 services:
   postgres:
-    command: [postgres, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]
+    command: [postgres, -c, fsync=on, -c, synchronous_commit=off, -c, full_page_writes=off]
     healthcheck:
       test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U wasalx -d wasalx"]
   portal:
