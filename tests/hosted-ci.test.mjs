@@ -574,12 +574,22 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   const job = jobs["nightly-install"];
   assert.equal(job["continue-on-error"], undefined);
   assert.deepEqual(on, {
-    schedule: [{ cron: "17 2 * * *" }],
+    schedule: [2, 8, 14, 20].map(hour => ({ cron: `17 ${hour} * * *` })),
     workflow_dispatch: {
-      inputs: { commit: { description: "Exact published main commit SHA (optional)", type: "string", required: false } },
+      inputs: {
+        commit: { description: "Exact published main commit SHA (optional)", type: "string", required: false },
+        full_nightly: { description: "Run the full nightly suite, including Zammad compatibility", type: "boolean", default: false },
+      },
     },
     push: { tags: ["v*-rc.*"] },
   });
+  assert.deepEqual(jobs["nightly-guard"].permissions, { actions: "read" });
+  for (const name of ["nightly-install", "frozen-disk-qemu", "zammad-compatibility"]) {
+    assert.equal(jobs[name].needs, "nightly-guard", name);
+    assert.match(jobs[name].if, /!cancelled\(\) && needs\.nightly-guard\.outputs\.skip != 'true'/u, name);
+  }
+  assert.match(jobs["zammad-compatibility"].if,
+    /github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.full_nightly\)/u);
   assert.match(job.if, /\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/u);
   assert.match(job.if, /github\.event_name == 'workflow_dispatch'/u);
   assert.deepEqual(permissions, { contents: "read" });
@@ -600,6 +610,61 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   assert.match(probe, /const active = activeServiceNames\(model, composeProfiles\);[^]*expected_services: active\.length/u);
   for (const source of [probe, rehearsal, await read(path)]) {
     assert.doesNotMatch(source, /\b37\b/u);
+  }
+});
+
+test("the nightly guard only skips for a recent admitted main run", async () => {
+  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const script = jobs["nightly-guard"].steps.find(step => step.id === "recent").run;
+  const directory = await mkdtemp(join(tmpdir(), "nightly-guard-"));
+  const output = join(directory, "output").replaceAll("\\", "/");
+  const calls = join(directory, "calls").replaceAll("\\", "/");
+  const recent = { id: 1, event: "schedule", run_started_at: "2026-01-02T03:00:00Z", conclusion: null };
+  const admitted = { name: "nightly-guard", conclusion: "success",
+    steps: [{ name: "Admit full nightly", conclusion: "success" }] };
+  const fixture = String.raw`
+date() { printf '%s\n' "$NOW"; }
+sleep() { [[ "$*" == 1 ]]; }
+timeout() {
+  [[ "$1 $2 $3 $4" == '--kill-after=1s 5s gh api' ]] || return 2
+  printf '%s\n' "$5" >> "$CALLS"
+  case "$5" in
+    "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-install.yml/runs?branch=main&per_page=100")
+      [[ -n "$RUNS" ]] && printf '%s\n' "$RUNS" ;;
+    "repos/$GITHUB_REPOSITORY/actions/runs/1/jobs")
+      [[ -n "$JOBS" ]] && printf '%s\n' "$JOBS" ;;
+    *) return 2 ;;
+  esac
+}
+`;
+  try {
+    for (const [name, runs, runJobs, decision, requests] of [
+      ["old and current runs", [{ ...recent, run_started_at: "2026-01-02T02:59:59Z" }, { ...recent, id: 2 }], [], "", 1],
+      ["admitted scheduled run", [recent], [admitted], "skip", 2],
+      ["admitted full dispatch", [{ ...recent, event: "workflow_dispatch" }], [admitted], "skip", 2],
+      ["already-started pre-rollout schedule", [recent], [{ name: "nightly-install", status: "in_progress" }], "skip", 2],
+      ["cancelled run", [{ ...recent, conclusion: "cancelled" }], [admitted], "", 1],
+      ["clean skip", [recent], [{ ...admitted, steps: [{ name: "Admit full nightly", conclusion: "skipped" }] }], "", 2],
+      ["ordinary dispatch", [{ ...recent, event: "workflow_dispatch" }], [{ name: "nightly-install", status: "in_progress" }], "", 2],
+      ["run list API error", null, [], "warn", 2],
+      ["job list API error", [recent], null, "warn", 3],
+    ]) {
+      await writeFile(output, "");
+      await writeFile(calls, "");
+      const result = runWorkflowScript(fixture + script, {
+        NOW: String(Date.parse("2026-01-02T23:00:00Z") / 1000), GITHUB_REPOSITORY: "example/repo",
+        GITHUB_RUN_ID: "2", GITHUB_OUTPUT: output, CALLS: calls,
+        RUNS: runs ? JSON.stringify({ workflow_runs: runs }) : "",
+        JOBS: runJobs ? JSON.stringify({ jobs: runJobs }) : "",
+      }, directory);
+      assert.equal(result.status, 0, `${name} — ${result.stderr}`);
+      assert.equal((await readFile(output, "utf8")).trim(), decision === "skip" ? "skip=true" : "", name);
+      assert.equal(result.stdout.includes("::notice::"), decision === "skip", name);
+      assert.equal(result.stdout.includes("::warning::"), decision === "warn", name);
+      assert.equal((await readFile(calls, "utf8")).trim().split("\n").length, requests, name);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
