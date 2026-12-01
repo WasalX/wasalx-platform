@@ -96,7 +96,10 @@ export async function metaLegacyMigrationJourney(page: Page, locale: 'en' | 'ar'
   const open = async () => { await page.goto(`/app?view=connections&connection=${source}`, { waitUntil: "commit" }); await expect(page.locator('[data-application-ready="true"]')).toBeVisible(); await button('open').click(); await expect(button('refresh')).toBeEnabled(); };
   const capture = async (name: string) => { await section().getByRole('heading', { name: t('title'), exact: true }).scrollIntoViewIfNeeded(); await page.screenshot({ path: info.outputPath(`${name}-top.png`) }); await button('refresh').scrollIntoViewIfNeeded(); await page.screenshot({ path: info.outputPath(`${name}-actions.png`) }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true); };
   await open(); await expect(section().getByText(t('boundary'), { exact: true })).toBeVisible(); await expect(button('reviewRegister')).toBeDisabled();
-  if (!writable) { await expect(section().getByText(t('readOnly'), { exact: true })).toBeVisible(); expect(writes).toEqual([]); expect((await new AxeBuilder({ page }).include('.meta-legacy-migration').analyze()).violations).toEqual([]); await capture('legacy-read-only'); return; }
+  if (!writable) {
+    await expect(button('prepare')).toHaveCount(0);
+    for (const key of ['observe', 'reconcile', 'cancel']) await expect(button(key)).toBeDisabled();
+    await expect(section().getByText(t('readOnly'), { exact: true })).toBeVisible(); expect(writes).toEqual([]); expect((await new AxeBuilder({ page }).include('.meta-legacy-migration').analyze()).violations).toEqual([]); await capture('legacy-read-only'); return; }
   await capture('legacy-live-unavailable');
   // Scoped storage faults exercise the actual mounted component, never the provider.
   const storageFault = async (method: 'getItem' | 'setItem' | 'removeItem' | null) => page.evaluate(({ key, method }) => {

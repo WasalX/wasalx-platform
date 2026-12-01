@@ -146,6 +146,7 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
   };
   await open();
   if (!writable) {
+    await expect(button('prepare')).toHaveCount(0);
     await expect(section().getByText(t('readOnly'), { exact: true })).toBeVisible();
     for (const key of ['observe', 'reconcile', 'reviewCopy', 'cancelPlan']) await expect(button(key)).toBeDisabled();
     expect(writes).toEqual([]); expect((await new AxeBuilder({ page }).include('.meta-template-preparation').analyze()).violations).toEqual([]);

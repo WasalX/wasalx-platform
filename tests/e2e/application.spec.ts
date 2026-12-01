@@ -22,6 +22,7 @@ import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
+import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
@@ -78,12 +79,10 @@ test("Meta Business app consent and inert imports preserve unknown and stopped s
 });
 
 test("Meta legacy move retains original requests, one-use access and paused completion", async ({ page }, testInfo) => {
-  test.skip(!["tenant_owner", "tenant_admin"].includes(role) && testInfo.project.name !== "desktop");
   await metaLegacyMigrationJourney(page, "en", role, testInfo);
 });
 
 test("Meta template preparation retains original requests and never grants number transfer", async ({ page }, testInfo) => {
-  test.skip(!["tenant_owner", "tenant_admin"].includes(role) && testInfo.project.name !== "desktop");
   await metaTemplatePreparationJourney(page, "en", role, testInfo);
 });
 
@@ -2071,11 +2070,8 @@ registerSliceOneJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
 
-if (role === "tenant_owner") {
-  registerConnectionRecoveryJourneys("en", open, (page, path) =>
-    expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
-  );
-}
+registerConnectionRecoveryJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")));
+registerConnectionAccessJourneys("en", role, (page, path) => expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")));
 
 registerSliceOneInboxJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
 registerSliceOneAdminAndAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
