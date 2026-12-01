@@ -592,6 +592,57 @@ export function registerSliceOneInboxJourneys(
       await expect(message(page)).toHaveValue("");
     });
 
+    test("a confirmed sign-out asks once and keeps no reply typed while it runs", async ({
+      page,
+    }) => {
+      await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      const signIn = "/auth/login?return_to=%2Fapp";
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/auth/logout", async (route) => {
+        await held;
+        await route.fulfill({ json: { redirectTo: signIn } });
+      });
+      await page.route("**/auth/login?**", (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: "<title>Sign in</title>",
+        }),
+      );
+      await start(page);
+      await message(page).fill(kept);
+      await expect.poll(() => draftKeys(page)).toHaveLength(1);
+
+      const dialogs: Array<{ type: string; message: string }> = [];
+      page.on("dialog", async (dialog) => {
+        dialogs.push({ type: dialog.type(), message: dialog.message() });
+        await dialog.accept();
+      });
+      if ((page.viewportSize()?.width ?? 0) === 390)
+        await page
+          .getByRole("button", {
+            name: t("tenant.sidebar.openNavigation"),
+            exact: true,
+          })
+          .click();
+      const logout = page.waitForRequest("**/auth/logout");
+      await page
+        .getByRole("button", { name: t("tenant.profile.signOut"), exact: true })
+        .click();
+      await logout;
+      // The phone navigation drawer makes the reply box inert, so only wider layouts can type during sign-out.
+      if ((page.viewportSize()?.width ?? 0) !== 390)
+        await message(page).fill(`${kept} 2`);
+      release();
+      await page.waitForURL(/\/auth\/login\?return_to=%2Fapp$/u);
+      expect(dialogs).toEqual([
+        { type: "confirm", message: t("tenant.settings.confirmLeave") },
+      ]);
+      expect(await draftKeys(page)).toEqual([]);
+    });
+
     test("replies normally when the tab cannot keep a draft", async ({
       page,
     }) => {
