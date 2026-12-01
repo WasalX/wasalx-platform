@@ -25,15 +25,12 @@ on:
 permissions: {contents: read}
 
 concurrency:
-  group: wasalx-run-deploy-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: deploy-${{ inputs.dev_receipt_id || inputs.environment }}
+  cancel-in-progress: false
+  queue: max
 
 jobs:
   record:
-    concurrency:
-      group: wasalx-slot-12
-      cancel-in-progress: false
-      queue: max
     if: ${{ !inputs.dev_receipt_id && !inputs.dev_receipt }}
     environment: ${{ inputs.environment }}
     runs-on: ubuntu-24.04
@@ -84,10 +81,6 @@ jobs:
             "$DEPLOY_REF" "$DEPLOY_ENVIRONMENT" "$commit" "$digests" >> "$GITHUB_STEP_SUMMARY"
 
   record-dev-receipt:
-    concurrency:
-      group: wasalx-slot-12
-      cancel-in-progress: false
-      queue: max
     if: ${{ inputs.dev_receipt_id || inputs.dev_receipt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

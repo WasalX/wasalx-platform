@@ -34,8 +34,8 @@ test("deploy records only manifests admitted by the selected environment", async
   const job = workflow.jobs.record;
   assert.equal(job.environment, "${{ inputs.environment }}");
   assert.equal(job.if, "${{ !inputs.dev_receipt_id && !inputs.dev_receipt }}");
-  assert.deepEqual(job.concurrency, {
-    group: "wasalx-slot-12",
+  assert.deepEqual(workflow.concurrency, {
+    group: "deploy-${{ inputs.dev_receipt_id || inputs.environment }}",
     "cancel-in-progress": false,
     queue: "max",
   });
@@ -43,7 +43,7 @@ test("deploy records only manifests admitted by the selected environment", async
   const receiptJob = workflow.jobs["record-dev-receipt"];
   assert.equal(receiptJob.if, "${{ inputs.dev_receipt_id || inputs.dev_receipt }}");
   assert.equal(receiptJob.environment, undefined);
-  assert.deepEqual(receiptJob.concurrency, job.concurrency);
+  assert.equal(receiptJob.concurrency, undefined);
   assert.deepEqual(receiptJob.permissions, { actions: "read", contents: "read", deployments: "write" });
   assert.doesNotMatch(source, /\benvironment_url\b/u);
 

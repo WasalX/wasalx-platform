@@ -53,7 +53,7 @@ jobs:
 
   publish:
     concurrency:
-      group: wasalx-slot-${{ fromJSON('["01","02","03","04","05","06","07","08","09","01","02","03","04","05","06","07","08","09","01","02","03"]')[strategy.job-index] || '03' }}
+      group: wasalx-slot-${{ fromJSON('["02","03","04","05","06","07","08","09","02","03","04","05","06","07","08","09","02","03","04","05","06"]')[strategy.job-index] || '06' }}
       cancel-in-progress: false
       queue: max
     needs: queue

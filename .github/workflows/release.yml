@@ -7,8 +7,9 @@ on:
 permissions: {contents: read}
 
 concurrency:
-  group: wasalx-run-release-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
 
 defaults:
   run:
@@ -16,10 +17,6 @@ defaults:
 
 jobs:
   stg:
-    concurrency:
-      group: wasalx-slot-12
-      cancel-in-progress: false
-      queue: max
     if: ${{ github.repository == 'WasalX/wasalx-platform' && contains(github.ref_name, '-rc.') }}
     environment: stg
     runs-on: ubuntu-24.04
@@ -47,10 +44,6 @@ jobs:
         run: bash scripts/release/promote-tag.sh
 
   stable-preflight:
-    concurrency:
-      group: wasalx-slot-01
-      cancel-in-progress: false
-      queue: max
     if: ${{ !contains(github.ref_name, '-rc.') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -93,10 +86,6 @@ jobs:
           exit 1
 
   prod:
-    concurrency:
-      group: wasalx-slot-12
-      cancel-in-progress: false
-      queue: max
     if: ${{ !contains(github.ref_name, '-rc.') }}
     needs: stable-preflight
     environment: prod

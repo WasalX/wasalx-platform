@@ -236,7 +236,7 @@ jobs:
 
   workflow-lint:
     concurrency:
-      group: wasalx-slot-02
+      group: wasalx-slot-01
       cancel-in-progress: false
       queue: max
     if: github.event_name != 'push'
@@ -368,17 +368,12 @@ jobs:
           retention-days: 7
 
   privacy:
-    # Reusable workflow callers hold slots outside their child jobs' slots.
-    concurrency:
-      group: wasalx-slot-09
-      cancel-in-progress: false
-      queue: max
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     uses: ./.github/workflows/privacy.yml
 
   dependency-review:
     concurrency:
-      group: wasalx-slot-03
+      group: wasalx-slot-01
       cancel-in-progress: false
       queue: max
     if: github.event_name == 'pull_request'
@@ -1105,7 +1100,7 @@ jobs:
 
   keycloak-identity:
     concurrency:
-      group: wasalx-slot-01
+      group: wasalx-slot-02
       cancel-in-progress: false
       queue: max
     needs: changes
@@ -1162,7 +1157,7 @@ jobs:
 
   infra-validate:
     concurrency:
-      group: wasalx-slot-01
+      group: wasalx-slot-03
       cancel-in-progress: false
       queue: max
     needs: changes
@@ -1190,7 +1185,7 @@ jobs:
 
   images:
     concurrency: &image-slots
-      group: wasalx-slot-${{ fromJSON('["01","02","03","04","05","06","07","08","09","01","02","03","04","05","06","07","08","09","01","02","03"]')[strategy.job-index] || '03' }}
+      group: wasalx-slot-${{ fromJSON('["02","03","04","05","06","07","08","09","02","03","04","05","06","07","08","09","02","03","04","05","06"]')[strategy.job-index] || '06' }}
       cancel-in-progress: false
       queue: max
     needs: [changes]
@@ -1270,7 +1265,7 @@ jobs:
 
   pr-image-results:
     concurrency:
-      group: wasalx-slot-02
+      group: wasalx-slot-01
       cancel-in-progress: false
       queue: max
     name: PR image results
@@ -1328,10 +1323,6 @@ jobs:
 
   publish:
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' }}
-    concurrency:
-      group: wasalx-slot-11
-      cancel-in-progress: false
-      queue: max
     permissions:
       actions: read
       contents: read
@@ -1340,10 +1331,6 @@ jobs:
     uses: ./.github/workflows/branch-image.yml
 
   zammad-compatibility:
-    concurrency:
-      group: wasalx-slot-10
-      cancel-in-progress: false
-      queue: max
     needs: changes
     if: >-
       ${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' ||
@@ -1352,7 +1339,7 @@ jobs:
 
   ci-gate:
     concurrency:
-      group: wasalx-slot-02
+      group: wasalx-slot-01
       cancel-in-progress: false
       queue: max
     if: always() && github.event_name != 'push'

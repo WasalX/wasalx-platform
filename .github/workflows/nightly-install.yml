@@ -102,10 +102,6 @@ jobs:
         run: echo 'Running the full nightly suite.'
 
   zammad-compatibility:
-    concurrency:
-      group: wasalx-slot-10
-      cancel-in-progress: false
-      queue: max
     needs: nightly-guard
     if: &full-nightly >-
       !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&

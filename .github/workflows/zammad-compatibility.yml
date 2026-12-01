@@ -17,7 +17,7 @@ concurrency:
 jobs:
   compatibility:
     concurrency:
-      group: wasalx-slot-${{ fromJSON('["01","02"]')[strategy.job-index] || '02' }}
+      group: wasalx-slot-${{ fromJSON('["10","11"]')[strategy.job-index] || '11' }}
       cancel-in-progress: false
       queue: max
     name: Zammad compatibility (${{ matrix.part }})
