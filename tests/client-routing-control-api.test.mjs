@@ -699,3 +699,9 @@ test("deployment configuration keeps external routing connectors explicitly defa
   assert.match(helmValues,/externalRoutingConnectorsEnabled: false/);
   assert.match(helmValues,/notionOAuthClientId: ""/);assert.match(helmValues,/notionOAuthClientSecretReference: ""/);
 });
+
+test("names the rejected client row when a routing draft is invalid",()=>{
+  const service=new BotFlowsService({withTenant:async()=>assert.fail("database must not be reached")},null,null);
+  const invalid={...definition,clients:[{...definition.clients[0],id:"synthetic-rejected-client",matchers:[{kind:"EMAIL",sourceId:"manual",value:"invalid-email"}]}]};
+  assert.throws(()=>service.createRouting(principal,"routing","request",invalid),error=>error?.getStatus?.()===400&&/^Client synthetic-rejected-client: Routing email is invalid$/u.test(error.message));
+});
