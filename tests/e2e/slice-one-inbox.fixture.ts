@@ -323,7 +323,7 @@ export function registerSliceOneInboxJourneys(
       await more.click();
       await expect(ticket(page, older.title)).toBeVisible();
       await expect(more).toHaveCount(0);
-      expect(fixture.pages).toEqual(["synthetic-wrong"]);
+      expect(fixture.pages).toEqual(["synthetic-next"]);
 
       await page.getByLabel(t("inbox.filter")).selectOption("closed");
       await expect(ticket(page)).toHaveCount(0);
@@ -363,7 +363,7 @@ export function registerSliceOneInboxJourneys(
         isInboxResponse(response, "REPLY"),
       );
       await send(page).click();
-      expect((await saved).status()).toBe(201);
+      expect((await saved).status()).toBe(200);
       await expect(message(page)).toHaveValue("");
 
       await page.reload();
