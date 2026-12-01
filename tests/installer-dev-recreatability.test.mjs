@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { composePreimage, composeProfiles, resolveComposeServiceReferences, sha256 } from "../scripts/release/installer-artifacts.mjs";
+import { waitForComposeBinary } from "./support/compose-readiness.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const fixture = name => new URL(`./fixtures/dev-live-compose/${name}`, import.meta.url);
@@ -35,14 +36,41 @@ test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t =>
   const { project, compose_version: version, containers, preflight } = JSON.parse(factsBytes);
   const composeBinary = process.env.WASALX_DEV_COMPOSE_BINARY;
   const observeRunner = process.platform === "linux" && composeBinary !== undefined;
+  const invocation = [
+    composeBinary ?? "docker",
+    "--debug",
+    ...(composeBinary === undefined ? ["compose"] : []),
+  ];
+  const options = {
+    cwd: repository,
+    // Compose probes the Engine at startup even though this local render needs no daemon.
+    env: {
+      ...process.env,
+      // The Go runtime can emit progress before Compose initializes debug logging.
+      ...(observeRunner && {
+        GODEBUG: [process.env.GODEBUG, "inittrace=1,schedtrace=1000,scheddetail=0"]
+          .filter(Boolean)
+          .join(","),
+      }),
+      COMPOSE_PROFILES: "",
+      PORTAL_FIXTURE_ROLE: "",
+      DOCKER_CONTEXT: "",
+      DOCKER_HOST: "tcp://127.0.0.1:0",
+      DOCKER_TLS: "",
+      DOCKER_TLS_VERIFY: "",
+    },
+    encoding: "utf8",
+    windowsHide: true,
+  };
+  waitForComposeBinary(invocation, options);
   const pressureBefore = observeRunner ? await runnerPressure() : null;
   const renderWallTime = new Date().toISOString();
   const renderStart = process.hrtime.bigint();
+  const [binary, ...prefix] = invocation;
   const render = spawnSync(
-    composeBinary ?? "docker",
+    binary,
     [
-      "--debug",
-      ...(composeBinary === undefined ? ["compose"] : []),
+      ...prefix,
       "--env-file",
       ".env.example",
       "--file",
@@ -58,28 +86,7 @@ test("DEV preimage replay: recorded hash outcomes, modeled refusals", async t =>
       "--format",
       "json",
     ],
-    {
-      cwd: repository,
-      // Compose probes the Engine at startup even though this local render needs no daemon.
-      env: {
-        ...process.env,
-        // The Go runtime can emit progress before Compose initializes debug logging.
-        ...(observeRunner && {
-          GODEBUG: [process.env.GODEBUG, "inittrace=1,schedtrace=1000,scheddetail=0"]
-            .filter(Boolean)
-            .join(","),
-        }),
-        COMPOSE_PROFILES: "",
-        PORTAL_FIXTURE_ROLE: "",
-        DOCKER_CONTEXT: "",
-        DOCKER_HOST: "tcp://127.0.0.1:0",
-        DOCKER_TLS: "",
-        DOCKER_TLS_VERIFY: "",
-      },
-      encoding: "utf8",
-      timeout: 10_000,
-      windowsHide: true,
-    },
+    { ...options, timeout: 10_000 },
   );
   const elapsed = (Number(process.hrtime.bigint() - renderStart) / 1e6).toFixed(
     1,
