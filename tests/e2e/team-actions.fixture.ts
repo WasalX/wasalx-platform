@@ -296,6 +296,12 @@ export function registerTeamActionJourneys(
       await approvedLabel.scrollIntoViewIfNeeded();
       await expect(pendingLabel).toBeInViewport();
       await expect(approvedLabel).toBeInViewport();
+      // Avatar initials skip the "·" separator in operator names (#920).
+      const supportAvatar = page
+        .locator(".support-requests tr", { hasText: "Nora · WasalX Support" })
+        .locator(".avatar");
+      await expect(supportAvatar).toHaveText("NW");
+      await expect(supportAvatar).not.toContainText("·");
       await capture("support-access", "support");
       await review.click();
       const reviewDialog = page.getByRole("dialog");
