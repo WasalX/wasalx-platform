@@ -192,6 +192,8 @@ class ProductionSnapshotTest(unittest.TestCase):
             snapshot.write_bytes(self.data.read_bytes())
         if name in {"snapshot", "verify"}:
             checksum = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+            if name == "verify" and self.failure == "corrupt":
+                checksum = "0" * 64
             return {**request, "sha256": checksum}
         if name == "restore":
             self.data.write_bytes(snapshot.read_bytes())
@@ -200,10 +202,14 @@ class ProductionSnapshotTest(unittest.TestCase):
         return None
 
     def test_missing_or_unverified_snapshot_refuses_to_replace(self):
-        for step in ["snapshot", "verify"]:
+        for step, message in [
+            ("snapshot", "snapshot failed"),
+            ("verify", "verify failed"),
+            ("corrupt", "integrity or identity could not be verified"),
+        ]:
             with self.subTest(step=step):
                 self.failure = step
-                with self.assertRaisesRegex(ValueError, f"{step} failed"):
+                with self.assertRaisesRegex(ValueError, message):
                     self.host.deploy(11, TAG, MANIFEST)
                 self.assertNotIn("replace", self.calls)
                 self.assertNotIn("delete", self.calls)

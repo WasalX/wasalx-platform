@@ -48,7 +48,8 @@ images=$(jq -ces --arg repo "$GITHUB_REPOSITORY" --arg commit "$commit" --arg tr
   exit 1
 }
 
-record=$(gh api --paginate --slurp --method GET "$endpoint/deployments" -f sha="$commit" +  -f environment=dev -f task=deploy:unattended -F per_page=100 |
+record=$(gh api --paginate --slurp --method GET "$endpoint/deployments" -f sha="$commit" \
+  -f environment=dev -f task=deploy:unattended -F per_page=100 |
   jq -ce --arg commit "$commit" '
     add | map(select(.sha == $commit and .environment == "dev" and .task == "deploy:unattended"
       and .creator.login == "github-actions[bot]"))
@@ -59,7 +60,9 @@ record=$(gh api --paginate --slurp --method GET "$endpoint/deployments" -f sha="
   echo 'No healthy unattended dev deployment for the release commit' >&2
   exit 1
 }
-receipt=$(validate_dev_receipt "$commit" "$(jq -er .payload.receipt_id <<< "$record")" +  "$(jq -c '.payload | del(.receipt_id)' <<< "$record")")
+receipt_id=$(jq -er .payload.receipt_id <<< "$record")
+payload=$(jq -c '.payload | del(.receipt_id)' <<< "$record")
+receipt=$(validate_dev_receipt "$commit" "$receipt_id" "$payload")
 jq -e --argjson images "$images" '(.images | sort) == $images' <<< "$receipt" >/dev/null || {
   echo 'Verified dev image digests differ from the published release' >&2
   exit 1

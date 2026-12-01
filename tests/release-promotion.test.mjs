@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -79,12 +80,41 @@ test("release promotion uses existing tags and the intended environment protecti
   assert(!Object.hasOwn(jobs["rc-publish"], "environment"));
   assert.deepEqual(jobs["rc-publish"].steps, jobs.stg.steps);
   const environment = JSON.parse(await readFile(new URL("../.github/release-environments.json", import.meta.url), "utf8"));
-  assert.equal(environment.stagingEnabled, false);
+  assert.equal(typeof environment.stagingEnabled, "boolean");
   assert(jobs["rc-environments"].steps.some(step => step.run?.includes("Staging is disabled")));
   assert.equal(jobs.stg.steps[0].run, '[[ "$GITHUB_REF_NAME" == v*-rc.* ]]');
   assert.equal(jobs.prod.if, "${{ !contains(github.ref_name, '-rc.') }}");
   assert.equal(preflight.if, jobs.prod.if);
   assert.match(preflight.steps[0].run, /^\[\[ "\$\{GITHUB_REF_NAME,,\}" != \*-rc\.\* \]\] \|\| \{ [^\n]*; exit 1; \}$/mu);
+});
+
+test("release promotion reads the staging switch and reports a disabled deployment", async t => {
+  const { jobs } = parse(await readFile(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
+  const run = jobs["rc-environments"].steps.find(step => step.id === "config").run;
+  const directory = await mkdtemp(join(tmpdir(), "wasalx-release-config-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const config = join(directory, ".github", "release-environments.json");
+  const output = join(directory, "output");
+  const summary = join(directory, "summary");
+  await mkdir(join(directory, ".github"));
+  for (const staging of [true, false, "false"]) {
+    await writeFile(config, JSON.stringify({ stagingEnabled: staging }));
+    await writeFile(output, "");
+    await writeFile(summary, "");
+    const result = spawnSync(bash, ["-e", "-c", run], {
+      cwd: directory,
+      env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
+      encoding: "utf8",
+    });
+    if (typeof staging !== "boolean") {
+      assert.equal(result.status, 5);
+      assert.match(result.stderr, /Invalid stagingEnabled/u);
+      continue;
+    }
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(await readFile(output, "utf8"), `staging=${staging}\n`);
+    assert.equal((await readFile(summary, "utf8")).includes("Staging is disabled"), !staging);
+  }
 });
 
 test("release promotion verifies the registry's exact manifest bytes", () => {

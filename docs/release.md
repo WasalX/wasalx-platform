@@ -87,12 +87,14 @@ or interrupted recovery, run
 `python3 -I -B scripts/release/production-deploy.py --config "$config" rollback`.
 Capture the terminal output in the private deployment record.
 
-For the approved rehearsal, start with a healthy baseline and write a unique
+For the approved rehearsal, keep the VM isolated from customer writes until
+rollback is verified. Start with a healthy baseline and write a unique
 synthetic marker into persistent VM data. Apply the approved release and record
-the verified snapshot identity and candidate health. Change the marker, run
-`rollback`, then read back the original marker through the application and
-verify the baseline commit, digest set and health. Keep the sanitized result
-with the authorization run and confirm monitoring and alerts through the tunnel.
+the verified snapshot identity and candidate health. Change the synthetic
+marker, run `rollback`, then read back the original marker through the
+application and verify the baseline commit, digest set and health. Keep the
+sanitized result with the authorization run and confirm monitoring and alerts
+through the tunnel.
 
 ### Closed WhatsApp customer-service windows
 
