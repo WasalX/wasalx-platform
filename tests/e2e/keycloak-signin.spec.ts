@@ -242,7 +242,7 @@ test('native password recovery delivers one reset link and signs in with the new
   await page.goto(authorize('recovery-request'));
   await page.getByRole('link', { name: 'Forgot password?', exact: true }).click();
   await page.locator('#username').fill(actor.username);
-  await page.locator('form [type="submit"]').click();
+  await page.locator('#kc-reset-password-form input[type="submit"]').click();
   await expect(page.locator('[role="alert"]').filter({ visible: true })).toBeVisible();
 
   const mail = await readFile(process.env.WASALX_AUTH_TEST_RECOVERY_MAIL!, 'utf8');
@@ -266,7 +266,7 @@ test('native password recovery delivers one reset link and signs in with the new
   const password = 'Qa9!' + randomBytes(24).toString('hex');
   await page.locator('#password-new').fill(password);
   await page.locator('#password-confirm').fill(password);
-  await page.locator('form [type="submit"]').first().click();
+  await page.locator('#kc-passwd-update-form input[name="login"]').click();
   await expect(page.locator('#password-new')).toHaveCount(0);
 
   await page.context().clearCookies();
