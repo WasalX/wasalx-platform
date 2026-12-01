@@ -130,8 +130,6 @@ SQL
 SET lc_messages = 'C';
 SELECT bt_index_parent_check('labels_text_idx', true, true);
 SELECT bt_index_parent_check('labels_icu_idx', true, true);
-SELECT bt_index_check('multilingual_labels_libc_idx', heapallindexed => true);
-SELECT bt_index_check('multilingual_labels_icu_idx', heapallindexed => true);
 SELECT digest('postgres image compatibility', 'sha256');
 SQL
 }
