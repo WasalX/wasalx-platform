@@ -137,6 +137,7 @@ def verify_source(source, offer):
             for name in (*RENDER["SCRIPTS"], *RENDER["HOST_SCRIPTS"])
         ),
         RENDER["STAGE_CONFIG"],
+        *RENDER["ARCHIVE_SOURCES"],
     )
     for name in names:
         if (

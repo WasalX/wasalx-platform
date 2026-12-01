@@ -3,6 +3,7 @@
 
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 from threading import Thread
 from types import SimpleNamespace
@@ -660,6 +662,253 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
             check,
         )
 
+    def test_classic_export_proves_the_admitted_archive(self):
+        self.check_archive_roundtrip(containerd=False)
+
+    def test_containerd_export_proves_the_admitted_archive(self):
+        self.check_archive_roundtrip(containerd=True)
+
+    def check_archive_roundtrip(self, *, containerd):
+        verifier = HERE.parent / "release/image_archive.py"
+        proof_source = verifier.read_text()
+        media = "application/vnd.oci.image.manifest.v1+json"
+        mutations = {
+            "extra-ref": ("set(indexed.values()) != configs", "False"),
+            "platform": (
+                '(document.get("os"), document.get("architecture")) != ("linux", "amd64")',
+                "False",
+            ),
+            "manifest-binding": (
+                "(digest in want and want[digest] != config)",
+                "False",
+            ),
+            "legacy-config": (
+                'or {row["Config"] for row in legacy}\n            != {blob_name(config) for config in configs}',
+                "or False",
+            ),
+            "tagged": (
+                'any(row.get("RepoTags") not in (None, []) for row in legacy)',
+                "False",
+            ),
+            "duplicate": ("member.name in members", "False"),
+            "oversized": ("not 0 < member.size <= JSON_LIMIT", "not 0 < member.size"),
+            "non-regular": ("not member.isfile() or ", ""),
+            "media-type": ('entry["mediaType"] not in IMAGE_MANIFESTS', "False"),
+        }
+
+        def digest(raw):
+            return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+        def entry_path(value):
+            return "blobs/sha256/" + value.removeprefix("sha256:")
+
+        def image(name, *, arch="amd64", kind=media):
+            config = json.dumps(
+                {"architecture": arch, "os": "linux", "variant": name}
+            ).encode()
+            manifest = json.dumps(
+                {
+                    "schemaVersion": 2,
+                    "mediaType": kind,
+                    "config": {"digest": digest(config), "size": len(config)},
+                    "layers": [],
+                }
+            ).encode()
+            return SimpleNamespace(
+                name=name,
+                config=config,
+                manifest=manifest,
+                media=kind,
+                ref=f"ghcr.io/wasalx/{name}@{digest(manifest)}",
+            )
+
+        primary_archive = self.packet / "images.tar"
+        staged_manifest = self.packet / "images-manifest.json"
+        driver = self.entry("native-driver.py")
+        scope = {"__file__": str(driver)}
+        exec(compile(driver.read_text(), driver.name, "exec"), scope)
+        guest = run_path(str(HERE / "templates/guest-run.py"))["load_candidate_images"]
+
+        def make_archive(stream, fault, artifacts):
+            members = {}
+            descriptors = []
+            legacy = []
+            for number, artifact in enumerate(artifacts):
+                config = digest(artifact.config)
+                exported = artifact.manifest
+                if (
+                    not containerd and fault != "manifest-binding"
+                ) or fault == "reference":
+                    exported += b"\n"
+                key = digest(exported)
+                descriptors.append(
+                    {"mediaType": artifact.media, "digest": key, "size": len(exported)}
+                )
+                legacy.append(
+                    {"Config": entry_path(config), "RepoTags": None, "Layers": []}
+                )
+                members[entry_path(key)] = exported + (
+                    b" " if not number and fault == "manifest" else b""
+                )
+                members[entry_path(config)] = artifact.config + (
+                    b" " if not number and fault == "config" else b""
+                )
+            if fault == "reference" and not containerd:
+                descriptors.clear()
+            if fault == "extra-ref":
+                # The legacy table still lists the admitted config so only index coverage holds.
+                legacy[-1] = dict(legacy[0])
+            if fault == "legacy-config":
+                legacy[0]["Config"] = entry_path("sha256:" + "4" * 64)
+                members[legacy[0]["Config"]] = artifacts[0].config
+            if fault == "tagged":
+                legacy[0]["RepoTags"] = ["fixture.invalid/portal:tagged"]
+            index = json.dumps({"schemaVersion": 2, "manifests": descriptors}).encode()
+            members["manifest.json"] = json.dumps(legacy).encode()
+            members["index.json"] = index + (
+                b" " * (4 * 1024 * 1024) if fault == "oversized" else b""
+            )
+
+            def add(result, name, raw):
+                member = tarfile.TarInfo(name)
+                member.size = len(raw)
+                result.addfile(member, io.BytesIO(raw))
+
+            with tarfile.open(fileobj=stream, mode="w") as result:
+                if fault == "non-regular":
+                    target = "index-target.json"
+                    add(result, target, members.pop("index.json"))
+                    member = tarfile.TarInfo("index.json")
+                    member.type = tarfile.SYMTYPE
+                    member.linkname = target
+                    member.size = len(index)
+                    result.addfile(member)
+                for name, raw in members.items():
+                    add(result, name, raw)
+                if fault == "duplicate":
+                    add(result, "index.json", index)
+
+        def check(fault, source, *, guard_removed=False):
+            primary_archive.unlink(missing_ok=True)
+            primary = image(
+                "portal",
+                arch="arm64" if fault == "platform" else "amd64",
+                kind="application/vnd.oci.image.index.v1+json"
+                if fault == "media-type"
+                else media,
+            )
+            secondary = image("control-api")
+            configs = {primary.ref: digest(primary.config)}
+            artifacts = [primary]
+            if fault == "manifest-binding":
+                configs = {
+                    primary.ref: digest(secondary.config),
+                    secondary.ref: digest(primary.config),
+                }
+            if fault in ("manifest-binding", "extra-ref"):
+                artifacts.append(secondary)
+            staged_manifest.write_text(
+                json.dumps(
+                    {
+                        "images": {
+                            str(index): {"pullReference": ref, "configDigest": config}
+                            for index, (ref, config) in enumerate(configs.items())
+                        },
+                    }
+                )
+            )
+            ids = (
+                {ref.rsplit("@", 1)[1] for ref in configs}
+                if containerd
+                else set(configs.values())
+            )
+            proof = {"__file__": str(verifier)}
+            exec(compile(source, verifier.name, "exec"), proof)
+
+            def engine(argv, _seconds, **options):
+                if argv[3] == "info":
+                    raw = str(self.packet).encode()
+                elif argv[4] == "inspect":
+                    descriptor = f" {argv[-1].rsplit('@', 1)[1]}" if containerd else ""
+                    raw = f"32{descriptor}\n".encode()
+                elif argv[4] == "save":
+                    self.assertEqual(
+                        argv[5:], ["--platform", "linux/amd64", *sorted(configs)]
+                    )
+                    make_archive(options["stdout"], fault, artifacts)
+                    raw = b""
+                else:
+                    self.fail(f"Unexpected engine command: {argv[3:5]}")
+                return SimpleNamespace(stdout=raw, returncode=0)
+
+            def prepare():
+                scope["image_archive"](
+                    primary_archive,
+                    {"images": sorted(configs)},
+                    staged_manifest.read_bytes(),
+                    512,
+                    [13, 20],
+                    {},
+                )
+
+            def guest_proof():
+                guest(primary_archive, staged_manifest)
+
+            with (
+                patch.dict(scope, {"command": engine, "run_path": lambda _path: proof}),
+                patch.dict(guest.__globals__, {"run_path": lambda _path: proof}),
+                patch("shutil.disk_usage", return_value=SimpleNamespace(free=10_000)),
+                patch.object(
+                    subprocess,
+                    "run",
+                    return_value=SimpleNamespace(
+                        stdout="".join(
+                            f"Loaded image ID: {value}\n" for value in sorted(ids)
+                        ),
+                    ),
+                ) as load,
+            ):
+                if fault is None:
+                    prepare()
+                    guest_proof()
+                    load.assert_called_once()
+                elif guard_removed:
+                    prepare()
+                    if fault == "extra-ref" and containerd:
+                        with self.assertRaisesRegex(ValueError, "only the verified"):
+                            guest_proof()
+                    else:
+                        guest_proof()
+                    load.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(
+                        scope["Hold"], "HOLD_DEV_DRIVER_IMAGES"
+                    ):
+                        prepare()
+                    with self.assertRaises(ValueError):
+                        guest_proof()
+                    if fault == "reference" and containerd:
+                        load.assert_called_once()
+                    else:
+                        load.assert_not_called()
+
+        for fault in (None, "config", "manifest", "reference", *mutations):
+            with self.subTest(fault=fault):
+                check(fault, proof_source)
+                if fault in mutations:
+                    before, after = mutations[fault]
+                    self.assertEqual(proof_source.count(before), 1)
+                    check(
+                        fault,
+                        proof_source.replace(before, after, 1),
+                        guard_removed=True,
+                    )
+                    store = "containerd" if containerd else "classic"
+                    print(
+                        f"DEV_ARCHIVE_MUTATION_RED {store} {fault} host guest",
+                        flush=True,
+                    )
+
     def test_archive_rejects_unbound_images_and_engine_results(self):
         ref = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
         config = "sha256:" + "2" * 64
@@ -668,7 +917,7 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
             {"images": {"portal": {"pullReference": ref, "configDigest": config}}}
         ).encode()
 
-        def check(scope, *, refs=None, loaded=config, free=1024, size=b"32\n", token):
+        def check(scope, *, refs=None, free=1024, size=b"32\n", token):
             archive.unlink(missing_ok=True)
             seen = []
 
@@ -678,7 +927,7 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                     case ["info", _]:
                         result = str(archive.parent).encode()
                     case ["image", "inspect"]:
-                        result = loaded.encode() if "{{.Id}}" in argv else size
+                        result = size
                     case ["image", "save"]:
                         options["stdout"].write(b"image archive")
                         result = b""
@@ -687,7 +936,9 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                 return SimpleNamespace(stdout=result, returncode=0)
 
             with (
-                patch.dict(scope, {"command": engine}),
+                patch.dict(
+                    scope, {"command": engine, "verify_archive": lambda *_: None}
+                ),
                 patch("shutil.disk_usage", return_value=SimpleNamespace(free=free)),
             ):
                 with self.assertRaisesRegex(scope["Hold"], token):
@@ -710,14 +961,14 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                 {"refs": [], "token": "HOLD_DEV_DRIVER_IMAGES"},
             ),
             (
-                "loaded-config",
-                "actual.stdout.decode().strip() == config",
+                "image-size",
+                "size.isdigit()",
                 "True",
-                {"loaded": "sha256:" + "3" * 64, "token": "HOLD_DEV_DRIVER_IMAGES"},
+                {"size": b"-32", "token": "HOLD_DEV_DRIVER_IMAGES"},
             ),
             (
                 "archive-space",
-                "shutil.disk_usage(path.parent).free > root_floor + 3 * sum(map(int, sizes))",
+                "shutil.disk_usage(path.parent).free > root_floor + 3 * sum(sizes)",
                 "True",
                 {"free": 600, "token": "HOLD_ROOT_FLOOR"},
             ),

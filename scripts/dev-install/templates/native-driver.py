@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 
 
 INSTALL_ROOT = Path("/opt/wasalx-dev-deploy")
@@ -245,8 +246,17 @@ def image_archive(path, offer, manifest, root_floor, pull_hours, env):
         .strip()
     )
     require(Path(root).is_absolute(), "HOLD_DEV_DRIVER_IMAGES")
-    for ref, config in images.items():
-        inspect = [*docker, "image", "inspect", "--format", "{{.Id}}", ref]
+    sizes = []
+    exact_manifests = set()
+    for ref in images:
+        inspect = [
+            *docker,
+            "image",
+            "inspect",
+            "--format",
+            "{{.Size}} {{if .Descriptor}}{{.Descriptor.Digest}}{{end}}",
+            ref,
+        ]
         actual = command(inspect, 30, capture_output=True, env=env)
         if actual.returncode:
             admit_pull(pull_hours, datetime.now(timezone.utc))
@@ -259,32 +269,40 @@ def image_archive(path, offer, manifest, root_floor, pull_hours, env):
                 env=env,
             )
             actual = command(inspect, 30, capture_output=True, check=True, env=env)
-        require(actual.stdout.decode().strip() == config, "HOLD_DEV_DRIVER_IMAGES")
-    configs = sorted(set(images.values()))
-    sizes = command(
-        [*docker, "image", "inspect", "--format", "{{.Size}}", *configs],
-        30,
-        stdout=subprocess.PIPE,
-        check=True,
-        env=env,
-    ).stdout.splitlines()
-    require(
-        len(sizes) == len(configs) and all(value.isdigit() for value in sizes),
-        "HOLD_DEV_DRIVER_IMAGES",
-    )
+        fields = actual.stdout.split()
+        require(1 <= len(fields) <= 2, "HOLD_DEV_DRIVER_IMAGES")
+        size, *descriptor = fields
+        require(size.isdigit(), "HOLD_DEV_DRIVER_IMAGES")
+        sizes.append(int(size))
+        if descriptor:
+            manifest_digest = ref.rpartition("@")[2]
+            require(
+                descriptor == [manifest_digest.encode("ascii")],
+                "HOLD_DEV_DRIVER_IMAGES",
+            )
+            exact_manifests.add(manifest_digest)
     # Sealing and transfer each need a complete copy of the archive.
     require(
-        shutil.disk_usage(path.parent).free > root_floor + 3 * sum(map(int, sizes)),
+        shutil.disk_usage(path.parent).free > root_floor + 3 * sum(sizes),
         "HOLD_ROOT_FLOOR",
     )
     with path.open("xb") as archive:
         command(
-            [*docker, "image", "save", *configs],
+            [*docker, "image", "save", "--platform", "linux/amd64", *sorted(images)],
             1200,
             stdout=archive,
             check=True,
             env=env,
         )
+    try:
+        verify_archive(path, images, exact_manifests)
+    except (KeyError, OSError, TypeError, ValueError, tarfile.TarError) as error:
+        raise Hold("HOLD_DEV_DRIVER_IMAGES") from error
+
+
+def verify_archive(path, images, exact_manifests):
+    proof = run_path(str(TOOLS.parent / "release/image_archive.py"))
+    proof["verify_image_archive"](path, images, exact_manifests)
 
 
 def prepare(work, offer, raw, manifest, seal, env):
@@ -432,6 +450,7 @@ def run(action, work):
         TOOLS / "templates/host-maintenance.py",
         TOOLS / "templates/frozen-disk.py",
         TOOLS / "templates/dev-step-lock.sh",
+        TOOLS.parent / "release/image_archive.py",
     ):
         custody(member, stat.S_ISREG)
     seal = run_path(str(path))

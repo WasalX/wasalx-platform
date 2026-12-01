@@ -21,6 +21,10 @@ GUEST_ENTRY = "guest-run.py"
 GUEST_CHECKS = ("transfer.sh", "guard-closed.py", "old-held-readback.py")
 SCRIPTS = ("dispatch.py", "probe.py", "receive.py", GUEST_ENTRY, *GUEST_CHECKS)
 STAGE_CONFIG = Path("scripts/release/compose-stage-config.json")
+ARCHIVE_SOURCES = tuple(
+    Path("scripts/release") / name
+    for name in ("image_archive.py", "installer-stages.mjs")
+)
 HOST_ENTRIES = {
     "ENGINE_FREE": "engine-free.py",
     "POWEROFF_HELPER": "qmp-poweroff.py",

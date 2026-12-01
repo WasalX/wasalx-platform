@@ -503,16 +503,21 @@ export async function executeStage(action, context) {
     await readFile(preimagePath(context));
     await verifyHostedImages(context, { verifyOnly: true });
     const inventory = await readHostedInventory(context);
+    const offlineSources = new Map();
     if (offlineDev) {
       for (const { id } of plan) {
-        const source = inventory.images[id].configDigest;
-        assert.equal((await inspectImage(source))?.Id, source, "verified dev image must already be loaded");
+        const { configDigest, digest } = inventory.images[id];
+        // Classic Docker addresses configs; containerd addresses the attested manifest.
+        const source = (await inspectImage(configDigest))?.Id === configDigest ? configDigest
+          : (await inspectImage(digest))?.Id === digest ? digest : null;
+        assert.ok(source, "verified dev image must already be loaded");
+        offlineSources.set(id, source);
       }
       await verifyDependencies();
     }
     for (const { id, reference } of plan) {
-      const { pullReference, configDigest } = inventory.images[id];
-      const source = offlineDev ? configDigest
+      const { pullReference } = inventory.images[id];
+      const source = offlineDev ? offlineSources.get(id)
         : context.localRegistry ? localRegistryReference(context.localRegistry, pullReference) : pullReference;
       if (!offlineDev) await execute("docker", ["pull", "--platform", "linux/amd64", "--quiet", source], environment);
       await execute("docker", ["image", "tag", source, reference], environment);

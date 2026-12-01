@@ -1635,9 +1635,10 @@ class SealTest(unittest.TestCase):
         kit = kit_root / "scripts/dev-install"
         shutil.copytree(HERE / "templates", kit / "templates")
         for root in (kit_root, self.work / "source"):
-            config = root / render.STAGE_CONFIG
-            config.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(render.ROOT / render.STAGE_CONFIG, config)
+            for name in (render.STAGE_CONFIG, *render.ARCHIVE_SOURCES):
+                destination = root / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(render.ROOT / name, destination)
         for name in ("render.py", "seal-install.py"):
             shutil.copyfile(HERE / name, kit / name)
         self.sealer = kit / "seal-install.py"
