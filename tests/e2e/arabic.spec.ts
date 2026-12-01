@@ -25,6 +25,8 @@ import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixtur
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
+import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
+import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import {
   consumeExpectedTeamActionError,
@@ -447,3 +449,6 @@ if (role === "tenant_owner") {
     expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
   );
 }
+
+registerSliceOneInboxJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
+registerSliceOneAdminAndAccessJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));

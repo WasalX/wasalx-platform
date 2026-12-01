@@ -122,7 +122,7 @@ export function registerRoutingBotActionJourneys(
     status: number | string,
   ) => void,
 ) {
-  if (role !== "tenant_owner" && role !== "auditor") return;
+  if (!["tenant_owner", "tenant_admin", "auditor"].includes(role)) return;
   const t = createTranslator(
     locale === "ar" ? arabicMessages : englishMessages,
   );
@@ -136,6 +136,11 @@ export function registerRoutingBotActionJourneys(
       .filter({ has: page.getByText(name, { exact: true }) });
 
   test.describe("Routing and workflow actions", () => {
+    if (role === "tenant_admin") {
+      test.beforeEach(async ({ page }) => {
+        await page.clock.setFixedTime(new Date("2026-11-29T00:00:00.000Z"));
+      });
+    }
     test.beforeEach(async ({ page }) => {
       await page.route("**/api/client-routing/catalog?limit=25", (route) =>
         route.fulfill({ json: { items: [routing, draft], next_cursor: null } }),
@@ -496,6 +501,8 @@ export function registerRoutingBotActionJourneys(
         expect(request.headers()["idempotency-key"]).toBe(key);
       }
     });
+
+    if (role === "tenant_admin") return;
 
     test("attribution previews placement and keeps edits on conflict", async ({
       page,

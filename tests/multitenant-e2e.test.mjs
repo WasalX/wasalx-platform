@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs";
 import { pollFor } from "./support/poll-for.mjs";
+import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
@@ -1023,6 +1024,9 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           assert.deepEqual(await read(defaults), saved);
         }
 
+        if (role === "agent") {
+          await assertSignedSliceOneUpload(roleTest, { context, identity, origin, session, instanceId: sliceSixInstance });
+        }
         if (role !== "auditor") {
           await assertSignedGroupHistory({ admin, context, identity, role, write, groupId: historyGroup, actor, origin });
         }
@@ -1624,6 +1628,18 @@ class IdentityServer {
         if (error.getStatus?.() !== 404) throw error;
         return json(response, 403, { code: "GROUP_ACCESS_DENIED", group_id: message.input.group_id });
       }
+    }
+    if (this.upload && url.pathname === "/api/v1/wasalx/portal-workspace/upload" && request.method === "POST") {
+      assert.equal(request.headers.authorization, "Token token=synthetic-zammad-catalog-token");
+      assert.equal(request.headers["content-type"], "application/octet-stream");
+      const envelope = Buffer.from(request.headers["x-wasalx-upload-envelope"], "base64url").toString("utf8");
+      const message = JSON.parse(envelope);
+      assert.equal(message.purpose, "wasalx.portal-workspace-upload.v1");
+      const signed = [message.purpose, "POST", url.pathname, request.headers["x-wasalx-timestamp"], envelope].join("\n");
+      assert.equal(request.headers["x-wasalx-signature"],
+        createHmac("sha256", "synthetic-zammad-signing-fixture-value").update(signed).digest("hex"));
+      const { status, data } = this.upload(message, await body(request));
+      return json(response, status, data);
     }
     if (url.pathname.startsWith("/api/v1/")) {
       if (request.method !== "GET" || request.headers.authorization !== "Token token=synthetic-zammad-catalog-token") {
