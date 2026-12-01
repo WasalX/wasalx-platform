@@ -5,12 +5,13 @@ import { useI18n } from "./I18nProvider";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { operatorFailureMessage, operatorLocalFailure, createLatestRequestFence, visibleReviewMetadata, deliveryFailureGuidance } from "../lib/operator-ui.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import { ListPagingControl, useListPaging } from "./list-paging";
+import { listAccessDenied } from "../lib/list-page.ts";
+import { MAX_LIST_PAGE_SIZE as DELIVERY_PAGE_SIZE } from "../packages/core/src/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
 import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, WideTable, ScrollRegion, REVIEW_REASON_KEYS, reviewOriginalReason, reviewReason, reviewState, deliveryRetriesAutomatically, deliveryNoteClass, deliveryHoldReason, DeliveryTable } from "./tenant-ui";
 
 const REVIEW_SOURCE_KEYS = new Set(["inbound", "outbound"]);
-// Matches the control API default page size for /v1/deliveries.
-const DELIVERY_PAGE_SIZE = 200;
 
 function reviewSummary(row: RecordRow, t: TenantTranslator) {
   const state = reviewState(row.state);
@@ -103,12 +104,41 @@ export function Deliveries({
     try{const response=await fetch(`/api/deliveries?limit=${DELIVERY_PAGE_SIZE}&before=${encodeURIComponent(String(cursor))}`,{cache:"no-store"});if(!response.ok)throw operatorLocalFailure(await apiError(response));const next=await response.json() as RecordRow[];setOlderRows(current=>[...current,...next.filter(row=>!current.some(item=>item.id===row.id))]);setOlderPageAvailable(next.length===DELIVERY_PAGE_SIZE)}
     catch(problem){setOlderError(operatorFailureMessage(problem, t("tenant.deliveries.errors.loadOlder")))}finally{setLoadingOlder(false)}
   };
-  const [reviews,setReviews]=useState<RecordRow[]|null>(null);
+  const reviewPages = useListPaging<RecordRow & { id: string }>("/api/reviews", t("tenant.deliveries.errors.reviewQueue"));
+  const { read: readReviews, replace: replaceReviews, pending: reviewsPending, clear: clearReviews } = reviewPages;
+  const [reviewLoaded,setReviewLoaded]=useState(false);
+  const reviews = reviewLoaded ? reviewPages.items : null;
   const [reviewLoading,setReviewLoading]=useState(false);
   const [reviewError,setReviewError]=useState<string|null>(null);
   const reviewLoadFence=useRef(createLatestRequestFence());
-  const loadReviews=useCallback(async(signal?:AbortSignal)=>{const request=reviewLoadFence.current.begin();const isCurrent=()=>!signal?.aborted&&reviewLoadFence.current.isCurrent(request);if(isCurrent()){setReviewLoading(true);setReviewError(null)}try{const response=await fetch("/api/reviews",{cache:"no-store",signal});if(!response.ok)throw operatorLocalFailure(await apiError(response));const rows=await response.json() as RecordRow[];if(!isCurrent())return;setReviews(rows);reviewsLoaded(rows)}catch(error){if(isCurrent()&&!isAbortError(error))setReviewError(operatorFailureMessage(error, t("tenant.deliveries.errors.reviewQueue")))}finally{if(isCurrent())setReviewLoading(false)}},[reviewsLoaded,t]);
-  useEffect(()=>{if(mode!=="review"||!canReadReview||reviews!==null)return;const fence=reviewLoadFence.current;const controller=new AbortController();const timer=window.setTimeout(()=>void loadReviews(controller.signal),0);return()=>{controller.abort();window.clearTimeout(timer);fence.invalidate()}},[mode,canReadReview,reviews,loadReviews]);
+  const reviewDenied = useCallback((error: unknown) => {
+    reviewLoadFence.current.invalidate();
+    clearReviews();
+    reviewsLoaded([]);
+    setReviewLoading(false);
+    setReviewError(operatorFailureMessage(error, t("tenant.deliveries.errors.reviewQueue")));
+  }, [clearReviews, reviewsLoaded, t]);
+  const loadReviews = useCallback(async (signal?: AbortSignal) => {
+    if (reviewsPending()) return;
+    const request = reviewLoadFence.current.begin();
+    const isCurrent = () => !signal?.aborted && reviewLoadFence.current.isCurrent(request);
+    setReviewLoading(true);
+    setReviewError(null);
+    try {
+      const page = await readReviews(signal);
+      if (!isCurrent()) return;
+      replaceReviews(page);
+      setReviewLoaded(true);
+      reviewsLoaded(page.items);
+    } catch (error) {
+      if (!isCurrent() || isAbortError(error)) return;
+      if (listAccessDenied(error)) reviewDenied(error);
+      else setReviewError(operatorFailureMessage(error, t("tenant.deliveries.errors.reviewQueue")));
+    } finally {
+      if (isCurrent()) setReviewLoading(false);
+    }
+  }, [readReviews, replaceReviews, reviewsPending, reviewDenied, reviewsLoaded, t]);
+  useEffect(()=>{if(mode!=="review"||!canReadReview||reviewLoaded)return;const fence=reviewLoadFence.current;const controller=new AbortController();const timer=window.setTimeout(()=>void loadReviews(controller.signal),0);return()=>{controller.abort();window.clearTimeout(timer);fence.invalidate()}},[mode,canReadReview,reviewLoaded,loadReviews]);
   useVisibleRefresh((signal) => loadReviews(signal), mode === "review" && canReadReview && selectedReviewId === null);
   const filtered =
     filter === "all"
@@ -178,7 +208,13 @@ export function Deliveries({
       {canLoadOlder?<div className="audit-pagination"><button className="button secondary" disabled={loadingOlder} onClick={()=>void loadOlder()}>{t(loadingOlder?"tenant.deliveries.loadingOlder":"tenant.deliveries.loadOlder")}</button></div>:null}
       {olderError?<p className="audit-load-error" role="alert">{olderError}</p>:null}
       {!canInspect ? <div className="demo-table-note" role="note"><span aria-hidden="true">i</span><p><b>{t("tenant.deliveries.preview.title")}</b><small>{t("tenant.deliveries.preview.body")}</small></p></div> : null}
-      </div>:<div><ReviewQueue rows={reviews} loading={reviewLoading} error={reviewError} reload={loadReviews} open={selectReview}/></div>}
+      </div>:<div>
+        <ReviewQueue rows={reviews} loading={reviewLoading} error={reviewError} reload={loadReviews} open={selectReview}/>
+        <ListPagingControl {...reviewPages} onLoad={() => void reviewPages.loadMore(() => {
+          reviewLoadFence.current.invalidate();
+          setReviewLoading(false);
+        }, reviewDenied)} />
+      </div>}
     </section>
     {selectedDeliveryId?<DeliveryDetailDrawer key={selectedDeliveryId} id={selectedDeliveryId} close={()=>selectDelivery(null)} canRetry={canRetry} mutationHeaders={mutationHeaders}/>:null}
     {selectedReviewId?<ReviewDetailDrawer key={selectedReviewId} id={selectedReviewId} close={()=>selectReview(null)} canReview={canReview} showDiagnostics={showDiagnostics} mutationHeaders={mutationHeaders} changed={loadReviews}/>:null}

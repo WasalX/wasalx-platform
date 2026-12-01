@@ -180,6 +180,17 @@ test("operator records three explicit local reviews and independently selected m
       await reviewApproval.press("Enter");
       await expect(checkbox).toBeFocused();
       await expect(checkbox).toHaveAttribute("aria-invalid", "true");
+      // The shared aria-invalid rule beats this screen's currentColor focus ring (issue 919).
+      const ring = await checkbox.evaluate((input) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--danger)";
+        input.parentElement?.appendChild(probe);
+        const danger = getComputedStyle(probe).color;
+        probe.remove();
+        const style = getComputedStyle(input);
+        return [style.outlineColor, style.outlineStyle, danger];
+      });
+      expect(ring.slice(0, 2)).toEqual([ring[2], "solid"]);
       await expect(checkbox).toHaveAccessibleDescription(text(message));
       await expect(alert).toHaveText(text(message));
       await expect(alert).toBeInViewport();

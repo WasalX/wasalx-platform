@@ -8,6 +8,8 @@ import { useI18n } from './I18nProvider';
 import { useDeadlineCurrent } from './use-deadline-current';
 import { InlineConfirmation } from './ModalDialog';
 import { useVisibleRefresh } from './use-visible-refresh';
+import { ListPagingControl } from './list-paging';
+import { listPagePath } from '../lib/list-page.ts';
 import { formatDateTime } from '../lib/i18n/format';
 
 type Props = { connectionId: string; tenantId: string; actorId: string; canWrite: boolean; mutationHeaders: Record<string, string> };
@@ -40,6 +42,7 @@ function TemplateSession({ connectionId, tenantId, actorId, canWrite, mutationHe
   const [confirmation, setConfirmation] = useState<TemplateIntent | null>(null);
   const alive = useRef(true), generation = useRef(0), busy = useRef(false), retained = useRef<TemplateIntent | null>(null);
   const allowed = useRef(canWrite), activeRead = useRef<AbortController | null>(null);
+  const targetDepth = useRef(1);
   useLayoutEffect(() => { allowed.current = canWrite; }, [canWrite]);
   const storageKey = templateIntentKey(tenantId, actorId, connectionId);
   const csrf = mutationHeaders['x-wasalx-csrf'] ?? '';
@@ -72,7 +75,7 @@ function TemplateSession({ connectionId, tenantId, actorId, canWrite, mutationHe
     } else setError(failure instanceof RequestFailure && failure.status === 501 ? 'unsupported' : 'load');
   }, []);
 
-  const refresh = useCallback(async (signal?: AbortSignal) => {
+  const refresh = useCallback(async (signal?: AbortSignal, moreTargets = false) => {
     if (busy.current) return;
     const own = new AbortController(); activeRead.current?.abort(); activeRead.current = own;
     const combined = signal ? AbortSignal.any([signal, own.signal]) : own.signal;
@@ -81,6 +84,25 @@ function TemplateSession({ connectionId, tenantId, actorId, canWrite, mutationHe
     try {
       const next: unknown = await request('', 'GET', undefined, combined);
       if (!isTemplatePage(next, connectionId)) throw new Error('INVALID_VIEW');
+      if (next.prepare) {
+        const prepare = next.prepare;
+        const targets = new Map(prepare.targets.map(item => [item.id, item]));
+        const seen = new Set<string>();
+        const depth = targetDepth.current + Number(moreTargets);
+        let cursor = prepare.nextTargetCursor;
+        while (cursor && seen.size + 1 < depth) {
+          if (seen.has(cursor)) throw new Error('REPEATED_TARGET_CURSOR');
+          seen.add(cursor);
+          const older = await request(listPagePath('', { cursor }), 'GET', undefined, combined);
+          if (!isTemplatePage(older, connectionId) || !older.prepare
+            || older.prepare.accountRevision !== prepare.accountRevision
+            || older.prepare.bindingRevision !== prepare.bindingRevision) throw new Error('TARGET_SCOPE_CHANGED');
+          for (const item of older.prepare.targets) targets.set(item.id, item);
+          cursor = older.prepare.nextTargetCursor;
+        }
+        next.prepare = { ...prepare, targets: [...targets.values()], nextTargetCursor: cursor };
+        if (!combined.aborted && ticket === generation.current) targetDepth.current = seen.size + 1;
+      }
       const original = retained.current;
       const exact: unknown = original?.planId && next.currentPlan?.id !== original.planId
         ? await request(`/${original.planId}`, 'GET', undefined, combined) : next.currentPlan;
@@ -182,6 +204,8 @@ function TemplateSession({ connectionId, tenantId, actorId, canWrite, mutationHe
           <option value="">{t('tenant.metaTemplates.chooseTarget')}</option>
           {page.prepare.targets.map(item => <option key={item.id} value={item.id}>{name(item.name)}</option>)}
         </select><button className="button primary" disabled={blocked || !target || !page.prepare.targets.some(item => item.id === target)} onClick={create}>{t('tenant.metaTemplates.prepare')}</button>
+        <ListPagingControl cursor={page.prepare.nextTargetCursor ?? null} loadingMore={loading}
+          moreError={null} onLoad={() => { if (!blocked) void refresh(undefined, true); }} />
         {!page.prepare.targets.length ? <p>{t('tenant.metaTemplates.noTargets')}</p> : null}</> : canWrite ? <p>{t('tenant.metaTemplates.unavailable')}</p> : null}
     </div> : null}
     {view ? <div className="meta-template-review">

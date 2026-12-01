@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, readlink, stat, statfs, writeFile } from "node:fs/promises";
 import { arch, homedir, platform } from "node:os";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { stripVTControlCharacters } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import { activeServiceNames, assertDevInstallPreimages, devContainerPreimage, devColdResidents, devHeldServices, devHeldPrerequisites, devPreservedServices, devValueDigest, captureDevReviewAuth, assertDevReviewAuthRows, devReviewAuthEnvironment, devReviewAuthConfiguration, assertInstallHostname } from "./installer-stack.mjs";
 import { devFreshHeldFlag, devFreshHeldPlan, devGuestComposeFiles, devSimulatorFlag, devSkipPublicWebhookPreflightFlag, devWebhookPreflightOverlay, localRegistryOverlay, oneShotServiceNames, rehearsalComposeFile, rehearsalImageSource } from "./installer-stack.mjs";
 import { parseRailsJson } from "./simulation-rails-json.mjs";
@@ -17,6 +17,7 @@ import { enterComposeStageLock as enterStageLock, composeStageLockConflict } fro
 import { assertLocalRegistry, hostedIssuer, localRegistryReference, readHostedInventory, verifyHostedImages, verifyStagedImage } from "./installer-hosted-images.mjs";
 
 const repository = resolve(fileURLToPath(new URL("../../", import.meta.url)));
+const bufferedExecFile = promisify(execFile);
 const preflight = fileURLToPath(new URL("./preflight-full-env.mjs", import.meta.url));
 const verifier = fileURLToPath(new URL("./installer-stack.mjs", import.meta.url));
 const shaPattern = /^[0-9a-f]{40}$/u;
@@ -497,22 +498,40 @@ export async function executeStage(action, context) {
     }
   };
   if (action === "preload-hosted") {
-    assert.ok(context.hostedImages && (context.imageSource || context.localRegistry), "preload requires signed images and an admitted source");
+    assert.ok(context.hostedImages && (context.imageSource || context.localRegistry || context.target === "dev"),
+      "preload requires signed images and an admitted source");
+    const offlineDev = context.target === "dev" && !context.localRegistry;
     await readFile(preimagePath(context));
     await verifyHostedImages(context, { verifyOnly: true });
     const inventory = await readHostedInventory(context);
+    const offlineSources = new Map();
+    if (offlineDev) {
+      for (const { id } of plan) {
+        const { configDigest, digest } = inventory.images[id];
+        // Classic Docker addresses configs; containerd addresses the attested manifest.
+        const source = (await inspectImage(configDigest))?.Id === configDigest ? configDigest
+          : (await inspectImage(digest))?.Id === digest ? digest : null;
+        assert.ok(source, "verified dev image must already be loaded");
+        offlineSources.set(id, source);
+      }
+      await verifyDependencies();
+    }
     for (const { id, reference } of plan) {
-      const published = inventory.images[id].pullReference;
-      const source = context.localRegistry ? localRegistryReference(context.localRegistry, published) : published;
-      await execute("docker", ["pull", "--platform", "linux/amd64", "--quiet", source], environment);
+      const { pullReference } = inventory.images[id];
+      const source = offlineDev ? offlineSources.get(id)
+        : context.localRegistry ? localRegistryReference(context.localRegistry, pullReference) : pullReference;
+      if (!offlineDev) await execute("docker", ["pull", "--platform", "linux/amd64", "--quiet", source], environment);
       await execute("docker", ["image", "tag", source, reference], environment);
     }
-    await verifyDependencies(true);
+    if (!offlineDev) await verifyDependencies(true);
     return 0;
   }
   if (action === "preflight") {
     await assertRepositoryBindMountsReadable(context);
-    if (context.capturePreimage) await preserveReplacement(context);
+    if (context.capturePreimage) {
+      const captureCommand = context.target === "dev" && command === run ? runBuffered : command;
+      await preserveReplacement({ ...context, command: captureCommand });
+    }
     if (context.devReviewAuthOrigins && !context.captureDevPreimagesFile) captureDevReviewAuth(await devInspect(context), context.devReviewAuthOrigins);
     if (context.captureDevPreimagesFile) await writeFile(context.captureDevPreimagesFile,
       `${JSON.stringify(await captureDevInstallPreimages(context))}\n`, { flag: "wx", mode: 0o600 });
@@ -736,7 +755,7 @@ export function createCandidatePlan(catalog, compose) {
   return plan;
 }
 
-function commandStderrTail(stderr, environment) {
+export function commandStderrTail(stderr, environment) {
   if (!stderr) return "";
   const source = stripVTControlCharacters(stderr);
   const values = Object.values(environment ?? process.env).filter(Boolean)
@@ -786,6 +805,26 @@ export function run(command, arguments_, environment, inherit = false, input) {
     });
   }
   const result = spawnSync(command, arguments_, { cwd: repository, env: environment, encoding: "utf8", windowsHide: true });
+  return checkedCommandOutput(command, arguments_, environment, result);
+}
+
+async function runBuffered(command, arguments_, environment) {
+  const pending = bufferedExecFile(command, arguments_, { cwd: repository, env: environment, encoding: "utf8", windowsHide: true });
+  pending.child.stdin?.end();
+  try {
+    const { stdout } = await pending;
+    return stdout.trim();
+  } catch (failure) {
+    return checkedCommandOutput(command, arguments_, environment, {
+      status: typeof failure.code === "number" ? failure.code : null,
+      error: typeof failure.code === "string" ? failure : null,
+      stdout: failure.stdout,
+      stderr: failure.stderr,
+    });
+  }
+}
+
+function checkedCommandOutput(command, arguments_, environment, result) {
   assert.ok(!result.error, `${command} subprocess failed`);
   if (result.status !== 0) {
     const tail = commandStderrTail(result.stderr, environment);
@@ -942,14 +981,14 @@ async function main() {
 
   assert.ok(!localRegistry || action === "preflight" || (hostedImages && action !== "verify-hosted"),
     "local registry requires a hosted install stage or preflight");
-  assert.ok(action !== "preload-hosted" || (hostedImages && (rehearsalMain || localRegistry)),
-    "preload requires hosted images and the rehearsal or local registry");
+  assert.ok(action !== "preload-hosted" || (hostedImages && (rehearsalMain || localRegistry || installTarget === "dev")),
+    "preload requires hosted images and the rehearsal, local registry or loaded dev source");
   assertInstallHostname();
   const imageSource = rehearsalMain ? rehearsalImageSource(project, rehearsalMain, args => run("git", args, process.env)) : undefined;
   assert.ok(!imageSource || (["preflight", "preload-hosted", "admit-hosted", "replace", "smoke"].includes(action)
     && !devPreimagesFile && !captureDevPreimagesFile && (action === "preflight" || hostedImages)), "invalid rehearsal stage");
   // The disposable GitHub Actions rehearsal uses signed bundles and starts with an empty database.
-  const target = hostedImages && !imageSource ? installTarget : undefined;
+  const target = !imageSource && (hostedImages || (action === "preflight" && installTarget === "dev")) ? installTarget : undefined;
   let devRecord;
   if (devPreimagesFile) {
     const bytes = await readFile(devPreimagesFile);

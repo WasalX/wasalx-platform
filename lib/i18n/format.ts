@@ -130,6 +130,11 @@ export function formatDuration(totalSeconds: number, locale: Locale) {
   return formatList(parts, locale);
 }
 
+// Avatar initials skip name parts that start with a separator such as "·", so the mark shows only letters or digits.
+export function formatInitials(name: string, locale: Locale) {
+  return name.split(/\s+/u).filter((part) => /^[\p{L}\p{N}]/u.test(part)).slice(0, 2).map((part) => Array.from(part)[0]).join("").toLocaleUpperCase(locale);
+}
+
 export function formatBytes(bytes: number, locale: Locale) {
   if (!Number.isFinite(bytes) || bytes < 0) {
     throw new RangeError("Bytes must be a finite non-negative number");

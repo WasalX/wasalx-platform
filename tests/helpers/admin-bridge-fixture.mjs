@@ -18,7 +18,7 @@ export function adminFixture() {
     inbound: { host: "imap.example.invalid", port: 993, user: "support@example.invalid", folder: "INBOX", security: "TLS" },
     outbound: { host: "smtp.example.invalid", port: 587, user: "support@example.invalid", security: "STARTTLS" } };
   const mailbox = (id, address) => ({ id, config: { ...clone(config), email: address }, version: "1", active: false, editable: true, team_name: "Synthetic historical support",
-    inbound_credential_configured: true, outbound_credential_configured: true, verification: "NOT_VERIFIED", verification_operation_id: null, verification_version: null });
+    inbound_credential_configured: true, outbound_credential_configured: true, verification: "NOT_VERIFIED", verification_operation_id: null, verification_version: null, verification_completed_at: null });
   const mailboxes = [mailbox("11", "support@example.invalid"), mailbox("12", "billing@example.invalid"), mailbox("13", "archive@example.invalid")];
   const receipts = new Map(), signatures = new Map();
   const control = { denied: false, setupReady: true, canCreate: true, loseCommit: null, reject: null, failRead: null, reauth: null, verification: "VERIFIED", gate: null };
@@ -47,6 +47,7 @@ export function adminFixture() {
       reads.push(operation); const row = mailboxes.find(item => item.id === input.mailbox_id);
       assert.equal(input.operation_id, row.verification_operation_id);
       row.verification = control.verification; row.verification_version = row.verification === "VERIFIED" ? row.version : null;
+      row.verification_completed_at = row.verification === "VERIFIED" ? "2026-11-28T23:30:00.000Z" : null;
       return clone(row);
     }
     if (operation.endsWith("_RECEIPT")) {
@@ -72,7 +73,7 @@ export function adminFixture() {
         row = mailbox(String(30 + mailboxes.length), input.config.email); row.inbound_credential_configured = false; row.outbound_credential_configured = false; mailboxes.push(row);
       }
       else { assert.equal(input.expected_version, row.version); assert.equal(row.active, false); version(row); }
-      row.config = clone(input.config); row.verification = "NOT_VERIFIED"; row.verification_version = null; row.verification_operation_id = null;
+      row.config = clone(input.config); row.verification = "NOT_VERIFIED"; row.verification_version = null; row.verification_operation_id = null; row.verification_completed_at = null;
       row.inbound_credential_configured ||= Boolean(input.credentials.inbound); row.outbound_credential_configured ||= Boolean(input.credentials.outbound);
       result = { state: "APPLIED", mailbox_id: row.id };
     } else if (operation === "MAILBOX_SIGNATURE_SAVE") {
@@ -83,7 +84,7 @@ export function adminFixture() {
     } else {
       const row = mailboxes.find(item => item.id === input.mailbox_id); if (!row) throw error(404);
       assert.equal(input.expected_version, row.version);
-      if (operation === "MAILBOX_VERIFY_START" || operation === "MAILBOX_VERIFY_RECHECK") { row.verification = "RUNNING"; row.verification_operation_id = input.operation_id; row.verification_version = null; }
+      if (operation === "MAILBOX_VERIFY_START" || operation === "MAILBOX_VERIFY_RECHECK") { row.verification = "RUNNING"; row.verification_operation_id = input.operation_id; row.verification_version = null; row.verification_completed_at = null; }
       else if (operation === "MAILBOX_ACTIVATE") { assert.ok(control.setupReady && row.verification === "VERIFIED" && row.verification_version === row.version); row.active = true; }
       else if (operation === "MAILBOX_PAUSE") row.active = false;
       else throw new Error(`Unrecognized synthetic operation: ${operation}`);

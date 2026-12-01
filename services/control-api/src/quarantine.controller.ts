@@ -10,7 +10,9 @@ import {
   Post,
   Query,
   Req,
+  Res,
 } from "@nestjs/common";
+import type { FastifyReply } from "fastify";
 import type { PoolClient } from "pg";
 import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
@@ -18,6 +20,7 @@ import { Requires } from "./permission.guard.js";
 import { RuleTestService } from "./rule-test.service.js";
 import { TenantDrainService } from "./tenant-drain.service.js";
 import type { AuthenticatedRequest } from "./types.js";
+import { listCursor, listLimit, takeListPage, withListCursor } from "./list-pagination.js";
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const REVIEW_STATES=new Set(["OPEN","REPROCESS_QUEUED","RESOLVED","DISCARDED"]);
@@ -33,11 +36,19 @@ export class QuarantineController{
 
   @Get()
   @Requires("review:read")
-  list(@Req()request:AuthenticatedRequest,@Query("state")state?:string,@Query("cursor")cursor?:string){
+  async list(
+    @Req() request: AuthenticatedRequest,
+    @Query("state") state?: string,
+    @Query("cursor") cursor?: string,
+    @Query("limit") limitValue?: string,
+    @Res({ passthrough: true }) reply?: FastifyReply,
+  ) {
     const filter=state?.toUpperCase();
     if(filter&&!REVIEW_STATES.has(filter))throw new BadRequestException("Review state is invalid");
-    if(cursor&&!Number.isFinite(new Date(cursor).getTime()))throw new BadRequestException("Review cursor is invalid");
-    return this.database.rows(request.principal.tenantId,`SELECT q.id,q.source_kind,q.reason_code,q.state,q.safe_summary,q.safe_metadata,q.version,
+    const legacyCursor = cursor && UUID.test(cursor) === false && Number.isFinite(new Date(cursor).getTime()) ? cursor : null;
+    const id = listCursor(legacyCursor ? undefined : cursor);
+    const limit = listLimit(limitValue ?? "100");
+    const rows = await this.database.rows<{ id: string }>(request.principal.tenantId,`SELECT q.id,q.source_kind,q.reason_code,q.state,q.safe_summary,q.safe_metadata,q.version,
       q.group_action_execution_id,q.delivery_id,
       q.created_at,q.updated_at,q.resolved_at,c.name AS connection_name,c.provider,
       g.display_name AS group_name,d.zammad_ticket_id,
@@ -66,8 +77,12 @@ export class QuarantineController{
       ) correlated_case ON true
       WHERE q.tenant_id=$1 AND ($2::text IS NULL OR q.state=$2)
         AND ($3::timestamptz IS NULL OR q.created_at<$3)
-      ORDER BY CASE WHEN q.state IN ('OPEN','REPROCESS_QUEUED') THEN 0 ELSE 1 END,q.created_at DESC,q.id
-      LIMIT 100`,[request.principal.tenantId,filter??null,cursor??null]);
+        AND ($4::uuid IS NULL OR (q.state IN ('OPEN','REPROCESS_QUEUED'),q.created_at,q.id) < (
+          SELECT state IN ('OPEN','REPROCESS_QUEUED'),created_at,id FROM quarantine_records WHERE tenant_id=$1 AND id=$4
+        ))
+      ORDER BY (q.state IN ('OPEN','REPROCESS_QUEUED')) DESC,q.created_at DESC,q.id DESC
+      LIMIT $5`,[request.principal.tenantId,filter??null,legacyCursor,id,limit + 1]);
+    return withListCursor(reply, takeListPage(rows, limit, row => row.id));
   }
 
   @Get(":id")

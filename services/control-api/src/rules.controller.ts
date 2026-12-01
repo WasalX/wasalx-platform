@@ -7,7 +7,10 @@ import {
   Post,
   Query,
   Req,
+  Res,
 } from "@nestjs/common";
+import type { FastifyReply } from "fastify";
+import { withListCursor } from "./list-pagination.js";
 import { Requires } from "./permission.guard.js";
 import {
   requireRuleIdempotencyKey,
@@ -23,8 +26,15 @@ export class RulesController {
 
   @Get()
   @Requires("rule:read")
-  list(@Req() request: AuthenticatedRequest, @Query("before") before?: string, @Query("limit") limit?: string, @Query("state") state?: string) {
-    return this.rules.list(request.principal,{before,limit,state});
+  async list(
+    @Req() request: AuthenticatedRequest,
+    @Query("before") before?: string,
+    @Query("limit") limit?: string,
+    @Query("state") state?: string,
+    @Query("cursor") cursor?: string,
+    @Res({ passthrough: true }) reply?: FastifyReply,
+  ) {
+    return withListCursor(reply, await this.rules.list(request.principal, { before: before ?? cursor, limit, state }));
   }
 
   @Get(":id")

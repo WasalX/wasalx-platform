@@ -8,9 +8,13 @@ import {
   HttpStatus,
   Param,
   Post,
+  Query,
   Req,
+  Res,
   UseGuards,
 } from "@nestjs/common";
+import type { FastifyReply } from "fastify";
+import { listCursor, listLimit, takeListPage, withListCursor, type ListPageQuery } from "./list-pagination.js";
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
@@ -27,8 +31,14 @@ export class TenantSupportAccessController {
 
   @Get()
   @Requires("support:read")
-  list(@Req() request: AuthenticatedRequest) {
-    return this.support.list(request.principal);
+  async list(
+    @Req() request: AuthenticatedRequest,
+    @Query() query: ListPageQuery = {},
+    @Res({ passthrough: true }) reply?: FastifyReply,
+  ) {
+    const limit = listLimit(query.limit ?? "100");
+    const rows = await this.support.list(request.principal, listCursor(query.cursor), limit + 1);
+    return withListCursor(reply, takeListPage(rows, limit, row => row.id));
   }
 
   @Post(":id/approve")

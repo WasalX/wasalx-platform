@@ -262,8 +262,18 @@ function parseSource(value:unknown):ClientRoutingSource{
 
 function sourceField(source:ClientRoutingSource,row:Record<string,unknown>,field:string){return row[source.fieldMapping[field]??field]}
 
+/** Names the client row a definition rejects, so the API message and the portal alert can name it. */
+export class ClientRoutingRowError extends Error{
+  readonly clientId:string;
+  constructor(clientId:string,cause:unknown){super(`Client ${clientId}: ${cause instanceof Error?cause.message:String(cause)}`);this.clientId=clientId}
+}
+
 function parseClient(value:unknown,sourceIds:Set<string>,manualSourceIds:Set<string>,label:string):ClientRoute{
   const input=record(value,label);const id=identifier(input.id,"Client id");
+  try{return parseClientRow(input,id,sourceIds,manualSourceIds)}catch(error){throw new ClientRoutingRowError(id,error)}
+}
+
+function parseClientRow(input:Record<string,unknown>,id:string,sourceIds:Set<string>,manualSourceIds:Set<string>):ClientRoute{
   if(!Array.isArray(input.matchers)||input.matchers.length<1||input.matchers.length>200)throw new Error(`${id} must contain between 1 and 200 matchers`);
   const matchers=input.matchers.map((matcher,index)=>parseMatcher(matcher,`${id} matcher ${index+1}`));
   const matchedSources=[...new Set(matchers.map(matcher=>matcher.sourceId))];

@@ -11,6 +11,19 @@ version="${BUILDX_VERSION#v}"
 job_temp=$(cd "$RUNNER_TEMP" && pwd -P)
 [[ "$job_temp" != *$'\n'* && "$job_temp" != *$'\r'* && "$job_temp" != *'"'* && "$job_temp" != *'\'* ]] || exit 2
 
+url="https://github.com/docker/buildx/releases/download/v$version/buildx-v$version.linux-amd64"
+fetcher="$(dirname "${BASH_SOURCE[0]}")/fetch-verified-asset.sh"
+if [[ "${1:-}" == --hosted ]]; then
+  archive="$job_temp/buildx-release/docker-buildx"
+  mkdir -p "$(dirname "$archive")"
+  bash "$fetcher" --cache "$url" "$archive" "$BUILDX_LINUX_AMD64_SHA256"
+  if [[ "${2:-}" == --install ]]; then
+    install -D -m 0755 "$archive" "${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins/docker-buildx"
+    [[ "$(docker buildx version)" == "github.com/docker/buildx v$version "* ]]
+  fi
+  exit 0
+fi
+
 # The shared cache is read-only input, never the action's execution handoff.
 tool_root=$(realpath -m "$RUNNER_TOOL_CACHE")
 shared="$tool_root/buildx-dl-bin/$version/linux-x64"
@@ -29,9 +42,7 @@ trap 'if [[ "$published" != true ]]; then rm -rf -- "$job_cache"; fi' EXIT
 if [[ -f "$shared.complete" ]]; then
   cp -- "$shared/docker-buildx" "$job_cache/docker-buildx"
 else
-  bash "$(dirname "${BASH_SOURCE[0]}")/fetch-verified-asset.sh" \
-    "https://github.com/docker/buildx/releases/download/v$version/buildx-v$version.linux-amd64" \
-    "$job_cache/docker-buildx" "$BUILDX_LINUX_AMD64_SHA256"
+  bash "$fetcher" "$url" "$job_cache/docker-buildx" "$BUILDX_LINUX_AMD64_SHA256"
 fi
 
 # Matches the pinned action's toolkit 0.63.0 protocol in an exclusive job cache.

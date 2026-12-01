@@ -21,6 +21,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 REPO = "WasalX/wasalx-platform"
 API = f"https://api.github.com/repos/{REPO}"
+GITHUB_WEB = "https://github.com/"
 RELEASES = "/releases?per_page=5"
 ASSET = "images-manifest.json"
 RELEASE_AUTHOR = "github-actions[bot]"
@@ -29,7 +30,9 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # Keep this grammar identical to the D1 consumer's RC tag grammar.
 RC = re.compile(r"v[A-Za-z0-9_.-]{0,108}-rc\.[A-Za-z0-9_.-]{1,16}")
 IMAGE_NAME = r"[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*"
-DOCKER_HUB_PREFIX = r"(?:(?:docker|index\.docker|registry-1\.docker)\.io/(?:library/)?|library/)"
+DOCKER_HUB_PREFIX = (
+    r"(?:(?:docker|index\.docker|registry-1\.docker)\.io/(?:library/)?|library/)"
+)
 REF = re.compile(rf"(?!{DOCKER_HUB_PREFIX}){IMAGE_NAME}@{DIGEST.pattern}")
 COMPOSE_REF = re.compile(
     rf"({IMAGE_NAME})(?::[A-Za-z0-9_][A-Za-z0-9_.-]{{0,127}})?@((?ai:{DIGEST.pattern}))"
@@ -66,8 +69,12 @@ class RateLimit(Exception):
 class AssetRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, new_url):
         source, target = urlsplit(req.full_url), urlsplit(new_url)
-        if (source.netloc == "github.com" and target.scheme == "https"
-                and target.netloc in {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}):
+        if (
+            source.netloc == "github.com"
+            and target.scheme == "https"
+            and target.netloc
+            in {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+        ):
             return Request(new_url, headers={"User-Agent": "wasalx-dev-pull"})
         return None
 
@@ -81,13 +88,20 @@ class GitHub:
     def request(self, path, *, etag=None, asset=False, raw=False):
         if not asset and self.remaining == 0:
             raise RateLimit(max(self.reset, int(time.time()) + 600))
-        headers = {"User-Agent": "wasalx-dev-pull", "Accept": "application/vnd.github+json",
-                   "X-GitHub-Api-Version": "2022-11-28"}
+        headers = {
+            "User-Agent": "wasalx-dev-pull",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
         if raw:
             headers["Accept"] = "application/vnd.github.raw+json"
         if etag:
             headers["If-None-Match"] = etag
-        url = f"https://github.com/{REPO}/releases/download/{path}/{ASSET}" if asset else API + path
+        url = (
+            f"{GITHUB_WEB}{REPO}/releases/download/{path}/{ASSET}"
+            if asset
+            else API + path
+        )
         try:
             with self.open(Request(url, headers=headers), timeout=20) as response:
                 if not asset:
@@ -102,9 +116,16 @@ class GitHub:
             if not asset:
                 self.update_budget(error.headers)
                 retry = error.headers.get("Retry-After")
-                if error.code in {403, 429} and (retry or self.remaining == 0 or error.code == 429):
+                if error.code in {403, 429} and (
+                    retry or self.remaining == 0 or error.code == 429
+                ):
                     now = int(time.time())
-                    raise RateLimit(max(now + max(600, number(retry)), self.reset if self.remaining == 0 else 0))
+                    raise RateLimit(
+                        max(
+                            now + max(600, number(retry)),
+                            self.reset if self.remaining == 0 else 0,
+                        )
+                    )
             if error.code == 304 and etag:
                 return None, etag
             if error.code == 404:
@@ -162,16 +183,36 @@ def main_tree(api, commit):
 def require_main_publication(api, commit):
     filters = f"head_sha={commit}&status=success&per_page=10&event=push&branch=main"
     runs = api.json(f"/actions/workflows/ci.yml/runs?{filters}")["workflow_runs"]
-    run = next((row for row in runs
-                if row["head_sha"] == commit and row["status"] == "completed" and row["conclusion"] == "success"
-                and row["head_repository"]["full_name"] == REPO
-                and row["event"] == "push" and row["head_branch"] == "main"), None)
+    run = next(
+        (
+            row
+            for row in runs
+            if row["head_sha"] == commit
+            and row["status"] == "completed"
+            and row["conclusion"] == "success"
+            and row["head_repository"]["full_name"] == REPO
+            and row["event"] == "push"
+            and row["head_branch"] == "main"
+        ),
+        None,
+    )
     require(run is not None)
+    require_publication_job(api, run, commit)
+
+
+def require_publication_job(api, run, commit):
     run_id, attempt = run["id"], run["run_attempt"]
     require(positive_int(run_id) and positive_int(attempt))
-    jobs = api.json(f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
-    matching = [job for job in jobs if job["name"] == "publish / Image digest manifest"
-                and job["head_sha"] == commit and job["conclusion"] == "success"]
+    jobs = api.json(f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")[
+        "jobs"
+    ]
+    matching = [
+        job
+        for job in jobs
+        if job["name"] == "publish / Image digest manifest"
+        and job["head_sha"] == commit
+        and job["conclusion"] == "success"
+    ]
     require(len(matching) == 1)
 
 
@@ -180,7 +221,11 @@ def positive_int(value):
 
 
 def release_asset(release):
-    assets = [asset for asset in release["assets"] if asset["name"] == ASSET and asset["state"] == "uploaded"]
+    assets = [
+        asset
+        for asset in release["assets"]
+        if asset["name"] == ASSET and asset["state"] == "uploaded"
+    ]
     if len(assets) == 1:
         digest = assets[0].get("digest") or ""
         if DIGEST.fullmatch(digest):
@@ -201,7 +246,9 @@ def content_digest(raw):
 
 
 def json_bytes(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode("utf-8")
 
 
 def fields(value, *names):
@@ -214,12 +261,33 @@ def matches(pattern, value):
 
 def validate_handover(data):
     # Preserve the signature chain for receipts produced before the gate changed.
-    current = {key: value for key, value in data.items() if key != "nightly"} if isinstance(data, dict) else data
-    if (not fields(current, "schema", "source", "tag", "commit", "tree", "refs", "counts",
-                   "release_asset_digest", "receipt", "signer", "signature")
-            or data["schema"] != SCHEMA or data["source"] != "b2-verified"
-            or not matches(RC, data["tag"]) or not matches(SHA, data["commit"]) or not matches(SHA, data["tree"])
-            or not matches(DIGEST, data["release_asset_digest"])):
+    current = (
+        {key: value for key, value in data.items() if key != "nightly"}
+        if isinstance(data, dict)
+        else data
+    )
+    if (
+        not fields(
+            current,
+            "schema",
+            "source",
+            "tag",
+            "commit",
+            "tree",
+            "refs",
+            "counts",
+            "release_asset_digest",
+            "receipt",
+            "signer",
+            "signature",
+        )
+        or data["schema"] != SCHEMA
+        or data["source"] != "b2-verified"
+        or not matches(RC, data["tag"])
+        or not matches(SHA, data["commit"])
+        or not matches(SHA, data["tree"])
+        or not matches(DIGEST, data["release_asset_digest"])
+    ):
         raise ValueError("invalid hand-over identity")
     counts, refs = data["counts"], data["refs"]
     if not fields(counts, "product", "compose") or not isinstance(refs, list):
@@ -227,26 +295,46 @@ def validate_handover(data):
     observed = {"product": 0, "compose": 0}
     previous = ""
     for row in refs:
-        if (not fields(row, "ref", "mediaType", "origin") or not matches(REF, row["ref"])
-                or (row["mediaType"] is not None and not isinstance(row["mediaType"], str))
-                or row["origin"] not in ("product", "compose") or row["ref"] <= previous
-                or row["ref"].startswith(PRODUCT_PREFIX) != (row["origin"] == "product")):
+        if (
+            not fields(row, "ref", "mediaType", "origin")
+            or not matches(REF, row["ref"])
+            or (row["mediaType"] is not None and not isinstance(row["mediaType"], str))
+            or row["origin"] not in ("product", "compose")
+            or row["ref"] <= previous
+            or row["ref"].startswith(PRODUCT_PREFIX) != (row["origin"] == "product")
+        ):
             raise ValueError("invalid hand-over ref")
         observed[row["origin"]] += 1
         previous = row["ref"]
-    if any(type(count) is not int for count in counts.values()) or counts != observed or counts["product"] != 21:
+    if (
+        any(type(count) is not int for count in counts.values())
+        or counts != observed
+        or counts["product"] != 21
+    ):
         raise ValueError("invalid hand-over counts")
     receipt, signer = data["receipt"], data["signer"]
-    if (not fields(receipt, "seq", "prev_hash", "produced_utc") or not positive_int(receipt["seq"])
-            or (receipt["prev_hash"] is not None and not matches(DIGEST, receipt["prev_hash"]))
-            or not matches(r"[0-9]{4}(?:-[0-9]{2}){2}T[0-9]{2}(?::[0-9]{2}){2}Z", receipt["produced_utc"])
-            or not fields(signer, "key_id", "alg") or signer["alg"] != "ed25519"
-            or not matches(r"SHA256:[A-Za-z0-9+/]{43}", signer["key_id"])
-            or not isinstance(data["signature"], str)):
+    if (
+        not fields(receipt, "seq", "prev_hash", "produced_utc")
+        or not positive_int(receipt["seq"])
+        or (
+            receipt["prev_hash"] is not None
+            and not matches(DIGEST, receipt["prev_hash"])
+        )
+        or not matches(
+            r"[0-9]{4}(?:-[0-9]{2}){2}T[0-9]{2}(?::[0-9]{2}){2}Z",
+            receipt["produced_utc"],
+        )
+        or not fields(signer, "key_id", "alg")
+        or signer["alg"] != "ed25519"
+        or not matches(r"SHA256:[A-Za-z0-9+/]{43}", signer["key_id"])
+        or not isinstance(data["signature"], str)
+    ):
         raise ValueError("invalid hand-over evidence")
     signature = base64.b64decode(data["signature"], validate=True)
-    if not (signature.startswith(b"-----BEGIN SSH SIGNATURE-----\n")
-            and signature.endswith(b"-----END SSH SIGNATURE-----\n")):
+    if not (
+        signature.startswith(b"-----BEGIN SSH SIGNATURE-----\n")
+        and signature.endswith(b"-----END SSH SIGNATURE-----\n")
+    ):
         raise ValueError("invalid hand-over signature")
 
 
@@ -267,16 +355,26 @@ def durable_replace(path, data):
 def sign_receipt(data, key, directory, *, namespace=PULL_NAMESPACE):
     env = command_env(directory)
     public_key = subprocess.check_output(
-        ["ssh-keygen", "-y", "-f", key], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        timeout=10, env=env).split()
+        ["ssh-keygen", "-y", "-f", key],
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+        env=env,
+    ).split()
     if len(public_key) < 2 or public_key[0] != b"ssh-ed25519":
         raise ValueError("receipt key must be Ed25519")
-    fingerprint = hashlib.sha256(base64.b64decode(public_key[1], validate=True)).digest()
+    fingerprint = hashlib.sha256(
+        base64.b64decode(public_key[1], validate=True)
+    ).digest()
     key_id = "SHA256:" + base64.b64encode(fingerprint).decode("ascii").rstrip("=")
     data = {**data, "signer": {"key_id": key_id, "alg": "ed25519"}}
     signature = subprocess.check_output(
         ["ssh-keygen", "-Y", "sign", "-f", key, "-n", namespace],
-        input=json_bytes(data), stderr=subprocess.DEVNULL, timeout=10, env=env)
+        input=json_bytes(data),
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+        env=env,
+    )
     return {**data, "signature": base64.b64encode(signature).decode("ascii")}
 
 
@@ -286,9 +384,24 @@ def verify_receipt(data, allowed_signers, directory, *, principal, namespace):
         signature.write(base64.b64decode(data["signature"], validate=True))
         signature.flush()
         verified = subprocess.check_output(
-            ["ssh-keygen", "-Y", "verify", "-n", namespace, "-I", principal,
-             "-f", allowed_signers, "-s", signature.name],
-            input=json_bytes(unsigned), stderr=subprocess.DEVNULL, timeout=10, env=command_env(directory))
+            [
+                "ssh-keygen",
+                "-Y",
+                "verify",
+                "-n",
+                namespace,
+                "-I",
+                principal,
+                "-f",
+                allowed_signers,
+                "-s",
+                signature.name,
+            ],
+            input=json_bytes(unsigned),
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            env=command_env(directory),
+        )
     if verified.split()[-1:] != [data["signer"]["key_id"].encode("ascii")]:
         raise ValueError("receipt key fingerprint mismatch")
 
@@ -304,9 +417,13 @@ class Outbox:
             raw = path.read_bytes()
             record = json.loads(raw)
             validate_handover(record)
-            if (path.name != f"{sequence:020}.json" or record["receipt"]["seq"] != sequence
-                    or record["receipt"]["prev_hash"] != self.last or raw != json_bytes(record)
-                    or record["tag"] in self.tags):
+            if (
+                path.name != f"{sequence:020}.json"
+                or record["receipt"]["seq"] != sequence
+                or record["receipt"]["prev_hash"] != self.last
+                or raw != json_bytes(record)
+                or record["tag"] in self.tags
+            ):
                 raise ValueError("broken receipt chain")
             self.remember(record, raw)
 
@@ -319,8 +436,16 @@ class Outbox:
             raise ValueError("receipt already exists")
         sequence = self.seq + 1
         data = sign_receipt(
-            {**handover, "receipt": {"seq": sequence, "prev_hash": self.last, "produced_utc": stamp()}},
-            self.key, self.directory,
+            {
+                **handover,
+                "receipt": {
+                    "seq": sequence,
+                    "prev_hash": self.last,
+                    "produced_utc": stamp(),
+                },
+            },
+            self.key,
+            self.directory,
         )
         validate_handover(data)
         raw = json_bytes(data)
@@ -330,23 +455,45 @@ class Outbox:
 
 
 def stamp():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return (
+        datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    )
 
 
 def command_env(work):
-    return {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(work), "XDG_CACHE_HOME": str(work),
-            "DOCKER_CONFIG": str(work / "docker"), "SSH_ASKPASS_REQUIRE": "never"}
+    return {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(work),
+        "XDG_CACHE_HOME": str(work),
+        "DOCKER_CONFIG": str(work / "docker"),
+        "SSH_ASKPASS_REQUIRE": "never",
+    }
 
 
 def verify(manifest, commit, tree):
-    return json.loads(subprocess.check_output(
-        ["node", TOOLS / "pull-verify.mjs", manifest, commit, tree, "--verified-provenance"],
-        stdin=subprocess.DEVNULL, env=command_env(manifest.parent), timeout=30))
+    return json.loads(
+        subprocess.check_output(
+            [
+                "node",
+                TOOLS / "pull-verify.mjs",
+                manifest,
+                commit,
+                tree,
+                "--verified-provenance",
+            ],
+            stdin=subprocess.DEVNULL,
+            env=command_env(manifest.parent),
+            timeout=30,
+        )
+    )
 
 
 def compose_refs(api, commit, product_refs):
     # The local build aliases are represented by the verified product references.
-    local = {"wasalx/" + ref.removeprefix(PRODUCT_PREFIX).split("@")[0] for ref in product_refs}
+    local = {
+        "wasalx/" + ref.removeprefix(PRODUCT_PREFIX).split("@")[0]
+        for ref in product_refs
+    }
     if "wasalx/secret-sidecar" in local:
         local.add("wasalx/dev-secret-sidecar")
     refs = set()
@@ -379,9 +526,13 @@ def media_type(api, ref):
     headers = {"User-Agent": "wasalx-dev-pull", "Accept": ", ".join(MEDIA_TYPES)}
 
     def head():
-        with api.open(Request(url, headers=headers, method="HEAD"), timeout=2) as response:
+        with api.open(
+            Request(url, headers=headers, method="HEAD"), timeout=2
+        ) as response:
             if response.headers.get("Docker-Content-Digest", digest) == digest:
-                value = response.headers.get("Content-Type", "").split(";", 1)[0].strip()
+                value = (
+                    response.headers.get("Content-Type", "").split(";", 1)[0].strip()
+                )
                 if value in MEDIA_TYPES:
                     return value
 
@@ -393,7 +544,9 @@ def media_type(api, ref):
             if challenge.code != 401:
                 return None
         endpoint, service = ANONYMOUS_TOKEN[host]
-        query = urlencode({"service": service, "scope": f"repository:{repository}:pull"})
+        query = urlencode(
+            {"service": service, "scope": f"repository:{repository}:pull"}
+        )
         with api.open(Request(f"{endpoint}?{query}"), timeout=2) as response:
             token = json.loads(response.read(8192)).get("token")
         if not matches(r"[A-Za-z0-9_.~+/=-]+", token):
@@ -409,12 +562,21 @@ def media_type(api, ref):
 
 def handover(api, tag, commit, tree, digest, product_refs):
     compose = compose_refs(api, commit, product_refs)
-    refs = [{"ref": ref, "mediaType": media_type(api, ref), "origin": origin}
-            for origin, group in (("compose", compose), ("product", product_refs)) for ref in sorted(group)]
-    return {"schema": SCHEMA, "source": "b2-verified", "tag": tag, "commit": commit, "tree": tree,
-            "refs": sorted(refs, key=lambda row: row["ref"]),
-            "counts": {"compose": len(compose), "product": len(product_refs)},
-            "release_asset_digest": digest}
+    refs = [
+        {"ref": ref, "mediaType": media_type(api, ref), "origin": origin}
+        for origin, group in (("compose", compose), ("product", product_refs))
+        for ref in sorted(group)
+    ]
+    return {
+        "schema": SCHEMA,
+        "source": "b2-verified",
+        "tag": tag,
+        "commit": commit,
+        "tree": tree,
+        "refs": sorted(refs, key=lambda row: row["ref"]),
+        "counts": {"compose": len(compose), "product": len(product_refs)},
+        "release_asset_digest": digest,
+    }
 
 
 def cache_releases(api, state):
@@ -437,7 +599,11 @@ def tick(api, outbox, state):
     releases = cache_releases(api, state)
     for release in releases:
         tag = release["tag_name"]
-        if not (RC.fullmatch(tag) and release["prerelease"] is True and release["draft"] is False):
+        if not (
+            RC.fullmatch(tag)
+            and release["prerelease"] is True
+            and release["draft"] is False
+        ):
             continue
         digest = release_asset(release)
         if digest:
@@ -445,7 +611,11 @@ def tick(api, outbox, state):
     else:
         return
     author = release.get("author")
-    require(isinstance(author, dict) and author.get("login") == RELEASE_AUTHOR and author.get("type") == "Bot")
+    require(
+        isinstance(author, dict)
+        and author.get("login") == RELEASE_AUTHOR
+        and author.get("type") == "Bot"
+    )
     if api.remaining is not None and api.remaining < 13:
         raise RateLimit(max(api.reset, int(time.time()) + 600))
     commit = tag_commit(api, tag)
@@ -470,7 +640,11 @@ def main():
     os.umask(0o077)
     try:
         config = json.loads(args.config.read_bytes())
-        if not isinstance(config, dict) or config.keys() - LEGACY_TRUST_FIELDS != CONFIG_FIELDS or config["mode"] != "report":
+        if (
+            not isinstance(config, dict)
+            or config.keys() - LEGACY_TRUST_FIELDS != CONFIG_FIELDS
+            or config["mode"] != "report"
+        ):
             raise ValueError("unsupported mode")
         if not args.key.is_file():
             raise ValueError("missing receipt key")

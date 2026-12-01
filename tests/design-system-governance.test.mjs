@@ -149,6 +149,38 @@ test("placeholders share one rule whose subtle text token meets 4.5:1 on the fie
   assert.deepEqual(rules, ["app/globals.css: ::placeholder{color:var(--subtle);opacity:1}"]);
 });
 
+test("rejected fields share one aria-invalid rule: danger border, and danger outline on focus (issue 919)", async () => {
+  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
+  const rules = [];
+  for (const path of files) for (const [rule] of (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/[^{}]*\[aria-invalid[^{]*\{[^}]*\}/gu)) rules.push(`${path}: ${rule.trim()}`);
+  assert.deepEqual(rules, [
+    'app/globals.css: :is(input,select,textarea)[aria-invalid="true"]:not(#aria-invalid-field){border-color:var(--danger)}',
+    'app/globals.css: :is(input,select,textarea)[aria-invalid="true"]:not(#aria-invalid-field):focus{box-shadow:none;outline:2px solid var(--danger);outline-offset:2px}',
+  ]);
+});
+
+test("a rejected Settings field's focus outline uses the danger token: no screen's field rule outranks the shared aria-invalid rule (issue 919)", async () => {
+  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
+  const shared = [];
+  const screens = [];
+  for (const path of files) {
+    for (const [, selector, body] of (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{}]*)\{([^{}]*)\}/gu)) {
+      const declarations = body.split(";").map((declaration) => declaration.trim()).filter(Boolean);
+      if (selector.includes("[aria-invalid")) shared.push({ selector: selector.trim(), declarations });
+      else if (/\b(?:input|select|textarea)\b/u.test(selector) && declarations.some((declaration) => /^(?:outline|border|box-shadow)/u.test(declaration))) screens.push({ path, selector: selector.trim(), declarations });
+    }
+  }
+  // An ID in a selector outranks any number of classes, attributes and pseudo-classes, whatever the load order.
+  const hasId = (selector) => /#[A-Za-z_-]/u.test(selector.replace(/"[^"]*"|'[^']*'/gu, ""));
+  const name = ({ path, selector }) => `${path}: ${selector}`;
+  // The Settings fieldset rule (specificity 0,2,3) is the one that kept a rejected field's outline accent-coloured.
+  assert.ok(screens.some(({ selector }) => selector === ".settings-form > fieldset > label > :is(input, select, textarea):focus-visible"), "the Settings field focus rule is checked");
+  assert.deepEqual(shared.filter(({ selector }) => !hasId(selector)).map(({ selector }) => selector), [], "every shared aria-invalid selector has ID specificity");
+  assert.ok(shared.some(({ selector, declarations }) => selector.endsWith(":focus") && declarations.includes("outline:2px solid var(--danger)")), "the focus outline uses the danger token");
+  assert.deepEqual(screens.filter(({ selector }) => hasId(selector)).map(name), [], "no screen field rule reaches ID specificity, so none outranks the shared rule");
+  assert.deepEqual(screens.filter(({ declarations }) => declarations.some((declaration) => /^(?:outline|border|box-shadow)[^:]*:.*!important$/u.test(declaration))).map(name), [], "no screen field rule uses !important on outline, border or box-shadow");
+});
+
 test("every status badge's text meets 4.5:1 on its own tint over every surface in both themes", async () => {
   const tokens = await read("app/design-system/tokens.css");
   const globals = await read("app/globals.css");

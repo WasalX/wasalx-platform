@@ -10,7 +10,7 @@ import { useVisibleRefresh } from "./use-visible-refresh";
 import styles from "./Inbox.module.css";
 import { FullTicketArticle, NewTicketDialog, TicketAttachmentPicker, TicketTeamPicker } from "./TicketInbox";
 import type { InboxArticleContent, InboxCreateInput, InboxCreateOptions, InboxUpload } from "../lib/inbox-contract";
-import { parseInboxPending, parseInboxCreatePending } from "../lib/inbox-contract";
+import { parseInboxPending, parseInboxCreatePending, inboxDraftStorageKey, parseInboxDrafts } from "../lib/inbox-contract";
 
 type Intent = { operation: "REPLY" | "UPDATE"; input: Record<string, unknown>; draftKey?: string };
 type UploadBinding = { ticket_id: string } | { create_group_id: string };
@@ -22,10 +22,10 @@ function inboxFailureKey(status: number | undefined, owner: boolean) {
   return status === 503 ? "inbox.serviceUnavailable" : "inbox.failed";
 }
 
-export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWrite, scope, recoveryScope = scope, active = true, selectSource, isOwner = false }: {
+export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWrite, scope, recoveryScope = scope, active = true, selectSource, isOwner = false, signingOut = false }: {
   mutationHeaders: Record<string, string>; targetTicketNumber: string | null;
   selectSource?: (source: import("../lib/inbox-contract").InboxSourceContext) => void;
-  selectTicket: (number: string | null) => void; canWrite: boolean; scope: string; recoveryScope?: string; active?: boolean; isOwner?: boolean;
+  selectTicket: (number: string | null) => void; canWrite: boolean; scope: string; recoveryScope?: string; active?: boolean; isOwner?: boolean; signingOut?: boolean;
 }) {
   const { t, locale } = useI18n();
   const deniedKey = inboxFailureKey(403, isOwner);
@@ -193,6 +193,35 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     return () => window.clearTimeout(timer);
   }, [storageKey, createStorageKey, t]);
 
+  const draftStorageKey = inboxDraftStorageKey(recoveryScope);
+  const [draftsReady, setDraftsReady] = useState<string | null>(null);
+  const restoredDrafts = useRef<{ key: string; value: Record<string, string> } | null>(null);
+  useEffect(() => {
+    // The ref keeps the read across a development remount, whose cleanup has already forgotten the stored copy.
+    if (restoredDrafts.current?.key !== draftStorageKey) {
+      let value: Record<string, string> = {};
+      try { value = parseInboxDrafts(sessionStorage.getItem(draftStorageKey)); } catch { /* Unavailable or malformed storage starts without a kept draft. */ }
+      restoredDrafts.current = { key: draftStorageKey, value };
+    }
+    const saved = restoredDrafts.current.value;
+    const timer = window.setTimeout(() => { setDrafts(current => ({ ...saved, ...current })); setDraftsReady(draftStorageKey); }, 0);
+    // Leaving the Inbox (after the unsaved-changes confirmation) discards its drafts; a reload never runs this cleanup.
+    return () => { window.clearTimeout(timer); try { sessionStorage.removeItem(draftStorageKey); } catch { /* Closing the tab still discards session storage. */ } };
+  }, [draftStorageKey]);
+  useEffect(() => {
+    // Sign-out has already cleared the kept reply; text typed while it runs must not outlive the session.
+    if (signingOut || draftsReady !== draftStorageKey) return;
+    // An unconfirmed send is not kept: after a reload, its receipt check decides whether it was sent.
+    // Recovered after a reload, the send no longer names its draft, so every new draft of that conversation waits; restored ones were never the sent text.
+    const sending = unknown?.operation === "REPLY" ? unknown : null;
+    const restored = restoredDrafts.current?.value ?? {};
+    const waits = (key: string, value: string) => Boolean(sending && (sending.draftKey ? key === sending.draftKey
+      : key.startsWith(`${String(sending.input.ticket_id)}:`) && restored[key] !== value));
+    const kept = Object.entries(drafts).filter(([key, value]) => value.trim() && !waits(key, value));
+    try { if (kept.length) sessionStorage.setItem(draftStorageKey, JSON.stringify(Object.fromEntries(kept))); else sessionStorage.removeItem(draftStorageKey); }
+    catch { /* The draft stays in memory when storage is unavailable or full. */ }
+  }, [drafts, draftsReady, draftStorageKey, unknown, signingOut]);
+
   const detailId = detail?.id;
   useEffect(() => {
     if (!active || !detailId || !transfer) return;
@@ -258,13 +287,13 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     try {
       try { sessionStorage.setItem(storageKey, JSON.stringify({ ticket_id: intent.input.ticket_id, operation_id: intent.input.operation_id, kind: intent.operation })); }
       catch { setRecoveryNamespace(null); setError(t("ticketExtras.storageUnavailable")); return; }
-      setUnknown({ operation: intent.operation, input: { ticket_id: intent.input.ticket_id, operation_id: intent.input.operation_id } });
+      setUnknown({ operation: intent.operation, draftKey: intent.draftKey, input: { ticket_id: intent.input.ticket_id, operation_id: intent.input.operation_id } });
       try {
         const result = await request<{ state: string }>(intent.operation, intent.input);
         if (!currentAccess(generation)) return;
         if (result.state !== "APPLIED") { setUnknown(intent); setError(t("inbox.unknown")); return; }
       } catch (failure) {
-        if (access.current.scope === scope) setUnknown(currentAccess(generation) ? intent : { operation: intent.operation, input: { ticket_id: intent.input.ticket_id, operation_id: intent.input.operation_id } });
+        if (access.current.scope === scope) setUnknown(currentAccess(generation) ? intent : { operation: intent.operation, draftKey: intent.draftKey, input: { ticket_id: intent.input.ticket_id, operation_id: intent.input.operation_id } });
         if (currentAccess(generation)) setError(operatorFailureMessage(failure, t("inbox.unknown")));
         return;
       }

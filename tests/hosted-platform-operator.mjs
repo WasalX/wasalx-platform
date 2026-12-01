@@ -3,9 +3,10 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import test from "node:test";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { tenantId, tenantName, withSignedPlatformFixture } from "./support/signed-platform-fixture.mjs";
+import { assertSignedPrivacyPaging, assertSignedSliceFiveJourneys, tenantId, tenantName, withSignedPlatformFixture } from "./support/signed-platform-fixture.mjs";
 import { operatorCaseProgress } from "./support/operator-case-progress.mjs";
 
 const expected = new Map([
@@ -158,6 +159,13 @@ try {
       WASALX_E2E_REUSE_SERVER: "1",
       WASALX_E2E_BROWSER_PATH: browserExecutable,
     }, scratch);
+    phase = "signed privacy paging";
+    await test("signed privacy settings expose all records", t =>
+      assertSignedPrivacyPaging(t, resources, portalOrigin, locale));
+    if (locale === "en") {
+      phase = "signed slice 5 cases";
+      await test("signed slice 5 operator and tenant journeys", t => assertSignedSliceFiveJourneys(t, resources, portalOrigin));
+    }
     phase = "fixture cleanup";
   });
   phase = "session cleanup";

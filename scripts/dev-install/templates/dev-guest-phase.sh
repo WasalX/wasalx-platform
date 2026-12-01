@@ -111,12 +111,19 @@ install)
   grep -Fqx 'BOOTSTRAP_NON_EFFECTS=PASS unchanged_ids_and_started_at=3' "$state/guest-signed.log"
   grep -Fqx 'GUEST_HELD_INSTALL=PASS both_shipped_fences=PASS mailer=no/0/max1 release=HELD' "$state/guest-signed.log"
   ;;
-smoke)
+smoke|baseline)
+  expected="${3:-}"
+  if [[ "$phase" == baseline || -n "$expected" ]]; then
+    [[ "$expected" =~ ^[a-f0-9]{40}$ ]]
+    ready_and_guard
+  fi
   /usr/bin/python3 -I -B "$state/probe-up.py" | tee "$state/portal-readiness.log"
   grep -Fqx 'PORTAL_HTTPS_READY=PASS' "$state/portal-readiness.log"
   stamp held-readback start
   payload="$(base64 -w0 -- "$P/old-held-readback.py")"
-  "${ssh_guest[@]}" "printf %s '$payload' | base64 -d | sudo -n env EXPECT_NEVER_STARTED=1 python3 -I -B -" </dev/null
+  never_started=0
+  if [[ "$phase" == smoke ]]; then never_started=1; fi
+  "${ssh_guest[@]}" "printf %s '$payload' | base64 -d | sudo -n env EXPECT_NEVER_STARTED=$never_started EXPECTED_DEV_COMMIT=$expected python3 -I -B -" </dev/null
   stamp held-readback pass
   ;;
 *) exit 75 ;;

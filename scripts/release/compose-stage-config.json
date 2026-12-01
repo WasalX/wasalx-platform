@@ -1,5 +1,6 @@
 {
   "lockPath": "/tmp/wasalx-compose-stage.lock",
+  "devHeldServices": ["connector-worker", "identity-policy-activator", "invitation-mailer", "waha-gows", "zammad-scheduler"],
   "heldInstallTargets": ["control-api", "connector-worker", "portal", "invitation-mailer", "identity-policy-activator", "secret-sidecar"],
   "coldResidents": ["postgres", "redis", "keycloak-postgresql", "zammad-postgresql", "zammad-redis", "zammad-memcached", "zammad-elasticsearch", "secret-sidecar"]
 }

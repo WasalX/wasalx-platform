@@ -12,8 +12,11 @@ import {
   Param,
   Post,
   Put,
+  Query,
   Req,
+  Res,
 } from "@nestjs/common";
+import type { FastifyReply } from "fastify";
 import { createHash } from "node:crypto";
 import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
@@ -24,6 +27,7 @@ import { PrivacyArtifactService } from "./privacy-artifact.service.js";
 import { can } from "./rbac.js";
 import { TenantDrainService } from "./tenant-drain.service.js";
 import type { AuthenticatedRequest } from "./types.js";
+import { listCursor, listLimit, takeListPage, withListCursor, type ListPageQuery } from "./list-pagination.js";
 
 type ScopeType = "TENANT" | "ZAMMAD_TICKET" | "REFERENCE" | "PARTICIPANT" | "GROUP_BINDING" | "WHATSAPP_GROUP" | "ZAMMAD_USER";
 type RequestScopeType = Exclude<ScopeType, "GROUP_BINDING" | "WHATSAPP_GROUP">;
@@ -216,9 +220,15 @@ export class PrivacyController {
 
   @Get("legal-holds")
   @Requires("privacy:read")
-  listHolds(@Req() request: AuthenticatedRequest) {
+  async listHolds(
+    @Req() request: AuthenticatedRequest,
+    @Query() query: ListPageQuery = {},
+    @Res({ passthrough: true }) reply?: FastifyReply,
+  ) {
     const reveal = request.principal.role !== "auditor";
-    return this.database.rows(
+    const cursor = listCursor(query.cursor);
+    const limit = listLimit(query.limit);
+    const rows = await this.database.rows<{ id: string }>(
       request.principal.tenantId,
       `SELECT id,scope_type,scope_sha256,
               CASE WHEN $2 THEN CASE WHEN scope_type IN ('ZAMMAD_TICKET','ZAMMAD_USER') THEN scope_display ELSE scope_value END ELSE NULL END AS scope_value,
@@ -226,9 +236,13 @@ export class PrivacyController {
               state,expires_at,created_by,released_by,released_at,created_at,updated_at
          FROM privacy_legal_holds
         WHERE tenant_id=$1
-        ORDER BY created_at DESC LIMIT 200`,
-      [request.principal.tenantId, reveal],
+          AND ($3::uuid IS NULL OR (created_at,id) < (
+            SELECT created_at,id FROM privacy_legal_holds WHERE tenant_id=$1 AND id=$3
+          ))
+        ORDER BY created_at DESC,id DESC LIMIT $4`,
+      [request.principal.tenantId, reveal, cursor, limit + 1],
     );
+    return withListCursor(reply, takeListPage(rows, limit, row => row.id));
   }
 
   @Post("legal-holds")
@@ -352,9 +366,15 @@ export class PrivacyController {
 
   @Get("requests")
   @Requires("privacy:read")
-  listRequests(@Req() request: AuthenticatedRequest) {
+  async listRequests(
+    @Req() request: AuthenticatedRequest,
+    @Query() query: ListPageQuery = {},
+    @Res({ passthrough: true }) reply?: FastifyReply,
+  ) {
     const reveal = request.principal.role !== "auditor";
-    return this.database.rows(
+    const cursor = listCursor(query.cursor);
+    const limit = listLimit(query.limit);
+    const rows = await this.database.rows<{ id: string }>(
       request.principal.tenantId,
       `SELECT r.id,r.request_type,r.scope_type,r.scope_sha256,
               CASE WHEN $2 THEN CASE WHEN r.scope_type IN ('ZAMMAD_TICKET','ZAMMAD_USER') THEN r.scope_display ELSE r.scope_value END ELSE NULL END AS scope_value,
@@ -363,9 +383,13 @@ export class PrivacyController {
          FROM privacy_requests r
          LEFT JOIN privacy_export_artifacts a ON a.tenant_id=r.tenant_id AND a.request_id=r.id
         WHERE r.tenant_id=$1
-        ORDER BY r.created_at DESC LIMIT 200`,
-      [request.principal.tenantId, reveal],
+          AND ($3::uuid IS NULL OR (r.created_at,r.id) < (
+            SELECT created_at,id FROM privacy_requests WHERE tenant_id=$1 AND id=$3
+          ))
+        ORDER BY r.created_at DESC,r.id DESC LIMIT $4`,
+      [request.principal.tenantId, reveal, cursor, limit + 1],
     );
+    return withListCursor(reply, takeListPage(rows, limit, row => row.id));
   }
 
   @Get("requests/:id")

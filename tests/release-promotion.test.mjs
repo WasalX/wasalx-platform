@@ -12,6 +12,28 @@ const bash =
     ? join(process.env.ProgramFiles, "Git", "bin", "bash.exe")
     : "bash";
 
+test("dev deployment receipts retain exact digests and reject invalid identities and inputs", () => {
+  const commit = "a".repeat(40);
+  const image = "ghcr.io/wasalx/portal@sha256:" + "b".repeat(64);
+  const receipt = { run: 17, attempt: 2, result: "DEPLOYED", images: [image] };
+  const invoke = (row, id = commit + "-17-2") =>
+    spawnSync(bash, ["--noprofile", "--norc", "-c",
+      'source scripts/release/image-manifest.sh; validate_dev_receipt "$FIXTURE_SHA" "$FIXTURE_ID" "$FIXTURE_RECEIPT"',
+    ], { encoding: "utf8", env: { ...process.env, FIXTURE_SHA: commit, FIXTURE_ID: id,
+      FIXTURE_RECEIPT: JSON.stringify(row) } });
+  for (const result of ["DEPLOYED", "ROLLED_BACK", "GATE_FAILED", "DEPLOY_FAILED", "RECOVERY_REQUIRED"]) {
+    const row = { ...receipt, result, images: result === "GATE_FAILED" ? [] : [image] };
+    const valid = invoke(row);
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.deepEqual(JSON.parse(valid.stdout), row);
+  }
+  for (const invalid of [invoke(receipt, commit + "-17-3"), invoke({ ...receipt, images: ["bad\ninput"] }),
+    invoke({ ...receipt, images: [] })]) {
+    assert.ok(invalid.status > 0, invalid.stderr);
+    assert.match(invalid.stderr, /invalid dev receipt/u);
+  }
+});
+
 test("release promotion uses existing tags and the intended environment protections", async () => {
   const [source, script, helper] = await Promise.all([
     readFile(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"),
@@ -154,21 +176,40 @@ timeout() {
   shift
   [[ "$*" == "--repo $GITHUB_REPOSITORY --bundle-from-oci --predicate-type https://slsa.dev/provenance/v0.2 --signer-workflow $GITHUB_REPOSITORY/.github/workflows/branch-image.yml --source-ref refs/heads/main --source-digest $FIXTURE_COMMIT" ]] || return 3
   printf '%s\n' "$ref" >&2
-  [[ "$ref" != *"$REJECT_SUFFIX" ]]
+  if [[ "$ref" == *"$REJECT_SUFFIX" ]]; then
+    printf '%s\n' "$VERIFY_DIAGNOSTIC" >&2
+    return "$VERIFY_STATUS"
+  fi
 }
 attest_release_manifest "$manifest" "$FIXTURE_COMMIT"
 `;
-  for (const reject of [false, true]) {
+  const invalid = JSON.parse(data);
+  invalid.images.portal.pullReference += "\ninvalid";
+  const cases = [
+    { manifest: data, diagnostic: "", status: 0, expected: 0 },
+    { manifest: data, diagnostic: "no attestations matched the source digest", status: 1, expected: 65 },
+    { manifest: data, diagnostic: "error from registry: unexpected status code 502", status: 1, expected: 1 },
+    { manifest: data, diagnostic: "GET: dial tcp: i/o timeout", status: 1, expected: 1 },
+    { manifest: data, diagnostic: "Get: EOF", status: 1, expected: 1 },
+    { manifest: data, diagnostic: "", status: 124, expected: 124 },
+    { manifest: JSON.stringify(invalid), diagnostic: "", status: 0, expected: 65 },
+  ];
+  for (const { manifest, diagnostic, status, expected } of cases) {
     const result = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", fixture], {
       cwd: fileURLToPath(new URL("../", import.meta.url)), encoding: "utf8", timeout: 10_000, windowsHide: true,
       env: { ...process.env, GITHUB_REPOSITORY: "WasalX/wasalx-platform", FIXTURE_COMMIT: commit,
-        FIXTURE_MANIFEST: data, REJECT_SUFFIX: reject ? digests[1] : "unmatched" },
+        FIXTURE_MANIFEST: manifest, REJECT_SUFFIX: status ? digests[1] : "unmatched",
+        VERIFY_DIAGNOSTIC: diagnostic, VERIFY_STATUS: String(status) },
     });
     assert.ifError(result.error);
-    assert.equal(result.status, reject ? 1 : 0, result.stderr);
-    assert.deepEqual(result.stderr.trim().split(/\r?\n/u),
+    assert.equal(result.status, expected, result.stderr);
+    const refs = result.stderr.trim().split(/\r?\n/u).filter(line => line.startsWith("oci://"));
+    if (manifest !== data) {
+      assert.deepEqual(refs, []);
+      assert.match(result.stderr, /invalid image reference/u);
+    } else assert.deepEqual(refs,
       ["oci://ghcr.io/wasalx/control-api@" + digests[0], "oci://ghcr.io/wasalx/portal@" + digests[1]]);
-    if (reject) assert.equal(result.stdout, "");
+    if (expected) assert.equal(result.stdout, "");
     else assert.deepEqual(JSON.parse(result.stdout).verifiedProvenance, digests);
   }
 });

@@ -16,10 +16,13 @@ import { InlineConfirmation, ModalDialog } from "./ModalDialog";
 import type { TriggerRule } from "../lib/domain";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
-import { formatDuration, formatNumber } from "../lib/i18n/format.ts";
+import { formatDuration, formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, shouldPauseAutomaticRefresh, unmatchedReviewItems } from "../lib/operator-ui.ts";
+import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import { ListPagingControl, useListPaging } from "./list-paging";
+import { listAccessDenied } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
 import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
@@ -552,8 +555,8 @@ function TenantWasalXApp({
       window.removeEventListener("pageshow",restore);
     };
   }, [verifyWorkspaces, maskShell, runtime, signingOut]);
-  const userInitials = user.displayName.split(/\s+/u).filter(Boolean).map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "U";
-  const initialsFor=(name:string)=>name.split(/\s+/u).filter(Boolean).map(part=>Array.from(part)[0]??"").join("").slice(0,2).toLocaleUpperCase(locale)||"W";
+  const userInitials = formatInitials(user.displayName, locale) || "U";
+  const initialsFor=(name:string)=>formatInitials(name, locale)||"W";
   const workspaceInitials=initialsFor(String(liveData.tenant.name));
   const loadOpenReviews = useCallback(async (signal?: AbortSignal) => {
     if (runtime === "D1" || !canReadReview) return;
@@ -710,14 +713,20 @@ function TenantWasalXApp({
   }, [mutationHeaders, t]);
   const leavingConfirmed = useRef(false);
   // Unsaved settings drafts mark themselves data-unsaved; warn before a reload, tab close or language switch discards them.
+  // Capture runs before the screens' own guards, so a confirmed sign-out stops them and asks only once.
   useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => { if (!leavingConfirmed.current && document.querySelector('[data-unsaved="true"]')) event.preventDefault(); };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    const warn = (event: BeforeUnloadEvent) => {
+      if (leavingConfirmed.current) event.stopImmediatePropagation();
+      else if (document.querySelector('[data-unsaved="true"]')) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn, { capture: true });
+    return () => window.removeEventListener("beforeunload", warn, { capture: true });
   }, []);
   const signOut = async () => {
     if (signingOut || !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
     leavingConfirmed.current = true;
+    // A kept Inbox reply is customer-facing text; it must not outlive the session on a shared machine.
+    try { window.sessionStorage.removeItem(inboxDraftStorageKey(inboxRecoveryScope)); } catch { /* Closing the tab still discards session storage. */ }
     setSigningOut(true);
     try {
       const response = await fetch("/auth/logout", {
@@ -1119,7 +1128,7 @@ function TenantWasalXApp({
                   selectGroup={(group, message) => navigate("inbox", { workspace: "groups", ...(group ? { group, message } : {}) })}
                   selectMode={mode => navigate("inbox", mode === "groups" ? { workspace: "groups", ...(targetGroupId ? { group: targetGroupId, message: targetGroupMessageId ?? undefined } : {}) } : targetTicketNumber ? { ticket: targetTicketNumber } : {})}
                   selectTicket={ticket => navigate("inbox", ticket ? { ticket } : {})}
-                  canWrite={can(role, "ticket:write")} scope={inboxScope} recoveryScope={inboxRecoveryScope} owner={role === "tenant_owner"} />
+                  canWrite={can(role, "ticket:write")} scope={inboxScope} recoveryScope={inboxRecoveryScope} owner={role === "tenant_owner"} signingOut={signingOut} />
               </Suspense>
             )}
             {view === "cases" && (
@@ -1544,29 +1553,42 @@ function SupportAccess({
   mutationHeaders: Record<string, string>;
 }) {
   const { locale, t } = useI18n();
-  const [rows, setRows] = useState<SupportAccessRequest[] | null>(null);
+  const pages = useListPaging<SupportAccessRequest>("/api/support-access", t("tenant.support.errors.load"));
+  const { read, replace, pending: paginationPending, clear } = pages;
+  const [loaded, setLoaded] = useState(false);
+  const rows = loaded ? pages.items : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<SupportAccessRequest | null>(null);
   const loadFence = useRef(createLatestRequestFence());
+  const accessDenied = useCallback((problem: unknown) => {
+    loadFence.current.invalidate();
+    clear();
+    setSelected(null);
+    setLoaded(false);
+    setLoading(false);
+    setError(operatorFailureMessage(problem, t("tenant.support.errors.load")));
+  }, [clear, t]);
   const load = useCallback(async (background = false, signal?: AbortSignal) => {
+    if (paginationPending()) return;
     const request = loadFence.current.begin();
     const isCurrent = () => !signal?.aborted && loadFence.current.isCurrent(request);
     if (!background) setLoading(true);
     setError(null);
     try {
-      const response = await fetch("/api/support-access", { cache: "no-store", signal });
-      if (!response.ok) throw operatorLocalFailure(await apiError(response));
-      const value = await response.json() as SupportAccessRequest[];
+      const page = await read(signal);
       if (!isCurrent()) return;
-      setRows(value);
-      setSelected((current) => current ? value.find((item) => item.id === current.id) ?? null : null);
+      replace(page);
+      setLoaded(true);
+      setSelected((current) => current ? page.items.find((item) => item.id === current.id) ?? null : null);
     } catch (problem) {
-      if (isCurrent() && !isAbortError(problem)) setError(operatorFailureMessage(problem, t("tenant.support.errors.load")));
+      if (!isCurrent() || isAbortError(problem)) return;
+      if (listAccessDenied(problem)) accessDenied(problem);
+      else setError(operatorFailureMessage(problem, t("tenant.support.errors.load")));
     } finally {
       if (!background && isCurrent()) setLoading(false);
     }
-  }, [t]);
+  }, [accessDenied, paginationPending, read, replace, t]);
   useEffect(() => {
     const fence = loadFence.current;
     const controller = new AbortController();
@@ -1580,8 +1602,8 @@ function SupportAccess({
   return (
     <div className="support-layout">
       <section className="support-summary" aria-label={t("tenant.support.summaryLabel")}>
-        <div><small>{t("tenant.support.pendingDecision")}</small><strong>{formatNumber(pending,locale)}</strong><span>{t(pending ? "tenant.support.accessBlocked" : "tenant.support.noneWaiting")}</span></div>
-        <div><small>{t("tenant.support.activeSessions")}</small><strong>{formatNumber(approved,locale)}</strong><span>{t("tenant.support.maxOneHour")}</span></div>
+        <div><small>{t("tenant.support.pendingDecision")}</small><strong>{formatNumber(pending,locale)}</strong><span>{t(pages.cursor ? "tenant.list.loadedRecords" : pending ? "tenant.support.accessBlocked" : "tenant.support.noneWaiting")}</span></div>
+        <div><small>{t("tenant.support.activeSessions")}</small><strong>{formatNumber(approved,locale)}</strong><span>{t(pages.cursor ? "tenant.list.loadedRecords" : "tenant.support.maxOneHour")}</span></div>
         <div><small>{t("tenant.support.authorizedScope")}</small><strong className="support-scope-value">{t("tenant.support.operationalMetadata")}</strong><span>{t("tenant.support.noMessageContent")}</span></div>
       </section>
       <section className="panel support-boundary" aria-labelledby="support-boundary-title">
@@ -1596,8 +1618,12 @@ function SupportAccess({
         <div className="panel-heading"><div><h2>{t("tenant.support.requestsTitle")}</h2><p>{t("tenant.support.requestsBody")}</p></div></div>
         {loading && rows === null ? <div className="review-loading" role="status"><span /><span /><b>{t("tenant.support.loading")}</b></div>
           : error && rows === null ? <div className="connection-detail-error" role="alert"><span>!</span><div><b>{t("tenant.support.unavailable")}</b><p>{error}</p><button className="button small" onClick={() => void load()}>{t("tenant.support.actions.retry")}</button></div></div>
-            : requests.length ? <WideTable><table><thead><tr><th>{t("tenant.support.operator")}</th><th>{t("tenant.support.reason")}</th><th>{t("tenant.support.requested")}</th><th>{t("tenant.support.status")}</th><th>{t("tenant.support.requestedAt")}</th><th><span className="sr-only">{t("tenant.support.action")}</span></th></tr></thead><tbody>{requests.map((item) => <tr key={item.id}><td><div className="cell-main"><span className="avatar small">{item.operator_display_name.split(/\s+/u).map((part) => part[0]).join("").slice(0, 2)}</span><span><b><bdi>{item.operator_display_name}</bdi></b><small><bdi>{item.operator_email}</bdi></small></span></div></td><td><span className="support-reason"><bdi>{item.reason}</bdi></span></td><td>{formatDuration(Number(item.requested_duration_seconds),locale)}</td><td><Status value={item.state} /></td><td><RelativeTime value={item.requested_at} pastOnly/></td><td><button className="button small secondary" onClick={() => setSelected(item)}>{t("tenant.support.actions.review")}</button></td></tr>)}</tbody></table></WideTable>
+            : requests.length ? <WideTable><table className="stacked-table support-requests-table"><thead><tr><th>{t("tenant.support.operator")}</th><th>{t("tenant.support.reason")}</th><th>{t("tenant.support.requested")}</th><th>{t("tenant.support.status")}</th><th>{t("tenant.support.requestedAt")}</th><th><span className="sr-only">{t("tenant.support.action")}</span></th></tr></thead><tbody>{requests.map((item) => <tr key={item.id}><td><div className="cell-main"><span className="avatar small">{formatInitials(item.operator_display_name, locale) || "OP"}</span><span><b><bdi>{item.operator_display_name}</bdi></b><small><bdi>{item.operator_email}</bdi></small></span></div></td><td data-label={t("tenant.support.reason")}><span className="support-reason"><bdi>{item.reason}</bdi></span></td><td data-label={t("tenant.support.requested")}>{formatDuration(Number(item.requested_duration_seconds),locale)}</td><td><Status value={item.state} /></td><td data-label={t("tenant.support.requestedAt")}><RelativeTime value={item.requested_at} pastOnly/></td><td><button className="button small secondary" onClick={() => setSelected(item)}>{t("tenant.support.actions.review")}</button></td></tr>)}</tbody></table></WideTable>
               : error ? null : <Empty title={t("tenant.support.emptyTitle")} body={t("tenant.support.emptyBody")} />}
+        <ListPagingControl {...pages} onLoad={() => void pages.loadMore(() => {
+          loadFence.current.invalidate();
+          setLoading(false);
+        }, accessDenied)} />
         {error && rows !== null ? <div className="review-inline-error" role="alert"><span>{t("tenant.data.refreshFailed")}</span><button className="text-button" onClick={() => void load()}>{t("tenant.support.actions.retry")}</button></div> : null}
       </section>
       {selected ? <SupportAccessDrawer request={selected} canApprove={canApprove} mutationHeaders={mutationHeaders} close={() => setSelected(null)} changed={async (value) => { setSelected(value); await load(); }} /> : null}

@@ -92,6 +92,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/cosign
+        if: steps.publication.outputs.ready == 'true'
       - name: Move only fast-forward aliases
         if: steps.publication.outputs.ready == 'true'
         run: python3 scripts/release/advance-main-image-aliases.py "$RUNNER_TEMP/publication/images-manifest.json"
