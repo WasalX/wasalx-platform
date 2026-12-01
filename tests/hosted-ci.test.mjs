@@ -1210,11 +1210,11 @@ bash() {
 }
 export -f bash
 curl() {
-  local output
-  local url
+  local output url expired_url="$CHECKSUM_URL"
   for url; do :; done
   if [[ "$DISABLE_NETWORK" == 1 || "$url" == "$FAIL_DOWNLOAD" ]]; then return 7; fi
-  if [[ "$url" == "${CHECKSUM_URL:-$ACTIONLINT_URL}" && "$ASSET_618" != none ]]; then
+  if [[ -z "$expired_url" ]]; then expired_url="$ACTIONLINT_URL"; fi
+  if [[ "$url" == "$expired_url" && "$ASSET_618" != none ]]; then
     printf 'attempt\n' >> "$RUNNER_TEMP/asset-attempts"
     if [[ "$ASSET_618" == always || $(wc -l < "$RUNNER_TEMP/asset-attempts") == 1 ]]; then
       printf 618
@@ -1224,7 +1224,7 @@ curl() {
   fi
   while [[ "$1" != --output ]]; do shift; done
   output=$2
-  if [[ "$url" == "${CHECKSUM_URL:-}" ]]; then
+  if [[ "$url" == "$CHECKSUM_URL" ]]; then
     printf '%s  tool.tar.gz\n' "$ACTIONLINT_SHA256" > "$output"
   else
     printf '%s' "$RELEASE_CONTENTS" > "$output"
@@ -1279,7 +1279,8 @@ python3() {
       ACTIONLINT_SHA256: sha256, SHELLCHECK_SHA256: sha256, PYFLAKES_SHA256: sha256,
       RELEASE_CONTENTS: release,
       DOWNLOAD_BUDGET: "30s",
-      FAIL_DOWNLOAD: "", DISABLE_NETWORK: "0", ASSET_618: "none", ACTIONLINT_VERSION: "1.17.1", SHELLCHECK_VERSION: "0.11.0", PYFLAKES_VERSION: "3.4.0",
+      FAIL_DOWNLOAD: "", DISABLE_NETWORK: "0", ASSET_618: "none", CHECKSUM_URL: "",
+      ACTIONLINT_VERSION: "1.17.1", SHELLCHECK_VERSION: "0.11.0", PYFLAKES_VERSION: "3.4.0",
       MISSING: "", FIXTURE_STATUS: "1", REAL_STATUS: "0",
       ...overrides,
     }, directory);
