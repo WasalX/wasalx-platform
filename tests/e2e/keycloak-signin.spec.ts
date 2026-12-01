@@ -199,13 +199,29 @@ for (const locale of ['en', 'ar']) {
         }
       }
     }
-    // Submit the synthetic enrolled factor directly in memory. Never record credentials or traces.
-    const counter = Buffer.alloc(8);
-    counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
-    const mac = createHmac('sha256', actor.secret).update(counter).digest();
-    const offset = mac.at(-1)! & 15;
-    const binary = new DataView(mac.buffer, mac.byteOffset, mac.byteLength).getUint32(offset);
-    await page.locator('#otp').fill(String((binary & 0x7fffffff) % 1_000_000).padStart(6, '0'));
+    // Use each fixture identity once for a rejection so rate limiting does not mask the MFA check.
+    const otpAt = (step: number) => {
+      const counter = Buffer.alloc(8);
+      counter.writeBigUInt64BE(BigInt(step));
+      const mac = createHmac('sha256', actor.secret).update(counter).digest();
+      const offset = mac.at(-1)! & 15;
+      const binary = new DataView(mac.buffer, mac.byteOffset, mac.byteLength).getUint32(offset);
+      return String((binary & 0x7fffffff) % 1_000_000).padStart(6, '0');
+    };
+    const step = Math.floor(Date.now() / 30_000);
+    const nearby = new Set([-2, -1, 0, 1, 2].map(offset => otpAt(step + offset)));
+    const rejectedCode = locale === 'en'
+      ? ['000000', '111111', '222222', '333333', '444444', '555555'].find(code => !nearby.has(code))
+      : [-4, -5, -6, -7, -8, -9].map(offset => otpAt(step + offset)).find(code => !nearby.has(code));
+    expect(rejectedCode).toBeDefined();
+    await page.locator('#otp').fill(rejectedCode!);
+    await page.locator('#kc-login').click();
+    await expect(page.locator('[role="alert"]').filter({ visible: true })).toBeVisible();
+    await expect(page.locator('#otp')).toBeVisible();
+    expect(new URL(page.url()).origin).toBe(base);
+
+    // Never retain the synthetic factor or an authorization code in a report.
+    await page.locator('#otp').fill(otpAt(Math.floor(Date.now() / 30_000)));
     await page.locator('#kc-login').click();
     await page.waitForURL(u => u.origin === 'http://127.0.0.1:4173' && u.searchParams.has('code'));
     expect(problems).toEqual([]);

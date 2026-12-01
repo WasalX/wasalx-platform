@@ -3,7 +3,7 @@ const require=createRequire(new URL('../../package.json',import.meta.url));
 export const adapterUrl=new URL('../../services/connector-worker/dist/packages/connectors/src/meta.js',import.meta.url).href;
 export const undiciUrl=pathToFileURL(createRequire(createRequire(require.resolve('wrangler/package.json')).resolve('miniflare')).resolve('undici')).href;
 // Same ephemeral OpenSSL CA/server pattern as smtp-simulation-tls.test.mjs.
-export async function testTls() {
+export async function testTls(host = 'graph.facebook.com') {
   if (process.platform === 'win32') return {};
   const dir = await mkdtemp(join(tmpdir(), 'wasalx-meta-tls-'));
   try {
@@ -18,7 +18,8 @@ export async function testTls() {
       '-keyout', join(dir, 'ca.key'), '-out', join(dir, 'ca.crt'), '-days', '1');
     await ssl('req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=graph.facebook.com',
       '-keyout', join(dir, 'server.key'), '-out', join(dir, 'server.csr'));
-    await writeFile(join(dir, 'ext.cnf'), 'subjectAltName=DNS:graph.facebook.com\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n');
+    const subject = host === '127.0.0.1' ? 'IP:127.0.0.1' : 'DNS:graph.facebook.com';
+    await writeFile(join(dir, 'ext.cnf'), 'subjectAltName=' + subject + '\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n');
     await ssl('x509', '-req', '-in', join(dir, 'server.csr'), '-CA', join(dir, 'ca.crt'),
       '-CAkey', join(dir, 'ca.key'), '-CAcreateserial', '-out', join(dir, 'server.crt'), '-days', '1',
       '-extfile', join(dir, 'ext.cnf'));
