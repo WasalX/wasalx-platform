@@ -2402,6 +2402,51 @@ test("main checks the rebuilt foundation PostgreSQL image before publishing it",
   assert.equal(step.run, prImages.steps.find(step => step.name === name).run);
 });
 
+test("Prometheus build and publication share one deadline", async t => {
+  const { publish } = parse(await read(".github/workflows/branch-image.yml")).jobs;
+  const build = publish.steps.find(step => step.name.startsWith("Build without cache"));
+  const push = publish.steps.find(step => step.name.startsWith("Publish, sign"));
+  assert(publish.steps.findIndex(step => step.uses === cosignAction) < publish.steps.indexOf(build));
+  const directory = await mkdtemp(join(tmpdir(), "ci-publication-deadline-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const output = join(directory, "env");
+  const mock = String.raw`
+read() { uptime="$FIXTURE_UPTIME"; }
+timeout() { printf '%s\n' "$@"; }
+export -f read timeout
+`;
+  const env = {
+    IMAGE: "production-prometheus", HOSTED_KIND: "github-hosted", FIXTURE_UPTIME: "100.50", GITHUB_ENV: output,
+  };
+  const initialize = runWorkflowScript(mock + publish.steps[0].run, env, repository);
+  assert.equal(initialize.status, 0, initialize.stderr);
+  const binding = (await readFile(output, "utf8")).trim();
+  assert.equal(binding, "PROMETHEUS_PUBLICATION_DEADLINE=605");
+  env.PROMETHEUS_PUBLICATION_DEADLINE = binding.split("=")[1];
+
+  for (const [step, phase, clock, remaining] of [[build, "build", "122.00", "483s"], [push, "publish", "500.00", "105s"]]) {
+    const result = runWorkflowScript(mock + step.run, { ...env, FIXTURE_UPTIME: clock }, repository);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split("\n").slice(0, 6), [
+      "--verbose", "--kill-after=5s", remaining, "python3", "scripts/release/images-by-digest.py", phase,
+    ]);
+  }
+  const spent = runWorkflowScript(mock + push.run, { ...env, FIXTURE_UPTIME: "605.00" }, repository);
+  assert.equal(spent.status, 124, spent.stderr);
+  assert.equal(spent.stdout, "");
+  assert.match(spent.stderr, /Prometheus publication deadline has expired/u);
+  const missing = runWorkflowScript(mock + push.run, { ...env, PROMETHEUS_PUBLICATION_DEADLINE: "" }, repository);
+  assert.notEqual(missing.status, 0);
+  assert.equal(missing.stdout, "");
+  assert.match(missing.stderr, /Prometheus publication deadline is required/u);
+  const other = runWorkflowScript(
+    'bash scripts/release/with-publication-deadline.sh printf "%s" unchanged',
+    { ...env, IMAGE: "control-api" }, repository,
+  );
+  assert.equal(other.status, 0, other.stderr);
+  assert.equal(other.stdout, "unchanged");
+});
+
 test("main publication requires a successful queue gate for the exact commit", async t => {
   const { jobs } = parse(await read(".github/workflows/branch-image.yml"));
   const script = jobs.queue.steps.find(step => step.id === "source").run;
