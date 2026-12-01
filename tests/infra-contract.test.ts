@@ -224,6 +224,9 @@ test("infrastructure validation keeps Docker on fullruntime and pins native clou
     /unsupported infrastructure validation platform/,
   ]) assert.match(script, platform);
   for (const checksum of [
+    "f13f959015447b6bc309f9fd506509926543988a39035c088b52522ec95e2acb",
+    "97dbeb971be4ac4b27e3839976d9564c0fb35c6f3b1da89dd1e292d236af4096",
+    "1f8de130dfbd04de64978e7b852a7a547be1404956a366608276d2520b678670",
     "620fd5d0fbc2d7a24ac6b420a4922e6093020358162a62fa8cbd37b2bac1d22e",
     "2d0a5babfa73604b3fefc9dab9c87f91c77fce756c2e32b294e9f1290aed26c0",
     "96eecc9f94938a0bc35b8a63d2c4a5f972395e44206620db06760b730d0471fc",

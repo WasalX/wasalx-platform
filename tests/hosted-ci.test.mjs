@@ -948,23 +948,30 @@ ${step.run}`, { BASE: base, DIFF: diff, VERIFY: verify, SHA: sha });
 test("workflow lint requires verified tools, both embedded diagnostics, and clean workflows", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const job = jobs["workflow-lint"];
-  const seed = jobs["seed-caches"];
-  const cache = job.steps.find(step => step.uses?.startsWith("actions/cache@"));
-  const prepare = job.steps.find(step => step.name === "Prepare pinned actionlint");
+  const seed = jobs["seed-tool-downloads"];
+  const cache = job.steps.find(step => step.id === "workflow-tool-cache");
+  const prepare = job.steps.find(step => step.name === "Prepare pinned workflow lint tools");
   const step = job.steps.find(step => step.name === "Lint workflows with actionlint");
   assert.equal(job.if, "github.event_name != 'push'");
   assert.equal(job["continue-on-error"], undefined);
   assert.equal(step.if, undefined);
   assert.equal(step["continue-on-error"], undefined);
   assert.deepEqual(cache.with, {
-    path: "${{ runner.temp }}/actionlint-release.tar.gz",
-    key: "actionlint-${{ env.ACTIONLINT_SHA256 }}-${{ env.ACTIONLINT_URL }}",
-    "restore-keys": "actionlint-${{ env.ACTIONLINT_SHA256 }}",
+    path: "${{ runner.temp }}/workflow-tools",
+    key: "workflow-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.ACTIONLINT_SHA256 }}-${{ env.SHELLCHECK_SHA256 }}-${{ env.PYFLAKES_SHA256 }}",
   });
   assert.deepEqual(seed.env, job.env);
   const seedCache = seed.steps.findIndex(step => step.with?.path === cache.with.path);
   assert(seedCache >= 0);
+  assert.match(cache.uses, /^actions\/cache\/restore@[a-f0-9]{40}$/u);
   assert.deepEqual(seed.steps.slice(seedCache, seedCache + 2), [cache, prepare]);
+  const save = seed.steps[seedCache + 2];
+  assert.match(save.uses, /^actions\/cache\/save@[a-f0-9]{40}$/u);
+  assert.equal(save.if, "steps.workflow-tool-cache.outputs.cache-hit != 'true'");
+  assert.deepEqual(save.with, {
+    path: cache.with.path,
+    key: "${{ steps.workflow-tool-cache.outputs.cache-primary-key }}",
+  });
   assert(job.steps.indexOf(cache) < job.steps.indexOf(prepare));
   assert(job.steps.indexOf(prepare) < job.steps.indexOf(step));
   assert.equal(prepare.if, undefined);
@@ -992,16 +999,34 @@ test("workflow lint requires verified tools, both embedded diagnostics, and clea
     "esac",
     "",
   ].join("\n"), { mode: 0o755 });
-  const archivePath = join(directory, "actionlint-release.tar.gz");
-  const release = "actionlint release fixture";
-  const pinnedTools = { ...job.env, ...step.env };
+  const toolDirectory = join(directory, "workflow-tools");
+  const release = "verified lint tool fixture";
+  const pinnedTools = job.env;
+  const toolFiles = ["actionlint.tar.gz", "shellcheck.tar.gz", pinnedTools.PYFLAKES_URL.split("/").at(-1)];
+  const helper = fileURLToPath(new URL("../scripts/release/fetch-verified-asset.sh", import.meta.url));
   const sha256 = createHash("sha256").update(release).digest("hex");
   const mocks = String.raw`
 bash() {
-  [[ "$1" == scripts/release/fetch-verified-asset.sh && "$2" == https://* && "$4" =~ ^[a-f0-9]{64}$ ]] || exit 99
-  if [[ "$2" == "$FAIL_DOWNLOAD" ]]; then return 2; fi
-  printf '%s' "$RELEASE_CONTENTS" > "$3"
+  [[ "$1" == scripts/release/fetch-verified-asset.sh && "$2" == --cache && "$3" == https://* && "$5" =~ ^[a-f0-9]{64}$ ]] || exit 99
+  shift
+  command bash "$FETCH_HELPER" "$@"
 }
+curl() {
+  local url="${!#}" output
+  if [[ "$DISABLE_NETWORK" == 1 || "$url" == "$FAIL_DOWNLOAD" ]]; then return 7; fi
+  if [[ "$url" == "$ACTIONLINT_URL" && "$ASSET_618" != none ]]; then
+    printf 'attempt\n' >> "$RUNNER_TEMP/asset-attempts"
+    if [[ "$ASSET_618" == always || $(wc -l < "$RUNNER_TEMP/asset-attempts") == 1 ]]; then
+      printf 618
+      return 22
+    fi
+  fi
+  while [[ "$1" != --output ]]; do shift; done
+  output=$2
+  printf '%s' "$RELEASE_CONTENTS" > "$output"
+}
+sleep() { [[ "$*" == 2 ]]; }
+export -f curl sleep
 tar() {
   [[ "$1" == -xzf && -f "$2" && "$3" == -C ]] || exit 99
   mkdir -p "$(dirname "$4/$5")"
@@ -1014,11 +1039,17 @@ python3() {
   cp tool "$3/bin/pyflakes"
 }
 `;
-  for (const [name, overrides, expected, cachedArchive] of [
+  for (const [name, overrides, expected, cachedFiles] of [
     ["clean", {}, 0],
-    ["valid cached actionlint", { FAIL_DOWNLOAD: pinnedTools.ACTIONLINT_URL }, 0, release],
-    ["corrupt cached actionlint", { FAIL_DOWNLOAD: pinnedTools.ACTIONLINT_URL }, 1, "corrupt"],
-    ...["ACTIONLINT_URL", "SHELLCHECK_URL", "PYFLAKES_URL"].map(key => [key, { FAIL_DOWNLOAD: pinnedTools[key] }, 2]),
+    ["valid cached tools", { DISABLE_NETWORK: "1" }, 0, toolFiles.map(() => release)],
+    ...toolFiles.map((file, index) => [
+      "corrupt cached " + file, { DISABLE_NETWORK: "1" }, 2,
+      toolFiles.map((_, candidate) => candidate === index ? "corrupt" : release),
+    ]),
+    ["wrong downloaded checksum", { RELEASE_CONTENTS: "corrupt" }, 2],
+    ["one expired asset redirect", { ASSET_618: "once" }, 0],
+    ["repeated expired asset redirect", { ASSET_618: "always" }, 1],
+    ...["ACTIONLINT_URL", "SHELLCHECK_URL", "PYFLAKES_URL"].map(key => [key, { FAIL_DOWNLOAD: pinnedTools[key] }, 1]),
     ["wrong actionlint", { ACTIONLINT_VERSION: "1.17.0" }, 1],
     ["wrong ShellCheck", { SHELLCHECK_VERSION: "0.10.0" }, 1],
     ["wrong Pyflakes", { PYFLAKES_VERSION: "3.3.0" }, 1],
@@ -1028,21 +1059,30 @@ python3() {
     ["fixture execution error", { FIXTURE_STATUS: "3" }, 1],
     ["real finding", { REAL_STATUS: "1" }, 1],
   ]) {
-    await rm(archivePath, { force: true });
-    if (cachedArchive !== undefined) await writeFile(archivePath, cachedArchive);
+    await rm(toolDirectory, { recursive: true, force: true });
+    await rm(join(directory, "asset-attempts"), { force: true });
+    if (cachedFiles) {
+      await mkdir(toolDirectory);
+      await Promise.all(toolFiles.map((file, index) => writeFile(join(toolDirectory, file), cachedFiles[index])));
+    }
     const result = runWorkflowScript(mocks + prepare.run + "\n" + step.run, {
       ...pinnedTools,
       RUNNER_TEMP: directory.replaceAll("\\", "/"),
       TMPDIR: directory,
-      ACTIONLINT_SHA256: sha256,
+      FETCH_HELPER: helper.replaceAll("\\", "/"),
+      BIN_MIRROR_BASE: "",
+      ACTIONLINT_SHA256: sha256, SHELLCHECK_SHA256: sha256, PYFLAKES_SHA256: sha256,
       RELEASE_CONTENTS: release,
-      FAIL_DOWNLOAD: "", ACTIONLINT_VERSION: "1.17.1", SHELLCHECK_VERSION: "0.11.0", PYFLAKES_VERSION: "3.4.0",
+      FAIL_DOWNLOAD: "", DISABLE_NETWORK: "0", ASSET_618: "none", ACTIONLINT_VERSION: "1.17.1", SHELLCHECK_VERSION: "0.11.0", PYFLAKES_VERSION: "3.4.0",
       MISSING: "", FIXTURE_STATUS: "1", REAL_STATUS: "0",
       ...overrides,
     }, directory);
     assert.ifError(result.error);
     assert.equal(result.status, expected, name + "\n" + result.stdout + result.stderr);
     assert.equal(result.stdout.includes("Workflow lint passed with zero findings."), expected === 0, name);
+    if (overrides.ASSET_618) {
+      assert.equal((await readFile(join(directory, "asset-attempts"), "utf8")).trim().split("\n").length, 2, name);
+    }
   }
 });
 
@@ -2108,7 +2148,23 @@ test("main pushes only publish and seed caches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
-  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache"]);
+  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-tool-downloads", "seed-zammad-cache"]);
+  const toolSeed = jobs["seed-tool-downloads"];
+  assert.equal(toolSeed["continue-on-error"], true);
+  assert.equal(toolSeed.needs, undefined);
+  assert(!jobs["ci-gate"].needs.includes("seed-tool-downloads"));
+  const infraRestore = toolSeed.steps.find(step => step.id === "infra-tool-cache");
+  for (const id of ["checks", "infra-validate"]) {
+    const consumer = jobs[id].steps.find(step => step.name === infraRestore.name);
+    assert.equal(consumer.uses, infraRestore.uses);
+    assert.deepEqual(consumer.with, infraRestore.with);
+  }
+  const infraSeed = toolSeed.steps.indexOf(infraRestore);
+  assert.equal(toolSeed.steps[infraSeed + 1].run, "bash scripts/validate-infra.sh --prepare-tools-only");
+  assert.deepEqual(toolSeed.steps[infraSeed + 2].with, {
+    path: infraRestore.with.path,
+    key: "${{ steps.infra-tool-cache.outputs.cache-primary-key }}",
+  });
   const dependencyGuards = {
     "portal-integration": "needs.portal-browser-build.result == 'success'",
     "application-e2e": "needs.portal-browser-build.result == 'success'",
@@ -2159,13 +2215,13 @@ test("main pushes only publish and seed caches", async () => {
     { task: "save-build", "dependency-key": dependencyKey },
   ]);
   const lint = "pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache";
-  const prepare = jobs["workflow-lint"].steps.find(step => step.name === "Prepare pinned actionlint");
+  const java = seed.steps.find(step => step.name === "Prepare pinned Java source-hook jars");
   const sourceRuntime = seed.steps.find(step => step.id === "source-hook-runtime");
   const sourceInstall = seed.steps.find(step => step.name === "Install source hook environments");
   const playwrightVersion = jobs.storybook.steps.find(step => step.id === "playwright-version");
   const chromiumInstall = jobs.storybook.steps.find(step => step.name === "Install Playwright Chromium");
   assert.deepEqual(seed.steps.flatMap(step => step.run ?? []), [
-    lint, prepare.run, sourceRuntime.run, sourceInstall.run, playwrightVersion.run, chromiumInstall.run,
+    lint, sourceRuntime.run, sourceInstall.run, java.run, playwrightVersion.run, chromiumInstall.run,
   ]);
   const eslintSave = seed.steps.find(step => step.uses?.startsWith("actions/cache/save@")
     && step.with.path === ".git/hosted-eslint-cache");
@@ -3031,7 +3087,8 @@ test("source hook environments use the same runtime-specific key and save only o
   assert.match(lintRestore.uses, /^actions\/cache\/restore@/u);
   assert.equal(lintRestore.uses, seedRestore.uses);
   assert.deepEqual(lintRestore.with, seedRestore.with);
-  assert.equal(lintRestore.with.key, "pre-commit-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml') }}");
+  assert.equal(lintRestore.with.key, "pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml') }}");
+  assert.deepEqual(lintRestore.with.path.trim().split("\n"), ["~/.cache/pre-commit", ".git/source-hook-pipx"]);
   assert.equal(lintRestore.with["restore-keys"], undefined);
   assert(!checks.some(step => step.uses?.startsWith("actions/cache/save@") && step.with?.path === lintRestore.with.path));
 
@@ -3040,7 +3097,13 @@ test("source hook environments use the same runtime-specific key and save only o
   assert.equal(install.if, "steps.source-hooks-cache.outputs.cache-hit != 'true'");
   assert.match(install.run, /pipx run --python python3 .* pre-commit install-hooks/u);
   assert.equal(save.if, install.if);
-  assert(seed.indexOf(seedRestore) < seed.indexOf(install) && seed.indexOf(install) < seed.indexOf(save));
+  const java = seed.find(step => step.name === "Prepare pinned Java source-hook jars");
+  assert(seed.indexOf(seedRestore) < seed.indexOf(install) && seed.indexOf(install) < seed.indexOf(java) && seed.indexOf(java) < seed.indexOf(save));
+  assert.match(java.run, /safe_load_file\("\.pre-commit-config\.yaml"\)/u);
+  assert.match(java.run, /bash \.github\/run-source-style-java\.sh "\$url" "\$digest" --prefetch/u);
+  for (const name of ["Check source style", "Prove Java, Dockerfile and YAML source hooks"]) {
+    assert.equal(checks.find(step => step.name === name).env.PIPX_HOME, install.env.PIPX_HOME);
+  }
   assert.equal(save.with.key, "${{ steps.source-hooks-cache.outputs.cache-primary-key }}");
 
   const directory = await mkdtemp(join(tmpdir(), "source-hook-key-"));
