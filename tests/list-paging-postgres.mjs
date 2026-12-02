@@ -48,6 +48,10 @@ export async function verifyListPaging(options) {
           ),
       ],
       [
+        "review queue after resolving the page boundary",
+        () => assertReviewBoundary(f, review, members.review.toReversed()),
+      ],
+      [
         "bot assignments",
         () =>
           assertPages(members.assignments, 200, (reply, cursor) =>
@@ -99,6 +103,32 @@ export async function verifyListPaging(options) {
   } finally {
     await f.close();
   }
+}
+
+async function assertReviewBoundary(f, review, expected) {
+  const headers = new Map();
+  const reply = { header: (name, value) => headers.set(name, value) };
+  const first = await review.list(f.request, undefined, undefined, "100", reply);
+  const boundary = expected[99];
+  assert.equal(first.at(-1).id, boundary);
+  const cursor = headers.get("x-next-cursor");
+  assert.ok(cursor, "the review queue has another page");
+
+  await withFixtureTenant(f.admin, f.tenantId, () =>
+    f.admin.query(
+      `UPDATE quarantine_records SET state='RESOLVED',
+         resolution_code='REVIEWED_NO_ACTION',resolved_at=$3
+       WHERE tenant_id=$1 AND id=$2`,
+      [f.tenantId, boundary, timestamp],
+    ),
+  );
+
+  const next = await review.list(f.request, undefined, cursor, "1");
+  assert.deepEqual(
+    next.map(({ id, state }) => ({ id, state })),
+    [{ id: expected[100], state: "OPEN" }],
+    "resolving the boundary does not skip the remaining open review",
+  );
 }
 
 async function assertWorkspaceDiscoveryBound(f) {
