@@ -54,6 +54,7 @@ export async function withSignedPlatformFixture(run) {
     const adminUrl = `postgresql://wasalx:wasalx-local-admin@127.0.0.1:${postgresPort}/wasalx`;
     const appUrl = `postgresql://wasalx_runtime:wasalx-local-app@127.0.0.1:${postgresPort}/wasalx`;
     const platformUrl = `postgresql://wasalx_platform_operations_runtime:platform-test@127.0.0.1:${postgresPort}/wasalx`;
+    const supportUrl = `postgresql://wasalx_support_runtime:support-test@127.0.0.1:${postgresPort}/wasalx`;
     const wahaOperatorUrl = `postgresql://wasalx_waha_operator_runtime:operator-test@127.0.0.1:${postgresPort}/wasalx`;
     const connectorWorkerUrl = `postgresql://wasalx_connector_worker_runtime:connector-worker-test@127.0.0.1:${postgresPort}/wasalx`;
     const redisUrl = `redis://127.0.0.1:${redisPort}`;
@@ -79,6 +80,7 @@ export async function withSignedPlatformFixture(run) {
     resources.control = start("control-api", process.execPath, ["services/control-api/dist/cli.js", "serve"], {
       NODE_ENV: "development", PORT: String(controlPort), DATABASE_URL: appUrl, DATABASE_POOL_SIZE: "4",
       PLATFORM_OPERATIONS_DATABASE_URL: platformUrl, PLATFORM_OPERATIONS_DATABASE_POOL_SIZE: "2",
+      SUPPORT_ACCESS_DATABASE_URL: supportUrl,
       WAHA_OPERATOR_DATABASE_URL: wahaOperatorUrl, SECRET_CLEANUP_DATABASE_URL: appUrl, META_GRAPH_VERSION: "v24.0",
       REDIS_URL: redisUrl, WORKER_JOB_JWT_SECRET: "test-worker-secret-value-at-least-32-bytes",
       SECRET_SIDECAR_URL: resources.identity.origin, SECRET_SIDECAR_TOKEN: "test-read-token", SECRET_SIDECAR_WRITE_TOKEN: "test-write-token",
