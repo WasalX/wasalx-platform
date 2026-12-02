@@ -186,8 +186,8 @@ export async function assertSignedSupportJourneys(
         label +
           ": tenant owner approves, revokes and denies persisted support requests",
         async () => {
-          const cases = await withTenantTransaction(admin, async (client) => {
-            const requests = [];
+          const requests = [];
+          await withTenantTransaction(admin, async (client) => {
             for (const name of ["grant", "deny"]) {
               const reason = "Synthetic owner support " + label + " " + name;
               const {
@@ -198,7 +198,6 @@ export async function assertSignedSupportJourneys(
               );
               requests.push({ id, reason });
             }
-            return requests;
           });
 
           const context = await browser.newContext({ locale, viewport });
@@ -232,9 +231,9 @@ export async function assertSignedSupportJourneys(
             ).toBeVisible();
 
             for (const [request, action, state, version, audit] of [
-              [cases[0], "approve", "APPROVED", 2, "approved"],
-              [cases[0], "revoke", "REVOKED", 3, "revoked"],
-              [cases[1], "deny", "DENIED", 2, "denied"],
+              [requests[0], "approve", "APPROVED", 2, "approved"],
+              [requests[0], "revoke", "REVOKED", 3, "revoked"],
+              [requests[1], "deny", "DENIED", 2, "denied"],
             ]) {
               const row = page
                 .getByRole("row")
