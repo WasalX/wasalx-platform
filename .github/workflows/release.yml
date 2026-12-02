@@ -17,6 +17,10 @@ defaults:
 
 jobs:
   stg:
+    concurrency: &operational-slot
+      group: wasalx-operational
+      cancel-in-progress: false
+      queue: max
     if: ${{ github.repository == 'WasalX/wasalx-platform' && contains(github.ref_name, '-rc.') }}
     environment: stg
     runs-on: ubuntu-24.04
@@ -44,6 +48,7 @@ jobs:
         run: bash scripts/release/promote-tag.sh
 
   stable-preflight:
+    concurrency: *operational-slot
     if: ${{ !contains(github.ref_name, '-rc.') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -86,6 +91,7 @@ jobs:
           exit 1
 
   prod:
+    concurrency: *operational-slot
     if: ${{ !contains(github.ref_name, '-rc.') }}
     needs: stable-preflight
     environment: prod

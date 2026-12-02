@@ -27,7 +27,7 @@ const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
 
-test("platform runner jobs use fixed slots and privacy scans have a group per run", async () => {
+test("platform runner jobs use 12 fixed CI slots and a separate operational slot", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const owners = new Map();
@@ -41,17 +41,18 @@ test("platform runner jobs use fixed slots and privacy scans have a group per ru
   for (const [file, workflow] of workflows) {
     for (const [id, job] of Object.entries(workflow.jobs)) {
       const name = file + ":" + id;
-      if (job.uses || file === "deploy.yml" || file === "release.yml") {
+      if (job.uses) {
         if (name !== "ci.yml:publish") assert.equal(job.concurrency, undefined, name + " must leave CI slots free");
-        if (job.uses) assert.equal(job["runs-on"], undefined, name);
+        assert.equal(job["runs-on"], undefined, name);
         continue;
       }
       assert(job["runs-on"], name + " must be a runner job or a reusable workflow caller");
-      if (name === "privacy.yml:privacy-scan") {
+      if (file === "deploy.yml" || file === "release.yml") {
         assert.deepEqual(job.concurrency, {
-          group: "privacy-scan-${{ github.run_id }}",
+          group: "wasalx-operational",
           "cancel-in-progress": false,
-        }, name + " must preserve each run's scan");
+          queue: "max",
+        }, name + " must use the shared operational slot");
         continue;
       }
       assert(job.concurrency, name + " must have a job-level slot");

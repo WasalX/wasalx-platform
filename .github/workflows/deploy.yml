@@ -31,6 +31,10 @@ concurrency:
 
 jobs:
   record:
+    concurrency: &operational-slot
+      group: wasalx-operational
+      cancel-in-progress: false
+      queue: max
     if: ${{ !inputs.dev_receipt_id && !inputs.dev_receipt }}
     environment: ${{ inputs.environment }}
     runs-on: ubuntu-24.04
@@ -81,6 +85,7 @@ jobs:
             "$DEPLOY_REF" "$DEPLOY_ENVIRONMENT" "$commit" "$digests" >> "$GITHUB_STEP_SUMMARY"
 
   record-dev-receipt:
+    concurrency: *operational-slot
     if: ${{ inputs.dev_receipt_id || inputs.dev_receipt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

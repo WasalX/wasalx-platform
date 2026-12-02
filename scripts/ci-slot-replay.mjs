@@ -57,10 +57,7 @@ export function mergeGroupReplay(depths = [1, 2]) {
     assert(job?.["runs-on"], "Unknown runner job " + key);
     const slots = jobSlots(job);
     const slot = slots[index] ?? slots.at(-1);
-    assert(
-      slot || job.concurrency?.group === "privacy-scan-${{ github.run_id }}",
-      "No fixed slot or run-specific privacy group for " + key,
-    );
+    assert(slot, "No fixed slot for " + key);
     const parents = child
       ? [...needs(ci[parent]), ...needs(job).map((id) => parent + "/" + id)]
       : needs(job);
@@ -116,7 +113,7 @@ function replay(jobs, gate, depth) {
     const [{ job, run, index }] = pending.splice(next, 1);
     const end = Math.max(earliest, available.get(job.slot) ?? 0) + job.duration;
     finished[run][index] = end;
-    if (job.slot) available.set(job.slot, end);
+    available.set(job.slot, end);
   }
   return finished.map((times) => times[gate]);
 }
