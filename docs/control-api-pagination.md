@@ -8,6 +8,18 @@ once. The no-query conversations response also includes the header when more
 rows exist. Continue with its cursor and a `limit` from 1 to 100 to receive
 the existing conversation page object.
 
+`GET /v1/session` discovers memberships for the verified bearer subject. Each
+response contains up to 100 workspaces and fits within 256 KiB. When
+`X-Next-Cursor` is present, pass it as `cursor` on the next request. Pages order
+workspaces by name and ID. Restart after the boundary workspace is removed or
+renamed to refresh the list.
+
+Session flows that already know the workspace use a direct `tenantId` lookup.
+The signed-in portal picker uses `GET /api/workspaces`. Its initial response
+includes the live current membership. Further pages use the same continuation
+header and recheck that membership. The current workspace appears only on the
+initial page.
+
 `GET /v1/connections` returns an array ordered by creation time and ID, newest first.
 A page contains up to 200 rows by default. Set `limit` to an integer from 1 to 200
 to request fewer rows. When the response includes `X-Next-Cursor`, pass that value

@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload } from "jose";
 import type { Locale } from "./i18n/locales.ts";
+import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
 import { readBoundedJson } from "./bounded-json.ts";
 import { OIDC_TRANSACTION_MAX_AGE_SECONDS, validOidcState } from "./oidc-transaction-cookies.ts";
 import {
@@ -247,7 +248,9 @@ export async function completeOidcLogin(input: {
   } else if (input.transaction.stepUp === "required_mfa") {
     try{assertRequiredMfaOidcClaims(verified.payload)}catch{throw new OidcLoginError("identity","The identity provider did not return the required authentication evidence",403)}
   }
-  const discovery = await discoverOidcMemberships(tokens.access_token!);
+  const discovery = await discoverOidcMemberships(tokens.access_token!, {
+    tenantId: input.transaction.requestedTenantId,
+  });
   if (discovery.subject !== verified.payload.sub)
     throw new OidcLoginError("identity","OIDC token subject validation failed");
   const selected = input.transaction.requestedTenantId
@@ -309,7 +312,9 @@ export async function refreshOidcSession(session: PortalSession) {
   });
   if (config.clientSecret) body.set("client_secret", config.clientSecret);
   const tokens = await exchangeTokens(config.tokenEndpoint, body);
-  const discovery = await discoverOidcMemberships(tokens.access_token!);
+  const discovery = await discoverOidcMemberships(tokens.access_token!, {
+    tenantId: session.tenantId,
+  });
   if (discovery.subject !== session.subject)
     throw new PortalSessionError(
       "The refreshed identity no longer matches this session",
@@ -383,11 +388,18 @@ async function exchangeTokens(endpoint: string, body: URLSearchParams) {
     );
   return tokens;
 }
-export async function discoverOidcMemberships(accessToken: string) {
+export async function discoverOidcMemberships(
+  accessToken: string,
+  query: { cursor?: string; tenantId?: string; currentTenantId?: string } = {},
+) {
   const config = oidcConfiguration();
+  const url = new URL("/v1/session", config.controlApiUrl);
+  for (const [name, value] of Object.entries(query))
+    if (value !== undefined) url.searchParams.set(name, value);
+
   let response:Response;
   try{
-    response = await fetch(`${config.controlApiUrl}/v1/session`, {
+    response = await fetch(url, {
       headers: {
         authorization: `Bearer ${accessToken}`,
         accept: "application/json",
@@ -399,19 +411,23 @@ export async function discoverOidcMemberships(accessToken: string) {
   let discovery: SessionDiscovery | { message?: string };
   try { discovery = await readBoundedJson<SessionDiscovery | { message?: string }>(response); }
   catch { throw new OidcLoginError("unavailable","Workspace discovery returned an invalid response",503); }
+  if (response.status === 400 && query.cursor !== undefined)
+    throw new PortalSessionError("Workspace page cursor is invalid", 400);
   if(response.status===429||response.status>=500)throw new OidcLoginError("unavailable","Workspace discovery is temporarily unavailable",503);
   if(!response.ok&&response.status!==401&&response.status!==403)throw new OidcLoginError("unavailable","Workspace discovery is temporarily unavailable",503);
-  if (!response.ok || !("tenants" in discovery) || !discovery.tenants.length){
+  if (!response.ok || !("tenants" in discovery) || (!query.cursor && !discovery.tenants.length)){
     const reason=response.status===401?"identity":"membership";
     throw new OidcLoginError(
       reason,
-      "message" in discovery && discovery.message
-        ? discovery.message
-        : "No active WasalX tenant membership was found",
+      reason === "membership" && query.tenantId
+        ? "The requested workspace is not available to this account"
+        : "message" in discovery && discovery.message
+          ? discovery.message
+          : "No active WasalX tenant membership was found",
       reason==="membership"?403:401,
     );
   }
-  return discovery;
+  return { ...discovery, nextCursor: response.headers.get(LIST_CURSOR_HEADER) };
 }
 function allowedOidcUrl(url: URL) {
   const local = process.env.NODE_ENV !== "production" || process.env.WASALX_ENVIRONMENT === "local-full";

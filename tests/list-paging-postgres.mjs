@@ -123,9 +123,9 @@ async function assertWorkspaceDiscoveryBound(f) {
       ),
     );
   }
-  const actual = await DatabaseService.prototype.resolveOidcMemberships.call(
-    { pool: f.app },
-    subject,
+  const { rows: actual } = await f.app.query(
+    "SELECT * FROM app.resolve_oidc_memberships($1)",
+    [subject],
   );
   assert.deepEqual(
     actual.map((row) => row.tenant_id),
@@ -151,12 +151,18 @@ async function assertWorkspaceDiscoveryBound(f) {
       verify: async (verifiedSubject) => ({ subject: verifiedSubject }),
     }),
   });
-  const read = async (cursor, tenantId, sessionSubject = subject) => {
+  const read = async (
+    cursor,
+    tenantId,
+    sessionSubject = subject,
+    currentTenantId,
+  ) => {
     const headers = new Map();
     const body = await controller.session(
       "Bearer " + sessionSubject,
       cursor,
       tenantId,
+      currentTenantId,
       { header: (name, value) => headers.set(name, value) },
     );
     assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 256 * 1024);
@@ -195,6 +201,17 @@ async function assertWorkspaceDiscoveryBound(f) {
   const rest = await read(bounded.next);
   assert.deepEqual([...bounded.ids, ...rest.ids], tenants);
   assert.equal(rest.next, undefined);
+
+  const current = tenants[100];
+  const picker = await read(undefined, undefined, subject, current);
+  assert.equal(picker.ids[0], current);
+  assert.ok(picker.next);
+  const pickerRest = await read(picker.next, undefined, subject, current);
+  assert.deepEqual([...picker.ids, ...pickerRest.ids], [
+    current,
+    ...tenants.slice(0, 100),
+  ]);
+  assert.equal(pickerRest.next, undefined);
 }
 
 async function assertPages(expected, limit, read, key = (row) => row.id) {

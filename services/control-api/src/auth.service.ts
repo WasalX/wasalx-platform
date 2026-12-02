@@ -1,15 +1,84 @@
-import { ForbiddenException, Injectable, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { DatabaseService } from "./database.service.js";
+import { listCursor } from "./list-pagination.js";
 import { hasAuthoritativeMfa, hasRecentAuthentication } from "./privileged-auth.js";
 import type { Principal } from "./types.js";
+
+const discoveryPageSize = 100;
+const discoveryMaximumBytes = 256 * 1024;
+
+type DiscoveryTenant = {
+  id: string;
+  name: string;
+  slug: string;
+  state: string;
+  role: Principal["role"];
+  mfaRequiredRoles: string[];
+  sessionTimeoutMinutes: number;
+};
 
 @Injectable()
 export class AuthService {
   private readonly issuer:string;private readonly audience:string;private readonly jwks:ReturnType<typeof createRemoteJWKSet>;
   constructor(private readonly database:DatabaseService){this.issuer=required("OIDC_ISSUER");this.audience=required("OIDC_AUDIENCE");this.jwks=createRemoteJWKSet(new URL(process.env.OIDC_JWKS_URI??`${this.issuer.replace(/\/$/,"")}/protocol/openid-connect/certs`))}
   async authenticate(token:string,tenantId:string):Promise<Principal>{const identity=await this.verify(token);const memberships=await this.database.rows<{user_id:string;email:string;display_name:string;role:Principal["role"];active_mfa_required_roles:string[];active_session_timeout_minutes:number|string}>(tenantId,"SELECT u.id AS user_id,u.email,u.display_name,m.role,settings.active_mfa_required_roles,settings.active_session_timeout_minutes FROM tenant_memberships m JOIN users u ON u.id=m.user_id JOIN tenants t ON t.id=m.tenant_id JOIN tenant_settings settings ON settings.tenant_id=m.tenant_id WHERE u.oidc_subject=$1 AND m.tenant_id=$2 AND m.state='ACTIVE' AND t.state IN ('ACTIVE','PROVISIONING')",[identity.subject,tenantId]);const membership=memberships[0];if(!membership)throw new ForbiddenException("An active tenant membership is required");const sessionMinutes=Number(membership.active_session_timeout_minutes);if(!Number.isSafeInteger(sessionMinutes)||sessionMinutes<15||sessionMinutes>1440||!hasRecentAuthentication(identity,sessionMinutes))throw new UnauthorizedException("Session has expired");if(membership.active_mfa_required_roles.includes(membership.role)&&!hasAuthoritativeMfa(identity))throw new ForbiddenException("Multi-factor authentication is required");return{subject:identity.subject,userId:membership.user_id,tenantId,email:membership.email,displayName:membership.display_name,role:membership.role,authenticatedAt:identity.authenticatedAt,authenticationMethods:identity.authenticationMethods,authenticationContext:identity.authenticationContext}}
-  async discover(token:string){const identity=await this.verify(token);const memberships=await this.database.resolveOidcMemberships(identity.subject);if(!memberships.length)throw new ForbiddenException("Tenant membership is required");const tenants=await Promise.all(memberships.map(async row=>{const settings=(await this.database.rows<{active_mfa_required_roles:string[];active_session_timeout_minutes:number}>(row.tenant_id,"SELECT active_mfa_required_roles,active_session_timeout_minutes FROM tenant_settings WHERE tenant_id=$1",[row.tenant_id]))[0];if(!settings)throw new ForbiddenException("Tenant identity policy is unavailable");return{id:row.tenant_id,name:row.tenant_name,slug:row.tenant_slug,state:row.tenant_state,role:row.membership_role,mfaRequiredRoles:settings.active_mfa_required_roles,sessionTimeoutMinutes:Number(settings.active_session_timeout_minutes)}}));return{subject:identity.subject,tenants,user:{id:memberships[0]!.user_id,email:memberships[0]!.email,display_name:memberships[0]!.display_name}}}
+  async discover(
+    token: string,
+    query: { cursor?: string; tenantId?: string; currentTenantId?: string } = {},
+  ) {
+    const identity = await this.verify(token);
+    const cursor = listCursor(query.cursor)?.toLowerCase() ?? null;
+    const requestedTenant = listCursor(query.tenantId)?.toLowerCase() ?? null;
+    const currentTenant = listCursor(query.currentTenantId)?.toLowerCase() ?? null;
+    if (requestedTenant && (cursor || currentTenant))
+      throw new BadRequestException("A direct workspace lookup cannot be paged");
+
+    // The current workspace is first in the initial picker response and is
+    // excluded from the ordered list. Its ID resumes after a current-only page.
+    const after = cursor === currentTenant ? null : cursor;
+    const memberships = await this.database.resolveOidcMemberships(
+      identity.subject, after, requestedTenant, currentTenant,
+    );
+    const account = memberships[0];
+    const selectedTenant = requestedTenant ?? currentTenant;
+    if (!account || (selectedTenant && account.tenant_id !== selectedTenant) ||
+      (!account.tenant_id && !cursor))
+      throw new ForbiddenException("Tenant membership is required");
+    if (selectedTenant && account.tenant_id &&
+      (!account.mfa_required_roles || account.session_timeout_minutes === null))
+      throw new ForbiddenException("Tenant identity policy is unavailable");
+
+    const discovery = {
+      subject: identity.subject,
+      tenants: [] as DiscoveryTenant[],
+      user: { id: account.user_id, email: account.email, display_name: account.display_name },
+    };
+    const rows = currentTenant && cursor ? memberships.slice(1) : memberships;
+    let bytes = Buffer.byteLength(JSON.stringify(discovery));
+    for (const row of rows.slice(0, discoveryPageSize)) {
+      if (!row.tenant_id) break;
+      if (!row.mfa_required_roles || row.session_timeout_minutes === null)
+        throw new ForbiddenException("Tenant identity policy is unavailable");
+      const tenant = {
+        id: row.tenant_id,
+        name: row.tenant_name,
+        slug: row.tenant_slug,
+        state: row.tenant_state,
+        role: row.membership_role,
+        mfaRequiredRoles: row.mfa_required_roles,
+        sessionTimeoutMinutes: Number(row.session_timeout_minutes),
+      };
+      const tenantBytes = Buffer.byteLength(JSON.stringify(tenant)) + Number(discovery.tenants.length > 0);
+      if (bytes + tenantBytes > discoveryMaximumBytes) break;
+      bytes += tenantBytes;
+      discovery.tenants.push(tenant);
+    }
+    if (bytes > discoveryMaximumBytes || (!discovery.tenants.length && rows[0]?.tenant_id))
+      throw new ServiceUnavailableException("Workspace discovery response is too large");
+    const nextCursor = rows.length > discovery.tenants.length ? discovery.tenants.at(-1)?.id : undefined;
+    return { discovery, nextCursor };
+  }
   async authenticateInvitationIdentity(token:string){const identity=await this.verify(token);if(!identity.email||identity.emailVerified!==true)throw new UnauthorizedException("A verified email claim is required to accept an invitation");if(!hasAuthoritativeMfa(identity)||!hasRecentAuthentication(identity,1))throw new UnauthorizedException("Recent multi-factor authentication is required to accept an invitation");return{subject:identity.subject,email:identity.email.toLowerCase(),displayName:identity.displayName??identity.email}}
   private async verify(token:string){let payload;try{({payload}=await jwtVerify(token,this.jwks,{issuer:this.issuer,audience:this.audience,algorithms:["RS256","ES256"],clockTolerance:5}))}catch{throw new UnauthorizedException("Invalid access token")}if(!payload.sub)throw new UnauthorizedException("Access token subject is missing");const displayName=typeof payload.name==="string"?payload.name:typeof payload.preferred_username==="string"?payload.preferred_username:undefined;const authenticationMethods=Array.isArray(payload.amr)?payload.amr.filter((method:unknown):method is string=>typeof method==="string"):[];return{subject:payload.sub,authenticatedAt:typeof payload.auth_time==="number"?payload.auth_time:undefined,authenticationMethods,authenticationContext:typeof payload.acr==="string"?payload.acr:undefined,email:typeof payload.email==="string"?payload.email:undefined,emailVerified:typeof payload.email_verified==="boolean"?payload.email_verified:undefined,displayName}}
 }
