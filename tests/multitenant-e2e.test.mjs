@@ -14,6 +14,7 @@ import test from "node:test";
 import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
+import { assertSignedSessionJourneys } from "./support/slice-three-sessions-browser.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
@@ -201,6 +202,8 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedTeamRoutes(t, resources, portalOrigin);
     await assertSliceFourWorkflowWrites(t, resources, portalOrigin);
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
+    await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
+      (page, action) => waitForApplication(page, resources, action));
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
   } catch (error) {
