@@ -216,8 +216,7 @@ export async function assertNativeStepUpJourneys(
             { name: "wasalx_locale", value: actor.locale, url: origin },
           ]);
           const page = await context.newPage();
-          const password = async () => {
-            await page.locator("#username").fill(actor.username);
+          const submitPassword = async () => {
             await page.locator("#password").fill(actor.password);
             await page.locator("#kc-login").click();
           };
@@ -270,7 +269,8 @@ export async function assertNativeStepUpJourneys(
               encodeURIComponent(supportView),
           );
           await expect(page.locator("#kc-form-login")).toBeVisible();
-          await password();
+          await page.locator("#username").fill(actor.username);
+          await submitPassword();
           await expect(page).toHaveURL(origin + supportView);
           await expect(
             page.locator('[data-application-ready="true"]'),
@@ -301,7 +301,10 @@ export async function assertNativeStepUpJourneys(
           assert.equal(query.get("acr_values"), acr);
           assert.equal(query.get("prompt"), "login");
           assert.equal(query.get("max_age"), "0");
-          // The realm reuses the active password session and asks for a fresh OTP.
+          await expect(page.locator("#kc-attempted-username")).toHaveValue(
+            actor.username,
+          );
+          await submitPassword();
           await expect(page.locator("#otp")).toBeVisible();
 
           const counter = Buffer.alloc(8);
@@ -313,8 +316,20 @@ export async function assertNativeStepUpJourneys(
           await page
             .locator("#otp")
             .fill(String((value & 0x7fffffff) % 1_000_000).padStart(6, "0"));
-          await page.locator("#kc-login").click();
-          await expect(page).toHaveURL(origin + supportView);
+          const [callback] = await Promise.all([
+            page.waitForResponse((response) => {
+              const target = new URL(response.url());
+              return (
+                target.origin === origin &&
+                target.pathname === "/auth/callback" &&
+                target.searchParams.get("state") === query.get("state")
+              );
+            }),
+            page.locator("#kc-login").click(),
+            expect(page).toHaveURL(origin + supportView),
+          ]);
+          assert.equal(callback.status(), 307);
+          assert.ok(new URL(callback.url()).searchParams.has("code"));
           await expect(
             page.locator('[data-application-ready="true"]'),
           ).toBeVisible();

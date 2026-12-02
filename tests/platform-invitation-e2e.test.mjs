@@ -14,8 +14,6 @@ import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantI
 
 test("platform and invitation journeys cross signed OIDC, portal, API, Redis, and PostgreSQL", { timeout: 300_000 }, async (t) => {
   await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn, connectorWorkerUrl, freePort, nativeTenantRuntime }) => {
-    const native = prepareNativeStepUp({ freePort, nativeTenantRuntime }).then(fixture => ({ fixture }), error => ({ error }));
-    t.after(async () => { await (await native).fixture?.close(); });
     const context = await resources.browser.newContext();
     const page = await context.newPage();
     const browserErrors = [];
@@ -428,9 +426,13 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
 
     await assertSignedInvitationRevocation(t, resources, portalOrigin);
 
-    const ready = await native;
-    if (ready.error) throw ready.error;
-    await assertNativeStepUpJourneys(t, resources, ready.fixture);
+    // Invitation cases observe every fetch while the simulated provider is installed.
+    const native = await prepareNativeStepUp({ freePort, nativeTenantRuntime });
+    try {
+      await assertNativeStepUpJourneys(t, resources, native);
+    } finally {
+      await native.close();
+    }
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
   });
 });
