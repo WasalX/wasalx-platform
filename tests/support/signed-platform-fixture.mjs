@@ -439,9 +439,11 @@ async function signInPlatform(resources, portalOrigin, context, page) {
   return firstPlatform;
 }
 
-export async function storedSession(context, redis, origin, cookieName, prefix) {
+export async function storedSession(context, redis, origin, cookieName, prefix, phase) {
+  phase?.("read-browser-session-cookie");
   const cookie = (await context.cookies(origin)).find(({ name }) => name === cookieName);
   assert.ok(cookie?.value);
+  phase?.("read-redis-session-row");
   const raw = await redis.get(`${prefix}${cookie.value}`);
   assert.ok(raw);
   return { id: cookie.value, value: JSON.parse(raw) };

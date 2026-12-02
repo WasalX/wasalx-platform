@@ -12,14 +12,18 @@ import {
 
 const invites = "/api/team/invitations";
 const sessionKey = "wasalx:portal:session:";
+// Emit fixed names while the case is running, before node:test reports its result.
+const phase = (name) => process.stderr.write(`INVITATION_PHASE ${name}\n`);
 
 export async function assertSignedInvitationBrowserJourneys(
   t,
   { admin, browser, identity, redis },
   origin,
 ) {
-  const readInvitation = (id, subject) =>
-    admin
+  phase("suite-start");
+  const readInvitation = (id, subject) => {
+    phase("read-invitation-membership-and-audit");
+    return admin
       .query(
         "SELECT i.state, i.version::int, i.role, " +
           "(SELECT count(*)::int FROM tenant_memberships m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=i.tenant_id AND u.oidc_subject=$3 ) AS memberships, " +
@@ -29,18 +33,21 @@ export async function assertSignedInvitationBrowserJourneys(
         [tenantId, id, subject],
       )
       .then((result) => result.rows);
+  };
 
   for (const locale of ["en", "ar"]) {
     const copy = getMessages(locale);
     for (const width of [1440, 390]) {
       const label = locale + "-" + width;
       const contextFor = async () => {
+        phase("create-browser-context");
         const context = await browser.newContext({
           locale,
           viewport: { width, height: 900 },
         });
         // These cases run under node:test, without Playwright Test's case deadline.
         context.setDefaultTimeout(10_000);
+        phase("set-browser-locale");
         await context.addCookies([
           { name: "wasalx_locale", value: locale, url: origin },
         ]);
@@ -50,10 +57,13 @@ export async function assertSignedInvitationBrowserJourneys(
       await t.test(
         label + ": owner queues, resends and revokes a Team invitation",
         async () => {
+          phase("owner-case-start");
           const context = await contextFor();
           try {
             identity.profile = "inviter";
+            phase("create-owner-page");
             const page = await context.newPage();
+            phase("navigate-owner-to-team");
             await page.goto(
               origin +
                 "/auth/login?tenant_id=" +
@@ -66,8 +76,10 @@ export async function assertSignedInvitationBrowserJourneys(
               origin,
               "wasalx_session",
               sessionKey,
+              phase,
             );
             assert.equal(owner.role, "tenant_owner");
+            phase("prepare-owner-invite-form");
             await expect(
               page.getByRole("heading", {
                 name: copy["tenant.title.team"],
@@ -95,6 +107,7 @@ export async function assertSignedInvitationBrowserJourneys(
               .selectOption("supervisor");
             const post = async (path, button) => {
               await expect(button).toBeEnabled();
+              phase("observe-owner-mutation-response");
               const [response] = await Promise.all([
                 page.waitForResponse(
                   (candidate) =>
@@ -104,8 +117,10 @@ export async function assertSignedInvitationBrowserJourneys(
                 button.click(),
               ]);
               assert.equal(response.ok(), true, path + " rejected");
+              phase("read-owner-mutation-response-body");
               return response.json();
             };
+            phase("owner-create-invitation");
             const created = await post(
               invites,
               dialog.getByRole("button", {
@@ -113,6 +128,7 @@ export async function assertSignedInvitationBrowserJourneys(
               }),
             );
             assert.ok(created.id);
+            phase("verify-created-invitation-in-team");
             await expect(dialog).toHaveCount(0);
             const invite = page
               .locator(".team-invitations article")
@@ -122,6 +138,7 @@ export async function assertSignedInvitationBrowserJourneys(
             ).toBeVisible();
 
             const saved = async (state, version, audit, jobs) => {
+              phase("read-owner-invitation-row");
               const { rows } = await admin.query(
                 "SELECT email, state, version::int, role FROM tenant_invitations WHERE tenant_id=$1 AND id=$2",
                 [tenantId, created.id],
@@ -129,6 +146,7 @@ export async function assertSignedInvitationBrowserJourneys(
               assert.deepEqual(rows, [
                 { email, state, version, role: "supervisor" },
               ]);
+              phase("read-owner-invitation-audit");
               const events = await admin.query(
                 "SELECT actor_id, new_value->>'state' AS state FROM audit_events WHERE tenant_id=$1 AND target_type='tenant_invitation' AND target_id=$2 AND action=$3",
                 [tenantId, created.id, "team.invitation_" + audit],
@@ -136,6 +154,7 @@ export async function assertSignedInvitationBrowserJourneys(
               assert.deepEqual(events.rows, [
                 { actor_id: owner.userId, state },
               ]);
+              phase("read-owner-invitation-outbox");
               const delivery = await admin.query(
                 "SELECT action, state FROM tenant_invitation_email_outbox WHERE tenant_id=$1 AND invitation_id=$2 ORDER BY action",
                 [tenantId, created.id],
@@ -147,6 +166,7 @@ export async function assertSignedInvitationBrowserJourneys(
             };
 
             await saved("PENDING", 1, "created", [["INVITE", "PENDING"]]);
+            phase("owner-resend-invitation");
             await post(
               invites + "/" + created.id + "/resend",
               invite.getByRole("button", {
@@ -158,10 +178,12 @@ export async function assertSignedInvitationBrowserJourneys(
               ["INVITE", "CANCELLED"],
               ["RESEND", "PENDING"],
             ]);
+            phase("verify-invitation-delivery-label");
             await invite
               .locator(".team-delivery")
               .filter({ hasText: copy["tenant.team.invitations.emailState"] })
               .waitFor();
+            phase("owner-revoke-invitation");
             await post(
               invites + "/" + created.id + "/revoke",
               invite.getByRole("button", {
@@ -169,6 +191,7 @@ export async function assertSignedInvitationBrowserJourneys(
                 exact: true,
               }),
             );
+            phase("verify-revoked-invitation-in-team");
             await expect(
               invite.getByText(copy["tenant.status.revoked"], { exact: true }),
             ).toBeVisible();
@@ -176,7 +199,11 @@ export async function assertSignedInvitationBrowserJourneys(
               ["INVITE", "CANCELLED"],
               ["RESEND", "CANCELLED"],
             ]);
+          } catch (error) {
+            phase("owner-case-failed-before-close");
+            throw error;
           } finally {
+            phase("close-owner-context");
             await context.close();
           }
         },
@@ -185,11 +212,14 @@ export async function assertSignedInvitationBrowserJourneys(
       await t.test(
         label + ": expired link cannot create membership",
         async () => {
+          phase("expired-link-case-start");
           const context = await contextFor();
           try {
+            phase("create-expired-link-page");
             const page = await context.newPage();
             const expiredId = "32000000-0000-4000-8000-000000000004";
             identity.profile = "expired-invitee";
+            phase("navigate-expired-link");
             await page.goto(
               origin + "/invitations/accept#token=" + expiredInvitationToken,
             );
@@ -214,6 +244,7 @@ export async function assertSignedInvitationBrowserJourneys(
                 },
               ],
             );
+            phase("read-expired-link-cookies");
             assert.equal(
               (await context.cookies(origin)).some(
                 ({ name }) => name === "wasalx_session",
@@ -221,6 +252,7 @@ export async function assertSignedInvitationBrowserJourneys(
               false,
             );
           } finally {
+            phase("close-expired-link-context");
             await context.close();
           }
         },
@@ -233,10 +265,12 @@ export async function assertSignedInvitationBrowserJourneys(
             role +
             " acceptance persists membership and audit",
           async () => {
+            phase("acceptance-case-start");
             const subject = "slice-three-invite-" + role + "-" + label;
             const token = randomBytes(32).toString("base64url");
             const digest = sha256(token);
             let id;
+            phase("seed-pending-invitation");
             await withTenantTransaction(admin, async (client) => {
               const {
                 rows: [row],
@@ -255,10 +289,13 @@ export async function assertSignedInvitationBrowserJourneys(
             });
             const url = origin + "/invitations/accept#token=" + token;
             if (role === "supervisor") {
+              phase("wrong-account-case-start");
               const wrong = await contextFor();
               try {
                 identity.profile = "wrong-invitee";
+                phase("create-wrong-account-page");
                 const page = await wrong.newPage();
+                phase("navigate-wrong-account");
                 await page.goto(url);
                 await page.waitForURL(
                   "**/invitations/result?state=identity_mismatch",
@@ -268,6 +305,7 @@ export async function assertSignedInvitationBrowserJourneys(
                     name: copy["invitation.result.mismatch.title"],
                   }),
                 ).toBeVisible();
+                phase("read-wrong-account-cookies");
                 assert.equal(
                   (await wrong.cookies(origin)).some(
                     ({ name }) => name === "wasalx_session",
@@ -288,6 +326,7 @@ export async function assertSignedInvitationBrowserJourneys(
                   ],
                 );
               } finally {
+                phase("close-wrong-account-context");
                 await wrong.close();
               }
             }
@@ -295,7 +334,9 @@ export async function assertSignedInvitationBrowserJourneys(
             const context = await contextFor();
             try {
               identity.profile = subject;
+              phase("create-acceptance-page");
               const page = await context.newPage();
+              phase("navigate-acceptance-link");
               await page.goto(url);
               await page.waitForURL(origin + "/app");
               await expect(
@@ -310,6 +351,7 @@ export async function assertSignedInvitationBrowserJourneys(
                 origin,
                 "wasalx_session",
                 sessionKey,
+                phase,
               );
               assert.equal(session.subject, subject);
               assert.equal(session.tenantId, tenantId);
@@ -324,12 +366,14 @@ export async function assertSignedInvitationBrowserJourneys(
                   redemptions: 1,
                 },
               ]);
+              phase("read-acceptance-actor-audit");
               const actor = await admin.query(
                 "SELECT actor_id FROM audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='team.invitation_accepted'",
                 [tenantId, id],
               );
               assert.deepEqual(actor.rows, [{ actor_id: session.userId }]);
             } finally {
+              phase("close-acceptance-context");
               await context.close();
             }
           },
@@ -337,4 +381,5 @@ export async function assertSignedInvitationBrowserJourneys(
       }
     }
   }
+  phase("suite-complete");
 }
