@@ -213,12 +213,37 @@ test("group invite controls get the existing link and reveal its value only on r
     assert.ok(initial.includes(get) && !initial.includes(copy));
     const masked = render(value, false);
     assert.ok(masked.includes(copy) && !masked.includes(value));
-    assert.doesNotMatch(masked, /<a\b|<input\b/u);
+    assert.ok(!/<a\b|<input\b/u.test(masked));
     const visible = render(value, true);
-    assert.match(visible, /<input\b[^>]*dir="ltr"/u);
-    assert.ok(visible.includes("readOnly") && visible.includes(value));
-    assert.doesNotMatch(visible, /href=|type="submit"/u);
+    assert.ok(/<input\b[^>]*dir="ltr"/u.test(visible));
+    assert.ok(/\breadonly\b/iu.test(visible));
+    assert.ok(visible.includes(value));
+    assert.ok(!/href=|type="submit"/u.test(visible));
   }
+  const events = [];
+  const props = { t: key => englishTenantMessages[key], get: () => events.push("get"), copy: () => events.push("copy"),
+    toggle: () => events.push("toggle"), confirm: () => events.push("confirm") };
+  function buttons(element) {
+    if (!React.isValidElement(element)) return [];
+    if (element.type === "button") return [element];
+    return React.Children.toArray(element.props.children).flatMap(buttons);
+  }
+  const [get] = buttons(Actions({ ...props, link: null }));
+  const [copy, show, reset] = buttons(Actions({ ...props, link: value }));
+  assert.deepEqual(events, []);
+  get.props.onClick();
+  copy.props.onClick();
+  show.props.onClick();
+  reset.props.onClick({ currentTarget: { focus() { events.push("focus"); } } });
+  assert.deepEqual(events, ["get", "copy", "toggle", "focus", "confirm"]);
+});
+
+test("the signed-in group drawer gates invite controls separately from configuration writes", () => {
+  const groups = app.match(/<Groups\s[\s\S]*?\/>/u)?.[0] ?? "";
+  assert.match(groups, /key=\{inboxScope\}/u);
+  assert.match(groups, /canManageInvites=\{!isPrivateDemo && can\(role, "group:write"\) && shellValidationState === "ready" && !signingOut\}/u);
+  assert.match(app, /<GroupConfigurationDrawer\s+key=\{selectedGroupId\}/u);
+  assert.match(app, /canManageInvites && <GroupInvite groupId=\{groupId\}[^>]*\/>\}\s*<form\b/u);
 });
 
 test("group invite capability, retrieval and confirmed reset use the scoped no-store contract", async context => {
@@ -251,14 +276,18 @@ test("group invite capability, retrieval and confirmed reset use the scoped no-s
     const { url, options } = calls.at(-1);
     assert.equal(url, path + "/reset");
     assert.equal(options.method, "POST");
-    assert.equal(new Headers(options.headers).get("idempotency-key"), reset.key);
-    assert.equal(new Headers(options.headers).get("x-wasalx-csrf"), "fixture");
+    assert.ok(new Headers(options.headers).get("idempotency-key") === reset.key);
+    assert.ok(new Headers(options.headers).get("x-wasalx-csrf") === "fixture");
   }
-  for (status of [202, 403, 409, 503]) {
+  for (status of [202, 401, 403, 404, 409, 503]) {
     await assert.rejects(() => requestGroupInvite(id, signal, reset));
   }
   status = 200;
-  for (const invalid of [null, "", "javascript:void(0)", "https://user:pw@example.invalid/group"]) {
+  for (const receipt of [{ actionId: "", duplicate: true }, { actionId: "action-one", duplicate: "false" }]) {
+    result = { inviteLink: link, ...receipt };
+    await assert.rejects(() => requestGroupInvite(id, signal, reset));
+  }
+  for (const invalid of [null, "", "javascript:void(0)", "https://user:pw@example.invalid/group", "https://example.invalid/a\nb"]) {
     result = { inviteLink: invalid };
     await assert.rejects(() => requestGroupInvite(id, signal));
   }

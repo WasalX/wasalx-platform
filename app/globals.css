@@ -152,6 +152,9 @@ bdi{unicode-bidi:isolate}
 @keyframes group-skeleton{to{background-position-x:-220%}}
 .group-config-form{min-height:0;display:flex;flex:1;flex-direction:column;gap:var(--wx-space-3);overflow-y:auto;padding:var(--wx-space-4) var(--wx-space-4) 0}
 .group-config-form>*{flex-shrink:0}
+.group-config-fields{display:flex;flex-direction:column;gap:var(--wx-space-3)}
+.group-invite :is(button,input){min-block-size:44px}
+.group-invite .group-discard-confirm{position:static}
 .group-config-readonly{display:flex;align-items:center;gap:var(--wx-space-2);padding:var(--wx-space-3) var(--wx-space-3);border:1px solid var(--border);border-radius:var(--wx-radius-panel);background:var(--surface-2);color:var(--muted)}.group-config-readonly>span{display:grid;width:22px;height:22px;place-items:center;border-radius:50%;background:var(--accent-wash);color:var(--accent);font:650 var(--wx-font-size-1) var(--font-sans)}.group-config-readonly p{display:flex;flex-direction:column;gap:var(--wx-space-1);margin:0;font-size:var(--wx-font-size-1)}.group-config-readonly b{color:var(--text);font-size:var(--wx-font-size-1)}
 .group-config-feedback{flex:0 0 auto}.group-config-feedback>div{display:flex;flex-direction:column;gap:var(--wx-space-1)}.group-config-feedback>div p{margin:0}
 .group-config-section{flex:0 0 auto;overflow:hidden;border:1px solid var(--border);border-radius:var(--wx-radius-panel);background:var(--surface)}

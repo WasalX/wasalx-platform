@@ -1,6 +1,7 @@
 "use client";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { InlineConfirmation, ModalDialog } from "./ModalDialog";
+import { GroupInvite } from "./GroupInvite";
 import { useI18n, useRelativeClock } from "./I18nProvider";
 import { formatNumber, formatRelativeTime } from "../lib/i18n/format.ts";
 import { operatorFailureMessage, operatorLocalFailure, createLatestRequestFence } from "../lib/operator-ui.ts";
@@ -49,6 +50,7 @@ export function Groups({
   toggle,
   canToggle,
   canConfigure,
+  canManageInvites,
   mutationHeaders,
   onSaved,
   reload,
@@ -60,12 +62,15 @@ export function Groups({
   toggle: (id: string, enabled: boolean, expectedRevision:number) => void;
   canToggle: boolean;
   canConfigure: boolean;
+  canManageInvites: boolean;
   mutationHeaders: Record<string, string>;
   onSaved: () => void;
   reload: () => void;
 }) {
   const { locale, t } = useI18n();
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  // Keep unresolved reset keys across drawer closes within this signed-in workspace.
+  const inviteResetIntents = useRef(new Map<string, string>());
   const [groupStateOverrides, setGroupStateOverrides] = useState<Record<string, boolean>>({});
   // Bulk results are shown optimistically only until the reloaded rows carry the new state and revisions.
   const [overrideRows, setOverrideRows] = useState(rows);
@@ -300,7 +305,10 @@ export function Groups({
       </section>
       {selectedGroupId ? (
         <GroupConfigurationDrawer
+          key={selectedGroupId}
           groupId={selectedGroupId}
+          canManageInvites={canManageInvites}
+          inviteResetIntents={inviteResetIntents}
           close={() => setSelectedGroupId(null)}
           canConfigure={canConfigure}
           mutationHeaders={mutationHeaders}
@@ -546,12 +554,16 @@ function groupFormFromDetail(detail: GroupConfigurationDetail): GroupConfigurati
 
 function GroupConfigurationDrawer({
   groupId,
+  canManageInvites,
+  inviteResetIntents,
   close,
   canConfigure,
   mutationHeaders,
   onSaved,
 }: {
   groupId: string;
+  canManageInvites: boolean;
+  inviteResetIntents: RefObject<Map<string, string>>;
   close: () => void;
   canConfigure: boolean;
   mutationHeaders: Record<string, string>;
@@ -893,7 +905,9 @@ function GroupConfigurationDrawer({
         ) : !form || !detail ? (
           <Empty title={t("tenant.group.configuration.notFoundTitle")} body={t("tenant.group.configuration.notFoundBody")} />
         ) : (
-          <form className="group-config-form" onSubmit={save}>
+          <div className="group-config-form">
+            {canManageInvites && <GroupInvite groupId={groupId} mutationHeaders={mutationHeaders} resetIntents={inviteResetIntents} />}
+            <form className="group-config-fields" onSubmit={save}>
             {!canConfigure ? (
               <div className="group-config-readonly" role="status">
                 <span>i</span>
@@ -999,7 +1013,8 @@ function GroupConfigurationDrawer({
               <span aria-live="polite">{t(dirty ? "tenant.group.configuration.footer.unsaved" : saveSuccess ? "tenant.group.configuration.footer.saved" : "tenant.group.configuration.footer.clean")}</span>
               <div><button type="button" className="button secondary" onClick={requestClose}>{t("common.actions.close")}</button>{canConfigure ? <button type="submit" className="button primary" disabled={!bindingDirty || saving || saveBlocked}>{t(saving ? "tenant.group.configuration.footer.saving" : form.state === "ACTIVE" ? "tenant.group.configuration.footer.saveActivate" : "tenant.group.configuration.footer.save")}</button> : null}</div>
             </footer>
-          </form>
+            </form>
+          </div>
         )}
       </div>
     </ModalDialog>
