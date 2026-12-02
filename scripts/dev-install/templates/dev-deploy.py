@@ -214,24 +214,52 @@ class Deployment:
             record(path, {**candidate, "result": result, "observedAt": self.clock()})
         if result == "DEPLOYED":
             record(self.good, {"commit": candidate["commit"], "id": candidate["id"]})
-        self.retry.unlink(missing_ok=True)
+        counts = self.retry_counts()
+        if candidate["id"] in counts:
+            del counts[candidate["id"]]
+            record(self.retry, counts)
         if result != "RECOVERY_REQUIRED" and self.active.exists():
             self.active.unlink()
         print(result, flush=True)
 
-    def retry_pre_cutover(self, candidate):
-        previous = json.loads(self.retry.read_bytes()) if self.retry.exists() else {}
-        attempts = 0
-        if previous.get("id") == candidate["id"]:
-            attempts = previous["attempts"]
-            PULL["require"](
-                PULL["positive_int"](attempts) and attempts < PRE_CUTOVER_ATTEMPTS
+    def retry_counts(self):
+        counts = json.loads(self.retry.read_bytes()) if self.retry.exists() else {}
+        PULL["require"](isinstance(counts, dict))
+        if counts.keys() == {"id", "attempts"}:
+            PULL["require"](PULL["matches"](CANDIDATE_ID, counts["id"]))
+            counts = {counts["id"]: counts["attempts"]}
+        PULL["require"](
+            all(
+                PULL["matches"](CANDIDATE_ID, identifier)
+                and PULL["positive_int"](attempts)
+                and attempts < PRE_CUTOVER_ATTEMPTS
+                for identifier, attempts in counts.items()
             )
-        attempts += 1
+        )
+        return counts
+
+    def retry_pre_cutover(self, candidate):
+        counts = self.retry_counts()
+        attempts = counts.get(candidate["id"], 0) + 1
+        # Persist the outcome before updating the count or clearing the active install.
+        record(self.active, {**candidate, "preCutoverFailures": attempts})
+        self.complete_retry(candidate, attempts, counts)
+
+    def complete_retry(self, candidate, attempts, counts):
+        identifier = candidate["id"]
+        previous = counts.get(identifier, 0)
+        PULL["require"](
+            PULL["matches"](CANDIDATE_ID, identifier)
+            and PULL["positive_int"](attempts)
+            and attempts in (previous, previous + 1)
+            and attempts <= PRE_CUTOVER_ATTEMPTS
+        )
         if attempts == PRE_CUTOVER_ATTEMPTS:
             self.finish(candidate, "DEPLOY_FAILED")
         else:
-            record(self.retry, {"id": candidate["id"], "attempts": attempts})
+            if attempts != previous:
+                counts[identifier] = attempts
+                record(self.retry, counts)
             self.active.unlink()
             print("DEPLOY_FAILED", flush=True)
 
@@ -302,11 +330,15 @@ class Deployment:
             if prepare_only:
                 raise ValueError("deployment recovery is active")
             candidate = json.loads(self.active.read_bytes())
+            retry_recorded = "preCutoverFailures" in candidate
+            attempts = candidate.pop("preCutoverFailures", None)
             path = self.records / f"{candidate['id']}.json"
             if path.exists():
                 outcome = json.loads(path.read_bytes())["result"]
                 if outcome != "RECOVERY_REQUIRED":
                     self.finish(candidate, outcome)
+            elif retry_recorded:
+                self.complete_retry(candidate, attempts, self.retry_counts())
             else:
                 self.recover(candidate)
             return

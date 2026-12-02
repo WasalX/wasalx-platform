@@ -258,6 +258,8 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertFalse(self.receipt.exists(), "retry cleanup wrote a terminal receipt")
         recovery.assert_not_called()
         self.assertFalse(self.subject.active.exists())
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        self.assertFalse(self.receipt.exists(), "resuming counted the same failure twice")
         self.tick([self.module["PREPARED"], b"DEV_DEPLOY_HEALTHY"])
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOYED")
         self.assertEqual(json.loads(self.subject.good.read_bytes())["id"], self.identifier)
@@ -284,6 +286,30 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertTrue(self.receipt.is_file(), "interleaving reset the first retry count")
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED")
         self.assertFalse(other_receipt.exists())
+        with patch.object(self.api.json, "side_effect", next_attempt):
+            self.tick(retry)
+            self.assertFalse(other_receipt.exists())
+            self.tick(retry)
+        self.assertEqual(
+            json.loads(other_receipt.read_bytes())["result"], "DEPLOY_FAILED"
+        )
+
+    def test_saved_single_publication_count_keeps_its_budget(self):
+        self.module["record"](
+            self.state / "retry.json", {"id": self.identifier, "attempts": 2}
+        )
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED")
+
+    def test_in_flight_retry_still_recovers_with_a_saved_failure_count(self):
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        candidate = {"id": self.identifier, "commit": COMMIT, "previousCommit": MOVED}
+        self.module["record"](self.subject.active, candidate)
+        self.api.json.reset_mock()
+        recovered = self.tick([b"DEV_DEPLOY_UNCHANGED"])
+        recovered.assert_called_once_with("recover", candidate)
+        self.api.json.assert_not_called()
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED")
 
     def test_real_environment_admission_controls_native_dispatch(self):
         node = shutil.which("node")
