@@ -43,8 +43,13 @@ export async function verifyListPaging(options) {
       [
         "review queue",
         () =>
-          assertPages(members.review.toReversed(), 100, (reply, cursor) =>
-            review.list(f.request, undefined, cursor, undefined, reply),
+          assertPages(
+            members.review.toReversed(),
+            100,
+            (reply, cursor) =>
+              review.list(f.request, undefined, cursor, undefined, reply),
+            (row) => row.id,
+            (id) => `review-1.${id}`,
           ),
       ],
       [
@@ -161,7 +166,13 @@ async function assertWorkspaceDiscoveryBound(f) {
   );
 }
 
-async function assertPages(expected, limit, read, key = (row) => row.id) {
+async function assertPages(
+  expected,
+  limit,
+  read,
+  key = (row) => row.id,
+  cursorFor = (id) => id,
+) {
   const request = async (cursor) => {
     const headers = new Map();
     const items = await read(
@@ -174,7 +185,7 @@ async function assertPages(expected, limit, read, key = (row) => row.id) {
   assert.equal(first.items.length, limit, "first page uses its normal limit");
   assert.ok(first.next, "a full first page must link to the remaining item");
   assert.deepEqual(first.items, expected.slice(0, limit));
-  assert.equal(first.next, first.items.at(-1));
+  assert.equal(first.next, cursorFor(first.items.at(-1)));
   const last = await request(first.next);
   assert.deepEqual(last, { items: expected.slice(limit), next: undefined });
   assert.deepEqual(await request(last.items.at(-1)), {
