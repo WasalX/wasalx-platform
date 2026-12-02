@@ -71,12 +71,12 @@ export async function withSignedPlatformFixture(run) {
     assert.equal((await resources.admin.query("SELECT current_setting('fsync') || '|' || current_setting('synchronous_commit') || '|' || current_setting('full_page_writes') AS settings")).rows[0].settings, "off|off|off", "Disposable PostgreSQL durability settings must be effective");
     await seed(resources.admin);
 
+    const { publicKey: invitationKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     resources.identity = await IdentityServer.start();
     const controlPort = process.env.WASALX_E2E_CONTROL_PORT ?? await freePort();
     const portalPort = process.env.WASALX_E2E_PORTAL_PORT ?? await freePort();
     const controlOrigin = `http://127.0.0.1:${controlPort}`;
     const portalOrigin = `http://127.0.0.1:${portalPort}`;
-    const { publicKey: invitationKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     resources.control = start("control-api", process.execPath, ["services/control-api/dist/cli.js", "serve"], {
       NODE_ENV: "development", PORT: String(controlPort), DATABASE_URL: appUrl, DATABASE_POOL_SIZE: "4",
       INVITATION_TOKEN_ENCRYPTION_PUBLIC_KEY: invitationKey.export({ type: "spki", format: "der" }).toString("base64"),
