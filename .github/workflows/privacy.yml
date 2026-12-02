@@ -22,9 +22,8 @@ permissions:
 jobs:
   privacy-scan:
     concurrency:
-      group: wasalx-slot-${{ github.event_name == 'pull_request' && '07' || '03' }}
+      group: privacy-scan-${{ github.run_id }}
       cancel-in-progress: false
-      queue: max
     if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 1

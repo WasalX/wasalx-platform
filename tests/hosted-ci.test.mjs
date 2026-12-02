@@ -27,7 +27,7 @@ const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
 
-test("runner jobs outside deploy and release queue in the platform's 12 slots", async () => {
+test("platform runner jobs use fixed slots and privacy scans have a group per run", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const owners = new Map();
@@ -47,6 +47,13 @@ test("runner jobs outside deploy and release queue in the platform's 12 slots", 
         continue;
       }
       assert(job["runs-on"], name + " must be a runner job or a reusable workflow caller");
+      if (name === "privacy.yml:privacy-scan") {
+        assert.deepEqual(job.concurrency, {
+          group: "privacy-scan-${{ github.run_id }}",
+          "cancel-in-progress": false,
+        }, name + " must preserve each run's scan");
+        continue;
+      }
       assert(job.concurrency, name + " must have a job-level slot");
       const { queue, "cancel-in-progress": cancel } = job.concurrency;
       assert.equal(queue, "max", name);
