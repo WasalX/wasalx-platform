@@ -42,8 +42,8 @@ must still be configured.
 When admitting DEV review origins with `--dev-review-origin` and
 `--dev-review-identity-origin`, also set `WASALX_DEV_REVIEW_ORIGIN_SUFFIX` to the
 approved hostname suffix. Keep it set for subsequent stages and full stack
-verification using that DEV preimage. Both canonical HTTPS origins must match
-that literal suffix and share the same hostname, with distinct origins.
+verification using that DEV preimage. The origins must be distinct canonical
+HTTPS origins whose hostnames match that literal suffix.
 Missing or empty suffix configuration refuses review-origin admission.
 Supply both values privately; never commit operator hostnames or domains.
 
