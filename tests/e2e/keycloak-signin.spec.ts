@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 // Run against an isolated Keycloak realm, using synthetic credentials supplied privately.
 const base = process.env.WASALX_AUTH_TEST_ORIGIN;
@@ -243,26 +243,76 @@ test('native sign-in remains usable without appearance JavaScript', async ({ bro
   } finally { await context.close(); }
 });
 
+
+for (const locale of ['en', 'ar']) {
+  for (const width of [1440, 390]) {
+    test(`${locale} ${width}px: the native OTP form creates an identity session`, async ({ page, context }) => {
+      const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
+      const state = `otp-${locale}-${width}`;
+      const actor = fixtures[state];
+      await page.setViewportSize({ width, height: 900 });
+      const redirect = 'http://127.0.0.1:4173/';
+      const query = new URLSearchParams({
+        client_id: 'wasalx-portal', redirect_uri: redirect, response_type: 'code', scope: 'openid',
+        ui_locales: locale, prompt: 'login', acr_values: 'urn:wasalx:loa:2', state,
+        code_challenge: createHash('sha256').update(randomBytes(32)).digest('base64url'), code_challenge_method: 'S256',
+      });
+      await page.goto(base + '/realms/signin-review/protocol/openid-connect/auth?' + query);
+      await expect(page.locator('html')).toHaveAttribute('lang', locale);
+      await page.locator('#username').fill(actor.username);
+      await page.locator('#password').fill(actor.password);
+      await page.locator('#kc-login').click();
+      await expect(page.locator('#otp')).toBeVisible();
+      // An isolated counter credential makes the same native form deterministic at both widths.
+      const counter = Buffer.alloc(8);
+      counter.writeBigUInt64BE(BigInt(actor.counter));
+      const mac = createHmac('sha256', actor.secret).update(counter).digest();
+      const offset = mac.at(-1)! & 15;
+      const value = new DataView(mac.buffer, mac.byteOffset, mac.byteLength).getUint32(offset);
+      const otp = String((value & 0x7fffffff) % 1_000_000).padStart(6, '0');
+      await page.locator('#otp').fill(otp);
+      await page.locator('#kc-login').click();
+      await page.waitForURL(url => url.origin === new URL(redirect).origin && url.searchParams.get('state') === state && url.searchParams.has('code'));
+      expect((await context.cookies(base)).some(cookie => cookie.name === 'KEYCLOAK_SESSION')).toBe(true);
+    });
+  }
+}
+
 test('native password recovery delivers one reset link and signs in with the new password', async ({ page }) => {
+  await assertRecovery(page, 'en', 1440, 'recovery');
+});
+
+for (const [locale, width] of [['en', 390], ['ar', 1440], ['ar', 390]] as const) {
+  test('native password recovery delivers one reset link in ' + locale + ' at ' + width + 'px', async ({ page }) => {
+    await assertRecovery(page, locale, width, 'recovery-' + locale + '-' + width);
+  });
+}
+
+async function assertRecovery(page: Page, locale: 'en' | 'ar', width: number, fixture: string) {
+  await page.setViewportSize({ width, height: 900 });
   const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
-  const actor = fixtures.recovery;
+  const actor = fixtures[fixture];
+  const completed = fixture + '-completed-signin';
   const recipient = actor.username + '@example.test';
   const callback = 'http://127.0.0.1:4173/';
   const authorize = (state: string) => {
     const challenge = createHash('sha256').update(randomBytes(32)).digest('base64url');
     const query = new URLSearchParams({ client_id: 'wasalx-portal', redirect_uri: callback, response_type: 'code',
-      scope: 'openid', ui_locales: 'en', code_challenge: challenge, code_challenge_method: 'S256', prompt: 'login', state });
+      scope: 'openid', ui_locales: locale, code_challenge: challenge, code_challenge_method: 'S256', prompt: 'login', state });
     return base + '/realms/signin-review/protocol/openid-connect/auth?' + query;
   };
 
-  await page.goto(authorize('recovery-request'));
-  await page.getByRole('link', { name: 'Forgot password?', exact: true }).click();
+  await page.goto(authorize(fixture + '-request'));
+  await expect(page.locator('html')).toHaveAttribute('lang', locale);
+  if (locale === 'en') await page.getByRole('link', { name: 'Forgot password?', exact: true }).click();
+  else await page.getByRole('link', { name: 'نسيت كلمة المرور؟', exact: true }).click();
   await page.locator('#username').fill(actor.username);
   await page.locator('#kc-reset-password-form #kc-form-buttons').click();
-  await expect(page.getByText('If this account is eligible for recovery and delivery succeeds, reset instructions will arrive shortly.', { exact: true })).toBeVisible();
+  if (locale === 'en') await expect(page.getByText('If this account is eligible for recovery and delivery succeeds, reset instructions will arrive shortly.', { exact: true })).toBeVisible();
+  else await expect(page.getByText('إذا كان الحساب مؤهلاً للاستعادة ونجح الإرسال، فستصل تعليمات إعادة التعيين قريباً.', { exact: true })).toBeVisible();
 
   const mail = await readFile(process.env.WASALX_AUTH_TEST_RECOVERY_MAIL!, 'utf8');
-  const accepted = mail.trim().split('\n').map(line => JSON.parse(line)).filter(row => row.type === 'accepted');
+  const accepted = mail.trim().split('\n').map(line => JSON.parse(line)).filter(row => row.type === 'accepted' && row.recipients.includes(recipient));
   expect(accepted.map(row => row.recipients)).toEqual([[recipient]]);
   const raw: string = Buffer.from(accepted[0].bytesBase64, 'base64').toString('utf8');
   const plain = raw.split(/\r?\n--/u).find(part => /^Content-Type: text\/plain\b/imu.test(part));
@@ -286,14 +336,15 @@ test('native password recovery delivers one reset link and signs in with the new
   await expect(page.locator('#password-new')).toHaveCount(0);
 
   await page.context().clearCookies();
-  await page.goto(authorize('recovery-completed-signin'));
+  await page.goto(authorize(completed));
   await page.locator('#username').fill(actor.username);
   await page.locator('#password').fill(password);
   const authorization = page.waitForResponse(response => {
     const url = new URL(response.url());
     return url.origin === new URL(callback).origin && url.searchParams.has('code')
-      && url.searchParams.get('state') === 'recovery-completed-signin';
+      && url.searchParams.get('state') === completed;
   });
   await page.locator('#kc-login').click();
   expect((await authorization).status()).toBe(200);
-});
+  expect((await page.context().cookies(base)).some(cookie => cookie.name === 'KEYCLOAK_SESSION')).toBe(true);
+}
