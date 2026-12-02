@@ -23,6 +23,7 @@ import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fi
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
+import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
@@ -450,6 +451,8 @@ registerConnectionRecoveryJourneys("ar", role, open, (page, path, status) =>
 registerConnectionAccessJourneys("ar", role, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
+
+registerGroupInviteJourneys("ar", role, open);
 
 registerSliceOneInboxJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
 registerSliceThreeAccessJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
