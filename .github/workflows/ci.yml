@@ -14,8 +14,6 @@ jobs:
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
-    env:
-      WASALX_TEST_COMPOSE: ${{ runner.temp }}/docker-compose-2.40.3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -28,6 +26,7 @@ jobs:
       - name: Verify unfixed startup and route regressions fail
         shell: bash
         run: |
+          export WASALX_TEST_COMPOSE="$RUNNER_TEMP/docker-compose-2.40.3"
           test "$(git rev-parse HEAD)" = 8977f6117a4f8f4b4011b675dac4da646a629fcf
           bash scripts/release/fetch-verified-asset.sh 'https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64' "$WASALX_TEST_COMPOSE" dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
           chmod +x "$WASALX_TEST_COMPOSE"
@@ -49,6 +48,7 @@ jobs:
       - name: Verify the corrected sandbox on current main
         shell: bash
         run: |
+          export WASALX_TEST_COMPOSE="$RUNNER_TEMP/docker-compose-2.40.3"
           test "$(git rev-parse HEAD)" = b2fe59b5d295c3378558e256c492d4fc28706941
           test "$(git cat-file -p HEAD | sed -n '3s/^parent //p')" = 38d021dc7ffadb1bf4f2d85a6ad3fb68c0c615bb
           node --test scripts/dev-install/test-container-sandbox.mjs
