@@ -17,7 +17,7 @@ concurrency:
 jobs:
   compatibility:
     concurrency:
-      group: wasalx-slot-${{ fromJSON('["10","11"]')[strategy.job-index] || '11' }}
+      group: wasalx-slot-${{ github.event_name == 'pull_request' && (fromJSON('["08","09"]')[strategy.job-index] || '09') || (fromJSON('["10","11"]')[strategy.job-index] || '11') }}
       cancel-in-progress: false
       queue: max
     name: Zammad compatibility (${{ matrix.part }})
@@ -91,7 +91,7 @@ jobs:
 
   source-checks:
     concurrency:
-      group: wasalx-slot-03
+      group: wasalx-slot-${{ github.event_name == 'pull_request' && '07' || '03' }}
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-24.04

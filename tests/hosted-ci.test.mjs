@@ -32,6 +32,12 @@ test("runner jobs outside deploy and release queue in the platform's 12 slots", 
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const owners = new Map();
   const workflows = new Map(await Promise.all(files.map(async file => [file, parse(await read(join(directory, file)))])));
+  const ci = workflows.get("ci.yml").jobs;
+  const queueWorkflows = new Set(["ci.yml", ...Object.values(ci)
+    .filter(job => job !== ci.publish && job.uses?.startsWith("./.github/workflows/"))
+    .map(job => posix.basename(job.uses))]);
+  const otherCiJobs = new Set(["ci.yml:full-unit", "ci.yml:seed-caches", "ci.yml:seed-zammad-cache"]);
+  const prSlots = /^wasalx-slot-0[7-9]$/u;
   for (const [file, workflow] of workflows) {
     for (const [id, job] of Object.entries(workflow.jobs)) {
       const name = file + ":" + id;
@@ -45,11 +51,24 @@ test("runner jobs outside deploy and release queue in the platform's 12 slots", 
       const { queue, "cancel-in-progress": cancel } = job.concurrency;
       assert.equal(queue, "max", name);
       assert.equal(cancel, false, name);
-      const assigned = jobSlots(job);
+      const sharesQueue = queueWorkflows.has(file) && !otherCiJobs.has(name);
+      if (sharesQueue || (Object.hasOwn(workflow.on, "pull_request") && !otherCiJobs.has(name))) {
+        const assigned = jobSlots(job, "pull_request");
+        assert(assigned.length, name + " must have a PR slot");
+        for (const slot of assigned) {
+          assert.match(slot, prSlots, name + " uses a slot reserved from PR traffic: " + slot);
+        }
+      }
+      const assigned = jobSlots(job, "push");
       assert(assigned.length, name + " must use a fixed slot or a bounded matrix slot list");
       for (const slot of new Set(assigned)) {
         assert.match(slot, /^(?:wasalx-slot-(?:0[1-9]|1[01])|release-main)$/u, name + " uses out-of-range slot " + slot);
         owners.set(slot, [...(owners.get(slot) ?? []), name]);
+      }
+      if (sharesQueue) {
+        for (const slot of jobSlots(job, "merge_group")) {
+          assert.doesNotMatch(slot, prSlots, name + " can be blocked by PR traffic on " + slot);
+        }
       }
     }
   }
@@ -68,12 +87,15 @@ test("runner jobs outside deploy and release queue in the platform's 12 slots", 
   }
 });
 
-test("CodeQL languages use five existing platform slots", async () => {
+test("CodeQL languages use three PR slots and five existing push slots", async () => {
   const { jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
   assert.deepEqual(analyze.strategy.matrix.language, [
     "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
   ]);
-  assert.deepEqual(jobSlots(analyze), [
+  assert.deepEqual(jobSlots(analyze, "pull_request"), [
+    "wasalx-slot-07", "wasalx-slot-08", "wasalx-slot-09", "wasalx-slot-07", "wasalx-slot-08", "wasalx-slot-08",
+  ]);
+  assert.deepEqual(jobSlots(analyze, "push"), [
     "wasalx-slot-05", "wasalx-slot-06", "wasalx-slot-09", "wasalx-slot-07", "wasalx-slot-08", "wasalx-slot-08",
   ]);
   const { codeql } = JSON.parse(await read(".github/ci-timings.json"));
@@ -84,7 +106,7 @@ test("the measured merge group replays within the 60-minute queue deadline", () 
   const { run, runnerSeconds, gates: [one, two] } = mergeGroupReplay();
   assert.deepEqual([one.length, two.length], [1, 2]);
   assert.equal(runnerSeconds, 10640);
-  assert(one[0] > 0 && one[0] < 3600, "Depth 1 ci-gate finishes after " + one[0] + " seconds");
+  assert(one[0] > 0 && one[0] <= 2700, "Depth 1 ci-gate leaves less than 15 minutes before the deadline: " + one[0] + " seconds");
   assert(one[0] <= Math.max(...two));
   assert(Math.max(...two) < 3600, "ci-gate finishes after " + Math.max(...two) + " seconds");
   console.log("Merge-group slot replay", JSON.stringify({ run, depth1Seconds: one, depth2Seconds: two }));

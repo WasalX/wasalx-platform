@@ -17,7 +17,7 @@ concurrency:
 jobs:
   analyze:
     concurrency:
-      group: wasalx-slot-${{ fromJSON('["05","06","09","07","08"]')[strategy.job-index] || '08' }}
+      group: wasalx-slot-${{ github.event_name == 'pull_request' && (fromJSON('["07","08","09","07","08"]')[strategy.job-index] || '08') || (fromJSON('["05","06","09","07","08"]')[strategy.job-index] || '08') }}
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-24.04

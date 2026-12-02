@@ -22,7 +22,7 @@ permissions:
 jobs:
   privacy-scan:
     concurrency:
-      group: wasalx-slot-03
+      group: wasalx-slot-${{ github.event_name == 'pull_request' && '07' || '03' }}
       cancel-in-progress: false
       queue: max
     if: github.event_name != 'push' || !github.event.deleted

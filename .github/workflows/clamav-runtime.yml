@@ -19,7 +19,7 @@ concurrency:
 jobs:
   clamav-runtime:
     concurrency:
-      group: wasalx-slot-05
+      group: wasalx-slot-08
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-24.04

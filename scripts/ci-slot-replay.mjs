@@ -10,13 +10,24 @@ const observed = new URL(
 const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
 const needs = (job) => [job.needs ?? []].flat();
 
-export function jobSlots(job) {
+export function jobSlots(job, event = "merge_group") {
   const group = job.concurrency?.group;
   if (typeof group !== "string") return [];
   if (/^(?:wasalx-slot-\d{2}|release-main)$/u.test(group)) return [group];
+  let expression = /^wasalx-slot-\$\{\{ (.+) \}\}$/u.exec(group)?.[1];
+  if (!expression) return [];
+  const eventSlots =
+    /^github\.event_name == 'pull_request' && ('\d{2}'|\(.+\)) \|\| ('\d{2}'|\(.+\))$/u.exec(
+      expression,
+    );
+  if (eventSlots) {
+    const selected = eventSlots[event === "pull_request" ? 1 : 2];
+    expression = selected.slice(1, -1);
+    if (selected.startsWith("'")) return ["wasalx-slot-" + expression];
+  }
   const matrix =
-    /^wasalx-slot-\$\{\{ fromJSON\('(\["\d{2}"(?:,"\d{2}")*\])'\)\[strategy\.job-index\] \|\| '(\d{2})' \}\}$/u.exec(
-      group,
+    /^fromJSON\('(\["\d{2}"(?:,"\d{2}")*\])'\)\[strategy\.job-index\] \|\| '(\d{2})'$/u.exec(
+      expression,
     );
   if (!matrix || !job.strategy?.matrix) return [];
   return [...JSON.parse(matrix[1]), matrix[2]].map(
