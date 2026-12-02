@@ -1449,6 +1449,20 @@ async function assertWorkspacePaging(resources, origin) {
       rest.workspaces.map((item) => item.id).filter((id) => id !== lateTenant),
     );
 
+    const boundary = first.workspaces.at(-1).id;
+    await withFixtureTenant(admin, boundary, () => admin.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
+      [boundary, userId],
+    ));
+    await read(first.next, 409);
+    const restarted = await read();
+    assert.ok(restarted.next);
+    const restartedRest = await read(restarted.next);
+    assert.deepEqual(
+      [...restarted.workspaces, ...restartedRest.workspaces].map((item) => item.id),
+      [tenantA, ...tenantIds.filter((id) => id !== boundary && id !== lateTenant), tenantB],
+    );
+
     await withFixtureTenant(admin, tenantA, () => admin.query(
       "UPDATE tenant_memberships SET role='supervisor' WHERE tenant_id=$1 AND user_id=$2",
       [tenantA, userId],
@@ -1461,8 +1475,8 @@ async function assertWorkspacePaging(resources, origin) {
       [tenantA, userId],
     ));
     await read(undefined, 403);
-    await read(first.next, 403);
-    console.log("Signed workspace discovery passed: bounded pages, current role and revocation");
+    await read(restarted.next, 403);
+    console.log("Signed workspace discovery passed: bounded pages, restart, current role and revocation");
   } finally {
     await context.close();
   }

@@ -190,6 +190,42 @@ async function assertWorkspaceDiscoveryBound(f) {
   );
   await assert.rejects(() => read(invalidCursor), isBadRequest);
 
+  const limitedUser = randomUUID();
+  const limitedSubject = "paging-revoked-" + limitedUser;
+  const boundary = tenants[99];
+  await f.admin.query(
+    "INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,$2,'revoked@example.test','Former member')",
+    [limitedUser, limitedSubject],
+  );
+  await withFixtureTenant(f.admin, boundary, () =>
+    f.admin.query(
+      "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'auditor')",
+      [boundary, limitedUser],
+    ),
+  );
+  assert.deepEqual(await read(first.next, undefined, limitedSubject), {
+    ids: [],
+    next: undefined,
+  });
+  await withFixtureTenant(f.admin, boundary, () =>
+    f.admin.query(
+      "UPDATE tenant_memberships SET state='SUSPENDED' WHERE tenant_id=$1 AND user_id=$2",
+      [boundary, limitedUser],
+    ),
+  );
+  await assert.rejects(
+    () => read(first.next, undefined, limitedSubject),
+    (error) => error.getStatus?.() === 403,
+    "an existing account without an eligible membership cannot page discovery",
+  );
+
+  await f.admin.query("UPDATE tenants SET name='Renamed workspace' WHERE id=$1", [boundary]);
+  await assert.rejects(
+    () => read(first.next),
+    (error) => error.getStatus?.() === 409,
+    "a renamed boundary requires an explicit restart",
+  );
+
   await f.admin.query(
     `UPDATE tenants SET name=repeat(chr(30028), 600), slug='paging-'||id||repeat(chr(30028), 300)
      WHERE id=ANY($1::uuid[])`,
