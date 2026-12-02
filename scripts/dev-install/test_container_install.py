@@ -359,6 +359,16 @@ class ContainerInstallerTest(unittest.TestCase):
             json.loads(line) for line in (self.root / "calls").read_text().splitlines()
         ]
 
+    def test_prepare_accepts_distinct_https_hosts_on_default_port(self):
+        env = self.root / "deploy/dev.env"
+        env.write_text(
+            env.read_text()
+            .replace("dev.example.test:13000", "app.example.test")
+            .replace("dev.example.test:13001", "identity.example.test")
+        )
+        work, _ = self.make_candidate(1, "a" * 40)
+        self.expect("prepare", work, "PREPARED")
+
     def test_install_pin_health_and_keep_two_snapshots(self):
         work = self.fixtures()
         for revision in ("a", "b"):
