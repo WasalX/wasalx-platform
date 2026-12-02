@@ -154,7 +154,7 @@ class MainDeploymentTests(unittest.TestCase):
                 "status": "ahead",
                 "base_commit": {"sha": COMMIT, "commit": {"tree": {"sha": TREE}}},
             }
-        if path == "/actions/runs/12/attempts/3/jobs?per_page=100":
+        if path == f"/actions/runs/12/attempts/{self.run['run_attempt']}/jobs?per_page=100":
             return {
                 "jobs": [
                     {
@@ -270,14 +270,7 @@ class MainDeploymentTests(unittest.TestCase):
             self.tick(retry)
         self.assertFalse(self.receipt.exists())
 
-        def next_attempt(path):
-            if path == self.module["RUNS"]:
-                return {"workflow_runs": [dict(self.run, run_attempt=4)]}
-            if path == "/actions/runs/12/attempts/4/jobs?per_page=100":
-                return self.api_result("/actions/runs/12/attempts/3/jobs?per_page=100")
-            return self.api_result(path)
-
-        with patch.object(self.api.json, "side_effect", next_attempt):
+        with patch.dict(self.run, run_attempt=4):
             self.tick(retry)
         other_receipt = self.receipt.with_name(f"{COMMIT}-12-4.json")
         self.assertFalse(other_receipt.exists())
@@ -286,7 +279,7 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertTrue(self.receipt.is_file(), "interleaving reset the first retry count")
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED")
         self.assertFalse(other_receipt.exists())
-        with patch.object(self.api.json, "side_effect", next_attempt):
+        with patch.dict(self.run, run_attempt=4):
             self.tick(retry)
             self.assertFalse(other_receipt.exists())
             self.tick(retry)
