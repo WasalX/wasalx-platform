@@ -2018,6 +2018,15 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ]),
       failure: "comments",
     }],
+    ...[false, true].map(queue => [
+      "unchanged Python chained return guards need no review" + (queue ? " in queue" : " on PR"), {
+        ...pythonChange([
+          "     if node:", "         return", "     elif ready:",
+          "+        prepare()", "         return", "     " + skipTest,
+        ]),
+        queue, failure: "comments",
+      },
+    ]),
     ["unchanged Playwright markers and a fail method reference need no review", {
       files: [testHunk([
         " test.fixme(!ready);", " test.fail(knownIssue);", " const annotate = test.fail;", "+assert.ok(result);",
@@ -2052,6 +2061,10 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["Python raise of unittest.case.SkipTest added", pythonChange(["+    raise unittest.case.SkipTest"])],
       ["Python early return before a skip removed", pythonChange([
         "-    if node: return", "     " + skipTest,
+      ])],
+      ["Python chained return guard changed before a skip", pythonChange([
+        "     if node:", "         return", "-    elif ready:", "+    elif cached:",
+        "         return", "     " + skipTest,
       ])],
       ["Python ternary skip guard removed", pythonChange([
         "-    " + skipTest + " if not node else None", "+    " + skipTest,
