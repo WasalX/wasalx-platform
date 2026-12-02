@@ -1357,7 +1357,7 @@ test("CI gates integration and infrastructure and runs portal integration files 
   assert(gate.needs.includes("privacy"));
   assert(!on.pull_request.types.includes("edited"));
   const metadataWorkflow = parse(await read(".github/workflows/privacy.yml"));
-  assert.deepEqual(metadataWorkflow.on.pull_request.types, ["edited"]);
+  assert(metadataWorkflow.on.pull_request.types.includes("edited"));
   assert.deepEqual(metadataWorkflow.concurrency, {
     group: "privacy-${{ github.run_id }}",
     "cancel-in-progress": false,
@@ -1392,7 +1392,7 @@ test("privacy screens every PR event even when its CI run is superseded", async 
 test("privacy CI enforces the PR opener rule with redacted output", async (t) => {
   const metadata = parse(await read(".github/workflows/privacy.yml"));
   assert(Object.hasOwn(metadata.on, "workflow_call"));
-  assert.deepEqual(metadata.on.pull_request.types, ["edited"]);
+  assert(metadata.on.pull_request.types.includes("edited"));
   const { steps } = metadata.jobs["privacy-scan"];
   const check = steps.find(step => step.name === "Require an allowed pull request opener");
   assert(check);

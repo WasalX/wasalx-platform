@@ -3,7 +3,8 @@ name: privacy
 on:
   workflow_call:
   pull_request:
-    types: [edited]
+    # Ordinary PR events need their own scan even when ci.yml is superseded.
+    types: [opened, synchronize, reopened, edited]
   issues:
     types: [opened, edited, reopened]
   push:
