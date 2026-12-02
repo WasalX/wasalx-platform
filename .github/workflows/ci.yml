@@ -318,6 +318,8 @@ jobs:
 
           "${lint[@]}"
           echo 'Workflow lint passed with zero findings.'
+      - name: Check pinned pnpm bootstrap
+        run: bash tests/ci-pnpm-bootstrap.test.sh
 
   storybook:
     concurrency:
