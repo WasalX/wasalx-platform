@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 // Run against an isolated Keycloak realm, using synthetic credentials supplied privately.
 const base = process.env.WASALX_AUTH_TEST_ORIGIN;
 if (base && !['127.0.0.1', 'localhost'].includes(new URL(base).hostname)) throw new Error('Use an isolated local identity runtime.');
+const callbackUrl = new URL('http://127.0.0.1:4173/');
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 test.skip(!base || !process.env.WASALX_AUTH_TEST_FIXTURES, 'An isolated native identity runtime is required.');
 
@@ -17,7 +18,7 @@ for (const locale of ['en', 'ar']) {
     page.on('pageerror', error => problems.push(error.message));
     page.on('console', message => { if (/Content Security Policy|Refused to/.test(message.text())) problems.push(message.text()); });
     const challenge = createHash('sha256').update(randomBytes(32)).digest('base64url');
-    const query = new URLSearchParams({ client_id: 'wasalx-portal', redirect_uri: 'http://127.0.0.1:4173/', response_type: 'code', scope: 'openid', ui_locales: locale, code_challenge: challenge, code_challenge_method: 'S256', acr_values: 'urn:wasalx:loa:2', prompt: 'login' });
+    const query = new URLSearchParams({ client_id: 'wasalx-portal', redirect_uri: callbackUrl.href, response_type: 'code', scope: 'openid', ui_locales: locale, code_challenge: challenge, code_challenge_method: 'S256', acr_values: 'urn:wasalx:loa:2', prompt: 'login' });
     const url = `${base}/realms/signin-review/protocol/openid-connect/auth?${query}`;
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto(url);
@@ -223,7 +224,7 @@ for (const locale of ['en', 'ar']) {
     // Never retain the synthetic factor or an authorization code in a report.
     await page.locator('#otp').fill(otpAt(Math.floor(Date.now() / 30_000)));
     await page.locator('#kc-login').click();
-    await page.waitForURL(u => u.origin === 'http://127.0.0.1:4173' && u.searchParams.has('code'));
+    await page.waitForURL(u => isCallback(u) && u.searchParams.has('code'));
     expect(problems).toEqual([]);
   });
 }
@@ -233,7 +234,7 @@ test('native sign-in remains usable without appearance JavaScript', async ({ bro
   try {
     const page = await context.newPage();
     const challenge = createHash('sha256').update(randomBytes(32)).digest('base64url');
-    const query = new URLSearchParams({ client_id: 'wasalx-portal', redirect_uri: 'http://127.0.0.1:4173/', response_type: 'code', scope: 'openid', code_challenge: challenge, code_challenge_method: 'S256' });
+    const query = new URLSearchParams({ client_id: 'wasalx-portal', redirect_uri: callbackUrl.href, response_type: 'code', scope: 'openid', code_challenge: challenge, code_challenge_method: 'S256' });
     await page.goto(`${base}/realms/signin-review/protocol/openid-connect/auth?${query}`);
     await expect(page.locator('#username')).toBeVisible();
     await expect(page.locator('#password')).toBeVisible();
@@ -250,12 +251,21 @@ for (const locale of ['en', 'ar']) {
       const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
       const state = `otp-${locale}-${width}`;
       const actor = fixtures[state];
+      if (locale === 'en' && width === 1440) {
+        await test.step('Reject an authorization response on an unregistered path', async () => {
+          const offPath = new URL('/unregistered-callback?code=synthetic', callbackUrl);
+          offPath.searchParams.set('state', state);
+          expect(isCallback(offPath)).toBe(false);
+          const rejected = await page.request.get(offPath.href, { maxRedirects: 0, timeout: 10_000 });
+          expect(rejected.status()).toBe(404);
+        });
+      }
       await page.setViewportSize({ width, height: 900 });
-      const redirect = 'http://127.0.0.1:4173/';
+      const verifier = randomBytes(32).toString('base64url');
       const query = new URLSearchParams({
-        client_id: 'wasalx-portal', redirect_uri: redirect, response_type: 'code', scope: 'openid',
+        client_id: 'wasalx-portal', redirect_uri: callbackUrl.href, response_type: 'code', scope: 'openid',
         ui_locales: locale, prompt: 'login', acr_values: 'urn:wasalx:loa:2', state,
-        code_challenge: createHash('sha256').update(randomBytes(32)).digest('base64url'), code_challenge_method: 'S256',
+        code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
       });
       await page.goto(base + '/realms/signin-review/protocol/openid-connect/auth?' + query);
       await expect(page.locator('html')).toHaveAttribute('lang', locale);
@@ -272,8 +282,10 @@ for (const locale of ['en', 'ar']) {
       const otp = String((value & 0x7fffffff) % 1_000_000).padStart(6, '0');
       await page.locator('#otp').fill(otp);
       await page.locator('#kc-login').click();
-      await page.waitForURL(url => url.origin === new URL(redirect).origin && url.searchParams.get('state') === state && url.searchParams.has('code'));
-      expect(new URL(page.url()).searchParams.has('session_state')).toBe(true);
+      await page.waitForURL(url => isCallback(url) && url.searchParams.get('state') === state && url.searchParams.has('code'));
+      const callback = new URL(page.url());
+      expect(callback.searchParams.has('session_state')).toBe(true);
+      await assertUsableSession(callback, verifier, actor.id, fixtures.en.id);
     });
   }
 }
@@ -294,15 +306,14 @@ async function assertRecovery(page: Page, locale: 'en' | 'ar', width: number, fi
   const actor = fixtures[fixture];
   const completed = fixture + '-completed-signin';
   const recipient = actor.username + '@example.test';
-  const callback = 'http://127.0.0.1:4173/';
-  const authorize = (state: string) => {
-    const challenge = createHash('sha256').update(randomBytes(32)).digest('base64url');
-    const query = new URLSearchParams({ client_id: 'wasalx-portal', redirect_uri: callback, response_type: 'code',
+  const authorize = (state: string, verifier: string) => {
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const query = new URLSearchParams({ client_id: 'wasalx-portal', redirect_uri: callbackUrl.href, response_type: 'code',
       scope: 'openid', ui_locales: locale, code_challenge: challenge, code_challenge_method: 'S256', prompt: 'login', state });
     return base + '/realms/signin-review/protocol/openid-connect/auth?' + query;
   };
 
-  await page.goto(authorize(fixture + '-request'));
+  await page.goto(authorize(fixture + '-request', randomBytes(32).toString('base64url')));
   await expect(page.locator('html')).toHaveAttribute('lang', locale);
   if (locale === 'en') await page.getByRole('link', { name: 'Forgot password?', exact: true }).click();
   else await page.getByRole('link', { name: 'نسيت كلمة المرور؟', exact: true }).click();
@@ -336,15 +347,47 @@ async function assertRecovery(page: Page, locale: 'en' | 'ar', width: number, fi
   await expect(page.locator('#password-new')).toHaveCount(0);
 
   await page.context().clearCookies();
-  await page.goto(authorize(completed));
+  const verifier = randomBytes(32).toString('base64url');
+  await page.goto(authorize(completed, verifier));
   await page.locator('#username').fill(actor.username);
   await page.locator('#password').fill(password);
   const authorization = page.waitForResponse(response => {
     const url = new URL(response.url());
-    return url.origin === new URL(callback).origin && url.searchParams.has('code')
+    return isCallback(url) && url.searchParams.has('code')
       && url.searchParams.get('state') === completed;
   });
   await page.locator('#kc-login').click();
-  expect((await authorization).status()).toBe(200);
-  expect(new URL((await authorization).url()).searchParams.has('session_state')).toBe(true);
+  const response = await authorization;
+  expect(response.status()).toBe(200);
+  const callback = new URL(response.url());
+  expect(callback.searchParams.has('session_state')).toBe(true);
+  await assertUsableSession(callback, verifier, actor.id, fixtures.en.id);
+}
+
+function isCallback(url: URL) {
+  return url.origin === callbackUrl.origin && url.pathname === callbackUrl.pathname;
+}
+
+async function assertUsableSession(callback: URL, verifier: string, actorId: unknown, otherActorId: unknown) {
+  const protocol = base + '/realms/signin-review/protocol/openid-connect/';
+  const code = callback.searchParams.get('code');
+  if (!code) throw new Error('No authorization code in the registered callback');
+  const response = await fetch(protocol + 'token', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+    body: new URLSearchParams({ grant_type: 'authorization_code', client_id: 'wasalx-portal',
+      redirect_uri: callbackUrl.href, code, code_verifier: verifier }),
+  });
+  expect(response.status, 'the signed-in client can exchange its code').toBe(200);
+  const { access_token } = await response.json() as { access_token?: unknown };
+  const accessToken = typeof access_token === 'string' ? access_token : '';
+  expect(accessToken.length > 0, 'token exchange issued an access token').toBe(true);
+  const profile = await fetch(protocol + 'userinfo', {
+    headers: { authorization: 'Bearer ' + accessToken }, redirect: 'error', signal: AbortSignal.timeout(10_000),
+  });
+  expect(profile.status, 'the identity session can read its profile').toBe(200);
+  const { sub } = await profile.json() as { sub?: unknown };
+  const matchesActor = (id: unknown) => typeof id === 'string' && id === sub;
+  expect(matchesActor(actorId), 'the active session belongs to the fixture actor').toBe(true);
+  expect(typeof otherActorId === 'string' && !matchesActor(otherActorId),
+    'the active session does not belong to the other fixture actor').toBe(true);
 }

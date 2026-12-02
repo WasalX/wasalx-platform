@@ -17,6 +17,7 @@ const image = process.argv[2];
 assert.match(image, /^wasalx\/ci-keycloak:[0-9]+-[0-9]+$/u);
 const container = image.replace("wasalx/ci-keycloak:", "wasalx-ci-keycloak-");
 const callbackOrigin = "http://127.0.0.1:4173";
+const callbackUrl = new URL("/", callbackOrigin);
 const realmName = "signin-review";
 const identityOrigin = "http://127.0.0.1:4174";
 const recoveryCases = new Map([["recovery", "en"], ["recovery-en-390", "en"], ["recovery-ar-1440", "ar"], ["recovery-ar-390", "ar"]]);
@@ -29,8 +30,9 @@ const callbacks = new Map();
 const callbackSessions = new Map();
 let evidenceCheck;
 const callback = createServer((request, response) => {
-  const params = new URL(request.url, callbackOrigin).searchParams;
-  if (request.method !== "GET" || !params.has("code")) {
+  const url = new URL(request.url, callbackOrigin);
+  const params = url.searchParams;
+  if (request.method !== "GET" || url.origin !== callbackUrl.origin || url.pathname !== callbackUrl.pathname || !params.has("code")) {
     response.writeHead(404).end();
     return;
   }
@@ -163,7 +165,7 @@ try {
   await once(smtp, "listening");
   realm.smtpServer = { host: "127.0.0.1", port: String(smtp.address().port), from: "identity@example.test",
     auth: "false", starttls: "false", ssl: "false" };
-  realm.clients = [{ ...client, redirectUris: [callbackOrigin + "/"], webOrigins: [callbackOrigin],
+  realm.clients = [{ ...client, redirectUris: [callbackUrl.href], webOrigins: [callbackOrigin],
     attributes: { "pkce.code.challenge.method": client.attributes["pkce.code.challenge.method"] } }];
   const actors = Object.fromEntries(["en", "ar"].map(locale => [locale, {
     username: "signin-" + locale,
