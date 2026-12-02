@@ -100,6 +100,31 @@ test("a current merge-group replay rejects a missing portal leg or prerequisite"
   }
 });
 
+test("current merge-group samples report portal completion with or without every PostgreSQL shard", () => {
+  const sample = {
+    run: 1,
+    event: "merge_group",
+    jobs: [
+      ["changes", 0, 0, 5, 1],
+      ["portal-browser-build", 0, 8, 10, 2],
+      ["integration", 0, 5, 4, 3],
+      ["integration", 1, 5, 4, 4],
+      ["integration", 2, 5, 40, 5],
+      ["integration", 3, 5, 9, 6],
+      ["portal-integration", 0, 20, 6, 7],
+      ["portal-integration", 1, 45, 10, 8],
+      ["ci-gate", 0, 57, 2, 9],
+    ],
+  };
+  const result = { run: 1, portalLayout: "current-split", portalCompletionSeconds: [[55]] };
+  const missingPostgresShard = sample.jobs.filter(([key, index]) => key !== "integration" || index !== 2);
+  assert.deepEqual(mergeGroupReplay([1], { ...sample, jobs: missingPostgresShard }), result);
+  assert.deepEqual(mergeGroupReplay([1], sample), result);
+
+  const portalOnly = sample.jobs.filter(([key]) => key !== "integration" && key !== "ci-gate");
+  assert.deepEqual(mergeGroupReplay([1], { ...sample, jobs: portalOnly }), result);
+});
+
 test("workflow concurrency supersedes only runs of the same pull request", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));

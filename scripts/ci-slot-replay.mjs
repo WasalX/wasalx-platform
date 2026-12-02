@@ -112,17 +112,25 @@ export function mergeGroupReplay(depths = [1, 2], currentSample) {
     );
     job.delay = Math.max(0, job.started - lastDependency);
   }
-  const gate = jobs.findIndex((job) => job.key === "ci-gate");
-  assert(gate >= 0, "Timing sample must contain ci-gate");
+  if (historical) {
+    const gate = jobs.findIndex((job) => job.key === "ci-gate");
+    assert(gate >= 0, "Historical timing sample must contain ci-gate");
+    return {
+      run: sample.run,
+      portalLayout: "historical-unsplit",
+      runnerSeconds: jobs.reduce((sum, job) => sum + job.duration, 0),
+      gates: depths.map((depth) => replay(jobs, [gate], depth)),
+    };
+  }
+  const portalJobs = jobs.flatMap(({ key }, index) => key === portal ? [index] : []);
   return {
     run: sample.run,
-    portalLayout: historical ? "historical-unsplit" : "current-split",
-    runnerSeconds: jobs.reduce((sum, job) => sum + job.duration, 0),
-    gates: depths.map((depth) => replay(jobs, gate, depth)),
+    portalLayout: "current-split",
+    portalCompletionSeconds: depths.map((depth) => replay(jobs, portalJobs, depth)),
   };
 }
 
-function replay(jobs, gate, depth) {
+function replay(jobs, completionJobs, depth) {
   // All copies arrive together. Preserve each job's measured delay after its needs finish.
   const finished = Array.from({ length: depth }, () => Array(jobs.length));
   const pending = finished.flatMap((_, run) =>
@@ -149,7 +157,7 @@ function replay(jobs, gate, depth) {
     finished[run][index] = end;
     available.set(job.slot, end);
   }
-  return finished.map((times) => times[gate]);
+  return finished.map((times) => Math.max(...completionJobs.map((index) => times[index])));
 }
 
 if (
