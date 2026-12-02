@@ -453,9 +453,8 @@ jobs:
       - name: Enable pinned pnpm
         working-directory: candidate
         run: |
-          corepack enable
-          corepack install
-          echo "PNPM_STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+          store=$(bash .github/actions/ci-pnpm/bootstrap.sh)
+          printf 'PNPM_STORE_PATH=%s\n' "$store" >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         env:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'

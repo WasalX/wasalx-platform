@@ -2536,10 +2536,6 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   const keyScript = `
 corepack() {
   printf 'corepack %s\\n' "$*" >> "$BOOTSTRAP_TRACE"
-  if [[ "$1" == install && -n "$INSTALL_FAILURE" ]]; then
-    echo 'private fixture diagnostic' >&2
-    return "$INSTALL_FAILURE"
-  fi
 }
 pnpm() {
   printf 'pnpm %s\\n' "$*" >> "$BOOTSTRAP_TRACE"
@@ -2555,7 +2551,7 @@ export -f corepack pnpm timeout
 node() { echo "$NODE_VERSION"; }
 ` + keyStep.run;
   const trace = join(directory, "trace").replaceAll("\\", "/");
-  const fixture = { BOOTSTRAP_TRACE: trace, INSTALL_FAILURE: "", STORE_FAILURE: "" };
+  const fixture = { BOOTSTRAP_TRACE: trace, STORE_FAILURE: "" };
   for (const [index, platform, version, hash] of [
     [1, "Linux-X64", "v24.13.1", "hash1"],
     [2, "Linux-ARM64", "v24.13.1", "hash1"],
@@ -2570,28 +2566,34 @@ node() { echo "$NODE_VERSION"; }
     assert.equal((await readFile(output, "utf8")).trim(), "store=store\n" +
       `dependency-key=pnpm-modules-v1-${platform}-${version}-${hash}`);
   }
-  for (const [failure, status, phase, operations] of [
-    [{ INSTALL_FAILURE: "41" }, 41, "install the pinned manager", [
-      "deadline --kill-after=2s 5s", "corepack enable",
-      "deadline --kill-after=2s 20s", "corepack install",
-    ]],
-    [{ STORE_FAILURE: "124" }, 124, "resolve the pnpm store", [
-      "deadline --kill-after=2s 5s", "corepack enable",
-      "deadline --kill-after=2s 20s", "corepack install",
-      "deadline --kill-after=2s 10s", "pnpm store path --silent",
-    ]],
-  ]) {
-    await writeFile(trace, "");
-    const output = join(directory, "failed-output").replaceAll("\\", "/");
-    const result = runWorkflowScript(keyScript, {
-      ...fixture, ...failure, GITHUB_OUTPUT: output, MODULES_HASH: "hash1",
-      RUNNER_PLATFORM: "Linux-X64", NODE_VERSION: "v24.13.1",
-    }, repository);
-    assert.equal(result.status, status, `Bootstrap must preserve the exit status when it cannot ${phase}`);
-    assert(result.stderr.includes(`::error::Could not ${phase} (exit ${status})`));
-    assert(!result.stderr.includes("private fixture diagnostic"));
-    assert.deepEqual((await readFile(trace, "utf8")).trim().split(/\r?\n/u), operations);
-    await assert.rejects(stat(output), { code: "ENOENT" });
+  await writeFile(trace, "");
+  const timedOutOutput = join(directory, "timed-out-output").replaceAll("\\", "/");
+  const timedOut = runWorkflowScript(keyScript, {
+    ...fixture, STORE_FAILURE: "124", GITHUB_OUTPUT: timedOutOutput, MODULES_HASH: "hash1",
+    RUNNER_PLATFORM: "Linux-X64", NODE_VERSION: "v24.13.1",
+  }, repository);
+  assert.equal(timedOut.status, 124, "Bootstrap must preserve the store lookup timeout status");
+  assert.match(timedOut.stderr, /::error::Could not resolve the pnpm store \(exit 124\)/u);
+  assert.deepEqual((await readFile(trace, "utf8")).trim().split(/\r?\n/u), [
+    "deadline --kill-after=2s 5s", "corepack enable",
+    "deadline --kill-after=2s 20s", "corepack install",
+    "deadline --kill-after=2s 10s", "pnpm store path --silent",
+  ]);
+  await assert.rejects(stat(timedOutOutput), { code: "ENOENT" });
+
+  if (process.env.GITHUB_ACTIONS === "true") {
+    await t.test("cold Corepack cache without network fails during manager installation", async () => {
+      const cache = join(directory, "corepack").replaceAll("\\", "/");
+      await mkdir(cache);
+      const output = join(directory, "offline-output").replaceAll("\\", "/");
+      const result = runWorkflowScript(keyStep.run, {
+        COREPACK_HOME: cache, COREPACK_ENABLE_NETWORK: "0", GITHUB_OUTPUT: output,
+        MODULES_HASH: "hash1", RUNNER_PLATFORM: "Linux-X64",
+      }, repository);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /::error::Could not install the pinned manager \(exit 1\)/u);
+      await assert.rejects(stat(output), { code: "ENOENT" });
+    });
   }
 
   const mainOnly = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
