@@ -190,3 +190,77 @@ test("group history mutations use one durable tenant-scoped idempotency contract
   assert.deepEqual(await withOperationReceipt(client,principal("tenant-b"),"GROUP_WORKSPACE_DEFAULTS","defaults-1","a".repeat(64),"request-4",operation),{version:2,duplicate:false});
   assert.equal(executions,2);
 });
+
+test("group invite controls get the existing link and reveal its value only on request", async () => {
+  const React = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { arabicTenantMessages } = await import("../lib/i18n/messages/ar/tenant.ts");
+  const source = await readFile(new URL("../app/GroupInvite.tsx", import.meta.url), "utf8");
+  const parsed = ts.createSourceFile("GroupInvite.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const actions = parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "InviteLinkActions");
+  assert.ok(actions);
+  const js = ts.transpileModule(actions.getText(parsed), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
+  const Actions = new Function("React", `${js}; return InviteLinkActions;`)(React);
+  const value = "https://example.invalid/group";
+  for (const [messages, get, copy] of [
+    [englishTenantMessages, "Get invite link", "Copy invite link"],
+    [arabicTenantMessages, "الحصول على رابط الدعوة", "نسخ رابط الدعوة"],
+  ]) {
+    const render = (link, revealed) => renderToStaticMarkup(React.createElement(Actions, {
+      link, revealed, t: key => messages[key],
+    }));
+    const initial = render(null, false);
+    assert.ok(initial.includes(get) && !initial.includes(copy));
+    const masked = render(value, false);
+    assert.ok(masked.includes(copy) && !masked.includes(value));
+    assert.doesNotMatch(masked, /<a\b|<input\b/u);
+    const visible = render(value, true);
+    assert.match(visible, /<input\b[^>]*dir="ltr"/u);
+    assert.ok(visible.includes("readOnly") && visible.includes(value));
+    assert.doesNotMatch(visible, /href=|type="submit"/u);
+  }
+});
+
+test("group invite capability, retrieval and confirmed reset use the scoped no-store contract", async context => {
+  const { groupInviteCapability, requestGroupInvite } = await import("../lib/group-invite.ts");
+  const signal = new AbortController().signal;
+  const id = "group/one";
+  const path = "/api/groups/group%2Fone/invite-link";
+  const link = "https://example.invalid/group";
+  let result;
+  let status = 200;
+  const calls = [];
+  context.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push({ url, options });
+    return Response.json(result, { status });
+  });
+  for (const [supported, eligible, allowed] of [[true, true, true], [true, false, false], [false, true, false], [true, "true", false]]) {
+    result = { supported, eligible };
+    assert.equal(await groupInviteCapability(id, signal), allowed);
+  }
+  assert.ok(calls.every(call => call.url === path + "/capability" && (call.options.method ?? "GET") === "GET"));
+  result = { inviteLink: link };
+  assert.ok(await requestGroupInvite(id, signal) === link);
+  assert.equal(calls.at(-1).url, path);
+  assert.equal(calls.at(-1).options.method ?? "GET", "GET");
+  const reset = { key: "original-intent", headers: { "x-wasalx-csrf": "fixture" } };
+  await assert.rejects(() => requestGroupInvite(id, signal, reset));
+  for (const duplicate of [false, true]) {
+    result = { inviteLink: link, actionId: "action-one", duplicate };
+    assert.ok(await requestGroupInvite(id, signal, reset) === link);
+    const { url, options } = calls.at(-1);
+    assert.equal(url, path + "/reset");
+    assert.equal(options.method, "POST");
+    assert.equal(new Headers(options.headers).get("idempotency-key"), reset.key);
+    assert.equal(new Headers(options.headers).get("x-wasalx-csrf"), "fixture");
+  }
+  for (status of [202, 403, 409, 503]) {
+    await assert.rejects(() => requestGroupInvite(id, signal, reset));
+  }
+  status = 200;
+  for (const invalid of [null, "", "javascript:void(0)", "https://user:pw@example.invalid/group"]) {
+    result = { inviteLink: invalid };
+    await assert.rejects(() => requestGroupInvite(id, signal));
+  }
+  assert.ok(calls.every(call => call.options.cache === "no-store" && call.options.signal === signal));
+});
