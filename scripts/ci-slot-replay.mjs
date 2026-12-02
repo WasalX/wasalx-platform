@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 import { parse } from "yaml";
 
 const observed = new URL(
@@ -24,13 +25,45 @@ export function jobSlots(job) {
   );
 }
 
-export function mergeGroupReplay(depths = [1, 2]) {
+export function mergeGroupReplay(depths = [1, 2], currentSample) {
   assert(
     depths.every((depth) => Number.isInteger(depth) && depth > 0),
     "Build depths must be positive integers",
   );
-  const sample = JSON.parse(readFileSync(observed, "utf8"));
+  const historical = currentSample === undefined;
+  const sample = historical
+    ? JSON.parse(readFileSync(observed, "utf8"))
+    : currentSample;
   const ci = parse(read("../.github/workflows/ci.yml")).jobs;
+  const portal = "portal-integration";
+  if (!historical) {
+    assert.equal(
+      sample.event,
+      "merge_group",
+      "Current replay requires an observed merge-group run",
+    );
+    assert(Number.isSafeInteger(sample.run) && sample.run > 0, "Missing GitHub run ID");
+    assert(
+      needs(ci["ci-gate"]).includes(portal),
+      "ci-gate must depend on portal integration",
+    );
+    const required = new Set(needs(ci[portal]));
+    for (const id of required) {
+      assert(
+        sample.jobs.some(([key]) => key === id),
+        "Missing portal prerequisite: " + id,
+      );
+      for (const parent of needs(ci[id])) required.add(parent);
+    }
+    const legs = sample.jobs
+      .filter(([key]) => key === portal)
+      .map(([, index]) => index);
+    assert.deepEqual(
+      legs.sort((a, b) => a - b),
+      ci[portal].strategy.matrix.suite.map((_, index) => index),
+      "Current replay requires observed tenant and platform portal legs",
+    );
+  }
   const used = new Map(
     Object.entries(ci)
       .filter(([, job]) => job.uses)
@@ -39,13 +72,24 @@ export function mergeGroupReplay(depths = [1, 2]) {
         parse(read("../" + uses.replace(/^\.\//u, ""))).jobs,
       ]),
   );
-  // Sample rows end with the GitHub job ID for timing readback.
-  const jobs = sample.jobs.map(([key, index, started, duration]) => {
+  const jobIds = new Set();
+  const jobs = sample.jobs.map(([key, index, started, duration, jobId]) => {
+    assert(
+      Number.isSafeInteger(jobId) && jobId > 0 && !jobIds.has(jobId),
+      "Expected a distinct GitHub job ID: " + key,
+    );
+    assert(
+      Number.isSafeInteger(started) && started >= 0 && Number.isSafeInteger(duration) && duration > 0,
+      "Expected observed timing in seconds: " + key,
+    );
+    jobIds.add(jobId);
     const [parent, child] = key.split("/");
     const job = child ? used.get(parent)?.[child] : ci[parent];
     assert(job?.["runs-on"], "Unknown runner job " + key);
     const slots = jobSlots(job);
-    const slot = slots[index] ?? slots.at(-1);
+    const slot = historical && key === portal
+      ? "wasalx-slot-09"
+      : (slots[index] ?? slots.at(-1));
     assert(slot, "No fixed slot for " + key);
     const parents = child
       ? [...needs(ci[parent]), ...needs(job).map((id) => parent + "/" + id)]
@@ -72,6 +116,7 @@ export function mergeGroupReplay(depths = [1, 2]) {
   assert(gate >= 0, "Timing sample must contain ci-gate");
   return {
     run: sample.run,
+    portalLayout: historical ? "historical-unsplit" : "current-split",
     runnerSeconds: jobs.reduce((sum, job) => sum + job.duration, 0),
     gates: depths.map((depth) => replay(jobs, gate, depth)),
   };
@@ -111,10 +156,16 @@ if (
   process.argv[1] &&
   pathToFileURL(process.argv[1]).href === import.meta.url
 ) {
-  const depths = process.argv.slice(2);
+  const { values, positionals: depths } = parseArgs({
+    options: { sample: { type: "string" } },
+    allowPositionals: true,
+  });
+  const sample = values.sample === undefined
+    ? undefined
+    : JSON.parse(readFileSync(values.sample, "utf8"));
   console.log(
     JSON.stringify(
-      mergeGroupReplay(depths.length ? depths.map(Number) : undefined),
+      mergeGroupReplay(depths.length ? depths.map(Number) : undefined, sample),
     ),
   );
 }

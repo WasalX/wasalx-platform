@@ -80,14 +80,24 @@ test("CodeQL languages use five existing platform slots", async () => {
   assert.equal(analyze["timeout-minutes"], Math.ceil(codeql.p95_minutes * 1.25));
 });
 
-test("the measured merge group replays within the 60-minute queue deadline", () => {
-  const { run, runnerSeconds, gates: [one, two] } = mergeGroupReplay();
+test("the historical unsplit portal sample replays within the 60-minute queue deadline", () => {
+  const { run, portalLayout, runnerSeconds, gates: [one, two] } = mergeGroupReplay();
+  assert.equal(portalLayout, "historical-unsplit");
   assert.deepEqual([one.length, two.length], [1, 2]);
   assert.equal(runnerSeconds, 10640);
   assert(one[0] > 0 && one[0] < 3600, "Depth 1 ci-gate finishes after " + one[0] + " seconds");
   assert(one[0] <= Math.max(...two));
   assert(Math.max(...two) < 3600, "ci-gate finishes after " + Math.max(...two) + " seconds");
-  console.log("Merge-group slot replay", JSON.stringify({ run, depth1Seconds: one, depth2Seconds: two }));
+  console.log("Merge-group slot replay", JSON.stringify({ run, portalLayout, depth1Seconds: one, depth2Seconds: two }));
+});
+
+test("a current merge-group replay rejects a missing portal leg or prerequisite", async () => {
+  const sample = { ...JSON.parse(await read("tests/fixtures/merge-group-slot-timings.json")), event: "merge_group" };
+  assert.throws(() => mergeGroupReplay([1], sample), /requires observed tenant and platform portal legs/u);
+  for (const omitted of ["changes", "portal-browser-build"]) {
+    const incomplete = { ...sample, jobs: sample.jobs.filter(([key]) => key !== omitted) };
+    assert.throws(() => mergeGroupReplay([1], incomplete), { message: "Missing portal prerequisite: " + omitted });
+  }
 });
 
 test("workflow concurrency supersedes only runs of the same pull request", async () => {
@@ -368,7 +378,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
   assert.deepEqual({ missing, stale, invalid }, { missing: [], stale: [], invalid: [] });
 });
 
-test("CI job timeouts are covered by the measured limits", async () => {
+test("CI job timeouts are covered by the measured limits", async (t) => {
   const workflowDir = ".github/workflows";
   const workflow = workflowDir + "/ci.yml";
   const { jobs } = parse(await read(workflow));
@@ -405,12 +415,41 @@ test("CI job timeouts are covered by the measured limits", async () => {
     assert(first >= timing.first_run && last <= timing.last_run, id);
     assert(runs <= timing.runs, id);
   };
+  const preSplitPortalTiming = { runs: 126, first_run: 46132757022, last_run: 46280660875, p95_minutes: 2.6167 };
   const matrixP95 = (record, legs, id) => {
-    assert.deepEqual(Object.keys(record.legs).sort(), [...legs].sort(), id);
+    if (id === "portal-integration" && !Object.hasOwn(record, "legs")) {
+      assert.deepEqual(record, preSplitPortalTiming, "Only the archived unsplit portal timing sample may omit matrix legs");
+      return;
+    }
+    assert.deepEqual(Object.keys(record.legs ?? {}).sort(), [...legs].sort(), id + " requires all measured matrix legs");
+    if (id === "portal-integration") {
+      const jobIds = new Set();
+      for (const leg of legs) {
+        const { samples } = record.legs[leg];
+        assert(Array.isArray(samples), id + "/" + leg + " requires job observations");
+        const runs = new Set();
+        for (const { run, job, seconds } of samples) {
+          assert(Number.isSafeInteger(run) && run >= record.first_run && run <= record.last_run && !runs.has(run),
+            id + "/" + leg + " requires each observed run once");
+          assert(Number.isSafeInteger(job) && job > 0 && !jobIds.has(job) && Number.isSafeInteger(seconds) && seconds > 0,
+            id + "/" + leg + " requires distinct observed job durations");
+          jobIds.add(job);
+          runs.add(run);
+        }
+      }
+    }
     const p95 = Math.max(...legs.map(leg => measuredP95(record.legs[leg], id + "/" + leg)));
     assert.equal(record.p95_minutes, p95, id);
     return p95;
   };
+  await t.test("the portal timeout sample rejects later aggregate-only and incomplete matrix measurements", () => {
+    const id = "portal-integration";
+    const legs = matrixLegs[id];
+    const later = { ...preSplitPortalTiming, last_run: preSplitPortalTiming.last_run + 1 };
+    assert.throws(() => matrixP95(later, legs, id), /Only the archived unsplit portal timing sample/u);
+    assert.throws(() => matrixP95({ ...later, legs: { tenant: {} } }, legs, id), /requires all measured matrix legs/u);
+    assert.throws(() => matrixP95({ ...later, legs: { tenant: {}, platform: {} } }, legs, id), /requires job observations/u);
+  });
   const downloads = timing.artifact_downloads;
   for (const [id, sample] of Object.entries(downloads.steps)) {
     const seconds = Object.values(sample.samples_seconds).flat().sort((a, b) => a - b);
@@ -486,8 +525,7 @@ test("CI job timeouts are covered by the measured limits", async () => {
     }
     const legs = matrixLegs[id];
     assert.equal(Boolean(job.strategy?.matrix), Boolean(legs), id);
-    // The portal sample predates the split. Keep its measured cap until both shards are sampled.
-    if (legs && (id !== "portal-integration" || record.legs)) matrixP95(record, legs, id);
+    if (legs) matrixP95(record, legs, id);
     const separateZammad = id === "images" || id === "pr-images";
     const defaultP95 = separateZammad
       ? Math.max(...legs.filter(leg => leg !== "zammad").map(leg => record.legs[leg].p95_minutes))
