@@ -50,12 +50,13 @@ export class DatabaseService implements OnModuleDestroy {
   async resolveOidcMemberships(
     subject: string,
     after: string | null,
+    afterNameSha256: string | null,
     requestedTenant: string | null,
     currentTenant: string | null,
   ) {
     const result = await this.pool.query<OidcMembership>(
-      "SELECT * FROM app.resolve_oidc_memberships($1, $2, $3, $4)",
-      [subject, after, requestedTenant, currentTenant],
+      "SELECT * FROM app.resolve_oidc_memberships($1, $2, $3, $4, $5)",
+      [subject, after, afterNameSha256, requestedTenant, currentTenant],
     );
     return result.rows;
   }
@@ -179,7 +180,12 @@ export class DatabaseService implements OnModuleDestroy {
 export type WebhookRoute={tenant_id:string;connection_id:string;provider:"WAHA"|"META";hmac_secret_reference:string};
 export type MetaRoutingRoute=WebhookRoute&{provider_session_id:string;phone_number_id:string;account_id:string|null};
 export type ClientRoutingWebhookRoute={tenant_id:string;source_state_id:string;source_id:string;kind:"NOTION"|"ZOHO"|"HTTP_JSON";secret_reference:string};
-type OidcAccount = { user_id: string; email: string; display_name: string };
+type OidcAccount = {
+  user_id: string;
+  email: string;
+  display_name: string;
+  boundary_valid: boolean;
+};
 export type OidcMembership = OidcAccount & (
   | { tenant_id: null }
   | {

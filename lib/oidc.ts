@@ -411,8 +411,15 @@ export async function discoverOidcMemberships(
   let discovery: SessionDiscovery | { message?: string };
   try { discovery = await readBoundedJson<SessionDiscovery | { message?: string }>(response); }
   catch { throw new OidcLoginError("unavailable","Workspace discovery returned an invalid response",503); }
-  if (response.status === 400 && query.cursor !== undefined)
-    throw new PortalSessionError("Workspace page cursor is invalid", 400);
+  if (query.cursor !== undefined) {
+    if (response.status === 400)
+      throw new PortalSessionError("Workspace page cursor is invalid", 400);
+    if (response.status === 409)
+      throw new PortalSessionError("Workspace list changed. Restart from the first page.", 409);
+    if (response.ok && query.currentTenantId &&
+      response.headers.get("x-wasalx-validated-workspace") !== query.currentTenantId.toLowerCase())
+      throw new OidcLoginError("unavailable", "Workspace continuation is temporarily unavailable", 503);
+  }
   if(response.status===429||response.status>=500)throw new OidcLoginError("unavailable","Workspace discovery is temporarily unavailable",503);
   if(!response.ok&&response.status!==401&&response.status!==403)throw new OidcLoginError("unavailable","Workspace discovery is temporarily unavailable",503);
   if (!response.ok || !("tenants" in discovery) || (!query.cursor && !discovery.tenants.length)){

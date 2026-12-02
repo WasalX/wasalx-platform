@@ -21,6 +21,8 @@ export class SessionController {
     if (!authorization?.startsWith("Bearer "))
       throw new UnauthorizedException("Bearer token is required");
     const result = await this.auth.discover(authorization.slice(7), { cursor, tenantId, currentTenantId });
+    if (cursor !== undefined && result.validatedWorkspace)
+      reply?.header("x-wasalx-validated-workspace", result.validatedWorkspace);
     if (result.nextCursor) reply?.header(LIST_CURSOR_HEADER, result.nextCursor);
     return result.discovery;
   }
