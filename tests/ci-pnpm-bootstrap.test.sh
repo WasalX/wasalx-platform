@@ -86,4 +86,27 @@ for caller in cache comparison; do
     failed=1
   done
 done
+
+selector=$(ruby -ryaml -e '
+  workflow = YAML.safe_load_file(ARGV.fetch(0), aliases: true)
+  steps = workflow.fetch("jobs").fetch("changes").fetch("steps")
+  puts steps.find { |step| step["id"] == "typescript-comparison" }.fetch("run")
+' .github/workflows/ci.yml)
+fixture="$scratch/selection-fixture"
+git init -q --template= "$fixture"
+git -C "$fixture" config user.name Fixture
+git -C "$fixture" config user.email fixture@example.invalid
+git -C "$fixture" commit -q --allow-empty -m Base
+helper=.github/actions/ci-pnpm/bootstrap.sh
+mkdir -p "$fixture/${helper%/*}"
+printf 'fixture\n' >"$fixture/$helper"
+git -C "$fixture" add -- "$helper"
+git -C "$fixture" commit -q -m 'Change only the bootstrap helper'
+if (cd "$fixture" && BASE=$(git rev-parse HEAD^1) GITHUB_OUTPUT="$scratch/selection-output" bash -e -o pipefail -c "$selector") &&
+  grep -Fxq 'needed=true' "$scratch/selection-output"; then
+  printf 'A helper-only diff selected TypeScript comparison.\n'
+else
+  printf '::error::A helper-only diff did not select TypeScript comparison.\n'
+  failed=1
+fi
 exit "$failed"
