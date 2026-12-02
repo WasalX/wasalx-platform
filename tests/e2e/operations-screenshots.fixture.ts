@@ -188,19 +188,6 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
                 }).length;
               });
             expect(clippedExcerpts).toBe(0);
-            if (
-              locale === "ar" &&
-              theme === "dark" &&
-              testInfo.project.name === "desktop"
-            ) {
-              await ready.locator("time").evaluate((timestamp) => {
-                Object.assign(timestamp.style, {
-                  display: "block",
-                  inlineSize: "min-content",
-                  whiteSpace: "normal",
-                });
-              });
-            }
             // Filter tabs (label and count) and relative times stay on one line and inside their own box.
             const layout = await page
               .locator(".tabs button, .delivery-table time")
