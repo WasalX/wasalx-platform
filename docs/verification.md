@@ -26,3 +26,17 @@ The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platfo
 | Platform operator | not covered | not covered | not covered | not covered | not covered | [Recover support access conflicts](../tests/e2e/platform-operations.spec.ts#L359), [review Meta deletion](../tests/e2e/meta-deletion-operator.spec.ts#L45) | not covered | [Create a workspace](../tests/e2e/platform-operations.spec.ts#L141), [drain and reactivate a worker](../tests/e2e/platform-operations.spec.ts#L252), [recover a tenant suspension conflict](../tests/e2e/platform-operations.spec.ts#L828) |
 
 Storybook exercises inbox replies and group messages through a generic synthetic operator in `synthetic inbox operators complete browser journeys` and `synthetic groups operators complete browser journeys`. The signed-in platform checks run in the platform operator CI job. [Storybook spec](../tests/visual/inbox-synthetic.spec.ts#L10) · [CI jobs](../DELIVERY.md#checks)
+
+## Group invite links
+
+The group ID in `/api/groups/{id}/invite-link` is the WasalX ID. All three routes require a tenant administrator or owner. WasalX resolves the provider and connection from the group in that tenant.
+
+| Request | Outcome |
+| --- | --- |
+| `GET /api/groups/{id}/invite-link/capability` | `{supported, eligible}`. Show the actions when both are true. A registered adapter checks the connection before reporting eligibility. |
+| `GET /api/groups/{id}/invite-link` | `200 {inviteLink}` retrieves the current link. Meta generates the first link when the group is created. There is no separate empty-link response for a Meta group. |
+| `POST /api/groups/{id}/invite-link/reset` | Use the portal JSON and CSRF headers and an `Idempotency-Key`. `200 {inviteLink, actionId, duplicate}` confirms rotation. Replaying a successful key returns the current link without rotating again. |
+
+Both link operations check eligibility again before returning a bearer. `403` denies the role, `404` means the group is outside the current tenant or missing, and `409` can indicate unsupported capability, an unmet prerequisite, or a reset conflict. A reset with an unconfirmed outcome returns an error. Keep the same key when reconciling it and use a fresh read to check the current link. Meta invalidates prior links on confirmed rotation. Treat earlier links as unverified after an uncertain reset. Keep URLs in transient UI state and out of logs, storage and evidence.
+
+The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a disposable provider stub. [Meta Groups API reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/reference#get-and-reset-group-invite-link)

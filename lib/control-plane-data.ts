@@ -1,4 +1,5 @@
 import { WORKSPACE_INLINE_MEDIA_TYPES } from "../packages/core/src/media";
+import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from "../packages/core/src/group-invite";
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
 import { listPagePath, type ListQuery } from "./list-page.ts";
 import {metaTariffQueryString,type MetaTariffQuery,type MetaTariffPage,type MetaPolicySelection} from '../packages/core/src/meta-billing-policy-contract';
@@ -685,6 +686,19 @@ export async function getMetaGroupsCapability(id: string) {
   return call<MetaGroupsCapability>(
     await currentPortalSession(),
     `/v1/connections/${encodeURIComponent(id)}/meta/capabilities`,
+  );
+}
+
+export async function groupInviteRequest(
+  id: string,
+  action: "capability" | "read" | "reset",
+  key?: string,
+) {
+  const suffix = action === "read" ? "" : `/${action}`;
+  return call<GroupInviteCapability | GroupInviteLink | GroupInviteReset>(
+    await currentPortalSession(),
+    `/v1/groups/${encodeURIComponent(id)}/invite-link${suffix}`,
+    action === "reset" ? { method: "POST", headers: { "idempotency-key": key ?? "" }, body: "{}" } : {},
   );
 }
 

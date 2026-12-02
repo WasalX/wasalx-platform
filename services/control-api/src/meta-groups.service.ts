@@ -1,5 +1,6 @@
 import {parseMetaLifecycleState,assertMetaLifecycleAccess} from "@wasalx/core/meta-account-relation";
 import {assertMetaCredentialProof} from "@wasalx/core/meta-account-relation";
+import type { GroupInviteAdapter } from "@wasalx/core/group-invite";
 import {
   BadGatewayException,
   BadRequestException,
@@ -94,9 +95,24 @@ export class MetaGroupsService {
     private readonly clients: MetaGroupsClientFactory,
   ) {}
 
-  async capability(request: AuthenticatedRequest, connectionId: string) {
+  readonly inviteAdapter: GroupInviteAdapter<AuthenticatedRequest> = {
+    provider: "META",
+    isEligible: async (request, connectionId) => {
+      try {
+        return (await this.capability(request, connectionId, true)).eligible;
+      } catch (error) {
+        const failure = metaHttpError(error);
+        if (failure instanceof ConflictException) return false;
+        throw failure;
+      }
+    },
+    read: (request, connectionId, groupId) => this.getInviteLink(request, connectionId, groupId, true),
+    reset: (request, connectionId, groupId, key) => this.resetInviteLink(request, connectionId, groupId, key, true),
+  };
+
+  async capability(request: AuthenticatedRequest, connectionId: string, requireWorking = false) {
     const context = await this.database.withTenant(request.principal.tenantId, (client) =>
-      selectMetaContext(client, request.principal.tenantId, connectionId, false),
+      selectMetaContext(client, request.principal.tenantId, connectionId, requireWorking),
     );
     if (!context.groupsConsent) {
       return { eligible: false, state: "CONSENT_REQUIRED", evidence: "local_policy", checkedAt: new Date().toISOString() };
@@ -165,6 +181,7 @@ export class MetaGroupsService {
     request: AuthenticatedRequest,
     connectionId: string,
     groupId: string,
+    checkEligibility = false,
   ) {
     const { context, target } = await this.database.withTenant(
       request.principal.tenantId,
@@ -174,7 +191,7 @@ export class MetaGroupsService {
       }),
     );
     try {
-      const result = await (await this.client(context)).getInviteLink(target.external_group_id);
+      const result = await this.readInviteLink(context, target, checkEligibility);
       await this.database.withTenant(request.principal.tenantId, (databaseClient) =>
         appendAudit(databaseClient, request.principal, {
           action: "group.meta_invite_link_viewed",
@@ -196,6 +213,7 @@ export class MetaGroupsService {
     connectionId: string,
     groupId: string,
     idempotencyKey: string | undefined,
+    checkReplayEligibility = false,
   ) {
     return this.mutate(
       request,
@@ -208,6 +226,7 @@ export class MetaGroupsService {
         await requireEligible(client);
         return client.resetInviteLink(requiredTarget(target).external_group_id);
       },
+      checkReplayEligibility,
     );
   }
 
@@ -240,6 +259,7 @@ export class MetaGroupsService {
     rawIdempotencyKey: string | undefined,
     input: unknown,
     invoke: (client: MetaGroupsControlClient, target?: MetaGroupTarget) => Promise<T>,
+    checkReplayEligibility = false,
   ): Promise<T & { duplicate: boolean; actionId: string }> {
     const idempotencyKey = requireIdempotencyKey(rawIdempotencyKey);
     const requestSha256 = createHash("sha256")
@@ -286,7 +306,7 @@ export class MetaGroupsService {
     });
 
     if (reservation.kind === "replay") {
-      return this.replay(request, reservation.action) as unknown as Promise<
+      return this.replay(request, reservation.action, checkReplayEligibility) as unknown as Promise<
         T & { duplicate: boolean; actionId: string }
       >;
     }
@@ -340,7 +360,7 @@ export class MetaGroupsService {
     return { ...result, duplicate: false, actionId: reservation.action.id };
   }
 
-  private async replay(request: AuthenticatedRequest, action: MetaGroupActionRow) {
+  private async replay(request: AuthenticatedRequest, action: MetaGroupActionRow, checkEligibility: boolean) {
     if (action.state === "RUNNING") {
       throw new ConflictException("This Meta group action is already in progress.");
     }
@@ -375,11 +395,17 @@ export class MetaGroupsService {
       ),
     }));
     try {
-      const result = await (await this.client(context)).getInviteLink(target.external_group_id);
+      const result = await this.readInviteLink(context, target, checkEligibility);
       return { ...result, duplicate: true, actionId: action.id };
     } catch (error) {
       throw metaHttpError(error);
     }
+  }
+
+  private async readInviteLink(context: MetaConnectionContext, target: MetaGroupTarget, checkEligibility: boolean) {
+    const client = await this.client(context);
+    if (checkEligibility) await requireEligible(client);
+    return client.getInviteLink(target.external_group_id);
   }
 
   private async contextCurrent(client:PoolClient,context:MetaConnectionContext){

@@ -799,6 +799,7 @@ async function startSliceSixMetaProvider() {
   let inviteLink = sliceSixMeta.oldLink;
   let eligible = true;
   let rotations = 0;
+  let omitResetLink = false;
   const server = createHttpsServer({ key: tls.key, cert: tls.cert }, async (request, response) => {
     try {
       const path = new URL(request.url, "https://127.0.0.1").pathname;
@@ -813,6 +814,7 @@ async function startSliceSixMetaProvider() {
         if (request.method === "POST") {
           rotations += 1;
           inviteLink = rotations === 1 ? sliceSixMeta.newLink : sliceSixMeta.newLink + rotations;
+          if (omitResetLink) return json(response, 202, {});
         }
         return json(response, 200, { invite_link: inviteLink });
       }
@@ -834,7 +836,12 @@ async function startSliceSixMetaProvider() {
     await writeFile(ca, tls.ca, { mode: 0o600, flag: "wx" });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
-    return { origin: "https://127.0.0.1:" + server.address().port, ca, calls, setEligible: value => { eligible = value; }, close };
+    return {
+      origin: "https://127.0.0.1:" + server.address().port,
+      ca, calls, close,
+      setEligible: value => { eligible = value; },
+      omitLinkOnReset: () => { omitResetLink = true; },
+    };
   } catch (error) {
     await close();
     throw error;
@@ -1181,8 +1188,8 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             assert.ok(typeof first === "string" && first === sliceSixMeta.newLink, "read returns the current link");
 
             const key = randomUUID();
-            const rotate = () => context.request.post(origin + invite + "/reset", {
-              data: {}, headers: { ...headers, "content-type": "application/json", "idempotency-key": key },
+            const rotate = (operationKey = key) => context.request.post(origin + invite + "/reset", {
+              data: {}, headers: { ...headers, "content-type": "application/json", "idempotency-key": operationKey },
             });
             const response = await rotate();
             assert.equal(response.status(), 200);
@@ -1210,6 +1217,19 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             } finally {
               meta.setEligible(true);
             }
+
+            meta.omitLinkOnReset();
+            const uncertainKey = randomUUID();
+            const uncertain = await rotate(uncertainKey);
+            assert.equal(uncertain.status(), 503);
+            assert.equal(Object.hasOwn(await uncertain.json(), "inviteLink"), false);
+            const uncertainReplay = await rotate(uncertainKey);
+            assert.equal(uncertainReplay.status(), 409);
+            assert.equal(Object.hasOwn(await uncertainReplay.json(), "inviteLink"), false);
+            assert.equal(providerResets(), 3, "replaying an uncertain reset never dispatches another mutation");
+            const reconciled = await read(invite);
+            assert.ok(typeof reconciled.inviteLink === "string" && reconciled.inviteLink !== rotated.inviteLink,
+              "a fresh read reconciles the current link after an uncertain reset");
           });
         }
 

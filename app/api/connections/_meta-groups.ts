@@ -29,12 +29,7 @@ export async function metaGroupsRoute(
   context: RouteContext,
   action: MetaGroupsPortalAction,
 ) {
-  const permission: Permission =
-    action === "capability"
-      ? "connection:read"
-      : action === "invite-link"
-        ? "group:read"
-        : "group:write";
+  const permission: Permission = action === "capability" ? "connection:read" : "group:write";
   try {
     await authenticatePortalRequest(request, permission);
     if (!isControlPlaneBackend()) {

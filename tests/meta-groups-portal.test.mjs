@@ -20,8 +20,8 @@ test("portal publishes a tenant-authorized, no-store official Meta Groups BFF", 
   const proxy = await read("app/api/connections/_meta-groups.ts");
   assert.match(proxy, /authenticatePortalRequest\(request, permission\)/);
   assert.match(proxy, /action === "capability"[\s\S]*"connection:read"/);
-  assert.match(proxy, /action === "invite-link"[\s\S]*"group:read"/);
-  assert.match(proxy, /"group:write"/);
+  assert.match(proxy, /action === "capability"\s*\?\s*"connection:read"\s*:\s*"group:write"/);
+  assert.doesNotMatch(proxy, /"group:read"/);
   assert.match(proxy, /requireIdempotencyKey\(request\)/);
   assert.match(proxy, /Cache-Control.*no-store/);
   assert.match(proxy, /cannot be simulated/);

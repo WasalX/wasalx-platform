@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
-import { BadRequestException, Body, ConflictException, Controller, Get, Headers, NotFoundException, Param, Post, Put, Query, Req } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, Get, Header, Headers, HttpCode, NotFoundException, Param, Post, Put, Query, Req } from "@nestjs/common";
+import type { GroupInviteCapability } from "@wasalx/core/group-invite";
 import type { PoolClient } from "pg";
 import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { ZammadRoutingCatalogService } from "./zammad-routing-catalog.service.js";
+import { MetaGroupsService } from "./meta-groups.service.js";
 import { requireOperationKey, withOperationReceipt } from "./idempotent-operation.js";
 import { loadEffectiveTicketEvent } from "@wasalx/core/ticket-event-runtime";
 
@@ -67,7 +69,63 @@ export class GroupsController {
   constructor(
     private readonly database: DatabaseService,
     private readonly catalogs: ZammadRoutingCatalogService,
+    private readonly metaGroups: MetaGroupsService,
   ) {}
+
+  @Get(":id/invite-link/capability")
+  @Requires("group:write")
+  @Header("Cache-Control", "private, no-store")
+  async groupInviteCapability(
+    @Req() request: AuthenticatedRequest,
+    @Param("id") id: string,
+  ): Promise<GroupInviteCapability> {
+    const { adapter, connectionId } = await this.groupInviteTarget(request, id);
+    return adapter
+      ? { supported: true, eligible: await adapter.isEligible(request, connectionId) }
+      : { supported: false, eligible: false };
+  }
+
+  @Get(":id/invite-link")
+  @Requires("group:write")
+  @Header("Cache-Control", "private, no-store")
+  async groupInviteLink(@Req() request: AuthenticatedRequest, @Param("id") id: string) {
+    const { adapter, connectionId } = await this.groupInviteTarget(request, id);
+    if (!adapter) throw new ConflictException("Group invite links are unavailable for this connection.");
+    return adapter.read(request, connectionId, id);
+  }
+
+  @Post(":id/invite-link/reset")
+  @Requires("group:write")
+  @Header("Cache-Control", "private, no-store")
+  @HttpCode(200)
+  async resetGroupInviteLink(
+    @Req() request: AuthenticatedRequest,
+    @Param("id") id: string,
+    @Headers("idempotency-key") key: string | undefined,
+  ) {
+    const { adapter, connectionId } = await this.groupInviteTarget(request, id);
+    if (!adapter) throw new ConflictException("Group invite links are unavailable for this connection.");
+    return adapter.reset(request, connectionId, id, key);
+  }
+
+  private async groupInviteTarget(request: AuthenticatedRequest, id: string) {
+    assertUuid(id, "Group ID");
+    const { tenantId } = request.principal;
+    const [target] = await this.database.rows<{ provider: string; connection_id: string }>(
+      tenantId,
+      `SELECT c.provider, g.connection_id
+         FROM whatsapp_groups g
+         JOIN connections c ON c.tenant_id=g.tenant_id AND c.id=g.connection_id
+        WHERE g.tenant_id=$1 AND g.id=$2`,
+      [tenantId, id],
+    );
+    if (!target) throw new NotFoundException("Group not found.");
+    const adapters = [this.metaGroups.inviteAdapter];
+    return {
+      adapter: adapters.find((adapter) => adapter.provider === target.provider),
+      connectionId: target.connection_id,
+    };
+  }
 
   @Get()
   @Requires("group:read")
