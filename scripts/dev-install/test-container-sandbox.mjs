@@ -57,7 +57,7 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
   assert.equal(result.products["dev-tunnel"], "production-cloudflared");
   assert.deepEqual(tunnel.command, ["tunnel", "run"]);
   assert.deepEqual(tunnel.environment, {
-    TUNNEL_TOKEN: "${WASALX_DEV_TUNNEL_TOKEN:?Set WASALX_DEV_TUNNEL_TOKEN}",
+    TUNNEL_TOKEN: "${WASALX_DEV_TUNNEL_TOKEN:?Required DEV setting}",
   });
   assert.equal(tunnel.ports, undefined);
   assert.deepEqual(Object.keys(tunnel.networks), ["edge"]);
@@ -85,6 +85,15 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
       field,
     );
   }
+});
+
+test("shared Compose files require no DEV-only setting", () => {
+  for (const file of ["compose.yaml", "compose.full.yaml"])
+    assert.deepEqual(
+      readFileSync(file, "utf8").match(/\$\{WASALX_DEV_[A-Z0-9_]*:\?/gu) ?? [],
+      [],
+      file,
+    );
 });
 
 test("Compose 2.40.3 starts a container with an admitted file-subpath mount and reports its exact image", () => {

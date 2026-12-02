@@ -1105,8 +1105,6 @@ services:
       context: .
       dockerfile: Dockerfile.production-cloudflared
     command: [tunnel, run]
-    environment:
-      TUNNEL_TOKEN: ${WASALX_DEV_TUNNEL_TOKEN:?Set WASALX_DEV_TUNNEL_TOKEN}
     depends_on:
       portal: { condition: service_healthy }
       control-api: { condition: service_healthy }

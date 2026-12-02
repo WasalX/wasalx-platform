@@ -245,6 +245,10 @@ export function render(model, { repository, catalog, smoke }) {
   services["public-webhook-preflight"].depends_on["dev-tunnel"] = {
     condition: "service_started",
   };
+  // Required only in the DEV model, so other stacks render without a token.
+  services["dev-tunnel"].environment = {
+    TUNNEL_TOKEN: requiredEnvironment("WASALX_DEV_TUNNEL_TOKEN"),
+  };
   services.portal.ports = published("PORTAL_PORT", 3000);
   services.keycloak.ports = published("IDENTITY_PORT", 8080);
   for (const [service, , , port] of databases)
