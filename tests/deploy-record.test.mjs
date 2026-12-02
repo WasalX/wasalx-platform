@@ -39,11 +39,18 @@ test("deploy records only manifests admitted by the selected environment", async
     "cancel-in-progress": false,
     queue: "max",
   });
+  const operationalSlot = {
+    group: "wasalx-operational",
+    "cancel-in-progress": false,
+    queue: "max",
+  };
+  assert.deepEqual(job.concurrency, operationalSlot);
   assert.deepEqual(job.permissions, { actions: "read", contents: "read" });
   const receiptJob = workflow.jobs["record-dev-receipt"];
   assert.equal(receiptJob.if, "${{ inputs.dev_receipt_id || inputs.dev_receipt }}");
   assert.equal(receiptJob.environment, undefined);
-  assert.equal(receiptJob.concurrency, undefined);
+  assert.equal(receiptJob.needs, undefined, "A receipt must progress independently of the approval-gated record job");
+  assert.deepEqual(receiptJob.concurrency, operationalSlot);
   assert.deepEqual(receiptJob.permissions, { actions: "read", contents: "read", deployments: "write" });
   assert.doesNotMatch(source, /\benvironment_url\b/u);
 
@@ -192,6 +199,7 @@ esac
     ["prod records a final release", "prod", release, tag(release)],
     ["dev records an unattended deployment", "dev", commit, main, null, deployed],
     ["dev records a failed deployment without deactivating the healthy one", "dev", commit, main, null, { ...deployed, result: "ROLLED_BACK" }],
+    ["dev refuses an in-progress publication without waiting", "dev", commit, main, null, deployed, { ...greenRun, status: "in_progress", conclusion: null }, 1],
     ["dev refuses a mismatched publication attempt", "dev", commit, main, null, deployed, { ...greenRun, run_attempt: 1 }, 1],
     ["stg refuses an unattended receipt", "stg", rc, tag(rc), "Unattended receipts require a dev dispatch from main", deployed],
     ["dev refuses an unattended receipt dispatched from a feature branch", "dev", commit, "refs/heads/feature", "Unattended receipts require a dev dispatch from main", deployed],
@@ -237,7 +245,7 @@ esac
         assert.equal(result.status, status, diagnostic);
         if (receipt) {
           const calls = await readFile(ghCalls, "utf8");
-          assert.match(calls, /actions\/runs\/17\/attempts\/2/u);
+          assert.equal(calls.split("\n").filter(call => call.includes("/actions/runs/17/attempts/2")).length, 1);
           if (status !== 0) {
             assert.doesNotMatch(calls, /\bdeployments\b/u);
             assert.equal(recorded, "");
