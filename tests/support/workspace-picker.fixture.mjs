@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { expect } from "@playwright/test";
+
+// Only the picker responses and the switch destination are intercepted. The shell
+// uses a copy of the disposable harness session in a separate browser context.
+export async function assertWorkspacePicker(t, browser, signedIn, origin, currentId, otherId) {
+  const current = { id: currentId, name: "Tenant Alpha", slug: "alpha", current: true, role: "tenant_owner" };
+  const other = { ...current, id: otherId, name: "Tenant Beta", slug: "beta", current: false };
+  const options = Array.from({ length: 99 }, (_, i) => ({
+    ...other, id: `40000000-0000-4000-8000-${String(i).padStart(12, "0")}`, name: `Workspace ${i + 1}`, slug: `workspace-${i + 1}`,
+  }));
+  const first = [...options, current];
+  const cursor = "fixture+/=cursor";
+  for (const [locale, width] of [["en", 1440], ["ar", 390], ["en", 390], ["ar", 1440]]) {
+    await t.test(`workspace picker beyond the first page, ${locale} at ${width}px`, async () => {
+      const context = await browser.newContext({ storageState: await signedIn.storageState(), viewport: { width, height: 844 } });
+      try {
+        await context.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+        const page = await context.newPage();
+        const ready = page.locator('[data-application-ready="true"]');
+        const details = page.locator(".workspace-select");
+        const more = details.getByRole("button", { name: locale === "en" ? "Load more workspaces" : "تحميل المزيد من مساحات العمل", exact: true });
+        const nextOption = details.getByRole("button", { name: other.name, exact: true });
+        const status = details.getByRole("status");
+        let pageCount = 0;
+        let responseMode = "paged";
+        let continuation = "error";
+        let switches = 0;
+        const held = Promise.withResolvers();
+        const started = Promise.withResolvers();
+        await page.route(url => url.origin === origin && url.pathname === "/api/workspaces", async route => {
+          assert.equal(route.request().method(), "GET");
+          const params = new URL(route.request().url()).searchParams;
+          if (!params.size) {
+            if (responseMode === "revoked") return route.fulfill({ status: 403, json: {} });
+            const rows = responseMode === "missing" ? [other] : responseMode === "duplicate" ? [current, current] :
+              responseMode === "legacy" ? [current, other] : responseMode === "mismatch" ? [{ ...current, role: "auditor" }] : first;
+            if (responseMode === "mismatch") responseMode = "legacy";
+            return route.fulfill({ json: { data: rows }, headers: responseMode === "paged" ? { "X-Next-Cursor": cursor } : {} });
+          }
+          assert.deepEqual([...params], [["cursor", cursor]]);
+          pageCount++;
+          if (continuation === "error") return route.fulfill({ status: 503, json: {} });
+          if (continuation === "oversized") return route.fulfill({ json: { data: [{ ...other, name: "x".repeat(262144) }] } });
+          if (continuation === "held") { started.resolve(); await held.promise; }
+          return route.fulfill({ json: { data: [options[0], other, other] } });
+        });
+        await page.route(url => url.origin === origin && url.pathname === "/auth/login", async route => {
+          const url = new URL(route.request().url());
+          assert.equal(url.searchParams.get("tenant_id"), otherId);
+          assert.equal(url.searchParams.get("return_to"), "/app");
+          switches++;
+          await route.fulfill({ contentType: "text/html", body: "<title>Switched</title>" });
+        });
+        const open = async () => {
+          await expect(ready).toBeVisible();
+          await details.locator("summary").click();
+        };
+        await page.goto(`${origin}/app`);
+        await open();
+        await expect(page.locator("html")).toHaveAttribute("dir", locale === "en" ? "ltr" : "rtl");
+        await expect(details.locator('[aria-current="true"]')).toHaveAccessibleName(current.name);
+        await expect(nextOption).toHaveCount(0);
+        assert.equal(pageCount, 0);
+        await expect(more).toBeVisible();
+        await more.focus();
+        await more.press("Enter");
+        await expect(status).toHaveText(locale === "en" ? "Couldn’t load more workspaces. Try again." : "تعذّر تحميل المزيد من مساحات العمل. حاول مجددًا.");
+        await expect(more).toBeFocused();
+        await expect(ready).toBeVisible();
+        assert.equal(pageCount, 1);
+        continuation = "oversized";
+        const oversized = page.waitForResponse(response => new URL(response.url()).searchParams.has("cursor"));
+        await more.click();
+        await oversized;
+        await expect(status).toHaveText(locale === "en" ? "Couldn’t load more workspaces. Try again." : "تعذّر تحميل المزيد من مساحات العمل. حاول مجددًا.");
+        continuation = "held";
+        await more.click();
+        await started.promise;
+        try {
+          await expect(more).toHaveAttribute("aria-disabled", "true");
+          await more.dispatchEvent("click");
+          if (locale === "en" && width === 1440) {
+            responseMode = "legacy";
+            const fresh = page.waitForResponse(response => new URL(response.url()).pathname === "/api/workspaces" && !new URL(response.url()).search);
+            await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+            await fresh;
+            await expect(more).toHaveCount(0);
+          }
+        } finally { held.resolve(); }
+        if (responseMode === "legacy") {
+          await expect(details.getByRole("button")).toHaveCount(2);
+          await expect(ready).toBeVisible();
+          for (const invalid of ["mismatch", "duplicate", "missing", "revoked"]) {
+            responseMode = invalid;
+            if (invalid === "mismatch") {
+              const reload = page.waitForEvent("domcontentloaded");
+              await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+              await reload;
+              await expect(ready).toBeVisible();
+            } else {
+              await page.reload();
+              await expect(page.locator("#session-expired-title")).toBeVisible();
+              await expect(ready).toHaveCount(0);
+            }
+          }
+          return;
+        }
+        await expect(nextOption).toBeFocused();
+        await expect(status).toHaveText(locale === "en" ? "More workspaces loaded." : "تم تحميل المزيد من مساحات العمل.");
+        await expect(details.getByRole("button")).toHaveCount(101);
+        await expect(details.locator('[aria-current="true"]')).toHaveAccessibleName(current.name);
+        await expect(more).toHaveCount(0);
+        assert.equal(pageCount, 3);
+        await nextOption.press("Escape");
+        await expect(details.locator("summary")).toBeFocused();
+        await details.locator("summary").press("Enter");
+        await nextOption.click();
+        await expect(page).toHaveTitle("Switched");
+        assert.equal(switches, 1);
+      } finally { await context.close(); }
+    });
+  }
+}
