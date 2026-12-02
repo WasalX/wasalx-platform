@@ -340,17 +340,15 @@ def python_skip_markers(source):
     markers = Counter()
 
     def visit_sequence(nodes, context):
-        fallthrough = ()
         for node in nodes:
             if not isinstance(node, ast.AST):
                 continue
-            if fallthrough is None:
-                # Keep comparing skip markers even in unreachable statements.
-                visit(node, (*context, None))
-                continue
-            guard = visit(node, (*context, *fallthrough))
-            fallthrough = None if guard is None else (*fallthrough, *guard)
-        return fallthrough
+            visit(node, context)
+            if isinstance(node, ast.If):
+                # A branch that returns cannot reach the following statements.
+                for branch, statements in ((True, node.body), (False, node.orelse)):
+                    if statements and isinstance(statements[-1], ast.Return):
+                        context = (*context, (not branch, ast.dump(node.test)))
 
     def visit(node, context=()):
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -368,14 +366,8 @@ def python_skip_markers(source):
         if isinstance(node, ast.If):
             condition = ast.dump(node.test)
             visit(node.test, context)
-            body = visit_sequence(node.body, (*context, (True, condition)))
-            otherwise = visit_sequence(node.orelse, (*context, (False, condition)))
-            if body is None and otherwise is None:
-                return None
-            if body == otherwise == ():
-                return ()
-            # Keep each branch's conditions on reaching the enclosing sequence.
-            return ((condition, body, otherwise),)
+            for branch, statements in ((True, node.body), (False, node.orelse)):
+                visit_sequence(statements, (*context, (branch, condition)))
         elif isinstance(node, ast.IfExp):
             condition = ast.dump(node.test)
             visit(node.test, context)
@@ -392,7 +384,6 @@ def python_skip_markers(source):
                     visit_sequence(value, context)
                 elif isinstance(value, ast.AST):
                     visit(value, context)
-        return None if isinstance(node, ast.Return) else ()
 
     visit(ast.parse(source))
     return markers
