@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { AuthService } from "../services/control-api/dist/auth.service.js";
 import { BotFlowsController } from "../services/control-api/dist/bot-flows.controller.js";
 import { BotFlowsService } from "../services/control-api/dist/bot-flows.service.js";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { QuarantineController } from "../services/control-api/dist/quarantine.controller.js";
 import { TenantSupportAccessController } from "../services/control-api/dist/support-access.controller.js";
+import { SessionController } from "../services/control-api/dist/session.controller.js";
 import { SupportAccessService } from "../services/control-api/dist/support-access.service.js";
 import { createMetaTemplatePreparationFixture } from "./meta-template-preparation-fixture-postgres.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
@@ -129,6 +131,70 @@ async function assertWorkspaceDiscoveryBound(f) {
     actual.map((row) => row.tenant_id),
     tenants.slice(0, 100),
   );
+
+  const database = {
+    resolveOidcMemberships: (...args) =>
+      DatabaseService.prototype.resolveOidcMemberships.call(
+        { pool: f.app },
+        ...args,
+      ),
+    rows: (tenantId, text, values) =>
+      f.tx(
+        f.app,
+        tenantId,
+        async (client) => (await client.query(text, values)).rows,
+      ),
+  };
+  const controller = new SessionController({
+    discover: AuthService.prototype.discover.bind({
+      database,
+      verify: async (verifiedSubject) => ({ subject: verifiedSubject }),
+    }),
+  });
+  const read = async (cursor, tenantId, sessionSubject = subject) => {
+    const headers = new Map();
+    const body = await controller.session(
+      "Bearer " + sessionSubject,
+      cursor,
+      tenantId,
+      { header: (name, value) => headers.set(name, value) },
+    );
+    assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 256 * 1024);
+    assert.equal(body.subject, sessionSubject);
+    return {
+      ids: body.tenants.map((tenant) => tenant.id),
+      next: headers.get("x-next-cursor"),
+    };
+  };
+
+  const first = await read();
+  assert.deepEqual(first.ids, tenants.slice(0, 100));
+  assert.ok(first.next, "the 101st authorized workspace is reachable");
+  assert.deepEqual(await read(first.next), {
+    ids: tenants.slice(100),
+    next: undefined,
+  });
+  assert.deepEqual(await read(undefined, tenants[100]), {
+    ids: tenants.slice(100),
+    next: undefined,
+  });
+  await assert.rejects(
+    () => read(undefined, tenants[100], "unrelated-membership"),
+    (error) => error.getStatus?.() === 403,
+  );
+  await assert.rejects(() => read(invalidCursor), isBadRequest);
+
+  await f.admin.query(
+    `UPDATE tenants SET name=repeat(chr(30028), 600), slug='paging-'||id||repeat(chr(30028), 300)
+     WHERE id=ANY($1::uuid[])`,
+    [tenants],
+  );
+  const bounded = await read();
+  assert.ok(bounded.ids.length > 0 && bounded.ids.length < 100);
+  assert.ok(bounded.next, "the byte bound does not truncate the workspace list");
+  const rest = await read(bounded.next);
+  assert.deepEqual([...bounded.ids, ...rest.ids], tenants);
+  assert.equal(rest.next, undefined);
 }
 
 async function assertPages(expected, limit, read, key = (row) => row.id) {
