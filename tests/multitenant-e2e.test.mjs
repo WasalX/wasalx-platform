@@ -14,6 +14,7 @@ import test from "node:test";
 import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
+import { assertAgentTeamDenial, assertSignedTeamBrowserJourneys } from "./support/slice-three-team-browser.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
@@ -199,6 +200,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await context.close();
     await assertSliceOneRoutes(resources, portalOrigin);
     await assertSignedTeamRoutes(t, resources, portalOrigin);
+    await assertSignedTeamBrowserJourneys(t, resources, portalOrigin, tenantA, "30000000-0000-4000-8000-000000000003");
     await assertSliceFourWorkflowWrites(t, resources, portalOrigin);
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
 
@@ -582,6 +584,7 @@ async function assertSignedTeamRoutes(t, { admin, browser, redis }, origin) {
           method, data,
           headers: { origin, "content-type": "application/json", "x-wasalx-csrf": session.csrfToken, "idempotency-key": randomUUID() },
         });
+        if (role === "agent") await assertAgentTeamDenial(subtest, { context, origin, readEffects });
         const before = await readEffects();
         for (const [method, path, permission, data, adminError] of writes) {
           const response = await write(method, path, data);
