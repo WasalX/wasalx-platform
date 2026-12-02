@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect } from "@playwright/test";
-import { assertSignedInvitationBrowserJourneys } from "./support/slice-three-invitation-browser.mjs";
+import { assertSignedInvitationBrowserJourneys } from "./support/slice-three-invitation.fixture.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
