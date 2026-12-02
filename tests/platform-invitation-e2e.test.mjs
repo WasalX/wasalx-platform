@@ -3,7 +3,7 @@ import { expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
-import { assertSignedSupportJourneys } from "./support/slice-three-support-browser.mjs";
+import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
 import { Pool } from "pg";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
