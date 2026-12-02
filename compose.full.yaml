@@ -1098,6 +1098,24 @@ services:
     security_opt: [no-new-privileges:true]
     tmpfs: [/tmp]
 
+  # DEV only: the outside routes reach portal, control-api and keycloak by service name.
+  dev-tunnel:
+    profiles: [dev-tunnel]
+    build:
+      context: .
+      dockerfile: Dockerfile.production-cloudflared
+    command: [tunnel, run]
+    depends_on:
+      portal: { condition: service_healthy }
+      control-api: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    networks: [edge]
+    mem_limit: 128m
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
 networks:
   edge: {}
   core: { internal: true }

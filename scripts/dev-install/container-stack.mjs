@@ -180,10 +180,12 @@ for (const [name, [mode, value]] of Object.entries(JSON.parse(bytes))) {
 fs.renameSync(temporary, root);
 `;
 
+export const profiles = ["full", "runtime-workers", "dev-tunnel"];
+
 export function render(model, { repository, catalog, smoke }) {
   const products = {};
   const files = {};
-  const selected = activeServiceNames(model, ["full", "runtime-workers"]);
+  const selected = activeServiceNames(model, profiles);
   const services = Object.fromEntries(
     selected.map((name) => [name, model.services[name]]),
   );
@@ -239,6 +241,14 @@ export function render(model, { repository, catalog, smoke }) {
       delete service.cap_add;
     }
   }
+  // The public webhook preflight reaches control-api through the DEV tunnel.
+  services["public-webhook-preflight"].depends_on["dev-tunnel"] = {
+    condition: "service_started",
+  };
+  // Required only in the DEV model, so other stacks render without a token.
+  services["dev-tunnel"].environment = {
+    TUNNEL_TOKEN: requiredEnvironment("WASALX_DEV_TUNNEL_TOKEN"),
+  };
   services.portal.ports = published("PORTAL_PORT", 3000);
   services.keycloak.ports = published("IDENTITY_PORT", 8080);
   for (const [service, , , port] of databases)
@@ -336,10 +346,7 @@ export function renderPublication(manifestPath) {
     "compose.yaml",
     "-f",
     "compose.full.yaml",
-    "--profile",
-    "full",
-    "--profile",
-    "runtime-workers",
+    ...profiles.flatMap((profile) => ["--profile", profile]),
     "config",
     "--no-interpolate",
     "--no-env-resolution",

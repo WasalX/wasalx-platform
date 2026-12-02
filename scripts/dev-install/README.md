@@ -92,6 +92,12 @@ WASALX_DEV_ZAMMAD_POSTGRES_PORT. Supply the approved WASALX_DEV_CGROUP_PARENT
 and WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL in the env file. Quote database
 passwords literally for both Compose and the host PostgreSQL tools.
 
+The `dev-tunnel` service runs the DEV tunnel connector with no published
+ports. Put the tunnel token in the env file as WASALX_DEV_TUNNEL_TOKEN, and
+nowhere else. The tunnel's remote routes target `portal:3000`,
+`control-api:3001` and `keycloak:8080`. The public webhook preflight starts
+after the connector, so a broken tunnel fails the install.
+
 ### Published Compose model
 
 The publication workflow renders and admits a DEV Compose model for that

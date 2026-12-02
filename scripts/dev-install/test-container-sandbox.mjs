@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { parseEnv } from "node:util";
 import {
   assertSandbox,
+  profiles,
   render,
   verifySignIn,
   verifyStack,
@@ -26,10 +27,7 @@ const model = () =>
       "compose.yaml",
       "-f",
       "compose.full.yaml",
-      "--profile",
-      "full",
-      "--profile",
-      "runtime-workers",
+      ...profiles.flatMap((profile) => ["--profile", profile]),
       "config",
       "--no-interpolate",
       "--no-env-resolution",
@@ -55,6 +53,19 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
     "preserve-existing",
   );
   assert.ok(result.model.services["dev-assets"]);
+  const tunnel = result.model.services["dev-tunnel"];
+  assert.equal(result.products["dev-tunnel"], "production-cloudflared");
+  assert.deepEqual(tunnel.command, ["tunnel", "run"]);
+  assert.deepEqual(tunnel.environment, {
+    TUNNEL_TOKEN: "${WASALX_DEV_TUNNEL_TOKEN:?Required DEV setting}",
+  });
+  assert.equal(tunnel.ports, undefined);
+  assert.deepEqual(Object.keys(tunnel.networks), ["edge"]);
+  assert.equal(
+    result.model.services["public-webhook-preflight"].depends_on["dev-tunnel"]
+      .condition,
+    "service_started",
+  );
   assert.doesNotThrow(() => assertSandbox(result.model));
   const badPort = structuredClone(result.model);
   badPort.services.postgres.ports[0].host_ip = "0.0.0.0";
@@ -74,6 +85,15 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
       field,
     );
   }
+});
+
+test("shared Compose files require no DEV-only setting", () => {
+  for (const file of ["compose.yaml", "compose.full.yaml"])
+    assert.deepEqual(
+      readFileSync(file, "utf8").match(/\$\{WASALX_DEV_[A-Z0-9_]*:\?/gu) ?? [],
+      [],
+      file,
+    );
 });
 
 test("Compose 2.40.3 starts a container with an admitted file-subpath mount and reports its exact image", () => {
