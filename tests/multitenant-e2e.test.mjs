@@ -14,7 +14,7 @@ import test from "node:test";
 import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
-import { assertSignedSessionJourneys } from "./support/slice-three-sessions-browser.mjs";
+import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
