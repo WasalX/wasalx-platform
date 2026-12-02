@@ -662,8 +662,12 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   git("config", "user.email", "fixture@example.invalid");
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const output = join(directory, "selection").replaceAll("\\", "/");
-  for (const [file, needed] of [[null, true], ["README.md", false], ["compiler.ts", true], ["pnpm-lock.yaml", true]]) {
+  for (const [file, needed] of [
+    [null, true], ["README.md", false], ["compiler.ts", true], ["pnpm-lock.yaml", true],
+    [".github/actions/ci-pnpm/bootstrap.sh", true],
+  ]) {
     if (file) {
+      await mkdir(join(directory, posix.dirname(file)), { recursive: true });
       await writeFile(join(directory, file), "fixture\n");
       git("add", "--", file);
       git("commit", "--quiet", "-m", "Change one input");
@@ -2540,7 +2544,7 @@ corepack() {
 pnpm() {
   printf 'pnpm %s\\n' "$*" >> "$BOOTSTRAP_TRACE"
   if [[ -n "$STORE_FAILURE" ]]; then return "$STORE_FAILURE"; fi
-  echo store
+  echo /fixture-store
 }
 timeout() {
   printf 'deadline %s %s\\n' "$1" "$2" >> "$BOOTSTRAP_TRACE"
@@ -2563,7 +2567,7 @@ node() { echo "$NODE_VERSION"; }
       ...fixture, GITHUB_OUTPUT: output, MODULES_HASH: hash, RUNNER_PLATFORM: platform, NODE_VERSION: version,
     }, repository);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal((await readFile(output, "utf8")).trim(), "store=store\n" +
+    assert.equal((await readFile(output, "utf8")).trim(), "store=/fixture-store\n" +
       `dependency-key=pnpm-modules-v1-${platform}-${version}-${hash}`);
   }
   await writeFile(trace, "");

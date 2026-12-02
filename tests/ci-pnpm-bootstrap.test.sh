@@ -7,6 +7,11 @@ step=$(ruby -ryaml -e '
   action = YAML.safe_load_file(ARGV.fetch(0))
   puts action.fetch("runs").fetch("steps").find { |step| step["id"] == "pnpm" }.fetch("run")
 ' .github/actions/ci-pnpm/action.yml)
+comparison=$(ruby -ryaml -e '
+  workflow = YAML.safe_load_file(ARGV.fetch(0), aliases: true)
+  steps = workflow.fetch("jobs").fetch("typescript-comparison").fetch("steps")
+  puts steps.find { |step| step["name"] == "Enable pinned pnpm" }.fetch("run")
+' .github/workflows/ci.yml)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
@@ -20,14 +25,16 @@ BASH
 cat >"$scratch/pnpm" <<'BASH'
 #!/usr/bin/env bash
 [[ "$*" == 'store path --silent' ]] || exit 1
-printf 'fixture-store\n'
+printf '%s' "$STORE_OUTPUT"
 BASH
 chmod +x "$scratch/corepack" "$scratch/pnpm"
 
 export PATH="$scratch:$PATH" MODULES_HASH=fixture RUNNER_PLATFORM=fixture
 export GITHUB_OUTPUT="$scratch/usable-output" MANAGER_FAILURE=""
+store='/fixture store/manager (1)/v11'
+export STORE_OUTPUT="$store"$'\n'
 bash -e -o pipefail -c "$step"
-grep -Fxq 'store=fixture-store' "$GITHUB_OUTPUT"
+grep -Fxq "store=$store" "$GITHUB_OUTPUT"
 printf 'Usable manager published the store output.\n'
 
 export GITHUB_OUTPUT="$scratch/unavailable-output" MANAGER_FAILURE=42
@@ -40,3 +47,43 @@ if [[ "$status" != 42 || -e "$GITHUB_OUTPUT" ]] ||
   exit 1
 fi
 printf 'Unavailable manager reported the install failure without publishing cache outputs.\n'
+
+failed=0
+export MANAGER_FAILURE=""
+for caller in cache comparison; do
+  if [[ "$caller" == cache ]]; then
+    script=$step
+    key=store
+  else
+    script=$comparison
+    key=PNPM_STORE_PATH
+  fi
+  export GITHUB_OUTPUT="$scratch/$caller-output" GITHUB_ENV="$scratch/$caller-env"
+  for input in valid empty multiline trailing-blank relative; do
+    rm -f -- "$GITHUB_OUTPUT" "$GITHUB_ENV"
+    case "$input" in
+      valid) export STORE_OUTPUT="$store"$'\n' ;;
+      empty) export STORE_OUTPUT="" ;;
+      multiline) export STORE_OUTPUT="$store"$'\n/another\n' ;;
+      trailing-blank) export STORE_OUTPUT="$store"$'\n\n' ;;
+      relative) export STORE_OUTPUT='relative/store' ;;
+    esac
+    status=0
+    bash -e -o pipefail -c "$script" >"$scratch/store-log" 2>&1 || status=$?
+    if [[ "$input" == valid ]]; then
+      target=$GITHUB_OUTPUT
+      if [[ "$caller" == comparison ]]; then target=$GITHUB_ENV; fi
+      if [[ "$status" == 0 ]] && grep -Fxq "$key=$store" "$target"; then
+        printf '%s accepted a valid absolute store path.\n' "$caller"
+        continue
+      fi
+    elif [[ "$status" == 1 && ! -e "$GITHUB_OUTPUT" && ! -e "$GITHUB_ENV" ]] &&
+      grep -Fxq '::error::pnpm store lookup must return one absolute path.' "$scratch/store-log"; then
+      printf '%s rejected %s store output before publishing it.\n' "$caller" "$input"
+      continue
+    fi
+    printf '::error::%s failed the %s store output contract (exit %s).\n' "$caller" "$input" "$status"
+    failed=1
+  done
+done
+exit "$failed"
