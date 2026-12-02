@@ -982,9 +982,18 @@ class MainDeploymentTests(unittest.TestCase):
                     if error:
                         with self.assertRaisesRegex(ValueError, error):
                             fetch(api, source, self.state, "fixture-token")
+                        if with_bundle:
+                            self.assertEqual(
+                                (self.state / "dev-compose.json").read_bytes(), approved
+                            )
+                        else:
+                            self.assertFalse((self.state / "dev-compose.json").exists())
                     else:
                         self.assertEqual(
                             fetch(api, source, self.state, "fixture-token"), manifest
+                        )
+                        self.assertEqual(
+                            (self.state / "dev-compose.json").read_bytes(), approved
                         )
 
     def test_fetch_manifest_refuses_invalid_artifacts_before_download(self):

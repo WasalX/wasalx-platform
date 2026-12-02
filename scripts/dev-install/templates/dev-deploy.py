@@ -11,6 +11,7 @@ from runpy import run_path
 from shutil import rmtree
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 
@@ -21,6 +22,7 @@ REPO = PULL["REPO"]
 ASSET = PULL["ASSET"]
 ATTEMPT = "images-manifest-attempt.json"
 DEV_COMPOSE = "dev-compose.json"
+DEV_COMPOSE_BUNDLE = "dev-compose.sigstore.json"
 RUNS = "/actions/workflows/ci.yml/runs?status=success&event=push&branch=main&per_page=5"
 LIMIT = 1024 * 1024
 NATIVE_TIMEOUT = 18 * 3600
@@ -96,13 +98,19 @@ def manifest_archive(raw, artifact_digest, source, work=None):
         if members not in (
             sorted((ASSET, ATTEMPT)),
             sorted((ASSET, ATTEMPT, DEV_COMPOSE)),
+            sorted((ASSET, ATTEMPT, DEV_COMPOSE, DEV_COMPOSE_BUNDLE)),
         ):
             raise ValueError("publication artifact members mismatch")
         if any(entry.file_size > LIMIT for entry in files):
             raise ValueError("publication artifact member too large")
         manifest = archive.read(ASSET)
         binding = json.loads(archive.read(ATTEMPT))
-        compose = archive.read(DEV_COMPOSE) if DEV_COMPOSE in members else None
+        sidecars = {
+            name: archive.read(name)
+            for name in (DEV_COMPOSE, DEV_COMPOSE_BUNDLE)
+            if name in members
+        }
+    compose = sidecars.get(DEV_COMPOSE)
     expected = {
         "runId": str(source["run"]),
         "runAttempt": str(source["attempt"]),
@@ -127,8 +135,9 @@ def manifest_archive(raw, artifact_digest, source, work=None):
         or "verifiedProvenance" in inventory
     ):
         raise ValueError("publication identity or completeness mismatch")
-    if work is not None and compose is not None:
-        PULL["durable_replace"](work / DEV_COMPOSE, compose)
+    if work is not None:
+        for name, data in sidecars.items():
+            PULL["durable_replace"](work / name, data)
     return manifest
 
 
@@ -151,8 +160,45 @@ def fetch_manifest(api, source, work, token):
         45,
         env={"GH_TOKEN": token},
     )
-    (work / DEV_COMPOSE).unlink(missing_ok=True)
-    return manifest_archive(raw, artifact["digest"], source, work)
+    with TemporaryDirectory(dir=work) as directory:
+        staging = Path(directory)
+        manifest = manifest_archive(raw, artifact["digest"], source, staging)
+        if (staging / DEV_COMPOSE).is_file():
+            verify_compose(staging, source["commit"], token)
+        for name in (DEV_COMPOSE, DEV_COMPOSE_BUNDLE):
+            if (staging / name).is_file():
+                PULL["durable_replace"](work / name, (staging / name).read_bytes())
+            else:
+                (work / name).unlink(missing_ok=True)
+    return manifest
+
+
+def verify_compose(staging, commit, token):
+    bundle = staging / DEV_COMPOSE_BUNDLE
+    if not bundle.is_file():
+        raise ValueError("missing DEV Compose attestation")
+    try:
+        command(
+            [
+                "bash",
+                "-c",
+                'source "$1" && shift && verify_published_subject "$@"',
+                "verify",
+                KIT / "scripts/release/image-manifest.sh",
+                staging / DEV_COMPOSE,
+                commit,
+                "--bundle",
+                bundle,
+                "--deny-self-hosted-runners",
+            ],
+            staging,
+            45,
+            env={"GH_TOKEN": token, "GITHUB_REPOSITORY": REPO},
+        )
+    except subprocess.CalledProcessError as error:
+        if error.returncode != os.EX_DATAERR:
+            raise
+        raise ValueError("invalid DEV Compose attestation") from error
 
 
 def verify_manifest(work, source, token):

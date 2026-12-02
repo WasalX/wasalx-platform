@@ -1350,6 +1350,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       actions: read
+      attestations: write
       contents: read
       packages: write
       id-token: write
