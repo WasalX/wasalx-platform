@@ -106,8 +106,8 @@ export class MetaGroupsService {
         throw failure;
       }
     },
-    read: (request, connectionId, groupId) => this.getInviteLink(request, connectionId, groupId, true),
-    reset: (request, connectionId, groupId, key) => this.resetInviteLink(request, connectionId, groupId, key, true),
+    read: (request, connectionId, groupId) => this.getInviteLink(request, connectionId, groupId),
+    reset: (request, connectionId, groupId, key) => this.resetInviteLink(request, connectionId, groupId, key),
   };
 
   async capability(request: AuthenticatedRequest, connectionId: string, requireWorking = false) {
@@ -181,7 +181,6 @@ export class MetaGroupsService {
     request: AuthenticatedRequest,
     connectionId: string,
     groupId: string,
-    checkEligibility = false,
   ) {
     const { context, target } = await this.database.withTenant(
       request.principal.tenantId,
@@ -191,7 +190,7 @@ export class MetaGroupsService {
       }),
     );
     try {
-      const result = await this.readInviteLink(context, target, checkEligibility);
+      const result = await this.readInviteLink(context, target);
       await this.database.withTenant(request.principal.tenantId, (databaseClient) =>
         appendAudit(databaseClient, request.principal, {
           action: "group.meta_invite_link_viewed",
@@ -213,7 +212,6 @@ export class MetaGroupsService {
     connectionId: string,
     groupId: string,
     idempotencyKey: string | undefined,
-    checkReplayEligibility = false,
   ) {
     return this.mutate(
       request,
@@ -226,7 +224,6 @@ export class MetaGroupsService {
         await requireEligible(client);
         return client.resetInviteLink(requiredTarget(target).external_group_id);
       },
-      checkReplayEligibility,
     );
   }
 
@@ -259,24 +256,31 @@ export class MetaGroupsService {
     rawIdempotencyKey: string | undefined,
     input: unknown,
     invoke: (client: MetaGroupsControlClient, target?: MetaGroupTarget) => Promise<T>,
-    checkReplayEligibility = false,
   ): Promise<T & { duplicate: boolean; actionId: string }> {
     const idempotencyKey = requireIdempotencyKey(rawIdempotencyKey);
-    const requestSha256 = createHash("sha256")
-      .update(canonicalJson({ connectionId, groupId: groupId ?? null, actionType, input }))
-      .digest("hex");
+    if (actionType === "RESET_INVITE_LINK" && !groupId) {
+      throw new BadRequestException("Group ID is required.");
+    }
     const tenantId = request.principal.tenantId;
     const reservation = await this.database.withTenant(tenantId, async (client) => {
+      const resetTarget = actionType === "RESET_INVITE_LINK" && groupId
+        ? await selectGroupTarget(client, tenantId, connectionId, groupId)
+        : undefined;
+      const boundConnectionId = resetTarget?.connection_id ?? connectionId;
+      const boundGroupId = resetTarget?.id ?? groupId ?? null;
+      const requestSha256 = createHash("sha256")
+        .update(canonicalJson({ connectionId: boundConnectionId, groupId: boundGroupId, actionType, input }))
+        .digest("hex");
       await markExpiredUnknown(client, tenantId, idempotencyKey);
       const existing = await selectAction(client, tenantId, idempotencyKey);
       if (existing) {
-        assertReplay(existing, connectionId, groupId, actionType, requestSha256);
+        assertReplay(existing, boundConnectionId, boundGroupId, actionType, requestSha256);
         return { kind: "replay", action: existing } as Reservation;
       }
-      const context = await selectMetaContext(client, tenantId, connectionId, true);
-      const target = groupId
-        ? await selectGroupTarget(client, tenantId, connectionId, groupId)
-        : undefined;
+      const context = await selectMetaContext(client, tenantId, boundConnectionId, true);
+      const target = resetTarget ?? (groupId
+        ? await selectGroupTarget(client, tenantId, boundConnectionId, groupId)
+        : undefined);
       const action = (
         await client.query<MetaGroupActionRow>(
           `INSERT INTO meta_group_actions
@@ -287,7 +291,7 @@ export class MetaGroupsService {
                      request_sha256,state,provider_request_id,safe_error,expires_at`,
           [
             tenantId,
-            connectionId,
+            boundConnectionId,
             target?.id ?? null,
             target?.external_group_id ?? null,
             actionType,
@@ -299,14 +303,14 @@ export class MetaGroupsService {
       if (!action) {
         const raced = await selectAction(client, tenantId, idempotencyKey);
         if (!raced) throw new Error("Meta group idempotency race was not resolved");
-        assertReplay(raced, connectionId, groupId, actionType, requestSha256);
+        assertReplay(raced, boundConnectionId, boundGroupId, actionType, requestSha256);
         return { kind: "replay", action: raced } as Reservation;
       }
       return { kind: "reserved", action, context, ...(target ? { target } : {}) } as Reservation;
     });
 
     if (reservation.kind === "replay") {
-      return this.replay(request, reservation.action, checkReplayEligibility) as unknown as Promise<
+      return this.replay(request, reservation.action) as unknown as Promise<
         T & { duplicate: boolean; actionId: string }
       >;
     }
@@ -360,7 +364,7 @@ export class MetaGroupsService {
     return { ...result, duplicate: false, actionId: reservation.action.id };
   }
 
-  private async replay(request: AuthenticatedRequest, action: MetaGroupActionRow, checkEligibility: boolean) {
+  private async replay(request: AuthenticatedRequest, action: MetaGroupActionRow) {
     if (action.state === "RUNNING") {
       throw new ConflictException("This Meta group action is already in progress.");
     }
@@ -394,17 +398,20 @@ export class MetaGroupsService {
         requiredActionGroup(action),
       ),
     }));
+    if (target.external_group_id !== action.external_group_id) {
+      throw new ConflictException("The group target changed since this invite reset.");
+    }
     try {
-      const result = await this.readInviteLink(context, target, checkEligibility);
+      const result = await this.readInviteLink(context, target);
       return { ...result, duplicate: true, actionId: action.id };
     } catch (error) {
       throw metaHttpError(error);
     }
   }
 
-  private async readInviteLink(context: MetaConnectionContext, target: MetaGroupTarget, checkEligibility: boolean) {
+  private async readInviteLink(context: MetaConnectionContext, target: MetaGroupTarget) {
     const client = await this.client(context);
-    if (checkEligibility) await requireEligible(client);
+    await requireEligible(client);
     return client.getInviteLink(target.external_group_id);
   }
 
@@ -596,15 +603,16 @@ async function markExpiredUnknown(client: PoolClient, tenantId: string, idempote
 function assertReplay(
   action: MetaGroupActionRow,
   connectionId: string,
-  groupId: string | undefined,
+  groupId: string | null,
   actionType: MetaGroupActionType,
   requestSha256: string,
 ) {
   if (
     action.connection_id !== connectionId ||
-    action.whatsapp_group_id !== (groupId ?? null) ||
+    action.whatsapp_group_id !== groupId ||
     action.action_type !== actionType ||
-    action.request_sha256 !== requestSha256
+    // A reset has no other inputs. Its bound identity also matches receipts hashed with a legacy UUID spelling.
+    (actionType !== "RESET_INVITE_LINK" && action.request_sha256 !== requestSha256)
   ) {
     throw new ConflictException("Idempotency-Key was already used for a different Meta group request.");
   }

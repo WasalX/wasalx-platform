@@ -839,7 +839,6 @@ async function startSliceSixMetaProvider() {
     return {
       origin: "https://127.0.0.1:" + server.address().port,
       ca, calls, close,
-      setEligible: value => { eligibilityStatus = value ? 200 : 403; },
       setEligibilityStatus: status => { eligibilityStatus = status; },
       omitLinkOnReset: () => { omitResetLink = true; },
     };
@@ -884,6 +883,7 @@ async function assertSignedGroupProvider(context, admin, meta, origin, csrfToken
     assert.match(reset.cache, /no-store/u);
     assert.deepEqual((await request(link)).body, { inviteLink: sliceSixMeta.newLink });
     assert.deepEqual(meta.calls.slice(firstProviderCall), [
+      ["GET", "/v24.0/" + sliceSixMeta.phoneId + "/groups", null],
       ["GET", "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link", null],
       ["GET", "/v24.0/" + sliceSixMeta.phoneId + "/groups", null],
       ["POST", "/v24.0/" + sliceSixMeta.phoneId + "/groups", {
@@ -891,6 +891,7 @@ async function assertSignedGroupProvider(context, admin, meta, origin, csrfToken
       }],
       ["GET", "/v24.0/" + sliceSixMeta.phoneId + "/groups", null],
       ["POST", "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link", { messaging_product: "whatsapp" }],
+      ["GET", "/v24.0/" + sliceSixMeta.phoneId + "/groups", null],
       ["GET", "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link", null],
     ]);
     const { rows } = await withConnectionFixtureTenant(admin, client => client.query(`
@@ -1212,7 +1213,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             const providerResets = () => meta.calls.filter(([method, path]) => method === "POST" && path.endsWith("/invite_link")).length;
             assert.equal(providerResets(), 2, "one reset through each API surface");
 
-            meta.setEligible(false);
+            meta.setEligibilityStatus(403);
             try {
               assert.deepEqual(await read(invite + "/capability"), { supported: true, eligible: false });
               assert.equal((await get(invite)).status(), 409);
@@ -1221,7 +1222,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
               assert.equal(providerResets(), 2);
               assert.equal(meta.calls.at(-1)[1].endsWith("/groups"), true, "an ineligible connection stops before invite dispatch");
             } finally {
-              meta.setEligible(true);
+              meta.setEligibilityStatus(200);
             }
 
             for (const [upstream, status] of [[403, 409], [503, 503]]) {
@@ -1242,7 +1243,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
                   }
                   assert.equal(meta.calls.slice(from).some(([, path]) => path.endsWith("/invite_link")), false);
                 } finally {
-                  meta.setEligible(true);
+                  meta.setEligibilityStatus(200);
                 }
               });
             }

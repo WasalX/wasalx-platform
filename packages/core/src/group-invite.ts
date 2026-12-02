@@ -2,7 +2,10 @@ export type GroupInviteCapability = { supported: boolean; eligible: boolean };
 
 export type GroupInviteLink = { inviteLink: string };
 
-export type GroupInviteReset = GroupInviteLink & { actionId: string; duplicate: boolean };
+export type GroupInviteReset = GroupInviteLink & {
+  actionId: string;
+  duplicate: boolean;
+};
 
 export interface GroupInviteAdapter<Request> {
   readonly provider: string;

@@ -298,6 +298,11 @@ test("a reset uses the bound UUID for storage and replays existing receipts acro
     assert.equal(replay.duplicate, true);
     assert.equal(harness.writes.some(({ sql }) => sql.includes("INSERT INTO meta_group_actions")), false);
   }
+  const rebound = databaseHarness({ replay: { ...resetReceipt(), external_group_id: "old_group" } });
+  await assert.rejects(
+    () => service(rebound, client).inviteAdapter.reset(request, connectionId, groupId, "fixture-reset"),
+    /group target changed/u,
+  );
   assert.equal(resets, 1);
 });
 
