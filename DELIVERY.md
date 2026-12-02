@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard v1.29.36.
+Follows engineering standard v1.29.37.
 
 WasalX Delivery owns this document, releases, deploys, rollback, and alerts. See [Test policy](#test-policy) for QA and CI ownership.
 
@@ -74,7 +74,9 @@ A newer run supersedes an older run of the same pull request and workflow. Push,
 
 The platform counts the existing release alias group as one slot to keep registry writes serialized across workflow revisions. Other runs already queued during rollout and reruns of older revisions retain the groups in their original workflow files.
 
-The **five-job allowance** covers CodeQL default setup, Dependabot Updates, and any other GitHub-managed jobs. Both repositories run Dependabot Updates on Actions. Overlapping managed workloads can exceed the allowance. [Platform Dependabot run](https://github.com/WasalX/wasalx-platform/actions/runs/46687756498) · [Add-on Dependabot run](https://github.com/WasalX/wasalx-zammad-addon/actions/runs/46458593203) · [CodeQL follow-up #953](https://github.com/WasalX/wasalx-platform/issues/953)
+The **five-job reserve** covers Dependabot Updates and any other GitHub-managed jobs. Both repositories run Dependabot Updates on Actions. Overlapping managed workloads can exceed the reserve. [Platform Dependabot run](https://github.com/WasalX/wasalx-platform/actions/runs/46687756498) · [Add-on Dependabot run](https://github.com/WasalX/wasalx-zammad-addon/actions/runs/46458593203)
+
+[CodeQL](.github/workflows/codeql.yml) uses the default query suite on PRs, main pushes, and a weekly schedule. A PR can change its own CodeQL workflow, so changes under `.github/workflows/**` require an exact-head reviewer GO. Its language jobs share platform slots 05 through 09. One competing scan can hold each slot for up to six minutes, delaying merge-group jobs off the critical path and main-push jobs. At depth one, the replay kept `ci-gate` at 28 minutes 24 seconds. The [add-on workflow](https://github.com/WasalX/wasalx-zammad-addon/blob/main/.github/workflows/codeql.yml) shares the add-on's existing slots. The [job timing sample](.github/ci-timings.json) records CodeQL's initial budget from the managed scan durations.
 
 Each slot holds one running job and up to 100 pending jobs with **queue: max**. The platform can hold up to 1,200 pending jobs across its 12 slots. Delivery treats a job cancelled because its slot was full as an infrastructure outage. Delivery authorizes one rerun and records the slot's pending depth and run link on [#952](https://github.com/WasalX/wasalx-platform/issues/952). The daily Delivery check records peak pending depth for each slot across both repositories.
 
@@ -91,7 +93,7 @@ The daily Delivery check records each merge group's elapsed time from run creati
 - Fix a failing test or the defect it found. Keep required checks and lint rules in place. CI must pass on its first attempt without skipping tests or widening timeouts. File a flaky test as a High-priority bug and fix it or revert the change that introduced it. For a failure seen only on one PR against a clean `main` history, require repeat data or a mechanism independent of the PR before calling it flaky, and add assertion messages that identify the cause.
 - WasalX QA owns tests at every layer, the end-to-end journey catalogue, samples and fixtures, coverage, failing and flaky tests, and nightly suite results. File a red nightly run as a bug the same day with the run linked. QA runs the pre-release sweep. WasalX Delivery owns the [merge gate](#branching-and-merging), pipeline faults, and [CI speed](#checks).
 - Revert the offending change if `main` or the merge queue stays red for 30 minutes. Replacements must preserve the original regression coverage. A test file that only detects changes may be removed after two weeks of evidence. Keep authorization, privacy, migration, and concurrency tests.
-- Record known Node unit-test failures in [test-quarantine.json](scripts/test-quarantine.json) with the runner file path, exact test name, owner, and UTC expiry date (`expiresOn`, `YYYY-MM-DD`). The hosted unit reporter labels matching failures and keeps their failing result. A row expires at midnight UTC on its expiry date and fails the unit check.
+- [test-quarantine.json](scripts/test-quarantine.json) stays empty. A real defect never gets an allowlist, quarantine or known-failure row, not even for a release date. Fix its root cause, or hold the work on its named, escalated blocker. The hosted unit reporter still labels any row it finds, and the row keeps its failing result.
 - Every test file belongs to a named runner. Keep runner ownership and the coverage inventory current. The [ownership guard](tests/hosted-ci.test.mjs) detects gaps and stale entries.
 - The critical review gate flags deleted or renamed test files, removed tests or assertions, new or changed skip, only, or todo markers, Python runtime skips and changes to their enclosing `if` conditions, and Playwright skip, fixme and fail calls or new method references. It also flags added or increased retries and lowered explicit test timeouts. A test file with a missing or incomplete GitHub patch also requires review. The gate uses the full Python file at the PR head to recover the guard context. You can name replacement coverage in the PR description to help the reviewer.
 - Use a controlled clock for elapsed-time tests and wait for observable service readiness or browser events. Test lint rejects fixed-delay promises and browser sleeps. Fail-fast deadlines can bound a wait.
