@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parseEnv } from "node:util";
+import { oneShotServiceNames } from "../release/installer-stack.mjs";
 import {
   assertSandbox,
   profiles,
@@ -55,7 +56,12 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
   assert.ok(result.model.services["dev-assets"]);
   const tunnel = result.model.services["dev-tunnel"];
   assert.equal(result.products["dev-tunnel"], "production-cloudflared");
-  assert.deepEqual(tunnel.command, ["tunnel", "run"]);
+  assert.deepEqual(tunnel.command, [
+    "tunnel",
+    "--metrics",
+    "127.0.0.1:2000",
+    "run",
+  ]);
   assert.deepEqual(tunnel.environment, {
     TUNNEL_TOKEN: "${WASALX_DEV_TUNNEL_TOKEN:?Required DEV setting}",
   });
@@ -83,6 +89,39 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
       () => assertSandbox(unsafe),
       /forbidden property|unsafe security option/u,
       field,
+    );
+  }
+});
+
+test("published DEV services declare limits and health checks", () => {
+  const { model } = admitted(); // The renderer rejects missing memory limits.
+  const oneShots = [
+    "dev-assets",
+    "full-qualification-seed",
+    "keycloak-bootstrap",
+    "migrate",
+    "minio-bootstrap",
+    "public-webhook-preflight",
+    "runtime-role-bootstrap",
+    "zammad-activation",
+    "zammad-init",
+    "zammad-package",
+    "zammad-runtime-bootstrap",
+  ];
+  assert.deepEqual(
+    oneShotServiceNames(model, Object.keys(model.services)),
+    oneShots,
+  );
+  for (const [name, service] of Object.entries(model.services)) {
+    const cpus = Number(service.cpus);
+    assert.ok(cpus > 0 && cpus <= 2, name + " needs a CPU limit up to 2");
+    if (oneShots.includes(name)) continue;
+    const [mode, command] = service.healthcheck?.test ?? [];
+    assert.ok(
+      !service.healthcheck?.disable &&
+        (mode === "CMD" || mode === "CMD-SHELL") &&
+        command?.trim(),
+      name + " needs an enabled Compose health check",
     );
   }
 });

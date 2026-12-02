@@ -64,6 +64,7 @@ x-full-zammad-service: &full-zammad-service
       WASALX_PACKAGE_SHA256: 94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e369275f9ce163f
 
   init: true
+  mem_limit: 1g
   restart: unless-stopped
   environment: *full-zammad-environment
   volumes:
@@ -130,6 +131,8 @@ services:
   full-qualification-seed:
     profiles: [full]
     image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    mem_limit: 1g
+    cpus: 0.5
     environment:
       PGHOST: postgres
       PGPORT: "5432"
@@ -151,6 +154,8 @@ services:
   public-webhook-preflight:
     profiles: [full]
     image: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+    mem_limit: 1g
+    cpus: 0.5
     command:
       - node
       - --input-type=module
@@ -404,6 +409,8 @@ services:
   keycloak-postgresql:
     profiles: [full]
     image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    mem_limit: 1g
+    cpus: 2.0
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
@@ -423,6 +430,8 @@ services:
       context: .
       dockerfile: Dockerfile.foundation-keycloak
     image: wasalx/foundation-keycloak:local
+    mem_limit: 1g
+    cpus: 2.0
     command: [start, --import-realm, --spi-email-sender--provider=wasalx-fenced, --spi-email-template--provider=wasalx-fenced]
     environment:
       KC_DB: postgres
@@ -470,6 +479,8 @@ services:
   keycloak-bootstrap:
     profiles: [full]
     image: node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+    mem_limit: 1g
+    cpus: 0.5
     entrypoint: [node, /bootstrap/bootstrap-user.mjs]
     environment:
       WASALX_KEYCLOAK_BOOTSTRAP_MODE: ${WASALX_KEYCLOAK_BOOTSTRAP_MODE-reconcile}
@@ -510,6 +521,8 @@ services:
   minio:
     profiles: [full]
     image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    mem_limit: 1g
+    cpus: 1.0
     command: [server, /data, --console-address, ":9001"]
     environment:
       MINIO_ROOT_USER: ${WASALX_FULL_MINIO_ROOT_USER:?Set WASALX_FULL_MINIO_ROOT_USER}
@@ -532,6 +545,8 @@ services:
   minio-bootstrap:
     profiles: [full]
     image: quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
+    mem_limit: 1g
+    cpus: 0.5
     environment:
       MC_CONFIG_DIR: /tmp/.mc
       MC_HOST_local: http://${WASALX_FULL_MINIO_ROOT_USER:?Set WASALX_FULL_MINIO_ROOT_USER}:${WASALX_FULL_MINIO_ROOT_PASSWORD:?Set WASALX_FULL_MINIO_ROOT_PASSWORD}@minio:9000
@@ -554,6 +569,7 @@ services:
     platform: linux/amd64
     image: clamav/clamav:1.5.5@sha256:64e30c0bf976198024deb3dc6d5cfe2485fb969c0f73549ba0fdb364b9469614
     mem_limit: 4g
+    cpus: 2.0
     mem_reservation: 3g
     environment:
       CLAMAV_NO_CLAMD: "false"
@@ -591,6 +607,8 @@ services:
     profiles: [full]
     platform: linux/amd64
     image: devlikeapro/waha:gows-2026.7.2@sha256:ee94669b8b007f8108d2e93dc8ce1af78743919823bc6748facab35d8cc2c26c
+    mem_limit: 1g
+    cpus: 2.0
     # Use public DNS; private split-horizon answers are blocked by the test firewall.
     dns: [1.0.0.1, 8.8.8.8]
     environment:
@@ -641,6 +659,8 @@ services:
     profiles: [waha-noweb]
     platform: linux/amd64
     image: devlikeapro/waha:noweb-2026.7.2@sha256:33ecd1b782b2708db2ff1d366f51608889a036e76332dceae3fbbe3f10f2d75e
+    mem_limit: 1g
+    cpus: 2.0
     environment:
       WHATSAPP_DEFAULT_ENGINE: NOWEB
       WAHA_WORKER_ID: wasalx-local-noweb
@@ -683,6 +703,8 @@ services:
   zammad-postgresql:
     profiles: [full]
     image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    mem_limit: 1g
+    cpus: 2.0
     environment:
       POSTGRES_DB: zammad_production
       POSTGRES_USER: zammad
@@ -700,6 +722,8 @@ services:
   zammad-redis:
     profiles: [full]
     image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    mem_limit: 1g
+    cpus: 0.5
     command: [redis-server, --appendonly, "yes", --save, "60", "1"]
     volumes: [zammad-redis-data:/data]
     healthcheck:
@@ -713,6 +737,8 @@ services:
   zammad-memcached:
     profiles: [full]
     image: memcached:1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
+    mem_limit: 1g
+    cpus: 0.5
     command: [memcached, -m, 256M]
     healthcheck:
       test: [CMD, nc, -z, 127.0.0.1, "11211"]
@@ -725,6 +751,8 @@ services:
   zammad-elasticsearch:
     profiles: [full]
     image: elasticsearch:9.4.10@sha256:8d06903adadc1b217e0163228a5d3e45bfe28874fbef4f5c0cbb62cb9cc5aebb
+    mem_limit: 1g
+    cpus: 2.0
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
@@ -749,6 +777,7 @@ services:
 
   zammad-init:
     <<: *full-zammad-service
+    cpus: 1.0
     command: [zammad-init]
     user: 0:0
     restart: on-failure
@@ -760,6 +789,7 @@ services:
 
   zammad-package:
     <<: *full-zammad-service
+    cpus: 1.0
     command: [wasalx-package-install]
     restart: "no"
     depends_on:
@@ -767,6 +797,7 @@ services:
 
   zammad-runtime-bootstrap:
     <<: *full-zammad-service
+    cpus: 1.0
     command: [bash, /usr/local/bin/wasalx-runtime-bootstrap]
     environment:
       <<: *full-zammad-environment
@@ -793,7 +824,14 @@ services:
 
   zammad-backup:
     <<: *full-zammad-service
+    cpus: 0.5
     command: [zammad-backup]
+    healthcheck:
+      test: [CMD-SHELL, "grep -azEq '(^|/)backup\\.sh$$' /proc/[0-9]*/cmdline"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 5
     user: 0:0
     volumes:
       - zammad-backup:/var/tmp/zammad
@@ -803,6 +841,7 @@ services:
 
   zammad-railsserver:
     <<: *full-zammad-service
+    cpus: 2.0
     command: [zammad-railsserver]
     healthcheck:
       test: [CMD, curl, --fail, --silent, http://127.0.0.1:3000]
@@ -815,18 +854,33 @@ services:
 
   zammad-scheduler:
     <<: *full-zammad-service
+    cpus: 2.0
     command: [zammad-scheduler]
+    healthcheck:
+      test: [CMD-SHELL, "grep -azEq '(^|/)background-worker\\.rb$$' /proc/[0-9]*/cmdline"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 5
     depends_on:
       zammad-runtime-bootstrap: { condition: service_completed_successfully }
 
   zammad-websocket:
     <<: *full-zammad-service
+    cpus: 1.0
     command: [zammad-websocket]
+    healthcheck:
+      test: [CMD, /bin/bash, -ec, "exec 3<>/dev/tcp/127.0.0.1/6042"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 5
     depends_on:
       zammad-runtime-bootstrap: { condition: service_completed_successfully }
 
   zammad-nginx:
     <<: *full-zammad-service
+    cpus: 0.5
     command: [zammad-nginx]
     init: false
     ports: ["127.0.0.1:${ZAMMAD_PORT:-8081}:8080"]
@@ -851,6 +905,8 @@ services:
   zammad-activation:
     profiles: [full]
     image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    mem_limit: 1g
+    cpus: 0.5
     environment:
       PGHOST: postgres
       PGPORT: "5432"
@@ -871,6 +927,8 @@ services:
   otel-collector:
     profiles: [full]
     image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+    mem_limit: 1g
+    cpus: 0.5
     command: [--config=/etc/otelcol-contrib/config.yaml]
     volumes:
       - ./infra/docker/full/otel/collector.yaml:/etc/otelcol-contrib/config.yaml:ro
@@ -898,6 +956,14 @@ services:
   jaeger:
     profiles: [full]
     image: jaegertracing/jaeger:2.20.0@sha256:46a886260e04002d8f45e213fc39063fa11a50446048fdaa64786fc0840cb9f8
+    mem_limit: 1g
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:13133/status]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
     environment:
       JAEGER_LISTEN_HOST: 0.0.0.0
     ports: ["127.0.0.1:${JAEGER_PORT:-16686}:16686"]
@@ -911,6 +977,14 @@ services:
   alertmanager:
     profiles: [full]
     image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    mem_limit: 1g
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:9093/-/ready]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
     command:
       - --config.file=/etc/alertmanager/alertmanager.yaml
       - --storage.path=/alertmanager
@@ -927,6 +1001,14 @@ services:
   prometheus:
     profiles: [full]
     image: prom/prometheus:v3.13.1@sha256:3c42b892cf723fa54d2f262c37a0e1f80aa8c8ddb1da7b9b0df9455a35a7f893
+    mem_limit: 1g
+    cpus: 1.0
+    healthcheck:
+      test: [CMD, promtool, check, ready, --url=http://127.0.0.1:9090]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
     command:
       - --config.file=/etc/prometheus/prometheus.yaml
       - --storage.tsdb.path=/prometheus
@@ -950,6 +1032,14 @@ services:
   grafana:
     profiles: [full]
     image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    mem_limit: 1g
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:3000/api/health]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
     environment:
       GF_SECURITY_ADMIN_USER: ${WASALX_FULL_GRAFANA_ADMIN_USER:-wasalx-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${WASALX_FULL_GRAFANA_ADMIN_PASSWORD:?Set WASALX_FULL_GRAFANA_ADMIN_PASSWORD}
@@ -981,6 +1071,8 @@ services:
       context: .
       dockerfile: Dockerfile.workspace-configurator
     image: wasalx/workspace-configurator:local
+    mem_limit: 1g
+    cpus: 0.5
     entrypoint: [/bin/sh, -ec]
     command:
       - >-
@@ -1004,6 +1096,14 @@ services:
       context: .
       dockerfile: Dockerfile.tenant-provisioner
     image: wasalx/tenant-provisioner:local
+    mem_limit: 1g
+    cpus: 1.0
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8090/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 3s
+      start_period: 15s
+      retries: 3
     environment:
       NODE_ENV: development
       PORT: "8090"
@@ -1049,6 +1149,14 @@ services:
       context: .
       dockerfile: Dockerfile.tenant-workspace-controller
     image: wasalx/tenant-workspace-controller:local
+    mem_limit: 1g
+    cpus: 1.0
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8091/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 3s
+      start_period: 15s
+      retries: 3
     environment:
       NODE_ENV: development
       PORT: "8091"
@@ -1104,13 +1212,20 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.production-cloudflared
-    command: [tunnel, run]
+    command: [tunnel, --metrics, &dev-tunnel-metrics "127.0.0.1:2000", run]
     depends_on:
       portal: { condition: service_healthy }
       control-api: { condition: service_healthy }
       keycloak: { condition: service_healthy }
     networks: [edge]
     mem_limit: 128m
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, /usr/local/bin/cloudflared, tunnel, --metrics, *dev-tunnel-metrics, ready]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

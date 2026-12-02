@@ -116,6 +116,11 @@ the bytes of former bind inputs, addressed by their checksum. The scoped
 Compose wrapper seeds those bytes in a project-owned named volume. Services
 mount only their read-only, content-addressed subpaths.
 
+Each published service has a memory and CPU cap. The project cgroup provides
+the aggregate limit. Long-running services declare Compose health checks, and
+one-shot prerequisites must exit successfully. The container sandbox CI test
+checks the limits and the named one-shot exemptions in the rendered model.
+
 The pull agent checks the publication attempt, source identity, manifest and
 Compose checksums. The driver prepares the exact model and writes
 compose.prepared.json plus its binding in the candidate directory. Recovery

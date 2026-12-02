@@ -205,10 +205,8 @@ export function render(model, { repository, catalog, smoke }) {
     delete service.profiles;
     delete service.ports;
     service.cgroup_parent = cgroup;
-    const memory = /^(\d+)([kmg]?)$/iu.exec(
-      String(service.mem_limit ?? 1024 ** 3),
-    );
-    assert.ok(memory, "unsupported Compose memory limit");
+    const memory = /^(\d+)([kmg]?)$/iu.exec(String(service.mem_limit));
+    assert.ok(memory, name + " needs an explicit Compose memory limit");
     service.mem_limit =
       Number(memory[1]) *
       1024 ** " kmg".indexOf(memory[2].toLowerCase() || " ");
@@ -292,6 +290,7 @@ export function render(model, { repository, catalog, smoke }) {
     image: bootstrap.image,
     cgroup_parent: cgroup,
     mem_limit: 128 * 1024 ** 2,
+    cpus: 0.5,
     cap_drop: ["ALL"],
     security_opt: ["no-new-privileges:true"],
     read_only: true,
