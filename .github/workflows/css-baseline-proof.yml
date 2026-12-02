@@ -48,6 +48,11 @@ jobs:
             fi
           done
 
+          slice=app/NativeRoutingSync.module.css
+          pnpm exec stylelint --fix -- "$slice"
+          pnpm run format:check -- "$slice"
+          pnpm exec stylelint -- "$slice"
+
           CSS_PROOF_DIR="$out" node --input-type=module <<'JS'
           import { execFileSync } from "node:child_process";
           import { readFileSync, writeFileSync } from "node:fs";
@@ -69,6 +74,7 @@ jobs:
             const before = git("show", "HEAD:" + file);
             const after = readFileSync(file, "utf8");
             const equivalent = canonical(before) === canonical(after);
+            if (file === "app/NativeRoutingSync.module.css" && !equivalent) throw new Error("Slice changed CSS structure or literals");
             const patch = git("diff", "--binary", "--", file);
             const [adds, deletes] = git("diff", "--numstat", "--", file).split("\t").map(Number);
             report.push({ file, adds, deletes, equivalent, before: digest(before), after: digest(after) });
