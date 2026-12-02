@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard v1.29.38.
+Follows engineering standard v1.29.40.
 
 WasalX Delivery owns this document, releases, deploys, rollback, and alerts. See [Test policy](#test-policy) for QA and CI ownership.
 
