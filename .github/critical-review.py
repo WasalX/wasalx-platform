@@ -35,10 +35,11 @@ ASSERTION = re.compile(
 )
 DISABLE_TEST = re.compile(
     r"(?P<method>\b(?:test(?:\.describe)?|it|describe|t|unittest)\s*"
-    r"(?:\.\s*(?:skip(?:If|Unless)?|only|todo)\b|\[\s*['\"](?:skip|only|todo)['\"]\s*\])"
-    r"|\b(?:test(?:\s*\.\s*describe)?|describe|testInfo|test\s*\.\s*info\s*\(\s*\))\s*"
-    r"(?:\.\s*(?:fixme|fail)\b|\[\s*['\"](?:fixme|fail)['\"]\s*\])(?:\s*\.\s*only\b)?"
-    r"|\btestInfo\s*\.\s*skip\b)"
+    r"(?:\.\s*(?:skip(?:If|Unless)?|only|todo)\b|\[\s*['\"`](?:skip|only|todo)['\"`]\s*\])"
+    r"|\b(?:test(?:\s*\.\s*describe)?|describe)\s*"
+    r"(?:\.\s*(?:fixme|fail)\b|\[\s*['\"`](?:fixme|fail)['\"`]\s*\])(?:\s*\.\s*only\b)?"
+    r"|\b(?:testInfo|test\s*\.\s*info\s*\(\s*\))\s*"
+    r"(?:\.\s*(?:skip|fixme|fail)\b|\[\s*['\"`](?:skip|fixme|fail)['\"`]\s*\])(?:\s*\.\s*only\b)?)"
     r"|\b(?:skip|only|todo)['\"]?\s*:"
 )
 PARTITION = re.compile(
@@ -327,39 +328,62 @@ def expression(source, start):
     return source[start:].strip()
 
 
-def python_skip(target, owner, name):
-    if isinstance(target, ast.Call):
-        target = target.func
-    return (
-        isinstance(target, ast.Attribute)
-        and target.attr == name
-        and isinstance(target.value, ast.Name)
-        and target.value.id == owner
-    )
+def python_target_name(target):
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute):
+        return f"{python_target_name(target.value)}.{target.attr}"
+    return ""
 
 
 def python_skip_markers(source):
     markers = Counter()
+
+    def visit_sequence(nodes, context):
+        for node in nodes:
+            if not isinstance(node, ast.AST):
+                continue
+            visit(node, context)
+            if isinstance(node, ast.If):
+                # A branch that returns cannot reach the following statements.
+                for branch, statements in ((True, node.body), (False, node.orelse)):
+                    if statements and isinstance(statements[-1], ast.Return):
+                        context = (*context, (not branch, ast.dump(node.test)))
 
     def visit(node, context=()):
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             context = (*context, node.name)
         if (
             isinstance(node, ast.Call)
-            and python_skip(node, "self", "skipTest")
-            or isinstance(node, ast.Raise)
-            and python_skip(node.exc, "unittest", "SkipTest")
+            and python_target_name(node.func) == "self.skipTest"
         ):
             markers[context, ast.dump(node)] += 1
+        elif isinstance(node, ast.Raise):
+            target = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+            exception = python_target_name(target)
+            if exception in {"SkipTest", "unittest.SkipTest", "unittest.case.SkipTest"}:
+                markers[context, ast.dump(node)] += 1
         if isinstance(node, ast.If):
             condition = ast.dump(node.test)
             visit(node.test, context)
             for branch, statements in ((True, node.body), (False, node.orelse)):
-                for statement in statements:
-                    visit(statement, (*context, (branch, condition)))
+                visit_sequence(statements, (*context, (branch, condition)))
+        elif isinstance(node, ast.IfExp):
+            condition = ast.dump(node.test)
+            visit(node.test, context)
+            visit(node.body, (*context, (True, condition)))
+            visit(node.orelse, (*context, (False, condition)))
+        elif isinstance(node, ast.BoolOp):
+            when = isinstance(node.op, ast.And)
+            for value in node.values:
+                visit(value, context)
+                context = (*context, (when, ast.dump(value)))
         else:
-            for child in ast.iter_child_nodes(node):
-                visit(child, context)
+            for _, value in ast.iter_fields(node):
+                if isinstance(value, list):
+                    visit_sequence(value, context)
+                elif isinstance(value, ast.AST):
+                    visit(value, context)
 
     visit(ast.parse(source))
     return markers
@@ -369,7 +393,7 @@ def python_skips_changed(repo, file, hunks):
     sha = commit_sha(file["sha"])
     blob = github(f"{repo}/git/blobs/{sha}")
     if blob["sha"] != sha or blob["encoding"] != "base64":
-        return False
+        return True
     try:
         content = base64.b64decode("".join(blob["content"].split()), validate=True)
         after = [
@@ -389,7 +413,7 @@ def python_skips_changed(repo, file, hunks):
                 or start > len(after)
                 or after[start : start + len(new)] != new
             ):
-                return False
+                return True
             before.extend(after[end:start])
             before.extend(
                 line[1:].removesuffix("\r")
@@ -403,7 +427,7 @@ def python_skips_changed(repo, file, hunks):
             - python_skip_markers("\n".join(before).removeprefix("\ufeff"))
         )
     except (SyntaxError, ValueError):
-        return False
+        return True
 
 
 def disabled(source):
