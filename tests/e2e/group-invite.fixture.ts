@@ -21,12 +21,20 @@ const labels = {
     copy: "Copy invite link",
     show: "Show link",
     reset: "Reset link",
+    value: "Invite link",
     confirmation: "Replace this invite link?",
+    confirmBody: "The current link will stop working.",
     keep: "Keep current link",
     replace: "Replace link",
     replaced: "New link ready. The old link no longer works.",
-    copied: /^(?:(?:invite )?link copied|copied)/iu,
-    manual: /(?:manual|select|copy the link)/iu,
+    copied: "Invite link copied.",
+    manual: "Copy failed. You can show the link and copy it manually.",
+    replacing: "Waiting for reset confirmation…",
+    unconfirmed: "Replacement could not be confirmed.",
+    retry: "Retry previous reset",
+    retryConfirmation: "Retry the previous reset?",
+    retryBody:
+      "If the earlier request didn’t reach the service, this will replace the link. If it already succeeded, this will retrieve the current link.",
   },
   ar: {
     title: "دعوة إلى المجموعة",
@@ -34,12 +42,20 @@ const labels = {
     copy: "نسخ رابط الدعوة",
     show: "إظهار الرابط",
     reset: "إعادة تعيين الرابط",
+    value: "رابط الدعوة",
     confirmation: "هل تريد استبدال رابط الدعوة؟",
+    confirmBody: "سيتوقف الرابط الحالي عن العمل.",
     keep: "الاحتفاظ بالرابط الحالي",
     replace: "استبدال الرابط",
     replaced: "الرابط الجديد جاهز. لم يعد الرابط السابق صالحًا.",
-    copied: /تم (?:النسخ|نسخ)|نُسخ/u,
-    manual: /يدوي|تحديد|انسخ/u,
+    copied: "تم نسخ رابط الدعوة.",
+    manual: "تعذّر نسخ الرابط. يمكنك إظهاره ونسخه يدويًا.",
+    replacing: "في انتظار تأكيد إعادة تعيين الرابط…",
+    unconfirmed: "تعذّر تأكيد استبدال الرابط.",
+    retry: "تكرار محاولة إعادة التعيين",
+    retryConfirmation: "هل تريد تكرار محاولة إعادة التعيين السابقة؟",
+    retryBody:
+      "إذا لم يصل الطلب السابق إلى الخدمة، فسيُستبدل الرابط. وإذا نجح الطلب بالفعل، فستحصل على الرابط الحالي.",
   },
 };
 
@@ -260,18 +276,16 @@ export function registerGroupInviteJourneys(
         }
         await copy.click();
         await expect
-          .poll(async () =>
-            (await neutralAnnouncements(invite)).some((text) =>
-              label.manual.test(text),
-            ),
-          )
+          .poll(() => hasInviteAnnouncement(invite, label.manual))
           .toBe(true);
-        expect(
-          (await neutralAnnouncements(invite)).some((text) =>
-            label.copied.test(text),
-          ),
-        ).toBe(false);
-        await expectManualLink(invite, links[0]);
+        expect(await hasInviteAnnouncement(invite, label.copied)).toBe(false);
+        expect(await containsInviteInDrawer(drawer(page))).toBe(false);
+        expect(await invite.getByRole("textbox").count()).toBe(0);
+        expect((await show.getAttribute("aria-expanded")) === "false").toBe(
+          true,
+        );
+        await show.click();
+        await expectManualLink(invite, label.value, links[0]);
         await page.evaluate(() => {
           (
             window as Window & {
@@ -281,11 +295,7 @@ export function registerGroupInviteJourneys(
         });
         await copy.click();
         await expect
-          .poll(async () =>
-            (await neutralAnnouncements(invite)).some((text) =>
-              label.copied.test(text),
-            ),
-          )
+          .poll(() => hasInviteAnnouncement(invite, label.copied))
           .toBe(true);
         expect(
           await page.evaluate(
@@ -322,7 +332,7 @@ export function registerGroupInviteJourneys(
         expect(await containsInviteInDrawer(drawer(page))).toBe(false);
         await obtain.click();
         await show.click();
-        await expectManualLink(invite, links[0]);
+        await expectManualLink(invite, label.value, links[0]);
 
         await page.evaluate(() =>
           window.dispatchEvent(
@@ -355,7 +365,8 @@ export function registerGroupInviteJourneys(
             headers: { "cache-control": "no-store" },
           }),
         );
-        const operations: string[] = [];
+        let resetRequests = 0;
+        let originalKey: string | undefined;
         let release = () => {};
         const firstResponse = new Promise<void>((resolve) => {
           release = resolve;
@@ -367,15 +378,18 @@ export function registerGroupInviteJourneys(
           expect(headers.origin).toBe(new URL(request.url()).origin);
           expect(headers["content-type"]).toMatch(/^application\/json(?:;|$)/u);
           const key = headers["idempotency-key"];
-          expect(Boolean(key)).toBe(true);
-          operations.push(key);
-          if (operations.length === 1) {
+          expect(typeof key === "string" && key.trim().length > 0).toBe(true);
+          resetRequests++;
+          if (resetRequests === 1) {
+            originalKey = key;
             await firstResponse;
             // The provider committed once but the browser lost its receipt.
             return route.abort("failed");
           }
-          expect(operations).toHaveLength(2);
-          expect(operations[1]).toBe(operations[0]);
+          expect(resetRequests).toBe(2);
+          expect(key === originalKey, "the retry reuses the reset intent").toBe(
+            true,
+          );
           return route.fulfill({
             json: { inviteLink: links[1], actionId, duplicate: true },
             headers: { "cache-control": "no-store" },
@@ -396,9 +410,11 @@ export function registerGroupInviteJourneys(
         });
         const keep = action(confirmation, label.keep);
         const replace = action(confirmation, label.replace);
-        const newLinkReady = invite.getByText(label.replaced, { exact: true });
         await reset.click();
         await expect(keep).toBeFocused();
+        await expect(
+          confirmation.getByText(label.confirmBody, { exact: true }),
+        ).toBeVisible();
         if (info.project.name === "mobile-390") {
           for (const control of [keep, replace]) {
             expect(
@@ -421,53 +437,75 @@ export function registerGroupInviteJourneys(
         expect(requests).toEqual(["GET"]);
 
         await reset.click();
-        const beforeReset = await neutralAnnouncements(invite);
         const failure = page.waitForEvent(
           "requestfailed",
           (request) => new URL(request.url()).pathname === resetPath,
         );
-        let pendingMessages: string[] = [];
         try {
           await replace.click();
-          await expect.poll(() => operations.length).toBe(1);
-          await expect(newLinkReady).toHaveCount(0);
+          await expect.poll(() => resetRequests).toBe(1);
           await expect
-            .poll(
-              async () =>
-                (await neutralAnnouncements(invite)).some(
-                  (text) => !beforeReset.includes(text),
-                ) ||
-                ((await replace.isVisible()) && (await replace.isDisabled())),
-            )
+            .poll(() => hasInviteAnnouncement(invite, label.replacing))
             .toBe(true);
-          pendingMessages = await neutralAnnouncements(invite);
+          await expect(replace).toBeDisabled();
+          expect(await hasInviteAnnouncement(invite, label.replaced)).toBe(
+            false,
+          );
           expect(requests).toEqual(["GET", "RESET"]);
         } finally {
           release();
         }
         await failure;
         await expect
-          .poll(async () =>
-            (await neutralAnnouncements(invite)).some(
-              (text) =>
-                !beforeReset.includes(text) && !pendingMessages.includes(text),
-            ),
-          )
+          .poll(() => hasInviteAnnouncement(invite, label.unconfirmed))
           .toBe(true);
+        const retry = action(invite, label.retry);
+        await expect(retry).toBeEnabled();
         await page.clock.fastForward(30_000);
-        await expect(newLinkReady).toHaveCount(0);
+        expect(await hasInviteAnnouncement(invite, label.replaced)).toBe(false);
+        expect(await reset.count()).toBe(0);
+        expect(await containsInviteInDrawer(drawer(page))).toBe(false);
         expect(requests).toEqual(["GET", "RESET"]);
 
-        // Reconciliation is deliberate. A repeated request must use the original key.
-        await reset.click();
-        await expect(keep).toBeFocused();
-        await replace.click();
-        await expect(newLinkReady).toBeVisible();
+        const retryConfirmation = page.getByRole("alertdialog", {
+          name: label.retryConfirmation,
+          exact: true,
+        });
+        const cancelRetry = action(
+          retryConfirmation,
+          t("common.actions.cancel"),
+        );
+        const confirmRetry = action(retryConfirmation, label.retry);
+        await retry.click();
+        await expect(cancelRetry).toBeFocused();
+        await expect(
+          retryConfirmation.getByText(label.retryBody, { exact: true }),
+        ).toBeVisible();
+        await cancelRetry.click();
+        await expect(retryConfirmation).toHaveCount(0);
+        await expect(retry).toBeFocused();
+        expect(requests).toEqual(["GET", "RESET"]);
+        await retry.click();
+        await expect(cancelRetry).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(retryConfirmation).toHaveCount(0);
+        await expect(retry).toBeFocused();
+        expect(requests).toEqual(["GET", "RESET"]);
+
+        await retry.click();
+        await expect(cancelRetry).toBeFocused();
+        await confirmRetry.click();
+        await expect
+          .poll(() => hasInviteAnnouncement(invite, label.replaced))
+          .toBe(true);
+        await expect(retryConfirmation).toHaveCount(0);
+        await expect(action(invite, label.copy)).toBeFocused();
+        expect(await retry.count()).toBe(0);
         expect(requests).toEqual(["GET", "RESET", "RESET"]);
-        expect(operations).toHaveLength(2);
+        expect(resetRequests).toBe(2);
         expect(await containsInviteInDrawer(drawer(page))).toBe(false);
         await action(invite, label.show).click();
-        await expectManualLink(invite, links[1]);
+        await expectManualLink(invite, label.value, links[1]);
         await expectNoInviteLeak(page);
       },
     );
@@ -518,58 +556,46 @@ async function containsInviteInDrawer(drawer: Locator) {
   );
 }
 
-async function expectManualLink(invite: Locator, expected: string) {
+async function expectManualLink(
+  invite: Locator,
+  name: string,
+  expected: string,
+) {
   await expect
     .poll(() =>
-      invite.getByRole("textbox").evaluateAll((elements, value) => {
-        if (elements.length !== 1) return false;
-        const element = elements[0];
-        if (!(
-          element instanceof HTMLInputElement ||
-          element instanceof HTMLTextAreaElement
-        ))
-          return false;
-        const labelled = Boolean(
-          element.getAttribute("aria-label")?.trim() ||
-          [...(element.labels ?? [])].some((label) =>
-            label.textContent?.trim(),
-          ) ||
-          element
-            .getAttribute("aria-labelledby")
-            ?.split(/\s+/u)
-            .some((id) => document.getElementById(id)?.textContent?.trim()),
-        );
-        element.select();
-        return (
-          element.checkVisibility() &&
-          labelled &&
-          element.readOnly &&
-          element.value === value &&
-          getComputedStyle(element).direction === "ltr" &&
-          element.selectionStart === 0 &&
-          element.selectionEnd === element.value.length
-        );
-      }, expected),
+      invite
+        .getByRole("textbox", { name, exact: true })
+        .evaluateAll((elements, value) => {
+          if (elements.length !== 1) return false;
+          const element = elements[0];
+          if (!(
+            element instanceof HTMLInputElement ||
+            element instanceof HTMLTextAreaElement
+          ))
+            return false;
+          element.select();
+          return (
+            element.checkVisibility() &&
+            element.readOnly &&
+            element.value === value &&
+            getComputedStyle(element).direction === "ltr" &&
+            element.selectionStart === 0 &&
+            element.selectionEnd === element.value.length
+          );
+        }, expected),
     )
     .toBe(true);
 }
 
-async function neutralAnnouncements(invite: Locator) {
+async function hasInviteAnnouncement(invite: Locator, text: string) {
   return invite
     .locator(
       '[role="status"], [role="alert"], [aria-live="polite"], [aria-live="assertive"]',
     )
     .evaluateAll(
-      (nodes, values) =>
-        nodes
-          .map((node) =>
-            values.reduce(
-              (text, value) => text.replaceAll(value, "[redacted]"),
-              node.textContent?.trim() ?? "",
-            ),
-          )
-          .filter(Boolean),
-      links,
+      (nodes, expected) =>
+        nodes.some((node) => node.textContent?.trim() === expected),
+      text,
     );
 }
 
