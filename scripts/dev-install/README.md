@@ -9,17 +9,18 @@ per-digest provenance policy used for release promotion, then passes the
 verified manifest and its checksum to the local installer. A candidate must
 descend from the last healthy installed commit.
 
-The local installer uses the existing native preflight, `admit-hosted`
-migration check, preserve-existing identity bootstrap, quiesced replacement
-and smoke stages. Its recovery path must restore the previous installed build
-and prove health, including after an interrupted run. The [overlay
-install and discard](#start-the-install-on-dev) supplies the rollback boundary.
-Keep the guard, held-service checks and action-time preimages in that path.
+The container installer runs one full Compose project, `wasalx-dev`, on the
+DEV host. It takes the configured deploy lock, snapshots the three product databases,
+validates the full environment and applies the existing hosted migration gate
+to the exact candidate. It pins product services to the verified image digests
+and uses the repository's Compose files. It checks portal and control API HTTP
+health and verifies container identity, digest, state, issuer and secure sign-in before accepting the
+candidate.
 
-The agent calls the configured local executable as
-`install <candidate-dir> --target dev` or `recover <candidate-dir> --target dev`.
-The adapter requires this target and forwards it to every hosted installer
-stage, including preflight. The directory contains `candidate.json` and
+The agent calls the configured executable as `prepare`, `install`, or
+`recover <candidate-dir> --target dev`. Preparation verifies the candidate
+source, environment and image inputs before the agent journals an install. It writes the pinned
+model to the private candidate directory as `compose.prepared.json`. The directory contains `candidate.json` and
 `images-manifest.json`. The installer binds the exact commit, tree and
 manifest checksum before executing candidate code or loading images. It uses
 stderr for private diagnostics and emits one terminal line on stdout.
@@ -55,9 +56,94 @@ Actions read credential for the manifest and OCI attestation checks. All
 GitHub writes go through the relay. The local installer receives only the
 candidate files.
 
+## Container installer configuration
+
+Point the agent's `--driver` at a private executable wrapper that sets
+`WASALX_DEV_CONTAINER_CONFIG` and runs `container-install.py`. Use the installed
+kit's Node.js, Python 3.11 or later, and the host PostgreSQL 17 client.
+
+The private JSON configuration uses the following fields. The paths and process
+command are placeholders.
+
+```json
+{
+  "project": "wasalx-dev",
+  "project_dir": "/example/project",
+  "state_dir": "/example/project/state",
+  "env_file": "/example/project/deploy/dev.env",
+  "lock_file": "/example/project/state/install.lock",
+  "snapshot_dir": "/example/project/snapshots",
+  "compose_command": ["/example/bin/sudo", "-n", "/example/bin/project-compose"],
+  "baseline_candidate": "/example/project/baseline/<candidate-id>"
+}
+```
+
+Provision the private paths before starting the agent. The installer's whole-run
+lock lives under `state_dir`. The Compose wrapper takes its own lock for each
+command. The driver writes the complete pinned model to `deploy/compose.yaml`
+and refuses a separate `deploy/compose.digest.yaml`. Its only wrapper commands
+are `config`, `pull`, `up -d --wait`, `down`, `ps`, `logs` and
+`exec SERVICE health`. Recovery keeps the project's named volumes.
+
+Set the app and identity listener ports with PORTAL_PORT and IDENTITY_PORT.
+Give control, Keycloak and Zammad distinct loopback PostgreSQL ports via
+WASALX_DEV_POSTGRES_PORT, WASALX_DEV_KEYCLOAK_POSTGRES_PORT and
+WASALX_DEV_ZAMMAD_POSTGRES_PORT. Supply the approved WASALX_DEV_CGROUP_PARENT
+and WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL in the env file. Quote database
+passwords literally for both Compose and the host PostgreSQL tools.
+
+The `dev-tunnel` service runs the DEV tunnel connector with no published
+ports. Put the tunnel token in the env file as WASALX_DEV_TUNNEL_TOKEN, and
+nowhere else. The tunnel's remote routes target `portal:3000`,
+`control-api:3001` and `keycloak:8080`. The public webhook preflight starts
+after the connector, so a broken tunnel fails the install.
+
+### Published Compose model
+
+The publication workflow renders and admits a DEV Compose model for that
+candidate. Its dev-compose.json travels with the image manifest and includes
+the bytes of former bind inputs, addressed by their checksum. The scoped
+Compose wrapper seeds those bytes in a project-owned named volume. Services
+mount only their read-only, content-addressed subpaths.
+
+The pull agent checks the publication attempt, source identity, manifest and
+Compose checksums. The driver prepares the exact model and writes
+compose.prepared.json plus its binding in the candidate directory. Recovery
+reads the last-good candidate's prepared model, even after a topology or
+asset change. A pre-cutover registry or PostgreSQL connection failure reports
+DEPLOY_FAILED and can retry the same publication. Child diagnostics are
+private in state/installer.stderr.log.
+
+The host validates the applied ledger and pending Git migrations through the
+shared admission gate. With the application writers stopped, the host takes
+a compressed snapshot of each PostgreSQL database and keeps the two newest
+sets. Once candidate startup starts, Keycloak and Zammad can migrate their own
+databases. Recovery after a failed cutover restores the complete database set
+before starting the previous build.
+
+For first bring-up on fresh storage, use --prepare-only on the pull agent
+with the approved current successful commit as its baseline-file value. It
+prints the prepared candidate directory name and leaves the stack untouched.
+Bring up that model through the scoped wrapper with the initial reviewed
+Keycloak bootstrap settings. After returning to preserve-existing, use
+verify <candidate-dir> --target dev to prove the running digests, services
+and public sign-in redirect. Record the healthy candidate as last-good before
+enabling unattended updates.
+
 ## Installer dry run
 
-Run the same dry-run as CI with `python3 -I -B scripts/dev-install/test_dryrun.py --container`.
+The CI container deployment test is
+`python3 -I -B scripts/dev-install/test_container_install.py -v`. It exercises
+the real driver and validation with recording Docker, Compose and PostgreSQL
+commands.
+
+## Legacy VM installer
+
+The container path does not use the QMP, frozen disk, generation promotion,
+guest phase or overlay templates below. The templates and their CI coverage
+remain during the transition.
+
+Run the legacy dry-run as CI with `python3 -I -B scripts/dev-install/test_dryrun.py --container`.
 It uses the example identity, a disposable Git bundle, and network-disabled dispatcher and guest containers.
 The fixture runs the native bind-mount, hostname, and review-origin checks and exercises a hung capture
 holding the native stage lock. SSH and Compose calls use recording fakes.

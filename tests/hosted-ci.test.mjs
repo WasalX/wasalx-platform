@@ -68,6 +68,18 @@ test("runner jobs outside deploy and release queue in the platform's 12 slots", 
   }
 });
 
+test("CodeQL languages use five existing platform slots", async () => {
+  const { jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
+  assert.deepEqual(analyze.strategy.matrix.language, [
+    "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
+  ]);
+  assert.deepEqual(jobSlots(analyze), [
+    "wasalx-slot-05", "wasalx-slot-06", "wasalx-slot-09", "wasalx-slot-07", "wasalx-slot-08", "wasalx-slot-08",
+  ]);
+  const { codeql } = JSON.parse(await read(".github/ci-timings.json"));
+  assert.equal(analyze["timeout-minutes"], Math.ceil(codeql.p95_minutes * 1.25));
+});
+
 test("the measured merge group replays within the 60-minute queue deadline", () => {
   const { run, runnerSeconds, gates: [one, two] } = mergeGroupReplay();
   assert.deepEqual([one.length, two.length], [1, 2]);
@@ -2867,7 +2879,7 @@ test("main alias updates report independently and use the exact successful CI at
   const bind = manifest.steps.find(step => step.name === "Bind manifest bytes to this publishing attempt");
   const upload = manifest.steps.find(step => step.uses?.startsWith("actions/upload-artifact@"));
   assert.equal(upload.with.name, "images-manifest");
-  assert.deepEqual(upload.with.path.trim().split("\n"), ["images-manifest.json", "images-manifest-attempt.json"]);
+  assert.deepEqual(upload.with.path.trim().split("\n"), ["images-manifest.json", "images-manifest-attempt.json", "dev-compose.json"]);
   assert(manifest.steps.indexOf(bind) < manifest.steps.indexOf(upload));
   const directory = await mkdtemp(join(tmpdir(), "wasalx-publication-outcome-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2878,11 +2890,14 @@ test("main alias updates report independently and use the exact successful CI at
     const manifestPath = join(directory, "images-manifest.json");
     const raw = JSON.stringify({ commit, publicationComplete }, null, 2) + "\n";
     await writeFile(manifestPath, raw);
+    const compose = JSON.stringify({ model: {} });
+    await writeFile(join(directory, "dev-compose.json"), compose);
     const binding = runWorkflowScript(bind.run, { GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2" }, directory);
     assert.equal(binding.status, 0, binding.stderr);
     assert.equal(await readFile(manifestPath, "utf8"), raw);
     assert.deepEqual(JSON.parse(await readFile(join(directory, "images-manifest-attempt.json"), "utf8")), {
       runId: "123", runAttempt: "2", manifestSha256: "sha256:" + createHash("sha256").update(raw).digest("hex"),
+      composeSha256: "sha256:" + createHash("sha256").update(compose).digest("hex"),
     });
     const result = runWorkflowScript(report, {
       GITHUB_SHA: commit, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
@@ -2947,7 +2962,8 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
   for (const [id, diffPaths] of [
     ["infra", paths],
     ["dev-install", ["scripts/dev-install/", "scripts/release/installer-stages.mjs",
-      "scripts/release/installer-stack.mjs", "scripts/release/compose-stage-lock.mjs",
+      "scripts/release/installer-stack.mjs", ".github/workflows/branch-image.yml",
+      "compose.yaml", "compose.full.yaml", "scripts/release/compose-stage-lock.mjs",
       "scripts/release/compose-stage-config.json", "scripts/release/image_registry_retry.py",
       ".github/workflows/ci.yml"].join(" ")],
     ["integration", [".github/workflows/ci.yml", ".github/actions/ci-chromium/", "scripts/release/fetch-verified-asset.sh",
@@ -3426,6 +3442,85 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   }
   for (const file of ["AGENTS.md", "DELIVERY.md"]) assert((await read(file)).includes("(" + path + ")"), file);
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
+});
+
+test("host review covers production and outside access while DEV credentials stay critical", async () => {
+  const { classes } = JSON.parse(await read(".github/critical-paths.json"));
+  const hosts = "hosts-networks-and-firewalls";
+  const secrets = "secrets-and-credentials";
+  const realData = "personal-and-customer-data";
+  const releaseGates = "repo-settings-branch-protection-and-release-gates";
+  const matches = (path, globs) => globs.some(glob => posix.matchesGlob(path, glob));
+
+  for (const path of [
+    "compose.yaml",
+    "compose.full.yaml",
+    "infra/helm/wasalx/templates/networkpolicy.yaml",
+    "infra/terraform/main.tf",
+    "scripts/dev-install/templates/guard-closed.py",
+    "scripts/preflight-production.sh",
+    "services/tenant-provisioner/src/kubernetes.ts",
+    "services/workspace-provider/src/kubernetes.ts",
+  ]) assert(matches(path, classes[hosts]), path);
+
+  for (const path of [
+    "infra/docker/full/keycloak/wasalx-realm.json",
+    "infra/helm/wasalx/Chart.yaml",
+  ]) assert(matches(path, classes.production), path);
+
+  for (const path of [
+    "compose.smoke.yaml",
+    "infra/helm/wasalx/ci/managed-waha-values.yaml",
+    "infra/helm/wasalx/ci/production-secret-sidecar-values.yaml",
+    "infra/helm/wasalx/ci/production-values.yaml",
+    "infra/terraform/tests/production_plan.tftest.hcl",
+    "scripts/dev-install/templates/frozen-disk.py",
+    "scripts/dev-install/templates/generation-promotion.sh",
+    "scripts/dev-install/test_frozen_disk_qemu.sh",
+  ]) assert(!Object.values(classes).some(globs => matches(path, globs)), path);
+
+  for (const [category, paths] of [
+    [secrets, [
+      "scripts/dev-install/probe.mjs",
+      "scripts/dev-install/render.py",
+      "scripts/dev-install/seal-d1.sh",
+      "scripts/dev-install/seal-install.py",
+      "scripts/dev-install/templates/dev-deploy.py",
+      "scripts/dev-install/templates/dev-guest-phase.sh",
+      "scripts/dev-install/templates/dispatch.py",
+      "scripts/dev-install/templates/env-snapshot.py",
+      "scripts/dev-install/templates/guest-run.py",
+      "scripts/dev-install/templates/host-maintenance.py",
+      "scripts/dev-install/templates/native-driver.py",
+      "scripts/dev-install/templates/probe.py",
+      "scripts/dev-install/templates/pull-agent.py",
+      "scripts/dev-install/templates/transfer.sh",
+      "scripts/dev-install/templates/wasalx-dev-pull.service",
+    ]],
+    [realData, ["packages/core/src/meta-account-policy.ts", "packages/core/src/meta-routing.ts"]],
+    [releaseGates, [
+      "scripts/dev-install/pull-verify.mjs",
+      "scripts/dev-install/render.py",
+      "scripts/dev-install/seal-d1.sh",
+      "scripts/dev-install/seal-install.py",
+      "scripts/dev-install/templates/dev-deploy.py",
+      "scripts/dev-install/templates/dev-guest-phase.sh",
+      "scripts/dev-install/templates/guest-run.py",
+      "scripts/dev-install/templates/install-or-discard.sh",
+      "scripts/dev-install/templates/native-cycle.sh",
+      "scripts/dev-install/templates/native-driver.py",
+      "scripts/dev-install/templates/old-held-readback.py",
+      "scripts/dev-install/templates/overlay-action.sh",
+      "scripts/dev-install/templates/pull-agent.py",
+      "scripts/dev-install/templates/receive.py",
+      "scripts/dev-install/templates/run-install.sh",
+      "scripts/dev-install/templates/transfer.sh",
+    ]],
+  ]) for (const path of paths) {
+    assert(matches(path, classes[category]), path);
+    assert(!matches(path, classes[hosts]), path);
+    assert(!matches(path, classes.production), path);
+  }
 });
 
 const codeWins = "the code wins and this file is fixed in the same PR";
