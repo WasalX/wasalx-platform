@@ -121,8 +121,9 @@ Compose checksums. The driver prepares the exact model and writes
 compose.prepared.json plus its binding in the candidate directory. Recovery
 reads the last-good candidate's prepared model, even after a topology or
 asset change. A pre-cutover registry or PostgreSQL connection failure reports
-DEPLOY_FAILED and can retry the same publication. Child diagnostics are
-private in state/installer.stderr.log.
+`DEPLOY_FAILED`. The agent allows three attempts per publication, then writes
+a terminal receipt for the relay. Child diagnostics are private in
+`state/installer.stderr.log`.
 
 The host validates the applied ledger and pending Git migrations through the
 shared admission gate. With the application writers stopped, the host takes
