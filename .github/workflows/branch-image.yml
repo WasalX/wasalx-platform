@@ -227,6 +227,12 @@ jobs:
           source scripts/release/image-manifest.sh
           verify_published_subject dev-compose.json "$GITHUB_SHA" \
             --bundle dev-compose.sigstore.json --deny-self-hosted-runners
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-compose-attestation
+          path: dev-compose.sigstore.json
+          if-no-files-found: error
+          overwrite: true
       - name: Bind manifest bytes to this publishing attempt
         run: |
           checksum=$(sha256sum images-manifest.json)
@@ -242,7 +248,6 @@ jobs:
             images-manifest.json
             images-manifest-attempt.json
             dev-compose.json
-            dev-compose.sigstore.json
           if-no-files-found: error
           overwrite: true
       - id: complete

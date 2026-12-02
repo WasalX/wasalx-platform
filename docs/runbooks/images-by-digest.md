@@ -14,7 +14,7 @@ image digest. DEV admission uses the successful publish run and complete
 `images-manifest` for the exact commit.
 
 The hosted publisher renders `dev-compose.json` from the same source tree and
-verifies its signed provenance bundle before uploading it with the manifest.
+verifies its signed provenance bundle before uploading it as `dev-compose-attestation`.
 The pull agent verifies the exact Compose bytes against that bundle and the
 main publication workflow and commit before preparing a new container candidate.
 The signature covers the bundled mount inputs and third-party image pins.

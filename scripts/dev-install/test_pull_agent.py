@@ -838,7 +838,7 @@ class MainDeploymentTests(unittest.TestCase):
         with self.assertRaises(self.module["PULL"]["Pending"]):
             forward(api, MOVED, COMMIT)
 
-    def archive(self, *, extra=False, compose=None, bundle=None, **changes):
+    def archive(self, *, extra=False, compose=None, **changes):
         manifest = json.loads(RAW)
         del manifest["verifiedProvenance"]
         manifest.update(changes)
@@ -854,8 +854,6 @@ class MainDeploymentTests(unittest.TestCase):
             if compose is not None:
                 files.writestr("dev-compose.json", compose)
                 binding["composeSha256"] = agent.content_digest(compose)
-            if bundle is not None:
-                files.writestr("dev-compose.sigstore.json", bundle)
             files.writestr(
                 "images-manifest-attempt.json", json.dumps(binding)
             )
@@ -930,9 +928,22 @@ class MainDeploymentTests(unittest.TestCase):
         }
         approved = json.dumps(compose).encode()
         bundle = b'{"fixture": "approved subject"}'
+        bundle_zip = io.BytesIO()
+        with zipfile.ZipFile(bundle_zip, "w") as files:
+            files.writestr("dev-compose.sigstore.json", bundle)
+        bundle_archive = bundle_zip.getvalue()
+
+        def artifact(name, identifier, data):
+            return {
+                "id": identifier,
+                "name": name,
+                "expired": False,
+                "digest": agent.content_digest(data),
+                "size_in_bytes": len(data),
+            }
 
         for model, with_bundle, error in (
-            (approved, False, "missing DEV Compose attestation"),
+            (approved, False, "missing dev-compose-attestation artifact"),
             (approved, True, None),
             (
                 approved.replace(b"fixture-bytes", b"different-bytes"),
@@ -946,26 +957,27 @@ class MainDeploymentTests(unittest.TestCase):
             ),
         ):
             with self.subTest(digest=agent.content_digest(model), bundle=with_bundle):
-                raw, _ = self.archive(
-                    compose=model, bundle=bundle if with_bundle else None
-                )
+                raw, _ = self.archive(compose=model)
                 api = Mock()
-                api.json.return_value = {
-                    "total_count": 1,
-                    "artifacts": [
-                        {
-                            "id": 5,
-                            "name": "images-manifest",
-                            "expired": False,
-                            "digest": agent.content_digest(raw),
-                            "size_in_bytes": len(raw),
-                        }
-                    ],
+                published = {
+                    "images-manifest": [artifact("images-manifest", 5, raw)],
+                    "dev-compose-attestation": (
+                        [artifact("dev-compose-attestation", 6, bundle_archive)]
+                        if with_bundle
+                        else []
+                    ),
                 }
+
+                def list_artifacts(path):
+                    name = path.removeprefix("/actions/runs/12/artifacts?name=")
+                    entries = published[name]
+                    return {"total_count": len(entries), "artifacts": entries}
+
+                api.json.side_effect = list_artifacts
 
                 def command(args, work, timeout, *, env):
                     if args[:2] == ["gh", "api"]:
-                        return raw
+                        return {"5": raw, "6": bundle_archive}[args[2].split("/")[-2]]
                     self.assertEqual(args[:2], ["bash", "-c"])
                     subject = work / "dev-compose.json"
                     proof = work / "dev-compose.sigstore.json"
