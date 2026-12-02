@@ -69,7 +69,11 @@ export function registerGroupInviteJourneys(
 
   // A dedicated page avoids the shared console hook echoing a leaked link.
   const inviteTest = test.extend<{ invitePage: Page }>({
-    invitePage: async ({ context }, use) => {
+    // These worker options apply only to tests registered with inviteTest.
+    trace: "off",
+    screenshot: "off",
+    video: "off",
+    invitePage: async ({ context }, runWithPage) => {
       const page = await context.newPage();
       const problems = { error: false, linkInConsole: false };
       page.on("pageerror", () => {
@@ -82,7 +86,7 @@ export function registerGroupInviteJourneys(
       });
       try {
         await installWorkspaceReadFixture(page, role);
-        await use(page);
+        await runWithPage(page);
       } finally {
         await page.close();
       }
@@ -91,8 +95,6 @@ export function registerGroupInviteJourneys(
   });
 
   inviteTest.describe("Managed groups invite links", () => {
-    inviteTest.use({ trace: "off", screenshot: "off", video: "off" });
-
     if (!writable) {
       inviteTest(
         "read-only roles get no invite controls even if the provider is eligible",
