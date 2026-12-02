@@ -25,6 +25,10 @@ BASH
 cat >"$scratch/pnpm" <<'BASH'
 #!/usr/bin/env bash
 [[ "$*" == 'store path --silent' ]] || exit 1
+if [[ "${STORE_HAS_NUL:-}" == 1 ]]; then
+  printf '%s\000\n' "$STORE_OUTPUT"
+  exit 0
+fi
 printf '%s' "$STORE_OUTPUT"
 BASH
 chmod +x "$scratch/corepack" "$scratch/pnpm"
@@ -59,14 +63,28 @@ for caller in cache comparison; do
     key=PNPM_STORE_PATH
   fi
   export GITHUB_OUTPUT="$scratch/$caller-output" GITHUB_ENV="$scratch/$caller-env"
-  for input in valid empty multiline trailing-blank relative; do
+  for input in valid empty multiline trailing-blank relative nul; do
     rm -f -- "$GITHUB_OUTPUT" "$GITHUB_ENV"
+    export STORE_HAS_NUL=""
     case "$input" in
-      valid) export STORE_OUTPUT="$store"$'\n' ;;
-      empty) export STORE_OUTPUT="" ;;
-      multiline) export STORE_OUTPUT="$store"$'\n/another\n' ;;
-      trailing-blank) export STORE_OUTPUT="$store"$'\n\n' ;;
-      relative) export STORE_OUTPUT='relative/store' ;;
+    valid)
+      export STORE_OUTPUT="$store"$'\n'
+      ;;
+    empty)
+      export STORE_OUTPUT=""
+      ;;
+    multiline)
+      export STORE_OUTPUT="$store"$'\n/another\n'
+      ;;
+    trailing-blank)
+      export STORE_OUTPUT="$store"$'\n\n'
+      ;;
+    relative)
+      export STORE_OUTPUT='relative/store'
+      ;;
+    nul)
+      export STORE_OUTPUT="$store" STORE_HAS_NUL=1
+      ;;
     esac
     status=0
     bash -e -o pipefail -c "$script" >"$scratch/store-log" 2>&1 || status=$?

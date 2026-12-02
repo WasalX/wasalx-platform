@@ -17,4 +17,12 @@ run_phase() {
 
 run_phase 'enable Corepack shims' 5s corepack enable >/dev/null
 run_phase 'install the pinned manager' 20s corepack install >/dev/null
-run_phase 'resolve the pnpm store' 10s pnpm store path --silent
+# Keep trailing newlines visible and turn NUL bytes into another rejected character.
+store=$(run_phase 'resolve the pnpm store' 10s pnpm store path --silent | tr '\000' '\r' && printf '.')
+store=${store%.}
+store=${store%$'\n'}
+if [[ "$store" != /* || "$store" == *[$'\r\n']* ]]; then
+  printf '::error::pnpm store lookup must return one absolute path.\n' >&2
+  exit 1
+fi
+printf '%s\n' "$store"
