@@ -28,6 +28,7 @@ import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
+import { registerSliceThreeAccessJourneys } from "./slice-three-access.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import {
   consumeExpectedTeamActionError,
@@ -2074,4 +2075,5 @@ registerConnectionRecoveryJourneys("en", role, open, (page, path) => expectNetwo
 registerConnectionAccessJourneys("en", role, (page, path) => expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")));
 
 registerSliceOneInboxJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
+registerSliceThreeAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
 registerSliceOneAdminAndAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
