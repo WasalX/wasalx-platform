@@ -438,9 +438,8 @@ async function plan({ offer, work }) {
 }
 
 function authConfiguration(environment) {
-  const suffix = environment.WASALX_DEV_REVIEW_ORIGIN_SUFFIX;
-  assert.match(suffix ?? "", /^\.[a-z0-9.-]+$/u);
-  process.env.WASALX_DEV_REVIEW_ORIGIN_SUFFIX = suffix;
+  process.env.WASALX_DEV_REVIEW_ORIGIN_SUFFIX =
+    environment.WASALX_DEV_REVIEW_ORIGIN_SUFFIX ?? "";
   const value = devReviewAuthConfiguration({
     portalOrigin: environment.WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN,
     identityOrigin: environment.WASALX_DEV_REVIEW_IDENTITY_ORIGIN,
