@@ -27,23 +27,32 @@ export async function assertWorkspacePicker(t, browser, signedIn, origin, curren
         let continuation = "error";
         let switches = 0;
         const held = Promise.withResolvers();
-        const started = Promise.withResolvers();
+        const released = Promise.withResolvers();
+        page.on("request", request => {
+          if (request.isNavigationRequest() && new URL(request.url()).pathname === "/app" && responseMode.startsWith("mismatch")) responseMode = "legacy";
+        });
         await page.route(url => url.origin === origin && url.pathname === "/api/workspaces", async route => {
           assert.equal(route.request().method(), "GET");
           const params = new URL(route.request().url()).searchParams;
           if (!params.size) {
             if (responseMode === "revoked") return route.fulfill({ status: 403, json: {} });
-            const rows = responseMode === "missing" ? [other] : responseMode === "duplicate" ? [current, current] :
-              responseMode === "legacy" ? [current, other] : responseMode === "mismatch" ? [{ ...current, role: "auditor" }] : first;
-            if (responseMode === "mismatch") responseMode = "legacy";
-            return route.fulfill({ json: { data: rows }, headers: responseMode === "paged" ? { "X-Next-Cursor": cursor } : {} });
+            const cases = {
+              missing: [other], duplicate: [current, current], legacy: [current, other], single: [current],
+              mismatchRole: [{ ...current, role: "auditor" }], mismatchTenant: [{ ...other, current: true }],
+            };
+            const rows = cases[responseMode] ?? first;
+            return route.fulfill({ json: { data: rows }, headers: ["paged", "single"].includes(responseMode) ? { "X-Next-Cursor": cursor } : {} });
           }
-          assert.deepEqual([...params], [["cursor", cursor]]);
+          assert.deepEqual([...params.keys()], ["cursor"]);
+          assert.ok(params.get("cursor") === cursor, "the opaque cursor must round-trip unchanged");
           pageCount++;
           if (continuation === "error") return route.fulfill({ status: 503, json: {} });
           if (continuation === "oversized") return route.fulfill({ json: { data: [{ ...other, name: "x".repeat(262144) }] } });
-          if (continuation === "held") { started.resolve(); await held.promise; }
-          return route.fulfill({ json: { data: [options[0], other, other] } });
+          if (continuation === "denied") return route.fulfill({ status: 403, json: {} });
+          if (continuation === "wrong-current") return route.fulfill({ json: { data: [{ ...other, current: true }] } });
+          await held.promise;
+          try { await route.fulfill({ json: { data: [options[0], other, other] } }); }
+          finally { released.resolve(); }
         });
         await page.route(url => url.origin === origin && url.pathname === "/auth/login", async route => {
           const url = new URL(route.request().url());
@@ -75,8 +84,9 @@ export async function assertWorkspacePicker(t, browser, signedIn, origin, curren
         await oversized;
         await expect(status).toHaveText(locale === "en" ? "Couldn’t load more workspaces. Try again." : "تعذّر تحميل المزيد من مساحات العمل. حاول مجددًا.");
         continuation = "held";
+        const pending = page.waitForRequest(request => new URL(request.url()).searchParams.has("cursor"));
         await more.click();
-        await started.promise;
+        await pending;
         try {
           await expect(more).toHaveAttribute("aria-disabled", "true");
           await more.dispatchEvent("click");
@@ -88,12 +98,14 @@ export async function assertWorkspacePicker(t, browser, signedIn, origin, curren
             await expect(more).toHaveCount(0);
           }
         } finally { held.resolve(); }
+        await released.promise;
         if (responseMode === "legacy") {
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           await expect(details.getByRole("button")).toHaveCount(2);
           await expect(ready).toBeVisible();
-          for (const invalid of ["mismatch", "duplicate", "missing", "revoked"]) {
+          for (const invalid of ["mismatchRole", "mismatchTenant", "duplicate", "missing", "revoked"]) {
             responseMode = invalid;
-            if (invalid === "mismatch") {
+            if (invalid.startsWith("mismatch")) {
               const reload = page.waitForEvent("domcontentloaded");
               await page.evaluate(() => window.dispatchEvent(new Event("focus")));
               await reload;
@@ -103,6 +115,18 @@ export async function assertWorkspacePicker(t, browser, signedIn, origin, curren
               await expect(page.locator("#session-expired-title")).toBeVisible();
               await expect(ready).toHaveCount(0);
             }
+          }
+          for (const rejected of ["wrong-current", "denied"]) {
+            responseMode = "single";
+            continuation = rejected;
+            await page.reload();
+            await open();
+            await expect(details.locator('[aria-current="true"]')).toHaveAccessibleName(current.name);
+            await expect(nextOption).toHaveCount(0);
+            responseMode = "revoked";
+            await more.click();
+            await expect(page.locator("#session-expired-title")).toBeVisible();
+            await expect(ready).toHaveCount(0);
           }
           return;
         }
