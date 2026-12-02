@@ -301,7 +301,8 @@ export async function assertNativeStepUpJourneys(
           assert.equal(query.get("acr_values"), acr);
           assert.equal(query.get("prompt"), "login");
           assert.equal(query.get("max_age"), "0");
-          await password();
+          // The realm reuses the active password session and asks for a fresh OTP.
+          await expect(page.locator("#otp")).toBeVisible();
 
           const counter = Buffer.alloc(8);
           counter.writeBigUInt64BE(BigInt(actor.counter));
