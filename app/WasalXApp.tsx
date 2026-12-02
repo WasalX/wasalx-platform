@@ -581,18 +581,22 @@ function TenantWasalXApp({
     setShellValidationState("checking");
   },[runtime,cancelWorkspacePage]);
   useLayoutEffect(() => {
+    if (shellValidationState !== "ready") return;
     const focus = pickerFocus.current;
     pickerFocus.current = null;
     const list = pickerOptions.current;
     const details = list?.closest("details[open]");
     if (!focus || (document.activeElement !== focus.previous && document.activeElement !== document.body)) return;
     if (!list || !details) {
-      if (!focus.previous.isConnected) applicationRootRef.current?.querySelector<HTMLElement>(".workspace-switcher")?.focus();
+      if (!focus.previous.isConnected) {
+        const switcher = applicationRootRef.current?.querySelector<HTMLElement>(".workspace-switcher");
+        (switcher?.querySelector("summary") ?? switcher)?.focus();
+      }
       return;
     }
     if (focus.firstNew !== undefined) list.querySelectorAll("button")[focus.firstNew]?.focus();
     else if (!focus.previous.isConnected) details.querySelector("summary")?.focus();
-  }, [workspaces]);
+  }, [workspaces, shellValidationState]);
 
   const loadMoreWorkspaces = async (button: HTMLButtonElement) => {
     if (!workspacePage?.cursor || !workspaceLoadFence.current.isCurrent(workspacePage.request) || moreRequest.current ||
@@ -606,6 +610,15 @@ function TenantWasalXApp({
       if (controller.signal.aborted) return;
       if (response.status === 401 || response.status === 403) {
         window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { detail: { returnTo: window.location.pathname + window.location.search + window.location.hash } }));
+        return;
+      }
+      if (response.status === 409) {
+        const restoreFocus = document.activeElement === button;
+        maskShell();
+        setWorkspacePage(null);
+        setWorkspaces(rows => rows.filter(row => row.current));
+        void verifyWorkspaces();
+        if (restoreFocus) pickerFocus.current = { previous: button };
         return;
       }
       if (!response.ok) throw new Error("workspace_list_unavailable");
