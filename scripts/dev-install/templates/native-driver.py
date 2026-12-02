@@ -19,6 +19,8 @@ import tarfile
 
 INSTALL_ROOT = Path("/opt/wasalx-dev-deploy")
 TOOLS = INSTALL_ROOT / "platform/scripts/dev-install"
+FULL_ENV = Path("scripts/release/preflight-full-env.mjs")
+ENV_SNAPSHOTS = Path("/var/lib/wasalx-dev-environments")
 CONFIG = Path("/etc/wasalx-dev-deploy")
 STATE = Path("/var/lib/wasalx-dev-deploy")
 HEX = r"[0-9a-f]{40}"
@@ -35,6 +37,11 @@ LEASE_RECEIPTS = {
 
 class Hold(ValueError):
     pass
+
+
+class EnvironmentRefused(Hold):
+    def __init__(self):
+        super().__init__("HOLD_DEV_DRIVER_GUEST_ENV")
 
 
 def require(condition, token):
@@ -94,7 +101,7 @@ def candidate(work):
     return offer, raw, manifest
 
 
-def guest_command(identity, script, *, lock_env=None):
+def guest_command(identity, script):
     argv = [
         "ssh",
         "-n",
@@ -120,38 +127,75 @@ def guest_command(identity, script, *, lock_env=None):
         f"{identity['guest_user']}@{identity['guest_address']}",
         f'test "$(hostname)" = {shlex.quote(identity["expected_hostname"])} && {script}',
     ]
-    if lock_env is not None:
-        argv = [
-            "/bin/bash",
-            "-c",
-            'source "$1"; shift; dev_step_flock; dev_step_record check && exec "$@"',
-            "dev-readback",
-            TOOLS / "templates/dev-step-lock.sh",
-            *argv,
-        ]
-    return command(
-        argv, 60, env=lock_env, stdout=subprocess.PIPE, check=True
-    ).stdout.decode("ascii")
+    return command(argv, 60, stdout=subprocess.PIPE, check=True).stdout.decode("ascii")
 
 
-def guest_env_digest(identity):
-    line = guest_command(
-        identity, f"sudo -n sha256sum -- {shlex.quote(identity['original_env'])}"
-    )
+def snapshot_path(digest):
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise EnvironmentRefused()
+    return ENV_SNAPSHOTS / f"{digest}.env"
+
+
+ENV_SNAPSHOT_COMMAND = "sudo -n /usr/local/lib/wasalx-kit/env-snapshot"
+ENV_VALIDATE_COMMAND = "sudo -n /usr/local/lib/wasalx-kit/validate"
+
+
+def guest_env_request(identity, command, request):
+    script = f"printf '%s\\n' {shlex.quote(request)} | {command}"
+    try:
+        return guest_command(identity, script)
+    except subprocess.SubprocessError as error:
+        raise EnvironmentRefused() from error
+
+
+def guest_env_digest(identity, validator, snapshot=None):
+    selected = str(snapshot) if snapshot is not None else identity["original_env"]
+    selector = snapshot.stem if snapshot is not None else "original"
+    if validator is None:
+        line = guest_env_request(identity, ENV_SNAPSHOT_COMMAND, f"digest {selector}")
+    else:
+        sha = hashlib.sha256(validator.read_bytes()).hexdigest()
+        line = guest_env_request(identity, ENV_VALIDATE_COMMAND, f"{sha} {selector}")
     digest, _, name = line.rstrip("\n").partition("  ")
-    require(
-        re.fullmatch(r"[0-9a-f]{64}", digest) and name == identity["original_env"],
-        "HOLD_DEV_DRIVER_GUEST_ENV",
-    )
+    if not re.fullmatch(r"[0-9a-f]{64}", digest) or name != selected:
+        raise EnvironmentRefused()
     return digest
 
 
-def unstarted_recovery(seal, previous, env):
-    render = seal["RENDER"]
-    identity = render["load_identity"](private(CONFIG / "guest-identity.packet.json"))
-    host = json.loads(private(CONFIG / "host-identity.json").read_bytes())
-    lock = host["DEV_STEP_LOCK"]
-    require(render["absolute_path"](lock), "HOLD_DEV_DRIVER_LOCK")
+def freeze_environment(identity, validator, expected=None):
+    digest = guest_env_digest(identity, validator)
+    if expected is not None and expected != digest:
+        raise EnvironmentRefused()
+    guest_env_request(identity, ENV_SNAPSHOT_COMMAND, f"freeze {digest}")
+    return digest
+
+
+def check_environment(packet, validator):
+    run = packet["run"]
+    digest = run["env_sha256"]
+    snapshot = snapshot_path(digest)
+    if (
+        run.get("env_snapshot") != str(snapshot)
+        or guest_env_digest(packet["identity"], validator, snapshot) != digest
+    ):
+        raise EnvironmentRefused()
+
+
+def check_manual_environment(host, *, validate=True):
+    guest = Path(os.environ["STAGING"]).parent / "guest"
+    sums = private(guest / "SHA256SUMS").read_bytes()
+    raw = private(guest / "packet.json").read_bytes()
+    expected = f"{hashlib.sha256(raw).hexdigest()}  packet.json".encode()
+    require(
+        hashlib.sha256(sums).hexdigest() == os.environ["GUEST_PACKET_SHA256"]
+        and sums.splitlines().count(expected) == 1,
+        "HOLD_DEV_DRIVER_SEAL",
+    )
+    validator = private(host / "preflight-full-env.mjs") if validate else None
+    check_environment(json.loads(raw), validator)
+
+
+def unstarted_recovery(render, identity, previous):
     scripts = render["render_guest_checks"](identity)
     commands = []
     for name in ("guard-closed.py", "old-held-readback.py"):
@@ -160,15 +204,7 @@ def unstarted_recovery(seal, previous, env):
             f"printf %s '{payload}' | base64 -d | "
             f"sudo -n env EXPECTED_DEV_COMMIT={previous} /usr/bin/python3 -I -B -",
         )
-    guest_command(
-        identity,
-        " && ".join(commands),
-        lock_env=env
-        | {
-            "DEV_STEP_LOCK": lock,
-            "DEV_STEP_RECORD": seal["HOST"]["dev_step_record_path"](host),
-        },
-    )
+    guest_command(identity, " && ".join(commands))
     return LEASE_RECEIPTS["recover", 21]
 
 
@@ -313,6 +349,9 @@ def prepare(work, offer, raw, manifest, seal, env):
     guest = private(CONFIG / "guest-identity.packet.json")
     token = private(CONFIG / "actions-read")
     key = private(CONFIG / "seal-key")
+    guest_identity = render["load_identity"](guest)
+    validator = TOOLS.parent.parent / FULL_ENV
+    env_digest = guest_env_digest(guest_identity, validator)
     job = work / "native-inputs"
     job.mkdir(mode=0o700)
     (job / "verified.json").write_bytes(raw)
@@ -322,11 +361,13 @@ def prepare(work, offer, raw, manifest, seal, env):
         work, f"{evidence['GITHUB_WEB']}{evidence['REPO']}.git", offer, env
     )
     seal["verify_source"](source, offer)
+    candidate_validator = source / FULL_ENV
+    if candidate_validator.read_bytes() != validator.read_bytes():
+        env_digest = guest_env_digest(guest_identity, candidate_validator)
     archive = job / "images.tar"
     image_archive(
         archive, offer, manifest, identity["ROOT_FLOOR_BYTES"], pull_hours, env
     )
-    env_digest = guest_env_digest(render["load_identity"](guest))
     now = datetime.now(timezone.utc)
     utc = "%Y-%m-%dT%H:%M:%SZ"
     run = now.strftime("%Y%m%dT%H%M%SZ")
@@ -353,6 +394,7 @@ def prepare(work, offer, raw, manifest, seal, env):
     (job / "original-dropin.conf").write_bytes(dropin.read_bytes())
     profile = job / "host-identity.json"
     profile.write_bytes(evidence["json_bytes"](identity))
+    freeze_environment(guest_identity, candidate_validator, env_digest)
     command(
         [
             "/bin/bash",
@@ -438,6 +480,38 @@ def verified_packet(work, offer, raw, seal):
     return host
 
 
+def recovery_needs_lease(host, seal):
+    profile = json.loads(private(CONFIG / "host-identity.json").read_bytes())
+    run = (host / "run-id").read_text(encoding="ascii").strip()
+    require(re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", run), "HOLD_DEV_DRIVER_SEAL")
+    started = host / "native-started"
+    if os.path.lexists(started):
+        require(
+            private(started).read_text(encoding="ascii") == run + "\n",
+            "HOLD_DEV_DRIVER_SEAL",
+        )
+        return True
+    helpers = seal["HOST"]
+    try:
+        record, _ = helpers["step_receipt"](
+            Path(helpers["dev_step_record_path"](profile))
+        )
+    except FileNotFoundError:
+        pass
+    else:
+        if record["run_id"] == run:
+            return True
+    unit = f"{profile['LEASE_PREFIX']}-native-install-{run}.service"
+    state = command(
+        ["systemctl", "show", "-p", "ActiveState", "--value", unit],
+        10,
+        capture_output=True,
+        check=True,
+    ).stdout.strip()
+    require(state in (b"inactive", b"failed"), "HOLD_DEV_DRIVER_LEASE")
+    return False
+
+
 def run(action, work):
     offer, raw, manifest = candidate(work)
     path = TOOLS / "seal-install.py"
@@ -451,6 +525,7 @@ def run(action, work):
         TOOLS / "templates/frozen-disk.py",
         TOOLS / "templates/dev-step-lock.sh",
         TOOLS.parent / "release/image_archive.py",
+        TOOLS.parent.parent / FULL_ENV,
     ):
         custody(member, stat.S_ISREG)
     seal = run_path(str(path))
@@ -458,20 +533,34 @@ def run(action, work):
     env["PATH"] = f"{run_path(str(deploy))['NODE_BIN']}:{env['PATH']}"
     if not os.path.lexists(work / "sealed"):
         if action == "recover":
-            return unstarted_recovery(seal, offer["previousCommit"], env)
+            render = seal["RENDER"]
+            identity = render["load_identity"](
+                private(CONFIG / "guest-identity.packet.json")
+            )
+            guest_env_digest(identity, TOOLS.parent.parent / FULL_ENV)
+            return unstarted_recovery(render, identity, offer["previousCommit"])
         try:
             prepare(work, offer, raw, manifest, seal, env)
         except seal["DISK"]["Hold"] as error:
             raise Hold("HOLD_DEV_DRIVER_GENERATION") from error
     host = verified_packet(work, offer, raw, seal)
-    if action == "prepare":
-        return "DEV_DEPLOY_PREPARED"
+    if action in ("prepare", "install") or not recovery_needs_lease(host, seal):
+        guest = json.loads(private(work / "sealed/guest/packet.json").read_bytes())
+        check_environment(guest, private(host / "preflight-full-env.mjs"))
+        if action == "prepare":
+            return "DEV_DEPLOY_PREPARED"
+        if action == "recover":
+            return unstarted_recovery(
+                seal["RENDER"], guest["identity"], offer["previousCommit"]
+            )
     result = command(
         ["/bin/bash", host / "native-cycle.sh", action, host, offer["previousCommit"]],
         MAX_LEASE + 1800,
         env=env,
         stdout=sys.stderr,
     ).returncode
+    if action == "install" and result == 22:
+        raise EnvironmentRefused()
     receipt = LEASE_RECEIPTS.get((action, result))
     require(receipt, "HOLD_DEV_DRIVER_LEASE")
     return receipt
@@ -482,12 +571,24 @@ def main(args):
     try:
         require(
             len(args) == 4
-            and args[0] in ("prepare", "install", "recover")
+            and (
+                args[0] in ("prepare", "install", "recover")
+                or args[0] in ("--check-environment", "--verify-environment-snapshot")
+            )
             and args[2:] == ["--target", "dev"],
             "HOLD_DEV_DRIVER_ARGUMENTS",
         )
         require(os.geteuid() == 0, "HOLD_DEV_DRIVER_CUSTODY")
-        print(run(args[0], Path(args[1])))
+        if args[0].startswith("--"):
+            check_manual_environment(
+                Path(args[1]), validate=args[0] == "--check-environment"
+            )
+        else:
+            print(run(args[0], Path(args[1])))
+    except EnvironmentRefused as error:
+        print(error, file=sys.stderr)
+        print("DEV_DEPLOY_ENV_REFUSED")
+        return 75
     except Hold as error:
         print(error, file=sys.stderr)
         return 75

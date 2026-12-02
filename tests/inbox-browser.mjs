@@ -248,7 +248,14 @@ try {
     await expect(page.getByText("Preserve this reply", { exact: true })).toBeVisible();
     history.get("42")[0].body = "Please check the delivery for order 1042.";
     await page.getByRole("button").filter({ hasText: "#1043" }).click();
+    // Unsent drafts survive the reload; clear them so later refresh checks start from a clean composer.
+    await expect(page.locator("#inbox-message")).toHaveValue("Separate email draft");
+    await page.locator("#inbox-message").fill("");
     await page.getByRole("button").filter({ hasText: "#1042" }).click();
+    await page.locator("#inbox-kind").selectOption("note");
+    await expect(page.locator("#inbox-message")).toHaveValue("Team-only note");
+    await page.locator("#inbox-message").fill("");
+    await page.locator("#inbox-kind").selectOption("reply");
     await expect(page.getByText("Please check the delivery for order 1042.", { exact: true })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: `${output}/inbox-${locale}-desktop.png`, fullPage: true });
@@ -304,6 +311,9 @@ try {
     await expect(page.locator("#inbox-message")).toHaveValue("Never dispatch when receipt storage fails");
     await page.evaluate(() => window.restoreTicketStorage()); await page.reload({ waitUntil: "networkidle" });
     await page.getByRole("button").filter({ hasText: "#1042" }).click();
+    // A send that never dispatched keeps its draft across the reload.
+    await expect(page.locator("#inbox-message")).toHaveValue("Never dispatch when receipt storage fails");
+    await page.locator("#inbox-message").fill("");
     await page.locator("#inbox-team").selectOption("3");
     await expect(page.locator("#inbox-owner")).toHaveValue("1");
     await page.locator("#inbox-owner").selectOption("13");

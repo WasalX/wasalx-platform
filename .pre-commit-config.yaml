@@ -33,6 +33,21 @@ repos:
           - c0a521e54eabd1ece4ff7bd84cf231b012615745ed3aa4fb27ab0ca73097250c
           - -c
           - .github/checkstyle.xml
+      - id: shellcheck
+        name: shellcheck
+        entry: bash .github/run-source-style-shellcheck.sh
+        language: system
+        args: ['--']
+        types: [shell]
+        require_serial: true
+      - id: shfmt
+        name: shfmt
+        entry: bash .github/run-source-style-shfmt.sh
+        language: system
+        args: [--diff, --indent, '2']
+        types: [shell]
+        exclude_types: [csh, tcsh, zsh]
+        stages: [pre-commit, pre-merge-commit, pre-push, manual]
       - id: hadolint
         name: Hadolint
         entry: docker.io/hadolint/hadolint:v2.15.1-alpine@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 hadolint
@@ -64,15 +79,6 @@ repos:
         name: Format Ruby
         args: [--force-exclusion, --autocorrect, --only, Layout]
         stages: [manual]
-  - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: 745eface02aef23e168a8afb6b5737818efbea95 # v0.11.0.1
-    hooks:
-      - id: shellcheck
-  - repo: https://github.com/scop/pre-commit-shfmt
-    rev: 2a30809d16bc7a60d9b97353c797f42b510d3368 # v3.12.0-2
-    hooks:
-      - id: shfmt
-        args: [--diff, --indent, '2']
   - repo: https://github.com/sqlfluff/sqlfluff
     rev: ca2e228d873e15bca82cd588f1964f0ec0aa9762 # 4.0.4
     hooks:

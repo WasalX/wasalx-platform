@@ -9,17 +9,18 @@ per-digest provenance policy used for release promotion, then passes the
 verified manifest and its checksum to the local installer. A candidate must
 descend from the last healthy installed commit.
 
-The local installer uses the existing native preflight, `admit-hosted`
-migration check, preserve-existing identity bootstrap, quiesced replacement
-and smoke stages. Its recovery path must restore the previous installed build
-and prove health, including after an interrupted run. The [overlay
-install and discard](#start-the-install-on-dev) supplies the rollback boundary.
-Keep the guard, held-service checks and action-time preimages in that path.
+The container installer runs one full Compose project, `wasalx-dev`, on the
+DEV host. It takes the configured deploy lock, snapshots the three product databases,
+validates the full environment and applies the existing hosted migration gate
+to the exact candidate. It pins product services to the verified image digests
+and uses the repository's Compose files. It checks portal and control API HTTP
+health and verifies container identity, digest, state, issuer and secure sign-in before accepting the
+candidate.
 
-The agent calls the configured local executable as
-`install <candidate-dir> --target dev` or `recover <candidate-dir> --target dev`.
-The adapter requires this target and forwards it to every hosted installer
-stage, including preflight. The directory contains `candidate.json` and
+The agent calls the configured executable as `prepare`, `install`, or
+`recover <candidate-dir> --target dev`. Preparation verifies the candidate
+source, environment and image inputs before the agent journals an install. It writes the pinned
+model to the private candidate directory as `compose.prepared.json`. The directory contains `candidate.json` and
 `images-manifest.json`. The installer binds the exact commit, tree and
 manifest checksum before executing candidate code or loading images. It uses
 stderr for private diagnostics and emits one terminal line on stdout.
@@ -55,9 +56,104 @@ Actions read credential for the manifest and OCI attestation checks. All
 GitHub writes go through the relay. The local installer receives only the
 candidate files.
 
+## Container installer configuration
+
+Point the agent's `--driver` at a private executable wrapper that sets
+`WASALX_DEV_CONTAINER_CONFIG` and runs `container-install.py`. Use the installed
+kit's Node.js, Python 3.11 or later, and the host PostgreSQL 17 client.
+
+The private JSON configuration uses the following fields. The paths and process
+command are placeholders.
+
+```json
+{
+  "project": "wasalx-dev",
+  "project_dir": "/example/project",
+  "state_dir": "/example/project/state",
+  "env_file": "/example/project/deploy/dev.env",
+  "lock_file": "/example/project/state/install.lock",
+  "snapshot_dir": "/example/project/snapshots",
+  "compose_command": ["/example/bin/sudo", "-n", "/example/bin/project-compose"],
+  "baseline_candidate": "/example/project/baseline/<candidate-id>"
+}
+```
+
+Provision the private paths before starting the agent. The installer's whole-run
+lock lives under `state_dir`. The Compose wrapper takes its own lock for each
+command. The driver writes the complete pinned model to `deploy/compose.yaml`
+and refuses a separate `deploy/compose.digest.yaml`. Its only wrapper commands
+are `config`, `pull`, `up -d --wait`, `down`, `ps`, `logs` and
+`exec SERVICE health`. Recovery keeps the project's named volumes.
+
+Set the app and identity listener ports with PORTAL_PORT and IDENTITY_PORT.
+Give control, Keycloak and Zammad distinct loopback PostgreSQL ports via
+WASALX_DEV_POSTGRES_PORT, WASALX_DEV_KEYCLOAK_POSTGRES_PORT and
+WASALX_DEV_ZAMMAD_POSTGRES_PORT. Supply the approved WASALX_DEV_CGROUP_PARENT
+and WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL in the env file. Quote database
+passwords literally for both Compose and the host PostgreSQL tools.
+
+Set `WASALX_DEV_REVIEW_ORIGIN_SUFFIX` to the approved DNS suffix with its
+leading dot. `WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN` and
+`WASALX_DEV_REVIEW_IDENTITY_ORIGIN` must be distinct canonical HTTPS origins
+under that suffix. Separate tunnel hostnames can both use the default HTTPS
+port. Enter those origins without a port, trailing slash, path, query, fragment
+or userinfo. Both OIDC issuers and authorization endpoints use the identity
+origin, and all callback URLs use the portal origin. Set
+`WASALX_DEV_REVIEW_VINEXT_TRUSTED_HOSTS` to the portal hostname for default
+HTTPS and `WASALX_DEV_REVIEW_PORTAL_COOKIE_SECURE` to `true`.
+
+The `dev-tunnel` service runs the DEV tunnel connector with no published
+ports. Put the tunnel token in the env file as WASALX_DEV_TUNNEL_TOKEN, and
+nowhere else. The tunnel's remote routes target `portal:3000`,
+`control-api:3001` and `keycloak:8080`. The public webhook preflight starts
+after the connector, so a broken tunnel fails the install.
+
+### Published Compose model
+
+The publication workflow renders and admits a DEV Compose model for that
+candidate. Its dev-compose.json travels with the image manifest and includes
+the bytes of former bind inputs, addressed by their checksum. The scoped
+Compose wrapper seeds those bytes in a project-owned named volume. Services
+mount only their read-only, content-addressed subpaths.
+
+The pull agent checks the publication attempt, source identity, manifest and
+Compose checksums. The driver prepares the exact model and writes
+compose.prepared.json plus its binding in the candidate directory. Recovery
+reads the last-good candidate's prepared model, even after a topology or
+asset change. A pre-cutover registry or PostgreSQL connection failure reports
+DEPLOY_FAILED and can retry the same publication. Child diagnostics are
+private in state/installer.stderr.log.
+
+The host validates the applied ledger and pending Git migrations through the
+shared admission gate. With the application writers stopped, the host takes
+a compressed snapshot of each PostgreSQL database and keeps the two newest
+sets. Once candidate startup starts, Keycloak and Zammad can migrate their own
+databases. Recovery after a failed cutover restores the complete database set
+before starting the previous build.
+
+For first bring-up on fresh storage, use --prepare-only on the pull agent
+with the approved current successful commit as its baseline-file value. It
+prints the prepared candidate directory name and leaves the stack untouched.
+Bring up that model through the scoped wrapper with the initial reviewed
+Keycloak bootstrap settings. After returning to preserve-existing, use
+verify <candidate-dir> --target dev to prove the running digests, services
+and public sign-in redirect. Record the healthy candidate as last-good before
+enabling unattended updates.
+
 ## Installer dry run
 
-Run the same dry-run as CI with `python3 -I -B scripts/dev-install/test_dryrun.py --container`.
+The CI container deployment test is
+`python3 -I -B scripts/dev-install/test_container_install.py -v`. It exercises
+the real driver and validation with recording Docker, Compose and PostgreSQL
+commands.
+
+## Legacy VM installer
+
+The container path does not use the QMP, frozen disk, generation promotion,
+guest phase or overlay templates below. The templates and their CI coverage
+remain during the transition.
+
+Run the legacy dry-run as CI with `python3 -I -B scripts/dev-install/test_dryrun.py --container`.
 It uses the example identity, a disposable Git bundle, and network-disabled dispatcher and guest containers.
 The fixture runs the native bind-mount, hostname, and review-origin checks and exercises a hung capture
 holding the native stage lock. SSH and Compose calls use recording fakes.
@@ -119,10 +215,36 @@ storage floors. The renderer sets the engine and poweroff paths and calculates
 `POWEROFF_SHA` from the rendered poweroff helper. Both checksum lists include the
 driver and helpers.
 
+Before using the driver or D1, render the guest tools from the reviewed kit:
+
+```sh
+python3 -I -B scripts/dev-install/render.py --guest-tools-identity "$GUEST_IDENTITY" --output "$GUEST_TOOLS_PACKET"
+```
+
+Use the `write_files` entries in the sealed `cloud-config.yaml` in the guest's
+root provisioning. The executables and validator revisions live under
+`/usr/local/lib/wasalx-kit`. Keep that directory and its parents root-owned and
+unwritable by the deploy user. The `0440` sudoers drop-in grants only the fixed
+snapshot and validation commands. Keep the existing guest grant while the
+legacy checkout, guard and install commands still need it.
+
+Provision each reviewed validator revision before a candidate uses it. Keep the
+installed kit's validator available through the transition. The driver requests
+the exact validator by SHA-256 and holds deploys if those bytes are unavailable.
+
 The driver takes `{prepare|install|recover} <candidate-directory> --target dev`.
+Preparation validates the existing dev environment before checkout, image pulls
+or the shared native step. It uses the same full environment preflight as the
+installer and revalidates if the candidate changes that validator. It repeats
+validation before the seal lock and before the agent records active intent.
+The installer validates the sealed environment before the native lease and
+again before claiming the shared step. The
+signed guest checks still verify the environment at action time. The agent
+records a failed admission without opening a recovery journal or lease.
+
 Preparation stages the exact main checkout and pulls only its verified product
-image digests into the local engine. It saves the matching config IDs for
-offline guest load. Set `GHCR_PULL_HOURS_UTC` to the approved daily start and end
+image digests into the local engine. It saves the attested images for offline
+guest load. Set `GHCR_PULL_HOURS_UTC` to the approved daily start and end
 hours in the private host identity. Cached digests need no registry access.
 Preparation leaves the VM and its services running. Install
 verifies the packet with the pinned signer before starting the bounded native
@@ -245,7 +367,10 @@ seal before starting any packet script and stages the host packet in a
 root-owned mode-0700 directory with the guest payload at the packet's `STAGING`
 path.
 
-Pass exactly three required arguments to `run-install.sh`.
+Pass the three required arguments to `run-install.sh`. Use `--admit-only`
+before opening the install lease. Admission and the install entry verify the
+sealed environment snapshot. The guest uses the same snapshot for preflight
+and replacement.
 
 | Argument | Value |
 | --- | --- |
@@ -260,6 +385,7 @@ unit on DEV with the configured identity and install lease properties:
 
 ```sh
 # Root is required to access the sealed packet, freeze the base disk and switch the system VM to its overlay.
+/bin/bash "$DEV_INSTALL_BUNDLE/run-install.sh" "$DEV_UNIT_USER" "$DEV_INSTALL_BUNDLE" "$DEV_STEP_LOCK" --admit-only &&
 systemd-run --unit="${LEASE_PREFIX}-install-$RUN_ID.service" --uid="$DEV_UNIT_USER" --wait \
   -p RuntimeMaxSec="$INSTALL_RUNTIME" -p TimeoutStopSec=30 -p KillMode=control-group \
   -p CPUQuota=800% -p MemoryMax=8G -p MemorySwapMax=0 -p CPUWeight=10 -p IOWeight=10 \
@@ -379,7 +505,8 @@ exits 0. Missing or invalid handback evidence prints
 `HOLD_DEV_STEP_HANDBACK` and exits 75. A terminal marker, owner exit or an
 old start time leaves the record in place.
 
-D1 uses the same path and treats a failed `flock -n "$DEV_STEP_LOCK" true` probe as busy.
+D1 uses the same path. Let `seal-d1.sh` validate the candidate environment
+before probing or taking the shared lock.
 The host provisions the dedicated root-owned mode-0755 directory and empty
 root-owned marker via `tmpfiles.d`. Steps open the marker read-only. Leave it
 in place between steps so every probe uses the same inode. Install
@@ -484,9 +611,11 @@ commit and tree. DEV uses the [non-production installer checks](../../docs/runbo
 ### Seal an admitted D1 candidate
 
 After authenticating the VERIFIED receipt and its chain, D1 stages the digest-pinned
-images and invokes the installed sealer. The report unit keeps its unprivileged account and configuration.
+images and invokes the installed D1 sealing entry. The report unit keeps its
+unprivileged account and configuration.
 Install the reviewed kit in a repository-shaped directory under `$KIT`.
-Keep `scripts/dev-install/seal-install.py`, `scripts/dev-install/render.py`,
+Keep `scripts/dev-install/seal-d1.sh`, `scripts/dev-install/seal-install.py`,
+`scripts/dev-install/render.py`,
 `scripts/dev-install/templates/`, and `scripts/release/compose-stage-config.json`
 relative to that root. Use the checkout or archive of the approved revision so
 the main-admission verifier and its repository-relative inputs stay together.
@@ -494,7 +623,7 @@ The replacement preflight uses up to four concurrent readers and a separate capt
 Refresh the installed kit after any change to `installer-stages.mjs` before unattended deploys resume.
 Give the D1 service the existing owner-only guest and host
 identity files, the pinned pull allowed-signers file, and a separate owner-only
-Ed25519 seal key. D1 supplies the private environment digest and its new run ID.
+Ed25519 seal key. D1 supplies its new run ID.
 Keep the files and rendered packets in private host storage.
 
 D1 passes a mode-0700 job directory containing:
@@ -503,18 +632,22 @@ D1 passes a mode-0700 job directory containing:
 - `staging/DEV-SHA256SUMS`, listing the admitted `images-manifest.json` in that directory. The sealer supplies the reviewed transfer and readbacks.
 - `original-dropin.conf`, bound to the original guest boot configuration.
 
-Run the sealer while retaining descriptor 7 on the canonical DEV step lock
-using `dev_step_flock` from the existing lock helper. The sealer checks that the
-lock is held and any previous DEV run has been resolved. Pass the exact
-candidate checkout in a mode-0700 directory and the verified receipt's SHA-256
-from D1 admission. The sealer also verifies the pull signature against the
-installed allowed-signers file before rendering.
+Export the canonical DEV step lock path from the host identity. Pass the exact
+candidate checkout in a mode-0700 directory and the verified receipt's SHA-256.
+The D1 entry authenticates the receipt, validates the environment with the
+candidate's validator, and freezes those exact bytes before opening the shared
+lock. The unattended entry freezes the environment the same way. The snapshot
+is a root-owned mode-0600 file under the guest's root-owned mode-0700
+`/var/lib/wasalx-dev-environments` directory. Its name is the digest followed
+by `.env`. The seal binds that digest and path without copying environment
+values out of the guest. D1 retains the lock on descriptor 7 while the sealer
+checks that the previous dev run is resolved.
 
 ```sh
-python3 -I -B "$KIT/scripts/dev-install/seal-install.py" --job "$JOB" --source "$SOURCE" \
+bash "$KIT/scripts/dev-install/seal-d1.sh" --job "$JOB" --source "$SOURCE" \
   --guest-identity "$GUEST_IDENTITY" --host-identity "$HOST_IDENTITY" \
   --pull-allowed-signers "$PULL_ALLOWED_SIGNERS" \
-  --verified-sha256 "$VERIFIED_SHA256" --env-sha256 "$ENV_SHA256" \
+  --verified-sha256 "$VERIFIED_SHA256" \
   --run-id "$RUN_ID" --seal-key "$SEAL_KEY" --output "$PACKET"
 ```
 

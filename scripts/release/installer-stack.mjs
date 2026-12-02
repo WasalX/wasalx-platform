@@ -229,7 +229,6 @@ export function devReviewAuthConfiguration(origins) {
       url.pathname === "/" && !url.search && !url.hash && url.hostname.endsWith(suffix), "DEV review requires a canonical HTTPS origin matching WASALX_DEV_REVIEW_ORIGIN_SUFFIX");
     return url;
   });
-  assert.equal(urls[0].hostname, urls[1].hostname, "DEV review identity belongs to another host");
   assert.notEqual(urls[0].origin, urls[1].origin, "DEV portal and identity origins must be distinct");
   const { portalOrigin, identityOrigin } = origins;
   const portal = {
@@ -317,7 +316,7 @@ export async function verifyDevReviewPublicRedirect(value, { fetch: fetchRequest
   }
 }
 
-function candidateIdForService(service, catalog) {
+export function candidateIdForService(service, catalog) {
   if (!service.build) return null;
   const dockerfile = (typeof service.build === "object" ? service.build.dockerfile : "Dockerfile")?.replaceAll("\\", "/");
   return catalog.images.find((image) => {

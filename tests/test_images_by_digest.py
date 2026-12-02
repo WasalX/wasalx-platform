@@ -150,6 +150,79 @@ jq() { "$TEST_PYTHON" -c 'import json, sys; print(json.dumps(bool(json.load(sys.
         self.assertEqual(len(selected), 21)
         self.assertEqual([row["image"] for row in selected], [row["image"] for row in images.catalog()])
 
+    def test_pr_matrix_ignores_isolated_dev_installer_workflow_edits(self):
+        before = """\
+name: ci
+on: [pull_request, merge_group]
+jobs:
+  dev-install-dryrun:
+    runs-on: ubuntu-24.04
+    steps:
+      - &shared
+        run: git --version
+      - run: python3 -B scripts/dev-install/test_dryrun.py
+  pr-images:
+    runs-on: ubuntu-24.04
+    steps:
+      - *shared
+      - run: docker --version
+"""
+        dev_only = before.replace(
+            "      - run: python3 -B scripts/dev-install/test_dryrun.py\n",
+            "      - run: python3 -B scripts/dev-install/test_dryrun.py\n"
+            "      - run: python3 -B scripts/dev-install/test_guest_safety.py\n",
+        )
+        catalog = images.catalog()
+        all_images = [row["image"] for row in catalog]
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            workflow = repo / ".github/workflows/ci.yml"
+            command = repo / "scripts/release/images-by-digest.py"
+            for path in [
+                "scripts/release/images-by-digest.py", "scripts/release/image_registry_retry.py",
+                images.CATALOG_PATH, "zammad-addon.json",
+                *(row["dockerfile"] for row in catalog),
+            ]:
+                target = repo / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((ROOT / path).read_bytes())
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=CI Fixture", "-c",
+                     "user.email=ci-fixture@users.noreply.github.com", *args],
+                    cwd=repo, timeout=10, stderr=subprocess.PIPE, text=True,
+                ).strip()
+
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text(before, encoding="utf-8")
+            git("init", "--quiet")
+            git("add", ".")
+            git("commit", "--quiet", "-m", "Fixture base")
+            base = git("rev-parse", "HEAD")
+            cases = [
+                ("dev step", dev_only, False, []),
+                ("dev step with Docker input", dev_only, True, ["portal"]),
+                ("shared anchor", dev_only.replace("git --version", "git version"), False, all_images),
+                ("image step", dev_only.replace("docker --version", "docker version"), False, all_images),
+                ("workflow scope", dev_only.replace("name: ci", "name: changed"), False, all_images),
+                ("unreadable workflow", dev_only + "invalid: [", False, all_images),
+            ]
+            for label, candidate, change_dockerfile, expected in cases:
+                with self.subTest(label=label):
+                    git("checkout", "--detach", "--quiet", base)
+                    workflow.write_text(candidate, encoding="utf-8")
+                    if change_dockerfile:
+                        dockerfile = repo / "Dockerfile.portal"
+                        dockerfile.write_bytes(dockerfile.read_bytes() + b"\n# Fixture change\n")
+                    git("add", ".")
+                    git("commit", "--quiet", "-m", "Fixture candidate")
+                    output = subprocess.check_output(
+                        [sys.executable, "-B", str(command), "matrix", "--pull-request"],
+                        cwd=repo, timeout=10, text=True,
+                    )
+                    self.assertEqual([row["image"] for row in json.loads(output)["include"]], expected)
+
     def test_portal_contact_email_is_passed_without_logging_commands(self):
         dockerfile = (ROOT / "Dockerfile.portal").read_text()
         build_stage = dockerfile.split(" AS build\n", 1)[1].split("\nFROM ", 1)[0]
@@ -439,6 +512,9 @@ set -- 'example=1.2.3'
         rows = images.matrix()["include"]
         for path in ["scripts/release/images-by-digest.py", "scripts/release/image_registry_retry.py",
                      ".github/workflows/ci.yml",
+                     ".github/actions/ci-buildx/action.yml",
+                     "scripts/release/prepare-buildx-cache.sh",
+                     "scripts/release/fetch-verified-asset.sh",
                      ".dockerignore", ".gitattributes", "scripts/release/.gitattributes",
                      "Dockerfile.portal.dockerignore", "infra/docker/Dockerfile.zammad.dockerignore",
                      "infra/docker/.gitattributes", "scripts/release/product-images.json", "zammad-addon.json"]:
@@ -756,6 +832,37 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         self.assertEqual(sleep.call_args_list, [mock.call(10), mock.call(20)])
         self.assertEqual(logs.getvalue().count("Transient registry transport failure"), 2)
 
+    def test_registry_retry_shares_its_budget_across_attempts_and_backoff(self):
+        command = ("cosign", "sign", "image")
+        failure = subprocess.CalledProcessError(
+            1, command, stderr=b"identity token request to provider github-actions failed with status 503"
+        )
+        with (
+            patch.object(subprocess, "run", side_effect=failure) as run,
+            patch("time.monotonic", side_effect=[100, 100, 112, 122, 125]),
+            patch("time.sleep") as sleep,
+            redirect_stderr(io.StringIO()),
+            self.assertRaises(subprocess.CalledProcessError) as raised,
+        ):
+            images.registry_output(*command, timeout=20, budget=40, retry_actions_oidc=True)
+        self.assertIs(raised.exception, failure)
+        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [20, 18])
+        sleep.assert_called_once_with(10)
+
+    def test_registry_retry_does_not_start_a_command_after_its_budget_expires(self):
+        command = ("docker", "buildx", "build")
+        with (
+            patch("time.monotonic", side_effect=[100, 105]),
+            patch.object(subprocess, "run") as run,
+            patch("time.sleep") as sleep,
+            self.assertRaises(subprocess.TimeoutExpired) as raised,
+        ):
+            images.registry_output(*command, budget=5)
+        self.assertEqual(raised.exception.cmd, command)
+        self.assertEqual(raised.exception.timeout, 5)
+        run.assert_not_called()
+        sleep.assert_not_called()
+
     def test_registry_failures_without_a_transient_cause_stop_immediately(self):
         cases = [
             (("docker", "buildx", "build"), b"unexpected HTTP status: 503\nERROR: failed to solve: exit code: 1"),
@@ -806,6 +913,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                         archive.add(ROOT / dockerfile, arcname=dockerfile)
                 else:
                     self.assertEqual(args[:3], ("docker", "buildx", "build"))
+                    self.assertEqual(kwargs["timeout"], 420)
                     builds.append(args)
                     if len(builds) <= failures:
                         command = 'process "/bin/sh -c go list" did not complete successfully: exit code: 1\n'
@@ -820,7 +928,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                   patch.dict(os.environ, env, clear=True), patch.object(images, "coordinates", return_value=(commit, tree)),
                   patch.object(images, "run", return_value="1794938086"), patch.object(images, "inspect_image", return_value={}),
                   patch.object(subprocess, "run", side_effect=execute), patch("time.sleep") as sleep,
-                  redirect_stderr(io.StringIO())):
+                  patch("time.monotonic", return_value=100), redirect_stderr(io.StringIO())):
                 path = Path(directory) / "receipt.json"
                 if recovered:
                     images.build(image, path, cache="write")
@@ -962,6 +1070,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             calls = []
 
             def execute(args, **kwargs):
+                if args[0] == "cosign" and args[1] in ("sign", "attest"):
+                    self.assertEqual(kwargs["timeout"], 60)
                 if args[:2] == ("docker", "push"):
                     output = f"digest: {digest}".encode()
                 elif args[:3] == ("docker", "buildx", "imagetools"):
@@ -983,7 +1093,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                   patch.object(images, "coordinates", return_value=(commit, tree)), patch.object(images, "pull"),
                   patch.object(images, "inspect_image", return_value=inspection),
                   patch.object(images, "verify_signatures") as verify, patch.object(subprocess, "run", side_effect=execute),
-                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
+                  patch("time.sleep") as sleep, patch("time.monotonic", return_value=100),
+                  redirect_stderr(io.StringIO()) as logs):
                 path = Path(directory) / "receipt.json"
                 images.write(path, receipt)
                 if recovered:
@@ -1157,7 +1268,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 with self.assertRaisesRegex(ValueError, "requires a main push"):
                     images.publish("unused")
 
-    def test_main_alias_advances_to_a_descendant_and_skips_a_late_older_publish_or_unknown_revision(self):
+    def test_main_alias_advances_to_a_descendant_and_keeps_newer_or_unknown_tags(self):
         raw = b'{"schemaVersion":2}'
         digest = images.sha256(raw)
         repository = "ghcr.io/wasalx/portal"
@@ -1180,7 +1291,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             older, newer = commit("older"), commit("newer")
             images.write(catalog_path, [{"image": "another-image"}])
             git_run(["git", "add", images.CATALOG_PATH], cwd=directory, check=True)
-            commit("catalog changed on main")
+            latest = commit("catalog changed on main")
+            git_run(["git", "update-ref", "refs/remotes/origin/main", latest], cwd=directory, check=True)
             current = older
 
             def registry(*command, **kwargs):
@@ -1191,9 +1303,10 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     current = newer
                     return None
                 self.assertEqual(command[3], "inspect")
-                self.assertEqual(command[-1], alias)
                 if command[4] == "--raw":
+                    self.assertEqual(command[-1], alias)
                     return raw
+                self.assertIn(command[-1], (alias, reference))
                 self.assertEqual(command[4:-1], ("--format", "{{json .Image.Config.Labels}}"))
                 return json.dumps({"org.opencontainers.image.revision": current}).encode()
 
@@ -1201,27 +1314,32 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             summary = Path(directory) / "summary.md"
             with patch.object(aliases.images, "ROOT", Path(directory)), \
                     patch.object(aliases, "registry_output", side_effect=registry) as registry_calls, \
+                    patch.object(aliases.images, "verify_signatures") as verify, \
                     patch.object(subprocess, "run", side_effect=lambda command, **kw: git_run(command, **{"cwd": directory, **kw})), \
                     redirect_stdout(io.StringIO()) as stdout:
                 for candidate, expected in ((newer, newer), (newer, newer), (older, newer), (older, None)):
                     if expected is None:
                         current = None
                     tree = images.run("git", "rev-parse", f"{candidate}^{{tree}}", cwd=directory)
-                    write_alias_manifest(manifest, alias_manifest(candidate, tree, catalog, digest=digest))
+                    candidate_digest = digest if candidate == newer else images.sha256(b"old manifest")
+                    write_alias_manifest(manifest, alias_manifest(candidate, tree, catalog, digest=candidate_digest))
                     with patch.dict(os.environ, alias_environment(directory, candidate)):
                         aliases.advance_main_aliases(manifest)
                     self.assertEqual(current, expected)
                 self.assertEqual(sum(call.args[3] == "create" for call in registry_calls.call_args_list), 1)
+                verify.assert_called_once_with(reference, commit=newer)
             messages = summary.read_text(encoding="utf-8")
             self.assertIn(f"Advanced `{alias}` from `{older}` to `{newer}`", messages)
             self.assertIn(f"Kept `{alias}` at `{newer}`.", messages)
-            self.assertIn(f"Skipped `{alias}` at `{newer}` because `{older}` does not descend from it", messages)
+            newer_message = f"Kept `{alias}` at newer main revision `{newer}` (`{digest}`)."
+            self.assertIn(newer_message, messages)
+            self.assertIn(f"::notice::{newer_message}", stdout.getvalue().splitlines())
             self.assertIn(f"Skipped `{alias}` because its current revision could not be determined", messages)
 
             warnings = [line for line in stdout.getvalue().splitlines() if line.startswith("::warning::")]
             self.assertEqual(warnings, [f"::warning::{line[2:]}" for line in messages.splitlines()
                                         if line.startswith("- Skipped ")])
-            self.assertEqual(len(warnings), 2)
+            self.assertEqual(len(warnings), 1)
 
     def test_main_alias_retries_create_and_raw_inspect_independently(self):
         raw = b'{"schemaVersion":2}'
@@ -1267,7 +1385,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         commit = "a" * 40
         for current in ("b" * 40, commit):
             labels = json.dumps({"org.opencontainers.image.revision": current}).encode()
-            responses = [labels, b"wrong"] if current == commit else [labels, None, b"wrong"]
+            responses = [labels, b"wrong", b"{}"] if current == commit else [labels, None, b"wrong", b"{}"]
             with (self.subTest(current=current),
                   patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
                   patch.object(aliases, "registry_output", side_effect=responses) as registry,
@@ -1275,6 +1393,99 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 aliases.advance_alias(reference, commit)
             self.assertEqual(run.call_count, int(current != commit))
             self.assertEqual(registry.call_count, len(responses))
+
+    def test_alias_digest_mismatch_requires_a_newer_commit_on_main(self):
+        repository = "ghcr.io/wasalx/portal"
+        commit, other = "a" * 40, "b" * 40
+        reference = repository + "@" + images.sha256(b"candidate manifest")
+        raw = b"observed manifest"
+        observed = repository + "@" + images.sha256(raw)
+
+        def labels(revision):
+            return json.dumps({"org.opencontainers.image.revision": revision}).encode()
+
+        cases = (
+            ("newer", other, [0, 0], True),
+            ("older", other, [1], False),
+            ("unknown", None, [], False),
+            ("off-main", other, [0, 1], False),
+            ("same commit without verified provenance", commit, [], False),
+        )
+        for name, revision, statuses, accepted in cases:
+            with (
+                self.subTest(name=name),
+                patch.object(aliases, "registry_output", side_effect=[labels(commit), raw, labels(revision)]) as registry,
+                patch.object(subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], status) for status in statuses
+                ]) as git,
+                patch.object(aliases.images, "verify_signatures") as verify,
+            ):
+                if accepted:
+                    message, annotation = aliases.advance_alias(reference, commit)
+                    self.assertEqual(annotation, "notice")
+                    self.assertIn(other, message)
+                    verify.assert_called_once_with(observed, commit=other)
+                elif revision == commit:
+                    verify.side_effect = RuntimeError("no matching signatures")
+                    with self.assertRaisesRegex(RuntimeError, "no matching signatures"):
+                        aliases.advance_alias(reference, commit)
+                    verify.assert_called_once_with(observed, commit=commit)
+                else:
+                    with self.assertRaisesRegex(ValueError, "alias digest mismatch"):
+                        aliases.advance_alias(reference, commit)
+                    verify.assert_not_called()
+                self.assertEqual(
+                    registry.call_args_list[-1],
+                    mock.call(*aliases.IMAGETOOLS, "inspect", "--format", "{{json .Image.Config.Labels}}", observed, timeout=20),
+                )
+                self.assertEqual(git.call_count, len(statuses))
+
+    def test_same_commit_rerun_keeps_the_original_signed_digest(self):
+        repository = "ghcr.io/wasalx/connector-worker"
+        commit = "a" * 40
+        labels = json.dumps({"org.opencontainers.image.revision": commit}).encode()
+        raw = b"first attempt manifest"
+        observed = f"{repository}@{images.sha256(raw)}"
+        rebuilt = f"{repository}@{images.sha256(b'second attempt manifest')}"
+        with (
+            patch.object(aliases, "registry_output", side_effect=[labels, raw, labels]) as registry,
+            patch.object(aliases.images, "verify_signatures") as verify,
+            patch.object(subprocess, "run") as git,
+        ):
+            message, annotation = aliases.advance_alias(rebuilt, commit)
+        self.assertEqual(annotation, "notice")
+        self.assertIn("same main revision", message)
+        self.assertIn(images.sha256(raw), message)
+        self.assertEqual([call.args[3] for call in registry.call_args_list], ["inspect"] * 3)
+        self.assertEqual(registry.call_args.args[-1], observed)
+        verify.assert_called_once_with(observed, commit=commit)
+        git.assert_not_called()
+
+    def test_alias_forged_revision_cannot_pass_provenance_verification(self):
+        repository = "ghcr.io/wasalx/connector-worker"
+        commit, newer = "a" * 40, "b" * 40
+        labels = json.dumps({"org.opencontainers.image.revision": commit}).encode()
+        raw = b"unverified manifest"
+        observed = f"{repository}@{images.sha256(raw)}"
+        candidate = f"{repository}@{images.sha256(b'candidate manifest')}"
+        for claim, diagnostic in (
+            (commit, b"no matching signatures"),
+            (newer, b"certificate identity mismatch"),
+        ):
+            observed_labels = json.dumps({"org.opencontainers.image.revision": claim}).encode()
+            failure = subprocess.CalledProcessError(1, "cosign", stderr=diagnostic)
+            with (
+                self.subTest(claim=claim),
+                patch.object(aliases, "registry_output", side_effect=[labels, raw, observed_labels]) as registry,
+                patch.object(aliases, "ancestry_status", return_value=0),
+                patch.object(aliases.images, "registry_output", side_effect=failure) as cosign,
+                self.assertRaisesRegex(RuntimeError, diagnostic.decode()),
+            ):
+                aliases.advance_alias(candidate, commit)
+            self.assertEqual([call.args[3] for call in registry.call_args_list], ["inspect"] * 3)
+            cosign.assert_called_once()
+            self.assertEqual(cosign.call_args.args[:2], ("cosign", "verify"))
+            self.assertEqual(cosign.call_args.args[-3:], ("--certificate-github-workflow-sha", claim, observed))
 
     def test_alias_lookup_skips_missing_alias_and_fails_fast_on_denied_access(self):
         reference = "ghcr.io/wasalx/portal@" + images.sha256(b"manifest")
@@ -1515,8 +1726,10 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                    "docker/setup-buildx-action", "docker/login-action", "sigstore/cosign-installer"}
         actions = re.findall(r"uses: (\S+)", text + alias_workflow)
         cosign_action = "./.github/actions/cosign"
-        self.assertEqual(actions.count(cosign_action), 1)
-        actions.remove(cosign_action)
+        self.assertEqual(actions.count(cosign_action), 2)
+        self.assertEqual(text.count(f"uses: {cosign_action}"), 1)
+        self.assertEqual(alias_workflow.count(f"uses: {cosign_action}"), 1)
+        actions = [action for action in actions if action != cosign_action]
         install = (ROOT / cosign_action / "action.yml").read_text()
         nested = re.findall(r"uses: (\S+)", install)
         self.assertEqual(len(nested), 1)

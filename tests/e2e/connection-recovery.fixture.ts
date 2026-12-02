@@ -11,9 +11,12 @@ const returnsPath = `/api/connections/${returnsId}`;
 
 export function registerConnectionRecoveryJourneys(
   locale: Locale,
+  role: string,
   open: (page: Page, view: string) => Promise<void>,
   expectFailure: (page: Page, path: string, status: number) => void,
 ) {
+  if (role !== "tenant_owner" && role !== "tenant_admin") return;
+  const admin = role === "tenant_admin";
   const t = createTranslator(getMessages(locale));
 
   test("connection catalog reports durable provider readiness instead of an optimistic database state", async ({
@@ -54,9 +57,18 @@ export function registerConnectionRecoveryJourneys(
       .getByLabel(t("tenant.connections.filterState"))
       .selectOption("CONNECTING");
     await expect(row).toBeVisible();
+    if (admin) {
+      const { data } = await (await refresh).json();
+      const saved = data.connections.find((entry: { name: string }) => entry.name === "Operations line");
+      expect(saved).toMatchObject({
+        state: "WORKING",
+        provider_state: "STARTING",
+        onboarding_working_at: null,
+      });
+    }
   });
 
-  test("data-service privileged step-up returns to the originating Connections page", async ({
+  if (!admin) test("data-service privileged step-up returns to the originating Connections page", async ({
     page,
   }) => {
     await page.route("**/api/client-routing/integrations", async (route) => {
@@ -208,6 +220,24 @@ export function registerConnectionRecoveryJourneys(
       name: t("tenant.setup.actions.view"),
     });
     try {
+      if (admin) {
+        const response = await page.request.get("/api/connections");
+        expect(response.ok()).toBe(true);
+        const { data } = await response.json();
+        const saved = data.filter((entry: { name: string }) => entry.name === connectionName);
+        expect(saved).toEqual([expect.objectContaining({
+          provider: "WAHA",
+          state: "PROVISIONING",
+          latest_operation_type: "PROVISION",
+          latest_operation_state: "QUEUED",
+        })]);
+        const audit = await page.request.get("/api/audit");
+        expect(audit.ok()).toBe(true);
+        const rows = await audit.json();
+        expect(rows.filter((entry: { action: string; target: string }) =>
+          entry.action === "connection.created" && entry.target === saved[0].id,
+        )).toHaveLength(1);
+      }
       await expect(viewConnection).toBeEnabled();
       await viewConnection.click();
       await expect(
@@ -419,9 +449,16 @@ export function registerConnectionRecoveryJourneys(
       page.getByRole("link", { name: t("tenant.session.signIn") }),
     ).toHaveAttribute("href", /\/auth\/login\?return_to=/u);
     await expect(dialog).toHaveCount(0);
+    if (admin) {
+      expect(await readSimulatedConnection(page, returnsPath)).toMatchObject({
+        state: "AWAITING_AUTH",
+        onboarding_scan_acknowledged_at: expect.any(String),
+        onboarding_scan_completed_at: null,
+      });
+    }
   });
 
-  test("connection lifecycle polling reconciles stale provider health and surfaces QR automatically", async ({
+  if (!admin) test("connection lifecycle polling reconciles stale provider health and surfaces QR automatically", async ({
     page,
   }) => {
     test.setTimeout(20_000);
@@ -596,6 +633,15 @@ export function registerConnectionRecoveryJourneys(
     await expect(
       dialog.getByText(t("tenant.connection.authorization.scan.recorded")),
     ).toBeVisible();
+    if (admin) {
+      expect(await readSimulatedConnection(page, returnsPath)).toMatchObject({
+        state: "WORKING",
+        onboarding_scan_acknowledged_at: expect.any(String),
+        onboarding_scan_completed_at: null,
+        onboarding_late_acknowledgement: true,
+        onboarding_timing_eligible: false,
+      });
+    }
     await expectAxeClean(page);
   });
 
@@ -649,10 +695,17 @@ export function registerConnectionRecoveryJourneys(
         name: t("tenant.connection.authorization.scan.finished"),
       }),
     ).toHaveCount(0);
+    if (admin) {
+      expect(await readSimulatedConnection(page, returnsPath)).toMatchObject({
+        state: "WORKING",
+        onboarding_authorization_method: "PAIRING_CODE",
+        onboarding_scan_acknowledged_at: null,
+      });
+    }
     await expectAxeClean(page);
   });
 
-  test("an ambiguous pairing-code outcome stays visible after the provider state changes", async ({
+  if (!admin) test("an ambiguous pairing-code outcome stays visible after the provider state changes", async ({
     page,
   }) => {
     let failed = false;
@@ -741,6 +794,8 @@ export function registerConnectionRecoveryJourneys(
       await route.abort("blockedbyclient");
     });
     await open(page, "connections");
+    const operationsPath = "/api/connections/12000000-0000-4000-8000-000000000001";
+    const before = admin ? await readSimulatedConnection(page, operationsPath) : null;
     await page
       .getByRole("button", {
         name: t("tenant.connections.viewNamed", { name: "Operations line" }),
@@ -792,6 +847,9 @@ export function registerConnectionRecoveryJourneys(
       .click();
     await expect(trigger).toBeFocused();
     expect(writes).toEqual([]);
+    if (admin) {
+      expect(await readSimulatedConnection(page, operationsPath)).toEqual(before);
+    }
   });
 
   test("member number validation explains invalid and normalized duplicate numbers without PATCH", async ({
@@ -863,7 +921,18 @@ export function registerConnectionRecoveryJourneys(
     expect(after.members.find((entry) => entry.id === member.id)).toEqual(
       member,
     );
+    if (admin) {
+      expect(after.members.find((entry) => entry.id === member.id)?.whatsapp_numbers ?? []).toEqual(storedNumbers);
+    }
     await numbers.fill(originalNumbers);
     await expect(save).toBeDisabled();
   });
+}
+
+async function readSimulatedConnection(page: Page, path: string) {
+  return page.evaluate(async (url) => {
+    const response = await fetch(url, { cache: "no-store" });
+    if (!response.ok) throw new Error(`Connection readback failed: ${response.status}`);
+    return response.json();
+  }, path);
 }

@@ -8,6 +8,8 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+from runpy import run_path
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -56,6 +58,78 @@ def namespace(source, **values):
 
 
 class GuestSafetyTest(unittest.TestCase):
+    def guest_tool_files(self):
+        renderer = run_path(str(HERE / "render.py"))
+        identity = renderer["load_identity"](HERE / "fixtures/identity.example.json")
+        with tempfile.TemporaryDirectory() as temporary:
+            packet = Path(temporary) / "guest-tools"
+            renderer["render_guest_tools"](identity, packet)
+            header, body = (packet / "cloud-config.yaml").read_text().split("\n", 1)
+        self.assertEqual(header, "#cloud-config")
+        entries = json.loads(body)["write_files"]
+        return renderer, identity, {entry["path"]: entry for entry in entries}
+
+    def test_guest_sudoers_only_grants_root_owned_tools_with_no_arguments(self):
+        renderer, identity, files = self.guest_tool_files()
+        kit = renderer["GUEST_TOOLS"]
+        dropin = files["/etc/sudoers.d/wasalx-kit"]
+        self.assertEqual(dropin["permissions"], "0440")
+        self.assertEqual(
+            dropin["content"].splitlines(),
+            [
+                f'{identity["guest_user"]} ALL=(root) NOPASSWD: NOSETENV: {kit / name} ""'
+                for name in ("env-snapshot", "validate")
+            ],
+        )
+        self.assertTrue(all(entry["owner"] == "root:root" for entry in files.values()))
+        self.assertEqual(files[str(kit / "original-env")]["permissions"], "0400")
+        self.assertEqual(files[str(kit / "original-env")]["content"], identity["original_env"] + "\n")
+        for name in ("env-snapshot", "validate"):
+            self.assertEqual(files[str(kit / name)]["permissions"], "0555")
+        validator = (renderer["ROOT"] / renderer["ENV_VALIDATOR"]).read_bytes()
+        module = files[str(kit / "validators" / (hashlib.sha256(validator).hexdigest() + ".mjs"))]
+        self.assertEqual(module["permissions"], "0444")
+        self.assertEqual(module["content"].encode(), validator)
+
+    def test_template_sudo_calls_match_policy_or_documented_legacy_calls(self):
+        _, _, files = self.guest_tool_files()
+        dropin = files["/etc/sudoers.d/wasalx-kit"]["content"]
+        allowed = [line.split()[-2] for line in dropin.splitlines()]
+        # These existing calls still need the guest provisioning grant.
+        expected = {
+            "dev-guest-phase.sh": [
+                'sudo -n env WASALX_INSTALL_EXPECTED_HOSTNAME=$GUEST_HOSTNAME WASALX_DEV_REVIEW_ORIGIN_SUFFIX=$REVIEW_SUFFIX python3 -B" \\',
+                """sudo -n docker info --format "{{.ServerVersion}}"' </dev/null >/dev/null 2>&1; do""",
+                """sudo -n docker inspect --type container --format '$format' $keycloak_id $bootstrap_id" </dev/null)" || return 75""",
+                'sudo -n python3 -I -B -" </dev/null',
+                'sudo -n env $bootstrap_mode /usr/bin/python3 -I -B $GUEST_RUN_SCRIPT --preflight" \\',
+                'sudo -n env $bootstrap_mode WASALX_KEYCLOAK_EXPECTED_CONTAINER_ID=$keycloak_id /usr/bin/python3 -I -B $GUEST_RUN_SCRIPT" \\',
+                'sudo -n env EXPECT_NEVER_STARTED=$never_started EXPECTED_DEV_COMMIT=$expected python3 -I -B -" </dev/null',
+            ],
+            "native-driver.py": [
+                *(f'sudo -n {command}"' for command in allowed),
+                'sudo -n env EXPECTED_DEV_COMMIT={previous} /usr/bin/python3 -I -B -",',
+            ],
+            # These four probes run on the VM host, as its unprivileged VM user.
+            "overlay-action.sh": [
+                'sudo -n -u "$VM_USER" test -r "$TOP"',
+                'sudo -n -u "$VM_USER" test -w "$TOP"; then exit 1; fi',
+                'sudo -n -u "$VM_USER" test -r "$OVERLAY"',
+                'sudo -n -u "$VM_USER" test -w "$OVERLAY"',
+            ],
+            "transfer.sh": [
+                "sudo -n bash -c '",
+                r"""sudo -n bash -c 'test ! -L $support && test \"\$(stat -c %u:%a -- $support)\" = 0:700 && cd $support && $verify_packet'" </dev/null""",
+            ],
+        }
+        actual = {}
+        for path in TEMPLATES.rglob("*"):
+            if path.is_file():
+                calls = re.findall(r"\bsudo\b[^\n]*", path.read_text(encoding="utf-8"))
+                if calls:
+                    actual[path.relative_to(TEMPLATES).as_posix()] = calls
+        self.assertEqual(actual, expected)
+
     def mutation(self, name, source, before, after, check):
         self.assertIn(before, source, f"mutation anchor missing for {name}")
         mutant = source.replace(before, after, 1)
@@ -442,7 +516,12 @@ class GuestSafetyTest(unittest.TestCase):
             json.dumps(
                 {
                     "identity": identity,
-                    "run": {"commit": COMMIT, "tree": TREE, "env_sha256": "3" * 64},
+                    "run": {
+                        "commit": COMMIT,
+                        "tree": TREE,
+                        "env_sha256": "3" * 64,
+                        "env_snapshot": str(work / "snapshot.env"),
+                    },
                 }
             )
         )
@@ -498,7 +577,7 @@ class GuestSafetyTest(unittest.TestCase):
                 "verify_held": verify_held,
                 "docker": api_stop,
             },
-            "probe.py": {"capture": capture, "verify_env": Mock()},
+            "probe.py": {"capture": capture, "verify_snapshot": Mock()},
             "image_archive.py": {"verify_image_archive": Mock(return_value={})},
         }
         scope = namespace(script, __file__=str(work / "guest-run.py"))

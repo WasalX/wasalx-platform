@@ -10,8 +10,16 @@ env:
   GIT_TERMINAL_PROMPT: '0'
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
 
+concurrency:
+  group: wasalx-run-zammad-compatibility-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   compatibility:
+    concurrency:
+      group: wasalx-slot-${{ fromJSON('["10","11"]')[strategy.job-index] || '11' }}
+      cancel-in-progress: false
+      queue: max
     name: Zammad compatibility (${{ matrix.part }})
     strategy:
       fail-fast: false
@@ -41,9 +49,13 @@ jobs:
       - &fetch-addon
         name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
-      - name: Install Playwright Chromium
+      - name: Install Chromium system dependencies
         if: matrix.part == 'browser'
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install-deps chromium
+      - if: matrix.part == 'browser'
+        uses: ./.github/actions/ci-chromium
+        with:
+          variant: shell
       - name: Preload the pinned mailbox fixture image
         run: |
           # The fixture uses pull_policy: never and cannot rely on BuildKit's cache.
@@ -78,6 +90,10 @@ jobs:
           retention-days: 7
 
   source-checks:
+    concurrency:
+      group: wasalx-slot-03
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

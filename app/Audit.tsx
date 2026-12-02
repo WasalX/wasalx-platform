@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { ModalDialog } from "./ModalDialog";
 import { useI18n } from "./I18nProvider";
-import { formatDateTime, formatNumber } from "../lib/i18n/format.ts";
+import { formatDateTime, formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
 import { type RecordRow, RelativeTime, type TenantTranslator, apiError, isOpaqueIdentifier, Empty, Toolbar } from "./tenant-ui";
 
@@ -206,7 +206,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
           const person = String(row.actor_type ?? "") === "USER" ? String(row.actor_display_name ?? row.actor ?? "").trim() : "";
           return <li className="audit-row" key={String(row.id)}>
             <span className="avatar small" aria-hidden="true">
-              {person && !isOpaqueIdentifier(person) ? person.split(/\s+/u).map((part) => Array.from(part)[0] ?? "").join("").slice(0, 2).toLocaleUpperCase(locale) : "WX"}
+              {person && !isOpaqueIdentifier(person) ? formatInitials(person, locale) || "WX" : "WX"}
             </span>
             <span className="audit-line" aria-hidden="true" />
             <div>

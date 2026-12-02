@@ -3,25 +3,156 @@ name: nightly-install
 on:
   schedule:
     - cron: '17 2 * * *'
+    - cron: '17 8 * * *'
+    - cron: '17 14 * * *'
+    - cron: '17 20 * * *'
   workflow_dispatch:
     inputs:
       commit:
         description: Exact published main commit SHA (optional)
         type: string
         required: false
+      full_nightly:
+        description: Run the full nightly suite, including Zammad compatibility
+        type: boolean
+        default: false
   push:
     tags: ['v*-rc.*']
 
 permissions:
   contents: read
 
+concurrency:
+  group: wasalx-run-nightly-install-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  nightly-guard:
+    if: >-
+      github.repository == 'WasalX/wasalx-platform' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    concurrency:
+      group: wasalx-slot-04
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: read
+    outputs:
+      skip: ${{ steps.recent.outputs.skip }}
+    steps:
+      - name: Check recent nightly runs
+        id: recent
+        if: github.event_name == 'schedule'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_WINDOW_HOURS: '19'
+        run: |
+          api() {
+            local response
+            if ! response=$(timeout --kill-after=1s 5s gh api "$1"); then
+              sleep 1
+              response=$(timeout --kill-after=1s 5s gh api "$1") || return
+            fi
+            printf '%s\n' "$response"
+          }
+          recent_nightly() {
+            local now runs run_id event admitted
+            now=$(date -u +%s) || return 2
+            runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-install.yml/runs?branch=main&per_page=100" |
+              jq -r --arg current "$GITHUB_RUN_ID" --argjson now "$now" --argjson hours "$NIGHTLY_WINDOW_HOURS" '
+                .workflow_runs[]
+                | select((.id | tostring) != $current and .conclusion != "cancelled")
+                | select(.event == "schedule" or .event == "workflow_dispatch")
+                | select(.run_started_at != null)
+                | (.run_started_at | fromdateiso8601) as $started
+                | select($started >= ($now - $hours * 60 * 60) and $started <= $now)
+                | [.id, .event] | @tsv
+              ') || return 2
+            [[ -n "$runs" ]] || return 1
+            while IFS=$'\t' read -r run_id event; do
+              # The admission step distinguishes full runs from clean skips and ordinary dispatches.
+              # During rollout, a scheduled run can already have started without the guard.
+              admitted=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" |
+                jq -r --arg event "$event" '
+                  any(.jobs[];
+                    (.name == "nightly-guard" and .conclusion == "success" and
+                      any(.steps[]; .name == "Admit full nightly" and .conclusion == "success")) or
+                    ($event == "schedule" and .name == "nightly-install" and
+                      (.status == "in_progress" or (.status == "completed" and
+                        .conclusion != "skipped" and .conclusion != "cancelled"))))
+                ') || return 2
+              if [[ "$admitted" == true ]]; then
+                echo "::notice::Skipping nightly. Run $run_id started within the last $NIGHTLY_WINDOW_HOURS hours."
+                return 0
+              fi
+            done <<< "$runs"
+            return 1
+          }
+          status=0
+          recent_nightly || status=$?
+          case "$status" in
+            0) echo 'skip=true' >> "$GITHUB_OUTPUT" ;;
+            2) echo '::warning::Nightly history could not be verified. Running the full nightly.' ;;
+          esac
+      - name: Admit full nightly
+        if: steps.recent.outputs.skip != 'true'
+        run: echo 'Running the full nightly suite.'
+
   zammad-compatibility:
-    if: github.event_name == 'schedule' && github.repository == 'WasalX/wasalx-platform'
+    needs: nightly-guard
+    if: &full-nightly >-
+      !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
+      github.repository == 'WasalX/wasalx-platform' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
     uses: ./.github/workflows/zammad-compatibility.yml
 
+  docker-smoke:
+    concurrency:
+      group: wasalx-slot-06
+      cancel-in-progress: false
+      queue: max
+    needs: nightly-guard
+    if: *full-nightly
+    name: Docker smoke runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - name: Run Docker smoke with disposable keys
+        env:
+          WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
+        run: |
+          export DEV_SECRET_STORE_ENCRYPTION_KEY
+          DEV_SECRET_STORE_ENCRYPTION_KEY=$(openssl rand -base64 32)
+          export INVITATION_TOKEN_ENCRYPTION_PUBLIC_KEY
+          INVITATION_TOKEN_ENCRYPTION_PUBLIC_KEY=$(
+            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null |
+              openssl pkey -pubout -outform DER | openssl base64 -A
+          )
+          bash scripts/test-docker-stack.sh
+
   frozen-disk-qemu:
-    if: github.repository == 'WasalX/wasalx-platform' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    concurrency:
+      group: wasalx-slot-07
+      cancel-in-progress: false
+      queue: max
+    needs: nightly-guard
+    if: >-
+      !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
+      github.repository == 'WasalX/wasalx-platform' &&
+      (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -40,7 +171,13 @@ jobs:
           sudo bash scripts/dev-install/test_frozen_disk_qemu.sh
 
   nightly-install:
+    concurrency:
+      group: wasalx-slot-09
+      cancel-in-progress: false
+      queue: max
+    needs: nightly-guard
     if: >-
+      !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
       github.repository == 'WasalX/wasalx-platform' &&
       (github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||

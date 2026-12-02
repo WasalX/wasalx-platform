@@ -202,7 +202,7 @@ services:
       ZAMMAD_REDIS_IMAGE: ${WASALX_ZAMMAD_REDIS_IMAGE:-}
       ZAMMAD_MEMCACHED_IMAGE: ${WASALX_ZAMMAD_MEMCACHED_IMAGE:-}
       ZAMMAD_IMAGE_BY_VERSION_JSON: ${WASALX_ZAMMAD_IMAGE_BY_VERSION_JSON:-unconfigured}
-      ALLOWED_ORIGINS: http://127.0.0.1:3000
+      ALLOWED_ORIGINS: ${WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN:-http://127.0.0.1:3000}
       OIDC_ISSUER: ${WASALX_DEV_REVIEW_OIDC_ISSUER:-http://127.0.0.1:8080/realms/wasalx}
       OIDC_AUDIENCE: wasalx-control-api
       OIDC_JWKS_URI: http://keycloak:8080/realms/wasalx/protocol/openid-connect/certs
@@ -339,7 +339,7 @@ services:
       NODE_ENV: development
       PORT: "8086"
       IDENTITY_POLICY_DATABASE_URL: postgresql://wasalx_identity_policy_runtime:${WASALX_IDENTITY_POLICY_DB_PASSWORD:?Set WASALX_IDENTITY_POLICY_DB_PASSWORD}@postgres:5432/wasalx
-      IDENTITY_POLICY_ATTESTATION_ISSUER: http://127.0.0.1:8080/realms/wasalx
+      IDENTITY_POLICY_ATTESTATION_ISSUER: ${WASALX_DEV_REVIEW_OIDC_ISSUER:-http://127.0.0.1:8080/realms/wasalx}
       IDENTITY_POLICY_ATTESTATION_AUDIENCE: wasalx-identity-policy-activator
       IDENTITY_POLICY_ATTESTATION_JWKS_URI: http://keycloak:8080/realms/wasalx/protocol/openid-connect/certs
       OTEL_SERVICE_NAME: wasalx-identity-policy-activator
@@ -431,7 +431,7 @@ services:
       KC_DB_PASSWORD: ${WASALX_FULL_KEYCLOAK_DB_PASSWORD:?Set WASALX_FULL_KEYCLOAK_DB_PASSWORD}
       KC_BOOTSTRAP_ADMIN_USERNAME: ${WASALX_FULL_KEYCLOAK_ADMIN_USER:-example-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${WASALX_FULL_KEYCLOAK_ADMIN_PASSWORD:?Set WASALX_FULL_KEYCLOAK_ADMIN_PASSWORD}
-      KC_HOSTNAME: http://127.0.0.1:8080
+      KC_HOSTNAME: ${WASALX_DEV_REVIEW_IDENTITY_ORIGIN:-http://127.0.0.1:8080}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HTTP_ENABLED: "true"
       KC_HEALTH_ENABLED: "true"
@@ -724,7 +724,7 @@ services:
 
   zammad-elasticsearch:
     profiles: [full]
-    image: elasticsearch:9.4.8@sha256:7d23da0662fd93355ac005abaca0e128ed8ed64ed92fd80cc5b3da6d5fcdc5f7
+    image: elasticsearch:9.4.10@sha256:8d06903adadc1b217e0163228a5d3e45bfe28874fbef4f5c0cbb62cb9cc5aebb
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
@@ -1097,6 +1097,24 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     tmpfs: [/tmp]
+
+  # DEV only: the outside routes reach portal, control-api and keycloak by service name.
+  dev-tunnel:
+    profiles: [dev-tunnel]
+    build:
+      context: .
+      dockerfile: Dockerfile.production-cloudflared
+    command: [tunnel, run]
+    depends_on:
+      portal: { condition: service_healthy }
+      control-api: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    networks: [edge]
+    mem_limit: 128m
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
 
 networks:
   edge: {}

@@ -96,6 +96,202 @@ class NativeHostTests(unittest.TestCase):
         expected = "HOLD_DEV_DRIVER_CUSTODY" if os.geteuid() else "HOLD_DEV_DRIVER_WORK"
         self.assertEqual((result.returncode, result.stderr.strip()), (75, expected))
 
+    def test_invalid_environment_refuses_before_prepare_side_effects(self):
+        scope = run_path(str(self.entry("native-driver.py")))["prepare"].__globals__
+        work = self.packet.parent / "work"
+        work.mkdir()
+        config = self.packet.parent / "config"
+        config.mkdir()
+        (config / "host-identity.json").write_text(
+            json.dumps({"GHCR_PULL_HOURS_UTC": [23, 15]})
+        )
+        guest = {"original_env": "/fixture/dev.env"}
+        raw = b"verified offer"
+
+        def refuse(*args):
+            self.assertEqual(args[0], guest)
+            raise scope["Hold"]("HOLD_DEV_DRIVER_GUEST_ENV")
+
+        seal = {
+            "RENDER": {"load_identity": lambda path: guest},
+            "RECEIPTS": {"json_bytes": lambda offer: raw},
+        }
+        with (
+            patch.dict(
+                scope,
+                {
+                    "CONFIG": config,
+                    "private": lambda path: path,
+                    "guest_env_digest": refuse,
+                },
+            ),
+            self.assertRaisesRegex(scope["Hold"], "HOLD_DEV_DRIVER_GUEST_ENV"),
+        ):
+            scope["prepare"](work, {}, raw, b"manifest", seal, {})
+        self.assertEqual(list(work.iterdir()), [])
+
+    def test_changed_sealed_environment_refuses_before_native_lease(self):
+        scope = run_path(str(self.entry("native-driver.py")))["run"].__globals__
+        work = self.packet.parent / "work"
+        guest = work / "sealed/guest"
+        guest.mkdir(parents=True)
+        snapshot = str(scope["snapshot_path"]("a" * 64))
+        (guest / "packet.json").write_text(
+            json.dumps(
+                {
+                    "identity": {},
+                    "run": {"env_sha256": "a" * 64, "env_snapshot": snapshot},
+                }
+            )
+        )
+        seal = {"checkout_env": lambda work: {"PATH": "/usr/bin"}, "NODE_BIN": "/node"}
+
+        def native(*args, **kwargs):
+            self.fail("The native lease started with a changed environment")
+
+        with (
+            patch.dict(
+                scope,
+                {
+                    "candidate": lambda work: ({}, b"", b""),
+                    "custody": lambda *args: None,
+                    "private": lambda path: path,
+                    "run_path": lambda path: seal,
+                    "verified_packet": lambda *args: self.packet,
+                    "guest_env_digest": lambda *_: "b" * 64,
+                    "command": native,
+                },
+            ),
+            self.assertRaisesRegex(scope["Hold"], "HOLD_DEV_DRIVER_GUEST_ENV"),
+        ):
+            scope["run"]("install", work)
+
+    def test_unstarted_sealed_candidate_preserves_recovery_admission(self):
+        scope = run_path(str(self.entry("native-driver.py")))[
+            "recovery_needs_lease"
+        ].__globals__
+        config = self.packet.parent / "config"
+        config.mkdir()
+        (config / "host-identity.json").write_text(
+            json.dumps({"LEASE_PREFIX": "fixture"})
+        )
+        record = self.packet / "step-record"
+        seal = {
+            "HOST": {
+                "dev_step_record_path": lambda profile: record,
+                "step_receipt": lambda path: (json.loads(path.read_bytes()), ""),
+            }
+        }
+        with patch.dict(scope, {"CONFIG": config, "private": lambda path: path}):
+            with patch.dict(
+                scope, {"command": lambda *a, **kw: SimpleNamespace(stdout=b"inactive")}
+            ):
+                self.assertFalse(scope["recovery_needs_lease"](self.packet, seal))
+            with (
+                patch.dict(
+                    scope,
+                    {"command": lambda *a, **kw: SimpleNamespace(stdout=b"active")},
+                ),
+                self.assertRaisesRegex(scope["Hold"], "HOLD_DEV_DRIVER_LEASE"),
+            ):
+                scope["recovery_needs_lease"](self.packet, seal)
+            record.write_text(json.dumps({"run_id": RUN}))
+            self.assertTrue(scope["recovery_needs_lease"](self.packet, seal))
+        record.write_text(json.dumps({"run_id": "20000101T010204Z"}))
+
+        def foreign_record_is_unstarted(module):
+            with patch.dict(
+                module,
+                {
+                    "CONFIG": config,
+                    "private": lambda path: path,
+                    "command": lambda *_a, **_kw: SimpleNamespace(stdout=b"inactive"),
+                },
+            ):
+                self.assertFalse(module["recovery_needs_lease"](self.packet, seal))
+
+        self.mutation(
+            "recovery-foreign-step",
+            "native-driver.py",
+            'if record["run_id"] == run:',
+            "if True:",
+            foreign_record_is_unstarted,
+        )
+
+    def test_unstarted_recovery_refuses_invalid_environment_without_lock(self):
+        scope = run_path(str(self.entry("native-driver.py")))["run"].__globals__
+        seal = {
+            "checkout_env": lambda _work: {"PATH": "/usr/bin"},
+            "NODE_BIN": "/node",
+            "RENDER": {"load_identity": lambda _path: {}},
+        }
+
+        def no_lock(*_args, **_options):
+            self.fail("Unstarted recovery reached a shared command")
+
+        def refuse(*_):
+            raise scope["EnvironmentRefused"]()
+
+        with (
+            patch.dict(
+                scope,
+                {
+                    "candidate": lambda _work: ({}, b"", b""),
+                    "custody": lambda *_: None,
+                    "run_path": lambda _path: seal,
+                    "private": lambda path: path,
+                    "guest_env_digest": refuse,
+                    "command": no_lock,
+                    "unstarted_recovery": no_lock,
+                },
+            ),
+            self.assertRaises(scope["EnvironmentRefused"]),
+        ):
+            scope["run"]("recover", self.packet.parent / "unsealed")
+
+    def test_manual_environment_uses_the_sealed_guest_and_validator(self):
+        scope = run_path(str(self.entry("native-driver.py")))[
+            "check_manual_environment"
+        ].__globals__
+        guest = self.packet.parent / "guest"
+        guest.mkdir()
+        manifest = guest / "packet.json"
+        identity = {"original_env": "/fixture/dev.env"}
+        snapshot = scope["snapshot_path"]("a" * 64)
+        raw = json.dumps(
+            {
+                "identity": identity,
+                "run": {"env_sha256": "a" * 64, "env_snapshot": str(snapshot)},
+            }
+        )
+        manifest.write_text(raw)
+        sums = f"{hashlib.sha256(manifest.read_bytes()).hexdigest()}  packet.json\n"
+        (guest / "SHA256SUMS").write_text(sums)
+        expected = hashlib.sha256(sums.encode()).hexdigest()
+
+        def digest(profile, validator, frozen):
+            self.assertEqual(profile, identity)
+            self.assertEqual(validator, self.entry("preflight-full-env.mjs"))
+            self.assertEqual(frozen, snapshot)
+            return "a" * 64
+
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "STAGING": str(self.packet.parent / "staging"),
+                    "GUEST_PACKET_SHA256": expected,
+                },
+            ),
+            patch.dict(
+                scope, {"private": lambda path: path, "guest_env_digest": digest}
+            ),
+        ):
+            scope["check_manual_environment"](self.packet)
+            manifest.write_text("{}")
+            with self.assertRaisesRegex(scope["Hold"], "HOLD_DEV_DRIVER_SEAL"):
+                scope["check_manual_environment"](self.packet)
+
     def test_driver_terminal_receipts_are_handled_by_agent(self):
         driver = run_path(str(self.entry("native-driver.py")))
         agent = run_path(str(HERE / "templates/dev-deploy.py"))
@@ -423,20 +619,27 @@ stat() { echo directory:0:700; }
 grep() { [[ "${*: -1}" == /proc/self/cgroup ]]; }
 lease_runtime() { echo "$FIXTURE_RUNTIME"; }
 systemctl() { echo "$FIXTURE_UNIT_STATE"; }
-dev_step_flock() { :; }
+dev_step_flock() { touch "$STATE/flock-attempt"; }
+environment_check() {
+  if [[ "$FIXTURE_ENVIRONMENT" == refused ]]; then
+    echo DEV_DEPLOY_ENV_REFUSED
+    return 75
+  fi
+}
 hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
 """
         seams = {
             'source "$STATE/host.env"': 'source "$STATE/host.env"\nENGINE_FREE=/bin/true',
             'source "$STATE/dev-step-lock.sh"': ":",
             '/usr/bin/python3 -I -B "$STATE/host-maintenance.py" lease-runtime': "lease_runtime",
+            '/usr/bin/python3 -I -B "$STATE/native-driver.py" --check-environment': "environment_check",
         }
         for before, after in seams.items():
             self.assertIn(before, source)
             source = source.replace(before, after)
         (self.packet / "native-started").touch()
 
-        def run(program, args, runtime, unit_state):
+        def run(program, args, runtime, unit_state, environment="valid"):
             return self.shell_entry(
                 prelude + program,
                 args[0],
@@ -444,7 +647,11 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                 "a" * 40,
                 *args[1:],
                 env=env
-                | {"FIXTURE_RUNTIME": runtime, "FIXTURE_UNIT_STATE": unit_state},
+                | {
+                    "FIXTURE_RUNTIME": runtime,
+                    "FIXTURE_UNIT_STATE": unit_state,
+                    "FIXTURE_ENVIRONMENT": environment,
+                },
             )
 
         self.assertEqual(
@@ -455,6 +662,12 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
             run(source, ["recover", "--lease"], "60", "inactive").stdout.strip(),
             "FIXTURE_STEP_CLAIMED",
         )
+        marker = self.packet / "flock-attempt"
+        marker.unlink()
+        refused = run(source, ["install"], "60", "inactive", "refused")
+        self.assertEqual((refused.returncode, refused.stdout), (22, ""))
+        self.assertFalse(marker.exists())
+
         for token, before, after, args, runtime, unit_state in (
             (
                 "HOLD_LEASE_RUNTIME",
@@ -500,9 +713,18 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
     def test_driver_refuses_unscoped_targets_and_non_root(self):
         def check(scope):
             main = scope["main"]
+            reached = []
             with (
                 patch("os.geteuid", return_value=0),
-                patch.dict(scope, {"run": lambda *_: "REACHED_NATIVE_ACTION"}),
+                patch.dict(
+                    scope,
+                    {
+                        "run": lambda *_: "REACHED_NATIVE_ACTION",
+                        "check_manual_environment": lambda path, *, validate: (
+                            reached.append((path, validate))
+                        ),
+                    },
+                ),
                 patch("builtins.print"),
             ):
                 self.assertEqual(main(["install", str(self.packet)]), 75)
@@ -513,8 +735,34 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
                     main(["unknown", str(self.packet), "--target", "dev"]), 75
                 )
                 self.assertEqual(
+                    main(
+                        ["--check-environment", str(self.packet), "--target", "wrong"]
+                    ),
+                    75,
+                )
+                self.assertFalse(reached)
+                self.assertEqual(
                     main(["prepare", str(self.packet), "--target", "dev"]), 0
                 )
+                self.assertEqual(
+                    main(["--check-environment", str(self.packet), "--target", "dev"]),
+                    0,
+                )
+                self.assertEqual(
+                    main(["--verify-environment-snapshot", str(self.packet)]), 75
+                )
+                self.assertEqual(
+                    main(
+                        [
+                            "--verify-environment-snapshot",
+                            str(self.packet),
+                            "--target",
+                            "dev",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(reached, [(self.packet, True), (self.packet, False)])
 
         self.mutation(
             "driver-target",
@@ -526,20 +774,35 @@ hold_dev_step_lock() { echo FIXTURE_STEP_CLAIMED; exit 0; }
         self.mutation(
             "driver-action",
             "native-driver.py",
-            'and args[0] in ("prepare", "install", "recover")',
-            "and True",
+            'args[0] in ("prepare", "install", "recover")',
+            "True",
             check,
         )
 
         def unprivileged(scope):
+            reached = []
             with (
                 patch("os.geteuid", return_value=1000),
-                patch.dict(scope, {"run": lambda *_: "REACHED_NATIVE_ACTION"}),
+                patch.dict(
+                    scope,
+                    {
+                        "run": lambda *_: "REACHED_NATIVE_ACTION",
+                        "check_manual_environment": lambda path, **_: reached.append(
+                            path
+                        ),
+                    },
+                ),
                 patch("builtins.print"),
             ):
-                self.assertEqual(
-                    scope["main"](["install", str(self.packet), "--target", "dev"]), 75
-                )
+                for action in (
+                    "install",
+                    "--check-environment",
+                    "--verify-environment-snapshot",
+                ):
+                    self.assertEqual(
+                        scope["main"]([action, str(self.packet), "--target", "dev"]), 75
+                    )
+                self.assertFalse(reached)
 
         self.mutation(
             "driver-root",

@@ -1,0 +1,39 @@
+name: Cache pinned CI Buildx
+description: Verify the pinned Buildx release and install it on disposable Linux CI runners.
+inputs:
+  seed:
+    description: Save the verified binary on a main push.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: |
+        echo 'version=v0.30.1' >> "$GITHUB_OUTPUT"
+        echo 'sha256=c37114fcd034025ec68e224657c8a5a850df472ded3ddcbca75ad3a7ebb9710d' >> "$GITHUB_OUTPUT"
+    - id: buildx-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/buildx-release
+        key: buildx-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.version }}-${{ steps.pin.outputs.sha256 }}
+    - shell: bash
+      env:
+        BUILDX_VERSION: ${{ steps.pin.outputs.version }}
+        BUILDX_LINUX_AMD64_SHA256: ${{ steps.pin.outputs.sha256 }}
+        SEED: ${{ inputs.seed }}
+      run: |
+        [[ "$RUNNER_OS:$RUNNER_ARCH" == Linux:X64 ]]
+        if [[ "$SEED" == true ]]; then
+          bash scripts/release/prepare-buildx-cache.sh --hosted
+        else
+          bash scripts/release/prepare-buildx-cache.sh --hosted --install
+        fi
+    - if: >-
+        inputs.seed == 'true' && steps.buildx-cache.outputs.cache-hit != 'true' &&
+        github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        github.repository == 'WasalX/wasalx-platform'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/buildx-release
+        key: ${{ steps.buildx-cache.outputs.cache-primary-key }}

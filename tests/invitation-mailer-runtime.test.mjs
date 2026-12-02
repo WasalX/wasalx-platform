@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   constants,
   generateKeyPairSync,
   publicEncrypt,
 } from "node:crypto";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fullEnvironmentCredentialNames, validateFullEnvironment } from "../scripts/release/preflight-full-env.mjs";
 
@@ -97,7 +100,7 @@ test("mailer production configuration requires a live HTTPS or TLS-required SMTP
   );
 });
 
-test("full installer preflight requires valid mail and password-reset policies", () => {
+test("full installer preflight requires valid mail and password-reset policies", async (context) => {
   const recipients = "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST";
   const reset = "WASALX_KEYCLOAK_PASSWORD_RESET_ENABLED";
   const base = {
@@ -120,6 +123,24 @@ test("full installer preflight requires valid mail and password-reset policies",
   }
   for (const enabled of [undefined, "", "True", "yes"]) {
     assert.throws(() => validateFullEnvironment({ ...base, [reset]: enabled }), { variables: [reset] });
+  }
+  const directory = await mkdtemp(join(tmpdir(), "wasalx-full-env-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "dev.env");
+  const validator = await readFile(new URL("../scripts/release/preflight-full-env.mjs", import.meta.url));
+  const moduleUrl = "data:text/javascript;base64," + validator.toString("base64");
+  const code = "const {checkFullEnvironmentFile} = await import(" + JSON.stringify(moduleUrl) + "); "
+    + "if (!checkFullEnvironmentFile(process.argv[1])) process.exitCode = 1;";
+  for (const missing of [true, false]) {
+    await writeFile(file, Object.entries(base)
+      .filter(([name]) => !missing || ![recipients, reset].includes(name))
+      .map(([name, value]) => name + "=" + value + "\n").join(""));
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", code, "--", file],
+      { env: {}, encoding: "utf8", timeout: 10000 });
+    if (result.error) throw result.error;
+    assert.equal(result.status, missing ? 1 : 0);
+    assert.equal(result.stdout, missing ? "" : "full environment preflight passed\n");
+    assert.equal(result.stderr, missing ? "full environment preflight failed: " + reset + ", " + recipients + "\n" : "");
   }
 });
 

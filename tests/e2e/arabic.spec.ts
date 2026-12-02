@@ -22,9 +22,12 @@ import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
+import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
+import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
+import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import {
   consumeExpectedTeamActionError,
@@ -78,12 +81,10 @@ test("Meta Business app consent and inert imports preserve unknown and stopped s
 });
 
 test("Meta legacy move retains original requests, one-use access and paused completion", async ({ page }, testInfo) => {
-  test.skip(!["tenant_owner", "tenant_admin"].includes(role));
   await metaLegacyMigrationJourney(page, "ar", role, testInfo);
 });
 
 test("Meta template preparation retains original requests and never grants number transfer", async ({ page }, testInfo) => {
-  test.skip(!["tenant_owner", "tenant_admin"].includes(role));
   await metaTemplatePreparationJourney(page, "ar", role, testInfo);
 });
 
@@ -442,8 +443,12 @@ registerSliceOneJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
 
-if (role === "tenant_owner") {
-  registerConnectionRecoveryJourneys("ar", open, (page, path, status) =>
-    expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
-  );
-}
+registerConnectionRecoveryJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);
+registerConnectionAccessJourneys("ar", role, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);
+
+registerSliceOneInboxJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
+registerSliceOneAdminAndAccessJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
