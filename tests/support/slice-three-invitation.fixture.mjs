@@ -117,17 +117,15 @@ export async function assertSignedInvitationBrowserJourneys(
                 button.click(),
               ]);
               assert.equal(response.ok(), true, path + " rejected");
-              phase("read-owner-mutation-response-body");
-              return response.json();
+              return response.request();
             };
             phase("owner-create-invitation");
-            const created = await post(
+            const createRequest = await post(
               invites,
               dialog.getByRole("button", {
                 name: copy["tenant.team.invite.send"],
               }),
             );
-            assert.ok(created.id);
             phase("verify-created-invitation-in-team");
             await expect(dialog).toHaveCount(0);
             const invite = page
@@ -136,6 +134,18 @@ export async function assertSignedInvitationBrowserJourneys(
             await expect(
               invite.getByText(email, { exact: true }),
             ).toBeVisible();
+
+            // Team uses the POST status and reloads the list. Match the save to that POST.
+            phase("read-created-invitation-id");
+            const createKey = createRequest.headers()["idempotency-key"];
+            assert.ok(createKey);
+            const {
+              rows: [created],
+            } = await admin.query(
+              "SELECT id FROM tenant_invitations WHERE tenant_id=$1 AND create_idempotency_key=$2",
+              [tenantId, createKey],
+            );
+            assert.ok(created?.id);
 
             const saved = async (state, version, audit, jobs) => {
               phase("read-owner-invitation-row");
