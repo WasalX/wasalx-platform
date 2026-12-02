@@ -1382,6 +1382,13 @@ test("CI gates integration and infrastructure and runs portal integration files 
   }
 });
 
+test("privacy screens every PR event even when its CI run is superseded", async () => {
+  const ci = parse(await read(".github/workflows/ci.yml"));
+  const privacy = parse(await read(".github/workflows/privacy.yml"));
+  assert.deepEqual(privacy.on.pull_request.types, [...ci.on.pull_request.types, "edited"],
+    "The independent privacy workflow must cover PR events whose CI run can be cancelled");
+});
+
 test("privacy CI enforces the PR opener rule with redacted output", async (t) => {
   const metadata = parse(await read(".github/workflows/privacy.yml"));
   assert(Object.hasOwn(metadata.on, "workflow_call"));
