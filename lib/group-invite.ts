@@ -12,7 +12,10 @@ export async function groupInviteCapability(
     signal,
   });
   if (response.status !== 200) return false;
-  const body = await response.json();
+  const body = (await response.json()) as {
+    supported?: unknown;
+    eligible?: unknown;
+  } | null;
   return body?.supported === true && body?.eligible === true;
 }
 
@@ -33,7 +36,11 @@ export async function requestGroupInvite(
   });
   if (response.status !== 200)
     throw Object.assign(new Error(), { status: response.status });
-  const body = await response.json().catch(() => null);
+  const body = (await response.json().catch(() => null)) as {
+    inviteLink?: unknown;
+    actionId?: unknown;
+    duplicate?: unknown;
+  } | null;
   const link = body?.inviteLink;
   const url =
     typeof link === "string" &&
@@ -43,11 +50,12 @@ export async function requestGroupInvite(
       ? new URL(link)
       : null;
   if (
+    typeof link !== "string" ||
     !url ||
     url.username ||
     url.password ||
     (reset &&
-      (typeof body.actionId !== "string" ||
+      (typeof body?.actionId !== "string" ||
         !body.actionId.trim() ||
         typeof body.duplicate !== "boolean"))
   ) {
