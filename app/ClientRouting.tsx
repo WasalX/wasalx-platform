@@ -187,7 +187,7 @@ export function ConnectedDataServices({
             </button>
           ) : null}
           {canWrite&&externalConnectorsEnabled?<button type="button" className="button secondary small" disabled={connectionBusy} onClick={()=>newCredential("ZOHO")}>{t("routing.integrations.addZoho")}</button>:null}
-          {canWrite&&externalConnectorsEnabled?<button type="button" className="button primary small" disabled={connectionBusy} onClick={()=>newCredential("HTTP_JSON")}>{t("routing.integrations.addHttps")}</button>:null}
+          {canWrite&&externalConnectorsEnabled?<button type="button" className="button secondary small" disabled={connectionBusy} onClick={()=>newCredential("HTTP_JSON")}>{t("routing.integrations.addHttps")}</button>:null}
         </div>
       </div>
       {error ? (
