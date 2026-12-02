@@ -1902,7 +1902,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
   const skipTest = "self.skipTest('Native Node required')";
-  const pythonChange = (changes, tail = []) => {
+  const pythonChange = (changes, tail = [], blobResponse = {}) => {
     const lines = ["     pass", ...changes];
     const hunk = testHunk(lines, pythonTest);
     const oldCount = lines.length - hunk.additions;
@@ -1918,7 +1918,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         ...hunk, sha: blob, patch: ["@@ -2," + oldCount + " +2," + newCount + " @@", ...lines].join("\n"),
       }],
       override: {
-        [origin + "/git/blobs/" + blob]: { sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64") },
+        [origin + "/git/blobs/" + blob]: {
+          sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64"), ...blobResponse,
+        },
       },
     };
   };
@@ -2009,6 +2011,13 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ...pythonChange(["     if not node:", "         " + skipTest, "+    result = run()"]),
       failure: "comments",
     }],
+    ["unchanged Python early return and expression guards need no review", {
+      ...pythonChange([
+        "     if cached: return", "     " + skipTest + " if not node else None",
+        "     node or " + skipTest, "+    result = run()",
+      ]),
+      failure: "comments",
+    }],
     ["unchanged Playwright markers and a fail method reference need no review", {
       files: [testHunk([
         " test.fixme(!ready);", " test.fail(knownIssue);", " const annotate = test.fail;", "+assert.ok(result);",
@@ -2016,6 +2025,11 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       failure: "comments",
     }],
     ...[
+      ["Python patch does not match the head blob", pythonChange(["+    result = run()"], [], {
+        content: Buffer.from("def test_fixture(self):\n    pass\n    result = other()\n").toString("base64"),
+      })],
+      ["Python blob has an unexpected encoding", pythonChange(["+    result = run()"], [], { encoding: "utf-8" })],
+      ["Python head blob does not parse", pythonChange(["+    result = ("])],
       ["removed Python assertion", pythonChange(["-    self.assertEqual(result, 1)"])],
       ["Python skipTest added", pythonChange(["+    " + skipTest])],
       ["Python skipTest reason changed", pythonChange([
@@ -2032,6 +2046,19 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ])],
       ...["raise unittest.SkipTest", "raise unittest.SkipTest('Fixture unavailable')"]
         .map(statement => [statement + " added", pythonChange(["+    " + statement])]),
+      ["Python raise of an imported SkipTest added", pythonChange([
+        "+    from unittest import SkipTest", "+    raise SkipTest",
+      ])],
+      ["Python raise of unittest.case.SkipTest added", pythonChange(["+    raise unittest.case.SkipTest"])],
+      ["Python early return before a skip removed", pythonChange([
+        "-    if node: return", "     " + skipTest,
+      ])],
+      ["Python ternary skip guard removed", pythonChange([
+        "-    " + skipTest + " if not node else None", "+    " + skipTest,
+      ])],
+      ["Python short-circuit skip guard removed", pythonChange([
+        "-    node or " + skipTest, "+    " + skipTest,
+      ])],
       ["Python skip guard outside the patch", pythonChange([
         "-    if not node:", "+    if ready:", "         prepare()", "         check()", "         log()",
       ], ["        " + skipTest])],
@@ -2057,11 +2084,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["changed inline skip guard", testPatch(["if (!enabled) test.skip();"], ["if (enabled) test.skip();"])],
       ...[
         "test['fixme']('case', run);",
+        "test[`fixme`]('case', run);",
         'test["fail"]("case", run);',
         "test.fail.only('case', run);",
         "testInfo.fixme();",
         "testInfo.fail();",
         "testInfo.skip();",
+        "testInfo['skip']();",
+        "test.info().skip();",
         "test.info().fail();",
         "const pending = test.fixme;",
         "const expectedFailure = test.fail;",
