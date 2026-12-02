@@ -35,6 +35,7 @@ export async function captureTenantDesign(
   open: (page: Page, view: string) => Promise<void>,
 ) {
   const messages = getMessages(locale);
+  const groupName = "Riyadh \u00b7 Last mile";
   const ready = {
     inbox: page.getByRole("heading", {
       name: messages["inbox.empty"],
@@ -46,7 +47,7 @@ export async function captureTenantDesign(
       exact: true,
     }),
     groups: page.getByRole("row").filter({
-      has: page.getByText("Riyadh \u00b7 Last mile", { exact: true }),
+      has: page.getByText(groupName, { exact: true }),
     }),
   };
   await open(page, "overview");
@@ -123,6 +124,32 @@ export async function captureTenantDesign(
       }
       if (view === "groups") {
         const table = page.locator(".table-scroll").filter({ has: ready.groups });
+        const selectVisible = messages["tenant.group.selection.selectVisible"];
+        const selectLabel = table.locator("thead label").getByText(selectVisible, { exact: true });
+        const toggle = ready.groups.getByRole("button", {
+          name: messages["tenant.group.pauseNamed"].replace("{name}", groupName),
+          exact: true,
+        });
+        await expect(toggle).toHaveAttribute("aria-pressed", "true");
+        await expect(table.getByRole("checkbox", { name: selectVisible, exact: true })).not.toBeChecked();
+        const toggleCell = ready.groups.getByRole("cell").filter({ has: toggle });
+        const caption = await toggleCell.evaluate((cell) => getComputedStyle(cell, "::before").content);
+        if (testInfo.project.name === "mobile-390") {
+          expect.soft(caption).toContain(messages["tenant.groups.activated"]);
+          await expect(selectLabel).toBeVisible();
+          await selectLabel.click();
+          const clearVisible = messages["tenant.group.selection.clearVisible"];
+          await expect(table.getByRole("checkbox", { name: clearVisible, exact: true })).toBeChecked();
+          await expect(ready.groups.getByRole("checkbox")).toBeChecked();
+          const clearLabel = table.locator("thead label").getByText(clearVisible, { exact: true });
+          await clearLabel.click();
+          await expect(table.getByRole("checkbox", { name: selectVisible, exact: true })).not.toBeChecked();
+          await expect(ready.groups.getByRole("checkbox")).not.toBeChecked();
+        } else {
+          expect(caption).toBe("none");
+          await expect(selectLabel).toBeHidden();
+          await expect(table.getByRole("columnheader", { name: messages["tenant.group.columns.active"], exact: true })).toBeVisible();
+        }
         // A chip is one pill that holds its whole label and stays inside its cell, at every width.
         const spilledChips = await table.locator(".tag").evaluateAll((tags) =>
           tags
