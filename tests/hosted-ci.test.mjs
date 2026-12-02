@@ -2533,7 +2533,29 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   });
   const directory = await mkdtemp(join(tmpdir(), "wasalx-cache-key-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const keyScript = 'corepack() { :; }\npnpm() { echo store; }\nnode() { echo "$NODE_VERSION"; }\n' + keyStep.run;
+  const keyScript = `
+corepack() {
+  printf 'corepack %s\\n' "$*" >> "$BOOTSTRAP_TRACE"
+  if [[ "$1" == install && -n "$INSTALL_FAILURE" ]]; then
+    echo 'private fixture diagnostic' >&2
+    return "$INSTALL_FAILURE"
+  fi
+}
+pnpm() {
+  printf 'pnpm %s\\n' "$*" >> "$BOOTSTRAP_TRACE"
+  if [[ -n "$STORE_FAILURE" ]]; then return "$STORE_FAILURE"; fi
+  echo store
+}
+timeout() {
+  printf 'deadline %s %s\\n' "$1" "$2" >> "$BOOTSTRAP_TRACE"
+  shift 2
+  "$@"
+}
+export -f corepack pnpm timeout
+node() { echo "$NODE_VERSION"; }
+` + keyStep.run;
+  const trace = join(directory, "trace").replaceAll("\\", "/");
+  const fixture = { BOOTSTRAP_TRACE: trace, INSTALL_FAILURE: "", STORE_FAILURE: "" };
   for (const [index, platform, version, hash] of [
     [1, "Linux-X64", "v24.13.1", "hash1"],
     [2, "Linux-ARM64", "v24.13.1", "hash1"],
@@ -2542,11 +2564,34 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   ]) {
     const output = join(directory, String(index)).replaceAll("\\", "/");
     const result = runWorkflowScript(keyScript, {
-      GITHUB_OUTPUT: output, MODULES_HASH: hash, RUNNER_PLATFORM: platform, NODE_VERSION: version,
-    });
+      ...fixture, GITHUB_OUTPUT: output, MODULES_HASH: hash, RUNNER_PLATFORM: platform, NODE_VERSION: version,
+    }, repository);
     assert.equal(result.status, 0, result.stderr);
     assert.equal((await readFile(output, "utf8")).trim(), "store=store\n" +
       `dependency-key=pnpm-modules-v1-${platform}-${version}-${hash}`);
+  }
+  for (const [failure, status, phase, operations] of [
+    [{ INSTALL_FAILURE: "41" }, 41, "install the pinned manager", [
+      "deadline --kill-after=2s 5s", "corepack enable",
+      "deadline --kill-after=2s 20s", "corepack install",
+    ]],
+    [{ STORE_FAILURE: "124" }, 124, "resolve the pnpm store", [
+      "deadline --kill-after=2s 5s", "corepack enable",
+      "deadline --kill-after=2s 20s", "corepack install",
+      "deadline --kill-after=2s 10s", "pnpm store path --silent",
+    ]],
+  ]) {
+    await writeFile(trace, "");
+    const output = join(directory, "failed-output").replaceAll("\\", "/");
+    const result = runWorkflowScript(keyScript, {
+      ...fixture, ...failure, GITHUB_OUTPUT: output, MODULES_HASH: "hash1",
+      RUNNER_PLATFORM: "Linux-X64", NODE_VERSION: "v24.13.1",
+    }, repository);
+    assert.equal(result.status, status, `Bootstrap must preserve the exit status when it cannot ${phase}`);
+    assert(result.stderr.includes(`::error::Could not ${phase} (exit ${status})`));
+    assert(!result.stderr.includes("private fixture diagnostic"));
+    assert.deepEqual((await readFile(trace, "utf8")).trim().split(/\r?\n/u), operations);
+    await assert.rejects(stat(output), { code: "ENOENT" });
   }
 
   const mainOnly = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
