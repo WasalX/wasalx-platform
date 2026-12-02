@@ -70,7 +70,8 @@ test("DEV review origins require an explicit matching literal suffix", t => {
     assert.throws(() => devReviewAuthConfiguration({ portalOrigin: `https://${host}`, identityOrigin: `https://${host}:8443` }), /matching WASALX_DEV_REVIEW_ORIGIN_SUFFIX/);
   }
   assert.throws(() => devReviewAuthConfiguration({ ...origins, portalOrigin: origins.portalOrigin.replace("https:", "http:") }));
-  assert.throws(() => devReviewAuthConfiguration({ ...origins, identityOrigin: "https://other.review.example.test:8443" }), /another host/);
+  assert.throws(() => devReviewAuthConfiguration({ ...origins, identityOrigin: "https://otherreview.example.test:8443" }), /matching WASALX_DEV_REVIEW_ORIGIN_SUFFIX/);
+  assert.throws(() => devReviewAuthConfiguration({ ...origins, identityOrigin: origins.portalOrigin }), /origins must be distinct/);
 });
 
 test("installer CLIs name refused host configuration before preflight or Docker", () => {
