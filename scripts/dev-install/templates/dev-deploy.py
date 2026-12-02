@@ -20,6 +20,7 @@ PULL = run_path(str(Path(__file__).with_name("pull-agent.py")))
 REPO = PULL["REPO"]
 ASSET = PULL["ASSET"]
 ATTEMPT = "images-manifest-attempt.json"
+DEV_COMPOSE = "dev-compose.json"
 RUNS = "/actions/workflows/ci.yml/runs?status=success&event=push&branch=main&per_page=5"
 LIMIT = 1024 * 1024
 NATIVE_TIMEOUT = 18 * 3600
@@ -27,6 +28,7 @@ CANDIDATE_ID = r"[0-9a-f]{40}-[1-9][0-9]*-[1-9][0-9]*"
 COMMAND_ERRORS = (subprocess.SubprocessError, OSError, ValueError)
 GATE_ERRORS = (ValueError, KeyError, TypeError, BadZipFile, PULL["Pending"])
 PREPARED = b"DEV_DEPLOY_PREPARED"
+RETRYABLE = b"DEV_DEPLOY_RETRYABLE"
 ENV_REFUSED = b"DEV_DEPLOY_ENV_REFUSED"
 INSTALL_RECEIPTS = {
     ENV_REFUSED: "DEPLOY_FAILED",
@@ -85,22 +87,37 @@ def forward(api, previous, commit):
     return comparison["status"] == "ahead" and base == previous
 
 
-def manifest_archive(raw, artifact_digest, source):
+def manifest_archive(raw, artifact_digest, source, work=None):
     if len(raw) > LIMIT or PULL["content_digest"](raw) != artifact_digest:
         raise ValueError("publication artifact digest mismatch")
     with ZipFile(io.BytesIO(raw)) as archive:
         files = archive.infolist()
-        if sorted(entry.filename for entry in files) != sorted((ASSET, ATTEMPT)):
+        members = sorted(entry.filename for entry in files)
+        if members not in (
+            sorted((ASSET, ATTEMPT)),
+            sorted((ASSET, ATTEMPT, DEV_COMPOSE)),
+        ):
             raise ValueError("publication artifact members mismatch")
         if any(entry.file_size > LIMIT for entry in files):
             raise ValueError("publication artifact member too large")
         manifest = archive.read(ASSET)
         binding = json.loads(archive.read(ATTEMPT))
-    if binding != {
+        compose = archive.read(DEV_COMPOSE) if DEV_COMPOSE in members else None
+    expected = {
         "runId": str(source["run"]),
         "runAttempt": str(source["attempt"]),
         "manifestSha256": PULL["content_digest"](manifest),
-    }:
+    }
+    if compose is not None:
+        expected["composeSha256"] = PULL["content_digest"](compose)
+        envelope = json.loads(compose)
+        if (envelope["commit"], envelope["tree"], envelope["manifestDigest"]) != (
+            source["commit"],
+            source["tree"],
+            expected["manifestSha256"],
+        ):
+            raise ValueError("DEV Compose publication identity mismatch")
+    if binding != expected:
         raise ValueError("publication attempt mismatch")
     inventory = json.loads(manifest)
     if (
@@ -110,6 +127,8 @@ def manifest_archive(raw, artifact_digest, source):
         or "verifiedProvenance" in inventory
     ):
         raise ValueError("publication identity or completeness mismatch")
+    if work is not None and compose is not None:
+        PULL["durable_replace"](work / DEV_COMPOSE, compose)
     return manifest
 
 
@@ -132,7 +151,8 @@ def fetch_manifest(api, source, work, token):
         45,
         env={"GH_TOKEN": token},
     )
-    return manifest_archive(raw, artifact["digest"], source)
+    (work / DEV_COMPOSE).unlink(missing_ok=True)
+    return manifest_archive(raw, artifact["digest"], source, work)
 
 
 def verify_manifest(work, source, token):
@@ -258,8 +278,10 @@ class Deployment:
         finally:
             self.cleanup_work()
 
-    def deploy(self):
+    def deploy(self, *, prepare_only=False):
         if self.active.exists():
+            if prepare_only:
+                raise ValueError("deployment recovery is active")
             candidate = json.loads(self.active.read_bytes())
             path = self.records / f"{candidate['id']}.json"
             if path.exists():
@@ -280,7 +302,10 @@ class Deployment:
             current = json.loads(self.good.read_bytes())["commit"]
         identifier = f"{commit}-{run_id}-{attempt}"
         receipt = self.records / f"{identifier}.json"
-        if receipt.exists() or not forward(self.api, current, commit):
+        if prepare_only:
+            if commit != self.baseline:
+                raise ValueError("approved baseline is not the latest publication")
+        elif receipt.exists() or not forward(self.api, current, commit):
             return
         candidate = {
             "version": 1,
@@ -301,17 +326,34 @@ class Deployment:
             PULL["durable_replace"](manifest, raw)
             candidate["images"] = verify_manifest(work, candidate, self.token)
         except GATE_ERRORS:
+            if prepare_only:
+                raise
             self.finish(candidate, "GATE_FAILED")
             return
         candidate["manifestDigest"] = PULL["content_digest"](manifest.read_bytes())
+        if (work / DEV_COMPOSE).is_file():
+            candidate["publishedManifestDigest"] = PULL["content_digest"](raw)
+            candidate["composeDigest"] = PULL["content_digest"](
+                (work / DEV_COMPOSE).read_bytes()
+            )
         record(work / "candidate.json", candidate)
         if self.invoke("prepare", candidate) != PREPARED:
+            if prepare_only:
+                raise ValueError("baseline preparation failed")
             self.finish(candidate, "DEPLOY_FAILED")
+            return
+        if prepare_only:
+            print(identifier, flush=True)
             return
         # Preparation cannot start a native lease. Journal only admitted installs.
         record(self.active, candidate)
         receipt = self.invoke("install", candidate)
-        if outcome := INSTALL_RECEIPTS.get(receipt):
+        if receipt == RETRYABLE:
+            # Pre-cutover infrastructure failures can retry the same publication.
+            # An immutable terminal receipt here would permanently suppress it.
+            self.active.unlink()
+            print("DEPLOY_FAILED", flush=True)
+        elif outcome := INSTALL_RECEIPTS.get(receipt):
             self.finish(candidate, outcome)
         else:
             self.recover(candidate)
@@ -322,6 +364,11 @@ def main():
     parser.add_argument("--driver", required=True, type=Path)
     parser.add_argument("--token-file", required=True, type=Path)
     parser.add_argument("--baseline-file", required=True, type=Path)
+    parser.add_argument(
+        "--prepare-only",
+        action="store_true",
+        help="prepare the approved first baseline without deployment",
+    )
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -335,7 +382,13 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return 0
-            Deployment(PULL["GitHub"](), state, args.driver, token, baseline).tick()
+            deployment = Deployment(
+                PULL["GitHub"](), state, args.driver, token, baseline
+            )
+            if args.prepare_only:
+                deployment.deploy(prepare_only=True)
+            else:
+                deployment.tick()
     except COMMAND_ERRORS + (TypeError, KeyError, PULL["Pending"], PULL["RateLimit"]):
         print("DEV_DISCOVERY_FAILED", file=sys.stderr)
         return 1

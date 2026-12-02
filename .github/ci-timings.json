@@ -245,6 +245,14 @@
       "last_merge_group_run": 46186144841
     }
   },
+  "codeql": {
+    "measured_at": "2026-12-01",
+    "workflow": "dynamic/github-code-scanning/codeql",
+    "runs": 10,
+    "first_run": 46729084920,
+    "last_run": 46743295798,
+    "p95_minutes": 4.15
+  },
   "jobs": {
     "changes": {
       "runs": 200,
