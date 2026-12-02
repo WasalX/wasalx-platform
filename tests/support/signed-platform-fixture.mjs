@@ -76,7 +76,7 @@ export async function withSignedPlatformFixture(run) {
     const portalPort = process.env.WASALX_E2E_PORTAL_PORT ?? await freePort();
     const controlOrigin = `http://127.0.0.1:${controlPort}`;
     const portalOrigin = `http://127.0.0.1:${portalPort}`;
-    resources.control = start("control-api", process.execPath, ["services/control-api/dist/cli.js", "serve"], {
+    const controlEnv = {
       NODE_ENV: "development", PORT: String(controlPort), DATABASE_URL: appUrl, DATABASE_POOL_SIZE: "4",
       PLATFORM_OPERATIONS_DATABASE_URL: platformUrl, PLATFORM_OPERATIONS_DATABASE_POOL_SIZE: "2",
       WAHA_OPERATOR_DATABASE_URL: wahaOperatorUrl, SECRET_CLEANUP_DATABASE_URL: appUrl, META_GRAPH_VERSION: "v24.0",
@@ -86,9 +86,10 @@ export async function withSignedPlatformFixture(run) {
       PLATFORM_OPERATOR_OIDC_ISSUER: resources.identity.origin, PLATFORM_OPERATOR_OIDC_AUDIENCE: "wasalx-platform-api",
       PLATFORM_OPERATOR_OIDC_JWKS_URI: `${resources.identity.origin}/jwks`, ALLOW_INSECURE_PLATFORM_OPERATOR_OIDC: "true",
       CLIENT_ROUTING_EXTERNAL_CONNECTORS_ENABLED: "false", OTEL_SDK_DISABLED: "true",
-    });
+    };
+    resources.control = start("control-api", process.execPath, ["services/control-api/dist/cli.js", "serve"], controlEnv);
     await waitHttp(`${controlOrigin}/health/ready`, "control API", resources.control);
-    resources.portal = start("portal", process.execPath, ["node_modules/vinext/dist/cli.js", "start", "--hostname", "127.0.0.1", "-p", String(portalPort)], {
+    const portalEnv = {
       NODE_ENV: "production", WASALX_ENVIRONMENT: "local-full", PORTAL_DATA_BACKEND: "control-plane", CONTROL_API_URL: controlOrigin,
       PORTAL_SESSION_REDIS_URL: redisUrl, PORTAL_SESSION_SECRET: "test-portal-session-secret-at-least-32-bytes",
       PLATFORM_PORTAL_SESSION_REDIS_URL: redisUrl, PLATFORM_PORTAL_SESSION_SECRET: "test-platform-session-secret-at-least-32-bytes",
@@ -106,12 +107,46 @@ export async function withSignedPlatformFixture(run) {
       PLATFORM_OPERATOR_OIDC_REDIRECT_URI: `${portalOrigin}/platform/auth/callback`, ALLOW_INSECURE_PLATFORM_OPERATOR_OIDC: "true",
       OTEL_SDK_DISABLED: "true", WRANGLER_LOG_PATH: `/tmp/wasalx-platform-${suffix}.log`,
       MINIFLARE_REGISTRY_PATH: `/tmp/wasalx-platform-${suffix}-registry`,
-    });
+    };
+    const startPortal = (port, env) => start("portal", process.execPath,
+      ["node_modules/vinext/dist/cli.js", "start", "--hostname", "127.0.0.1", "-p", String(port)], env);
+    resources.portal = startPortal(portalPort, portalEnv);
     await waitHttp(`${portalOrigin}/api/health`, "portal", resources.portal);
     resources.redis = new Redis(redisUrl);
     const browserExecutable = await browserPath();
     resources.browser = await chromium.launch({ executablePath: browserExecutable, headless: true });
-    await run({ resources, portalOrigin, browserExecutable, connectorWorkerUrl, signIn: (context, page) => signInPlatform(resources, portalOrigin, context, page) });
+    const nativeTenantRuntime = async (issuer, port) => {
+      const apiPort = await freePort();
+      const api = "http://127.0.0.1:" + apiPort;
+      const origin = "http://127.0.0.1:" + port;
+      const protocol = issuer + "/protocol/openid-connect";
+      const identityEnv = {
+        OIDC_ISSUER: issuer, OIDC_JWKS_URI: protocol + "/certs",
+        OIDC_PRIVILEGED_ACR_VALUES: "urn:wasalx:loa:2",
+      };
+      const control = start("Keycloak control API", process.execPath, ["services/control-api/dist/cli.js", "serve"], {
+        ...controlEnv, ...identityEnv, PORT: String(apiPort),
+      });
+      let portal;
+      try {
+        await waitHttp(api + "/health/ready", "Keycloak control API", control);
+        portal = startPortal(port, {
+          ...portalEnv, ...identityEnv, CONTROL_API_URL: api, PORTAL_PUBLIC_ORIGIN: origin,
+          OIDC_AUTHORIZATION_ENDPOINT: protocol + "/auth", OIDC_TOKEN_ENDPOINT: protocol + "/token",
+          OIDC_END_SESSION_ENDPOINT: protocol + "/logout", OIDC_REDIRECT_URI: origin + "/auth/callback",
+          MINIFLARE_REGISTRY_PATH: "/tmp/wasalx-keycloak-portal-" + suffix,
+          WRANGLER_LOG_PATH: "/tmp/wasalx-keycloak-portal-" + suffix + ".log",
+        });
+        await waitHttp(origin + "/api/health", "Keycloak portal", portal);
+        return async () => { await stop(portal); await stop(control); };
+      } catch (error) {
+        await stop(portal);
+        await stop(control);
+        throw error;
+      }
+    };
+    await run({ resources, portalOrigin, browserExecutable, connectorWorkerUrl, freePort, nativeTenantRuntime,
+      signIn: (context, page) => signInPlatform(resources, portalOrigin, context, page) });
 
   } finally {
     await resources.browser?.close().catch(() => undefined);

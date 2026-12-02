@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { assertNativeStepUpJourneys, prepareNativeStepUp } from "./support/slice-three-keycloak-step-up.fixture.mjs";
 import test from "node:test";
 import { Pool } from "pg";
 import { localeMetadata } from "../lib/i18n/locales.ts";
@@ -12,7 +13,9 @@ import { ConnectionOperationRepository } from "../services/connector-worker/dist
 import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture, withTenantTransaction } from "./support/signed-platform-fixture.mjs";
 
 test("platform and invitation journeys cross signed OIDC, portal, API, Redis, and PostgreSQL", { timeout: 300_000 }, async (t) => {
-  await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn, connectorWorkerUrl }) => {
+  await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn, connectorWorkerUrl, freePort, nativeTenantRuntime }) => {
+    const native = prepareNativeStepUp({ freePort, nativeTenantRuntime }).then(fixture => ({ fixture }), error => ({ error }));
+    t.after(async () => { await (await native).fixture?.close(); });
     const context = await resources.browser.newContext();
     const page = await context.newPage();
     const browserErrors = [];
@@ -425,6 +428,9 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
 
     await assertSignedInvitationRevocation(t, resources, portalOrigin);
 
+    const ready = await native;
+    if (ready.error) throw ready.error;
+    await assertNativeStepUpJourneys(t, resources, ready.fixture);
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
   });
 });
