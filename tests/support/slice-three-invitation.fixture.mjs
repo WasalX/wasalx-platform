@@ -39,6 +39,8 @@ export async function assertSignedInvitationBrowserJourneys(
           locale,
           viewport: { width, height: 900 },
         });
+        // These cases run under node:test, without Playwright Test's case deadline.
+        context.setDefaultTimeout(10_000);
         await context.addCookies([
           { name: "wasalx_locale", value: locale, url: origin },
         ]);
@@ -66,6 +68,12 @@ export async function assertSignedInvitationBrowserJourneys(
               sessionKey,
             );
             assert.equal(owner.role, "tenant_owner");
+            await expect(
+              page.getByRole("heading", {
+                name: copy["tenant.title.team"],
+                level: 1,
+              }),
+            ).toBeVisible();
             const email = "team-invite-" + label + "@example.test";
             await page
               .getByRole("button", {
@@ -86,6 +94,7 @@ export async function assertSignedInvitationBrowserJourneys(
               .getByRole("combobox", { name: copy["tenant.team.invite.role"] })
               .selectOption("supervisor");
             const post = async (path, button) => {
+              await expect(button).toBeEnabled();
               const [response] = await Promise.all([
                 page.waitForResponse(
                   (candidate) =>
@@ -150,9 +159,8 @@ export async function assertSignedInvitationBrowserJourneys(
               ["RESEND", "PENDING"],
             ]);
             await invite
-              .getByText(copy["tenant.team.invitations.emailState"], {
-                exact: false,
-              })
+              .locator(".team-delivery")
+              .filter({ hasText: copy["tenant.team.invitations.emailState"] })
               .waitFor();
             await post(
               invites + "/" + created.id + "/revoke",
