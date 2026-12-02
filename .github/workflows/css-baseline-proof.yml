@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   css-baseline:
@@ -16,81 +17,48 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.13.1'
           package-manager-cache: false
       - uses: ./.github/actions/ci-pnpm
-      - name: Generate and verify CSS-only formatting candidates
+      - name: Restore retained audit evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46891307103'
+          name: css-baseline
+          path: ${{ runner.temp }}/prior-css-audit/
+      - name: Diagnose rejected outputs and prove Storybook CSS formatting
         shell: bash
         run: |
-          out="$RUNNER_TEMP/css-baseline"
+          prior="$RUNNER_TEMP/prior-css-audit"
+          out="$RUNNER_TEMP/css-followup"
           mkdir -p "$out"
-          git rev-parse HEAD^ HEAD 'HEAD^{tree}' > "$out/identity.txt"
+          (cd "$prior" && sha256sum -c SHA256SUMS)
+          test "$(head -n 1 "$prior/identity.txt")" = 38d021dc7ffadb1bf4f2d85a6ad3fb68c0c615bb
           pnpm exec prettier --version
           pnpm exec stylelint --version
-          mapfile -d '' -t css < <(git ls-files -z -- '*.css')
+          node .github/css-baseline-followup.mjs "$prior" "$out"
+
+          slice=.storybook/storybook.css
           before=0
-          pnpm exec stylelint --formatter json -- "${css[@]}" > "$out/stylelint-before.json" 2>&1 || before=$?
-          [[ "$before" == 0 || "$before" == 2 ]]
-
-          for file in "${css[@]}"; do
-            if [[ "$file" == infra/* ]]; then
-              printf 'preserved\t%s\n' "$file"
-              continue
-            fi
-            if pnpm exec prettier --debug-check -- "$file" >> "$out/prettier-debug.txt" 2>&1; then
-              pnpm run format -- "$file"
-            else
-              printf 'prettier-equivalence-failed\t%s\n' "$file"
-            fi
-          done
-
-          slice=app/NativeRoutingSync.module.css
-          pnpm exec stylelint --fix -- "$slice"
+          pnpm run format:check -- "$slice" > "$out/prettier-before.txt" 2>&1 || before=$?
+          test "$before" = 1
+          grep -Fq "$slice" "$out/prettier-before.txt"
+          git diff --quiet -- "$slice"
+          git apply --check "$out/storybook.patch"
+          git apply "$out/storybook.patch"
           pnpm run format:check -- "$slice"
-          pnpm exec stylelint -- "$slice"
-
-          CSS_PROOF_DIR="$out" node --input-type=module <<'JS'
-          import { execFileSync } from "node:child_process";
-          import { readFileSync, writeFileSync } from "node:fs";
-          import { createHash } from "node:crypto";
-          import { join } from "node:path";
-          import { createRequire } from "node:module";
-          const require = createRequire(import.meta.url);
-          const { parse } = createRequire(require.resolve("stylelint"))("postcss");
-          const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
-          const nodes = tree => tree.nodes.map(node => [node.type, node.prop, node.name, node.important,
-            node.text, ...[node.selector, node.params, node.value].map(text => text?.match(
-              /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\[\s\S]|[^\s]/gu,
-            )), node.nodes && nodes(node)]);
-          const canonical = css => JSON.stringify(nodes(parse(css)));
-          const digest = css => createHash("sha256").update(css).digest("hex");
-          const report = [];
-          for (const file of git("diff", "--name-only", "-z").split("\0").filter(Boolean)) {
-            if (!file.endsWith(".css") || file.startsWith("infra/")) throw new Error("Out of scope: " + file);
-            const before = git("show", "HEAD:" + file);
-            const after = readFileSync(file, "utf8");
-            const equivalent = canonical(before) === canonical(after);
-            if (file === "app/NativeRoutingSync.module.css" && !equivalent) throw new Error("Slice changed CSS structure or literals");
-            const patch = git("diff", "--binary", "--", file);
-            const [adds, deletes] = git("diff", "--numstat", "--", file).split("\t").map(Number);
-            report.push({ file, adds, deletes, equivalent, before: digest(before), after: digest(after) });
-            if (equivalent) writeFileSync(join(process.env.CSS_PROOF_DIR, digest(file) + ".patch"), patch);
-          }
-          writeFileSync(join(process.env.CSS_PROOF_DIR, "files.json"), JSON.stringify(report, null, 2) + "\n");
-          for (const { file, adds, deletes, equivalent } of report) console.log(file, adds + deletes, equivalent);
-          JS
-          after=0
-          pnpm exec stylelint --formatter json -- "${css[@]}" > "$out/stylelint-after.json" 2>&1 || after=$?
-          [[ "$after" == 0 || "$after" == 2 ]]
-          git diff --exit-code -- infra/ services/control-api/migrations/
+          pnpm exec prettier --debug-check -- "$slice"
+          git diff --exit-code -- . ':(exclude).storybook/storybook.css'
+          git diff --check
+          git rev-parse HEAD 'HEAD^{tree}' > "$out/proof-identity.txt"
           (cd "$out" && sha256sum -- * > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: css-baseline
-          path: ${{ runner.temp }}/css-baseline/
+          name: css-followup
+          path: ${{ runner.temp }}/css-followup/
           if-no-files-found: error
           retention-days: 7
