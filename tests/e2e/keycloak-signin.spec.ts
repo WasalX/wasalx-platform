@@ -246,7 +246,7 @@ test('native sign-in remains usable without appearance JavaScript', async ({ bro
 
 for (const locale of ['en', 'ar']) {
   for (const width of [1440, 390]) {
-    test(`${locale} ${width}px: the native OTP form creates an identity session`, async ({ page, context }) => {
+    test(`${locale} ${width}px: the native OTP form creates an identity session`, async ({ page }) => {
       const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
       const state = `otp-${locale}-${width}`;
       const actor = fixtures[state];
@@ -273,7 +273,7 @@ for (const locale of ['en', 'ar']) {
       await page.locator('#otp').fill(otp);
       await page.locator('#kc-login').click();
       await page.waitForURL(url => url.origin === new URL(redirect).origin && url.searchParams.get('state') === state && url.searchParams.has('code'));
-      expect((await context.cookies(base)).some(cookie => cookie.name === 'KEYCLOAK_SESSION')).toBe(true);
+      expect(new URL(page.url()).searchParams.has('session_state')).toBe(true);
     });
   }
 }
@@ -346,5 +346,5 @@ async function assertRecovery(page: Page, locale: 'en' | 'ar', width: number, fi
   });
   await page.locator('#kc-login').click();
   expect((await authorization).status()).toBe(200);
-  expect((await page.context().cookies(base)).some(cookie => cookie.name === 'KEYCLOAK_SESSION')).toBe(true);
+  expect(new URL((await authorization).url()).searchParams.has('session_state')).toBe(true);
 }

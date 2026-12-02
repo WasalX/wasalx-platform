@@ -26,6 +26,7 @@ const realmPath = "infra/docker/full/keycloak/wasalx-realm.json";
 let scratch;
 let smtp;
 const callbacks = new Map();
+const callbackSessions = new Map();
 const callback = createServer((request, response) => {
   const params = new URL(request.url, callbackOrigin).searchParams;
   if (request.method !== "GET" || !params.has("code")) {
@@ -34,6 +35,7 @@ const callback = createServer((request, response) => {
   }
   const state = params.get("state") ?? "";
   callbacks.set(state, (callbacks.get(state) ?? 0) + 1);
+  if (state && params.has("session_state")) callbackSessions.set(state, params.get("session_state"));
   response.writeHead(200, { "cache-control": "no-store" }).end();
 });
 const docker = async (...args) => (await execute("docker", args)).stdout.trim();
@@ -73,17 +75,21 @@ async function runCases(env, actors) {
   const output = await execute("docker", ["logs", container]);
   const events = (output.stdout + output.stderr).split("\n").flatMap(line => {
     const match = /\btype="?([A-Z_]+)"?,.+?\brealmName="?signin-review"?,.+?\buserId="?([0-9a-f-]{36})"?(?:,|$)/u.exec(line);
-    return match ? [{ type: match[1], userId: match[2] }] : [];
+    const session = /\bsessionId="?([0-9a-f-]{36})"?(?:,|$)/u.exec(line)?.[1];
+    return match ? [{ type: match[1], userId: match[2], session }] : [];
   });
-  for (const [fixture] of otpCases) {
-    assert.equal(events.filter(event => event.userId === actors[fixture].id && event.type === "LOGIN").length, 1,
-      fixture + " native login audit event");
-  }
+  const assertLogin = (fixture, state) => {
+    const session = callbackSessions.get(state);
+    assert.equal(typeof session, "string", fixture + " authorization callback session");
+    assert.equal(events.filter(event => event.userId === actors[fixture].id && event.type === "LOGIN" && event.session === session).length, 1,
+      fixture + " identity-session audit event");
+  };
+  for (const [fixture] of otpCases) assertLogin(fixture, fixture);
   for (const fixture of recoveryCases.keys()) {
     const userEvents = events.filter(event => event.userId === actors[fixture].id).map(event => event.type);
     assert.equal(userEvents.filter(type => type === "SEND_RESET_PASSWORD").length, 1, fixture + " reset delivery audit event");
     assert.equal(userEvents.filter(type => type === "UPDATE_CREDENTIAL").length, 1, fixture + " password update audit event");
-    assert.ok(userEvents.includes("LOGIN"), fixture + " recovered login audit event");
+    assertLogin(fixture, fixture + "-completed-signin");
   }
 }
 
