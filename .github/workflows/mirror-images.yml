@@ -11,8 +11,16 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: wasalx-run-mirror-images-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   mirror:
+    concurrency:
+      group: wasalx-slot-09
+      cancel-in-progress: false
+      queue: max
     if: github.event_name == 'push' && github.repository == 'WasalX/wasalx-platform' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

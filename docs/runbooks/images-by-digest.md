@@ -116,6 +116,8 @@ honesty or release approval. Sigstore verification failure means no admission.
 
 ## Installer hosted-image admission
 
+Staging is not in service under [`staging: none`](../../DELIVERY.md#environments). The staging-specific instructions below apply once `ephemeral` or `persistent` staging is selected.
+
 The optional `admit-hosted` stage admits already loaded images. It never pulls,
 loads, builds, replaces or starts a service. Keep the existing local
 `preflight -> build -> replace -> smoke` path for local builds.

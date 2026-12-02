@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles } from "../scripts/hosted-ci.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
+import { jobSlots, mergeGroupReplay } from "../scripts/ci-slot-replay.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
 import { reportTimingsWithQuarantine, validateQuarantine } from "../scripts/hosted-ci-timing-reporter.mjs";
@@ -25,6 +26,79 @@ const cosignAction = "./.github/actions/cosign";
 const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
+
+test("runner jobs outside deploy and release queue in the platform's 12 slots", async () => {
+  const directory = ".github/workflows";
+  const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  const owners = new Map();
+  const workflows = new Map(await Promise.all(files.map(async file => [file, parse(await read(join(directory, file)))])));
+  for (const [file, workflow] of workflows) {
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      const name = file + ":" + id;
+      if (job.uses || file === "deploy.yml" || file === "release.yml") {
+        if (name !== "ci.yml:publish") assert.equal(job.concurrency, undefined, name + " must leave CI slots free");
+        if (job.uses) assert.equal(job["runs-on"], undefined, name);
+        continue;
+      }
+      assert(job["runs-on"], name + " must be a runner job or a reusable workflow caller");
+      assert(job.concurrency, name + " must have a job-level slot");
+      const { queue, "cancel-in-progress": cancel } = job.concurrency;
+      assert.equal(queue, "max", name);
+      assert.equal(cancel, false, name);
+      const assigned = jobSlots(job);
+      assert(assigned.length, name + " must use a fixed slot or a bounded matrix slot list");
+      for (const slot of new Set(assigned)) {
+        assert.match(slot, /^(?:wasalx-slot-(?:0[1-9]|1[01])|release-main)$/u, name + " uses out-of-range slot " + slot);
+        owners.set(slot, [...(owners.get(slot) ?? []), name]);
+      }
+    }
+  }
+  assert.equal(owners.size, 12);
+  const { compatibility } = workflows.get("zammad-compatibility.yml").jobs;
+  assert.deepEqual(compatibility.strategy.matrix, { part: ["browser", "native"] });
+  assert.deepEqual(jobSlots(compatibility).slice(0, 2), ["wasalx-slot-10", "wasalx-slot-11"]);
+  for (const slot of ["wasalx-slot-10", "wasalx-slot-11"]) {
+    assert.deepEqual(owners.get(slot), ["zammad-compatibility.yml:compatibility"]);
+  }
+  assert.deepEqual(jobSlots(workflows.get("ci.yml").jobs["ci-gate"]), ["wasalx-slot-01"]);
+  for (const owner of owners.get("wasalx-slot-01")) {
+    if (owner === "ci.yml:ci-gate") continue;
+    const [file, job] = owner.split(":");
+    assert.equal(workflows.get(file).jobs[job]["timeout-minutes"], 1, owner + " shares the short gate slot");
+  }
+});
+
+test("the measured merge group replays within the 60-minute queue deadline", () => {
+  const { run, runnerSeconds, gates: [one, two] } = mergeGroupReplay();
+  assert.deepEqual([one.length, two.length], [1, 2]);
+  assert.equal(runnerSeconds, 10640);
+  assert(one[0] > 0 && one[0] < 3600, "Depth 1 ci-gate finishes after " + one[0] + " seconds");
+  assert(one[0] <= Math.max(...two));
+  assert(Math.max(...two) < 3600, "ci-gate finishes after " + Math.max(...two) + " seconds");
+  console.log("Merge-group slot replay", JSON.stringify({ run, depth1Seconds: one, depth2Seconds: two }));
+});
+
+test("workflow concurrency supersedes only runs of the same pull request", async () => {
+  const directory = ".github/workflows";
+  const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  for (const file of files) {
+    const { concurrency } = parse(await read(join(directory, file)));
+    if (file === "privacy.yml") {
+      assert.deepEqual(concurrency, { group: "privacy-${{ github.run_id }}", "cancel-in-progress": false });
+      continue;
+    }
+    if (file === "deploy.yml" || file === "release.yml") {
+      const group = file === "deploy.yml" ? "deploy-${{ inputs.dev_receipt_id || inputs.environment }}" : "release-${{ github.ref }}";
+      assert.deepEqual(concurrency, { group, "cancel-in-progress": false, queue: "max" }, file);
+      continue;
+    }
+    const workflow = file.replace(/\.ya?ml$/u, "");
+    assert.deepEqual(concurrency, {
+      group: "wasalx-run-" + workflow + "-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
+      "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }, file);
+  }
+});
 
 function runsFile(text, file, option) {
   return commands(text).some(command => {
@@ -416,6 +490,16 @@ test("CI job timeouts are covered by the measured limits", async () => {
       const unitLimit = Math.max(limit, Math.ceil((coldUnitSeconds / 60) * 1.25));
       assert.equal(job["timeout-minutes"], "${{ matrix.mode == 'unit' && " + unitLimit + " || " + limit + " }}",
         `Unit shard cap must cover the ${coldUnitSeconds}s cold-install estimate with margin`);
+      continue;
+    }
+    if (id === "installer-portal") {
+      const { before_vinext_seconds: before, vinext_to_finish_seconds: samples } = record.cold_archive_build;
+      const seconds = Object.values(samples).sort((a, b) => a - b);
+      assert(seconds.length >= 5 && [before, ...seconds].every(value => Number.isSafeInteger(value) && value > 0), id);
+      const coldSeconds = before + seconds[Math.ceil(seconds.length * 0.95) - 1];
+      const coldLimit = Math.ceil(coldSeconds * 1.25 / 60);
+      assert.equal(job["timeout-minutes"], Math.max(limit, coldLimit),
+        "Installer portal cap must cover the " + coldSeconds + "s cold-archive estimate with margin");
       continue;
     }
     // The base-upgrade sample preserves the cold-build allowance.
@@ -2602,7 +2686,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.deepEqual(publish.concurrency, { group: "release-${{ github.sha }}", "cancel-in-progress": false });
   assert.equal(branch.publish.strategy["max-parallel"], 21);
   assert.equal(branch.manifest.needs, "publish");
-  assert.equal(branch.manifest.concurrency, undefined);
+  assert.deepEqual(branch.manifest.concurrency, { group: "wasalx-slot-03", "cancel-in-progress": false, queue: "max" });
   assert.equal(branch.aliases, undefined);
 
   const directory = await mkdtemp(join(tmpdir(), "wasalx-ci-image-results-"));
@@ -2756,7 +2840,7 @@ test("main alias updates report independently and use the exact successful CI at
   assert.match(aliases.if, /event == 'push'/u);
   assert.match(aliases.if, /head_branch == 'main'/u);
   assert.match(aliases.if, /conclusion == 'success'/u);
-  assert.deepEqual(aliases.concurrency, { group: "release-main", queue: "max" });
+  assert.deepEqual(aliases.concurrency, { group: "release-main", "cancel-in-progress": false, queue: "max" });
   assert.equal(aliases["continue-on-error"], undefined);
   assert.deepEqual(aliases.steps.find(step => step.uses?.startsWith("actions/checkout@")).with,
     { ref: "${{ github.sha }}", "fetch-depth": 0, "persist-credentials": false });
@@ -3346,6 +3430,85 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   }
   for (const file of ["AGENTS.md", "DELIVERY.md"]) assert((await read(file)).includes("(" + path + ")"), file);
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
+});
+
+test("host review covers production and outside access while DEV credentials stay critical", async () => {
+  const { classes } = JSON.parse(await read(".github/critical-paths.json"));
+  const hosts = "hosts-networks-and-firewalls";
+  const secrets = "secrets-and-credentials";
+  const realData = "personal-and-customer-data";
+  const releaseGates = "repo-settings-branch-protection-and-release-gates";
+  const matches = (path, globs) => globs.some(glob => posix.matchesGlob(path, glob));
+
+  for (const path of [
+    "compose.yaml",
+    "compose.full.yaml",
+    "infra/helm/wasalx/templates/networkpolicy.yaml",
+    "infra/terraform/main.tf",
+    "scripts/dev-install/templates/guard-closed.py",
+    "scripts/preflight-production.sh",
+    "services/tenant-provisioner/src/kubernetes.ts",
+    "services/workspace-provider/src/kubernetes.ts",
+  ]) assert(matches(path, classes[hosts]), path);
+
+  for (const path of [
+    "infra/docker/full/keycloak/wasalx-realm.json",
+    "infra/helm/wasalx/Chart.yaml",
+  ]) assert(matches(path, classes.production), path);
+
+  for (const path of [
+    "compose.smoke.yaml",
+    "infra/helm/wasalx/ci/managed-waha-values.yaml",
+    "infra/helm/wasalx/ci/production-secret-sidecar-values.yaml",
+    "infra/helm/wasalx/ci/production-values.yaml",
+    "infra/terraform/tests/production_plan.tftest.hcl",
+    "scripts/dev-install/templates/frozen-disk.py",
+    "scripts/dev-install/templates/generation-promotion.sh",
+    "scripts/dev-install/test_frozen_disk_qemu.sh",
+  ]) assert(!Object.values(classes).some(globs => matches(path, globs)), path);
+
+  for (const [category, paths] of [
+    [secrets, [
+      "scripts/dev-install/probe.mjs",
+      "scripts/dev-install/render.py",
+      "scripts/dev-install/seal-d1.sh",
+      "scripts/dev-install/seal-install.py",
+      "scripts/dev-install/templates/dev-deploy.py",
+      "scripts/dev-install/templates/dev-guest-phase.sh",
+      "scripts/dev-install/templates/dispatch.py",
+      "scripts/dev-install/templates/env-snapshot.py",
+      "scripts/dev-install/templates/guest-run.py",
+      "scripts/dev-install/templates/host-maintenance.py",
+      "scripts/dev-install/templates/native-driver.py",
+      "scripts/dev-install/templates/probe.py",
+      "scripts/dev-install/templates/pull-agent.py",
+      "scripts/dev-install/templates/transfer.sh",
+      "scripts/dev-install/templates/wasalx-dev-pull.service",
+    ]],
+    [realData, ["packages/core/src/meta-account-policy.ts", "packages/core/src/meta-routing.ts"]],
+    [releaseGates, [
+      "scripts/dev-install/pull-verify.mjs",
+      "scripts/dev-install/render.py",
+      "scripts/dev-install/seal-d1.sh",
+      "scripts/dev-install/seal-install.py",
+      "scripts/dev-install/templates/dev-deploy.py",
+      "scripts/dev-install/templates/dev-guest-phase.sh",
+      "scripts/dev-install/templates/guest-run.py",
+      "scripts/dev-install/templates/install-or-discard.sh",
+      "scripts/dev-install/templates/native-cycle.sh",
+      "scripts/dev-install/templates/native-driver.py",
+      "scripts/dev-install/templates/old-held-readback.py",
+      "scripts/dev-install/templates/overlay-action.sh",
+      "scripts/dev-install/templates/pull-agent.py",
+      "scripts/dev-install/templates/receive.py",
+      "scripts/dev-install/templates/run-install.sh",
+      "scripts/dev-install/templates/transfer.sh",
+    ]],
+  ]) for (const path of paths) {
+    assert(matches(path, classes[category]), path);
+    assert(!matches(path, classes[hosts]), path);
+    assert(!matches(path, classes.production), path);
+  }
 });
 
 const codeWins = "the code wins and this file is fixed in the same PR";
