@@ -783,7 +783,7 @@ const sliceSixInstance = "32000000-0000-4000-8000-000000000002";
 
 const sliceSixMeta = {
   connectionId: "85000000-0000-4000-8000-000000000001",
-  groupId: "85000000-0000-4000-8000-000000000002",
+  groupId: "85000000-0000-4000-8000-0000000000ab",
   phoneId: "12025550142",
   externalGroupId: "12025550143",
   token: "synthetic-slice-six-meta-credential",
@@ -797,7 +797,7 @@ async function startSliceSixMetaProvider() {
   const ca = join(directory, "ca.crt");
   const calls = [];
   let inviteLink = sliceSixMeta.oldLink;
-  let eligible = true;
+  let eligibilityStatus = 200;
   let rotations = 0;
   let omitResetLink = false;
   const server = createHttpsServer({ key: tls.key, cert: tls.cert }, async (request, response) => {
@@ -807,7 +807,7 @@ async function startSliceSixMetaProvider() {
       assert.equal(request.headers.authorization, "Bearer " + sliceSixMeta.token);
       calls.push([request.method, path, payload ? JSON.parse(payload) : null]);
       if (path === "/v24.0/" + sliceSixMeta.phoneId + "/groups") {
-        if (!eligible) return json(response, 403, {});
+        if (eligibilityStatus !== 200) return json(response, eligibilityStatus, {});
         return json(response, 200, request.method === "GET" ? { data: [] } : { request_id: "slice-six-create" });
       }
       if (path === "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link") {
@@ -839,7 +839,8 @@ async function startSliceSixMetaProvider() {
     return {
       origin: "https://127.0.0.1:" + server.address().port,
       ca, calls, close,
-      setEligible: value => { eligible = value; },
+      setEligible: value => { eligibilityStatus = value ? 200 : 403; },
+      setEligibilityStatus: status => { eligibilityStatus = status; },
       omitLinkOnReset: () => { omitResetLink = true; },
     };
   } catch (error) {
@@ -1157,7 +1158,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             assert.match((await deniedMailbox.json()).error, /Customer email administration is unavailable/u);
           });
           await assertSignedGroupProvider(context, admin, meta, origin, session.csrfToken);
-          await roleTest.test("signed group invite capability, read and idempotent rotation", async () => {
+          await roleTest.test("signed group invite capability, read and idempotent rotation", async inviteTest => {
             const unsupported = groups + "/" + historyGroup + "/invite-link";
             const before = meta.calls.length;
             assert.deepEqual(await read(unsupported + "/capability"), { supported: false, eligible: false });
@@ -1188,7 +1189,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             assert.ok(typeof first === "string" && first === sliceSixMeta.newLink, "read returns the current link");
 
             const key = randomUUID();
-            const rotate = (operationKey = key) => context.request.post(origin + invite + "/reset", {
+            const rotate = (operationKey = key, path = invite + "/reset") => context.request.post(origin + path, {
               data: {}, headers: { ...headers, "content-type": "application/json", "idempotency-key": operationKey },
             });
             const response = await rotate();
@@ -1197,12 +1198,17 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             const rotated = await response.json();
             assert.ok(typeof rotated.inviteLink === "string" && rotated.inviteLink !== first, "reset returns a changed link");
             assert.equal(rotated.duplicate, false);
-            const replayResponse = await rotate();
-            assert.equal(replayResponse.status(), 200);
-            const replay = await replayResponse.json();
-            assert.equal(replay.actionId, rotated.actionId);
-            assert.equal(replay.duplicate, true);
-            assert.ok(replay.inviteLink === rotated.inviteLink, "replay returns the current link");
+            await inviteTest.test("the bound group receipt survives mixed-case replays through both routes", async () => {
+              const alternate = sliceSixMeta.groupId.replace("ab", "Ab");
+              for (const path of [invite + "/reset", reset]) {
+                const replayResponse = await rotate(key, path.replace(sliceSixMeta.groupId, alternate));
+                assert.equal(replayResponse.status(), 200);
+                const replay = await replayResponse.json();
+                assert.equal(replay.actionId, rotated.actionId);
+                assert.equal(replay.duplicate, true);
+                assert.ok(replay.inviteLink === rotated.inviteLink, "replay returns the current link");
+              }
+            });
             const providerResets = () => meta.calls.filter(([method, path]) => method === "POST" && path.endsWith("/invite_link")).length;
             assert.equal(providerResets(), 2, "one reset through each API surface");
 
@@ -1216,6 +1222,29 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
               assert.equal(meta.calls.at(-1)[1].endsWith("/groups"), true, "an ineligible connection stops before invite dispatch");
             } finally {
               meta.setEligible(true);
+            }
+
+            for (const [upstream, status] of [[403, 409], [503, 503]]) {
+              await inviteTest.test(`invite reads and successful reset replays stop after provider eligibility ${upstream}`, async () => {
+                const from = meta.calls.length;
+                meta.setEligibilityStatus(upstream);
+                try {
+                  for (const path of [invite + "/reset", reset]) {
+                    const responses = [
+                      await get(path.slice(0, -"/reset".length)),
+                      await rotate(key, path),
+                      await rotate(randomUUID(), path),
+                    ];
+                    for (const rejected of responses) {
+                      assert.equal(rejected.status(), status);
+                      assert.equal(Object.hasOwn(await rejected.json(), "inviteLink"), false);
+                    }
+                  }
+                  assert.equal(meta.calls.slice(from).some(([, path]) => path.endsWith("/invite_link")), false);
+                } finally {
+                  meta.setEligible(true);
+                }
+              });
             }
 
             meta.omitLinkOnReset();

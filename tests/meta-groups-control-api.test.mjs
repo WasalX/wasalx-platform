@@ -26,7 +26,7 @@ test("control-api maps provider 131030 to a safe terminal TEST-recipient error",
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const connectionId = "40000000-0000-4000-8000-000000000001";
-const groupId = "60000000-0000-4000-8000-000000000001";
+const groupId = "60000000-0000-4000-8000-0000000000ab";
 const request = {
   id: "request-meta-groups-1",
   principal: {
@@ -221,6 +221,84 @@ test("successful create replay returns the provider request ID without a second 
   assert.equal(result.duplicate, true);
   assert.equal(result.requestId, "meta-request-1");
   assert.equal(providerCalls, 1);
+});
+
+function resetDigest(id) {
+  return createHash("sha256")
+    .update(JSON.stringify({ actionType: "RESET_INVITE_LINK", connectionId, groupId: id, input: {} }))
+    .digest("hex");
+}
+
+function resetReceipt(id = groupId) {
+  return action({
+    whatsapp_group_id: groupId,
+    external_group_id: "official_group_1",
+    action_type: "RESET_INVITE_LINK",
+    state: "SUCCEEDED",
+    request_sha256: resetDigest(id),
+  });
+}
+
+for (const [state, status] of [["NOT_ELIGIBLE", 409], ["TEMPORARILY_UNAVAILABLE", 503]]) {
+  for (const surface of ["legacy", "neutral"]) {
+    for (const operation of ["read", "replay", "reset"]) {
+      test(`${surface} invite ${operation} fails closed when eligibility is ${state}`, async () => {
+        const harness = databaseHarness(operation === "replay" ? { replay: resetReceipt() } : {});
+        let probes = 0;
+        let inviteCalls = 0;
+        const groups = service(harness, eligibleClient({
+          capability: async () => {
+            probes++;
+            return { eligible: false, state };
+          },
+          getInviteLink: async () => { inviteCalls++; return { inviteLink: "fixture-bearer" }; },
+          resetInviteLink: async () => { inviteCalls++; return { inviteLink: "fixture-bearer" }; },
+        }));
+        const adapter = groups.inviteAdapter;
+        const legacy = new MetaGroupsController(groups);
+        const call = operation === "read"
+          ? () => surface === "legacy"
+            ? legacy.inviteLink(request, connectionId, groupId)
+            : adapter.read(request, connectionId, groupId)
+          : () => surface === "legacy"
+            ? legacy.resetInviteLink(request, connectionId, groupId, "fixture-reset")
+            : adapter.reset(request, connectionId, groupId, "fixture-reset");
+
+        await assert.rejects(call, error => error.getStatus?.() === status);
+        assert.equal(probes, 1);
+        assert.equal(inviteCalls, 0);
+      });
+    }
+  }
+}
+
+test("a reset uses the bound UUID for storage and replays existing receipts across UUID spellings", async () => {
+  const mixedCase = groupId.replace("ab", "Ab");
+  let resets = 0;
+  const client = eligibleClient({
+    resetInviteLink: async () => { resets++; return { inviteLink: "fixture-bearer" }; },
+    getInviteLink: async () => ({ inviteLink: "fixture-bearer" }),
+  });
+  const initial = databaseHarness();
+  const first = await service(initial, client).inviteAdapter.reset(
+    request, connectionId, mixedCase, "fixture-reset",
+  );
+  assert.equal(first.duplicate, false);
+  const inserted = initial.writes.find(({ sql }) => sql.includes("INSERT INTO meta_group_actions"));
+  assert.equal(inserted.values[2], groupId);
+  assert.equal(inserted.values[6], resetDigest(groupId));
+
+  for (const [receiptSpelling, replaySpelling] of [[groupId, mixedCase], [mixedCase, groupId]]) {
+    const harness = databaseHarness({ replay: resetReceipt(receiptSpelling) });
+    const groups = service(harness, client);
+    const replay = await new MetaGroupsController(groups).resetInviteLink(
+      request, connectionId, replaySpelling, "fixture-reset",
+    );
+    assert.equal(replay.actionId, first.actionId);
+    assert.equal(replay.duplicate, true);
+    assert.equal(harness.writes.some(({ sql }) => sql.includes("INSERT INTO meta_group_actions")), false);
+  }
+  assert.equal(resets, 1);
 });
 
 test("ambiguous invite-link reset is fenced as OUTCOME_UNKNOWN and never leaks provider detail", async () => {
