@@ -124,7 +124,7 @@ export async function assertSignedSessionJourneys(
       for (const locale of ["en", "ar"]) {
         const copy = createTranslator(getMessages(locale));
         for (const width of [1440, 390]) {
-          const sessionTest = (name, run) =>
+          const sessionTest = (name, run, { openConnections = true } = {}) =>
             t.test(name, async () => {
               const context = await browser.newContext({
                 locale,
@@ -135,24 +135,33 @@ export async function assertSignedSessionJourneys(
                   { name: "wasalx_locale", value: locale, url: origin },
                 ]);
                 const page = await context.newPage();
-                const connections = "/app?view=connections";
-                await waitForApplication(page, () =>
-                  page.goto(
-                    origin +
-                      "/auth/login?tenant_id=" +
-                      tenantA +
-                      "&return_to=" +
-                      encodeURIComponent(connections),
-                  ),
-                );
-                await expect(page.locator("html")).toHaveAttribute(
-                  "dir",
-                  locale === "ar" ? "rtl" : "ltr",
-                );
+                const openView = async (path) => {
+                  await waitForApplication(page, () => page.goto(origin + path));
+                  await expect(page.locator("html")).toHaveAttribute(
+                    "dir",
+                    locale === "ar" ? "rtl" : "ltr",
+                  );
+                };
+                const login = "/auth/login?tenant_id=" + tenantA + "&return_to=";
+                if (openConnections) {
+                  await openView(
+                    login + encodeURIComponent("/app?view=connections"),
+                  );
+                } else {
+                  // Sign in before the direct view request and its state snapshot.
+                  const signedIn = await context.request.get(
+                    origin + login + "/app",
+                  );
+                  assert.equal(signedIn.status(), 200);
+                  assert.equal(signedIn.url(), origin + "/app");
+                }
                 const initial = await portalSession(context, redis, origin);
                 assert.equal(initial.value.role, role);
                 assert.equal(initial.value.tenantId, tenantA);
-                const before = await durableMemberships();
+                assert.equal(initial.value.subject, subject);
+                const before = openConnections
+                  ? await durableMemberships()
+                  : undefined;
                 const audit = await tenantAudit();
                 const openMobileMenu = async () => {
                   if (width === 390)
@@ -170,6 +179,7 @@ export async function assertSignedSessionJourneys(
                   before,
                   audit,
                   openMobileMenu,
+                  openView,
                 });
               } finally {
                 await context.close();
@@ -254,8 +264,14 @@ export async function assertSignedSessionJourneys(
                 "px: " +
                 role +
                 " sign-out revokes the stored session",
-              async ({ page, context, before, audit, openMobileMenu }) => {
-                const active = await portalSession(context, redis, origin);
+              async ({
+                page,
+                context,
+                initial: active,
+                before,
+                audit,
+                openMobileMenu,
+              }) => {
                 const previousProviderSession =
                   identity.authorizations.at(-1).sessionId;
                 const logouts = identity.logouts.length;
@@ -304,7 +320,7 @@ export async function assertSignedSessionJourneys(
           if (role === "supervisor" || role === "agent") {
             await sessionTest(
               `${locale} ${width}px: ${role} is denied restricted workspace reads without durable changes`,
-              async ({ page, context, initial, audit }) => {
+              async ({ page, context, initial, audit, openView }) => {
                 const teamBefore = await tenantTeam();
                 const supportBefore = await supportRequest();
                 const restrictedViews =
@@ -318,9 +334,7 @@ export async function assertSignedSessionJourneys(
                   };
                   page.on("request", observe);
                   try {
-                    await waitForApplication(page, () =>
-                      page.goto(origin + "/app?view=" + view),
-                    );
+                    await openView("/app?view=" + view);
                     await expect(page).toHaveURL(origin + "/app");
                     await expect(
                       page.getByRole("heading", {
@@ -344,13 +358,14 @@ export async function assertSignedSessionJourneys(
                 assert.deepEqual(await supportRequest(), supportBefore);
                 assert.deepEqual(await tenantAudit(), audit);
               },
+              { openConnections: false },
             );
           }
 
           if (role === "auditor") {
             await sessionTest(
               `${locale} ${width}px: auditor reads saved support history without changing the request or audit`,
-              async ({ page, context, initial, audit }) => {
+              async ({ page, context, initial, audit, openView }) => {
                 const saved = {
                   id: supportId,
                   reason: supportReason,
@@ -359,9 +374,7 @@ export async function assertSignedSessionJourneys(
                   version: 1,
                 };
                 assert.deepEqual(await supportRequest(), [saved]);
-                await waitForApplication(page, () =>
-                  page.goto(origin + "/app?view=support"),
-                );
+                await openView("/app?view=support");
                 const row = page
                   .getByRole("row")
                   .filter({ hasText: supportReason });
@@ -409,6 +422,7 @@ export async function assertSignedSessionJourneys(
                 assert.deepEqual(await supportRequest(), [saved]);
                 assert.deepEqual(await tenantAudit(), audit);
               },
+              { openConnections: false },
             );
           }
 
@@ -417,7 +431,7 @@ export async function assertSignedSessionJourneys(
               role === "tenant_owner"
                 ? `Arabic ${width}px: owner recovers from an invalidated Redis session`
                 : `${locale} ${width}px: ${role} recovers from an invalidated Redis session`,
-              async ({ page, context, before, audit }) => {
+              async ({ page, context, initial: active, before, audit }) => {
                 const target = page.getByRole("button", {
                   name: copy("tenant.connections.viewNamed", {
                     name: "ALPHA-ONLY-CONNECTION",
@@ -425,8 +439,6 @@ export async function assertSignedSessionJourneys(
                   exact: true,
                 });
                 await expect(target).toBeVisible();
-                const active = await portalSession(context, redis, origin);
-                assert.equal(active.value.tenantId, tenantA);
                 const detailUrl =
                   origin +
                   "/api/connections/11000000-0000-4000-8000-000000000001";
