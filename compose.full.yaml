@@ -160,10 +160,29 @@ services:
       - node
       - --input-type=module
       - --eval
-      - >-
-        const url=new URL('/webhooks/waha/'+'0'.repeat(48),process.env.PUBLIC_WEBHOOK_BASE_URL);
-        for(let attempt=0;attempt<6;attempt+=1){try{const response=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(10000)});if(response.status===404)process.exit(0)}catch{}await new Promise(resolve=>setTimeout(resolve,5000))}
-        process.exit(1)
+      - |-
+        const url = new URL('/webhooks/waha/' + '0'.repeat(48), process.env.PUBLIC_WEBHOOK_BASE_URL);
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          try {
+            const response = await fetch(url, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: '{}',
+              redirect: 'error',
+              signal: AbortSignal.timeout(10000),
+            });
+            if (response.status === 404) {
+              const result = await response.json();
+              if (result?.statusCode === 404 && result.message === 'Webhook route was not found' && result.error === 'Not Found')
+                process.exit(0);
+            } else {
+              await response.body?.cancel();
+            }
+          } catch {}
+          await new Promise(resolve => setTimeout(resolve, 5000));
+        }
+        console.error('Public WAHA webhook origin did not return the expected unknown-route response');
+        process.exit(1);
     environment:
       PUBLIC_WEBHOOK_BASE_URL: ${PUBLIC_WEBHOOK_BASE_URL:?Set the public HTTPS webhook origin}
     depends_on:

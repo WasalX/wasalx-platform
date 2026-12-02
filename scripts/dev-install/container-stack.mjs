@@ -239,9 +239,9 @@ export function render(model, { repository, catalog, smoke }) {
       delete service.cap_add;
     }
   }
-  // The public webhook preflight reaches control-api through the DEV tunnel.
+  // Check the public route only after the DEV tunnel has an active connection.
   services["public-webhook-preflight"].depends_on["dev-tunnel"] = {
-    condition: "service_started",
+    condition: "service_healthy",
   };
   // Required only in the DEV model, so other stacks render without a token.
   services["dev-tunnel"].environment = {

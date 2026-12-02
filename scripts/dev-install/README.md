@@ -105,8 +105,9 @@ HTTPS and `WASALX_DEV_REVIEW_PORTAL_COOKIE_SECURE` to `true`.
 The `dev-tunnel` service runs the DEV tunnel connector with no published
 ports. Put the tunnel token in the env file as WASALX_DEV_TUNNEL_TOKEN, and
 nowhere else. The tunnel's remote routes target `portal:3000`,
-`control-api:3001` and `keycloak:8080`. The public webhook preflight starts
-after the connector, so a broken tunnel fails the install.
+`control-api:3001` and `keycloak:8080`. The public webhook preflight waits for
+connector readiness and requires the control API's unknown-route response
+before WAHA starts.
 
 ### Published Compose model
 
