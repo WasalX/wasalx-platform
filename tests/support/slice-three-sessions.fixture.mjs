@@ -4,6 +4,8 @@ import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 
 const sessionPrefix = "wasalx:portal:session:";
+const supportPath = "/api/support-access";
+const supportReason = "Synthetic read-only support history";
 
 export async function assertSignedSessionJourneys(
   t,
@@ -36,6 +38,7 @@ export async function assertSignedSessionJourneys(
 
   // Keep an active owner in Alpha while the same subject signs in as a non-owner.
   let backup;
+  let supportId;
   await inTenant(tenantA, async () => {
     const {
       rows: [identity],
@@ -47,6 +50,13 @@ export async function assertSignedSessionJourneys(
       "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner')",
       [tenantA, backup],
     );
+    const {
+      rows: [{ request }],
+    } = await admin.query(
+      "SELECT app.operator_request_support_access($1, 'session-support-history', repeat('0', 64), 'session-support-operator', 'session-support@example.test', 'Synthetic Support Operator', $2, 600, 'session-support-history') AS request",
+      [tenantA, supportReason],
+    );
+    supportId = request.id;
   });
 
   const setRole = (member, role) =>
@@ -72,9 +82,44 @@ export async function assertSignedSessionJourneys(
         [tenantA, tenantB],
       )
     ).rows;
+  const tenantTeam = async () =>
+    (
+      await admin.query(
+        "SELECT id, user_id, role, state, version::int FROM tenant_memberships WHERE tenant_id=$1 ORDER BY id",
+        [tenantA],
+      )
+    ).rows;
+  const supportRequest = async () =>
+    (
+      await admin.query(
+        "SELECT id, reason, scope, state, version::int FROM platform_support_access_requests WHERE tenant_id=$1 AND id=$2",
+        [tenantA, supportId],
+      )
+    ).rows;
+  const supportAudit = async () =>
+    (
+      await admin.query(
+        "SELECT actor_type, actor_id, action, new_value->>'state' AS state FROM audit_events WHERE tenant_id=$1 AND target_type='platform_support_access' AND target_id=$2 ORDER BY id",
+        [tenantA, supportId],
+      )
+    ).rows;
 
   try {
-    for (const role of ["tenant_owner", "supervisor", "auditor"]) {
+    assert.deepEqual(await supportAudit(), [
+      {
+        actor_type: "PLATFORM_OPERATOR",
+        actor_id: "session-support-operator",
+        action: "support_access.requested",
+        state: "PENDING",
+      },
+    ]);
+    for (const role of [
+      "tenant_owner",
+      "tenant_admin",
+      "supervisor",
+      "agent",
+      "auditor",
+    ]) {
       for (const member of memberships) await setRole(member, role);
       for (const locale of ["en", "ar"]) {
         const copy = createTranslator(getMessages(locale));
@@ -131,7 +176,7 @@ export async function assertSignedSessionJourneys(
               }
             });
 
-          if (role !== "auditor") {
+          if (role === "tenant_owner" || role === "supervisor") {
             await sessionTest(
               locale +
                 " " +
@@ -256,11 +301,122 @@ export async function assertSignedSessionJourneys(
             );
           }
 
-          if (role === "tenant_owner" && locale === "ar") {
+          if (role === "supervisor" || role === "agent") {
             await sessionTest(
-              "Arabic " +
-                width +
-                "px: owner recovers from an invalidated Redis session",
+              `${locale} ${width}px: ${role} is denied restricted workspace reads without durable changes`,
+              async ({ page, context, initial, audit }) => {
+                const teamBefore = await tenantTeam();
+                const supportBefore = await supportRequest();
+                const restrictedViews =
+                  role === "agent" ? ["team", "support"] : ["support"];
+                for (const view of restrictedViews) {
+                  const endpoint = view === "team" ? "/api/team" : supportPath;
+                  const requests = [];
+                  const observe = (request) => {
+                    if (new URL(request.url()).pathname.startsWith(endpoint))
+                      requests.push(request.method());
+                  };
+                  page.on("request", observe);
+                  try {
+                    await waitForApplication(page, () =>
+                      page.goto(origin + "/app?view=" + view),
+                    );
+                    await expect(page).toHaveURL(origin + "/app");
+                    await expect(
+                      page.getByRole("heading", {
+                        name: copy("tenant.title.overview"),
+                        level: 1,
+                      }),
+                    ).toBeVisible();
+                    const denied = await context.request.get(origin + endpoint);
+                    assert.equal(denied.status(), 403);
+                    assert.deepEqual(await denied.json(), {
+                      error: `Role ${role} lacks ${view}:read`,
+                    });
+                    assert.deepEqual(requests, []);
+                  } finally {
+                    page.off("request", observe);
+                  }
+                }
+                const session = await portalSession(context, redis, origin);
+                assert.equal(session.id, initial.id);
+                assert.deepEqual(await tenantTeam(), teamBefore);
+                assert.deepEqual(await supportRequest(), supportBefore);
+                assert.deepEqual(await tenantAudit(), audit);
+              },
+            );
+          }
+
+          if (role === "auditor") {
+            await sessionTest(
+              `${locale} ${width}px: auditor reads saved support history without changing the request or audit`,
+              async ({ page, context, initial, audit }) => {
+                const saved = {
+                  id: supportId,
+                  reason: supportReason,
+                  scope: "OPERATIONAL_METADATA",
+                  state: "PENDING",
+                  version: 1,
+                };
+                assert.deepEqual(await supportRequest(), [saved]);
+                await waitForApplication(page, () =>
+                  page.goto(origin + "/app?view=support"),
+                );
+                const row = page
+                  .getByRole("row")
+                  .filter({ hasText: supportReason });
+                await row
+                  .getByRole("button", {
+                    name: copy("tenant.support.actions.review"),
+                  })
+                  .click();
+                const dialog = page.getByRole("dialog");
+                await expect(
+                  dialog.getByText(copy("tenant.support.drawer.readOnly"), {
+                    exact: true,
+                  }),
+                ).toBeVisible();
+                await expect(
+                  dialog.getByText(supportReason, { exact: true }),
+                ).toBeVisible();
+                for (const action of ["approve", "deny", "revoke"]) {
+                  await expect(
+                    dialog.getByRole("button", {
+                      name: copy(`tenant.support.actions.${action}Ellipsis`),
+                    }),
+                  ).toHaveCount(0);
+                  const denied = await context.request.post(
+                    origin + supportPath + "/" + supportId + "/" + action,
+                    {
+                      headers: {
+                        origin,
+                        "x-wasalx-csrf": initial.value.csrfToken,
+                      },
+                      data: {
+                        expectedVersion: saved.version,
+                        reason: "Synthetic denied decision",
+                        durationSeconds: 600,
+                      },
+                    },
+                  );
+                  assert.equal(denied.status(), 403);
+                  assert.deepEqual(await denied.json(), {
+                    error: "Role auditor lacks support:approve",
+                  });
+                }
+                const session = await portalSession(context, redis, origin);
+                assert.equal(session.id, initial.id);
+                assert.deepEqual(await supportRequest(), [saved]);
+                assert.deepEqual(await tenantAudit(), audit);
+              },
+            );
+          }
+
+          if (role !== "tenant_owner" || locale === "ar") {
+            await sessionTest(
+              role === "tenant_owner"
+                ? `Arabic ${width}px: owner recovers from an invalidated Redis session`
+                : `${locale} ${width}px: ${role} recovers from an invalidated Redis session`,
               async ({ page, context, before, audit }) => {
                 const target = page.getByRole("button", {
                   name: copy("tenant.connections.viewNamed", {
@@ -308,6 +464,7 @@ export async function assertSignedSessionJourneys(
                 await expect(target).toBeVisible();
                 const restored = await portalSession(context, redis, origin);
                 assert.notEqual(restored.id, active.id);
+                assert.equal(restored.value.subject, active.value.subject);
                 assert.equal(restored.value.tenantId, tenantA);
                 assert.equal(restored.value.role, role);
                 assert.deepEqual(await durableMemberships(), before);
