@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {spawnSync} from "node:child_process";
+import {execFileSync,spawnSync} from "node:child_process";
 import {mkdtemp,mkdir,readFile,writeFile,readdir,rm} from "node:fs/promises";
 import {existsSync} from "node:fs";
 import {join,dirname} from "node:path";
 import {fileURLToPath} from "node:url";
+import {validatePin} from "../scripts/fetch-zammad-addon.mjs";
 const bash=process.platform==="win32"?"C:/Program Files/Git/bin/bash.exe":"/bin/bash";
 test("corresponding source requires its exact clean pinned repository",{skip:!existsSync(bash)},async()=>{
  const root=await mkdtemp(join(dirname(fileURLToPath(import.meta.url)),".source-pin-"));
@@ -27,4 +28,16 @@ test("corresponding source requires its exact clean pinned repository",{skip:!ex
   const accepted=command(bash,[script,join(root,"accepted")],root);
   assert.equal(accepted.status,0,accepted.stderr);assert.equal((await readdir(root,{recursive:true})).filter(path=>path.endsWith(".tar.gz")).length,1);
  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("platform Zammad revision matches the pinned add-on accessibility fixture", async () => {
+  const pin = validatePin(JSON.parse(await readFile(new URL("../zammad-addon.json", import.meta.url), "utf8")));
+  const { revision } = JSON.parse(execFileSync("git", ["show", `${pin.commit}:zammad-upstream.json`], {
+    cwd: new URL("../.zammad-addon/", import.meta.url),
+    encoding: "utf8",
+    timeout: 10000,
+    windowsHide: true,
+  }));
+  assert.match(revision, /^[a-f0-9]{40}$/u, `Invalid zammad-upstream.json revision at add-on commit ${pin.commit}`);
+  assert.equal(pin.upstreamRevision, revision, `Platform Zammad revision ${pin.upstreamRevision} differs from add-on accessibility fixture revision ${revision}`);
 });

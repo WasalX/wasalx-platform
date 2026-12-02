@@ -245,6 +245,14 @@
       "last_merge_group_run": 46186144841
     }
   },
+  "codeql": {
+    "measured_at": "2026-12-01",
+    "workflow": "dynamic/github-code-scanning/codeql",
+    "runs": 10,
+    "first_run": 46729084920,
+    "last_run": 46743295798,
+    "p95_minutes": 4.15
+  },
   "jobs": {
     "changes": {
       "runs": 200,
@@ -544,7 +552,20 @@
       "runs": 162,
       "first_run": 46132757022,
       "last_run": 46281013917,
-      "p95_minutes": 1.3667
+      "p95_minutes": 1.3667,
+      "cold_archive_build": {
+        "timeout_run": 46732854609,
+        "timeout_job": 142948886319,
+        "sample_basis": "First-attempt merge-group archive builds with pnpm package downloads and zero packages reused. Add the timeout run's seconds through the first Vinext build banner to the nearest-rank p95 from that banner to job completion on successful Vite 8.4.0 runs. Round timings up to whole seconds.",
+        "before_vinext_seconds": 133,
+        "vinext_to_finish_seconds": {
+          "46694211698": 25,
+          "46694420469": 34,
+          "46697179321": 26,
+          "46711353490": 23,
+          "46729224872": 21
+        }
+      }
     },
     "publish": {
       "workflow": ".github/workflows/branch-image.yml",
