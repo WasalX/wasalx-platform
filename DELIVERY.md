@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard v1.29.37.
+Follows engineering standard v1.29.38.
 
 WasalX Delivery owns this document, releases, deploys, rollback, and alerts. See [Test policy](#test-policy) for QA and CI ownership.
 
@@ -104,6 +104,8 @@ The daily Delivery check records each merge group's elapsed time from run creati
 ## Privacy checks
 
 Outside contributors run `python scripts/public-privacy.py` and rely on the [public privacy workflow](.github/workflows/privacy.yml) for hosted checks. Project agents also run the private check before every push on the diff, commits, branch name, PR title and body, and any public issue text. Require zero blocking findings and a finished scan. Report counts only.
+
+Run Git with `TZ=UTC` so every new commit carries `+0000` author and committer dates. The private pre-push check refuses commits with any other offset in either date.
 
 The [public privacy workflow](.github/workflows/privacy.yml) scans newly introduced commit text, paths, added lines, and PR and issue titles and bodies with generic patterns. The scan runs on branch pushes, PRs, and the merge queue. `ci-gate` fails if the scan fails on a PR or in the queue. Main receives only commits whose exact tree the queue scanned, so main pushes are not rescanned. PR title or body edits trigger the privacy workflow by itself. Issue findings appear in Actions after publication. Findings show a location, line, and rule, and redact paths that match a rule.
 
