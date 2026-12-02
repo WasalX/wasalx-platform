@@ -183,19 +183,24 @@ export async function verifyMigrationInputs(context, imageId) {
   if (context.requireCompleteMigrationLedger) assert.deepEqual(ledger,
     packaged.map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })), "DEV migration ledger is not the complete exact candidate");
   if (context.target) {
-    assert.ok(ledger.length > 0, "target migration revision is missing");
-    assert.deepEqual(ledger, packaged.slice(0, ledger.length).map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })),
-      "target migration ledger is not an exact candidate prefix");
     const reviewed = JSON.parse(await execute("git", ["show",
       `${context.candidateSha}:scripts/release/migration-reviewed.json`], context.environment));
-    assertReviewedMigrations(packaged.slice(ledger.length), reviewed, { pendingOnly: true });
-    return;
+    return assertHostedMigrationLedger(packaged, ledger, reviewed);
   }
   // Check historical bytes, not clean-install/boundary policy (owned by migrate.ts).
   for (const row of ledger.filter(({ name }) => /^\d{4}_/u.test(name))) {
     assert.equal(packaged.find(({ name }) => name === row.name)?.checksum_sha256,
       row.checksum_sha256, "packaged migration differs from applied ledger");
   }
+}
+
+export function assertHostedMigrationLedger(migrations, ledger, reviewed) {
+  assert.ok(Array.isArray(ledger) && ledger.length > 0, "target migration revision is missing");
+  assert.deepEqual(ledger, migrations.slice(0, ledger.length).map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })),
+    "target migration ledger is not an exact candidate prefix");
+  const pending = migrations.slice(ledger.length);
+  assertReviewedMigrations(pending, reviewed, { pendingOnly: true });
+  return pending.length;
 }
 
 export function matchesCandidate(image, sha, tree, dockerfile, buildContextSha256) {

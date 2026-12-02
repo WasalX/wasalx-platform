@@ -167,7 +167,7 @@ download_nightly_image_manifest() {
       reason='images-manifest is incomplete'
       echo "Nightly publication unavailable for $commit ($reason)" >&2
       rm -- "$manifest" || return
-      rm -f -- "$directory/images-manifest-attempt.json" || return
+      rm -f -- "$directory/images-manifest-attempt.json" "$directory/dev-compose.json" || return
       continue
     fi
 

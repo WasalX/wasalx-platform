@@ -1,0 +1,480 @@
+"""Exercise the installer using only the receiving wrapper's command surface."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import shutil
+import signal
+from runpy import run_path
+from unittest.mock import MagicMock, call, patch
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+
+HERE = Path(__file__).resolve().parent
+FAKE = r"""
+import json
+import os
+from pathlib import Path
+import sys
+
+root = Path(__file__).absolute().parent
+tool = Path(sys.argv[0]).name
+args = sys.argv[1:]
+if tool == "node":
+    if len(args) > 1 and args[1] == "verify-sign-in":
+        if (root / "scenario").read_text() == "wrong-issuer":
+            raise SystemExit(91)
+        print("{}")
+        raise SystemExit(0)
+    os.execv(REAL_NODE_PATH, [REAL_NODE_PATH, *args])
+with (root / "calls").open("a") as out:
+    out.write(json.dumps([tool, *args[:3]]) + "\n")
+if tool != "compose-wrapper":
+    user = os.environ["PGUSER"]
+    if os.environ["PGHOST"] != "127.0.0.1" or os.environ["PGPORT"] != {"wasalx": "15432", "keycloak": "15433", "zammad": "15434"}[user]:
+        raise SystemExit(44)
+    if tool == "pg_dump":
+        sys.stdout.buffer.write(user.encode())
+    elif tool == "psql":
+        if (root / "scenario").read_text() == "psql-offline":
+            print("synthetic connection refusal", file=sys.stderr)
+            raise SystemExit(46)
+        print((root / "ledger").read_text())
+    elif tool == "pg_restore" and sys.stdin.buffer.read() != user.encode():
+        raise SystemExit(91)
+    raise SystemExit(0)
+
+verb = args[0]
+if not (args in (["config"], ["pull"], ["up", "-d", "--wait"], ["down"], ["ps"], ["logs"])
+        or (len(args) == 3 and verb == "exec" and args[2] == "health")):
+    raise SystemExit(92)
+model = json.loads((root / "deploy/compose.yaml").read_bytes())
+identifier = model["services"].get("migrate", {}).get("environment", {}).get("WASALX_DEV_MIGRATION_ATTEMPT", "")
+new = identifier.endswith("-2-1")
+scenario = (root / "scenario").read_text()
+if verb == "pull" and new and scenario == "pull-offline":
+    print("synthetic registry refusal", file=sys.stderr)
+    raise SystemExit(94)
+if verb == "up":
+    (root / "running").write_text(identifier)
+    if new and scenario == "restore":
+        (root / "migration").write_text("migrate fixture | DEV_MIGRATION_STARTED=" + identifier)
+elif verb == "down":
+    (root / "running").unlink(missing_ok=True)
+    (root / "migration").unlink(missing_ok=True)
+elif verb == "ps":
+    def row(*values):
+        return "  ".join(str(value).ljust(width) for value, width in zip(values, (32, 110, 10, 32, 10, 15, 5)))
+    print(row("NAME", "IMAGE", "COMMAND", "SERVICE", "CREATED", "STATUS", "PORTS"))
+    for name, service in model["services"].items():
+        if name != "migrate":
+            print(row(name, service["image"], "node", name, "-", "Up", ""))
+elif verb == "logs" and (root / "migration").exists():
+    print((root / "migration").read_text())
+elif verb == "exec" and new and scenario in ("bad-health", "restore"):
+    raise SystemExit(93)
+"""
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+class ContainerInstallerTest(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.state = self.root / "state"
+        self.snapshots = self.root / "snapshots"
+        (self.root / "deploy").mkdir(mode=0o700)
+        for path in (self.state, self.snapshots):
+            path.mkdir(mode=0o700)
+        self.config = self.root / "config.json"
+        env = self.root / "deploy/dev.env"
+        env.touch(mode=0o600)
+        portal = "https://dev.example.test:13000"
+        identity = "https://dev.example.test:13001"
+        env.write_text(
+            "PORTAL_PORT=13000\nIDENTITY_PORT=13001\nWASALX_DEV_POSTGRES_PORT=15432\n"
+            "WASALX_DEV_KEYCLOAK_POSTGRES_PORT=15433\nWASALX_DEV_ZAMMAD_POSTGRES_PORT=15434\n"
+            "WASALX_ADMIN_PASSWORD='synthetic # value'\nWASALX_FULL_KEYCLOAK_DB_PASSWORD=synthetic\n"
+            "WASALX_FULL_ZAMMAD_DB_PASSWORD=synthetic\nWASALX_DEV_CGROUP_PARENT=sandbox.slice\n"
+            "WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL=http://keycloak:8080\n"
+            f"WASALX_DEV_REVIEW_IDENTITY_ORIGIN={identity}\n"
+            "WASALX_DEV_REVIEW_ORIGIN_SUFFIX=.example.test\n"
+            f"WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN={portal}\n"
+            "WASALX_DEV_REVIEW_PORTAL_COOKIE_SECURE=true\n"
+            "WASALX_DEV_REVIEW_VINEXT_TRUSTED_HOSTS=dev.example.test:13000\n"
+            f"WASALX_DEV_REVIEW_OIDC_ISSUER={identity}/realms/wasalx\n"
+            f"WASALX_DEV_REVIEW_OIDC_AUTHORIZATION_ENDPOINT={identity}/realms/wasalx/protocol/openid-connect/auth\n"
+            f"WASALX_DEV_REVIEW_OIDC_REDIRECT_URI={portal}/auth/callback\n"
+            f"WASALX_DEV_REVIEW_OIDC_INVITATION_REDIRECT_URI={portal}/invitations/callback\n"
+            f"WASALX_DEV_REVIEW_PLATFORM_OPERATOR_OIDC_ISSUER={identity}/realms/wasalx-platform\n"
+            f"WASALX_DEV_REVIEW_PLATFORM_OPERATOR_OIDC_AUTHORIZATION_ENDPOINT={identity}/realms/wasalx-platform/protocol/openid-connect/auth\n"
+            f"WASALX_DEV_REVIEW_PLATFORM_OPERATOR_OIDC_REDIRECT_URI={portal}/platform/auth/callback\n"
+        )
+        lock = self.state / "install.lock"
+        lock.touch(mode=0o600)
+        wrapper = self.root / "compose-wrapper"
+        wrapper.write_text(
+            f"#!{sys.executable}\n"
+            + FAKE.replace("REAL_NODE_PATH", repr(shutil.which("node"))),
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o700)
+        for name in ("pg_dump", "pg_restore", "psql", "node"):
+            (self.root / name).symlink_to(wrapper)
+        self.config.touch(mode=0o600)
+        write_json(
+            self.config,
+            {
+                "project": "wasalx-dev",
+                "project_dir": str(self.root),
+                "state_dir": str(self.state),
+                "compose_command": [str(wrapper)],
+                "env_file": str(env),
+                "lock_file": str(lock),
+                "snapshot_dir": str(self.snapshots),
+                "baseline_candidate": None,
+            },
+        )
+        self.names = ("control-api", "portal")
+        self.reference = "postgres@sha256:" + "9" * 64
+
+    def git(self, source, *args):
+        return subprocess.check_output(
+            ["git", *args],
+            cwd=source,
+            timeout=15,
+            text=True,
+            stderr=subprocess.DEVNULL,
+            env={
+                **os.environ,
+                "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
+                "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
+            },
+        )
+
+    def make_candidate(self, run, previous, *, pending=False, destructive=False):
+        work = self.state / f"work-{run}"
+        work.mkdir(mode=0o700)
+        source = work / "source"
+        source.mkdir()
+        release = source / "scripts/release"
+        release.mkdir(parents=True)
+        (release / "preflight-full-env.mjs").write_text("", encoding="utf-8")
+        (source / "compose.yaml").write_text(f"# fixture model {run}\n")
+        migrations = source / "services/control-api/migrations"
+        migrations.mkdir(parents=True)
+        entries = []
+        for index in range(1, 3 if pending else 2):
+            path = migrations / f"{index:04d}_fixture.sql"
+            path.write_text(f"SELECT {index};\n", encoding="utf-8")
+            entries.append(
+                {
+                    "file": path.name,
+                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    "destructive": destructive and index == 2,
+                }
+            )
+        write_json(release / "migration-reviewed.json", entries)
+        (source / "release").mkdir()
+        write_json(
+            source / "release/installer-images.json",
+            {"images": [{"id": name} for name in self.names]},
+        )
+        self.git(source, "init", "-q", "--object-format=sha1")
+        self.git(source, "add", ".")
+        self.git(
+            source,
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-qm",
+            f"fixture {run}",
+        )
+        commit, tree = self.git(source, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+        identifier = f"{commit}-{run}-1"
+        dest = self.state / identifier
+        work.rename(dest)
+        images = {}
+        for index, name in enumerate(self.names, 1):
+            digest = "sha256:" + hashlib.sha256(f"{commit}:{name}".encode()).hexdigest()
+            config = "sha256:" + str(index) * 64
+            images[name] = {
+                "image": name,
+                "commit": commit,
+                "tree": tree,
+                "platform": "linux/amd64",
+                "status": "published",
+                "verified": True,
+                "digest": digest,
+                "configDigest": config,
+                "pullReference": f"ghcr.io/wasalx/{name}@{digest}",
+                "workflow": "https://github.com/WasalX/wasalx-platform/.github/workflows/branch-image.yml@refs/heads/main",
+                "inspection": {"configDigest": config},
+            }
+        manifest = dest / "images-manifest.json"
+        write_json(
+            manifest,
+            {
+                "schemaVersion": 1,
+                "repository": "WasalX/wasalx-platform",
+                "platform": "linux/amd64",
+                "commit": commit,
+                "tree": tree,
+                "publicationComplete": True,
+                "pending": {},
+                "images": images,
+                "verifiedProvenance": sorted(row["digest"] for row in images.values()),
+            },
+        )
+        write_json(
+            dest / "candidate.json",
+            {
+                "version": 1,
+                "id": identifier,
+                "commit": commit,
+                "tree": tree,
+                "previousCommit": previous,
+                "run": run,
+                "attempt": 1,
+                "manifestDigest": "sha256:"
+                + hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                "images": sorted(row["pullReference"] for row in images.values()),
+            },
+        )
+        offer_path = dest / "candidate.json"
+        offer = json.loads(offer_path.read_bytes())
+        compose = dest / "dev-compose.json"
+        services = {
+            name: {
+                "image": self.reference,
+                "cgroup_parent": "$"
+                + "{WASALX_DEV_CGROUP_PARENT:?Required DEV setting}",
+                "mem_limit": 1048576,
+                "environment": {},
+            }
+            for name in (
+                *self.names,
+                "migrate",
+                "postgres",
+                "keycloak",
+                "keycloak-postgresql",
+                "zammad-postgresql",
+            )
+        }
+        products = {
+            "portal": "portal",
+            "control-api": "control-api",
+            "migrate": "control-api",
+        }
+        for name, product in products.items():
+            services[name]["image"] = images[product]["pullReference"]
+        services["control-api"]["depends_on"] = {
+            "migrate": {"condition": "service_completed_successfully"}
+        }
+        if run == 1:
+            services["retired"] = services["postgres"]
+        payload = json.dumps(
+            [[entry["file"], entry["sha256"]] for entry in entries],
+            separators=(",", ":"),
+        )
+        write_json(
+            compose,
+            {
+                "commit": commit,
+                "tree": tree,
+                "manifestDigest": offer["manifestDigest"],
+                "model": {"services": services},
+                "products": products,
+                "migrationDigest": hashlib.sha256(payload.encode()).hexdigest(),
+            },
+        )
+        offer["publishedManifestDigest"] = offer["manifestDigest"]
+        offer["composeDigest"] = (
+            "sha256:" + hashlib.sha256(compose.read_bytes()).hexdigest()
+        )
+        write_json(offer_path, offer)
+        if run == 1:
+            write_json(
+                self.root / "ledger",
+                [{"name": entries[0]["file"], "checksum_sha256": entries[0]["sha256"]}],
+            )
+        return dest, commit
+
+    def fixtures(self, *, pending=False, destructive=False):
+        baseline, commit = self.make_candidate(1, "a" * 40)
+        write_json(
+            self.state / "last-good.json", {"commit": commit, "id": baseline.name}
+        )
+        self.expect("prepare", baseline, "PREPARED")
+        shutil.rmtree(baseline / "source")
+        work, _ = self.make_candidate(
+            2, commit, pending=pending, destructive=destructive
+        )
+        self.expect("prepare", work, "PREPARED")
+        return work
+
+    def invoke(self, action, work, scenario="healthy"):
+        (self.root / "scenario").write_text(scenario)
+        return subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                HERE / "container-install.py",
+                action,
+                work,
+                "--target",
+                "dev",
+            ],
+            env={
+                **os.environ,
+                "WASALX_DEV_CONTAINER_CONFIG": str(self.config),
+                "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
+            },
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+
+    def expect(self, action, work, outcome, scenario="healthy"):
+        result = self.invoke(action, work, scenario)
+        self.assertEqual(
+            (result.returncode, result.stdout.strip()),
+            (0, "DEV_DEPLOY_" + outcome),
+            result.stderr,
+        )
+
+    def calls(self):
+        return [
+            json.loads(line) for line in (self.root / "calls").read_text().splitlines()
+        ]
+
+    def test_install_pin_health_and_keep_two_snapshots(self):
+        work = self.fixtures()
+        for revision in ("a", "b"):
+            for service in ("postgres", "keycloak-postgresql", "zammad-postgresql"):
+                dump = self.snapshots / f"{revision * 40}-1-1.{service}.dump"
+                dump.write_bytes(revision.encode())
+                os.utime(dump, (1, 1 if revision == "a" else 2))
+        (self.snapshots / f"{work.name}.postgres.tmp").write_bytes(b"interrupted")
+        self.expect("prepare", work, "PREPARED")
+        self.expect("install", work, "HEALTHY")
+        services = json.loads((self.root / "deploy/compose.yaml").read_bytes())[
+            "services"
+        ]
+        self.assertEqual(services["migrate"]["image"], services["control-api"]["image"])
+        self.assertTrue(
+            services["portal"]["image"].startswith("ghcr.io/wasalx/portal@sha256:")
+        )
+        self.assertEqual(
+            len(list(self.snapshots.glob("*.dump"))),
+            6,
+        )
+        self.assertFalse(list(self.snapshots.glob("*.tmp")))
+        self.assertNotIn("retired", services)
+        before = self.calls().count(["compose-wrapper", "up", "-d", "--wait"])
+        self.expect("install", work, "HEALTHY")
+        self.assertEqual(
+            self.calls().count(["compose-wrapper", "up", "-d", "--wait"]), before
+        )
+
+    def test_compose_change_installs_and_recovers_older_model_without_its_source(self):
+        work = self.fixtures()
+        result = self.invoke("install", work, "bad-health")
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+        self.expect("recover", work, "RESTORED", "bad-health")
+        self.assertTrue((self.root / "running").read_text().endswith("-1-1"))
+        self.assertIn(
+            "retired",
+            json.loads((self.root / "deploy/compose.yaml").read_bytes())["services"],
+        )
+
+    def test_migration_restore_precedes_previous_up(self):
+        work = self.fixtures(pending=True)
+        result = self.invoke("install", work, "restore")
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+        self.assertIn("Compose exec failed", result.stderr)
+        self.expect("recover", work, "RESTORED", "restore")
+        calls = self.calls()
+        restore = next(
+            i for i, call in enumerate(calls) if call[:2] == ["pg_restore", "--clean"]
+        )
+        self.assertIn(["compose-wrapper", "down"], calls[:restore])
+        self.assertIn(["compose-wrapper", "up", "-d", "--wait"], calls[restore + 1 :])
+        self.expect("recover", work, "RESTORED", "restore")
+        self.assertEqual(
+            sum(call[:2] == ["pg_restore", "--clean"] for call in self.calls()), 3
+        )
+
+    def test_destructive_admission_has_no_runtime_cutover(self):
+        work = self.fixtures(pending=True, destructive=True)
+        self.expect("install", work, "GATE_FAILED")
+        self.assertFalse(any(call[1] in ("up", "down") for call in self.calls()))
+
+    def test_infrastructure_failures_are_retryable_and_log_privately(self):
+        work = self.fixtures()
+        for scenario in ("psql-offline", "pull-offline"):
+            self.expect("install", work, "RETRYABLE", scenario)
+        self.assertFalse(any(call[1] in ("up", "down") for call in self.calls()))
+        log = self.state / "installer.stderr.log"
+        self.assertEqual(log.stat().st_mode & 0o077, 0)
+        self.assertIn("synthetic registry refusal", log.read_text())
+
+    def test_wrong_issuer_cannot_report_healthy(self):
+        work = self.fixtures()
+        result = self.invoke("install", work, "wrong-issuer")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("verify-sign-in failed", result.stderr)
+
+    def test_process_timeout_sends_term_before_kill(self):
+        module = run_path(str(HERE / "container-install.py"))
+        driver = object.__new__(module["Installation"])
+        driver.config = {"project_dir": self.root}
+        driver.log = self.state / "timeout.log"
+        driver.env = {}
+        driver.lock = 10
+        child = MagicMock()
+        child.pid = 123
+        child.communicate.side_effect = [
+            subprocess.TimeoutExpired("fixture", 1),
+            subprocess.TimeoutExpired("fixture", 10),
+            (b"", None),
+        ]
+        with (
+            patch.object(subprocess, "Popen") as start,
+            patch.object(os, "killpg") as kill,
+        ):
+            start.return_value.__enter__.return_value = child
+            with self.assertRaisesRegex(module["Refusal"], "fixture failed"):
+                driver.run(["fixture"], "fixture", seconds=1)
+        self.assertEqual(
+            kill.call_args_list, [call(123, signal.SIGTERM), call(123, signal.SIGKILL)]
+        )
+
+    def test_declared_images_must_match_verified_manifest(self):
+        work = self.fixtures()
+        path = work / "candidate.json"
+        offer = json.loads(path.read_bytes())
+        offer["images"] = []
+        write_json(path, offer)
+        result = self.invoke("prepare", work)
+        self.assertEqual(
+            result.stdout, "", "prepare admitted broken candidate image list"
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((self.root / "deploy/compose.yaml").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

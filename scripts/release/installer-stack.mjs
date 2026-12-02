@@ -317,7 +317,7 @@ export async function verifyDevReviewPublicRedirect(value, { fetch: fetchRequest
   }
 }
 
-function candidateIdForService(service, catalog) {
+export function candidateIdForService(service, catalog) {
   if (!service.build) return null;
   const dockerfile = (typeof service.build === "object" ? service.build.dockerfile : "Dockerfile")?.replaceAll("\\", "/");
   return catalog.images.find((image) => {
