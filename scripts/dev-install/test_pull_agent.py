@@ -211,6 +211,26 @@ class MainDeploymentTests(unittest.TestCase):
         self.tick([self.module["PREPARED"], b"DEV_DEPLOY_HEALTHY"])
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOYED")
 
+    def test_persistent_pre_cutover_failure_records_a_terminal_receipt(self):
+        for _ in range(2):
+            self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+            self.assertFalse(self.receipt.exists())
+        self.subject = self.module["Deployment"](
+            self.api,
+            self.state,
+            self.subject.driver,
+            self.subject.token,
+            self.subject.baseline,
+            clock=self.subject.clock,
+        )
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        data = json.loads(self.receipt.read_bytes())
+        self.assertEqual(data["id"], self.identifier)
+        self.assertEqual(data["result"], "DEPLOY_FAILED")
+        self.assertFalse(self.subject.active.exists())
+        self.assertFalse(self.subject.good.exists())
+        self.tick([]).assert_not_called()
+
     def test_real_environment_admission_controls_native_dispatch(self):
         node = shutil.which("node")
         self.assertIsNotNone(node)
