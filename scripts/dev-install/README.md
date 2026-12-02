@@ -92,6 +92,16 @@ WASALX_DEV_ZAMMAD_POSTGRES_PORT. Supply the approved WASALX_DEV_CGROUP_PARENT
 and WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL in the env file. Quote database
 passwords literally for both Compose and the host PostgreSQL tools.
 
+Set `WASALX_DEV_REVIEW_ORIGIN_SUFFIX` to the approved DNS suffix with its
+leading dot. `WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN` and
+`WASALX_DEV_REVIEW_IDENTITY_ORIGIN` must be distinct canonical HTTPS origins
+under that suffix. Separate tunnel hostnames can both use the default HTTPS
+port. Enter those origins without a port, trailing slash, path, query, fragment
+or userinfo. Both OIDC issuers and authorization endpoints use the identity
+origin, and all callback URLs use the portal origin. Set
+`WASALX_DEV_REVIEW_VINEXT_TRUSTED_HOSTS` to the portal hostname for default
+HTTPS and `WASALX_DEV_REVIEW_PORTAL_COOKIE_SECURE` to `true`.
+
 The `dev-tunnel` service runs the DEV tunnel connector with no published
 ports. Put the tunnel token in the env file as WASALX_DEV_TUNNEL_TOKEN, and
 nowhere else. The tunnel's remote routes target `portal:3000`,
