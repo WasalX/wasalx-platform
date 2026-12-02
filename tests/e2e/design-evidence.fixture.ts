@@ -132,10 +132,13 @@ export async function captureTenantDesign(
         });
         await expect(toggle).toHaveAttribute("aria-pressed", "true");
         await expect(table.getByRole("checkbox", { name: selectVisible, exact: true })).not.toBeChecked();
-        const toggleCell = ready.groups.getByRole("cell").filter({ has: toggle });
+        const toggleCell = ready.groups.getByRole("cell").filter({ has: page.getByRole("button", { pressed: true }) });
         const caption = await toggleCell.evaluate((cell) => getComputedStyle(cell, "::before").content);
         if (testInfo.project.name === "mobile-390") {
           expect.soft(caption).toContain(messages["tenant.groups.activated"]);
+          const pausedCell = table.getByRole("cell").filter({ has: page.getByRole("button", { pressed: false }) }).first();
+          const pausedCaption = await pausedCell.evaluate((cell) => getComputedStyle(cell, "::before").content);
+          expect.soft(pausedCaption).toContain(messages["tenant.groups.paused"]);
           await expect(selectLabel).toBeVisible();
           await selectLabel.click();
           const clearVisible = messages["tenant.group.selection.clearVisible"];
