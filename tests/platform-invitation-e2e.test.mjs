@@ -425,9 +425,9 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     }
 
     await assertSignedInvitationRevocation(t, resources, portalOrigin);
-    await assertSignedSupportJourneys(t, resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
+    await assertSignedSupportJourneys(t, resources, portalOrigin);
   });
 });
 
