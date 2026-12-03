@@ -652,6 +652,7 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   const unit = job.steps.find(step => step.name === "Run the unit suite on TypeScript 7 output");
   assert.equal(unit.if, "${{ !cancelled() && steps.compare.outputs.emit == 'different' }}");
   assert.equal(unit["working-directory"], "candidate");
+  assert.match(unit.run, /^\(cd \.zammad-addon && pnpm install --frozen-lockfile --fetch-retries=2\)$/mu);
   assert(unit.run.includes("node scripts/test-unit.mjs"));
 
   const directory = await mkdtemp(join(tmpdir(), "typescript-selection-"));

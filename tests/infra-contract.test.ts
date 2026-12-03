@@ -1391,8 +1391,8 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
     "Dockerfile.tenant-provisioner",
     "Dockerfile.tenant-workspace-controller",
   ];
-  const dockerfiles = await Promise.all(backendDockerfiles.map(read));
-  const dependencyStages = dockerfiles.map((dockerfile) =>
+  const dockerfiles = await Promise.all(backendDockerfiles.map(async (name) => [name, await read(name)] as const));
+  const dependencyStages = dockerfiles.map(([, dockerfile]) =>
     dockerfile.slice(dockerfile.indexOf("FROM "), dockerfile.indexOf("FROM dependencies AS build")),
   );
 
@@ -1422,7 +1422,12 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
   assert.match(deploy, /pnpm --prefer-offline --filter "\$package" deploy --prod --legacy "\$target"/u);
   assert.match(deploy, /realpath -e "\$target"/u);
   assert.doesNotMatch(deploy, /\.pnpm|--ignore-scripts|--no-verify-store-integrity|minimum-release-age=0/u);
-  for (const dockerfile of [await read("Dockerfile.portal"), ...dockerfiles]) {
+  const coreExports = new Map([
+    ["Dockerfile.control-api", "domain"],
+    ["Dockerfile.tenant-provisioner", "display-time-zone"],
+    ["Dockerfile.tenant-workspace-controller", "display-time-zone"],
+  ]);
+  for (const [name, dockerfile] of [["Dockerfile.portal", portalStage] as const, ...dockerfiles]) {
     assert.match(dockerfile, /COPY scripts\/deploy-image-package\.sh \/tmp\/deploy-image-package\.sh/u);
     assert.match(dockerfile, /sh \/tmp\/deploy-image-package\.sh \S+ \/\S+ @wasalx\/observability/u);
     assert.match(dockerfile, /ENV XDG_CACHE_HOME=\/pnpm\/cache/);
@@ -1431,9 +1436,11 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
       dockerfile,
       /WORKDIR \/app\n(?:COPY [^\n]+\n)+RUN node -e "[^"]*import\('@wasalx\/observability\/node'\)/u,
     );
-    if (dockerfile.includes("COPY packages/core ./packages/core")) {
+    const coreExport = coreExports.get(name);
+    if (coreExport) {
+      assert.ok(dockerfile.includes("COPY packages/core ./packages/core"), name);
       assert.match(dockerfile, /@wasalx\/observability @wasalx\/core\n/u);
-      assert.match(dockerfile, /import\('@wasalx\/core\/domain'\)/u);
+      assert.ok(dockerfile.includes(`import('@wasalx/core/${coreExport}')`), name);
     }
     assert.doesNotMatch(
       dockerfile,

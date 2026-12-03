@@ -13,7 +13,7 @@ for package in "$@"; do
   target="$destination/node_modules/$package"
   resolved=$(realpath -e "$target")
   case "$resolved" in
-    "$destination"/*) continue ;;
+  "$destination"/*) continue ;;
   esac
   unlink "$target"
   pnpm --prefer-offline --filter "$package" deploy --prod --legacy "$target"
