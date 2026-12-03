@@ -15,7 +15,9 @@ image digest. DEV admission uses the successful publish run and complete
 
 The GHCR cache package must be public for anonymous cache hits. The first
 publish creates the package and seeds the cache. Check anonymous access before
-claiming a warm-cache timing. Cosign produces the signature and SLSA attestation.
+claiming a warm-cache timing. The build step logs source preparation, live
+BuildKit progress, and image inspection. Hosted log timestamps identify the
+phase active at a job deadline. Cosign produces the signature and SLSA attestation.
 The [registry retry policy](../../scripts/release/image_registry_retry.py)
 allows at most three attempts for recognized transient HTTP and network
 failures or a registry command deadline. The immutable image push also retries
