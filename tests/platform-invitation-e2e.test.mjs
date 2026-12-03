@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 import { Pool } from "pg";
 import { localeMetadata } from "../lib/i18n/locales.ts";
+import { assertSignedOwnerPrivacy } from "./support/signed-owner-privacy.mjs";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { ConnectionOperationProcessor } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-processor.js";
@@ -426,6 +427,8 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     await assertSignedInvitationRevocation(t, resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
+
+    await assertSignedOwnerPrivacy(t, resources, portalOrigin, connectorWorkerUrl);
   });
 });
 
