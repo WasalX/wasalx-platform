@@ -21,7 +21,7 @@ function awaitedCall(statement) {
 }
 
 function isAxeBuilder(expression) {
-  while (ts.isCallExpression(expression) && ts.isPropertyAccessExpression(expression.expression)) {
+  while (ts.isCallExpression(expression) && member(expression.expression) !== undefined) {
     expression = expression.expression.expression;
   }
   return ts.isNewExpression(expression) && ts.isIdentifier(expression.expression) &&
@@ -38,6 +38,7 @@ function isKeyboardActivation(call) {
 
 function violationsIn(path, source) {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  assert.equal(file.parseDiagnostics.length, 0, `Cannot inspect browser readiness in ${path}: invalid syntax`);
   const violations = [];
   function report(node, message) {
     const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
@@ -77,6 +78,10 @@ function violationsIn(path, source) {
   return violations;
 }
 
+function assertReady(violations) {
+  assert.equal(violations.length, 0, violations.join("\n"));
+}
+
 test("browser readiness guard rejects direct async UI operations", () => {
   const fixture = `async function journey(page, button, panel, upload) {
   await button.focus();
@@ -85,12 +90,14 @@ test("browser readiness guard rejects direct async UI operations", () => {
   const audit = await new AxeBuilder({ page }).withTags(tags).include(".panel").analyze();
   await Promise.all([page.waitForEvent("filechooser"), page.keyboard.press("Space")]);
 }`;
-  assert.deepEqual(violationsIn("fixture.ts", fixture), [
+  const violations = violationsIn("fixture.ts", fixture);
+  assert.deepEqual(violations, [
     "fixture.ts:2:9 Use pressWhenReady to wait for keyboard activation to be actionable.",
     "fixture.ts:4:21 Use readyBoundingBox to measure a visible, stable element.",
     "fixture.ts:5:23 Use axeOnReady to wait for each audit scope to mount.",
     "fixture.ts:6:9 Use pressWhenReady with the focused file input while waiting for the chooser.",
   ]);
+  assert.throws(() => assertReady(violations), { code: "ERR_ASSERTION" });
   const readyFixture = `async function journey(page, button, panel, upload) {
   await pressWhenReady(button, "Enter");
   const box = await readyBoundingBox(panel);
@@ -101,7 +108,7 @@ test("browser readiness guard rejects direct async UI operations", () => {
   await expect(panel).toBeVisible();
   await new AxeBuilder({ page }).analyze();
 }`;
-  assert.deepEqual(violationsIn("fixture.ts", readyFixture), []);
+  assertReady(violationsIn("fixture.ts", readyFixture));
 });
 
 test("browser specs and fixtures wait for async UI readiness", t => {
@@ -110,8 +117,10 @@ test("browser specs and fixtures wait for async UI readiness", t => {
     "tests/{e2e,visual}/**/*.{ts,js,mjs}",
     "tests/*-browser.mjs",
   ], { cwd: root }).map(path => path.replaceAll("\\", "/")).sort();
-  assert(files.length > 0, "Browser readiness guard must find specs and fixtures.");
+  for (const directory of ["tests/e2e/", "tests/visual/"]) {
+    assert(files.some(path => path.startsWith(directory) && path.endsWith(".spec.ts")), `No specs found in ${directory}`);
+  }
   const violations = files.flatMap(path => violationsIn(path, readFileSync(join(root, path), "utf8")));
   t.diagnostic(`${violations.length} browser readiness violations across ${files.length} files`);
-  assert.equal(violations.length, 0, violations.join("\n"));
+  assertReady(violations);
 });

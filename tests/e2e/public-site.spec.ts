@@ -1,3 +1,4 @@
+import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { createDemoWorkspace } from "../../app/marketing-workspace.ts";
@@ -205,8 +206,7 @@ test("example links group threads and tickets, keeps chatter separate, and filte
   await send.click();
   await expect(demo.getByText("Group-only note", { exact: true })).toHaveCount(1);
   await expect(demo.locator(".inbox-history-entry").last().locator(".inbox-trigger-label")).toHaveCount(0);
-  await page.locator("#product .inbox-original .inbox-trigger button").first().focus();
-  await page.keyboard.press("Enter");
+  await pressWhenReady(page.locator("#product .inbox-original .inbox-trigger button").first(), "Enter");
   await expect(demo).toHaveAttribute("data-view", "tickets");
   await expect(demo.locator("#inbox-conversation")).toBeFocused();
   await expect(demo.getByText(greeting, { exact: true })).toHaveCount(0);
@@ -386,7 +386,7 @@ test("active group rules preserve history and compact sort controls work", async
     await expect(chooser).toBeFocused();
     await expect(demo.locator(".inbox-browser")).toBeHidden();
   }
-  expect((await new AxeBuilder({ page }).include("#product").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, "#product")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
 });
 });
 
@@ -592,7 +592,7 @@ test("ticket status, status views and multiple email threads stay consistent wit
   await demo.locator('.inbox-row[value="17"]').click();
   await expect(draft).toHaveValue("Email draft 17");
   if ((await page.viewportSize())!.width < 681) expect(await status.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
-  expect((await new AxeBuilder({ page }).include("#product").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, "#product")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
 });
 
 test("every sample group and ticket shows its own conversation and latest reply target", async ({ page }) => {
@@ -653,7 +653,7 @@ test("visitors switch between customer requests and team replies without mixing 
   const staff = demo.locator(".inbox-sender-switch").getByRole("button", { name: arabic ? "فريقك" : "Your team", exact: true });
   await demo.locator(".inbox-views button").nth(1).click();
   await draft.fill("Original ticket draft");
-  await customer.focus(); await page.keyboard.press("Enter");
+  await pressWhenReady(customer, "Enter");
   await expect(demo).toHaveAttribute("data-view", "groups");
   await expect(demo).toHaveAttribute("data-running", "false");
   await expect(draft).toBeFocused();
@@ -697,7 +697,7 @@ test("visitors switch between customer requests and team replies without mixing 
   for (const button of [customer, staff]) expect(await button.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
   // Moving the pointer off the switch also covers its non-hover contrast state.
   await page.mouse.move(0, 0);
-  expect((await new AxeBuilder({ page }).include("#product").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, "#product")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   await demo.getByRole("button", { name: arabic ? "شرط التذكرة" : "Trigger", exact: true }).click();
   await demo.locator('[name="demo-rule"]').selectOption("contains");
   await demo.locator('[name="demo-pattern"]').fill("W".repeat(240));

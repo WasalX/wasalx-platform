@@ -1,3 +1,4 @@
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages";
 import { journeyCapturePath } from "./journey-captures.mjs";
@@ -105,7 +106,7 @@ export async function captureTenantDesign(
             mailbox.getByText(messages["mailboxes.empty"], { exact: true }),
             ready.settings.locator(".input-prefix > span"),
             ready.settings.locator("#workspace-slug"),
-          ].map(async (target) => (await target.boundingBox())!),
+          ].map(async (target) => (await readyBoundingBox(target))!),
         );
         expect(Math.abs(card.x - profile.x)).toBeLessThanOrEqual(1);
         expect(
@@ -143,7 +144,7 @@ export async function captureTenantDesign(
         for (const checkbox of [bulkCheckbox, rowCheckbox]) {
           const label = checkbox.locator("xpath=ancestor::label[1]");
           await expect(label).toBeVisible();
-          const box = (await label.boundingBox())!;
+          const box = (await readyBoundingBox(label))!;
           expect(box.width).toBeGreaterThanOrEqual(minimumTarget);
           expect(box.height).toBeGreaterThanOrEqual(minimumTarget);
         }
@@ -298,7 +299,7 @@ export async function captureTenantDesign(
         } else {
           // The hint sits whole inside the search box at its inline end, in both directions.
           const [box, key] = await Promise.all(
-            [page.locator(".search"), hint].map(async (target) => (await target.boundingBox())!),
+            [page.locator(".search"), hint].map(async (target) => (await readyBoundingBox(target))!),
           );
           expect(key.x).toBeGreaterThanOrEqual(box.x);
           expect(key.x + key.width).toBeLessThanOrEqual(box.x + box.width);
@@ -362,7 +363,7 @@ export async function captureTenantDesign(
         const probe = page.locator("[data-focus-probe]");
         await expect(probe).toBeFocused();
         const [bar, focused] = await Promise.all(
-          [page.locator(".topbar"), probe].map(async (target) => (await target.boundingBox())!),
+          [page.locator(".topbar"), probe].map(async (target) => (await readyBoundingBox(target))!),
         );
         expect(focused.y).toBeGreaterThanOrEqual(bar.y + bar.height);
         await probe.evaluate((element) => {
@@ -379,7 +380,7 @@ export async function captureTenantDesign(
       if (view === "settings") {
         const tab = (name: keyof typeof messages) =>
           page.getByRole("tab", { name: messages[name], exact: true });
-        const general = (await ready.settings.boundingBox())!;
+        const general = (await readyBoundingBox(ready.settings))!;
         await tab("tenant.settings.sections.privacy").click();
         const privacy = page.getByRole("tabpanel", {
           name: messages["tenant.settings.sections.privacy"],
@@ -395,7 +396,7 @@ export async function captureTenantDesign(
           [
             privacy,
             page.locator('section[aria-labelledby="mailboxes-heading"]'),
-          ].map(async (target) => (await target.boundingBox())!),
+          ].map(async (target) => (await readyBoundingBox(target))!),
         );
         expect(Math.abs(card.x - panel.x)).toBeLessThanOrEqual(1);
         expect(

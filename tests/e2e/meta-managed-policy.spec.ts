@@ -1,5 +1,5 @@
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
-import AxeBuilder from '@axe-core/playwright';
 import {expect,test} from '@playwright/test';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
@@ -59,7 +59,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   await section.getByText(t('tenant.connection.paymentPolicy.reviewTerms'),{exact:true}).click();await expect(section.getByText(choice.documentText,{exact:true})).toBeVisible();await expect(select).toBeDisabled();
   const accepted=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.acceptTerms'),exact:true});
   await expect(accepted).toBeEnabled();
-  await accepted.focus();await page.keyboard.press('Space');await expect(accepted).toBeChecked();await select.click();
+  await pressWhenReady(accepted, 'Space');await expect(accepted).toBeChecked();await select.click();
   await expect(section.getByRole('alert')).toContainText(t('common.errors.conflict'));
   await section.getByRole('button',{name:t('common.actions.retry'),exact:true}).click();await expect(section.getByRole('alert')).toHaveCount(0);
   await expect(accepted).not.toBeChecked();await accepted.check();await select.click();await expect(section.getByText(t('tenant.connection.paymentPolicy.held'),{exact:true})).toBeVisible();
@@ -87,8 +87,8 @@ test('approved managed terms record intent without a funding or send-ready claim
    await page.keyboard.press(locale==='ar'?'ArrowLeft':'ArrowRight');
    await expect.poll(async()=>rateRegion.evaluate(element=>element.scrollLeft)).not.toBe(beforeScroll.left);
   }
-  expect((await section.boundingBox())!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-  expect((await new AxeBuilder({page}).include(policySelector).analyze()).violations).toEqual([]);
+  expect((await readyBoundingBox(section))!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  expect((await (await axeOnReady(page, policySelector)).analyze()).violations).toEqual([]);
   // A tall modal scrolls independently; capture the visible table, not a clipped section.
   // Allow fractional border clipping at the native-dialog scroll edge.
   await rateRegion.scrollIntoViewIfNeeded();await expect(rateRegion).toBeInViewport({ratio:0.99});
@@ -96,7 +96,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   await testInfo.attach('public-tariff-table',{body:await rateRegion.screenshot(),contentType:'image/png'});
   const consent=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.acceptRates'),exact:true});
   await expect(consent).toBeEnabled();
-  await expect(select).toBeDisabled();await consent.focus();await page.keyboard.press('Space');await expect(select).toBeEnabled();
+  await expect(select).toBeDisabled();await pressWhenReady(consent, 'Space');await expect(select).toBeEnabled();
   await section.getByRole('button',{name:t('tenant.connection.paymentPolicy.moreRates'),exact:true}).click();await expect(select).toBeDisabled();
   await rates.selectOption(nextTariff);await expect(consent).not.toBeChecked();await consent.check();uncertain=true;await select.click();
   await expect(section.getByRole('alert')).toContainText(t('common.errors.unavailable'));const original=posts.at(-1)!;
@@ -155,7 +155,7 @@ test('approved managed terms record intent without a funding or send-ready claim
 
  }
  await expect(section).toBeVisible();
- expect((await new AxeBuilder({page}).include(policySelector).analyze()).violations).toEqual([]);
- const bounds=await section.boundingBox();expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+ expect((await (await axeOnReady(page, policySelector)).analyze()).violations).toEqual([]);
+ const bounds=await readyBoundingBox(section);expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
  await testInfo.attach('managed-policy-held',{body:await section.screenshot(),contentType:'image/png'});expect(errors).toEqual([]);expect(expected).toEqual([]);
 });

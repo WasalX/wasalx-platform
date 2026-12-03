@@ -1,3 +1,4 @@
+import { pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
@@ -67,8 +68,7 @@ for (const locale of ['en', 'ar']) {
     await expect(appearanceToggle).toBeVisible();
     await expect(appearance).toHaveValue('dark');
     // Native disclosure keyboard navigation, dismissal and exclusive opening.
-    await appearanceToggle.focus();
-    await page.keyboard.press('Enter');
+    await pressWhenReady(appearanceToggle, 'Enter');
     await expect(appearanceMenu).toHaveAttribute('open');
     await page.keyboard.press('Tab');
     await expect(appearanceMenu.getByRole('button').nth(0)).toBeFocused();
@@ -130,7 +130,7 @@ for (const locale of ['en', 'ar']) {
           expect(await page.locator('#kc-page-title').evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
           expect(await page.evaluate(font => document.fonts.check(`16px "${font}"`), expectedFont)).toBe(true);
           for (const control of [appearanceToggle, languageToggle]) {
-            const size = await control.boundingBox();
+            const size = await readyBoundingBox(control);
             expect(size!.width).toBeGreaterThanOrEqual(44);
             expect(size!.height).toBeGreaterThanOrEqual(44);
           }
@@ -181,14 +181,14 @@ for (const locale of ['en', 'ar']) {
               await menu.locator('summary').click();
               const panel = menu.locator('.wasalx-preference-panel');
               await expect(panel).toBeVisible();
-              const box = await panel.boundingBox();
+              const box = await readyBoundingBox(panel);
               expect(box!.x).toBeGreaterThanOrEqual(0);
               expect(box!.x + box!.width).toBeLessThanOrEqual(width);
               expect(box!.y + box!.height).toBeLessThanOrEqual(900);
               await expect(menu.locator('button[aria-pressed="true"]')).toHaveCount(1);
               if (name === 'appearance') await expect(menu.locator('button[aria-pressed="true"]')).toContainText(await appearance.locator(`option[value="${theme}"]`).textContent() || '');
               for (const button of await menu.getByRole('button').all()) {
-                expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+                expect((await readyBoundingBox(button))!.height).toBeGreaterThanOrEqual(44);
                 expect(await button.evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
               }
               expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map(v => v.id)).toEqual([]);

@@ -1,5 +1,5 @@
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
-import AxeBuilder from '@axe-core/playwright';
 import {expect,test} from '@playwright/test';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
@@ -47,7 +47,7 @@ test('Customer responsibility is explicit, funding readiness stays separate, sta
  if(!['tenant_owner','tenant_admin'].includes(role)){await expect(select).toHaveCount(0);await expect(checkbox).toHaveCount(0);expect(posts).toHaveLength(0);}
  else{
   await expect(checkbox).not.toBeChecked();await expect(select).toBeDisabled();
-  await checkbox.focus();await page.keyboard.press('Space');await expect(checkbox).toBeChecked();
+  await pressWhenReady(checkbox, 'Space');await expect(checkbox).toBeChecked();
   expectedFailures.push({url:new URL(`/api/connections/${alpha}/meta/billing-policy`,page.url()).href,status:501});
   await expect(select).toBeEnabled();await select.focus();await expect(select).toBeFocused();
   await page.keyboard.press('Enter');await expect(section.getByRole('alert')).toContainText(t('common.errors.unavailable'));
@@ -75,7 +75,7 @@ test('Customer responsibility is explicit, funding readiness stays separate, sta
   await expect(section.getByText(t('tenant.connection.paymentPolicy.held'),{exact:true})).toBeVisible();expect(posts.at(-1)?.id).toBe(beta);expect(posts.at(-1)?.key).not.toBe(posts.at(-2)?.key);
   for(const post of posts){expect(post.body).toMatchObject({mode:'CUSTOMER'});expect(Object.keys(post.body as object).sort()).toEqual(['expectedRevision','mode']);}
  }
- const bounds=await section.boundingBox();expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
- expect((await new AxeBuilder({page}).include('section[aria-labelledby^="payment-policy-"]').analyze()).violations).toEqual([]);
+ const bounds=await readyBoundingBox(section);expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+ expect((await (await axeOnReady(page, 'section[aria-labelledby^="payment-policy-"]')).analyze()).violations).toEqual([]);
  await testInfo.attach('customer-policy',{body:await section.screenshot(),contentType:'image/png'});expect(problems).toEqual([]);expect(expectedFailures).toEqual([]);
 });

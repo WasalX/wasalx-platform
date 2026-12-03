@@ -1,3 +1,4 @@
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   expect,
   test,
@@ -314,7 +315,7 @@ export function registerTeamActionJourneys(
           supportRow.locator(".status"),
           supportRow.getByRole("button", { name: t("tenant.support.actions.review"), exact: true }),
         ]) {
-          const box = await target.boundingBox();
+          const box = await readyBoundingBox(target);
           expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
         }
       }
@@ -421,7 +422,7 @@ export function registerTeamActionJourneys(
           memberRow(page).locator("td").nth(2),
           memberRow(page).getByRole("button", { name: t("tenant.team.actions.manage"), exact: true }),
         ]) {
-          const box = await target.boundingBox();
+          const box = await readyBoundingBox(target);
           expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
         }
       }

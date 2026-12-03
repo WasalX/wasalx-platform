@@ -1,3 +1,4 @@
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
@@ -174,10 +175,10 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   await dialog.getByRole("checkbox").check();
   await expect(dialog.getByRole("button", { name: t("tenant.workspaceAccess.apply") })).toBeDisabled();
   await dialog.getByRole("combobox").selectOption("21");
-  const consentBounds = await dialog.getByRole("checkbox").boundingBox();
+  const consentBounds = await readyBoundingBox(dialog.getByRole("checkbox"));
   expect(consentBounds?.width).toBeLessThanOrEqual(24);
-  const dialogBounds = await dialog.locator(".workspace-access-dialog").boundingBox();
-  const guidanceBounds = await dialog.locator(".workspace-access-dialog > p").boundingBox();
+  const dialogBounds = await readyBoundingBox(dialog.locator(".workspace-access-dialog"));
+  const guidanceBounds = await readyBoundingBox(dialog.locator(".workspace-access-dialog > p"));
   expect(guidanceBounds!.x).toBeGreaterThan(dialogBounds!.x + 12);
   expect(guidanceBounds!.x + guidanceBounds!.width).toBeLessThan(dialogBounds!.x + dialogBounds!.width - 12);
   const accessibility = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
@@ -237,10 +238,10 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   await expect(appShell).toHaveClass("theme-dark");
   await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
   const readyMember = section.locator(".team-invite").filter({ hasText: "Amal Rahman" });
-  const memberName = await readyMember.getByText("Amal Rahman", { exact: true }).boundingBox();
+  const memberName = await readyBoundingBox(readyMember.getByText("Amal Rahman", { exact: true }));
   const memberEmail = readyMember.getByText("amal@northstar.example", { exact: true });
   await expect(memberEmail).toHaveCSS("direction", "ltr");
-  const emailBounds = await memberEmail.boundingBox();
+  const emailBounds = await readyBoundingBox(memberEmail);
   expect(memberName).not.toBeNull();
   expect(emailBounds).not.toBeNull();
   const nameEdge = locale === "ar" ? memberName!.x + memberName!.width : memberName!.x;

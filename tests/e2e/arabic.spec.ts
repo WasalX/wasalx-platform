@@ -1,3 +1,4 @@
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { auditWorkspaceJourney, registerAuditPagingJourney } from "./audit-workspace.fixture";
 import { consumeExpectedPrivacyResponse, registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
@@ -332,7 +333,7 @@ test("Arabic data-service connections keep recovery and read-only states clear",
   const nodes = page.locator(".workflow-graph .react-flow__node");
   await expect(nodes.nth(1)).toBeAttached();
   // Steps flow right to left: inputs on the right, outputs on the left.
-  const [first, second] = await Promise.all([nodes.nth(0).boundingBox(), nodes.nth(1).boundingBox()]);
+  const [first, second] = await Promise.all([readyBoundingBox(nodes.nth(0)), readyBoundingBox(nodes.nth(1))]);
   expect(first!.x).toBeGreaterThan(second!.x);
   await expect(nodes.nth(1).locator(".react-flow__handle.target")).toHaveClass(/react-flow__handle-right/u);
   await expect(nodes.nth(0).locator(".react-flow__handle.source").first()).toHaveClass(/react-flow__handle-left/u);

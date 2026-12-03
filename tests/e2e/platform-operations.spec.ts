@@ -1,3 +1,4 @@
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   expect,
   test,
@@ -648,8 +649,8 @@ async function verifyStaleDialogPolish(dialog: Locator, conflict: Locator) {
     .getByText(t("platform.dialog.suspend.warningTitle"), { exact: true })
     .locator("xpath=ancestor::div[1]");
   const [alertBox, warningBox] = await Promise.all([
-    conflict.boundingBox(),
-    warning.boundingBox(),
+    readyBoundingBox(conflict),
+    readyBoundingBox(warning),
   ]);
   expect(
     warningBox!.y - (alertBox!.y + alertBox!.height),

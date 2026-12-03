@@ -1,3 +1,4 @@
+import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import AxeBuilder from "@axe-core/playwright";
 import { createHash } from "node:crypto";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
@@ -116,7 +117,7 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     await root.getByRole("button",{name:messages["platform.deletion.retry"],exact:true}).click();
     await expect(root).toContainText(messages["platform.deletion.state.NEEDS_INFORMATION"]);await expect.poll(()=>posts).toBe(2);
     expect(await root.evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
-    const accessibility=await new AxeBuilder({page}).include("#meta-deletion").withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();expect(accessibility.violations).toEqual([]);
+    const accessibility=await (await axeOnReady(page, "#meta-deletion")).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();expect(accessibility.violations).toEqual([]);
     const screenshot = await root.screenshot({ path: `output/playwright/inbox/synthetic/deletion-review-${locale}-${width}.png` });
     await testInfo.attach(`deletion-review-${locale}-${width}`,{body:screenshot,contentType:"image/png"});
   });

@@ -1,5 +1,5 @@
+import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { expect,test,type Page,type TestInfo } from "@playwright/test";
-import AxeBuilder from "@axe-core/playwright";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import type { Locale } from "../../lib/i18n/locales.ts";
 
@@ -58,7 +58,7 @@ export async function metaDeletionStatusJourney(page:Page,locale:Locale,testInfo
     if(state==="REFUSED")await expect(root.getByRole("link",{name:messages["platform.deletion.policy"],exact:true})).toHaveAttribute("href","https://policy.example.invalid/retention");
   }
   expect(await root.evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
-  const result=await new AxeBuilder({page}).include("main").withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();expect(result.violations).toEqual([]);
+  const result=await (await axeOnReady(page, "main")).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();expect(result.violations).toEqual([]);
   await testInfo.attach(`meta-deletion-status-${locale}`,{body:await root.screenshot(),contentType:"image/png"});
   expect(calls).toBe(5);
 }
