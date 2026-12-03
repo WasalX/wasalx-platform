@@ -14,17 +14,24 @@ async function expectInlineBadgeDots(page: Page) {
   expect(dropped).toBe(0);
 }
 
-// Read the painted text from the original full-page PNG, inside the border and clear of the native arrow.
-async function routingSelectInk(page: Page, png: Buffer) {
-  return page.locator(".routing-editor select:visible").evaluateAll(async (selects, encoded) => {
+const routingSingleLineFields =
+  ".routing-editor select:visible, .routing-editor input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]):visible";
+
+// Read the painted text of each filled single-line field from the original full-page PNG, inside the border and clear of a native arrow.
+async function routingFieldInk(page: Page, png: Buffer) {
+  return page.locator(routingSingleLineFields).evaluateAll(async (elements, encoded) => {
     const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
     const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-    const fields = selects.map(element => {
-      const select = element as HTMLSelectElement;
-      const box = select.getBoundingClientRect();
-      const rtl = getComputedStyle(select).direction === "rtl";
+    const fields = elements.flatMap(element => {
+      const value =
+        element instanceof HTMLSelectElement ? element.selectedOptions[0]?.label
+        : element instanceof HTMLInputElement ? element.value
+        : undefined;
+      if (!value) return [];
+      const box = element.getBoundingClientRect();
+      const rtl = getComputedStyle(element).direction === "rtl";
       const x = Math.ceil(box.left + scrollX) + (rtl ? 24 : 8);
       const y = Math.ceil(box.top + scrollY) + 2;
       canvas.width = Math.floor(box.right + scrollX) - (rtl ? 8 : 24) - x;
@@ -36,7 +43,7 @@ async function routingSelectInk(page: Page, png: Buffer) {
         const row = pixels.subarray(offset, offset + canvas.width);
         if (row.some(pixel => pixel !== row[0])) inkRows++;
       }
-      return { value: select.selectedOptions[0]?.label, height: box.height, inkRows };
+      return [{ value, height: box.height, inkRows }];
     });
     image.close();
     return fields;
@@ -339,20 +346,28 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
         const detailCapture = await capture(screen.state, screen.detailReady(page));
         if (screen.area === "client-routing") {
           const clients = page.getByRole("group", { name: messages["routing.editor.clients"], exact: true });
-          const source = clients.getByLabel(messages["routing.editor.ownershipSource"], { exact: true }).first();
+          // A label wrapping a select also holds the option text, so name the select by its role.
+          const editorSelect = (key: "routing.editor.ownershipSource" | "routing.editor.supportOwner" | "routing.editor.type") =>
+            clients.getByRole("combobox", { name: messages[key], exact: true }).first();
+          const source = editorSelect("routing.editor.ownershipSource");
           await expect(source).toBeVisible();
-          await expect(clients.getByLabel(messages["routing.editor.supportOwner"], { exact: true }).first()).toBeVisible();
-          await expect(clients.getByLabel(messages["routing.editor.type"], { exact: true }).first()).toBeVisible();
-          const actual = await routingSelectInk(page, detailCapture);
+          await expect(editorSelect("routing.editor.supportOwner")).toBeVisible();
+          await expect(editorSelect("routing.editor.type")).toBeVisible();
+          const actual = await routingFieldInk(page, detailCapture);
           expect(actual.length).toBeGreaterThan(0);
-          // Give the same native selects ample room, keeping the font, selected value, width and theme.
-          const roomy = await page.addStyleTag({ content: ".routing-editor select { block-size: 5em; }" });
+          // DESIGN.md: 34 to 38 px fields on a fine pointer; a 44 px touch minimum on a coarse pointer.
+          const coarse = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
+          // Give the same fields ample room, keeping the font, value, width and theme.
+          const roomy = await page.addStyleTag({ content: `${routingSingleLineFields.replaceAll(":visible", "")} { block-size: 5em; }` });
           try {
-            const reference = await routingSelectInk(page, await page.screenshot({ fullPage: true, scale: "css" }));
+            const reference = await routingFieldInk(page, await page.screenshot({ fullPage: true, scale: "css" }));
             expect(actual.map(field => field.value)).toEqual(reference.map(field => field.value));
             for (const [index, field] of actual.entries()) {
-              expect(field.height, field.value).toBeGreaterThanOrEqual(34);
-              expect(field.height, field.value).toBeLessThanOrEqual(38);
+              if (coarse) expect(field.height, field.value).toBeGreaterThanOrEqual(44);
+              else {
+                expect(field.height, field.value).toBeGreaterThanOrEqual(34);
+                expect(field.height, field.value).toBeLessThanOrEqual(38);
+              }
               expect(reference[index].height, field.value).toBeGreaterThan(field.height);
               const fullInk = reference[index].inkRows;
               expect(fullInk, field.value).toBeGreaterThan(0);
@@ -360,7 +375,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
               expect(field.inkRows, field.value).toBeGreaterThanOrEqual(fullInk - 1);
             }
           } finally {
-            await roomy.evaluate(style => style.remove());
+            await roomy.evaluate(style => { style.parentNode?.removeChild(style); });
           }
           const options = await source.locator("option").evaluateAll(items => items.map(option => (option as HTMLOptionElement).value));
           expect(options.length).toBeGreaterThan(1);
