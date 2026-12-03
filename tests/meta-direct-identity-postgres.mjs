@@ -38,7 +38,7 @@ import {META_WEBHOOK_MAX_BYTES} from '../services/control-api/dist/webhook-secur
 // The existing identity fixture needs genuine alias-free historical delivery
 // state. Seed it before routing171; no app/test-written compatibility grant.
 export async function seedMetaDirectLegacyRoutingHistory(admin){
- const tenantId=randomUUID(),connectionId=randomUUID(),sessionId=randomUUID(),userId=randomUUID();
+ const tenantId=randomUUID(),connectionId="ab"+randomUUID().slice(2),sessionId=randomUUID(),userId=randomUUID();
  const familyId=randomUUID(),versionId=randomUUID(),assignmentId=randomUUID();
  const phoneNumberId='1',wabaId='2',secretReference=`secret://${tenantId}/connections/${connectionId}/meta`;
  const prefix=`direct-identity-${tenantId}`,hash=value=>createHash('sha256').update(typeof value==='string'?value:JSON.stringify(value)).digest('hex');

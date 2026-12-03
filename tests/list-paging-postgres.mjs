@@ -8,6 +8,7 @@ import { TenantSupportAccessController } from "../services/control-api/dist/supp
 import { SupportAccessService } from "../services/control-api/dist/support-access.service.js";
 import { createMetaTemplatePreparationFixture } from "./meta-template-preparation-fixture-postgres.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
+import { verifyAuditTargetLookup, verifyAuditTargetWrites } from "./audit-targets-postgres.mjs";
 
 const timestamp = "2026-11-25T12:00:00.123456Z";
 const invalidCursor = "invalid-cursor";
@@ -33,6 +34,8 @@ export async function verifyListPaging(options) {
     const review = new QuarantineController(database, {}, {});
     const bots = new BotFlowsController(new BotFlowsService(database, {}, {}));
     const suites = [
+      ["canonical audit target writes", () => verifyAuditTargetWrites(f)],
+      ["legacy audit target lookup", () => verifyAuditTargetLookup(f, database)],
       [
         "support access",
         () =>
