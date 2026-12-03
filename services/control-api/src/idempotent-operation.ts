@@ -13,7 +13,7 @@ export function requireOperationKey(value:unknown){
 
 /** Read a saved result before state-dependent preflight; the short transaction ends before any RPC. */
 export async function findOperationReceipt(client:PoolClient,principal:Principal,action:string,
-  idempotencyKey:string,requestSha256:string,conflictMessage="Idempotency key was already used for another operation",legacyRequestSha256?:string | readonly string[]){
+  idempotencyKey:string,requestSha256:string,conflictMessage="Idempotency key was already used for another operation",legacyRequestSha256?:string){
   const key=requireOperationKey(idempotencyKey);
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`bot-flow:${principal.tenantId}:${key}`]);
   const replay=(await client.query<OperationRow>(
@@ -21,14 +21,14 @@ export async function findOperationReceipt(client:PoolClient,principal:Principal
     [principal.tenantId,key],
   )).rows[0];
   if(replay){
-    if(replay.action!==action||(replay.request_sha256!==requestSha256&&!(typeof legacyRequestSha256 === "string" ? replay.request_sha256 === legacyRequestSha256 : legacyRequestSha256?.includes(replay.request_sha256))))throw new ConflictException(conflictMessage);
+    if(replay.action!==action||(replay.request_sha256!==requestSha256&&replay.request_sha256!==legacyRequestSha256))throw new ConflictException(conflictMessage);
     return{...replay.result,duplicate:true};
   }
   return null;
 }
 
 export async function withOperationReceipt<T extends Record<string,unknown>>(client:PoolClient,principal:Principal,action:string,
-  idempotencyKey:string,requestSha256:string,requestId:string,operation:()=>Promise<T>,conflictMessage="Idempotency key was already used for another operation",legacyRequestSha256?:string | readonly string[]){
+  idempotencyKey:string,requestSha256:string,requestId:string,operation:()=>Promise<T>,conflictMessage="Idempotency key was already used for another operation",legacyRequestSha256?:string){
   const replay=await findOperationReceipt(client,principal,action,idempotencyKey,requestSha256,conflictMessage,legacyRequestSha256);
   if(replay)return replay;
   const key=requireOperationKey(idempotencyKey);

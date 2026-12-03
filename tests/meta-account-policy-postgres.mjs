@@ -23,7 +23,7 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
  const admin=new Client({connectionString:adminUrl});await admin.connect();const worker=new Pool(workerConfig),app=new Pool({connectionString:appUrl});
  const operations=new ConnectionOperationRepository(worker),outbox=new OutboxRepository(worker);
  const privacy=new PrivacyRepository(worker);
- const tenant=randomUUID(),other=randomUUID(),user=randomUUID(),connection="31000000-0000-4000-8000-0000000000ab",session=randomUUID(),group=randomUUID();
+ const tenant=randomUUID(),other=randomUUID(),user=randomUUID(),connection=randomUUID(),session=randomUUID(),group=randomUUID();
  const phone='840000000001',account='840000000002',appId='12025550130',token='synthetic-account-token',secret=`secret://${tenant}/connections/${connection}/meta`;
  const proof={schemaVersion:1,claim:'PHONE_ACCOUNT_RELATION_VERIFIED',tenantId:tenant,connectionId:connection,providerSessionId:session,phoneNumberId:phone,wabaId:account,secretReference:secret,
   credentialFingerprint:createHash('sha256').update(token).digest('hex'),operationId:randomUUID(),fencingToken:1,graphVersion:'v24.0',verifiedAt:new Date().toISOString(),responseSha256:'a'.repeat(64),
@@ -63,9 +63,6 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
   let original=await state();const body={mode:'CUSTOMER',expectedRevision:0};
   const admitted=await Promise.all([controller.requestMetaBillingPolicy(request,connection,'account-same',body),controller.requestMetaBillingPolicy(request,connection,'account-same',body)]);
   assert.equal(admitted[0].id,admitted[1].id);assert.equal(admitted.filter(v=>v.duplicate).length,1);
-  const mixedReplay = await controller.requestMetaBillingPolicy(request, connection.replace("ab", "aB"), 'account-same', body);
-  assert.equal(mixedReplay.id, admitted[0].id);
-  assert.equal(mixedReplay.duplicate, true);
   await assert.rejects(()=>controller.requestMetaBillingPolicy(request,connection,'account-same',{...body,expectedRevision:1}),/another request/);
   assert.deepEqual(await state(),original,'Declaring responsibility changes no connection lifecycle');
   assert.equal(await tx(worker,tenant,async client=>(await client.query('SELECT app.meta_billing_delivery_current($1) AS ready',[legacy.job.id])).rows[0].ready),false,'Old queued legacy attribution cannot adopt new account policy');

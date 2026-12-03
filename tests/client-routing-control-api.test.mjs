@@ -254,15 +254,13 @@ test("requires recent MFA before storing or rotating a routing credential",async
 test("credential idempotency fingerprints the write-only credential without persisting it",async()=>{
   const payloads=[];const integrationId="87000000-0000-4000-8000-000000000023";const reference=`secret://tenants/${tenantId}/routing/integrations/${integrationId}`;const client={query:async(sql,values=[])=>{
     if(sql.includes("SELECT privileged_reauth_minutes"))return{rows:[{privileged_reauth_minutes:15}]};
-    if(sql.includes("pg_advisory_xact_lock")||sql.includes("SELECT 1 FROM client_routing_integrations"))return{rows:[]};
     if(sql.includes("begin_client_routing_credential")){payloads.push(values[7]);return{rows:[{integration_id:integrationId,secret_reference:reference,provider:"ZOHO",display_name:"Zoho CRM",auth_scheme:"BEARER",state:"CONNECTED",revision:2,duplicate:true}]}}
     throw new Error(`Unexpected query: ${sql}`);
   }};const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:true},{storeRoutingCredential:async()=>assert.fail("a completed replay must not store a secret")});
-  const base={provider:"ZOHO",displayName:"Zoho CRM",authScheme:"BEARER",integrationId:"87000000-0000-4000-8000-0000000000ab",expectedRevision:1,credential:"zoho-access-token-value-123"};
-  await service.storeRoutingCredential(principal,"same-key","request",base);
-  await service.storeRoutingCredential(principal,"same-key","request",{...base,integrationId:base.integrationId.toUpperCase()});
+  const base={provider:"ZOHO",displayName:"Zoho CRM",authScheme:"BEARER",integrationId:null,expectedRevision:null};
+  await service.storeRoutingCredential(principal,"same-key","request",{...base,credential:"zoho-access-token-value-123"});
   await service.storeRoutingCredential(principal,"same-key","request",{...base,credential:"different-access-token-456"});
-  assert.equal(payloads.length,3);assert.equal(payloads[0],payloads[1]);assert.notEqual(payloads[0],payloads[2]);assert.equal(JSON.stringify(payloads).includes("access-token"),false);
+  assert.equal(payloads.length,2);assert.notEqual(payloads[0],payloads[1]);assert.equal(JSON.stringify(payloads).includes("access-token"),false);
 });
 
 test("a CONNECTING credential replay repairs the durable stage at the same secret reference",async()=>{
@@ -631,7 +629,7 @@ test("routing credential connections are tenant-bound, revisioned, idempotent, a
   assert.match(sql,/CREATE OR REPLACE FUNCTION app\.claim_client_routing_sync_jobs[\s\S]*integration\.provider=state\.kind AND integration\.state='CONNECTED'/u);
   assert.match(sql,/CREATE OR REPLACE FUNCTION app\.resolve_client_routing_webhook_route[\s\S]*integration\.provider=source\.kind AND integration\.state='CONNECTED'/u);
   assert.match(service,/credentialSha256=hash\(input\.credential\)/u);
-  assert.match(service,/\[payloadSha256,\s*legacyPayloadSha256\]\s*=\s*uuidReplayDigests\(\s*\(integrationId\)\s*=>\s*hash\(\{\s*\.\.\.input,\s*credential:\s*credentialSha256,\s*integrationId\s*\}\),\s*input\.integrationId,?\s*\)/u);
+  assert.match(service,/payloadSha256=hash\(\{\.\.\.input,credential:credentialSha256\}\)/u);
   assert.match(service,/SELECT state FROM client_routing_integrations[\s\S]*FOR UPDATE/u);
   assert.doesNotMatch(service,/credential:[^"\n]*input\.credential|appendAudit\([^\n]*input\.credential/u);
 });

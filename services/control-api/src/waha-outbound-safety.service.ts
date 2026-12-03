@@ -1,4 +1,3 @@
-import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import { ConflictException, Injectable, NotFoundException, OnModuleDestroy } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { Pool } from "pg";
@@ -43,11 +42,7 @@ export class WahaOutboundSafetyService implements OnModuleDestroy{
     await appendAudit(client,principal,{action:"waha.outbound.tenant_control_changed",targetType:"waha_outbound_control",targetId:principal.tenantId,requestId,previousValue:previous,newValue:next});
     return next;
   },"Idempotency key was already used for a different WAHA outbound tenant control"));if(input.enabled)await this.drain.wake(principal.tenantId);return result}
-  async changeConnectionPolicy(principal:Principal,connectionId:string,input:ConnectionOutboundPolicyChange,idempotencyKey:string,requestId:string){
-    const [requestSha256, legacySha256] = uuidReplayDigests(
-      (connectionId) => operationHash({connectionId,...input}), connectionId,
-    );
-    const result=await this.database.withTenant(principal.tenantId,async client=>withOperationReceipt(client,principal,"WAHA_OUTBOUND_CONNECTION_POLICY",idempotencyKey,requestSha256,requestId,async()=>{
+  async changeConnectionPolicy(principal:Principal,connectionId:string,input:ConnectionOutboundPolicyChange,idempotencyKey:string,requestId:string){const result=await this.database.withTenant(principal.tenantId,async client=>withOperationReceipt(client,principal,"WAHA_OUTBOUND_CONNECTION_POLICY",idempotencyKey,operationHash({connectionId,...input}),requestId,async()=>{
     const previous=(await client.query("SELECT * FROM waha_outbound_connection_policies WHERE tenant_id=$1 AND connection_id=$2 FOR UPDATE",[principal.tenantId,connectionId])).rows[0];
     if(!previous)throw new NotFoundException("WAHA outbound connection policy was not found");
     if(Number(previous.version)!==input.expectedVersion)throw new ConflictException("WAHA outbound connection policy changed. Refresh and try again.");
@@ -59,7 +54,7 @@ export class WahaOutboundSafetyService implements OnModuleDestroy{
       WHERE tenant_id=$1 AND connection_id=$2 RETURNING *`,[principal.tenantId,connectionId,input.enabled,input.inboundResponseOnly,input.allowHumanGroupWorkspaceInitiation,input.responseWindowSeconds,input.connectionCapacity,input.connectionRefillTokens,input.connectionRefillSeconds,input.numberCapacity,input.numberRefillTokens,input.numberRefillSeconds,input.minimumSpacingSeconds,input.reason,principal.userId])).rows[0];
     await appendAudit(client,principal,{action:"waha.outbound.connection_policy_changed",targetType:"connection",targetId:connectionId,requestId,previousValue:safePolicy(previous),newValue:safePolicy(next)});
     return next;
-  },"Idempotency key was already used for a different WAHA outbound connection policy",legacySha256));if(input.enabled)await this.drain.wake(principal.tenantId);return result}
+  },"Idempotency key was already used for a different WAHA outbound connection policy"));if(input.enabled)await this.drain.wake(principal.tenantId);return result}
   async platformControl(){return this.operatorJson("SELECT app.get_waha_platform_outbound_control() AS result",[])}
   async changePlatformControl(input:TenantOutboundControlChange,operatorSubject:string,requestId:string){try{return await this.operatorJson("SELECT app.set_waha_platform_outbound_control($1,$2,$3,$4,$5) AS result",[input.expectedVersion,input.enabled,operatorSubject,input.reason,requestId])}catch(error){if(postgresCode(error)==="40001")throw new ConflictException("WAHA platform outbound control changed. Refresh and try again.");throw error}}
   async onModuleDestroy(){await this.operatorPool?.end()}

@@ -627,8 +627,8 @@ test("ticket source context filters exact article mappings without losing the cu
 });
 
 test("Zammad group workspace links one exact captured message to one ticket article",async()=>{
-  const groupId="12000000-0000-4000-8000-0000000000ab";
-  const messageId="13000000-0000-4000-8000-0000000000cd";
+  const groupId="12000000-0000-4000-8000-000000000001";
+  const messageId="13000000-0000-4000-8000-000000000001";
   const linkId="14000000-0000-4000-8000-000000000001";
   const authorization=`Bearer ${await serviceToken({scope:"zammad:groups",claims:{zammad_user_id:"17",zammad_group_ids:["4"]}})}`;
   const queries=[];const audits=[];let stored;const receipts=new Map();let fromMe=false;
@@ -653,7 +653,7 @@ test("Zammad group workspace links one exact captured message to one ticket arti
   const controller=new ZammadGroupWorkspaceController(database,serviceAuth({database}),{wake:async()=>{}});
   const key="group-link:42:13000000-0000-4000-8000-000000000001";
   assert.deepEqual(await controller.linkTicket(authorization,key,groupId,messageId,{ticketId:"42",articleId:"91"}),{id:linkId,zammad_article_id:"91",duplicate:false});
-  assert.deepEqual(await controller.linkTicket(authorization,key,groupId.replace("ab", "aB"),messageId.replace("cd", "Cd"),{ticketId:"42",articleId:"91"}),{...stored,duplicate:true});
+  assert.deepEqual(await controller.linkTicket(authorization,key,groupId,messageId,{ticketId:"42",articleId:"91"}),{...stored,duplicate:true});
   assert.equal(audits.length,1);assert.deepEqual(audits[0][3],{message_id:messageId,ticket_id:"42",article_id:"91"});
   assert.equal(queries.filter(entry=>entry.sql.includes("INSERT INTO message_links")).length,1);
   assert.equal(queries.filter(entry=>entry.sql.includes("INSERT INTO group_workspace_ticket_receipts")).length,1);
@@ -667,8 +667,8 @@ test("Zammad group workspace links one exact captured message to one ticket arti
 });
 
 test("Zammad group workspace queues an authorized ticketless quote once without auditing message content",async()=>{
-  const groupId="12000000-0000-4000-8000-0000000000ab";
-  const messageId="13000000-0000-4000-8000-0000000000cd";
+  const groupId="12000000-0000-4000-8000-000000000001";
+  const messageId="13000000-0000-4000-8000-000000000001";
   const deliveryId="14000000-0000-4000-8000-000000000001";
   const key="group-workspace:17:15000000-0000-4000-8000-000000000001";
   const authorization=`Bearer ${await serviceToken({scope:"zammad:groups",claims:{zammad_user_id:"17",zammad_group_ids:["4"],zammad_group_admin:false}})}`;
@@ -705,7 +705,7 @@ test("Zammad group workspace queues an authorized ticketless quote once without 
   const queued={id:stored.id,state:stored.state,message_text:stored.message_text,
     participant_name:stored.participant_name,provider_timestamp:stored.provider_timestamp};
   assert.deepEqual(first,{...queued,duplicate:false,...projection});
-  assert.deepEqual(await controller.send(authorization,key,groupId.replace("ab", "aB"),{...body,replyToMessageId:messageId.replace("cd", "Cd")}),{...queued,duplicate:true,...projection});
+  assert.deepEqual(await controller.send(authorization,key,groupId,body),{...queued,duplicate:true,...projection});
   assert.equal(audits.length,1);assert.equal(JSON.stringify(audits).includes("Shipment is ready"),false);
   assert.deepEqual(audits[0][3],{delivery_id:deliveryId,quoted_message:true,attachment_count:0,mention_count:0});
   assert.deepEqual(wakes,[tenantA,tenantA]);
@@ -731,7 +731,7 @@ test("Zammad group workspace queues an authorized ticketless quote once without 
 });
 
 test("Zammad group reactions are tenant-scoped, authorized, audited, and replay-safe",async()=>{
-  const groupId="12000000-0000-4000-8000-0000000000ab";const messageId="13000000-0000-4000-8000-0000000000cd";
+  const groupId="12000000-0000-4000-8000-000000000001";const messageId="13000000-0000-4000-8000-000000000001";
   const deliveryId="14000000-0000-4000-8000-000000000001";const key="group-workspace-reaction:17:15000000-0000-4000-8000-000000000001";
   const authorization=`Bearer ${await serviceToken({scope:"zammad:groups",claims:{zammad_user_id:"17",zammad_group_ids:["4"]}})}`;
   const queries=[];let stored;let audits=0;let provider="WAHA";
@@ -751,7 +751,7 @@ test("Zammad group reactions are tenant-scoped, authorized, audited, and replay-
   const database={rows:async(_tenant,sql,values)=>sql.includes("service_secret_reference")&&values[1]===instanceA?[{id:instanceA,tenant_id:tenantA,service_secret_reference:referenceA}]:[],withTenant:async(tenant,operation)=>{assert.equal(tenant,tenantA);return operation(client)}};
   const wakes=[];const controller=new ZammadGroupWorkspaceController(database,serviceAuth({database}),{wake:async tenant=>wakes.push(tenant)});
   assert.deepEqual(await controller.react(authorization,key,groupId,messageId,{emoji:"✅"}),{id:deliveryId,state:"QUEUED",duplicate:false});
-  assert.deepEqual(await controller.react(authorization,key,groupId.replace("ab", "aB"),messageId.replace("cd", "Cd"),{emoji:"✅"}),{id:deliveryId,state:"QUEUED",duplicate:true});
+  assert.deepEqual(await controller.react(authorization,key,groupId,messageId,{emoji:"✅"}),{id:deliveryId,state:"QUEUED",duplicate:true});
   assert.equal(audits,1);assert.deepEqual(wakes,[tenantA,tenantA]);
   const route=queries.find(entry=>entry.sql.includes("normalized_messages message"));
   assert.match(route.sql,/message\.tenant_id=\$1 AND message\.id=\$3/);assert.match(route.sql,/groupWorkspace|access_grant/);

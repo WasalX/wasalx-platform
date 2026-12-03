@@ -1,4 +1,3 @@
-import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import type { PoolClient } from "pg";
 import { PortalWorkspaceController } from "./portal-workspace.controller.js";
 import {
@@ -55,7 +54,7 @@ export class PrivacyController {
     await requirePrivilegedAuthentication(client, principal, action);
   }
 
-  private async privacyAdmission(client: PoolClient, request: AuthenticatedRequest, kind: string, key: string, digest?: string, legacyDigest?: string) {
+  private async privacyAdmission(client: PoolClient, request: AuthenticatedRequest, kind: string, key: string, digest?: string) {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`privacy:${request.principal.tenantId}`]);
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`bot-flow:${request.principal.tenantId}:${key}`]);
     const permission = kind === "HOLD" ? "privacy:hold:write" : kind === "DELETE" ? "privacy:delete" : "privacy:export";
@@ -64,7 +63,7 @@ export class PrivacyController {
     if (row) {
       if (row.requested_by !== request.principal.userId) throw new ForbiddenException("Privacy receipt is unavailable");
       if (row.action !== `PRIVACY_${kind}_CREATE`) throw new ConflictException("The operation key belongs to another action");
-      if (row.result.state !== "NOT_APPLIED" && digest && row.request_sha256 !== digest && row.request_sha256 !== legacyDigest) throw new ConflictException("The operation key belongs to another privacy intent");
+      if (row.result.state !== "NOT_APPLIED" && digest && row.request_sha256 !== digest) throw new ConflictException("The operation key belongs to another privacy intent");
       return { ...row.result, duplicate: true };
     }
     // Historical requests already have their own durable admission record.
@@ -256,19 +255,13 @@ export class PrivacyController {
     const operationId = requireOperationKey(operationHeader);
     const reason = cleanText(body.reason, 500, "A legal-hold reason is required");
     let expiresAt: string | null = null;
-    const scopeType = body.scopeType?.toUpperCase();
-    const holdDigest = (scopeValue: string | undefined) => stableHash({
-      scopeType, scopeValue, selection_sha256:body.selection_sha256,reason,expiresAt:body.expiresAt ?? null,
-    });
-    const legacyDigest = holdDigest(body.scopeValue);
-    const requestDigest = ["GROUP_BINDING", "WHATSAPP_GROUP"].includes(scopeType ?? "") && typeof body.scopeValue === "string"
-      ? holdDigest(body.scopeValue.toLowerCase()) : legacyDigest;
-    const prior = await this.database.withTenant(request.principal.tenantId, client => this.privacyAdmission(client,request,"HOLD",operationId,requestDigest,legacyDigest));
+    const requestDigest = stableHash({scopeType:body.scopeType?.toUpperCase(),scopeValue:body.scopeValue,selection_sha256:body.selection_sha256,reason,expiresAt:body.expiresAt ?? null});
+    const prior = await this.database.withTenant(request.principal.tenantId, client => this.privacyAdmission(client,request,"HOLD",operationId,requestDigest));
     if (prior) return prior;
     let scope: Awaited<ReturnType<PrivacyController["admissionScope"]>> | undefined, resolutionError: unknown;
     try { expiresAt=optionalFutureDate(body.expiresAt,10*365); scope=await this.admissionScope(request,body,true); } catch(error) { resolutionError=error; }
     const result = await this.database.withTenant(request.principal.tenantId, async (client) => {
-      const raced = await this.privacyAdmission(client,request,"HOLD",operationId,requestDigest,legacyDigest);
+      const raced = await this.privacyAdmission(client,request,"HOLD",operationId,requestDigest);
       if (raced) return raced;
       if (resolutionError) throw resolutionError;
       if (!scope) throw new BadRequestException("Target is unavailable");
@@ -555,11 +548,8 @@ export class PrivacyController {
         client, request, permission,
         current.request_type === "EXPORT" ? "retrying a privacy export" : "retrying permanent deletion",
       );
-      const [digest, legacyDigest] = uuidReplayDigests(
-        (id) => stableHash({id,confirmation:current.request_type==="DELETE"?body.confirmation:null}), id,
-      );
       return withOperationReceipt(client,request.principal,"PRIVACY_REQUEST_RETRY",idempotencyKey,
-        digest,String(request.id),async()=>{
+        stableHash({id,confirmation:current.request_type==="DELETE"?body.confirmation:null}),String(request.id),async()=>{
           const previous=(await client.query<{request_type:PrivacyRequestType;scope_type:RequestScopeType;scope_value:string;state:string;attempts:number;error_code:string|null}>(
             `SELECT r.request_type,r.scope_type,r.scope_value,r.state,j.attempts,j.error_code
                FROM privacy_requests r JOIN privacy_jobs j ON j.tenant_id=r.tenant_id AND j.request_id=r.id
@@ -576,7 +566,7 @@ export class PrivacyController {
           await appendAudit(client,request.principal,{action:"privacy.request_retry_requested",targetType:"privacy_request",targetId:id,
             requestId:String(request.id),previousValue:previous,newValue:{state:"QUEUED"}});
           return{id,state:"QUEUED"};
-        },"The idempotency key was already used for another privacy retry",legacyDigest);
+        },"The idempotency key was already used for another privacy retry");
     });
     if(!result.duplicate)await this.drains.wakePrivacy(request.principal.tenantId);
     return result;

@@ -934,8 +934,6 @@ function privacySelectionHarness() {
     if (sql.includes("INSERT INTO privacy_requests")) {
       const row = { id: requestId, state: "QUEUED", request_sha256: values[7] }; requests.set(values[6], row); return { rows: [row] };
     }
-    if (sql.includes("FOR KEY SHARE") && (sql.includes("FROM group_bindings") || sql.includes("FROM group_workspace_settings"))) return { rowCount: 1 };
-    if (sql.includes("r.state IN ('FAILED_RETRYABLE','FAILED_TERMINAL','BLOCKED_LEGAL_HOLD')")) return { rows: [{ request_type: "EXPORT" }] };
     if (sql.includes("INSERT INTO privacy_legal_holds")) return { rows: [{ id: requestId, state: "ACTIVE" }] };
     return { rows: [], rowCount: 0 };
   } };
@@ -1059,18 +1057,6 @@ test("privacy admitted hold replay precedes expiry-dependent preflight",async()=
  try{Date.now=()=>now+7200000;h.request.principal.authenticatedAt=Math.floor(Date.now()/1000);
   const replay=await h.controller.createHold(h.request,input,"privacy-expired-replay");assert.equal(replay.id,original.id);assert.equal(h.calls(),1);
  }finally{Date.now=originalNow;}
-});
-
-test("privacy holds and retry replay when an internal UUID changes letter case", async () => {
-  const h = privacySelectionHarness();
-  const id = "13000000-0000-4000-8000-0000000000ab";
-  for (const scopeType of ["GROUP_BINDING", "WHATSAPP_GROUP"]) {
-    const input = { scopeType, scopeValue: id, reason: "Preserve selected" };
-    const held = await h.controller.createHold(h.request, input, scopeType);
-    assert.deepEqual(await h.controller.createHold(h.request, { ...input, scopeValue: id.toUpperCase() }, scopeType), { ...held, duplicate: true });
-  }
-  const retry = await h.controller.retryRequest(h.request, id, "privacy-retry", {});
-  assert.deepEqual(await h.controller.retryRequest(h.request, id.toUpperCase(), "privacy-retry", {}), { ...retry, duplicate: true });
 });
 
 test("privacy retry shares tenant-before-operation lock order with create and cancellation",async()=>{

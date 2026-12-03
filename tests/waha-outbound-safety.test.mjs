@@ -101,7 +101,7 @@ test("tenant and platform control inputs are bounded and deterministic",()=>{
 
 test("WAHA connection policy mutations replay their durable receipt and re-wake accepted work",async()=>{
   const tenantId="10000000-0000-4000-8000-000000000001";
-  const connectionId="40000000-0000-4000-8000-0000000000ab";
+  const connectionId="40000000-0000-4000-8000-000000000001";
   const principal={subject:"operator",userId:"20000000-0000-4000-8000-000000000001",tenantId,email:"operator@example.test",displayName:"Operator",role:"tenant_admin"};
   const input={expectedVersion:1,enabled:true,inboundResponseOnly:true,allowHumanGroupWorkspaceInitiation:true,responseWindowSeconds:86_400,connectionCapacity:10,connectionRefillTokens:10,connectionRefillSeconds:60,numberCapacity:4,numberRefillTokens:4,numberRefillSeconds:60,minimumSpacingSeconds:2,reason:"Enable group workspace initiation"};
   const receipts=new Map();let updates=0;const wakes=[];
@@ -116,7 +116,7 @@ test("WAHA connection policy mutations replay their durable receipt and re-wake 
   }};
   const service=new WahaOutboundSafetyService({withTenant:async(actualTenant,operation)=>{assert.equal(actualTenant,tenantId);return operation(client)}},{wake:async actualTenant=>wakes.push(actualTenant)});
   assert.deepEqual(await service.changeConnectionPolicy(principal,connectionId,input,"policy-1","request-1"),{connection_id:connectionId,version:2,enabled:true,allow_human_group_workspace_initiation:true,duplicate:false});
-  assert.deepEqual(await service.changeConnectionPolicy(principal,connectionId.replace("ab","aB"),input,"policy-1","request-2"),{connection_id:connectionId,version:2,enabled:true,allow_human_group_workspace_initiation:true,duplicate:true});
+  assert.deepEqual(await service.changeConnectionPolicy(principal,connectionId,input,"policy-1","request-2"),{connection_id:connectionId,version:2,enabled:true,allow_human_group_workspace_initiation:true,duplicate:true});
   await assert.rejects(()=>service.changeConnectionPolicy(principal,connectionId,{...input,reason:"Different request"},"policy-1","request-3"),error=>error?.status===409);
   assert.equal(updates,1);
   assert.deepEqual(wakes,[tenantId,tenantId]);

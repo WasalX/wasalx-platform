@@ -1,4 +1,3 @@
-import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import {parseMetaPolicySelection} from '@wasalx/core/meta-billing-policy-contract';
 import { ConflictException, BadRequestException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
@@ -8,19 +7,15 @@ import { metaBillingDiagnosticProofCurrent, type MetaBillingDiagnosticBinding } 
 /** Declared customer responsibility is independent of observed payment readiness. */
 export async function requestMetaCustomerPolicy(client:PoolClient, input:{tenantId:string;connectionId:string;userId:string;
   idempotencyKey:string;expectedRevision:number;requestId:string;binding:MetaBillingDiagnosticBinding;proof:unknown}) {
-  const {tenantId,binding}=input;
-  const connectionId = input.connectionId.toLowerCase();
+  const {tenantId,connectionId,binding}=input;
   const privacy=(await client.query<{clear:boolean}>(`SELECT pg_try_advisory_xact_lock_shared(hashtextextended('privacy:'||$1::text,0))
     AND NOT EXISTS(SELECT 1 FROM privacy_jobs WHERE tenant_id=$1::uuid AND job_type='DELETE' AND state IN('QUEUED','RUNNING','FAILED_RETRYABLE')) AS clear`,[tenantId])).rows[0];
   if(privacy?.clear!==true)throw new ConflictException("Payment settings are unavailable during privacy processing.");
   if (!metaBillingDiagnosticProofCurrent(binding,input.proof,{tenantId,connectionId}) || !binding.wabaId || !binding.providerSessionId || !binding.phoneNumberId)
     throw new ConflictException("Verify the Meta account connection before selecting payment responsibility.");
-  const [requestSha, legacySha] = uuidReplayDigests(
-    (connectionId) => createHash("sha256").update(JSON.stringify({connectionId,mode:"CUSTOMER",expectedRevision:input.expectedRevision})).digest("hex"),
-    input.connectionId,
-  );
+  const requestSha=createHash("sha256").update(JSON.stringify({connectionId,mode:"CUSTOMER",expectedRevision:input.expectedRevision})).digest("hex");
   const replay=(await client.query<{request_sha256:string}>("SELECT request_sha256 FROM meta_billing_policy_versions WHERE tenant_id=$1 AND idempotency_key=$2",[tenantId,input.idempotencyKey])).rows[0];
-  if(replay){if(replay.request_sha256!==requestSha&&replay.request_sha256!==legacySha)throw new ConflictException("Idempotency key was used for another request.");
+  if(replay){if(replay.request_sha256!==requestSha)throw new ConflictException("Idempotency key was used for another request.");
     const operation=(await client.query("SELECT * FROM connection_operations WHERE tenant_id=$1 AND idempotency_key=$2",[tenantId,input.idempotencyKey])).rows[0];
     if(!operation)throw new ConflictException("Payment request receipt is unavailable.");return{operation,duplicate:true};}
   const pending=await client.query("SELECT 1 FROM connection_operations WHERE tenant_id=$1 AND connection_id=$2 AND state IN('STAGED','QUEUED','RUNNING','FAILED_RETRYABLE') LIMIT 1",[tenantId,connectionId]);

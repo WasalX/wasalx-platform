@@ -1,4 +1,3 @@
-import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import { assertMetaCredentialProof } from '@wasalx/core/meta-account-relation';
 import { approvedTicketTemplate } from '@wasalx/core/meta-template-continuity';
 import { assertDirectNativeBarrier } from '@wasalx/core/direct-keep-open';
@@ -35,7 +34,7 @@ export type QueuedOutboundAttachment=
   |{source:"WORKSPACE";uploadId:string;storeId:number;uploadCacheId:string;sourceStoreId:number;filename:string;mimeType:string;byteSize:number};
 export type QueueOutboundInput={tenantId:string;connectionId:string;groupBindingId:string|null;workspaceGroupId:string|null;
   botConversationId:string|null;externalChatId:string|null;ticketId:string|null;articleId:string|null;body:string;contentType:string;
-  replyToMessageId:string|null;idempotencyKey:string;requestSha256:string;legacyRequestSha256?:string;agentDisplayName:string|null;agentPrefixSnapshot:string|null;
+  replyToMessageId:string|null;idempotencyKey:string;requestSha256:string;agentDisplayName:string|null;agentPrefixSnapshot:string|null;
   agentIdentityPlacementSnapshot:"HEADER"|"FOOTER"|"OFF"|null;
   deliveryOrigin:"TICKET"|"GROUP_WORKSPACE";directOrigin:"HUMAN"|null;attachments:QueuedOutboundAttachment[];mentions:string[];
   quoteGroupId?:string;replyToArticleId?:string;directOwnershipEpoch?:number;metaRoutingEpoch?:number;metaRoutingSourceEventId?:string;
@@ -474,14 +473,12 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
         ? cleanText(route.agent_prefix,80,"Agent prefix")
         : null;
       const agentIdentityPlacementSnapshot=input.agentDisplayName?route.agent_identity_placement:null;
-      const [requestSha256, legacyRequestSha256] = uuidReplayDigests(
-        (connectionId) => outboundFingerprint({ ...input, connectionId }), input.connectionId,
-      );
+      const requestSha256=outboundFingerprint(input);
       const queued=await queueOutboundParts(client,{tenantId:claims.tenantId,connectionId:route.connection_id,
         groupBindingId:route.binding_id,workspaceGroupId:route.group_workspace_group_id,botConversationId:route.bot_conversation_id,
         externalChatId:route.external_chat_id,ticketId:input.ticketId,articleId:input.articleId,body:input.body,
         contentType:input.contentType,replyToMessageId:input.replyToMessageId,idempotencyKey:input.idempotencyKey,
-        requestSha256,legacyRequestSha256,agentDisplayName:input.agentDisplayName,agentPrefixSnapshot,agentIdentityPlacementSnapshot,deliveryOrigin:"TICKET",
+        requestSha256,agentDisplayName:input.agentDisplayName,agentPrefixSnapshot,agentIdentityPlacementSnapshot,deliveryOrigin:"TICKET",
         directOrigin:route.bot_conversation_id?"HUMAN":null,directOwnershipEpoch,metaRoutingEpoch:admitted?.routingEpoch,metaRoutingSourceEventId:admitted?.routingSourceEventId,mentions:[],
         ...(!route.bot_conversation_id||input.replyToArticleId||input.replyToMessageId?{quoteGroupId:input.groupId}:{}),
         ...(input.replyToArticleId?{replyToArticleId:input.replyToArticleId}:{}),
@@ -518,16 +515,13 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
       ||parameters.some(value=>typeof value!=="string"||value!==value.trim()||!value||[...value].length>1024||hasControl(value))
       ||Buffer.byteLength(JSON.stringify(parameters))>12_000)throw new BadRequestException("Invalid ticket template selection");
     const idempotencyKey=ticketTemplateKey(claims,input.ticketId,token);
-    const [requestSha256, legacyRequestSha256] = uuidReplayDigests(
-      (connectionId) => createHash("sha256").update(JSON.stringify([connectionId,input.groupId,id,sha256,parameters])).digest("hex"),
-      input.connectionId,
-    );
+    const requestSha256=createHash("sha256").update(JSON.stringify([input.connectionId,input.groupId,id,sha256,parameters])).digest("hex");
     const result=await this.database.withTenant(claims.tenantId,async client=>{
       await lockTicketCommand(client,{tenantId:claims.tenantId,ticketId:input.ticketId,instanceId:claims.instanceId});
       const context=await this.ticketTemplateContext(client,claims,input);
       const queueInput:QueueOutboundInput={tenantId:claims.tenantId,connectionId:input.connectionId,
         groupBindingId:null,workspaceGroupId:null,botConversationId:context.id,externalChatId:input.groupId,
-        ticketId:input.ticketId,articleId:null,body:"",contentType:"text/plain",replyToMessageId:null,idempotencyKey,requestSha256,legacyRequestSha256,
+        ticketId:input.ticketId,articleId:null,body:"",contentType:"text/plain",replyToMessageId:null,idempotencyKey,requestSha256,
         agentDisplayName:null,agentPrefixSnapshot:null,agentIdentityPlacementSnapshot:"OFF",deliveryOrigin:"TICKET",directOrigin:"HUMAN",
         directOwnershipEpoch:Number(context.human_ownership_epoch),attachments:[],mentions:[]};
       const accepted=await acceptedOutboundParts(client,queueInput);
@@ -978,7 +972,7 @@ async function acceptedOutboundParts(client:PoolClient,input:QueueOutboundInput)
     [input.tenantId,input.idempotencyKey],
   )).rows[0];
   if(!existing)return null;
-  if(existing.request_sha256!==input.requestSha256&&existing.request_sha256!==input.legacyRequestSha256)throw new ConflictException(`Idempotency key was already used for a different outbound ${input.deliveryOrigin==="TICKET"?"article":"message"}`);
+  if(existing.request_sha256!==input.requestSha256)throw new ConflictException(`Idempotency key was already used for a different outbound ${input.deliveryOrigin==="TICKET"?"article":"message"}`);
   Reflect.deleteProperty(existing,"request_sha256");
   if(!existing.media_filename){Reflect.deleteProperty(existing,"media_filename");Reflect.deleteProperty(existing,"media_mime_type");Reflect.deleteProperty(existing,"media_available")}
   return{...existing,duplicate:true};
