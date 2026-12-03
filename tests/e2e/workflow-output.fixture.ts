@@ -10,8 +10,13 @@ const clock = new Date("2026-11-29T00:00:00.000Z");
 async function expectFlowAudit(page: Page, action: string, id: string) {
   const response = await page.request.get("/api/audit");
   expect(response.ok()).toBe(true);
-  const entries = (await response.json()) as { action: string; target: string }[];
-  expect(entries.filter((row) => row.action === action && row.target === id)).toHaveLength(1);
+  const entries = (await response.json()) as {
+    action: string;
+    target: string;
+  }[];
+  expect(
+    entries.filter((row) => row.action === action && row.target === id),
+  ).toHaveLength(1);
 }
 
 export function registerWorkflowOutputJourneys(
@@ -31,12 +36,16 @@ export function registerWorkflowOutputJourneys(
         await page.clock.setFixedTime(clock);
         await keepOpenPolicyJourney(page, testInfo, locale);
 
-        const response = await page.request.get("/api/bot-flows/catalog?limit=25");
+        const response = await page.request.get(
+          "/api/bot-flows/catalog?limit=25",
+        );
         expect(response.ok()).toBe(true);
         const { items } = (await response.json()) as {
           items: { name: string; flow_version_id: string; version: number }[];
         };
-        const versions = items.filter((item) => item.name === "Keep-open ar desktop");
+        const versions = items.filter(
+          (item) => item.name === "Keep-open ar desktop",
+        );
         expect(versions.map((item) => item.version).sort()).toEqual([1, 2, 3]);
         for (const version of versions) {
           await expectFlowAudit(
@@ -92,22 +101,35 @@ export function registerWorkflowOutputJourneys(
     });
 
     await open(page, "automation");
-    await page.getByRole("button", { name: t("bot.flows.new"), exact: true }).click();
+    await page
+      .getByRole("button", { name: t("bot.flows.new"), exact: true })
+      .click();
     const editor = page.locator("form.bot-flow-editor");
     const name = `Workflow media ${locale} ${testInfo.project.name}`;
     await editor.getByLabel(t("bot.editor.name"), { exact: true }).fill(name);
-    await editor.getByLabel(t("bot.editor.newStepType"), { exact: true }).selectOption("send_media");
-    await editor.getByRole("button", { name: t("bot.editor.addStep"), exact: true }).click();
+    await editor
+      .getByLabel(t("bot.editor.newStepType"), { exact: true })
+      .selectOption("send_media");
+    await editor
+      .getByRole("button", { name: t("bot.editor.addStep"), exact: true })
+      .click();
     const media = editor.locator(".bot-node-card").filter({
       has: page.getByLabel(t("bot.media.file"), { exact: true }),
     });
-    const mediaNodeId = (await media.getAttribute("id"))!.replace(/^bot-node-/u, "");
-    await editor.locator("#bot-node-location select[id$='-next']").selectOption(mediaNodeId);
+    const mediaNodeId = (await media.getAttribute("id"))!.replace(
+      /^bot-node-/u,
+      "",
+    );
+    await editor
+      .locator("#bot-node-location select[id$='-next']")
+      .selectOption(mediaNodeId);
     await media.locator("select[id$='-next']").selectOption("handoff");
     const picker = media.getByLabel(t("bot.media.file"), { exact: true });
     const upload = media.getByLabel(t("bot.media.upload"), { exact: true });
     const invalid = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === path && response.request().method() === "POST",
+      (response) =>
+        new URL(response.url()).pathname === path &&
+        response.request().method() === "POST",
     );
     expectFailure(page, path, 400);
     await upload.setInputFiles({
@@ -120,13 +142,19 @@ export function registerWorkflowOutputJourneys(
     await expect(picker).toHaveValue("");
     expect(stored).toBe(false);
 
-    await upload.setInputFiles({ name: asset.filename, mimeType: asset.mime_type, buffer: png });
+    await upload.setInputFiles({
+      name: asset.filename,
+      mimeType: asset.mime_type,
+      buffer: png,
+    });
     await expect(picker).toHaveValue(asset.id);
     await expect(picker.locator("option:checked")).toHaveText(asset.filename);
     await expect(media.getByRole("alert")).toHaveCount(0);
     expect(readbacks).toContainEqual([asset.id]);
 
-    await editor.getByRole("button", { name: t("bot.editor.save"), exact: true }).click();
+    await editor
+      .getByRole("button", { name: t("bot.editor.save"), exact: true })
+      .click();
     await expect(editor).toHaveCount(0);
     const catalog = await page.request.get("/api/bot-flows/catalog?limit=25");
     expect(catalog.ok()).toBe(true);
@@ -143,7 +171,12 @@ export function registerWorkflowOutputJourneys(
       definition: {
         name,
         nodes: expect.arrayContaining([
-          expect.objectContaining({ id: mediaNodeId, type: "send_media", assetId: asset.id, next: "handoff" }),
+          expect.objectContaining({
+            id: mediaNodeId,
+            type: "send_media",
+            assetId: asset.id,
+            next: "handoff",
+          }),
           expect.objectContaining({ id: "location", next: mediaNodeId }),
         ]),
       },
@@ -151,10 +184,18 @@ export function registerWorkflowOutputJourneys(
     await expectFlowAudit(page, "bot_flow.created", id);
 
     await open(page, "automation");
-    await page.locator(".bot-version-list button").filter({ hasText: name }).click();
-    await page.locator(".bot-flow-detail").getByRole("button", { name: t("bot.flow.clone"), exact: true }).click();
+    await page
+      .locator(".bot-version-list button")
+      .filter({ hasText: name })
+      .click();
+    await page
+      .locator(".bot-flow-detail")
+      .getByRole("button", { name: t("bot.flow.clone"), exact: true })
+      .click();
     await expect(picker).toHaveValue(asset.id);
     await expect(picker.locator("option:checked")).toHaveText(asset.filename);
-    await editor.getByRole("button", { name: t("bot.editor.close"), exact: true }).click();
+    await editor
+      .getByRole("button", { name: t("bot.editor.close"), exact: true })
+      .click();
   });
 }
