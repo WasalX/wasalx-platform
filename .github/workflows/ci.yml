@@ -1222,7 +1222,7 @@ jobs:
 
   pr-image-results:
     name: PR image results
-    if: always() && github.event_name == 'pull_request'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     needs: pr-images
     runs-on: ubuntu-slim
     timeout-minutes: 1

@@ -2925,7 +2925,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(imageBuilder.with.cleanup, false);
   assert.equal(images["continue-on-error"], undefined);
   assert.equal(prImages["continue-on-error"], undefined);
-  assert.equal(report.if, "always() && github.event_name == 'pull_request'");
+  assert.equal(report.if, "${{ !cancelled() && github.event_name == 'pull_request' }}");
   assert.equal(report.needs, "pr-images");
   assert.equal(report.steps[0].env.IMAGES, "${{ needs.pr-images.result }}");
   assert.equal(gate.steps[0].env.IMAGES, "${{ github.event_name == 'pull_request' && needs.pr-images.result || needs.images.result }}");
