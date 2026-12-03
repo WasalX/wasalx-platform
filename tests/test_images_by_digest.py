@@ -1113,7 +1113,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
     def test_mirror_publication_uses_active_and_staged_compose_pins(self):
         compose = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())
         row = compose[mirrors.INVENTORY]["minio"]
-        staged = "quay.io/minio/minio:next@sha256:" + "a" * 64
+        staged = f"{row['fallback']}:next@sha256:" + "a" * 64
         row["staged"] = staged
         with (tempfile.TemporaryDirectory() as directory, patch.object(mirrors, "publish") as publish,
               patch.object(sys, "argv", ["installer-mirror-images.py", "publish"])):
@@ -1122,33 +1122,57 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             with patch.object(mirrors, "COMPOSE", path):
                 mirrors.main()
 
-        active_digest = compose["services"]["minio"]["image"].split("@")[1]
-        client_digest = compose["services"]["minio-bootstrap"]["image"].split("@")[1]
+        active = compose["services"]["minio"]["image"]
+        client = compose["services"]["minio-bootstrap"]["image"]
         self.assertEqual(publish.call_args_list, [
-            mock.call(f"quay.io/minio/minio@{active_digest}", f"{row['mirror']}@{active_digest}", row["fallback"]),
-            mock.call(staged.replace(":next@", "@"), f"{row['mirror']}@sha256:" + "a" * 64, row["fallback"]),
-            mock.call(f"quay.io/minio/mc@{client_digest}", f"ghcr.io/wasalx/mc@{client_digest}", "ghcr.io/netvark/mc"),
+            mock.call(active, active, row["fallback"]),
+            mock.call(staged.replace(":next@", "@"), f"{row['mirror']}@sha256:" + "a" * 64),
+            mock.call(client, client, "ghcr.io/netvark/mc"),
         ])
+
+    def test_mirror_activation_accepts_unchanged_digests_from_configured_mirrors(self):
+        candidate = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())
+        base = copy.deepcopy(candidate)
+        active_references = []
+        for service in candidate[mirrors.INVENTORY]:
+            active = candidate["services"][service]["image"]
+            base["services"][service]["image"] = active.replace("ghcr.io/wasalx/", "quay.io/minio/")
+            active_references.append(active)
+        rows = list(mirrors.inventory(candidate))
+        with patch.object(mirrors, "verify_manifest") as verify:
+            mirrors.verify_active(rows, base)
+            self.assertEqual(verify.call_args_list, [
+                mock.call(active, timeout=4, delays=(1, 2)) for active in active_references
+            ])
+
+        base[mirrors.INVENTORY]["minio"]["mirror"] = "ghcr.io/wasalx/other-minio"
+        with patch.object(mirrors, "verify_manifest") as verify:
+            with self.assertRaisesRegex(ValueError, "stage this exact digest"):
+                mirrors.verify_active(rows, base)
+            verify.assert_not_called()
 
     def test_mirror_activation_requires_base_staging_and_matching_public_bytes(self):
         base = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())
         candidate = copy.deepcopy(base)
         manifest = b'{"schemaVersion":2,"layers":[]}'
         digest = images.sha256(manifest)
-        staged = f"quay.io/minio/minio:next@{digest}"
-        candidate["services"]["minio"]["image"] = staged
+        staged = f"{base[mirrors.INVENTORY]['minio']['fallback']}:next@{digest}"
+        reference = f"ghcr.io/wasalx/minio@{digest}"
+        candidate["services"]["minio"]["image"] = reference
         rows = list(mirrors.inventory(candidate))
-        inspect = ("docker", "buildx", "imagetools", "inspect", "--raw", f"ghcr.io/wasalx/minio@{digest}")
+        inspect = ("docker", "buildx", "imagetools", "inspect", "--raw", reference)
 
         with patch.object(subprocess, "run") as run:
-            with self.assertRaisesRegex(ValueError, "stage this exact reference"):
+            with self.assertRaisesRegex(ValueError, "stage this exact digest"):
                 mirrors.verify_active(rows, base)
             run.assert_not_called()
 
         base[mirrors.INVENTORY]["minio"]["staged"] = staged
         with patch.object(mirrors, "verify_manifest") as verify:
             mirrors.verify_active(rows, base)
-            self.assertEqual(verify.call_args_list, [mock.call(row[3], timeout=4, delays=(1, 2)) for row in rows])
+            self.assertEqual(verify.call_args_list, [
+                mock.call(active, timeout=4, delays=(1, 2)) for _, active, _, _ in rows
+            ])
 
         for response, error in [
             (subprocess.CalledProcessError(1, inspect, stderr=b"manifest unknown"), subprocess.CalledProcessError),
@@ -1165,10 +1189,9 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
     def test_active_mirror_retries_transient_registry_errors_within_budget(self):
         manifest = b'{"schemaVersion":2,"layers":[]}'
         digest = images.sha256(manifest)
-        source = f"quay.io/minio/minio@{digest}"
         repository = "ghcr.io/wasalx/minio"
         compose = {
-            "services": {"minio": {"image": source}},
+            "services": {"minio": {"image": f"{repository}@{digest}"}},
             mirrors.INVENTORY: {"minio": {"mirror": repository, "fallback": "ghcr.io/netvark/minio", "staged": None}},
         }
         rows = list(mirrors.inventory(compose))
@@ -1216,6 +1239,34 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         with (patch.object(subprocess, "run", return_value=subprocess.CompletedProcess((), 0, stdout=b"wrong")),
               self.assertRaisesRegex(ValueError, "Digest mismatch")):
             mirrors.publish(source, mirror, fallback)
+
+    def test_active_mirror_republishes_from_fallback_only_when_missing(self):
+        manifest = b'{"schemaVersion":2,"layers":[]}'
+        digest = images.sha256(manifest)
+        repository = "ghcr.io/wasalx/mc"
+        mirror = f"{repository}@{digest}"
+        fallback = "ghcr.io/netvark/mc"
+        fallback_reference = f"{fallback}@{digest}"
+        inspect = ("docker", "buildx", "imagetools", "inspect", "--raw")
+        inspect_mirror = (*inspect, mirror)
+        create_from_fallback = [
+            "docker", "buildx", "imagetools", "create", "--prefer-index=false",
+            "--tag", f"{repository}:sha256-{digest[7:]}", fallback_reference,
+        ]
+        available = subprocess.CompletedProcess((), 0, stdout=manifest)
+        missing = subprocess.CalledProcessError(1, inspect_mirror, stderr=b"manifest unknown")
+
+        with patch.object(subprocess, "run", return_value=available) as run:
+            mirrors.publish(mirror, mirror, fallback)
+        self.assertEqual([call.args[0] for call in run.call_args_list], [inspect_mirror, inspect_mirror])
+
+        with (patch.object(subprocess, "run", side_effect=[missing, available, available, available]) as run,
+              redirect_stderr(io.StringIO()) as logs):
+            mirrors.publish(mirror, mirror, fallback)
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            inspect_mirror, (*inspect, fallback_reference), create_from_fallback, inspect_mirror,
+        ])
+        self.assertIn(f"Could not use {mirror}. Trying the same digest from {fallback}.", logs.getvalue())
 
     def test_publication_pushes_only_the_commit_tag_and_uses_the_signing_identity(self):
         commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64
