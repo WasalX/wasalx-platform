@@ -25,10 +25,6 @@ env:
 
 jobs:
   changes:
-    concurrency:
-      group: wasalx-slot-01
-      cancel-in-progress: false
-      queue: max
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -236,10 +232,6 @@ jobs:
           fi
 
   workflow-lint:
-    concurrency:
-      group: wasalx-slot-01
-      cancel-in-progress: false
-      queue: max
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -320,10 +312,6 @@ jobs:
           echo 'Workflow lint passed with zero findings.'
 
   storybook:
-    concurrency:
-      group: wasalx-slot-04
-      cancel-in-progress: false
-      queue: max
     needs: changes
     if: >-
       ${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' ||
@@ -373,10 +361,6 @@ jobs:
     uses: ./.github/workflows/privacy.yml
 
   dependency-review:
-    concurrency:
-      group: wasalx-slot-01
-      cancel-in-progress: false
-      queue: max
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -386,10 +370,6 @@ jobs:
           fail-on-severity: high
 
   dev-install-dryrun:
-    concurrency:
-      group: wasalx-slot-05
-      cancel-in-progress: false
-      queue: max
     needs: changes
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false' }}
     runs-on: ubuntu-24.04
@@ -422,10 +402,6 @@ jobs:
         run: python3 -I -B scripts/dev-install/test_dryrun.py --container
 
   typescript-comparison:
-    concurrency:
-      group: wasalx-slot-06
-      cancel-in-progress: false
-      queue: max
     needs: changes
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.typescript-comparison != 'false' }}
     name: TypeScript comparison
@@ -498,10 +474,6 @@ jobs:
           node scripts/test-unit.mjs
 
   checks:
-    concurrency:
-      group: wasalx-slot-${{ fromJSON('["04","05","06","07","08"]')[strategy.job-index] || '08' }}
-      cancel-in-progress: false
-      queue: max
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -689,10 +661,6 @@ jobs:
         run: node scripts/hosted-ci.mjs unit "$SHARD" 2
 
   full-unit:
-    concurrency:
-      group: wasalx-slot-${{ fromJSON('["07","08"]')[strategy.job-index] || '08' }}
-      cancel-in-progress: false
-      queue: max
     if: github.event_name == 'workflow_dispatch'
     name: Full ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -704,10 +672,6 @@ jobs:
     steps: *check-steps
 
   seed-caches:
-    concurrency:
-      group: wasalx-slot-07
-      cancel-in-progress: false
-      queue: max
     if: &main-cache-seed github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     # A cache seed failure must leave a successful publication usable.
     continue-on-error: true
@@ -795,10 +759,6 @@ jobs:
           seed: 'true'
 
   seed-zammad-cache:
-    concurrency:
-      group: wasalx-slot-08
-      cancel-in-progress: false
-      queue: max
     if: *main-cache-seed
     continue-on-error: true
     runs-on: ubuntu-24.04
@@ -837,10 +797,6 @@ jobs:
           seed: 'true'
 
   integration:
-    concurrency:
-      group: wasalx-slot-${{ fromJSON('["06","07","08","09"]')[strategy.job-index] || '09' }}
-      cancel-in-progress: false
-      queue: max
     needs: changes
     if: >-
       ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
@@ -908,10 +864,6 @@ jobs:
           retention-days: 7
 
   portal-browser-build:
-    concurrency:
-      group: wasalx-slot-03
-      cancel-in-progress: false
-      queue: max
     needs: changes
     if: >-
       ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' ||
@@ -937,10 +889,6 @@ jobs:
           retention-days: 1
 
   portal-integration:
-    concurrency:
-      group: wasalx-slot-09
-      cancel-in-progress: false
-      queue: max
     needs: [changes, portal-browser-build]
     if: >-
       ${{ !cancelled() && needs.portal-browser-build.result == 'success' &&
@@ -1006,10 +954,6 @@ jobs:
           tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
 
   application-e2e:
-    concurrency:
-      group: wasalx-slot-${{ fromJSON('["04","05","06","07","08","09","04","05","06","07","08","09"]')[strategy.job-index] || '09' }}
-      cancel-in-progress: false
-      queue: max
     needs: [changes, portal-browser-build]
     if: &application-e2e-needed >-
       ${{ !cancelled() && needs.portal-browser-build.result == 'success' &&
@@ -1079,10 +1023,6 @@ jobs:
           retention-days: 7
 
   platform-operator-e2e:
-    concurrency:
-      group: wasalx-slot-${{ fromJSON('["08","09"]')[strategy.job-index] || '09' }}
-      cancel-in-progress: false
-      queue: max
     needs: [changes, portal-browser-build]
     if: *application-e2e-needed
     name: Platform Operator E2E (${{ matrix.locale }})
@@ -1121,10 +1061,6 @@ jobs:
           retention-days: 7
 
   keycloak-identity:
-    concurrency:
-      group: wasalx-slot-02
-      cancel-in-progress: false
-      queue: max
     needs: changes
     if: >-
       ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' ||
@@ -1147,10 +1083,6 @@ jobs:
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
 
   integration-coverage:
-    concurrency:
-      group: wasalx-slot-02
-      cancel-in-progress: false
-      queue: max
     needs: integration
     if: ${{ !cancelled() && needs.integration.result != 'skipped' }}
     runs-on: ubuntu-slim
@@ -1178,10 +1110,6 @@ jobs:
         run: node scripts/postgres-scenario-registry.mjs postgres-scenarios
 
   infra-validate:
-    concurrency:
-      group: wasalx-slot-03
-      cancel-in-progress: false
-      queue: max
     needs: changes
     if: >-
       ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
@@ -1206,10 +1134,6 @@ jobs:
         run: bash scripts/validate-infra.sh --terraform-test-only
 
   images:
-    concurrency: &image-slots
-      group: wasalx-slot-${{ fromJSON('["02","03","04","05","06","07","08","09","02","03","04","05","06","07","08","09","02","03","04","05","06"]')[strategy.job-index] || '06' }}
-      cancel-in-progress: false
-      queue: max
     needs: [changes]
     if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.outputs.images == 'true' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
@@ -1273,7 +1197,6 @@ jobs:
           if-no-files-found: error
 
   pr-images:
-    concurrency: *image-slots
     needs: [changes]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
@@ -1286,10 +1209,6 @@ jobs:
     steps: *image-steps
 
   pr-image-results:
-    concurrency:
-      group: wasalx-slot-01
-      cancel-in-progress: false
-      queue: max
     name: PR image results
     if: always() && github.event_name == 'pull_request'
     needs: pr-images
@@ -1308,10 +1227,6 @@ jobs:
           esac
 
   installer-portal:
-    concurrency:
-      group: wasalx-slot-04
-      cancel-in-progress: false
-      queue: max
     name: Build portal with the installer
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.installer-portal == 'true' }}
@@ -1363,10 +1278,6 @@ jobs:
     uses: ./.github/workflows/zammad-compatibility.yml
 
   ci-gate:
-    concurrency:
-      group: wasalx-slot-01
-      cancel-in-progress: false
-      queue: max
     if: always()
     needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, installer-portal, integration, portal-integration, application-e2e, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility, publish]
     runs-on: ubuntu-slim
