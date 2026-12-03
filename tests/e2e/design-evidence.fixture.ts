@@ -35,6 +35,9 @@ export async function captureTenantDesign(
   open: (page: Page, view: string) => Promise<void>,
 ) {
   const messages = getMessages(locale);
+  const groupName = "Riyadh \u00b7 Last mile";
+  const pausedGroupName = "VIP customers";
+  const pausedRow = page.getByRole("row").filter({ has: page.getByText(pausedGroupName, { exact: true }) });
   const ready = {
     inbox: page.getByRole("heading", {
       name: messages["inbox.empty"],
@@ -46,7 +49,7 @@ export async function captureTenantDesign(
       exact: true,
     }),
     groups: page.getByRole("row").filter({
-      has: page.getByText("Riyadh \u00b7 Last mile", { exact: true }),
+      has: page.getByText(groupName, { exact: true }),
     }),
   };
   await open(page, "overview");
@@ -123,6 +126,53 @@ export async function captureTenantDesign(
       }
       if (view === "groups") {
         const table = page.locator(".table-scroll").filter({ has: ready.groups });
+        const selectVisible = messages["tenant.group.selection.selectVisible"];
+        const selectLabel = table.locator("thead label").getByText(selectVisible, { exact: true });
+        const toggle = ready.groups.getByRole("button", {
+          name: messages["tenant.group.pauseNamed"].replace("{name}", groupName),
+          exact: true,
+        });
+        await expect(toggle).toHaveAttribute("aria-pressed", "true");
+        const bulkCheckbox = table.getByRole("checkbox", { name: selectVisible, exact: true });
+        const rowCheckbox = ready.groups.getByRole("checkbox", {
+          name: messages["tenant.group.selection.selectNamed"].replace("{name}", groupName),
+          exact: true,
+        });
+        await expect(bulkCheckbox).not.toBeChecked();
+        const minimumTarget = testInfo.project.name === "mobile-390" ? 44 : 24;
+        for (const checkbox of [bulkCheckbox, rowCheckbox]) {
+          const label = checkbox.locator("xpath=ancestor::label[1]");
+          await expect(label).toBeVisible();
+          const box = (await label.boundingBox())!;
+          expect(box.width).toBeGreaterThanOrEqual(minimumTarget);
+          expect(box.height).toBeGreaterThanOrEqual(minimumTarget);
+        }
+        const cellCaption = (button: Locator) =>
+          button.evaluate((element) => getComputedStyle(element.closest("td")!, "::before").content);
+        const caption = await cellCaption(toggle);
+        if (testInfo.project.name === "mobile-390") {
+          expect.soft(caption).toContain(messages["tenant.groups.activated"]);
+          const pausedToggle = pausedRow.getByRole("button", {
+            name: messages["tenant.group.activateNamed"].replace("{name}", pausedGroupName),
+            exact: true,
+          });
+          await expect(pausedToggle).toHaveAttribute("aria-pressed", "false");
+          const pausedCaption = await cellCaption(pausedToggle);
+          expect.soft(pausedCaption).toContain(messages["tenant.groups.paused"]);
+          await expect(selectLabel).toBeVisible();
+          await selectLabel.click();
+          const clearVisible = messages["tenant.group.selection.clearVisible"];
+          await expect(table.getByRole("checkbox", { name: clearVisible, exact: true })).toBeChecked();
+          await expect(rowCheckbox).toBeChecked();
+          const clearLabel = table.locator("thead label").getByText(clearVisible, { exact: true });
+          await clearLabel.click();
+          await expect(table.getByRole("checkbox", { name: selectVisible, exact: true })).not.toBeChecked();
+          await expect(rowCheckbox).not.toBeChecked();
+        } else {
+          expect(caption).toBe("none");
+          await expect(selectLabel).toBeHidden();
+          await expect(table.getByRole("columnheader", { name: messages["tenant.group.columns.active"], exact: true })).toBeVisible();
+        }
         // A chip is one pill that holds its whole label and stays inside its cell, at every width.
         const spilledChips = await table.locator(".tag").evaluateAll((tags) =>
           tags
@@ -259,6 +309,10 @@ export async function captureTenantDesign(
       }
       const screen = view === "overview" ? "shell" : view;
       await capture(`tenant-${screen}`);
+      if (view === "groups" && testInfo.project.name === "mobile-390") {
+        await pausedRow.scrollIntoViewIfNeeded();
+        await capture("tenant-groups-paused");
+      }
       if (view === "overview" && testInfo.project.name === "desktop") {
         const desktopViewport = page.viewportSize()!;
         await page.setViewportSize({ width: 390, height: 844 });
