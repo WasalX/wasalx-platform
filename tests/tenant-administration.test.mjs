@@ -435,6 +435,6 @@ test("portal tenant administration has full states, recovery, accessibility, and
   const controllerSource = await readFile(new URL("../services/control-api/src/tenant-administration.controller.ts", import.meta.url), "utf8");
   assert.match(controllerSource, /state IN \('PENDING','SENDING','FAILED_RETRYABLE'\)[\s\S]*FOR UPDATE/u);
   assert.doesNotMatch(controllerSource, /SET state='CANCELLED'[\s\S]{0,240}state IN \([^)]*'SENDING'/u);
-  assert.match(controllerSource, /canonicalHash\(\{ action: "RESEND", invitationId: id, expiresInDays, confirmUnknownDelivery \}\)/u);
+  assert.match(controllerSource, /canonicalHash\(\{ action: "RESEND", invitationId, expiresInDays, confirmUnknownDelivery \}\);\n\s*const legacyHash = digest\(id\);\n\s*id = id\.toLowerCase\(\);\n\s*const requestHash = digest\(id\);/u);
   assert.match(controllerSource, /INVITATION_DELIVERY_OUTCOME_UNKNOWN/u);
 });
