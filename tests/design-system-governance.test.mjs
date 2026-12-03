@@ -64,13 +64,15 @@ test("Dependabot groups Docker, Docker Compose and GitHub Actions version update
       },
       { "dependency-name": "jaegertracing/jaeger", "versions": [">=2.21.0"] },
       { "dependency-name": "prom/prometheus" },
-      { "dependency-name": "minio/minio" },
-      { "dependency-name": "minio/mc" },
       { "dependency-name": "devlikeapro/waha" },
       { "dependency-name": "wasalx/*" },
     ],
     groups: { "docker-compose-version-updates": { patterns: ["*"] } },
   }]);
+  const { services } = parse(await read("compose.full.yaml"));
+  // Dependabot matches Docker image names without the registry prefix.
+  assert.match(services.minio.image, /^ghcr\.io\/wasalx\/minio@sha256:[0-9a-f]{64}$/u);
+  assert.match(services["minio-bootstrap"].image, /^ghcr\.io\/wasalx\/mc@sha256:[0-9a-f]{64}$/u);
   assert.deepEqual(actions.map(update => update.directory), ["/"]);
   for (const [ecosystem, [update]] of [["docker", docker], ["github-actions", actions]]) {
     assert.deepEqual(update.groups, {
