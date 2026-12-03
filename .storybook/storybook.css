@@ -111,7 +111,8 @@ textarea {
 .wx-story-card > small,
 .wx-token-card > small {
   color: var(--wx-color-text-subtle);
-  font: var(--wx-weight-medium) var(--wx-font-size-1) / var(--wx-line-height-default) var(--wx-font-mono);
+  font: var(--wx-weight-medium) var(--wx-font-size-1) /
+    var(--wx-line-height-default) var(--wx-font-mono);
 }
 
 .wx-token-list {
@@ -130,7 +131,8 @@ textarea {
 .wx-token-row code {
   overflow: hidden;
   color: var(--wx-color-text-subtle);
-  font: var(--wx-weight-regular) var(--wx-font-size-1) / var(--wx-line-height-default) var(--wx-font-mono);
+  font: var(--wx-weight-regular) var(--wx-font-size-1) /
+    var(--wx-line-height-default) var(--wx-font-mono);
   text-overflow: ellipsis;
 }
 
@@ -207,6 +209,11 @@ textarea {
 
 @media (max-width: 48rem) {
   .wx-story-canvas,
-  .wx-story-inline-theme { padding: var(--wx-space-4); }
-  .wx-state-showcase { grid-template-columns: 1fr; }
+  .wx-story-inline-theme {
+    padding: var(--wx-space-4);
+  }
+
+  .wx-state-showcase {
+    grid-template-columns: 1fr;
+  }
 }

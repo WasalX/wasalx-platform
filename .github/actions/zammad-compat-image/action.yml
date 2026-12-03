@@ -19,7 +19,7 @@ runs:
           zammad-compat-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(
           '.github/actions/zammad-compat-image/action.yml', '.dockerignore', 'compose.full.yaml',
           'infra/docker/Dockerfile.zammad', 'infra/docker/full/zammad/**', 'scripts/*zammad*.mjs',
-          'tests/zammad-*.test.rb', 'zammad-addon.json') }}
+          'public/fonts/**', 'tests/zammad-*.test.rb', 'zammad-addon.json') }}
         restore-keys: zammad-compat-v1-${{ runner.os }}-${{ runner.arch }}-
     - if: inputs.seed != 'true' || steps.layers.outputs.cache-hit != 'true'
       uses: ./.github/actions/ci-buildx
