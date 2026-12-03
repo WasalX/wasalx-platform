@@ -10,15 +10,27 @@ import { expect } from "@playwright/test";
 export async function readStableLayout(page, measure) {
   let previous;
   let measurement;
-  await expect.poll(async () => {
-    await page.evaluate(async () => { await document.fonts.ready; });
-    measurement = await measure();
-    const fontsLoaded = await page.evaluate(() => document.fonts.status === "loaded");
-    const snapshot = fontsLoaded && measurement != null ? JSON.stringify(measurement) : undefined;
-    const settled = snapshot !== undefined && snapshot === previous;
-    previous = snapshot;
-    return settled;
-  }, { message: "Layout must settle before measuring" }).toBe(true);
+  await expect
+    .poll(
+      async () => {
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+        });
+        measurement = await measure();
+        const fontsLoaded = await page.evaluate(
+          () => document.fonts.status === "loaded",
+        );
+        const snapshot =
+          fontsLoaded && measurement != null
+            ? JSON.stringify(measurement)
+            : undefined;
+        const settled = snapshot !== undefined && snapshot === previous;
+        previous = snapshot;
+        return settled;
+      },
+      { message: "Layout must settle before measuring" },
+    )
+    .toBe(true);
   return measurement;
 }
 
@@ -32,7 +44,11 @@ export async function readyBoundingBox(target) {
  * @param {import("@playwright/test").Locator} target
  * @param {string} key
  */
-export async function pressWhenReady(target, key, { alreadyFocused = false } = {}) {
+export async function pressWhenReady(
+  target,
+  key,
+  { alreadyFocused = false } = {},
+) {
   await expect(target).toBeVisible();
   await expect(target).toBeEnabled();
   if (!alreadyFocused) await target.focus();
@@ -47,7 +63,9 @@ export async function pressWhenReady(target, key, { alreadyFocused = false } = {
 export async function axeOnReady(page, ...selectors) {
   const audit = new AxeBuilder({ page });
   for (const selector of selectors) {
-    await expect(page.locator(selector).filter({ visible: true }).first()).toBeVisible();
+    await expect(
+      page.locator(selector).filter({ visible: true }).first(),
+    ).toBeVisible();
     audit.include(selector);
   }
   return audit;

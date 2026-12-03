@@ -1,5 +1,4 @@
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
-import AxeBuilder from "@axe-core/playwright";
 import { createHash } from "node:crypto";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { expect, test } from "@playwright/test";
@@ -36,8 +35,7 @@ for (const storyId of visualStories) {
     expect(loadedFonts.families).toContain("Geist Sans");
     expect(loadedFonts.families).toContain("Geist Mono");
 
-    const accessibility = await new AxeBuilder({ page })
-      .include("#storybook-root")
+    const accessibility = await (await axeOnReady(page, "#storybook-root"))
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();
     const violationSummary = accessibility.violations.flatMap((violation) =>
@@ -79,8 +77,7 @@ test("platform operations story provides a keyboard-safe responsive browser lane
   const overflow = await root.evaluate((element) => element.scrollWidth - element.clientWidth);
   expect(overflow, "platform operations must not overflow the mobile viewport").toBeLessThanOrEqual(1);
 
-  const accessibility = await new AxeBuilder({ page })
-    .include("#storybook-root")
+  const accessibility = await (await axeOnReady(page, "#storybook-root"))
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .analyze();
   expect(accessibility.violations, JSON.stringify(accessibility.violations, null, 2)).toEqual([]);
