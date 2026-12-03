@@ -15,6 +15,7 @@ import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs"
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
+import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
@@ -116,6 +117,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     const workspacesA = await context.request.get(`${portalOrigin}/api/workspaces`);
     assert.equal(workspacesA.status(), 200);
     assert.equal(workspacesA.headers()["cache-control"], "private, no-store");
+    await assertWorkspacePicker(t, resources.browser, context, portalOrigin, tenantA, tenantB);
 
     await page.setViewportSize({width:390,height:844});
     await page.getByRole("button",{name:"Menu"}).click();
