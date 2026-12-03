@@ -20,6 +20,8 @@ x-container-security: &container-security
 services:
   postgres:
     image: postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
+    mem_limit: 1g
+    cpus: 2.0
     environment:
       POSTGRES_DB: wasalx
       POSTGRES_USER: wasalx
@@ -52,6 +54,8 @@ services:
 
   redis:
     image: redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    mem_limit: 1g
+    cpus: 0.5
     command: [redis-server, --appendonly, "yes", --save, "60", "1"]
     volumes: [redis-data:/data]
     healthcheck:
@@ -68,6 +72,8 @@ services:
       context: .
       dockerfile: Dockerfile.secret-sidecar
     image: wasalx/dev-secret-sidecar:local
+    mem_limit: 1g
+    cpus: 0.5
     environment:
       NODE_ENV: development
       DEV_SECRET_SIDECAR_READ_TOKEN: ${SECRET_SIDECAR_TOKEN:-local-sidecar-read-token-change-before-shared-use}
@@ -90,6 +96,8 @@ services:
   # job an existing development volume can retain obsolete scoped credentials.
   runtime-role-bootstrap:
     image: postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
+    mem_limit: 1g
+    cpus: 0.5
     command: [/bin/sh, /bootstrap/sync-runtime-roles.sh]
     environment:
       PGHOST: postgres
@@ -127,6 +135,8 @@ services:
       context: .
       dockerfile: Dockerfile.control-api
     image: wasalx/control-api:local
+    mem_limit: 1g
+    cpus: 0.5
     command: [migrate, --path, /app/migrations]
     environment:
       DATABASE_ADMIN_URL: postgresql://wasalx:${WASALX_ADMIN_PASSWORD:-wasalx-local-admin}@postgres:5432/wasalx
@@ -145,6 +155,8 @@ services:
       context: .
       dockerfile: Dockerfile.control-api
     image: wasalx/control-api:local
+    mem_limit: 1g
+    cpus: 2.0
     environment:
       <<: *app-environment
       PORT: "3001"
@@ -200,6 +212,8 @@ services:
       context: .
       dockerfile: Dockerfile.connector-worker
     image: wasalx/connector-worker:local
+    mem_limit: 1g
+    cpus: 1.0
     environment:
       <<: *app-environment
       DATABASE_URL: postgresql://wasalx_connector_worker_runtime:${WASALX_CONNECTOR_WORKER_DB_PASSWORD:-wasalx-local-connector-worker}@postgres:5432/wasalx
@@ -252,6 +266,14 @@ services:
       context: .
       dockerfile: Dockerfile.invitation-mailer
     image: wasalx/invitation-mailer:local
+    mem_limit: 1g
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8085/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 45s
+      start_period: 60s
+      retries: 3
     environment:
       NODE_ENV: development
       PORT: "8085"
@@ -279,6 +301,14 @@ services:
       context: .
       dockerfile: Dockerfile.identity-policy-activator
     image: wasalx/identity-policy-activator:local
+    mem_limit: 1g
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8086/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 3s
+      start_period: 15s
+      retries: 3
     environment:
       NODE_ENV: development
       PORT: "8086"
@@ -298,6 +328,8 @@ services:
       context: .
       dockerfile: Dockerfile.portal
     image: wasalx/portal:local
+    mem_limit: 1g
+    cpus: 2.0
     environment:
       NODE_ENV: production
       PORTAL_FIXTURE_ROLE: ${PORTAL_FIXTURE_ROLE:-}
