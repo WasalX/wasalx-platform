@@ -2420,7 +2420,7 @@ test("Chromium refuses wrong checksums before extracting cached or downloaded ar
   }
 });
 
-test("main pushes only publish and seed caches", async () => {
+test("main pushes gate publication and seed caches independently", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
@@ -2446,7 +2446,7 @@ test("main pushes only publish and seed caches", async () => {
     "installer-portal": "needs.changes.outputs.installer-portal == 'true'",
   };
   for (const [id, job] of Object.entries(jobs)) {
-    if (pushJobs.includes(id)) continue;
+    if (pushJobs.includes(id) || id === "ci-gate") continue;
     assert.doesNotMatch(job.if, /github\.event_name == 'push'/u, id);
     if (dependencyGuards[id]) assert(job.if.includes(dependencyGuards[id]), id);
     else assert.match(job.if, /github\.event_name (?:!= 'push'|== '(?:pull_request|merge_group|workflow_dispatch)')/u, id);
@@ -2457,7 +2457,20 @@ test("main pushes only publish and seed caches", async () => {
   assert.equal(seed["continue-on-error"], true);
   assert.equal(seed.needs, undefined);
   assert.equal(jobs.publish.needs, undefined);
-  assert(!jobs["ci-gate"].needs.includes("seed-caches"));
+  const gate = jobs["ci-gate"];
+  assert(gate.needs.includes("publish"));
+  assert(!gate.needs.includes("seed-caches"));
+  assert.equal(gate.steps[0].env.PUBLICATION, "${{ needs.publish.result }}");
+  for (const expected of ["true", "false", ""]) {
+    for (const publication of ["success", "failure", "cancelled", "skipped", ""]) {
+      const result = runWorkflowScript(gate.steps[0].run, {
+        EVENT: "push", PUBLICATION_EXPECTED: expected, PUBLICATION: publication,
+      });
+      const passed = expected === "true" && publication === "success" ||
+        expected === "false" && publication === "skipped";
+      assert.equal(result.status, passed ? 0 : 1, `${expected}/${publication}: ${result.stderr}`);
+    }
+  }
   const imageSeed = jobs["seed-zammad-cache"];
   assert.equal(imageSeed.if, mainPush);
   assert.equal(imageSeed["continue-on-error"], true);
@@ -2642,7 +2655,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const branch = parse(await read(".github/workflows/branch-image.yml")).jobs;
   const { images, "pr-images": prImages, "pr-image-results": report, "ci-gate": gate, publish } = jobs;
-  assert.equal(gate.if, "always() && github.event_name != 'push'");
+  assert.equal(gate.if, "always()");
   assert(gate.needs.includes("images"));
   assert(gate.needs.includes("pr-images"));
   assert(!gate.needs.includes("pr-image-results"));
