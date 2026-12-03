@@ -62,7 +62,7 @@ async function main() {
   const files = mode === "collection" ? collectionFiles(tracked) : inventory(tracked);
   assert(files.every(file => file.startsWith("tests/") && !file.includes("..")));
   if (mode === "unit") {
-    const { files: candidates, reason } = process.env.GITHUB_EVENT_NAME === "pull_request"
+    const { files: candidates, reason } = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.CI_FULL_SUITE !== "true"
       ? (await import("./affected-unit-tests.mjs")).selectUnitFiles(unitFiles)
       : { files: unitFiles, reason: "full suite for this event" };
     assert(candidates.length > 0, "Empty unit selection");
