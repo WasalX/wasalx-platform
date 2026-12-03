@@ -200,7 +200,7 @@ function runWorkflowScript(script, env, cwd) {
   });
 }
 
-test("tracked tests belong to a named CI runner or the test allowlist", async () => {
+test("tracked tests belong to a named CI runner or the test allowlist", async (t) => {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "tests", "infra/terraform/tests", "scripts", ".github/workflows",
     ":(glob)**/*.test.*", ":(glob)**/*.rb", ":(glob)**/*.py", ":(glob)**/*.bats",
     ":(glob)**/test_*.sh", ":(glob)**/test-*.sh", ":(glob)**/*_test.sh", ":(glob)**/*-test.sh"], {
@@ -267,14 +267,20 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
   const applicationMatrix = jobs["application-e2e"].strategy.matrix;
   const ownerSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_owner");
   const adminSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_admin,supervisor");
+  const ownerPlans = [];
   const fixtureSpecs = new Map(applicationMatrix.locale.map(locale => {
     const argv = ["pnpm", "test:e2e"];
     const env = { WASALX_E2E_LOCALES: locale, WASALX_E2E_ROLES: "tenant_owner",
       WASALX_E2E_PLATFORM_URL: "", WASALX_E2E_OWNER_PART: "" };
     const cases = discoverBrowserCases({ argv, env });
-    const splitCases = ownerSuites.flatMap(suite => discoverBrowserCases({
-      argv, env: { ...env, WASALX_E2E_OWNER_PART: suite.owner_part },
-    }));
+    const splitCases = ownerSuites.flatMap(suite => {
+      const cases = discoverBrowserCases({
+        argv, env: { ...env, WASALX_E2E_OWNER_PART: suite.owner_part,
+          PWTEST_SHARD_WEIGHTS: suite.shard_weights ?? "" },
+      }, suite.shard);
+      ownerPlans.push({ locale, suite, cases });
+      return cases;
+    });
     assert.deepEqual(splitCases.sort((a, b) => a.id.localeCompare(b.id, "en")), cases,
       `Owner shards must run every ${locale} case exactly once`);
     const admins = { argv, env: { ...env, WASALX_E2E_ROLES: "tenant_admin,supervisor" } };
@@ -289,6 +295,32 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
       adminParts.filter(row => row.id.startsWith(`${locale}/supervisor/`))), []);
     return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
+  await t.test("owner fixture shards reserve two minutes of planned job time", async () => {
+    const { application_owner_planning: timing } = JSON.parse(await read(".github/ci-timings.json"));
+    const limitMs = jobs["application-e2e"]["timeout-minutes"] * 60_000;
+    const plans = ownerPlans.map(({ locale, suite, cases }) => {
+      const { samples, groups } = timing[locale];
+      assert(samples.length >= 5, "Missing owner timing samples for " + locale);
+      const counts = Map.groupBy(cases, ({ project, file }) => project + "/" + file);
+      const plannedMs = samples.map(([, , , desktopMs, mobileMs], index) => {
+        const overheadMs = suite.owner_part === "desktop" ? desktopMs
+          : suite.owner_part === "mobile-tablet" ? mobileMs : Math.max(desktopMs, mobileMs);
+        return overheadMs + [...counts].reduce((total, [key, group]) => {
+          const [measuredCount, durations] = groups[key] ?? [0, Array(samples.length).fill(0)];
+          assert(durations.length === samples.length && Number.isFinite(durations[index]), "Missing timing for " + key);
+          return total + durations[index] + Math.max(0, group.length - measuredCount) * timing.unmeasured_case_ms;
+        }, 0);
+      });
+      return {
+        locale, shard: suite.owner_part ?? suite.shard, cases: cases.length,
+        plannedSeconds: plannedMs.map(ms => Math.ceil(ms / 1_000)),
+        spareSeconds: Math.floor((limitMs - Math.max(...plannedMs)) / 1_000),
+      };
+    });
+    console.log("Owner fixture shard plans", JSON.stringify(plans));
+    const overBudget = plans.filter(({ spareSeconds }) => spareSeconds < 120);
+    assert.deepEqual(overBudget, [], "Owner fixture shards must leave at least 120 seconds under the job cap");
+  });
   const runsTofu = /^\s+"\$\{TOFU\[@\]\}" -chdir=infra\/terraform test -no-color$/mu.test(validation)
     && /^run_terraform_tests$/mu.test(validation);
   const dockerSmoke = "scripts/test-docker-stack.sh";
