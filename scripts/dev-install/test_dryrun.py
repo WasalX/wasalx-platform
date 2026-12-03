@@ -29,6 +29,7 @@ SANDBOX_HOSTNAME = "sandbox.example.test"
 SANDBOX_TIMEOUT = 120
 IMAGE_CHECK_TIMEOUT = 10
 REGISTRY_PULL_TIMEOUT = 75
+REGISTRY_PULL_BACKOFF = (1, 2)
 CLEANUP_TIMEOUT = 20
 INSTALL_PHASE_STEPS = {
     "preflight": ("step running-top-guard-and-preflight guest_phase preflight",),
@@ -1374,7 +1375,7 @@ def prepare_sandbox_image():
             "pull",
             IMAGE,
             timeout=REGISTRY_PULL_TIMEOUT,
-            delays=(1, 2),
+            delays=REGISTRY_PULL_BACKOFF,
             report_failure=report_failure,
         )
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
