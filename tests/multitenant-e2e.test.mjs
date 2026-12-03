@@ -19,6 +19,7 @@ import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
+import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
@@ -204,6 +205,8 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedTeamBrowserJourneys(t, resources, portalOrigin, tenantA, "30000000-0000-4000-8000-000000000003");
     await assertSliceFourWorkflowWrites(t, resources, portalOrigin);
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
+    await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
+      (page, action) => waitForApplication(page, resources, action));
     await assertWorkspacePaging(resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
