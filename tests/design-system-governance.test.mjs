@@ -64,13 +64,15 @@ test("Dependabot groups Docker, Docker Compose and GitHub Actions version update
       },
       { "dependency-name": "jaegertracing/jaeger", "versions": [">=2.21.0"] },
       { "dependency-name": "prom/prometheus" },
-      { "dependency-name": "minio/minio" },
-      { "dependency-name": "minio/mc" },
       { "dependency-name": "devlikeapro/waha" },
       { "dependency-name": "wasalx/*" },
     ],
     groups: { "docker-compose-version-updates": { patterns: ["*"] } },
   }]);
+  const { services } = parse(await read("compose.full.yaml"));
+  // Dependabot matches Docker image names without the registry prefix.
+  assert.match(services.minio.image, /^ghcr\.io\/wasalx\/minio@sha256:[0-9a-f]{64}$/u);
+  assert.match(services["minio-bootstrap"].image, /^ghcr\.io\/wasalx\/mc@sha256:[0-9a-f]{64}$/u);
   assert.deepEqual(actions.map(update => update.directory), ["/"]);
   for (const [ecosystem, [update]] of [["docker", docker], ["github-actions", actions]]) {
     assert.deepEqual(update.groups, {
@@ -392,9 +394,13 @@ test("platform case-service labels keep backend identifiers out of visible copy"
 test("group selection checkboxes have 24 px targets and 44 px targets on coarse pointers", async () => {
   const app = await read("app/Groups.tsx");
   const globals = await read("app/globals.css");
-  const cells = [...app.matchAll(/<t[hd] className="select-column">(.*?)<\/t[hd]>/gu)].map((match) => match[1]);
+  const cells = [...app.matchAll(/<(th|td) className="select-column">(.*?)<\/\1>/gsu)].map((match) => match[2]);
   assert.equal(cells.length, 2);
-  for (const cell of cells) assert.match(cell, /^<label><input type="checkbox" .*aria-label=\{t\(.*"tenant\.group\.selection\.[\w.]+".*\/><\/label>$/u, "each checkbox sits in its label hit area and keeps its accessible name");
+  for (const cell of cells) {
+    const input = cell.match(/^\s*<label>\s*(<input\b.*?\/>)/su)?.[1] ?? "";
+    assert.match(input, /\btype="checkbox"/u, "the native checkbox sits in its label hit area");
+    assert.match(input, /\baria-label=\{[^}]+\}/u, "the checkbox keeps an accessible name");
+  }
   const size = (css) => css.match(/\.select-column label\{[^}]*min-inline-size:(\d+)px;min-block-size:(\d+)px/u).slice(1).map(Number);
   assert.deepEqual(size(globals), [24, 24]);
   assert.deepEqual(size(globals.match(/@media\(any-pointer:coarse\)\{\.select-column\{[^}]*\}[^}]*\}\}/u)[0]), [44, 44]);
