@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { tryLockDirectConversation, assertDirectNativeBarrier, resetDirectHumanPauseForCompletedBatch } from '../packages/core/dist/direct-keep-open.js';
 import { prepareDirectCustomerClose, directCustomerCloseAdmission, recordDirectCloseReceipt } from '../packages/core/dist/direct-customer-close.js';
@@ -571,7 +571,7 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
       const route=await runtimeConversation(`close-runtime-${receiptFirst}`,receiptFirst?'98553':'98552');
       const request=await event(tenantId,runtimeConnectionId),confirmation=await event(tenantId,runtimeConnectionId);
       const prompt=await delivery(route,{origin:'BOT',finishedAt:new Date()});
-      const row=command({conversation_id:route.id,request_event_id:request,confirmation_event_id:confirmation,confirmation_prompt_delivery_id:prompt});
+      const row=command({id:randomUUID().slice(0,-2)+"ab",conversation_id:route.id,request_event_id:request,confirmation_event_id:confirmation,confirmation_prompt_delivery_id:prompt});
       await worker(()=>insert(tables[1],row));
       const controller=new ZammadTicketStateController({withTenant:async(scope,action)=>{
         assert.equal(scope,tenantId);return app(()=>action(client));
@@ -605,7 +605,15 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
         {state:'RESOLVED',resolution_kind:'CUSTOMER_CONFIRMED',epoch:2,fence:8});
       assert.equal((await client.query('SELECT state FROM direct_customer_close_commands WHERE id=$1',[row.id])).rows[0].state,'SUCCEEDED');
       assert.deepEqual(await record(),receipt);
-      assert.equal((await controller.ticketState(undefined,body.idempotency_key,'direct-close-replay',body)).duplicate,true);
+      const mixed={...body,customer_close_receipt:{...receipt,command_id:row.id.toUpperCase()}};
+      assert.deepEqual(await controller.ticketState(undefined,body.idempotency_key,'direct-close-replay',mixed),{...applied,duplicate:true});
+      const legacyDigest=createHash("sha256").update(JSON.stringify({
+        customerCloseReceipt:mixed.customer_close_receipt,ticketId:route.ticketId,ticketNumber:null,stateId:4,
+        stateName:"closed",stateTypeName:"closed",lifecycleState:"RESOLVED",transitionedAt:transitionTime,idempotencyKey:body.idempotency_key,
+      })).digest("hex");
+      assert.equal((await app(()=>client.query("UPDATE zammad_ticket_state_events SET request_sha256=$1 WHERE tenant_id=$2 AND id=$3",
+        [legacyDigest,tenantId,applied.id]))).rowCount,1);
+      assert.deepEqual(await controller.ticketState(undefined,body.idempotency_key,'direct-close-legacy',mixed),{...applied,duplicate:true});
       assert.equal((await client.query("SELECT count(*)::int AS n FROM bot_conversation_events WHERE conversation_id=$1 AND event_kind='RESOLVED'",[route.id])).rows[0].n,1);
       await app(()=>assertDirectNativeBarrier(client,{tenantId,conversationId:route.id}));
     }));

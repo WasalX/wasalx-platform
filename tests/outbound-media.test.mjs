@@ -236,11 +236,19 @@ test("outbound idempotency fingerprints attachment order and descriptors instead
   }};
   const database={rows:async(_tenant,sql)=>sql.includes("FROM zammad_instances")?[{id:instanceId}]:[],withTenant:async(_tenant,operation)=>operation(client)};
   const controller=new ZammadInternalController(database,serviceAuth(),{wake:async()=>{}});
-  const payload={tenant_id:tenantId,connection_id:"12000000-0000-4000-8000-000000000001",group_id:"447700900005@g.us",ticket_id:42,article_id:10,body:"Attached",content_type:"text/plain",idempotency_key:`zammad:${tenantId}:${instanceId}:42:10`,internal:false,agent:{id:"7",display_name:"Layla Agent"},attachments:[{id:"19",filename:"proof.png",content_type:"image/png",size:String(png.length)}]};
+  const payload={tenant_id:tenantId,connection_id:"12000000-0000-4000-8000-0000000000ab",group_id:"447700900005@g.us",ticket_id:42,article_id:10,body:"Attached",content_type:"text/plain",idempotency_key:`zammad:${tenantId}:${instanceId}:42:10`,internal:false,agent:{id:"7",display_name:"Layla Agent"},attachments:[{id:"19",filename:"proof.png",content_type:"image/png",size:String(png.length)}]};
   const authorization=`Bearer ${await serviceToken()}`;
   await controller.outbound(authorization,payload);
   replay=true;
-  assert.deepEqual(await controller.outbound(authorization,payload),{id:"21000000-0000-4000-8000-000000000001",state:"QUEUED"});
+  const mixed = {...payload,connection_id:payload.connection_id.replace("ab","aB")};
+  const receipt = {id:"21000000-0000-4000-8000-000000000001",state:"QUEUED"};
+  assert.deepEqual(await controller.outbound(authorization,mixed),receipt);
+  requestHash = createHash("sha256").update(JSON.stringify({
+    connectionId:mixed.connection_id,groupId:payload.group_id,ticketId:"42",body:payload.body,contentType:payload.content_type,
+    replyToMessageId:null,agentId:"7",agentDisplayName:payload.agent.display_name,articleId:"10",idempotencyKey:payload.idempotency_key,
+    attachments:[{id:19,filename:"proof.png",mimeType:"image/png",byteSize:png.length}],
+  })).digest("hex");
+  assert.deepEqual(await controller.outbound(authorization,mixed),receipt);
   await assert.rejects(()=>controller.outbound(authorization,{...payload,attachments:[{...payload.attachments[0],size:String(png.length+1)}]}),/different outbound article/i);
 });
 

@@ -23,7 +23,7 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
  const admin=new Client({connectionString:adminUrl});await admin.connect();const worker=new Pool(workerConfig),app=new Pool({connectionString:appUrl});
  const operations=new ConnectionOperationRepository(worker),outbox=new OutboxRepository(worker);
  const privacy=new PrivacyRepository(worker);
- const tenant=randomUUID(),other=randomUUID(),user=randomUUID(),connection=randomUUID(),session=randomUUID(),group=randomUUID();
+ const tenant=randomUUID(),other=randomUUID(),user=randomUUID(),connection="31000000-0000-4000-8000-0000000000ab",session=randomUUID(),group=randomUUID();
  const phone='840000000001',account='840000000002',appId='12025550130',token='synthetic-account-token',secret=`secret://${tenant}/connections/${connection}/meta`;
  const proof={schemaVersion:1,claim:'PHONE_ACCOUNT_RELATION_VERIFIED',tenantId:tenant,connectionId:connection,providerSessionId:session,phoneNumberId:phone,wabaId:account,secretReference:secret,
   credentialFingerprint:createHash('sha256').update(token).digest('hex'),operationId:randomUUID(),fencingToken:1,graphVersion:'v24.0',verifiedAt:new Date().toISOString(),responseSha256:'a'.repeat(64),
@@ -63,6 +63,9 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
   let original=await state();const body={mode:'CUSTOMER',expectedRevision:0};
   const admitted=await Promise.all([controller.requestMetaBillingPolicy(request,connection,'account-same',body),controller.requestMetaBillingPolicy(request,connection,'account-same',body)]);
   assert.equal(admitted[0].id,admitted[1].id);assert.equal(admitted.filter(v=>v.duplicate).length,1);
+  const mixedReplay = await controller.requestMetaBillingPolicy(request, connection.replace("ab", "aB"), 'account-same', body);
+  assert.equal(mixedReplay.id, admitted[0].id);
+  assert.equal(mixedReplay.duplicate, true);
   await assert.rejects(()=>controller.requestMetaBillingPolicy(request,connection,'account-same',{...body,expectedRevision:1}),/another request/);
   assert.deepEqual(await state(),original,'Declaring responsibility changes no connection lifecycle');
   assert.equal(await tx(worker,tenant,async client=>(await client.query('SELECT app.meta_billing_delivery_current($1) AS ready',[legacy.job.id])).rows[0].ready),false,'Old queued legacy attribution cannot adopt new account policy');
@@ -158,7 +161,7 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
   }finally{await admin.query('ROLLBACK');}
   // The second phone learns the shared revision through its own current proof,
   // then a credential-only refresh of A must not invalidate B's birth/admission.
-  const connectionB=randomUUID(),sessionB=randomUUID(),groupB=randomUUID(),phoneB='840000000004',secretB=`secret://${tenant}/connections/${connectionB}/meta`;
+  const connectionB=randomUUID().slice(0,-2)+"ab",sessionB=randomUUID(),groupB=randomUUID(),phoneB='840000000004',secretB=`secret://${tenant}/connections/${connectionB}/meta`;
   const proofB={...proof,connectionId:connectionB,providerSessionId:sessionB,phoneNumberId:phoneB,secretReference:secretB,operationId:randomUUID()};
   await admin.query("INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference) VALUES($1,$2,'Second account phone','META','CLOUD_API','WORKING',$3)",[connectionB,tenant,secretB]);
   await withFixtureTenant(admin,tenant,()=>admin.query(`INSERT INTO provider_sessions(id,tenant_id,connection_id,opaque_session_id,state,session_storage_reference,ownership_state,provider_state_data)
@@ -170,7 +173,15 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
   assert.deepEqual((await tx(app,tenant,client=>client.query('SELECT provider_session_id,revision FROM meta_connection_account_bindings WHERE tenant_id=$1 AND connection_id=$2',[tenant,connection]))).rows,originalBinding);
   const viewB=await controller.metaBillingPolicy(request,connectionB);assert.equal(viewB.enrolled,false);assert.equal(viewB.revision,safe.revision);
   await assert.rejects(()=>controller.requestMetaBillingPolicy(request,connectionB,'account-b-stale',{mode:'CUSTOMER',expectedRevision:0}),/changed/);
-  await controller.requestMetaBillingPolicy(request,connectionB,'account-b',{mode:'CUSTOMER',expectedRevision:viewB.revision});const enrolledB=await claim();
+  const bodyB={mode:'CUSTOMER',expectedRevision:viewB.revision}, mixedB=connectionB.replace("ab","aB");
+  const legacyDigest=createHash("sha256").update(JSON.stringify({connectionId:mixedB,...bodyB})).digest("hex");
+  const seedLegacyPolicy=new ConnectionsController({withTenant:(t,fn)=>tx(app,t,c=>fn({
+    query:(sql,values)=>c.query(sql,sql.includes("INSERT INTO meta_billing_policy_versions")
+      ? values.map((value,index)=>index===5?legacyDigest:value):values),
+  }))},{},{wakeConnection:async()=>{}});
+  const originalB=await seedLegacyPolicy.requestMetaBillingPolicy(request,connectionB,'account-b',bodyB);
+  assert.deepEqual(await controller.requestMetaBillingPolicy(request,mixedB,'account-b',bodyB),{...originalB,duplicate:true});
+  const enrolledB=await claim();
   await operations.completeMetaBillingDiagnostic(enrolledB.job,enrolledB.lease,appId,observed.diagnostic,observed.funding);
   safe=await controller.metaBillingPolicy(request,connection);const sharedRevision=safe.revision;
   const queueB=async()=>{const id=randomUUID(),lease=randomUUID();await tx(worker,tenant,client=>client.query(`INSERT INTO delivery_outbox(id,tenant_id,connection_id,group_workspace_group_id,delivery_origin,message_body,content_type,idempotency_key,state,attempts,lease_id,lease_expires_at)

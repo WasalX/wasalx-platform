@@ -117,6 +117,7 @@ const unitInventory = ["tests/operator-input.test.mjs","tests/no-agent-instructi
   "tests/waha-simulation-session-status.test.mjs",
   "tests/waha-simulation-webhook.test.mjs",
   "tests/waha-simulation-worker-health.test.mjs",
+  "tests/uuid-operation-replay.test.mjs",
   "tests/waha-test-recipient-scope.test.mjs",
   "tests/workspace-switching.test.mjs",
   "tests/business-viewport-contract.test.mjs",

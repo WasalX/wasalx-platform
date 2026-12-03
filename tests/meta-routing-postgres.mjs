@@ -70,7 +70,11 @@ export async function verifyMetaRoutingEffects(f){
    const list=await connections.list(request);
    assert.equal(list.find(row=>row.id===connectionId).meta_routing_configuration_ready,true);
    const previous=await configuration.configuration(request,connectionId);
-   const result=await configuration.declare(request,connectionId,randomUUID(),{expectedSessionId:sessionId,expectedVersion:previous.configurationVersion,fallback:'HOLD'});
+   const key=randomUUID();
+   const declaration={expectedSessionId:sessionId,expectedVersion:previous.configurationVersion,fallback:'HOLD'};
+   const result=await configuration.declare(request,connectionId,key,declaration);
+   const replay=await configuration.declare(request,connectionId.toUpperCase(),key,{...declaration,expectedSessionId:sessionId.toUpperCase()});
+   assert.deepEqual(replay,result);
    assert.equal(result.configurationVersion,previous.configurationVersion+1);assert.equal(result.readiness,'REVIEW_REQUIRED');
    const held=await connections.detail(request,connectionId);
    assert.equal(held.meta_routing_configuration_ready,false);

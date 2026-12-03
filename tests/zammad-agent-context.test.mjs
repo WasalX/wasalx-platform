@@ -627,8 +627,8 @@ test("ticket source context filters exact article mappings without losing the cu
 });
 
 test("Zammad group workspace links one exact captured message to one ticket article",async()=>{
-  const groupId="12000000-0000-4000-8000-000000000001";
-  const messageId="13000000-0000-4000-8000-000000000001";
+  const groupId="12000000-0000-4000-8000-0000000000ab";
+  const messageId="13000000-0000-4000-8000-0000000000cd";
   const linkId="14000000-0000-4000-8000-000000000001";
   const authorization=`Bearer ${await serviceToken({scope:"zammad:groups",claims:{zammad_user_id:"17",zammad_group_ids:["4"]}})}`;
   const queries=[];const audits=[];let stored;const receipts=new Map();let fromMe=false;
@@ -653,7 +653,13 @@ test("Zammad group workspace links one exact captured message to one ticket arti
   const controller=new ZammadGroupWorkspaceController(database,serviceAuth({database}),{wake:async()=>{}});
   const key="group-link:42:13000000-0000-4000-8000-000000000001";
   assert.deepEqual(await controller.linkTicket(authorization,key,groupId,messageId,{ticketId:"42",articleId:"91"}),{id:linkId,zammad_article_id:"91",duplicate:false});
-  assert.deepEqual(await controller.linkTicket(authorization,key,groupId,messageId,{ticketId:"42",articleId:"91"}),{...stored,duplicate:true});
+  const mixedGroup=groupId.replace("ab","aB"), mixedMessage=messageId.replace("cd","Cd");
+  const replayLink=()=>controller.linkTicket(authorization,key,mixedGroup,mixedMessage,{ticketId:"42",articleId:"91"});
+  assert.deepEqual(await replayLink(),{...stored,duplicate:true});
+  receipts.get(key).request_sha256=createHash("sha256").update(JSON.stringify({
+    groupId:mixedGroup,messageId:mixedMessage,ticketId:"42",articleId:"91",
+  })).digest("hex");
+  assert.deepEqual(await replayLink(),{...stored,duplicate:true});
   assert.equal(audits.length,1);assert.deepEqual(audits[0][3],{message_id:messageId,ticket_id:"42",article_id:"91"});
   assert.equal(queries.filter(entry=>entry.sql.includes("INSERT INTO message_links")).length,1);
   assert.equal(queries.filter(entry=>entry.sql.includes("INSERT INTO group_workspace_ticket_receipts")).length,1);
@@ -667,15 +673,23 @@ test("Zammad group workspace links one exact captured message to one ticket arti
 });
 
 test("Zammad group workspace queues an authorized ticketless quote once without auditing message content",async()=>{
-  const groupId="12000000-0000-4000-8000-000000000001";
-  const messageId="13000000-0000-4000-8000-000000000001";
+  const groupId="12000000-0000-4000-8000-0000000000ab";
+  const messageId="13000000-0000-4000-8000-0000000000cd";
   const deliveryId="14000000-0000-4000-8000-000000000001";
   const key="group-workspace:17:15000000-0000-4000-8000-000000000001";
   const authorization=`Bearer ${await serviceToken({scope:"zammad:groups",claims:{zammad_user_id:"17",zammad_group_ids:["4"],zammad_group_admin:false}})}`;
   const queries=[];
   const audits=[];
-  let stored;
+  let stored, legacyReceipt;
   const client={query:async(sql,values)=>{
+    if(legacyReceipt){
+      if(sql.includes("SELECT id,idempotency_key FROM delivery_outbox"))return{rows:[{id:deliveryId,idempotency_key:key}]};
+      if(sql.includes("FROM group_workspace_operation_receipts receipt"))return{rows:[legacyReceipt]};
+      if(sql.includes("FROM delivery_outbox delivery LEFT JOIN delivery_media"))return{rows:[{
+        id:stored.id,state:stored.state,message_text:stored.message_text,participant_name:stored.participant_name,
+        provider_timestamp:stored.provider_timestamp,sender_phone:"+12125550100",
+      }]};
+    }
     const admission=groupAdmissionPrerequisite(sql);if(admission)return admission;
     queries.push({sql,values});
     if(sql.includes("SELECT g.connection_id"))return{rows:[{connection_id:groupId,provider:"WAHA",phone_e164:"+12125550100",external_message_id:"provider-message-1",agent_prefix:"Support:",agent_identity_placement:"FOOTER"}],rowCount:1};
@@ -705,10 +719,22 @@ test("Zammad group workspace queues an authorized ticketless quote once without 
   const queued={id:stored.id,state:stored.state,message_text:stored.message_text,
     participant_name:stored.participant_name,provider_timestamp:stored.provider_timestamp};
   assert.deepEqual(first,{...queued,duplicate:false,...projection});
-  assert.deepEqual(await controller.send(authorization,key,groupId,body),{...queued,duplicate:true,...projection});
+  const mixedGroup=groupId.replace("ab","aB"), mixedMessage=messageId.replace("cd","Cd");
+  const replaySend=()=>controller.send(authorization,key,mixedGroup,{...body,replyToMessageId:mixedMessage});
+  assert.deepEqual(await replaySend(),{...queued,duplicate:true,...projection});
+  legacyReceipt={
+    disposition:"ADMITTED",zammad_instance_id:instanceA,zammad_user_id:"17",whatsapp_group_id:groupId,
+    kind:"SEND",target_message_id:null,delivery_id:deliveryId,
+    request_sha256:createHash("sha256").update(JSON.stringify({
+      groupId:mixedGroup,message:queued.message_text,replyToMessageId:mixedMessage,
+      agentDisplayName:queued.participant_name,attachments:[],mentions:[],
+    })).digest("hex"),
+  };
+  assert.deepEqual(await replaySend(),{...queued,duplicate:true,...projection});
+  legacyReceipt=undefined;
   assert.equal(audits.length,1);assert.equal(JSON.stringify(audits).includes("Shipment is ready"),false);
   assert.deepEqual(audits[0][3],{delivery_id:deliveryId,quoted_message:true,attachment_count:0,mention_count:0});
-  assert.deepEqual(wakes,[tenantA,tenantA]);
+  assert.deepEqual(wakes,[tenantA,tenantA,tenantA]);
   const insert=queries.find(entry=>entry.sql.includes("INSERT INTO delivery_outbox"));
   const route=queries.find(entry=>entry.sql.includes("SELECT g.connection_id"));
   assert.match(route.sql,/connection\.tenant_id=g\.tenant_id/);assert.match(route.sql,/connection\.state='WORKING'/);
@@ -731,11 +757,16 @@ test("Zammad group workspace queues an authorized ticketless quote once without 
 });
 
 test("Zammad group reactions are tenant-scoped, authorized, audited, and replay-safe",async()=>{
-  const groupId="12000000-0000-4000-8000-000000000001";const messageId="13000000-0000-4000-8000-000000000001";
+  const groupId="12000000-0000-4000-8000-0000000000ab";const messageId="13000000-0000-4000-8000-0000000000cd";
   const deliveryId="14000000-0000-4000-8000-000000000001";const key="group-workspace-reaction:17:15000000-0000-4000-8000-000000000001";
   const authorization=`Bearer ${await serviceToken({scope:"zammad:groups",claims:{zammad_user_id:"17",zammad_group_ids:["4"]}})}`;
-  const queries=[];let stored;let audits=0;let provider="WAHA";
+  const queries=[];let stored, legacyReceipt;let audits=0;let provider="WAHA";
   const client={query:async(sql,values=[])=>{
+    if(legacyReceipt){
+      if(sql.includes("SELECT id,idempotency_key FROM delivery_outbox"))return{rows:[{id:deliveryId,idempotency_key:key}]};
+      if(sql.includes("FROM group_workspace_operation_receipts receipt"))return{rows:[legacyReceipt]};
+      if(sql.includes("FROM delivery_outbox delivery LEFT JOIN delivery_media"))return{rows:[{id:stored.id,state:stored.state}]};
+    }
     const admission=groupAdmissionPrerequisite(sql);if(admission)return admission;
     queries.push({sql,values});
     if(sql.includes("SELECT g.connection_id")&&sql.includes("normalized_messages message"))return{rows:[{connection_id:groupId,external_message_id:"provider-message-1",provider}]};
@@ -751,8 +782,18 @@ test("Zammad group reactions are tenant-scoped, authorized, audited, and replay-
   const database={rows:async(_tenant,sql,values)=>sql.includes("service_secret_reference")&&values[1]===instanceA?[{id:instanceA,tenant_id:tenantA,service_secret_reference:referenceA}]:[],withTenant:async(tenant,operation)=>{assert.equal(tenant,tenantA);return operation(client)}};
   const wakes=[];const controller=new ZammadGroupWorkspaceController(database,serviceAuth({database}),{wake:async tenant=>wakes.push(tenant)});
   assert.deepEqual(await controller.react(authorization,key,groupId,messageId,{emoji:"✅"}),{id:deliveryId,state:"QUEUED",duplicate:false});
-  assert.deepEqual(await controller.react(authorization,key,groupId,messageId,{emoji:"✅"}),{id:deliveryId,state:"QUEUED",duplicate:true});
-  assert.equal(audits,1);assert.deepEqual(wakes,[tenantA,tenantA]);
+  const mixedGroup=groupId.replace("ab","aB"), mixedMessage=messageId.replace("cd","Cd");
+  const emoji="✅", replayReaction=()=>controller.react(authorization,key,mixedGroup,mixedMessage,{emoji});
+  const replay={id:deliveryId,state:"QUEUED",duplicate:true};
+  assert.deepEqual(await replayReaction(),replay);
+  legacyReceipt={
+    disposition:"ADMITTED",zammad_instance_id:instanceA,zammad_user_id:"17",whatsapp_group_id:groupId,
+    kind:"REACTION",target_message_id:messageId,delivery_id:deliveryId,
+    request_sha256:createHash("sha256").update(JSON.stringify({groupId:mixedGroup,messageId:mixedMessage,emoji,removed:false})).digest("hex"),
+  };
+  assert.deepEqual(await replayReaction(),replay);
+  legacyReceipt=undefined;
+  assert.equal(audits,1);assert.deepEqual(wakes,[tenantA,tenantA,tenantA]);
   const route=queries.find(entry=>entry.sql.includes("normalized_messages message"));
   assert.match(route.sql,/message\.tenant_id=\$1 AND message\.id=\$3/);assert.match(route.sql,/groupWorkspace|access_grant/);
   assert.match(route.sql,/connection\.tenant_id=g\.tenant_id/);assert.match(route.sql,/session\.tenant_id=g\.tenant_id/);
