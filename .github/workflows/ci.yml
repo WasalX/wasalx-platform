@@ -1285,7 +1285,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 89d82025cfe3edd1fc3c25cf71ffe3bc4641b25a
+          ref: 5e3fa00ef668c09e53a40b5bffcdf76335f85baf
           persist-credentials: false
       - *integration-node
       - *integration-pnpm
