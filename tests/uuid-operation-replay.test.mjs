@@ -23,39 +23,28 @@ const key = "uuid-replay-fixture";
 const result = { id: otherId, revision: 2 };
 
 const hash = (json) => createHash("sha256").update(json).digest("hex");
-function sortedJson(value) {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  return (
-    "{" +
-    Object.keys(value)
-      .sort()
-      .map((key) => JSON.stringify(key) + ":" + sortedJson(value[key]))
-      .join(",") +
-    "}"
+const sortedJson = (value) =>
+  JSON.stringify(value, (_key, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort())
+      : item,
   );
-}
 
-function replayDatabase(action, input, serialize) {
-  return {
-    withTenant: async (tenantId, run) => {
-      assert.equal(tenantId, principal.tenantId);
-      return run({
-        query: async (sql, values) => {
-          if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
-          assert.match(
-            sql,
-            /FROM (bot_flow_operations|rule_set_operations)\b/u,
-            "replay must not mutate",
-          );
-          assert.deepEqual(values, [tenantId, key]);
-          return {
-            rows: [{ action, request_sha256: hash(serialize(input)), result }],
-          };
-        },
-      });
-    },
-  };
-}
+const replayDatabase = (action, input, serialize) => ({
+  withTenant: async (tenantId, run) => {
+    assert.equal(tenantId, principal.tenantId);
+    return run({
+      query: async (sql, values) => {
+        if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
+        assert.match(sql, /FROM (bot_flow|rule_set)_operations\b/u);
+        assert.deepEqual(values, [tenantId, key]);
+        return {
+          rows: [{ action, request_sha256: hash(serialize(input)), result }],
+        };
+      },
+    });
+  },
+});
 
 const wake = { wake: async () => {}, wakeRouting: async () => {} };
 const catalog = {
@@ -71,13 +60,16 @@ function bot(database) {
     externalConnectorsEnabled: true,
   });
 }
-const flow = {
+const flow = (assetId) => ({
   schemaVersion: 1,
   name: "Support",
-  start: "hello",
+  start: "media",
   maxSteps: 5,
-  nodes: [{ id: "hello", type: "end" }],
-};
+  nodes: [
+    { id: "media", type: "send_media", assetId, next: "done" },
+    { id: "done", type: "end" },
+  ],
+});
 const routing = {
   schemaVersion: 1,
   name: "Client routing",
@@ -92,15 +84,7 @@ const routing = {
       fieldMapping: {},
     },
   ],
-  clients: [
-    {
-      id: "acme",
-      name: "Acme",
-      routeSourceId: "manual",
-      zammadGroupId: "2",
-      matchers: [{ kind: "DOMAIN", sourceId: "manual", value: "acme.example" }],
-    },
-  ],
+  clients: [],
 };
 
 const ruleBody = (active) => ({
@@ -171,44 +155,33 @@ const cases = [
       new RuleGovernanceService(db).clone(principal, a, key, request.id, {}),
     sortedJson,
   ],
-  [
-    "rule activate",
-    "ACTIVATE",
-    (targetId, active) => ({
-      action: "ACTIVATE",
-      targetId,
-      input: { expectedRevision: 1, expectedActive: expectedActive(active) },
+  ...[
+    ["ACTIVATE", "activate", "targetId", "expectedRevision"],
+    ["ROLLBACK", "rollback", "sourceId", "expectedSourceRevision"],
+  ].map(([action, method, target, version]) => [
+    "rule " + method,
+    action,
+    (id, active) => ({
+      action,
+      [target]: id,
+      input: { [version]: 1, expectedActive: expectedActive(active) },
     }),
-    (db, a, b) =>
-      new RuleGovernanceService(db).activate(principal, a, key, request.id, {
-        expectedRevision: 1,
-        ...ruleBody(b),
+    (db, id, active) =>
+      new RuleGovernanceService(db)[method](principal, id, key, request.id, {
+        [version]: 1,
+        ...ruleBody(active),
       }),
     sortedJson,
-  ],
-  [
-    "rule rollback",
-    "ROLLBACK",
-    (sourceId, active) => ({
-      action: "ROLLBACK",
-      sourceId,
-      input: {
-        expectedSourceRevision: 1,
-        expectedActive: expectedActive(active),
-      },
-    }),
-    (db, a, b) =>
-      new RuleGovernanceService(db).rollback(principal, a, key, request.id, {
-        expectedSourceRevision: 1,
-        ...ruleBody(b),
-      }),
-    sortedJson,
-  ],
+  ]),
   [
     "bot clone",
     "CLONE",
-    (flowVersionId) => ({ action: "CLONE", flowVersionId, definition: flow }),
-    (db, a) => bot(db).clone(principal, a, key, request.id, flow),
+    (flowVersionId, assetId) => ({
+      action: "CLONE",
+      flowVersionId,
+      definition: flow(assetId),
+    }),
+    (db, a, b) => bot(db).clone(principal, a, key, request.id, flow(b)),
   ],
   [
     "bot activate",
@@ -398,8 +371,11 @@ for (const [name, action, input, call, serialize = JSON.stringify] of cases) {
   });
 }
 
-const operator = { subject: "synthetic-operator" };
-const operatorCall = { idempotencyKey: key, operator, requestId: request.id };
+const operatorCall = {
+  idempotencyKey: key,
+  operator: { subject: "synthetic-operator" },
+  requestId: request.id,
+};
 
 test("platform and provisioning UUID fingerprints retain old spelling for replay", async () => {
   const stored = new Map();
@@ -419,10 +395,8 @@ test("platform and provisioning UUID fingerprints retain old spelling for replay
   };
   const platform = new PlatformOperationsService(repo);
   const support = new SupportAccessService({}, repo);
-  const provisioning = new TenantProvisioningService(repo, repo, {
-    isOperational: () => true,
-    kick: () => {},
-  });
+  const worker = { isOperational: () => true, kick: () => {} };
+  const provisioning = new TenantProvisioningService(repo, repo, worker);
   for (const tenantId of [id, id.toUpperCase()]) {
     await platform.setQuota({
       ...operatorCall,
@@ -442,4 +416,16 @@ test("platform and provisioning UUID fingerprints retain old spelling for replay
     await provisioning.suspend(tenantId, "Maintenance", operatorCall);
     await provisioning.resume(tenantId, "Maintenance", operatorCall);
   }
+});
+
+test("bot draft creation replays media UUIDs in mixed case", async () => {
+  const db = replayDatabase(
+    "CREATE",
+    { action: "CREATE", definition: flow(id) },
+    JSON.stringify,
+  );
+  assert.deepEqual(
+    await bot(db).create(principal, key, request.id, flow(id.toUpperCase())),
+    { ...result, duplicate: true },
+  );
 });

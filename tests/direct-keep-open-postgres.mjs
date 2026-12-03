@@ -605,7 +605,8 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
         {state:'RESOLVED',resolution_kind:'CUSTOMER_CONFIRMED',epoch:2,fence:8});
       assert.equal((await client.query('SELECT state FROM direct_customer_close_commands WHERE id=$1',[row.id])).rows[0].state,'SUCCEEDED');
       assert.deepEqual(await record(),receipt);
-      assert.equal((await controller.ticketState(undefined,body.idempotency_key,'direct-close-replay',body)).duplicate,true);
+      const mixed={...body,customer_close_receipt:{...receipt,command_id:row.id.toUpperCase()}};
+      assert.equal((await controller.ticketState(undefined,body.idempotency_key,'direct-close-replay',mixed)).duplicate,true);
       assert.equal((await client.query("SELECT count(*)::int AS n FROM bot_conversation_events WHERE conversation_id=$1 AND event_kind='RESOLVED'",[route.id])).rows[0].n,1);
       await app(()=>assertDirectNativeBarrier(client,{tenantId,conversationId:route.id}));
     }));
