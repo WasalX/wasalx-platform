@@ -42,7 +42,8 @@ test("UI coverage maps tracked pages and attributable visits", () => {
       export function register(role) {
         if (role !== "agent") return;
         test("item", { tag: "@desktop-only" }, async ({ page }) => {
-          await page.setViewportSize({width: 390});
+          const width = 390;
+          await page.setViewportSize({ width });
           await page.goto("/items/synthetic#open");
         });
       }

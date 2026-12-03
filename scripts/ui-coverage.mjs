@@ -8,8 +8,11 @@ import ts from "typescript";
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const parse = (file, text) =>
   ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-const property = (node, name) =>
-  node?.properties?.find((entry) => entry.name?.text === name)?.initializer;
+function property(node, name) {
+  const entry = node?.properties?.find((entry) => entry.name?.text === name);
+  if (entry && ts.isShorthandPropertyAssignment(entry)) return entry.name;
+  return entry?.initializer;
+}
 const unwrap = (node) =>
   ts.isParenthesizedExpression(node) ||
   ts.isAsExpression(node) ||
