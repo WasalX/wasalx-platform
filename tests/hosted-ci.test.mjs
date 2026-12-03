@@ -70,7 +70,8 @@ test("runner jobs outside deploy and release queue in the platform's 12 slots", 
 });
 
 test("CodeQL languages use five existing platform slots", async () => {
-  const { jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
+  const { on, jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
+  assert(Object.hasOwn(on, "merge_group"));
   assert.deepEqual(analyze.strategy.matrix.language, [
     "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
   ]);
