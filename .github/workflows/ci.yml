@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '43 18 * * *'
+    - cron: '43 23 * * *'
   workflow_dispatch:
 
 permissions:
@@ -373,7 +373,7 @@ jobs:
 
   dev-install-dryrun:
     needs: changes
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false' }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -510,6 +510,9 @@ jobs:
           python3 -B -m unittest discover -s tests -p 'test_images_by_digest.py' -v
           node --test tests/fetch-zammad-addon.test.mjs
           ruby tests/zammad-database-entrypoint.test.rb
+      - name: Test privacy detection and redaction on schedule
+        if: github.event_name == 'schedule' && matrix.mode == 'lint'
+        run: python3 -I -B tests/test_public_privacy.py
       - name: Restore pinned infrastructure tools
         if: matrix.mode == 'lint'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1346,13 +1349,13 @@ jobs:
             *) echo "::error::Zammad compatibility result: $ZAMMAD_COMPATIBILITY"; exit 1 ;;
           esac
           if [[ "$EVENT" == workflow_dispatch || "$EVENT" == schedule ]]; then
-            test "$CHANGES:$REVIEW:$IMAGES:$DEV_INSTALL:$INSTALLER_PORTAL" = skipped:skipped:skipped:skipped:skipped || exit 1
+            test "$CHANGES:$REVIEW:$IMAGES:$INSTALLER_PORTAL" = skipped:skipped:skipped:skipped || exit 1
             test "$INTEGRATION:$PORTAL_INTEGRATION:$INTEGRATION_COVERAGE" = success:success:success || exit 1
-            case "$EVENT:$CHECKS:$FULL_UNIT:$INFRA" in
-              workflow_dispatch:skipped:success:skipped|schedule:success:skipped:success) ;;
-              *) echo 'The full CI lane was incomplete.'; exit 1 ;;
+            case "$EVENT:$CHECKS:$FULL_UNIT:$INFRA:$DEV_INSTALL" in
+              workflow_dispatch:skipped:success:skipped:skipped|schedule:success:skipped:success:success) ;;
+              *) echo "The full CI lane was incomplete. DEV installer dry-run: $DEV_INSTALL."; exit 1 ;;
             esac
-            echo "Event $EVENT ran both full unit shards. Infrastructure validation: $INFRA." >> "$GITHUB_STEP_SUMMARY"
+            echo "Event $EVENT ran both full unit shards. Infrastructure validation: $INFRA. DEV installer dry-run: $DEV_INSTALL." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           test "$CHANGES:$CHECKS:$FULL_UNIT" = success:success:skipped || exit 1

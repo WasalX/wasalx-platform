@@ -1290,7 +1290,7 @@ test("CI gates integration and infrastructure and runs portal integration files 
   assert(portal.steps.some(step => step.if === "github.event_name != 'pull_request'" && runsFile(step.run ?? "", dryrunFile, "--container")));
   assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", dryrunFile, "--container")));
   assert.equal(dryrun.needs, "changes");
-  assert.equal(dryrun.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false' }}");
+  assert.equal(dryrun.if, "${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false')) }}");
   const portalIntegration = portal.steps.find(step => step.name === "Test portal and tenant integration");
   assert.match(portalIntegration?.run, /^node --test --test-concurrency=1 /u);
   assert.deepEqual(portalIntegration.env, { WASALX_E2E_CONTROL_PORT: "14101", WASALX_E2E_PORTAL_PORT: "14102" });
@@ -2151,11 +2151,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
 
 test("CI gate requires each event's jobs and rejects unplanned skips, failures, and cancellations", async t => {
   const { jobs, on } = parse(await read(".github/workflows/ci.yml"));
-  assert.deepEqual(on.schedule, [{ cron: "43 18 * * *" }]);
+  assert.deepEqual(on.schedule, [{ cron: "43 23 * * *" }]);
   assert.match(jobs["zammad-compatibility"].if, /github\.event_name != 'schedule'/u);
   const { "ci-gate": gate, checks } = jobs;
   const [{ run, env }] = gate.steps;
   const lint = checks.steps.find(step => step.name === "Lint");
+  const privacyTests = checks.steps.find(step => runsFile(step.run ?? "", "tests/test_public_privacy.py"));
+  assert.equal(privacyTests?.if, "github.event_name == 'schedule' && matrix.mode == 'lint'");
+  assert.equal(privacyTests["continue-on-error"], undefined);
   assert(gate.needs.includes("checks"));
   assert.equal(env.CHECKS, "${{ needs.checks.result }}");
   assert.equal(checks.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule'");
@@ -2202,7 +2205,7 @@ ${lint.run}`, {});
 
   const scheduled = {
     ...dispatch, EVENT: "schedule", CHECKS: "success", FULL_UNIT: "skipped",
-    INFRA: "success", ZAMMAD_COMPATIBILITY: "skipped",
+    INFRA: "success", DEV_INSTALL: "success", ZAMMAD_COMPATIBILITY: "skipped",
   };
 
   const operatorOnly = { ...pr, KEYCLOAK_IDENTITY_NEEDED: "false", KEYCLOAK_IDENTITY: "skipped" };
@@ -2274,6 +2277,8 @@ ${lint.run}`, {});
     }, 0],
     ["scheduled source suite", scheduled, {}, 0],
     ["scheduled source suite with skipped checks", scheduled, { CHECKS: "skipped" }, 1],
+    ["scheduled source suite with skipped DEV dry-run", scheduled, { DEV_INSTALL: "skipped" }, 1],
+    ["scheduled source suite with failed DEV dry-run", scheduled, { DEV_INSTALL: "failure" }, 1],
     ["scheduled source suite with failed infrastructure", scheduled, { INFRA: "failure" }, 1],
     ["scheduled source suite with cancelled browser jobs", scheduled, { APPLICATION_E2E: "cancelled" }, 1],
     ["scheduled source suite with failed Zammad compatibility", scheduled, { ZAMMAD_COMPATIBILITY: "failure" }, 1],
@@ -2281,6 +2286,7 @@ ${lint.run}`, {});
     ["manual dispatch with Storybook skipped", dispatch, { STORYBOOK: "skipped" }, 1],
     ["manual dispatch with skipped units", dispatch, { FULL_UNIT: "skipped" }, 1],
     ["manual dispatch with cancelled infrastructure", dispatch, { INFRA: "cancelled" }, 1],
+    ["manual dispatch unexpectedly ran the DEV dry-run", dispatch, { DEV_INSTALL: "success" }, 1],
   ]) {
     const execution = runWorkflowScript(run, { ...result, ...override, GITHUB_STEP_SUMMARY: summary });
     assert.ifError(execution.error);
