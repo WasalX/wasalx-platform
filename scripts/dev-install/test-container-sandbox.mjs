@@ -172,6 +172,26 @@ test("published DEV services declare limits and health checks", () => {
   assert.deepEqual(gaps.nonLoopbackBind, [], "non-loopback port binds");
 });
 
+test("one-shot liveness rejects a missing or dead PID 1", () => {
+  const { model } = admitted();
+  const [mode, command] = model.services["dev-assets"].healthcheck.test;
+  assert.equal(mode, "CMD-SHELL");
+  const fromStdin = command.replaceAll("$$", "$").replace(" </proc/1/stat", "");
+  for (const [input, expected] of [
+    ["", 1],
+    ["1 (task (main)) S 0\n", 0],
+    ["1 (task (main)) Z 0\n", 1],
+    ["1 (task (main)) X 0\n", 1],
+  ]) {
+    const result = spawnSync("/bin/sh", ["-c", fromStdin], {
+      input,
+      timeout: 1000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, JSON.stringify(input));
+  }
+});
+
 test("shared Compose files require no DEV-only setting", () => {
   for (const file of ["compose.yaml", "compose.full.yaml"])
     assert.deepEqual(
@@ -298,13 +318,20 @@ test("Compose 2.40.3 waits for tunnel health before webhook preflight and verifi
       "public-webhook-preflight": {
         image: seed.image,
         command: preflight.command,
+        healthcheck: preflight.healthcheck,
         environment: { PUBLIC_WEBHOOK_BASE_URL: "http://dev-tunnel:8080" },
         depends_on: { "dev-tunnel": preflight.depends_on["dev-tunnel"] },
       },
       proof: {
         image: seed.image,
         entrypoint: ["node", "-e"],
-        command: [probe + "; setInterval(()=>{}, 1000);"],
+        command: [
+          "require('node:child_process').execFileSync('/bin/sh', ['-ec', " +
+            JSON.stringify(seed.healthcheck.test[1]) +
+            "]); " +
+            probe +
+            "; setInterval(()=>{}, 1000);",
+        ],
         healthcheck: { test: ["CMD", "node", "-e", probe], interval: "1s" },
         volumes: [mount],
         depends_on: {
