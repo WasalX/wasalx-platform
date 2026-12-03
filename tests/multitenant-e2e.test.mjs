@@ -767,6 +767,46 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
     });
   });
 
+  await t.test("signed portal activates HTTP JSON routing with runtime database privileges", async () => {
+    await withRole("tenant_admin", async ({ get, post }) => {
+      const path = "/api/client-routing";
+      const integrationId = randomUUID();
+      const secretReference = `secret://tenants/${tenantB}/routing/integrations/${integrationId}`;
+      const definition = {
+        schemaVersion: 1, name: "Signed HTTP JSON activation", supportGroupIds: ["2"],
+        fallback: { zammadGroupId: "2" }, clients: [],
+        sources: [{
+          id: "activation-directory", name: "Activation directory", kind: "HTTP_JSON", syncMode: "SCHEDULED",
+          secretReference, endpointUrl: "https://directory.example.test/clients",
+          scheduleMinutes: 60, fieldMapping: {},
+        }],
+      };
+      // Both credential setup and draft save take the affected locks. Seed them so activation reaches its own lock.
+      const { draft, activeId } = await withConnectionFixtureTenant(admin, async (client) => {
+        await client.query(`
+          INSERT INTO client_routing_integrations
+            (id,tenant_id,provider,display_name,secret_reference,state,created_by,auth_scheme)
+          VALUES ($1,$2,'HTTP_JSON',$3,$4,'CONNECTED',$5,'HMAC')
+        `, [integrationId, tenantB, definition.sources[0].name, secretReference, actor]);
+        const { rows: [draft] } = await client.query(
+          "SELECT id,revision::integer AS revision FROM app.create_client_routing_version($1,$2)", [definition, actor],
+        );
+        const { rows: [active] } = await client.query(
+          "SELECT id FROM client_routing_versions WHERE tenant_id=$1 AND state='ACTIVE'", [tenantB],
+        );
+        return { draft, activeId: active?.id ?? null };
+      });
+      const activation = await post(`${path}/${draft.id}/activate`, {
+        expectedRevision: draft.revision, expectedActiveRoutingVersionId: activeId,
+      });
+      assert.equal(activation.status(), 200, "activating routing with a seeded HTTP JSON binding");
+      const active = await get(`${path}/${draft.id}`);
+      assert.equal(active.status(), 200);
+      const { state, revision } = await active.json();
+      assert.equal(state, "ACTIVE");
+      assert.equal(Number(revision), draft.revision + 1);
+    });
+  });
 
   await t.test("slice 4 signed delivery open redirects the operator to the linked ticket without writing", async () => {
     const deliveryId = randomUUID();

@@ -13,6 +13,28 @@ export async function verifyRoutingReconnect(client) {
   const complete='SELECT * FROM app.complete_client_routing_credential($1,$2)';
   const lockCredential='SELECT state FROM app.lock_client_routing_credential($1,$2)';
   const lockBindings='SELECT state FROM app.lock_client_routing_integration_bindings($1)';
+  const { rows: [{ owner }] } = await client.query(`
+    SELECT pg_get_userbyid(proowner) AS owner FROM pg_proc
+    WHERE oid='app.begin_client_routing_credential(uuid,text,text,text,uuid,bigint,text,text)'::regprocedure
+  `);
+  for (const signature of [
+    'app.lock_client_routing_credential(uuid,uuid)',
+    'app.lock_client_routing_integration_bindings(text[])',
+  ]) {
+    const { rows: [metadata] } = await client.query(`
+      SELECT p.prosecdef,pg_get_userbyid(p.proowner) AS owner,p.proconfig,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object(
+          'role',CASE WHEN acl.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(acl.grantee) END,
+          'grantable',acl.is_grantable) ORDER BY acl.grantee)
+          FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) acl
+          WHERE acl.grantee<>p.proowner AND acl.privilege_type='EXECUTE'),'[]') AS execute_grants
+      FROM pg_proc p WHERE p.oid=$1::regprocedure
+    `, [signature]);
+    assert.deepEqual(metadata, {
+      prosecdef: true, owner, proconfig: ['search_path=pg_catalog, public, app', 'row_security=off'],
+      execute_grants: [{ role: 'wasalx_app', grantable: false }],
+    }, signature);
+  }
   for(const state of ['CONNECTING','REVOKED']) {
     await client.query('BEGIN');
     try {
