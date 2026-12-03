@@ -136,13 +136,16 @@ export async function assertSignedSessionJourneys(
                 ]);
                 const page = await context.newPage();
                 const openView = async (path) => {
-                  await waitForApplication(page, () => page.goto(origin + path));
+                  await waitForApplication(page, () =>
+                    page.goto(origin + path),
+                  );
                   await expect(page.locator("html")).toHaveAttribute(
                     "dir",
                     locale === "ar" ? "rtl" : "ltr",
                   );
                 };
-                const login = "/auth/login?tenant_id=" + tenantA + "&return_to=";
+                const login =
+                  "/auth/login?tenant_id=" + tenantA + "&return_to=";
                 if (openConnections) {
                   await openView(
                     login + encodeURIComponent("/app?view=connections"),
