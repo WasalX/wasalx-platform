@@ -34,8 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     concurrency:
-      group: wasalx-slot-04
-      cancel-in-progress: false
+      group: nightly-install-admission
       queue: max
     permissions:
       actions: read
@@ -110,10 +109,6 @@ jobs:
     uses: ./.github/workflows/zammad-compatibility.yml
 
   docker-smoke:
-    concurrency:
-      group: wasalx-slot-06
-      cancel-in-progress: false
-      queue: max
     needs: nightly-guard
     if: *full-nightly
     name: Docker smoke runtime
@@ -144,10 +139,6 @@ jobs:
           bash scripts/test-docker-stack.sh
 
   frozen-disk-qemu:
-    concurrency:
-      group: wasalx-slot-07
-      cancel-in-progress: false
-      queue: max
     needs: nightly-guard
     if: >-
       !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
@@ -171,10 +162,6 @@ jobs:
           sudo bash scripts/dev-install/test_frozen_disk_qemu.sh
 
   nightly-install:
-    concurrency:
-      group: wasalx-slot-09
-      cancel-in-progress: false
-      queue: max
     needs: nightly-guard
     if: >-
       !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
