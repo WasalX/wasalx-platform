@@ -187,7 +187,7 @@ export function ConnectedDataServices({
             </button>
           ) : null}
           {canWrite&&externalConnectorsEnabled?<button type="button" className="button secondary small" disabled={connectionBusy} onClick={()=>newCredential("ZOHO")}>{t("routing.integrations.addZoho")}</button>:null}
-          {canWrite&&externalConnectorsEnabled?<button type="button" className="button primary small" disabled={connectionBusy} onClick={()=>newCredential("HTTP_JSON")}>{t("routing.integrations.addHttps")}</button>:null}
+          {canWrite&&externalConnectorsEnabled?<button type="button" className="button secondary small" disabled={connectionBusy} onClick={()=>newCredential("HTTP_JSON")}>{t("routing.integrations.addHttps")}</button>:null}
         </div>
       </div>
       {error ? (
@@ -1162,8 +1162,10 @@ function RoutingDraftEditor({
       setValue(parsed);
       setRawDraft((current) => ({ ...current, text: normalized, base: normalized }));
       setRawError(null);
-    } catch {
-      setRawError(t("routing.errors.raw"));
+    } catch (problem) {
+      setRawError(problem instanceof ClientRoutingRowError
+        ? t("routing.errors.rejectedClient", { client: isolate(problem.clientId) })
+        : t("routing.errors.raw"));
     }
   };
   const submit = (event: React.FormEvent) => {
