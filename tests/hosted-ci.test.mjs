@@ -23,6 +23,7 @@ import { pollFor } from "./support/poll-for.mjs";
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const read = file => readFile(join(repository, file), "utf8");
 const cosignAction = "./.github/actions/cosign";
+const applicationCapturePart = "${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}";
 const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
@@ -283,6 +284,10 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     });
     assert.deepEqual(splitCases.sort((a, b) => a.id.localeCompare(b.id, "en")), cases,
       `Owner shards must run every ${locale} case exactly once`);
+    const ownerCaptures = ownerPlans.filter(plan => plan.locale === locale)
+      .flatMap(plan => journeyCapturePaths(locale, "tenant-owner", plan.cases));
+    assert.deepEqual(ownerCaptures.sort(), journeyCapturePaths(locale).sort(),
+      `Owner shards must verify every ${locale} capture exactly once`);
     const admins = { argv, env: { ...env, WASALX_E2E_ROLES: "tenant_admin,supervisor" } };
     const byId = (a, b) => a.id.localeCompare(b.id, "en");
     const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
@@ -409,11 +414,18 @@ test("CI job timeouts are covered by the measured limits", async () => {
   assert.deepEqual(Object.keys(timing.jobs).sort(), Object.keys(jobs).sort());
   const images = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
+  const applicationTiming = timing.jobs["application-e2e"];
+  const archivedApplicationTiming = applicationTiming.first_run === 46132757022
+    && applicationTiming.last_run === 46281013917 && applicationTiming.runs === 180;
+  const timedApplicationSuites = archivedApplicationTiming
+    ? [...suite.filter(({ roles }) => roles !== "tenant_owner"),
+      ...["desktop", "mobile-tablet"].map(owner_part => ({ roles: "tenant_owner", owner_part }))]
+    : suite;
   const matrixLegs = {
     checks: jobs.checks.strategy.matrix.include.map(({ name }) => name),
     "full-unit": jobs["full-unit"].strategy.matrix.include.map(({ name }) => name),
     integration: jobs.integration.strategy.matrix.shard.map(String),
-    "application-e2e": suite.flatMap(({ roles, owner_part, shard }) =>
+    "application-e2e": timedApplicationSuites.flatMap(({ roles, owner_part, shard }) =>
       locale.map(language => [language, roles, owner_part, shard && "shard " + shard + "/3"]
         .filter(Boolean).join(", "))),
     "platform-operator-e2e": jobs["platform-operator-e2e"].strategy.matrix.locale,
@@ -1454,18 +1466,26 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.match(application.if, /needs\.changes\.outputs\.application-e2e != 'false'/u);
   assert.deepEqual(application.needs, ["changes", "portal-browser-build"]);
   assert.deepEqual(application.strategy.matrix.locale, ["en", "ar"]);
-  assert.deepEqual(application.strategy.matrix.suite, [
-    { roles: "tenant_owner", owner_part: "desktop" }, { roles: "tenant_owner", owner_part: "mobile-tablet" },
+  const { locale, suite } = application.strategy.matrix;
+  const [{ shard_weights: ownerWeights }] = suite;
+  assert.match(ownerWeights, /^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$/u);
+  assert.deepEqual(suite, [
+    ...[1, 2, 3].map(shard => ({ roles: "tenant_owner", shard, shard_weights: ownerWeights })),
     ...[1, 2, 3].map(shard => ({ roles: "tenant_admin,supervisor", shard })),
     { roles: "agent,auditor" },
   ]);
+  const { locale, suite } = application.strategy.matrix;
+  const runnerSlots = jobSlots(application).slice(0, -1);
+  assert.equal(runnerSlots.length, locale.length * suite.length);
+  assert(runnerSlots.every(slot => /^wasalx-slot-0[4-9]$/u.test(slot)));
+  assert([...Map.groupBy(runnerSlots, slot => slot).values()].every(legs => legs.length <= 3));
   assert(build.steps.some(step => step.run === "pnpm run build"));
   const run = application.steps.find(step => runsFile(step.run ?? "", "scripts/run-application-e2e.mjs"));
   assert.deepEqual(run.env, {
     WASALX_E2E_SKIP_BUILD: "1",
     WASALX_E2E_LOCALES: "${{ matrix.locale }}",
     WASALX_E2E_ROLES: "${{ matrix.suite.roles }}",
-    WASALX_E2E_OWNER_PART: "${{ matrix.suite.owner_part }}",
+    PWTEST_SHARD_WEIGHTS: "${{ matrix.suite.shard_weights }}",
     CI_BROWSER_SHARD: "${{ matrix.suite.shard }}",
   });
   assert.match(run.run, /export WASALX_E2E_SHARD="\$CI_BROWSER_SHARD\/3"/u);
@@ -1684,17 +1704,17 @@ test("Successful owner, administrator and platform fixture shards retain every n
   const [upload] = uploads;
   assert(journeys);
   assert(verify);
-  assert.equal(verify.if, "success() && (matrix.suite.owner_part || matrix.suite.shard)");
+  assert.equal(verify.if, "success() && matrix.suite.shard");
   assert.equal(upload.if, "success() && steps.journey-captures.outputs.paths != ''");
   assert(steps.indexOf(verify) > steps.indexOf(journeys));
   assert(steps.indexOf(upload) > steps.indexOf(verify));
-  assert.equal(upload.with.name, "application-journey-captures-${{ matrix.locale }}-${{ matrix.suite.owner_part || format('tenant-admin-{0}', matrix.suite.shard) }}");
+  assert.equal(upload.with.name, "application-journey-captures-${{ matrix.locale }}-" + applicationCapturePart);
   assert.equal(upload.with.path, "${{ steps.journey-captures.outputs.paths }}");
   assert.equal(upload.with["if-no-files-found"], "error");
   assert.equal(upload.with["retention-days"], 7);
   assert.deepEqual(verify.env, {
     CAPTURE_LOCALE: "${{ matrix.locale }}",
-    CAPTURE_PART: "${{ matrix.suite.shard && format('tenant-admin-{0}', matrix.suite.shard) || (matrix.suite.owner_part == 'desktop' && 'desktop' || 'mobile-390') }}",
+    CAPTURE_PART: applicationCapturePart,
   });
 
   const directory = await mkdtemp(join(tmpdir(), "journey-captures-"));

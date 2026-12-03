@@ -65,9 +65,9 @@ export function journeyCapturePath(capture, viewport, theme, locale) {
   return `output/playwright/journey-captures/${capture}-${viewport}-${theme}-${locale}.png`;
 }
 
-export function journeyCapturePaths(locale, shard, adminCases = []) {
+export function journeyCapturePaths(locale, shard, cases = []) {
   if (shard === "tenant-admin") {
-    return adminCases.flatMap(({ title, project }) => {
+    return cases.flatMap(({ title, project }) => {
       const theme = themes.find(
         (theme) => title === `${adminCaptureTitle} in ${theme}`,
       );
@@ -79,14 +79,23 @@ export function journeyCapturePaths(locale, shard, adminCases = []) {
     });
   }
   const platform = shard === "platform";
-  const ownerViewport = platform ? undefined : shard;
+  const ownerShard = shard === "tenant-owner";
+  const ownerViewport = platform || ownerShard ? undefined : shard;
   if (ownerViewport !== undefined && !Object.hasOwn(standardViewports, ownerViewport)) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
   const captureSet = platform ? platformCaptures : applicationCaptures;
   return Object.entries(captureSet).flatMap(([capture, { themes, viewports }]) =>
     Object.entries(viewports).flatMap(([owner, viewport]) =>
-      ownerViewport === undefined || ownerViewport === owner
+      (ownerViewport === undefined || ownerViewport === owner) &&
+      (!ownerShard ||
+        cases.some(
+          ({ project, file }) =>
+            project === owner &&
+            (capture === "invitation-incomplete"
+              ? file === "public-site.spec.ts"
+              : file === "application.spec.ts" || file === "arabic.spec.ts"),
+        ))
         ? themes.map((theme) =>
             journeyCapturePath(capture, viewport, theme, locale),
           )
@@ -101,9 +110,11 @@ if (
 ) {
   const [, , locale, part] = process.argv;
   let paths;
-  if (part?.startsWith("tenant-admin-")) {
-    const shard = browserShard(`${part.slice("tenant-admin-".length)}/3`);
-    const role = "tenant_admin";
+  const partition = /^(tenant-admin|tenant-owner)-([1-3])$/u.exec(part ?? "");
+  if (partition) {
+    const [, kind, index] = partition;
+    const shard = browserShard(index + "/3");
+    const role = kind.replace("-", "_");
     const report = JSON.parse(
       readFileSync(browserReportPath(shard, locale, role), "utf8"),
     );
@@ -116,10 +127,10 @@ if (
       !report.cases.length
     ) {
       throw new Error(
-        `Invalid tenant administrator browser report for ${locale} / ${shard}`,
+        `Invalid application browser report for ${locale} / ${shard}`,
       );
     }
-    paths = journeyCapturePaths(locale, "tenant-admin", report.cases);
+    paths = journeyCapturePaths(locale, kind, report.cases);
   } else {
     paths = journeyCapturePaths(locale, part);
   }

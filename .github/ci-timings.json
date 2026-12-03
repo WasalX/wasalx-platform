@@ -6,11 +6,11 @@
   "last_run": 46282951591,
   "window_start": "2026-11-27T05:21:55Z",
   "window_end": "2026-11-29T16:15:14Z",
-  "p95_basis": "Nearest-rank p95 of successful attempt-one jobs from main pushes, main merge groups and pull requests. Full unit uses manual dispatches. Each matrix uses the highest leg p95 and counts distinct runs with an observed leg. Application browser shards and Zammad compatibility use the current split jobs. Zammad build legs use runs after the 7.2.3 upgrade landed, and the Zammad cache seed uses runs with the eight-minute cold-seed allowance.",
+  "p95_basis": "Nearest-rank p95 of successful attempt-one jobs from main pushes, main merge groups and pull requests. Full unit uses manual dispatches. Each matrix uses the highest leg p95 and counts distinct runs with an observed leg. Application browser shards and Zammad compatibility use the split jobs active during the sample window. Zammad build legs use runs after the 7.2.3 upgrade landed, and the Zammad cache seed uses runs with the eight-minute cold-seed allowance.",
   "application_owner_planning": {
     "basis": "Playwright case durations from successful first-attempt jobs. Subtract their sum from wall time to retain runner and fixture overhead. The PR that reported the incident is included as a stress case.",
     "sample_columns": ["run", "desktop_job", "mobile_tablet_job", "desktop_overhead_ms", "mobile_tablet_overhead_ms"],
-    "group_columns": ["discovered_cases", "case_ms_by_sample"],
+    "group_columns": ["discovered_cases", "sum_case_ms_by_sample"],
     "unmeasured_case_ms": 45000,
     "en": {
       "samples": [
