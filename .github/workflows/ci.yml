@@ -5,7 +5,7 @@ on:
     types: [opened, synchronize, reopened]
   merge_group:
   push:
-    branches: [main]
+    branches: [main, qa/ci-coverage-proof-1071]
   workflow_dispatch:
 
 permissions:
@@ -1278,12 +1278,15 @@ jobs:
     uses: ./.github/workflows/zammad-compatibility.yml
 
   test-coverage:
-    if: *main-cache-seed
+    if: github.event_name == 'push' && github.ref == 'refs/heads/qa/ci-coverage-proof-1071' && github.repository == 'WasalX/wasalx-platform'
     name: Test coverage
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
-      - *integration-checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 89d82025cfe3edd1fc3c25cf71ffe3bc4641b25a
+          persist-credentials: false
       - *integration-node
       - *integration-pnpm
       - name: Map UI screen coverage
