@@ -415,7 +415,7 @@ test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565",
   const [app, settings, mailbox] = await Promise.all(["app/WasalXApp.tsx", "app/TenantSettings.tsx", "app/MailboxSettings.tsx"].map(read));
   assert.doesNotMatch(app, /\uff0b/u, "the fullwidth plus has no glyph in the app fonts");
   assert.match(app, /<MarketingIcon name="plus" \/>\s*<span className="connect-number-action-label">/u);
-  assert.match(app, /<b dir="auto">\{user\.displayName\}<\/b>/u, "the truncating name element takes its own direction");
+  assert.match(app, /<b dir="auto" title=\{user\.displayName\}>\{user\.displayName\}<\/b>/u, "the truncating name element takes its own direction and keeps the full name as its title");
   assert.match(settings, /<div className="input-prefix" dir="ltr">/u, "the slug URL reads left to right in Arabic too");
   for (const key of ["setupRequired", "templateReview", "loading", "empty"]) {
     assert.match(mailbox, new RegExp(String.raw`<p className="workspace-access-state"[^>]*>\{t\("mailboxes\.${key}"\)\}`, "u"), `mailboxes.${key} sits in the padded muted body`);
@@ -462,7 +462,8 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
   assert.doesNotMatch(phone, /\.breadcrumb>[^{]*\{[^}]*display:none/u, "the workspace name stays in the button's accessible name (WCAG 2.5.3)");
   assert.match(phone, /\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*border-bottom:2px solid transparent;[^}]*white-space:nowrap/u, "the phone Settings menu is a one-line tab strip");
   assert.doesNotMatch(globals, /\.settings-nav[^{]*\{display:grid/u, "no Settings menu grid on phones");
-  assert.match(globals, /\.profile b \{[^}]*-webkit-line-clamp:2;[^}]*white-space:normal; \}/u, "on desktop the signed-in name wraps and shows in full");
+  assert.match(globals, /\.workspace-switcher b,\.profile b,\.system-health b \{[^}]*overflow:hidden; text-overflow:ellipsis; white-space:nowrap; \}/u, "the signed-in name is one line ending in an ellipsis (issue 1014)");
+  assert.doesNotMatch(globals, /\.profile b \{[^}]*(?:line-clamp|white-space:normal|overflow-wrap:anywhere)/u, "no rule wraps the signed-in name mid-name (issue 1014)");
   assert.match(globals, /\.sidebar nav em \{[^}]*min-inline-size:calc\(var\(--wx-font-size-1\) \+ 2 \* var\(--wx-space-1\)\);[^}]*line-height:1;/u, "the Connections count is at least as wide as it is tall");
   assert.match(globals, /\.input-prefix\{display:flex;align-items:center;/u);
   assert.match(globals, /\.settings-fields \.input-prefix input\{height:34px;border:0\}/u, "the slug input has no border inside its group");
