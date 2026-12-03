@@ -504,6 +504,8 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   const dialogs = new Set(sources.flatMap((source) => [...source.matchAll(/className="modal ([\w-]+)/gu)].map((match) => match[1])));
   // The rules governance view is a two-pane version history and diff editor, not a Dialog.
   dialogs.delete("rule-governance-dialog");
+  // Drawers are side sheets with their own width rule (DESIGN.md, Drawer), not Dialogs.
+  for (const name of dialogs) if (name.endsWith("-drawer")) dialogs.delete(name);
   assert.ok(dialogs.has("team-dialog"));
   for (const name of dialogs) {
     for (const [, width] of globals.matchAll(new RegExp(`\\.${name}\\{width:min\\((\\d+)px`, "gu"))) assert.ok(Number(width) <= 520, `.${name} is ${width} px wide, past the 520 px Dialog width`);
