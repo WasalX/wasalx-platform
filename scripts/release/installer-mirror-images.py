@@ -36,7 +36,7 @@ def load_compose(raw):
 def parse_reference(value, service):
     match = IMAGE.fullmatch(value) if isinstance(value, str) else None
     if not match:
-        raise ValueError(f"{service}: expected an exact upstream image digest")
+        raise ValueError(f"{service}: expected an exact image digest")
     return match.groups()
 
 
@@ -47,12 +47,13 @@ def inventory(compose):
     for service, row in rows.items():
         if not isinstance(row, dict) or row.keys() != {"mirror", "fallback", "staged"}:
             raise ValueError(f"{service}: expected mirror, fallback and staged fields")
-        active = compose["services"][service]["image"]
-        upstream, digest = parse_reference(active, service)
+        repository, digest = parse_reference(compose["services"][service]["image"], service)
         mirror = row["mirror"]
         fallback = row["fallback"]
         if not isinstance(mirror, str) or not MIRROR.fullmatch(mirror):
             raise ValueError(f"{service}: invalid mirror repository")
+        if repository != mirror:
+            raise ValueError(f"{service}: active image must use the configured mirror")
         if (
             not isinstance(fallback, str)
             or not re.fullmatch(REPOSITORY, fallback)
@@ -61,14 +62,12 @@ def inventory(compose):
             raise ValueError(f"{service}: invalid fallback repository")
         staged = row["staged"]
         if staged is not None:
-            staged_upstream, staged_digest = parse_reference(staged, service)
-            if staged_upstream != upstream or staged_digest == digest:
+            staged_repository, staged_digest = parse_reference(staged, service)
+            if staged_repository != fallback or staged_digest == digest:
                 raise ValueError(
-                    f"{service}: stage a different digest from the same repository"
+                    f"{service}: stage a different digest from the fallback repository"
                 )
-        source = f"{upstream}@{digest}"
-        mirrored = f"{mirror}@{digest}"
-        yield service, active, source, mirrored, fallback, staged
+        yield service, f"{mirror}@{digest}", fallback, staged
 
 
 def verify_manifest(reference, *, published=False, timeout=10, delays=()):
@@ -88,12 +87,15 @@ def verify_manifest(reference, *, published=False, timeout=10, delays=()):
         raise ValueError(f"Digest mismatch for {reference}: got {actual}")
 
 
-def publish(source, mirrored, fallback):
+def publish(source, mirrored, fallback=None):
     mirror, digest = mirrored.split("@", 1)
     tag = f"{mirror}:sha256-{digest.removeprefix('sha256:')}"
-    for reference in (source, f"{fallback}@{digest}"):
+    references = (source, f"{fallback}@{digest}") if fallback else (source,)
+    for reference in references:
         try:
             verify_manifest(reference)
+            if reference == mirrored:
+                break
             # Preserve both single-manifest and index bytes.
             subprocess.run(
                 [
@@ -110,10 +112,10 @@ def publish(source, mirrored, fallback):
                 timeout=120,
             )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            if reference != source:
+            if reference == references[-1]:
                 raise
             print(
-                f"Copy from {source} failed. Trying the same digest from the fallback.",
+                f"Could not use {source}. Trying the same digest from {fallback}.",
                 file=sys.stderr,
             )
         else:
@@ -126,18 +128,19 @@ def verify_active(rows, base):
     base_rows = base.get(INVENTORY, {})
     if base_rows.keys() - {row[0] for row in rows}:
         raise ValueError("An object-storage mirror is missing from the inventory")
-    for service, active, source, mirrored, _, _ in rows:
+    for service, active, _, _ in rows:
         previous = base_rows.get(service, {})
-        mirror = mirrored.split("@", 1)[0]
-        upstream, digest = parse_reference(base["services"][service]["image"], service)
-        if source != f"{upstream}@{digest}" or previous.get("mirror", mirror) != mirror:
-            if previous.get("staged") != active or previous.get("mirror") != mirror:
-                raise ValueError(
-                    f"{service}: stage this exact reference on main before activation"
-                )
-    for _, _, _, mirrored, _, _ in rows:
-        verify_manifest(mirrored, timeout=4, delays=(1, 2))
-        print(f"Verified {mirrored}")
+        mirror, digest = active.split("@", 1)
+        _, base_digest = parse_reference(base["services"][service]["image"], service)
+        staged = previous.get("staged")
+        staged_digest = parse_reference(staged, service)[1] if staged is not None else None
+        if previous.get("mirror") != mirror or digest not in (base_digest, staged_digest):
+            raise ValueError(
+                f"{service}: stage this exact digest on main before activation"
+            )
+    for _, active, _, _ in rows:
+        verify_manifest(active, timeout=4, delays=(1, 2))
+        print(f"Verified {active}")
 
 
 def main():
@@ -150,7 +153,7 @@ def main():
     rows = list(inventory(load_compose(COMPOSE.read_bytes())))
     if args.command == "references":
         references = [
-            {"source": source, "mirror": mirror} for _, _, source, mirror, _, _ in rows
+            {"source": active, "mirror": active} for _, active, _, _ in rows
         ]
         print(json.dumps(references))
     elif args.command == "verify":
@@ -159,12 +162,12 @@ def main():
         )
         verify_active(rows, load_compose(base))
     else:
-        for service, _, source, mirrored, fallback, staged in rows:
-            publish(source, mirrored, fallback)
+        for service, active, fallback, staged in rows:
+            publish(active, active, fallback)
             if staged is not None:
                 upstream, digest = parse_reference(staged, service)
-                mirror = mirrored.split("@", 1)[0]
-                publish(f"{upstream}@{digest}", f"{mirror}@{digest}", fallback)
+                mirror = active.split("@", 1)[0]
+                publish(f"{upstream}@{digest}", f"{mirror}@{digest}")
 
 
 if __name__ == "__main__":
