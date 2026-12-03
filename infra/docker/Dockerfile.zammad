@@ -10,14 +10,19 @@ FROM scratch AS ruby-openssl-source
 # Default OpenSSL extension from the Ruby 3.4.12 shipped by the Zammad base.
 ADD https://github.com/ruby/ruby.git#366f5fdc00cbd2e7997e03b6654d10163ff19bad:ext/openssl /
 
+FROM ${ZAMMAD_BASE_IMAGE} AS zammad-base
+
 FROM ${NODE_IMAGE} AS node-toolchain
-RUN npm install --global pnpm@11.25.0 && npm cache clean --force
+COPY --from=zammad-base /opt/zammad/package.json /tmp/zammad-package.json
+RUN package_manager="$(node -p 'require("/tmp/zammad-package.json").packageManager')" \
+    && npm install --global "$package_manager" \
+    && npm cache clean --force
 WORKDIR /src
 ADD https://github.com/WasalX/wasalx-zammad-addon.git#e644fbcfb5f84613fd8d33a8cb2cb054e4aad95f /src
 COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
 RUN node scripts/build-zammad-package.mjs
 
-FROM ${ZAMMAD_BASE_IMAGE} AS package-source
+FROM zammad-base AS package-source
 ARG WASALX_PACKAGE_VERSION=0.5.100
 ARG WASALX_PACKAGE_SHA256=94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e369275f9ce163f
 USER 0:0

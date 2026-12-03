@@ -5,10 +5,10 @@ FROM node-base AS dependencies
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 ENV XDG_CACHE_HOME=/pnpm/cache
-RUN corepack enable && corepack prepare pnpm@11.16.0 --activate
 WORKDIR /workspace
 COPY infra/docker/pnpm.npmrc ./.npmrc
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN corepack enable && corepack install
 COPY patches ./patches
 COPY services/workspace-provider/package.json ./services/workspace-provider/package.json
 COPY packages/observability/package.json ./packages/observability/package.json

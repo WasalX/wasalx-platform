@@ -436,11 +436,15 @@ def managed_check(uid, payload, docker_phase=False):
                 )
         node = os.environ["WASALX_NODE_BIN"]
         pnpm = str(Path(os.environ["PNPM_HOME"]) / "pnpm")
+        package_manager = json.loads((owned[0] / "package.json").read_text())[
+            "packageManager"
+        ]
+        pnpm_version = package_manager.removeprefix("pnpm@").split("+", 1)[0]
         if (
             subprocess.check_output([node, "--version"], text=True).strip()
             != "v22.23.4"
             or subprocess.check_output([pnpm, "--version"], text=True).strip()
-            != "11.21.0"
+            != pnpm_version
         ):
             raise RuntimeError(
                 "Managed payload requires the exact product Node and pnpm"

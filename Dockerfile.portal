@@ -5,10 +5,10 @@ FROM node-base AS dependencies
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 ENV XDG_CACHE_HOME=/pnpm/cache
-RUN corepack enable && corepack prepare pnpm@11.16.0 --activate
 WORKDIR /workspace
 COPY infra/docker/pnpm.npmrc ./.npmrc
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN corepack enable && corepack install
 COPY patches ./patches
 COPY services/control-api/package.json ./services/control-api/package.json
 COPY services/connector-worker/package.json ./services/connector-worker/package.json
@@ -27,18 +27,10 @@ COPY tsconfig.json ./tsconfig.json
 RUN pnpm --filter @wasalx/observability build
 
 FROM observability-build AS deployed
+COPY scripts/deploy-image-package.sh /tmp/deploy-image-package.sh
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
-    pnpm --prefer-offline --filter wasalx-control-plane deploy --prod --legacy /portal
-RUN observability_package="$(find /portal/node_modules/.pnpm -path '*/node_modules/@wasalx/observability' -type d -print -quit)" \
-    && test -n "$observability_package" \
-    && test -f "$observability_package/dist/node.js" \
-    && test -L /portal/node_modules/@wasalx/observability \
-    && unlink /portal/node_modules/@wasalx/observability \
-    && observability_relative="../${observability_package#/portal/node_modules/}" \
-    && ln -s "$observability_relative" /portal/node_modules/@wasalx/observability \
-    && cd /portal \
-    && node -e "import('@wasalx/observability/node')"
+    sh /tmp/deploy-image-package.sh wasalx-control-plane /portal @wasalx/observability
 
 FROM observability-build AS build
 ENV ROLLDOWN_WORKER_THREADS=1
@@ -66,6 +58,7 @@ ENV WRANGLER_LOG_PATH=/tmp/wrangler.log
 WORKDIR /app
 COPY --from=deployed --chown=65532:65532 /portal/ ./
 COPY --from=build --chown=65532:65532 /workspace/dist ./dist
+RUN node -e "import('@wasalx/observability/node')"
 ARG WASALX_CANDIDATE_SHA=unfrozen
 ARG WASALX_CANDIDATE_TREE=unfrozen
 LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
