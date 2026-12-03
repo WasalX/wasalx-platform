@@ -20,6 +20,7 @@ const applicationCaptures = {
   "tenant-settings": standardCapture,
   "tenant-settings-privacy": standardCapture,
   "tenant-groups": standardCapture,
+  "tenant-groups-paused": { themes, viewports: { "mobile-390": "mobile-390" } },
   "invitation-incomplete": {
     ...standardCapture,
     themes: ["light", "dark-preview"],
