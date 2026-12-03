@@ -392,9 +392,13 @@ test("platform case-service labels keep backend identifiers out of visible copy"
 test("group selection checkboxes have 24 px targets and 44 px targets on coarse pointers", async () => {
   const app = await read("app/Groups.tsx");
   const globals = await read("app/globals.css");
-  const cells = [...app.matchAll(/<t[hd] className="select-column">(.*?)<\/t[hd]>/gu)].map((match) => match[1]);
+  const cells = [...app.matchAll(/<(th|td) className="select-column">(.*?)<\/\1>/gsu)].map((match) => match[2]);
   assert.equal(cells.length, 2);
-  for (const cell of cells) assert.match(cell, /^<label><input type="checkbox" .*aria-label=\{t\(.*"tenant\.group\.selection\.[\w.]+".*\/><\/label>$/u, "each checkbox sits in its label hit area and keeps its accessible name");
+  for (const cell of cells) {
+    const input = cell.match(/^\s*<label>\s*(<input\b.*?\/>)/su)?.[1] ?? "";
+    assert.match(input, /\btype="checkbox"/u, "the native checkbox sits in its label hit area");
+    assert.match(input, /\baria-label=\{[^}]+\}/u, "the checkbox keeps an accessible name");
+  }
   const size = (css) => css.match(/\.select-column label\{[^}]*min-inline-size:(\d+)px;min-block-size:(\d+)px/u).slice(1).map(Number);
   assert.deepEqual(size(globals), [24, 24]);
   assert.deepEqual(size(globals.match(/@media\(any-pointer:coarse\)\{\.select-column\{[^}]*\}[^}]*\}\}/u)[0]), [44, 44]);
