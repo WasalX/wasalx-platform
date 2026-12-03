@@ -32,7 +32,7 @@ runs:
           '.dockerignore', 'infra/docker/fetch-source-archive.sh', fromJSON(steps.build-inputs.outputs.config).dockerfile,
           'infra/docker/full/zammad/*.rb', 'infra/docker/full/zammad/*.sh', 'infra/docker/full/zammad/typecheck-upstream.json',
           'infra/docker/full/zammad/unpack-zpm.mjs', 'scripts/build-zammad-package.mjs', 'scripts/prepare-zammad-typecheck.mjs',
-          'public/fonts/NotoSansArabic-OFL.txt', 'public/fonts/NotoSansArabic-Variable.woff2',
+          'public/fonts/**',
           'tests/zammad-database-entrypoint.test.rb', 'tests/zammad-redis-tls.test.rb', 'tests/zammad-mailbox-inflection.test.rb') }}
         restore-keys: zammad-compat-v2-${{ runner.os }}-${{ runner.arch }}-
     - if: inputs.seed != 'true' || steps.layers.outputs.cache-hit != 'true'

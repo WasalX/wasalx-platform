@@ -15,10 +15,6 @@ concurrency:
 
 jobs:
   queue:
-    concurrency:
-      group: wasalx-slot-02
-      cancel-in-progress: false
-      queue: max
     name: Verify merge-queue qualification
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     runs-on: ubuntu-24.04
@@ -52,10 +48,6 @@ jobs:
           printf 'Queue ci-gate passed for %s in run %s (attempt %s).\n' "$GITHUB_SHA" "$run" "$attempt" >> "$GITHUB_STEP_SUMMARY"
 
   publish:
-    concurrency:
-      group: wasalx-slot-${{ fromJSON('["02","03","04","05","06","07","08","09","02","03","04","05","06","07","08","09","02","03","04","05","06"]')[strategy.job-index] || '06' }}
-      cancel-in-progress: false
-      queue: max
     needs: queue
     name: Publish ${{ matrix.image }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
@@ -164,10 +156,6 @@ jobs:
           overwrite: true
 
   manifest:
-    concurrency:
-      group: wasalx-slot-03
-      cancel-in-progress: false
-      queue: max
     name: Image digest manifest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     needs: publish
