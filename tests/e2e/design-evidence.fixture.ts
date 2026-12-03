@@ -128,11 +128,12 @@ export async function captureTenantDesign(
         const table = page.locator(".table-scroll").filter({ has: ready.groups });
         const selectVisible = messages["tenant.group.selection.selectVisible"];
         const selectLabel = table.locator("thead label").getByText(selectVisible, { exact: true });
-        const toggle = ready.groups.getByRole("button", {
-          name: messages["tenant.group.pauseNamed"].replace("{name}", groupName),
-          exact: true,
-        });
+        // One fixed name per switch; only aria-pressed carries its state (WCAG 4.1.2).
+        const switchName = (name: string) => messages["tenant.group.automationNamed"].replace("{name}", name);
+        const toggle = ready.groups.getByRole("button", { name: switchName(groupName), exact: true });
         await expect(toggle).toHaveAttribute("aria-pressed", "true");
+        const pausedToggle = pausedRow.getByRole("button", { name: switchName(pausedGroupName), exact: true });
+        await expect(pausedToggle).toHaveAttribute("aria-pressed", "false");
         const bulkCheckbox = table.getByRole("checkbox", { name: selectVisible, exact: true });
         const rowCheckbox = ready.groups.getByRole("checkbox", {
           name: messages["tenant.group.selection.selectNamed"].replace("{name}", groupName),
@@ -151,14 +152,10 @@ export async function captureTenantDesign(
           button.evaluate((element) => getComputedStyle(element.closest("td")!, "::before").content);
         const caption = await cellCaption(toggle);
         if (testInfo.project.name === "mobile-390") {
-          expect.soft(caption).toContain(messages["tenant.groups.activated"]);
-          const pausedToggle = pausedRow.getByRole("button", {
-            name: messages["tenant.group.activateNamed"].replace("{name}", pausedGroupName),
-            exact: true,
-          });
-          await expect(pausedToggle).toHaveAttribute("aria-pressed", "false");
+          // Phone captions name the state, not the toast event.
+          expect.soft(caption).toBe(`"${messages["tenant.group.state.active"]}"`);
           const pausedCaption = await cellCaption(pausedToggle);
-          expect.soft(pausedCaption).toContain(messages["tenant.groups.paused"]);
+          expect.soft(pausedCaption).toBe(`"${messages["tenant.group.state.paused"]}"`);
           await expect(selectLabel).toBeVisible();
           await selectLabel.click();
           const clearVisible = messages["tenant.group.selection.clearVisible"];
