@@ -97,7 +97,9 @@ export async function assertSignedRollback(
         expectedActiveRevision: previous ? Number(previous.revision) : null,
       });
       assert.equal(response.status(), 200, await response.text());
-      return (await response.json()).result;
+      const active = await response.json();
+      assert.equal(active.id, version.id);
+      return active;
     };
     await activate(current, await activate(historical, null));
     const versionRows = async () => {
@@ -236,7 +238,7 @@ export async function assertSignedRollback(
 
 export async function assertSignedReviewLinkDenied(
   t,
-  { withRole, readTenant, origin, tenantId, deliveryId, connectionId },
+  { context, get, readTenant, origin, tenantId, deliveryId, connectionId },
 ) {
   const reviewId = randomUUID();
   await readTenant((client) =>
@@ -263,7 +265,7 @@ export async function assertSignedReviewLinkDenied(
     return rows[0];
   };
 
-  await withRole("agent", async ({ context, get }) => {
+  try {
     const before = await state();
     assert.equal(before.review_state, "OPEN");
     assert.equal(before.delivery_state, "SENT");
@@ -318,5 +320,12 @@ export async function assertSignedReviewLinkDenied(
         );
       }
     }
-  });
+  } finally {
+    await readTenant((client) =>
+      client.query("DELETE FROM quarantine_records WHERE tenant_id=$1 AND id=$2", [
+        tenantId,
+        reviewId,
+      ]),
+    );
+  }
 }

@@ -14,13 +14,13 @@ import test from "node:test";
 import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
-import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
+import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
@@ -629,6 +629,7 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
   const familyId = randomUUID();
   const flowId = randomUUID();
   const assignmentId = randomUUID();
+  const deliveryId = randomUUID();
   const conversationId = randomUUID();
   const zammadInstanceId = "32000000-0000-4000-8000-000000000002";
   const definition = {
@@ -656,15 +657,15 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
     `, [conversationId, tenantB, assignmentId, connectionB, flowId]);
   });
 
-  const withRole = async (role, run) => {
+  const withRole = async (role, run, tenantId = tenantB) => {
     assert.equal((await admin.query("UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3",
-      [role, tenantB, actor])).rowCount, 1);
+      [role, tenantId, actor])).rowCount, 1);
     const context = await browser.newContext();
     try {
-      const login = await context.request.get(`${origin}/auth/login?tenant_id=${tenantB}&return_to=/app`);
+      const login = await context.request.get(`${origin}/auth/login?tenant_id=${tenantId}&return_to=/app`);
       assert.equal(login.status(), 200);
       const { value: session } = await portalSession(context, redis, origin);
-      assert.equal(session.tenantId, tenantB);
+      assert.equal(session.tenantId, tenantId);
       assert.equal(session.role, role);
       await run({
         context,
@@ -679,6 +680,13 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
       await context.close();
     }
   };
+
+  const rollbackTenant = randomUUID();
+  await withSignedWorkflowTenant(admin, actor, rollbackTenant, "Signed rule rollback", (readTenant) =>
+    assertSignedRollback(t, {
+      withRole: (role, run) => withRole(role, run, rollbackTenant),
+      readTenant, origin, tenantId: rollbackTenant, actor,
+    }));
 
   await t.test("slice 4 signed client-routing activation admits one contender and rejects the stale revision", async () => {
     await withRole("tenant_admin", async ({ get, post }) => {
@@ -714,7 +722,6 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
   });
 
 
-  const deliveryId = randomUUID();
   await t.test("slice 4 signed delivery open redirects the operator to the linked ticket without writing", async () => {
     await withConnectionFixtureTenant(admin, async (client) => {
       await client.query(`
@@ -768,8 +775,8 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
     "ticket_event_bindings", "audit_events",
   ]);
   for (const role of ["supervisor", "agent", "auditor"]) {
-    await t.test(`slice 4 signed workflow denials leave no durable effects for ${role}`, async () => {
-      await withRole(role, async ({ post }) => {
+    await t.test(`slice 4 signed workflow denials leave no durable effects for ${role}`, async (roleTest) => {
+      await withRole(role, async ({ context, get, post }) => {
         const before = await readEffects();
         for (const [target, input, headers, permission = "bot:write"] of [
           ...checks, ...(role === "auditor" ? [[command(conversationId), close, {}, "bot:operate"]] : []),
@@ -781,14 +788,15 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
         const metaThread = await post(`${path}/conversations/${conversationId}/meta-thread-control`, {});
         assert.equal(metaThread.status(), 403);
         assert.deepEqual(await readEffects(), before);
+        if (role === "agent") {
+          await assertSignedReviewLinkDenied(roleTest, {
+            context, get, readTenant: (run) => withConnectionFixtureTenant(admin, run),
+            origin, tenantId: tenantB, deliveryId, connectionId: connectionB,
+          });
+        }
       });
     });
   }
-  const readTenant = (run) => withConnectionFixtureTenant(admin, run);
-  await assertSignedRollback(t, { withRole, readTenant, origin, tenantId: tenantB, actor });
-  await assertSignedReviewLinkDenied(t, {
-    withRole, readTenant, origin, tenantId: tenantB, deliveryId, connectionId: connectionB,
-  });
 }
 
 const sliceSixInstance = "32000000-0000-4000-8000-000000000002";
@@ -1267,10 +1275,26 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
   }
 }
 
-async function withConnectionFixtureTenant(admin, run) {
+async function withSignedWorkflowTenant(admin, actor, tenantId, name, run) {
+  const readTenant = (work) => withConnectionFixtureTenant(admin, work, tenantId);
+  await readTenant(async (client) => {
+    await client.query("INSERT INTO tenants (id,name,slug,state) VALUES ($1,$2,$3,'ACTIVE')",
+      [tenantId, name, "signed-workflow-" + tenantId]);
+    await client.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_admin')",
+      [tenantId, actor]);
+  });
+  try {
+    await run(readTenant);
+  } finally {
+    await readTenant((client) => client.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2", [tenantId, actor]));
+  }
+}
+
+async function withConnectionFixtureTenant(admin, run, tenantId = tenantB) {
   await admin.query("BEGIN");
   try {
-    await admin.query("SELECT set_config('app.tenant_id', $1, true)", [tenantB]);
+    await admin.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     const result = await run(admin);
     await admin.query("COMMIT");
     return result;
