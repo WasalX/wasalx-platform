@@ -970,7 +970,7 @@ function TenantWasalXApp({
             <div className="profile" role="group" aria-label={t("tenant.profile.signedIn")}>
               <span className="avatar">{userInitials}</span>
               <span>
-                <b dir="auto">{user.displayName}</b>
+                <b dir="auto" title={user.displayName}>{user.displayName}</b>
                 <small>{t(`tenant.role.${role}`)}</small>
               </span>
               <button className="profile-logout text-button" type="button" aria-label={t("tenant.profile.signOut")} title={t("tenant.profile.signOut")} disabled={signingOut} onClick={() => void signOut()}><svg className="profile-logout-mark" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9" /></svg><span className="profile-logout-label">{t("tenant.profile.signOut")}</span></button>
