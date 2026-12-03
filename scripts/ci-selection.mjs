@@ -52,6 +52,7 @@ const runners = {
   ],
   storybook: [
     "playwright.storybook.config.ts",
+    ".storybook/main.ts",
     "scripts/storybook-visual-regression.mjs",
     "tests/storybook-static-contract.test.mjs",
   ],
@@ -67,6 +68,7 @@ const runners = {
   ],
 };
 const runnerFiles = new Set(Object.values(runners).flat());
+const builtWorkspace = /^((?:services|packages)\/[^/]+)\/dist\/(.+)$/u;
 
 export function readPrDiff(cwd, base) {
   const git = (...args) =>
@@ -171,7 +173,16 @@ function dependencyGraph(tracked, cwd) {
     }
     const tokens = new Set(contents.match(/[@.\w/\-[\]*${}]+/gu));
     const testDir = browserDirectories.get(file);
+    if (file === ".storybook/main.ts") {
+      for (const [, root] of contents.matchAll(/["']([^"'*]+)\/\*\*\/\*\.stories\./gu))
+        for (const input of directories.get(posix.join(".storybook", root)) ?? [])
+          if (/\.stories\.[cm]?[jt]sx?$/u.test(input)) entryInputs.add(input);
+    }
     if (testDir) {
+      if (/\bvinext\/dist\/cli\.js start\b/u.test(contents)) {
+        for (const directory of ["app", "public"])
+          for (const input of directories.get(directory) ?? []) entryInputs.add(input);
+      }
       for (const candidate of tracked) {
         if (
           candidate.startsWith(`${testDir}/`) &&
@@ -187,9 +198,10 @@ function dependencyGraph(tracked, cwd) {
       (tests.has(file) && file.endsWith("-browser.mjs"))
     ) {
       for (const [, , path] of contents.matchAll(
-        /(["'\x60])(\/[\w-]+(?:\/[\w-]+)*\/?)(?:[?#][^"'\x60\s*${}]*)?\1/gu,
+        /(["'\x60])(\/(?:[\w-]+(?:\/[\w-]+)*\/?)?)(?:[?#][^"'\x60\s*${}]*)?\1/gu,
       )) {
-        for (const entry of ["route.ts", "page.tsx", "layout.tsx"]) {
+        const entries = path === "/" ? ["page.tsx", "layout.tsx", "not-found.tsx"] : ["route.ts", "page.tsx", "layout.tsx"];
+        for (const entry of entries) {
           const route = posix.join("app", path, entry);
           if (tracked.has(route)) edges.add(route);
         }
@@ -202,9 +214,25 @@ function dependencyGraph(tracked, cwd) {
       imports.add(reference);
     const commands = new Set();
     if (runner) {
+      // Shared fixtures stay terminal in the graph. A runner also owns what its fixtures launch.
+      const runtimeSources = [contents];
+      for (const reference of imports) {
+        const fixture = posix.join(posix.dirname(file), reference);
+        if (/^tests\/(?:fixtures|helpers|support)\//u.test(fixture) && tracked.has(fixture))
+          runtimeSources.push(read(fixture));
+      }
+      for (const source of runtimeSources) {
+        for (const [, workspace] of source.matchAll(/(?:\bnode\s+|["']node["'],\s*|process\.execPath,\s*\[\s*)["']?(?:\.\.?\/)*((?:services|packages)\/[\w-]+)\/dist\/[\w./-]+/gu))
+          entryInputs.add(workspace);
+        for (const [, directory] of source.matchAll(/\bmount\(["']([^"']+)["']/gu))
+          for (const input of directories.get(directory) ?? [])
+            if (!tests.has(input)) entryInputs.add(input);
+      }
       for (const [, reference] of contents.matchAll(/(?:\b(?:ruby|python3?|bash)\s+|--test(?:\s+|["'],\s*))["']?([.\w/-]+\.[\w.]+)/gu))
         commands.add(reference);
       for (const [, directory] of contents.matchAll(/-chdir=([.\w/-]+) test\b/gu)) {
+        for (const input of directories.get(directory) ?? [])
+          if (!tests.has(input)) entryInputs.add(input);
         for (const input of directories.get(`${directory}/tests`) ?? [])
           if (/\.tftest\.(?:hcl|json)$/u.test(input)) entryInputs.add(input);
       }
@@ -212,6 +240,8 @@ function dependencyGraph(tracked, cwd) {
         for (const [, source, target] of contents.matchAll(/^COPY (?:--\S+ )*(\S+) (\S+)\r?$/gmu)) {
           if (commands.has(target)) commands.add(source);
           if (source.endsWith("/") && target.endsWith("/")) {
+            for (const input of directories.get(source.slice(0, -1)) ?? [])
+              if (!tests.has(input)) entryInputs.add(input);
             for (const token of tokens) {
               if (!token.startsWith(target)) continue;
               const input = source + token.slice(target.length);
@@ -249,10 +279,13 @@ function dependencyGraph(tracked, cwd) {
         }
       }
       for (const reference of [local, path]) {
-        const source = reference.replace(
-          /^((?:services|packages)\/[^/]+)\/dist\//u,
-          "$1/src/",
-        );
+        const built = builtWorkspace.exec(reference);
+        let source = reference;
+        if (built) {
+          const [, workspace, output] = built;
+          source = /^(?:services|packages)\/[^/]+\/src\//u.test(output) ? output : `${workspace}/src/${output}`;
+          if (imports.has(token)) edges.add(workspace);
+        }
         for (const candidate of new Set([
           reference,
           source,
