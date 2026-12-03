@@ -465,7 +465,7 @@ function RoutingCatalogSelect({
 
   return (
     <div className="routing-catalog-field">
-      <label htmlFor={id}>{fieldLabel}{optional ? <small>{t("tenant.group.routing.optional")}</small> : null}</label>
+      <label htmlFor={id}><span>{fieldLabel}{optional ? <> <small>{t("tenant.group.routing.optional")}</small></> : null}</span></label>
       <div className="routing-combobox">
         <input
           id={id}

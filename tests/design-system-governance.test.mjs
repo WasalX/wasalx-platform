@@ -502,19 +502,37 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   const globals = await read("app/globals.css");
   const files = (await readdir(new URL("app/", root))).filter((name) => name.endsWith(".tsx"));
   const sources = await Promise.all(files.map((name) => read(`app/${name}`)));
-  const dialogs = new Set(sources.flatMap((source) => [...source.matchAll(/className="modal ([\w-]+)/gu)].map((match) => match[1])));
-  // The rules governance view is a two-pane version history and diff editor, not a Dialog.
-  dialogs.delete("rule-governance-dialog");
+  const cssRules = (css) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.split(",").map((part) => part.trim()), body }));
+  const dialogs = new Set(["modal", ...sources.flatMap((source) => [...source.matchAll(/className=\{?["`]modal ([\w-]+)/gu)].map((match) => match[1]))]);
+  // The named wide exceptions in DESIGN.md (Dialog): the two-pane rule history editor and the privacy record-detail reader.
+  for (const name of ["rule-governance-dialog", "privacy-detail-dialog"]) assert.ok(dialogs.delete(name), `.${name} is no longer a dialog; update DESIGN.md and this list together`);
   // Drawers are side sheets with their own width rule (DESIGN.md, Drawer), not Dialogs.
   for (const name of dialogs) if (name.endsWith("-drawer")) dialogs.delete(name);
-  assert.ok(dialogs.has("team-dialog"));
+  for (const name of ["team-dialog", "privacy-dialog", "privacy-confirm-dialog"]) assert.ok(dialogs.has(name), `.${name} is checked`);
+  const globalRules = cssRules(globals);
   for (const name of dialogs) {
-    for (const [, width] of globals.matchAll(new RegExp(`\\.${name}\\{width:min\\((\\d+)px`, "gu"))) assert.ok(Number(width) <= 520, `.${name} is ${width} px wide, past the 520 px Dialog width`);
+    for (const { body } of globalRules.filter((rule) => rule.selectors.includes(`.${name}`))) {
+      for (const [, value, unit] of body.matchAll(/(?:^|;)\s*(?:min-)?(?:width|inline-size):\s*(?:min\()?(\d+(?:\.\d+)?)(px|rem)/gu)) {
+        const px = Number(value) * (unit === "rem" ? 16 : 1);
+        assert.ok(px <= 520, `.${name} is ${value}${unit} (${px} px) wide, past the 520 px Dialog width`);
+      }
+    }
   }
   const fields = "input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select";
-  assert.ok(globals.includes(`:where(.modal,.settings-form,.meta-group-form,.meta-credential-grid) :where(${fields}){block-size:var(--wx-control-height)}`), "dialog and settings fields share one fixed-height rule, so Arabic line height cannot grow them");
+  assert.ok(globals.includes(`:where(.modal,.settings-form,.meta-group-form,.meta-credential-grid,.privacy-policy-fields) :where(${fields}){block-size:var(--wx-control-height)}`), "dialog, settings and privacy policy fields share one fixed-height rule, so Arabic line height cannot grow them");
+  const costRules = cssRules(await read("app/MetaCostUsage.module.css"));
+  for (const selector of [".filters select", ".fieldset select"]) {
+    assert.ok(costRules.some((rule) => rule.selectors.includes(selector) && /block-size:var\(--wx-control-height\)/u.test(rule.body)), `Meta cost ${selector} keeps the control height, so Arabic line height cannot grow it`);
+  }
   const fieldset = globals.match(/\.settings-form > fieldset \{([^}]*)\}/u)?.[1] ?? "";
   assert.match(fieldset, /border: 0;/u, "settings fieldsets draw no browser border for the legend to cut into");
+  // Card groups (bot editor cards, .provider-options, .rule-command-config, .settings-role-grid) keep their border and are not listed.
+  for (const [file, selector] of [["app/globals.css", ".meta-template-preparation fieldset"], ["app/MetaCostUsage.module.css", ".fieldset"], ["app/platform/PlatformConsole.module.css", ".routingFields"], ["app/platform/PlatformConsole.module.css", ".routingFields fieldset"], ["app/NativeRoutingSync.module.css", ".policy"], ["app/GroupInbox.css", ".wx-group fieldset"]]) {
+    const bodies = cssRules(await read(file)).filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body);
+    assert.ok(bodies.length, `${file} styles ${selector}`);
+    for (const body of bodies) assert.doesNotMatch(body, /border:\s*1px/u, `${selector} in ${file} draws no border; its legend is a title above the fields`);
+    assert.ok(bodies.some((body) => /border:\s*0/u.test(body)), `${selector} in ${file} removes the browser fieldset border`);
+  }
   const settingsFields = globals.match(/\.settings-form > fieldset > label > :is\(input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\), select, textarea\) \{([^}]*)\}/u)?.[1] ?? "";
   assert.match(settingsFields, /padding: var\(--wx-space-2\) var\(--wx-space-3\);/u, "settings fields leave room for text inside the control height");
   const teams = sources[files.indexOf("SupportTeams.tsx")];

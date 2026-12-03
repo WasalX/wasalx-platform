@@ -185,8 +185,9 @@
   .operatorCard button,.rowActions button,.textButton,.themeButton,.localeSwitcher button,.dialog header>button,.drawer header>button { min-width: 44px; min-height: 44px; }
 }
 
-.routingFields { display: grid; grid-column: 1/-1; gap: var(--wx-space-3); min-inline-size: 0; margin: 0; padding: var(--wx-space-3); border: 1px solid var(--wx-color-border); border-radius: var(--wx-radius-control); }
-.routingFields fieldset { display: grid; gap: var(--wx-space-2); min-inline-size: 0; border: 1px solid var(--wx-color-border); }
+.routingFields { display: grid; grid-column: 1/-1; gap: var(--wx-space-3); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.routingFields fieldset { display: grid; gap: var(--wx-space-2); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.routingFields legend { padding: 0 0 var(--wx-space-2); font-weight: var(--wx-weight-semibold); }
 .routingFields label:has(input[type="checkbox"]) { flex-direction: row; align-items: center; min-block-size: var(--wx-control-height); }
 .routingFields input[type="checkbox"] { flex: 0 0 auto; inline-size: 20px; min-block-size: 20px; block-size: 20px; accent-color: var(--wx-color-accent); }
 .routingDetails { padding: var(--wx-space-3) var(--wx-space-4); overflow-wrap: anywhere; }
