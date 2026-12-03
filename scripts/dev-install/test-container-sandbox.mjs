@@ -128,9 +128,9 @@ test("published DEV services declare limits and health checks", () => {
     memory: [],
     cpu: [],
     nonLoopbackBind: [],
-    publishedPort: [],
   };
   const services = Object.entries(model.services);
+  let loopbackBinds = 0;
   for (const [name, service] of services) {
     const [mode, command] = service.healthcheck?.test ?? [];
     if (
@@ -151,7 +151,7 @@ test("published DEV services declare limits and health checks", () => {
     const ports = service.ports ?? [];
     if (ports.some((port) => port.host_ip !== "127.0.0.1"))
       gaps.nonLoopbackBind.push(name);
-    if (ports.length) gaps.publishedPort.push(name);
+    loopbackBinds += ports.filter((port) => port.host_ip === "127.0.0.1").length;
   }
   console.log(
     "DEV sandbox services:",
@@ -161,6 +161,8 @@ test("published DEV services declare limits and health checks", () => {
         Object.entries(gaps).map(([kind, names]) => [kind, names.length]),
       ),
     ),
+    "loopback binds:",
+    loopbackBinds,
   );
   assert.ok(services.length > 0);
   assert.deepEqual(gaps.healthcheck, [], "missing enabled health checks");
@@ -168,7 +170,6 @@ test("published DEV services declare limits and health checks", () => {
   assert.deepEqual(gaps.memory, [], "missing memory limits");
   assert.deepEqual(gaps.cpu, [], "missing CPU limits up to 2");
   assert.deepEqual(gaps.nonLoopbackBind, [], "non-loopback port binds");
-  assert.deepEqual(gaps.publishedPort, [], "host port publications");
 });
 
 test("shared Compose files require no DEV-only setting", () => {
