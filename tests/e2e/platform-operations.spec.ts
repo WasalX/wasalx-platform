@@ -679,7 +679,11 @@ async function verifyConsolePolish(page: Page) {
     name: t("platform.summary.label"),
   });
   if (locale === "ar") {
-    await expectNoTracking({ heading, metrics: metrics.locator("strong") });
+    await expectNoTracking({
+      heading,
+      metrics: metrics.locator("strong"),
+      "brand badge": page.getByText(t("platform.brand.badge"), { exact: true }),
+    });
   }
 }
 
