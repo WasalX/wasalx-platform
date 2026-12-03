@@ -652,8 +652,12 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   git("config", "user.email", "fixture@example.invalid");
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const output = join(directory, "selection").replaceAll("\\", "/");
-  for (const [file, needed] of [[null, true], ["README.md", false], ["compiler.ts", true], ["pnpm-lock.yaml", true]]) {
+  for (const [file, needed] of [
+    [null, true], ["README.md", false], ["compiler.ts", true], ["pnpm-lock.yaml", true],
+    [".github/actions/ci-pnpm/bootstrap.sh", true],
+  ]) {
     if (file) {
+      await mkdir(join(directory, posix.dirname(file)), { recursive: true });
       await writeFile(join(directory, file), "fixture\n");
       git("add", "--", file);
       git("commit", "--quiet", "-m", "Change one input");
@@ -2626,7 +2630,25 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   });
   const directory = await mkdtemp(join(tmpdir(), "wasalx-cache-key-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const keyScript = 'corepack() { :; }\npnpm() { echo store; }\nnode() { echo "$NODE_VERSION"; }\n' + keyStep.run;
+  const keyScript = `
+corepack() {
+  printf 'corepack %s\\n' "$*" >> "$BOOTSTRAP_TRACE"
+}
+pnpm() {
+  printf 'pnpm %s\\n' "$*" >> "$BOOTSTRAP_TRACE"
+  if [[ -n "$STORE_FAILURE" ]]; then return "$STORE_FAILURE"; fi
+  echo /fixture-store
+}
+timeout() {
+  printf 'deadline %s %s\\n' "$1" "$2" >> "$BOOTSTRAP_TRACE"
+  shift 2
+  "$@"
+}
+export -f corepack pnpm timeout
+node() { echo "$NODE_VERSION"; }
+` + keyStep.run;
+  const trace = join(directory, "trace").replaceAll("\\", "/");
+  const fixture = { BOOTSTRAP_TRACE: trace, STORE_FAILURE: "" };
   for (const [index, platform, version, hash] of [
     [1, "Linux-X64", "v24.13.1", "hash1"],
     [2, "Linux-ARM64", "v24.13.1", "hash1"],
@@ -2635,11 +2657,40 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   ]) {
     const output = join(directory, String(index)).replaceAll("\\", "/");
     const result = runWorkflowScript(keyScript, {
-      GITHUB_OUTPUT: output, MODULES_HASH: hash, RUNNER_PLATFORM: platform, NODE_VERSION: version,
-    });
+      ...fixture, GITHUB_OUTPUT: output, MODULES_HASH: hash, RUNNER_PLATFORM: platform, NODE_VERSION: version,
+    }, repository);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal((await readFile(output, "utf8")).trim(), "store=store\n" +
+    assert.equal((await readFile(output, "utf8")).trim(), "store=/fixture-store\n" +
       `dependency-key=pnpm-modules-v1-${platform}-${version}-${hash}`);
+  }
+  await writeFile(trace, "");
+  const timedOutOutput = join(directory, "timed-out-output").replaceAll("\\", "/");
+  const timedOut = runWorkflowScript(keyScript, {
+    ...fixture, STORE_FAILURE: "124", GITHUB_OUTPUT: timedOutOutput, MODULES_HASH: "hash1",
+    RUNNER_PLATFORM: "Linux-X64", NODE_VERSION: "v24.13.1",
+  }, repository);
+  assert.equal(timedOut.status, 124, "Bootstrap must preserve the store lookup timeout status");
+  assert.match(timedOut.stderr, /::error::Could not resolve the pnpm store \(exit 124\)/u);
+  assert.deepEqual((await readFile(trace, "utf8")).trim().split(/\r?\n/u), [
+    "deadline --kill-after=2s 5s", "corepack enable",
+    "deadline --kill-after=2s 20s", "corepack install",
+    "deadline --kill-after=2s 10s", "pnpm store path --silent",
+  ]);
+  await assert.rejects(stat(timedOutOutput), { code: "ENOENT" });
+
+  if (process.env.GITHUB_ACTIONS === "true") {
+    await t.test("cold Corepack cache without network fails during manager installation", async () => {
+      const cache = join(directory, "corepack").replaceAll("\\", "/");
+      await mkdir(cache);
+      const output = join(directory, "offline-output").replaceAll("\\", "/");
+      const result = runWorkflowScript(keyStep.run, {
+        COREPACK_HOME: cache, COREPACK_ENABLE_NETWORK: "0", GITHUB_OUTPUT: output,
+        MODULES_HASH: "hash1", RUNNER_PLATFORM: "Linux-X64",
+      }, repository);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /::error::Could not install the pinned manager \(exit 1\)/u);
+      await assert.rejects(stat(output), { code: "ENOENT" });
+    });
   }
 
   const mainOnly = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
