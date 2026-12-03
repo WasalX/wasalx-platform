@@ -504,6 +504,18 @@ test("CI job timeouts are covered by the measured limits", async () => {
         `Unit shard cap must cover the ${coldUnitSeconds}s cold-install estimate with margin`);
       continue;
     }
+    if (id === "portal-browser-build") {
+      const { samples, slow_dependency_setup: { seconds: slowSetup } } = record;
+      assert(Number.isSafeInteger(slowSetup) && slowSetup > 0, id);
+      const remaining = samples.map(({ seconds, dependency_setup_seconds: setup }) => {
+        assert(Number.isSafeInteger(setup) && setup > 0 && setup < seconds, id);
+        return seconds - setup;
+      }).sort((a, b) => a - b);
+      const estimate = slowSetup + remaining[Math.ceil(remaining.length * 0.95) - 1];
+      assert.equal(job["timeout-minutes"], Math.max(limit, Math.ceil(estimate * 1.25 / 60)),
+        "Portal browser cap must cover the " + estimate + "s slow dependency setup estimate with margin");
+      continue;
+    }
     if (id === "installer-portal") {
       const { before_vinext_seconds: before, vinext_to_finish_seconds: samples } = record.cold_archive_build;
       const seconds = Object.values(samples).sort((a, b) => a - b);

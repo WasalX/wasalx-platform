@@ -918,7 +918,7 @@ jobs:
       needs.changes.result != 'success' || needs.changes.outputs.integration != 'false' ||
       needs.changes.outputs.application-e2e != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     env: *ci-chromium-env
     steps:
       - *integration-checkout
