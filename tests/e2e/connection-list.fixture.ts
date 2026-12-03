@@ -171,6 +171,33 @@ export function registerConnectionListJourneys(
         "backgroundColor",
         "--wx-color-accent-solid",
       );
+      // Data services actions are secondary beside "Connect number", and on desktop they share one row.
+      const dataActions = page.locator(".data-connections-actions");
+      const [refreshData, addHttps] = [
+        "routing.integrations.refresh",
+        "routing.integrations.addHttps",
+      ].map((key) =>
+        dataActions.getByRole("button", {
+          name: messages[key as keyof typeof messages],
+          exact: true,
+        }),
+      );
+      await expect(addHttps).toBeVisible();
+      await page.mouse.move(0, 0);
+      expect(
+        await addHttps.evaluate((element) => getComputedStyle(element).backgroundColor),
+        "Add HTTPS service is a secondary action",
+      ).toBe(
+        await refreshData.evaluate((element) => getComputedStyle(element).backgroundColor),
+      );
+      if (testInfo.project.name === "desktop") {
+        const rows = await dataActions
+          .getByRole("button")
+          .evaluateAll((buttons) =>
+            new Set(buttons.map((button) => Math.round(button.getBoundingClientRect().top))).size,
+          );
+        expect(rows, "Data services actions share one row").toBe(1);
+      }
       await capture("connections-list");
 
       await row.getByRole("button").click();
@@ -244,6 +271,19 @@ export function registerConnectionListJourneys(
         (await computedContrast(initiation.locator("span"), "background-color")).ratio,
         `off switch thumb contrast in ${theme}`,
       ).toBeGreaterThanOrEqual(3);
+      // The switch row sits in the card's own 16 px inset, aligned with its heading, with no box of its own.
+      const policy = dialog.locator('section[aria-labelledby="waha-send-policy-title"]');
+      const switchRow = policy.locator(".setting-row");
+      await expect(switchRow).toHaveCSS("border-top-width", "0px");
+      const startEdges = await Promise.all(
+        [policy.locator("h3"), switchRow.locator("b")].map((target) =>
+          target.evaluate((element) => {
+            const box = element.getBoundingClientRect();
+            return getComputedStyle(element).direction === "rtl" ? box.right : box.left;
+          }),
+        ),
+      );
+      expect(Math.abs(startEdges[0]! - startEdges[1]!), "switch row inset").toBeLessThanOrEqual(1);
       await capture("connection-detail");
 
       // QR and pairing are one method choice: the chosen one shows the selected state.
@@ -397,18 +437,27 @@ export function registerConnectionListJourneys(
       messages["tenant.notifications.caseAttentionBody"],
     );
 
-    // On desktop the signed-in name shows in full, wrapping instead of truncating.
+    // On desktop the signed-in name stays on one line and ends in an ellipsis when long;
+    // the full name stays in the element's text and its title.
     if (testInfo.project.name === "desktop") {
       const name = page.locator(".profile b");
       await expect(name).toBeVisible();
+      await expect(name).toHaveCSS("white-space", "nowrap");
+      await expect(name).toHaveCSS("text-overflow", "ellipsis");
       expect(
-        await name.evaluate((element) =>
-          Math.max(
-            element.scrollWidth - element.clientWidth,
-            element.scrollHeight - element.clientHeight,
-          ),
-        ),
-      ).toBeLessThanOrEqual(1);
+        await name.evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+        }),
+        "the signed-in name is one line",
+      ).toBe(1);
+      const fullName = (await name.textContent())!;
+      expect(fullName.length).toBeGreaterThan(0);
+      await expect(name).toHaveAttribute("title", fullName);
+      await expect(
+        page.getByRole("group", { name: messages["tenant.profile.signedIn"], exact: true }),
+      ).toContainText(fullName);
     }
 
     // A working number whose routing is held shows one tone for its badge and its note.
