@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parseEnv } from "node:util";
+import { oneShotServiceNames } from "../release/installer-stack.mjs";
 import {
   assertSandbox,
   profiles,
@@ -55,7 +56,12 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
   assert.ok(result.model.services["dev-assets"]);
   const tunnel = result.model.services["dev-tunnel"];
   assert.equal(result.products["dev-tunnel"], "production-cloudflared");
-  assert.deepEqual(tunnel.command, ["tunnel", "run"]);
+  assert.deepEqual(tunnel.command, [
+    "tunnel",
+    "--metrics",
+    "127.0.0.1:2000",
+    "run",
+  ]);
   assert.deepEqual(tunnel.environment, {
     TUNNEL_TOKEN: "${WASALX_DEV_TUNNEL_TOKEN:?Required DEV setting}",
   });
@@ -64,8 +70,18 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
   assert.equal(
     result.model.services["public-webhook-preflight"].depends_on["dev-tunnel"]
       .condition,
-    "service_started",
+    "service_healthy",
   );
+  const pending = new Set(Object.keys(result.model.services));
+  while (pending.size) {
+    const ready = [...pending].filter((name) =>
+      Object.keys(result.model.services[name].depends_on ?? {}).every(
+        (dependency) => !pending.has(dependency),
+      ),
+    );
+    assert.ok(ready.length, "published DEV startup graph contains a cycle");
+    for (const name of ready) pending.delete(name);
+  }
   assert.doesNotThrow(() => assertSandbox(result.model));
   const badPort = structuredClone(result.model);
   badPort.services.postgres.ports[0].host_ip = "0.0.0.0";
@@ -87,6 +103,39 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
   }
 });
 
+test("published DEV services declare limits and health checks", () => {
+  const { model } = admitted(); // The renderer rejects missing memory limits.
+  const oneShots = [
+    "dev-assets",
+    "full-qualification-seed",
+    "keycloak-bootstrap",
+    "migrate",
+    "minio-bootstrap",
+    "public-webhook-preflight",
+    "runtime-role-bootstrap",
+    "zammad-activation",
+    "zammad-init",
+    "zammad-package",
+    "zammad-runtime-bootstrap",
+  ];
+  assert.deepEqual(
+    oneShotServiceNames(model, Object.keys(model.services)),
+    oneShots,
+  );
+  for (const [name, service] of Object.entries(model.services)) {
+    const cpus = Number(service.cpus);
+    assert.ok(cpus > 0 && cpus <= 2, name + " needs a CPU limit up to 2");
+    if (oneShots.includes(name)) continue;
+    const [mode, command] = service.healthcheck?.test ?? [];
+    assert.ok(
+      !service.healthcheck?.disable &&
+        (mode === "CMD" || mode === "CMD-SHELL") &&
+        command?.trim(),
+      name + " needs an enabled Compose health check",
+    );
+  }
+});
+
 test("shared Compose files require no DEV-only setting", () => {
   for (const file of ["compose.yaml", "compose.full.yaml"])
     assert.deepEqual(
@@ -96,13 +145,72 @@ test("shared Compose files require no DEV-only setting", () => {
     );
 });
 
-test("Compose 2.40.3 starts a container with an admitted file-subpath mount and reports its exact image", () => {
+const unknownWebhookRoute = {
+  statusCode: 404,
+  message: "Webhook route was not found",
+  error: "Not Found",
+};
+
+test("the webhook preflight distinguishes the API response from proxy 404s", async (t) => {
+  const [, ...args] = model().services["public-webhook-preflight"].command;
+  for (const [name, body, contentType, exitCode] of [
+    ["generic 404 text", "Not Found", "text/plain", 1],
+    [
+      "generic 404 JSON",
+      JSON.stringify({ ...unknownWebhookRoute, message: "Not Found" }),
+      "application/json",
+      1,
+    ],
+    [
+      "application unknown route",
+      JSON.stringify(unknownWebhookRoute),
+      "application/json",
+      0,
+    ],
+  ]) {
+    await t.test(name, () => {
+      const preload = `
+        globalThis.setTimeout = queueMicrotask;
+        globalThis.fetch = async (url, { method, body, redirect }) => {
+          if (url.href !== "https://webhook.example.test/webhooks/waha/" + "0".repeat(48) ||
+              method !== "POST" || body !== "{}" || redirect !== "error") {
+            throw new Error("Unexpected synthetic WAHA request");
+          }
+          return new Response(${JSON.stringify(body)}, { status: 404, headers: {
+            "content-type": ${JSON.stringify(contentType)},
+          } });
+        };
+      `;
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "data:text/javascript," + encodeURIComponent(preload),
+          ...args,
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PUBLIC_WEBHOOK_BASE_URL: "https://webhook.example.test",
+          },
+          timeout: 3000,
+        },
+      );
+      assert.ifError(result.error);
+      assert.equal(result.status, exitCode, result.stderr);
+    });
+  }
+});
+
+test("Compose 2.40.3 waits for tunnel health before webhook preflight and verifies the admitted mount and images", () => {
   assert.equal(
     compose(["version", "--short"]).trim().replace(/^v/u, ""),
     "2.40.3",
   );
   const { model } = admitted();
   const seed = model.services["dev-assets"];
+  const preflight = model.services["public-webhook-preflight"];
   const mount = model.services.postgres.volumes.find(
     (volume) => volume.source === "dev-assets",
   );
@@ -110,12 +218,53 @@ test("Compose 2.40.3 starts a container with an admitted file-subpath mount and 
   const file = join(temp, "compose.json");
   const probe =
     "require('node:fs').accessSync(" + JSON.stringify(mount.target) + ")";
+  const tunnel = `
+    let checks = 0;
+    require("node:http").createServer((request, response) => {
+      const ready = checks >= 2;
+      if (request.url === "/ready") {
+        checks++;
+        console.log(checks < 2 ? "health starting" : "health ready");
+        response.writeHead(checks < 2 ? 503 : 200).end();
+        return;
+      }
+      console.log(ready ? "webhook ready" : "webhook premature");
+      if (ready && request.method === "POST" &&
+          request.url === "/webhooks/waha/" + "0".repeat(48)) {
+        response.writeHead(404, { "content-type": "application/json" })
+          .end(${JSON.stringify(JSON.stringify(unknownWebhookRoute))});
+      } else {
+        response.writeHead(404).end("Not Found");
+      }
+    }).listen(8080);
+  `;
   delete seed.cgroup_parent;
   const fixture = {
     volumes: { "dev-assets": {} },
-    networks: { core: {} },
+    networks: { core: {}, default: { internal: true } },
     services: {
       "dev-assets": seed,
+      "dev-tunnel": {
+        image: seed.image,
+        entrypoint: ["node", "-e"],
+        command: [tunnel],
+        healthcheck: {
+          test: [
+            "CMD",
+            "node",
+            "-e",
+            "fetch('http://127.0.0.1:8080/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+          ],
+          interval: "1s",
+          retries: 3,
+        },
+      },
+      "public-webhook-preflight": {
+        image: seed.image,
+        command: preflight.command,
+        environment: { PUBLIC_WEBHOOK_BASE_URL: "http://dev-tunnel:8080" },
+        depends_on: { "dev-tunnel": preflight.depends_on["dev-tunnel"] },
+      },
       proof: {
         image: seed.image,
         entrypoint: ["node", "-e"],
@@ -124,6 +273,8 @@ test("Compose 2.40.3 starts a container with an admitted file-subpath mount and 
         volumes: [mount],
         depends_on: {
           "dev-assets": { condition: "service_completed_successfully" },
+          "public-webhook-preflight":
+            model.services["waha-gows"].depends_on["public-webhook-preflight"],
         },
       },
     },
@@ -132,9 +283,12 @@ test("Compose 2.40.3 starts a container with an admitted file-subpath mount and 
   const args = ["-p", "wasalx-dev-compose-fixture", "-f", file];
   try {
     compose([...args, "up", "-d", "--wait", "--wait-timeout", "15"]);
-    const output = compose([...args, "ps"]);
+    const output = compose([...args, "ps", "--all"]);
     console.log(output);
     assert.equal(verifyStack({ model: fixture, output }), true);
+    const logs = compose([...args, "logs", "--no-color", "dev-tunnel"]);
+    assert.match(logs, /health starting[\s\S]*health ready[\s\S]*webhook ready/u);
+    assert.doesNotMatch(logs, /webhook premature/u);
   } finally {
     try {
       compose([...args, "down", "-v"]);
