@@ -11,6 +11,7 @@ from runpy import run_path
 from shutil import rmtree
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 
@@ -21,6 +22,8 @@ REPO = PULL["REPO"]
 ASSET = PULL["ASSET"]
 ATTEMPT = "images-manifest-attempt.json"
 DEV_COMPOSE = "dev-compose.json"
+DEV_COMPOSE_PROVENANCE = "dev-compose-attestation"
+DEV_COMPOSE_BUNDLE = "dev-compose.sigstore.json"
 RUNS = "/actions/workflows/ci.yml/runs?status=success&event=push&branch=main&per_page=5"
 LIMIT = 1024 * 1024
 NATIVE_TIMEOUT = 18 * 3600
@@ -88,10 +91,14 @@ def forward(api, previous, commit):
     return comparison["status"] == "ahead" and base == previous
 
 
-def manifest_archive(raw, artifact_digest, source, work=None):
+def verified_archive(raw, artifact_digest):
     if len(raw) > LIMIT or PULL["content_digest"](raw) != artifact_digest:
         raise ValueError("publication artifact digest mismatch")
-    with ZipFile(io.BytesIO(raw)) as archive:
+    return ZipFile(io.BytesIO(raw))
+
+
+def manifest_archive(raw, artifact_digest, source, work=None):
+    with verified_archive(raw, artifact_digest) as archive:
         files = archive.infolist()
         members = sorted(entry.filename for entry in files)
         if members not in (
@@ -133,13 +140,14 @@ def manifest_archive(raw, artifact_digest, source, work=None):
     return manifest
 
 
-def fetch_manifest(api, source, work, token):
-    run = source["run"]
-    artifacts = api.json(f"/actions/runs/{run}/artifacts?name=images-manifest")
+def download_artifact(api, run, work, token, name):
+    artifacts = api.json(f"/actions/runs/{run}/artifacts?name={name}")
+    if not artifacts["artifacts"]:
+        raise ValueError(f"missing {name} artifact")
     (artifact,) = artifacts["artifacts"]
     PULL["require"](
         artifacts["total_count"] == 1
-        and artifact["name"] == "images-manifest"
+        and artifact["name"] == name
         and artifact["expired"] is False
         and PULL["positive_int"](artifact["id"])
         and PULL["matches"](PULL["DIGEST"], artifact["digest"])
@@ -152,8 +160,55 @@ def fetch_manifest(api, source, work, token):
         45,
         env={"GH_TOKEN": token},
     )
-    (work / DEV_COMPOSE).unlink(missing_ok=True)
-    return manifest_archive(raw, artifact["digest"], source, work)
+    return raw, artifact["digest"]
+
+
+def fetch_manifest(api, source, work, token):
+    raw, digest = download_artifact(api, source["run"], work, token, "images-manifest")
+    with TemporaryDirectory(dir=work) as directory:
+        staging = Path(directory)
+        manifest = manifest_archive(raw, digest, source, staging)
+        subject = staging / DEV_COMPOSE
+        if subject.is_file():
+            verify_compose(api, source, staging, token)
+            PULL["durable_replace"](work / DEV_COMPOSE, subject.read_bytes())
+        else:
+            (work / DEV_COMPOSE).unlink(missing_ok=True)
+    return manifest
+
+
+def verify_compose(api, source, staging, token):
+    raw, digest = download_artifact(
+        api, source["run"], staging, token, DEV_COMPOSE_PROVENANCE
+    )
+    bundle = staging / DEV_COMPOSE_BUNDLE
+    with verified_archive(raw, digest) as archive:
+        (entry,) = archive.infolist()
+        if entry.filename != DEV_COMPOSE_BUNDLE or entry.file_size > LIMIT:
+            raise ValueError("invalid DEV Compose attestation archive")
+        PULL["durable_replace"](bundle, archive.read(entry))
+    try:
+        command(
+            [
+                "bash",
+                "-c",
+                'source "$1" && shift && verify_published_subject "$@"',
+                "verify",
+                KIT / "scripts/release/image-manifest.sh",
+                staging / DEV_COMPOSE,
+                source["commit"],
+                "--bundle",
+                bundle,
+                "--deny-self-hosted-runners",
+            ],
+            staging,
+            45,
+            env={"GH_TOKEN": token, "GITHUB_REPOSITORY": REPO},
+        )
+    except subprocess.CalledProcessError as error:
+        if error.returncode != os.EX_DATAERR:
+            raise
+        raise ValueError("invalid DEV Compose attestation") from error
 
 
 def verify_manifest(work, source, token):

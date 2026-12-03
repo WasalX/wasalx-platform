@@ -931,7 +931,7 @@ class MainDeploymentTests(unittest.TestCase):
         with self.assertRaises(self.module["PULL"]["Pending"]):
             forward(api, MOVED, COMMIT)
 
-    def archive(self, *, extra=False, **changes):
+    def archive(self, *, extra=False, compose=None, **changes):
         manifest = json.loads(RAW)
         del manifest["verifiedProvenance"]
         manifest.update(changes)
@@ -939,15 +939,16 @@ class MainDeploymentTests(unittest.TestCase):
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as files:
             files.writestr(agent.ASSET, body)
+            binding = {
+                "runId": "12",
+                "runAttempt": "3",
+                "manifestSha256": agent.content_digest(body),
+            }
+            if compose is not None:
+                files.writestr("dev-compose.json", compose)
+                binding["composeSha256"] = agent.content_digest(compose)
             files.writestr(
-                "images-manifest-attempt.json",
-                json.dumps(
-                    {
-                        "runId": "12",
-                        "runAttempt": "3",
-                        "manifestSha256": agent.content_digest(body),
-                    }
-                ),
+                "images-manifest-attempt.json", json.dumps(binding)
             )
             if extra:
                 files.writestr("extra.json", "{}")
@@ -988,22 +989,7 @@ class MainDeploymentTests(unittest.TestCase):
                     "manifestDigest": agent.content_digest(manifest),
                 }
             ).encode()
-            archive = io.BytesIO()
-            with zipfile.ZipFile(archive, "w") as files:
-                files.writestr(agent.ASSET, manifest)
-                files.writestr("dev-compose.json", compose)
-                files.writestr(
-                    "images-manifest-attempt.json",
-                    json.dumps(
-                        {
-                            "runId": "12",
-                            "runAttempt": "3",
-                            "manifestSha256": agent.content_digest(manifest),
-                            "composeSha256": agent.content_digest(compose),
-                        }
-                    ),
-                )
-            publication = archive.getvalue()
+            publication, _ = self.archive(compose=compose)
             checksum = agent.content_digest(publication)
             if commit == COMMIT:
                 self.assertEqual(
@@ -1017,6 +1003,103 @@ class MainDeploymentTests(unittest.TestCase):
                     ValueError, "Compose publication identity mismatch"
                 ):
                     parse(publication, checksum, source, self.state)
+
+    def test_fetch_manifest_requires_provenance_for_exact_compose_bytes(self):
+        fetch = self.module["fetch_manifest"]
+        _, manifest = self.archive()
+        source = {"run": 12, "attempt": 3, "commit": COMMIT, "tree": TREE}
+        compose = {
+            "commit": COMMIT,
+            "tree": TREE,
+            "manifestDigest": agent.content_digest(manifest),
+            "model": {
+                "services": {
+                    "dev-assets": {"command": ["seed", "a" * 64, "fixture-bytes"]},
+                    "postgres": {"image": "postgres@sha256:" + "b" * 64},
+                },
+            },
+        }
+        approved = json.dumps(compose).encode()
+        bundle = b'{"fixture": "approved subject"}'
+        bundle_zip = io.BytesIO()
+        with zipfile.ZipFile(bundle_zip, "w") as files:
+            files.writestr("dev-compose.sigstore.json", bundle)
+        bundle_archive = bundle_zip.getvalue()
+
+        def artifact(name, identifier, data):
+            return {
+                "id": identifier,
+                "name": name,
+                "expired": False,
+                "digest": agent.content_digest(data),
+                "size_in_bytes": len(data),
+            }
+
+        for model, with_bundle, error in (
+            (approved, False, "missing dev-compose-attestation artifact"),
+            (approved, True, None),
+            (
+                approved.replace(b"fixture-bytes", b"different-bytes"),
+                True,
+                "invalid DEV Compose attestation",
+            ),
+            (
+                approved.replace(b"b" * 64, b"c" * 64),
+                True,
+                "invalid DEV Compose attestation",
+            ),
+        ):
+            with self.subTest(digest=agent.content_digest(model), bundle=with_bundle):
+                raw, _ = self.archive(compose=model)
+                api = Mock()
+                published = {
+                    "images-manifest": [artifact("images-manifest", 5, raw)],
+                    "dev-compose-attestation": (
+                        [artifact("dev-compose-attestation", 6, bundle_archive)]
+                        if with_bundle
+                        else []
+                    ),
+                }
+
+                def list_artifacts(path):
+                    name = path.removeprefix("/actions/runs/12/artifacts?name=")
+                    entries = published[name]
+                    return {"total_count": len(entries), "artifacts": entries}
+
+                api.json.side_effect = list_artifacts
+
+                def command(args, work, timeout, *, env):
+                    if args[:2] == ["gh", "api"]:
+                        return {"5": raw, "6": bundle_archive}[args[2].split("/")[-2]]
+                    self.assertEqual(args[:2], ["bash", "-c"])
+                    subject = work / "dev-compose.json"
+                    proof = work / "dev-compose.sigstore.json"
+                    self.assertEqual(
+                        args[5:],
+                        [subject, COMMIT, "--bundle", proof, "--deny-self-hosted-runners"],
+                    )
+                    self.assertEqual(proof.read_bytes(), bundle)
+                    if subject.read_bytes() != approved:
+                        raise subprocess.CalledProcessError(os.EX_DATAERR, args)
+                    return b""
+
+                with patch.dict(fetch.__globals__, {"command": command}):
+                    if error:
+                        with self.assertRaisesRegex(ValueError, error):
+                            fetch(api, source, self.state, "fixture-token")
+                        if with_bundle:
+                            self.assertEqual(
+                                (self.state / "dev-compose.json").read_bytes(), approved
+                            )
+                        else:
+                            self.assertFalse((self.state / "dev-compose.json").exists())
+                    else:
+                        self.assertEqual(
+                            fetch(api, source, self.state, "fixture-token"), manifest
+                        )
+                        self.assertEqual(
+                            (self.state / "dev-compose.json").read_bytes(), approved
+                        )
 
     def test_fetch_manifest_refuses_invalid_artifacts_before_download(self):
         fetch = self.module["fetch_manifest"]

@@ -3130,8 +3130,18 @@ test("main alias updates report independently and use the exact successful CI at
 
   const { manifest } = parse(await read(".github/workflows/branch-image.yml")).jobs;
   const report = manifest.steps.find(step => step.id === "complete").run;
+  const attest = manifest.steps.find(step => step.id === "attest-compose");
+  const verify = manifest.steps.find(step => step.name === "Verify the DEV Compose bundle before publication");
   const bind = manifest.steps.find(step => step.name === "Bind manifest bytes to this publishing attempt");
-  const upload = manifest.steps.find(step => step.uses?.startsWith("actions/upload-artifact@"));
+  const upload = manifest.steps.find(step => step.with?.name === "images-manifest");
+  const proof = manifest.steps.find(step => step.with?.name === "dev-compose-attestation");
+  assert.deepEqual(attest.with, { "subject-path": "dev-compose.json" });
+  assert.equal(verify.env.ATTESTATION_BUNDLE, "${{ steps.attest-compose.outputs.bundle-path }}");
+  assert.match(verify.run, /verify_published_subject dev-compose\.json "\$GITHUB_SHA"/u);
+  assert(manifest.steps.indexOf(attest) < manifest.steps.indexOf(verify));
+  assert.equal(proof.with.path, "dev-compose.sigstore.json");
+  assert(manifest.steps.indexOf(verify) < manifest.steps.indexOf(proof));
+  assert(manifest.steps.indexOf(proof) < manifest.steps.indexOf(upload));
   assert.equal(upload.with.name, "images-manifest");
   assert.deepEqual(upload.with.path.trim().split("\n"), ["images-manifest.json", "images-manifest-attempt.json", "dev-compose.json"]);
   assert(manifest.steps.indexOf(bind) < manifest.steps.indexOf(upload));
