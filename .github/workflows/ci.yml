@@ -937,10 +937,6 @@ jobs:
           retention-days: 1
 
   portal-integration:
-    concurrency:
-      group: wasalx-slot-${{ fromJSON('["09","08"]')[strategy.job-index] || '08' }}
-      cancel-in-progress: false
-      queue: max
     needs: [changes, portal-browser-build]
     if: >-
       ${{ !cancelled() && needs.portal-browser-build.result == 'success' &&

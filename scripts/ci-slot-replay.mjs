@@ -90,7 +90,10 @@ export function mergeGroupReplay(depths = [1, 2], currentSample) {
     const slot = historical && key === portal
       ? "wasalx-slot-09"
       : (slots[index] ?? slots.at(-1));
-    assert(slot, "No fixed slot for " + key);
+    assert(
+      slot || (!historical && key === portal && !job.concurrency),
+      "No fixed slot for " + key,
+    );
     const parents = child
       ? [...needs(ci[parent]), ...needs(job).map((id) => parent + "/" + id)]
       : needs(job);
@@ -155,7 +158,7 @@ function replay(jobs, completionJobs, depth) {
     const [{ job, run, index }] = pending.splice(next, 1);
     const end = Math.max(earliest, available.get(job.slot) ?? 0) + job.duration;
     finished[run][index] = end;
-    available.set(job.slot, end);
+    if (job.slot) available.set(job.slot, end);
   }
   return finished.map((times) => Math.max(...completionJobs.map((index) => times[index])));
 }

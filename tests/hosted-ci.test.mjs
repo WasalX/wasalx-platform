@@ -27,7 +27,7 @@ const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
 
-test("runner jobs outside deploy and release queue in the platform's 12 slots", async () => {
+test("portal integration uses the GitHub runner queue while other CI jobs keep their slots", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const owners = new Map();
@@ -41,6 +41,10 @@ test("runner jobs outside deploy and release queue in the platform's 12 slots", 
         continue;
       }
       assert(job["runs-on"], name + " must be a runner job or a reusable workflow caller");
+      if (name === "ci.yml:portal-integration") {
+        assert.equal(job.concurrency, undefined, name + " uses the GitHub runner queue");
+        continue;
+      }
       assert(job.concurrency, name + " must have a job-level slot");
       const { queue, "cancel-in-progress": cancel } = job.concurrency;
       assert.equal(queue, "max", name);
@@ -112,17 +116,20 @@ test("current merge-group samples report portal completion with or without every
       ["integration", 2, 5, 40, 5],
       ["integration", 3, 5, 9, 6],
       ["portal-integration", 0, 20, 6, 7],
-      ["portal-integration", 1, 45, 10, 8],
-      ["ci-gate", 0, 57, 2, 9],
+      ["portal-integration", 1, 45, 20, 8],
+      ["ci-gate", 0, 67, 2, 9],
     ],
   };
-  const result = { run: 1, portalLayout: "current-split", portalCompletionSeconds: [[55]] };
+  const result = { run: 1, portalLayout: "current-split", portalCompletionSeconds: [[65]] };
   const missingPostgresShard = sample.jobs.filter(([key, index]) => key !== "integration" || index !== 2);
   assert.deepEqual(mergeGroupReplay([1], { ...sample, jobs: missingPostgresShard }), result);
   assert.deepEqual(mergeGroupReplay([1], sample), result);
 
   const portalOnly = sample.jobs.filter(([key]) => key !== "integration" && key !== "ci-gate");
-  assert.deepEqual(mergeGroupReplay([1], { ...sample, jobs: portalOnly }), result);
+  assert.deepEqual(mergeGroupReplay([1, 2], { ...sample, jobs: portalOnly }), {
+    ...result,
+    portalCompletionSeconds: [[65], [65, 75]],
+  });
 });
 
 test("workflow concurrency supersedes only runs of the same pull request", async () => {
@@ -1364,7 +1371,6 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
   assert.match(portal.if, /needs\.changes\.outputs\.integration != 'false'/u);
   assert.deepEqual(portal.strategy, { "fail-fast": false, matrix: { suite: ["tenant", "platform"] } });
-  assert.deepEqual([...new Set(jobSlots(portal))], ["wasalx-slot-09", "wasalx-slot-08"]);
   assert.equal(portal["timeout-minutes"], 5);
   assert.equal(portal["continue-on-error"], undefined);
   assert.equal(coverage.needs, "integration");
