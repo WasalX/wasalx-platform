@@ -488,8 +488,11 @@ export function registerTeamActionJourneys(
         }),
       ).toBeVisible();
       const hintOffset = await invite.locator('label[for="invite-name"]').evaluate((label) => {
+        // Measure from the label's first line (its first node), not its padded box.
         const hint = label.querySelector("small")?.getBoundingClientRect();
-        return hint ? { offset: hint.top - label.getBoundingClientRect().top, height: hint.height } : null;
+        const firstLine = document.createRange();
+        if (label.firstChild) firstLine.selectNode(label.firstChild);
+        return hint && label.firstChild ? { offset: hint.top - firstLine.getBoundingClientRect().top, height: hint.height } : null;
       });
       expect(hintOffset).not.toBeNull();
       expect(hintOffset?.offset ?? Infinity).toBeLessThan(hintOffset?.height ?? 0);
