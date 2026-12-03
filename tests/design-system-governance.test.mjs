@@ -496,3 +496,18 @@ test("Client routing keeps code fields left-to-right, fields at the field height
   assert.match(globals, /\.routing-editor-grid label>small\{[^}]*font-size:var\(--wx-font-size-1\)/u, "field notes use the 12 px minimum");
   assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
 });
+
+test("directional marks mirror in right-to-left, destructive actions are danger buttons and a not-verified note takes the warning tone (issue 1039)", async () => {
+  const [globals, status] = await Promise.all(["app/globals.css", "app/NativeAccountStatus.tsx"].map(read));
+  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".tsx") && !path.includes(".stories."));
+  assert.match(globals, /\[dir="rtl"\] \.mirror-rtl\{display:inline-block;transform:scaleX\(-1\)\}/u, "one shared rule mirrors direction-bearing marks");
+  for (const path of files) {
+    const source = await read(path);
+    for (const match of source.matchAll(/[↗↖↘↙→←⇢⇠]/gu)) {
+      const tag = source.slice(source.lastIndexOf("<", match.index), match.index);
+      assert.match(tag, /mirror-rtl/u, `${path}: the ${match[0]} mark sits in a .mirror-rtl element`);
+    }
+    assert.doesNotMatch(source, /className="text-button danger-text"/u, `${path}: a destructive action uses the danger button, not red text`);
+  }
+  assert.match(status, /UNVERIFIED: "warning"/u, "a not-verified ticket account note takes the warning tone");
+});
