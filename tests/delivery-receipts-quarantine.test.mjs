@@ -253,7 +253,7 @@ test("repository commits every out-of-order receipt atomically and makes the ret
 });
 
 test("deterministic review reprocess is version-fenced, audited, idempotent, and wakes once",async()=>{
-  const reviewId="11111111-1111-4111-8111-1111111111ab";const ruleId="22222222-2222-4222-8222-222222222222";const actionRows=new Map();const events=[];const audits=[];let review={id:reviewId,source_kind:"INBOUND",reason_code:"IDENTIFIER_LIMIT_EXCEEDED",state:"OPEN",connection_id:"33333333-3333-4333-8333-333333333333",group_binding_id:"44444444-4444-4444-8444-444444444444",source_event_inbox_id:"55555555-5555-4555-8555-555555555550",version:1,safe_summary:"Message exceeded limit",governing_client_routing_version_id:null};
+  const reviewId="11111111-1111-4111-8111-1111111111ab";const ruleId="22222222-2222-4222-8222-22222222abcd";const actionRows=new Map();const events=[];const audits=[];let review={id:reviewId,source_kind:"INBOUND",reason_code:"IDENTIFIER_LIMIT_EXCEEDED",state:"OPEN",connection_id:"33333333-3333-4333-8333-333333333333",group_binding_id:"44444444-4444-4444-8444-444444444444",source_event_inbox_id:"55555555-5555-4555-8555-555555555550",version:1,safe_summary:"Message exceeded limit",governing_client_routing_version_id:null};
   let originalIdentity={from_api:false};
   const client={query:async(sql,values=[])=>{
     if(sql.includes("SELECT pg_advisory_xact_lock"))return{rows:[],rowCount:1};
