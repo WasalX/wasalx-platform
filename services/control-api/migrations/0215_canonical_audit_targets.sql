@@ -2,10 +2,18 @@ CREATE FUNCTION app.audit_target_key(target text)
 RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
 RETURN CASE
+  WHEN octet_length(target) <> 36 THEN target
   WHEN target COLLATE "C" ~ '^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'
     THEN lower(target COLLATE "C")
   ELSE target
 END;
+
+-- Bounded UUID parsing and fixed C collation make the hash safe for RLS index scans.
+CREATE FUNCTION app.audit_target_hash(target text)
+RETURNS bigint
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE LEAKPROOF
+SET search_path = pg_catalog
+RETURN hashtextextended(app.audit_target_key(target) COLLATE "C", 0);
 
 CREATE FUNCTION app.canonicalize_audit_event_target()
 RETURNS trigger

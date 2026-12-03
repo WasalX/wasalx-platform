@@ -416,16 +416,15 @@ export async function verifyAuditTargetLookup(f, database) {
       f.tx(f.app, tenantId, async (client) => {
         await client.query("SET LOCAL enable_seqscan=off");
         const plan = await client.query(`EXPLAIN (FORMAT JSON) ${sql}`, values);
-        assert.match(
-          JSON.stringify(plan.rows),
-          /audit_events_tenant_target_time_idx/u,
-        );
+        const planJson = JSON.stringify(plan.rows);
+        assert.match(planJson, /audit_events_tenant_target_time_idx/u);
+        assert.match(planJson, /"Index Cond":"[^"]*audit_target_hash\(/u);
         return (await client.query(sql, values)).rows;
       }),
   });
   await indexedAudit.list(f.request, undefined, undefined, "include", legacyId);
 
-  const exact = await audit.list(
+  const exact = await indexedAudit.list(
     f.request,
     undefined,
     undefined,
