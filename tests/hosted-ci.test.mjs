@@ -1132,7 +1132,10 @@ ${step.run}`, { BASE: base, DIFF: diff, VERIFY: verify, SHA: sha });
   }
 
   const delivery = await read("DELIVERY.md");
-  assert.match(delivery, /set(?:ting)? the service's `staged` reference in the \[full Compose inventory\]/u);
+  assert.match(
+    delivery,
+    /setting the service's `staged` reference in the \[full Compose inventory\]\(compose\.full\.yaml\) to its configured fallback image at the new digest/u,
+  );
   assert.doesNotMatch(delivery, /manual \[image mirror workflow\]/u);
   const dependabot = await read(".github/dependabot.yml");
   assert.doesNotMatch(dependabot, /manual ghcr\.io\/wasalx mirror dispatch/u);
