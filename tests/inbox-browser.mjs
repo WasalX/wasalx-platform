@@ -416,10 +416,25 @@ try {
     await page.reload({ waitUntil: "networkidle" });
     await page.getByRole("button").filter({ hasText: "#1042" }).click();
     await page.locator("#inbox-message").fill("Independent draft during pending create");
+    const recoveredArticles = Promise.withResolvers();
+    enteredArticles = { ticket: "44", resolve: recoveredArticles.resolve };
     await page.getByRole("button", { name: locale === "ar" ? "التحقق من الإرسال" : "Check submission", exact: true }).click();
     assert.equal(createWrites, 1);
     await expect(page.getByRole("button").filter({ hasText: "#1044" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: createTitle, exact: true })).toBeFocused();
+    await recoveredArticles.promise;
+    // The heading must receive focus when the detail commits, even before the next animation frame.
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+    releaseArticles();
+    const heading = page.getByRole("heading", { name: createTitle, exact: true });
+    await expect(heading).toBeVisible();
+    const focus = await heading.evaluate(element => ({
+      headingFocused: document.activeElement === element,
+      documentFocused: document.hasFocus(),
+      activeTag: document.activeElement?.tagName,
+    }));
+    assert.equal(focus.headingFocused, true, `Recovered heading focus at commit: ${JSON.stringify(focus)}`);
+    await page.clock.resume();
+    await expect(heading).toBeFocused();
     const draftArticles = Promise.withResolvers();
     enteredArticles = { ticket: "42", resolve: draftArticles.resolve };
     await ticket42.click();
