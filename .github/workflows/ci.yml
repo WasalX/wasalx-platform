@@ -1116,7 +1116,7 @@ jobs:
     if: >-
       ${{ !cancelled() && (github.event_name == 'schedule' ||
       ((github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
-       (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}
+      (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     permissions:

@@ -1321,9 +1321,8 @@ test("CI gates integration and infrastructure and runs portal integration files 
   assert(gate.needs.includes("installer-portal"));
   assert.equal(gateStep.env.INSTALLER_PORTAL_NEEDED, "${{ needs.changes.outputs.installer-portal }}");
   assert.equal(gateStep.env.INSTALLER_PORTAL, "${{ needs.installer-portal.result }}");
-  for (const job of [jobs.changes, jobs.checks]) {
-    assert.equal(job.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
-  }
+  assert.equal(jobs.changes.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+  assert.equal(jobs.checks.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule'");
 });
 
 test("privacy CI enforces the PR opener rule with redacted output", async (t) => {
@@ -3149,7 +3148,7 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   const compatibility = parse(await read(workflow));
   const job = jobs["zammad-compatibility"];
   assert.equal(job.needs, "changes");
-  assert.equal(job.if, "${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}");
+  assert.equal(job.if, "${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}");
   assert.equal(job.uses, `./${workflow}`);
   assert(jobs["ci-gate"].needs.includes("zammad-compatibility"));
   assert.equal(jobs["ci-gate"].steps[0].env.ZAMMAD_COMPATIBILITY, "${{ needs.zammad-compatibility.result }}");
