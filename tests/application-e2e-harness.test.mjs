@@ -238,7 +238,8 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
     assert.match(suite, /import \{ expectAxeClean \} from "\.\.\/helpers\/axe"/u);
     assert.match(suite, /await expectAxeClean\(page\)/u);
   }
-  assert.match(axeHelper, /new AxeBuilder\(\{ page \}\)[\s\S]*\.analyze\(\)/u);
+  assert.match(axeHelper, /import \{ axeOnReady \} from "\.\/browser-readiness\.mjs"/u);
+  assert.match(axeHelper, /\(\s*await axeOnReady\(page\)\s*\)\s*\.withTags\([^)]*\)\s*\.analyze\(\)/u);
   assert.match(config, /output[\s\S]*playwright[\s\S]*application/u);
   assert.match(config, /trace:\s*"retain-on-failure"/u);
   assert.doesNotMatch(runner, /\bnpx\b/u);

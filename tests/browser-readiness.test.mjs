@@ -26,20 +26,6 @@ function awaitedCall(statement) {
   }
 }
 
-function isAxeBuilder(expression) {
-  while (
-    ts.isCallExpression(expression) &&
-    member(expression.expression) !== undefined
-  ) {
-    expression = expression.expression.expression;
-  }
-  return (
-    ts.isNewExpression(expression) &&
-    ts.isIdentifier(expression.expression) &&
-    expression.expression.text === "AxeBuilder"
-  );
-}
-
 function isKeyboardActivation(call) {
   if (
     !call ||
@@ -71,6 +57,16 @@ function violationsIn(path, source) {
     violations.push(`${path}:${line + 1}:${character + 1} ${message}`);
   }
   function visit(node) {
+    if (
+      ts.isNewExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "AxeBuilder"
+    ) {
+      report(
+        node,
+        "Use axeOnReady to wait for the audit scope and page to settle.",
+      );
+    }
     if (ts.isCallExpression(node)) {
       const method = member(node.expression);
       if (method === "boundingBox") {
@@ -78,9 +74,6 @@ function violationsIn(path, source) {
           node,
           "Use readyBoundingBox to measure a visible, stable element.",
         );
-      }
-      if (method === "include" && isAxeBuilder(node.expression.expression)) {
-        report(node, "Use axeOnReady to wait for each audit scope to mount.");
       }
       if (
         ts.isPropertyAccessExpression(node.expression) &&
@@ -140,13 +133,15 @@ test("browser readiness guard rejects direct async UI operations", () => {
   const box = await panel["boundingBox"]();
   const audit = await new AxeBuilder({ page }).withTags(tags).include(".panel").analyze();
   await Promise.all([page.waitForEvent("filechooser"), page.keyboard.press("Space")]);
+  await new AxeBuilder({ page }).analyze();
 }`;
   const violations = violationsIn("fixture.ts", fixture);
   assert.deepEqual(violations, [
     "fixture.ts:2:9 Use pressWhenReady to wait for keyboard activation to be actionable.",
     "fixture.ts:4:21 Use readyBoundingBox to measure a visible, stable element.",
-    "fixture.ts:5:23 Use axeOnReady to wait for each audit scope to mount.",
+    "fixture.ts:5:23 Use axeOnReady to wait for the audit scope and page to settle.",
     "fixture.ts:6:9 Use pressWhenReady with the focused file input while waiting for the chooser.",
+    "fixture.ts:7:9 Use axeOnReady to wait for the audit scope and page to settle.",
   ]);
   assert.throws(() => assertReady(violations), { code: "ERR_ASSERTION" });
   const readyFixture = `async function journey(page, button, panel, upload) {
@@ -157,7 +152,7 @@ test("browser readiness guard rejects direct async UI operations", () => {
   await upload.focus();
   await page.keyboard.press("Tab");
   await expect(panel).toBeVisible();
-  await new AxeBuilder({ page }).analyze();
+  await (await axeOnReady(page)).analyze();
 }`;
   assertReady(violationsIn("fixture.ts", readyFixture));
 });

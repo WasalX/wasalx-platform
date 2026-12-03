@@ -1,7 +1,6 @@
-import { pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
 // Run against an isolated Keycloak realm, using synthetic credentials supplied privately.
@@ -173,7 +172,7 @@ for (const locale of ['en', 'ar']) {
             });
             expect(offset.x).toBeLessThanOrEqual(1); expect(offset.y).toBeLessThanOrEqual(1);
           }
-          const violations = (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations;
+          const violations = (await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations;
           expect(violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
           await page.screenshot({ path: info.outputPath(`${state}-${theme}-${width}.png`), fullPage: true });
           if (state === 'signin') {
@@ -191,7 +190,7 @@ for (const locale of ['en', 'ar']) {
                 expect((await readyBoundingBox(button))!.height).toBeGreaterThanOrEqual(44);
                 expect(await button.evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
               }
-              expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map(v => v.id)).toEqual([]);
+              expect((await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map(v => v.id)).toEqual([]);
               await page.screenshot({ path: info.outputPath(`${name}-${theme}-${width}.png`), fullPage: true });
               await menu.locator('summary').press('Escape');
             }

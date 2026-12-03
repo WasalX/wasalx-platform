@@ -1,5 +1,4 @@
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { createDemoWorkspace } from "../../app/marketing-workspace.ts";
 import { englishMarketingMessages } from "../../lib/i18n/messages/en/marketing.ts";
@@ -92,7 +91,7 @@ test("landing theme is accessible, remembered and rendered before hydration", as
   });
   await page.locator("#demo-reply").fill(arabic ? "رسالة تجريبية" : "Example message");
   await page.locator(".inbox-composer button[type=submit]").click();
-  expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   await page.reload();
   await expect(shell).toHaveClass(/theme-dark/u);
   const html = await (await page.request.get("/")).text();
@@ -175,7 +174,7 @@ test("public shared inbox explains channels, ownership and pricing in both langu
   }
   expect(await page.locator(".inbox-window").evaluate(el => getComputedStyle(el).animationName)).toBe("none");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-  expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
 
   await page.getByRole("button", { name: arabic ? "English" : "العربية", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", arabic ? "en" : "ar");
@@ -888,8 +887,8 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
   await page.goto(`/invitations/accept#token=${"a".repeat(43)}`);
   await expect(page.locator("main h1")).toHaveText(arabic ? "تعذّر فتح الدعوة الآن" : "We can’t open the invitation right now");
   await expect(page.locator("main button")).toBeEnabled();
-  expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   await page.goto("/auth/error?reason=expired");
   await expect(page.locator("main h1")).toHaveText(arabic ? "انتهت صلاحية تسجيل دخولك" : "Your sign-in expired");
-  expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
 });

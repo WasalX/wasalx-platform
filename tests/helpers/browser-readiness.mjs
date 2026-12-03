@@ -68,5 +68,24 @@ export async function axeOnReady(page, ...selectors) {
     ).toBeVisible();
     audit.include(selector);
   }
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            document.fonts.status === "loaded" &&
+            document
+              .getAnimations()
+              .every(
+                ({ effect, pending, playState }) =>
+                  effect?.getComputedTiming().endTime === Infinity ||
+                  (!pending && playState !== "running"),
+              ),
+        ),
+      {
+        message: "Fonts and finite animations must settle before an axe audit",
+      },
+    )
+    .toBe(true);
   return audit;
 }

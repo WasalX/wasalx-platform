@@ -1,5 +1,4 @@
-import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
-import AxeBuilder from "@axe-core/playwright";
+import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
@@ -181,7 +180,7 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   const guidanceBounds = await readyBoundingBox(dialog.locator(".workspace-access-dialog > p"));
   expect(guidanceBounds!.x).toBeGreaterThan(dialogBounds!.x + 12);
   expect(guidanceBounds!.x + guidanceBounds!.width).toBeLessThan(dialogBounds!.x + dialogBounds!.width - 12);
-  const accessibility = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  const accessibility = await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
   expect(accessibility.violations.map(({ id }) => id)).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath(`workspace-adoption-${locale}.png`), fullPage: true });
   await dialog.getByRole("button", { name: t("tenant.workspaceAccess.apply") }).click();
@@ -372,7 +371,7 @@ export async function supportScopeJourney(page: Page, testInfo: TestInfo, locale
   expect(labelGap).toBeGreaterThanOrEqual(4);
   expect(labelGap).toBeLessThanOrEqual(16);
 
-  const accessibility = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  const accessibility = await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
   // Name each failing node and axe's reason, so a failure shows which target and why.
   expect(accessibility.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })) }))).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath(`support-scope-${locale}.png`), fullPage: true });

@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import { axeOnReady } from "./helpers/browser-readiness.mjs";
 import { expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -723,6 +723,14 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
 }
 
 async function assertBasicAxe(page) {
-  const result = await new AxeBuilder({ page }).analyze();
-  assert.deepEqual(result.violations.filter(({ impact }) => impact === "critical" || impact === "serious").map(({ id }) => id), []);
+  const result = await (await axeOnReady(page)).analyze();
+  const failingNodes = result.violations
+    .filter(({ impact }) => impact === "critical" || impact === "serious")
+    .flatMap(({ id: rule, nodes }) => nodes.map(({ target, any, all, none, failureSummary }) => ({
+      rule,
+      target,
+      failureSummary,
+      checks: [...any, ...all, ...none].map(({ id, data }) => ({ id, data })),
+    })));
+  assert.deepEqual(failingNodes, [], JSON.stringify(failingNodes, null, 2));
 }
