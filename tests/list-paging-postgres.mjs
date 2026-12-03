@@ -45,9 +45,18 @@ export async function verifyListPaging(options) {
       [
         "review queue",
         () =>
-          assertPages(members.review.toReversed(), 100, (reply, cursor) =>
-            review.list(f.request, undefined, cursor, undefined, reply),
+          assertPages(
+            members.review.toReversed(),
+            100,
+            (reply, cursor) =>
+              review.list(f.request, undefined, cursor, undefined, reply),
+            (row) => row.id,
+            (id) => `review-1.${id}`,
           ),
+      ],
+      [
+        "review queue after resolving the page boundary",
+        () => assertReviewBoundary(f, review, members.review.toReversed()),
       ],
       [
         "bot assignments",
@@ -101,6 +110,32 @@ export async function verifyListPaging(options) {
   } finally {
     await f.close();
   }
+}
+
+async function assertReviewBoundary(f, review, expected) {
+  const headers = new Map();
+  const reply = { header: (name, value) => headers.set(name, value) };
+  const first = await review.list(f.request, undefined, undefined, "100", reply);
+  const boundary = expected[99];
+  assert.equal(first.at(-1).id, boundary);
+  const cursor = headers.get("x-next-cursor");
+  assert.ok(cursor, "the review queue has another page");
+
+  await withFixtureTenant(f.admin, f.tenantId, () =>
+    f.admin.query(
+      `UPDATE quarantine_records SET state='RESOLVED',
+         resolution_code='REVIEWED_NO_ACTION',resolved_at=$3
+       WHERE tenant_id=$1 AND id=$2`,
+      [f.tenantId, boundary, timestamp],
+    ),
+  );
+
+  const next = await review.list(f.request, undefined, cursor, "1");
+  assert.deepEqual(
+    next.map(({ id, state }) => ({ id, state })),
+    [{ id: expected[100], state: "OPEN" }],
+    "resolving the boundary does not skip the remaining open review",
+  );
 }
 
 async function assertWorkspaceDiscoveryBound(f) {
@@ -250,7 +285,13 @@ async function assertWorkspaceDiscoveryBound(f) {
   assert.equal(pickerRest.next, undefined);
 }
 
-async function assertPages(expected, limit, read, key = (row) => row.id) {
+async function assertPages(
+  expected,
+  limit,
+  read,
+  key = (row) => row.id,
+  cursorFor = (id) => id,
+) {
   const request = async (cursor) => {
     const headers = new Map();
     const items = await read(
@@ -263,7 +304,7 @@ async function assertPages(expected, limit, read, key = (row) => row.id) {
   assert.equal(first.items.length, limit, "first page uses its normal limit");
   assert.ok(first.next, "a full first page must link to the remaining item");
   assert.deepEqual(first.items, expected.slice(0, limit));
-  assert.equal(first.next, first.items.at(-1));
+  assert.equal(first.next, cursorFor(first.items.at(-1)));
   const last = await request(first.next);
   assert.deepEqual(last, { items: expected.slice(limit), next: undefined });
   assert.deepEqual(await request(last.items.at(-1)), {
