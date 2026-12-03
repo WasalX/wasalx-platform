@@ -135,6 +135,7 @@ export function Groups({
   const canLoadOlder=visibleGroupCount<filtered.length||(remoteFilter?filterPageAvailable:apiPageAvailable);
   const visibleIds = displayedRows.map((row) => String(row.id));
   const allVisibleSelected = Boolean(visibleIds.length) && visibleIds.every((id) => selected.has(id));
+  const visibleSelectionLabel = t(allVisibleSelected ? "tenant.group.selection.clearVisible" : "tenant.group.selection.selectVisible");
   const selectedRows = filtered.filter((row) => selected.has(String(row.id)));
   const selectedActivationCodes=[...new Set(selectedRows.flatMap(groupActivationCodes))];
   const bulkSelectionTooLarge = selected.size > 100;
@@ -221,7 +222,12 @@ export function Groups({
           <table className="stacked-table group-table">
             <thead>
               <tr>
-                {canToggle ? <th className="select-column"><label><input type="checkbox" checked={allVisibleSelected} aria-label={t(allVisibleSelected ? "tenant.group.selection.clearVisible" : "tenant.group.selection.selectVisible")} onChange={toggleVisible} /></label></th> : null}
+                {canToggle ? <th className="select-column">
+                  <label>
+                    <input type="checkbox" checked={allVisibleSelected} aria-label={visibleSelectionLabel} onChange={toggleVisible} />
+                    <span className="group-selection-label" aria-hidden="true">{visibleSelectionLabel}</span>
+                  </label>
+                </th> : null}
                 <th>{t("tenant.group.columns.group")}</th>
                 <th>{t("tenant.group.columns.destination")}</th>
                 <th>{t("tenant.group.columns.rule")}</th>
@@ -254,7 +260,7 @@ export function Groups({
                   </td>
                   <td data-label={t("tenant.group.columns.members")}>{row.members === null ? <span title={t("tenant.group.membersUnavailable")}>—</span> : Number.isFinite(Number(row.members)) ? formatNumber(Number(row.members), locale) : <bdi dir="auto">{String(row.members)}</bdi>}</td>
                   <td data-label={t("tenant.group.columns.lastMessage")}><RelativeTime value={row.last_message_at} pastOnly/></td>
-                  <td>
+                  <td data-label={t(row.enabled ? "tenant.groups.activated" : "tenant.groups.paused")}>
                     <div className="group-activation-control">
                     <button
                       disabled={!canToggle||!row.enabled&&activationCodes.length>0}
