@@ -6,6 +6,9 @@ import { DeliveriesController } from "../services/control-api/dist/deliveries.co
 import { GroupsController } from "../services/control-api/dist/groups.controller.js";
 import { GroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { RuleGovernanceService } from "../services/control-api/dist/rule-governance.service.js";
+import { PlatformOperationsService } from "../services/control-api/dist/platform-operations.service.js";
+import { SupportAccessService } from "../services/control-api/dist/support-access.service.js";
+import { TenantProvisioningService } from "../services/control-api/dist/tenant-provisioning.service.js";
 
 const id = "30000000-0000-4000-8000-0000000000ab";
 const activeId = "30000000-0000-4000-8000-0000000000cd";
@@ -334,11 +337,15 @@ const cases = [
     "GROUP_BINDING_SAVE",
     (groupId, ruleSetId) => ({
       groupId,
+      displayName: null,
       ruleSetId,
       zammadGroupId: "2",
       defaultPriority: "normal",
       assignmentMode: "zammad_auto",
+      fixedOwnerId: null,
+      slaPolicyId: null,
       businessHoursMode: "ALWAYS",
+      businessHoursCalendarId: null,
       acknowledgementTemplate: "Received",
       agentPrefix: "Agent:",
       agentIdentityPlacement: "HEADER",
@@ -390,3 +397,49 @@ for (const [name, action, input, call, serialize = JSON.stringify] of cases) {
     }
   });
 }
+
+const operator = { subject: "synthetic-operator" };
+const operatorCall = { idempotencyKey: key, operator, requestId: request.id };
+
+test("platform and provisioning UUID fingerprints retain old spelling for replay", async () => {
+  const stored = new Map();
+  const queryReceipt = (action, input) => {
+    if (!stored.has(action)) stored.set(action, input.requestSha256);
+    assert.equal(input.requestSha256, stored.get(action));
+    return result;
+  };
+  const repo = {
+    isConfigured: () => true,
+    setQuota: (input) => queryReceipt("quota", input),
+    request: (_id, _reason, _duration, input) => queryReceipt("support", input),
+    cancel: (_id, input) => queryReceipt("cancel", input),
+    retry: (_id, input) => queryReceipt("retry", input),
+    suspend: (_id, _reason, input) => queryReceipt("suspend", input),
+    resume: (_id, _reason, input) => queryReceipt("resume", input),
+  };
+  const platform = new PlatformOperationsService(repo);
+  const support = new SupportAccessService({}, repo);
+  const provisioning = new TenantProvisioningService(repo, repo, {
+    isOperational: () => true,
+    kick: () => {},
+  });
+  for (const tenantId of [id, id.toUpperCase()]) {
+    await platform.setQuota({
+      ...operatorCall,
+      tenantId,
+      meter: "MEDIA_BYTES",
+      period: "MONTH",
+      softLimit: "100",
+    });
+    await support.request(
+      tenantId,
+      "Investigating connection health",
+      900,
+      operatorCall,
+    );
+    await support.cancel(tenantId, operatorCall);
+    await provisioning.retry(tenantId, operatorCall);
+    await provisioning.suspend(tenantId, "Maintenance", operatorCall);
+    await provisioning.resume(tenantId, "Maintenance", operatorCall);
+  }
+});

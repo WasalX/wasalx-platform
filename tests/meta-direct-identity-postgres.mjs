@@ -755,7 +755,7 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
     const queued=await service.sendTicketTemplate('Synthetic native claims',selection);
     assert.equal(queued.state,'QUEUED');
     const readsAfterSend=inventoryReads;
-    assert.deepEqual(await service.sendTicketTemplate('Synthetic native claims',selection),queued);
+    assert.deepEqual(await service.sendTicketTemplate('Synthetic native claims',{...selection,connection_id:selection.connection_id.toUpperCase()}),queued);
     assert.equal(inventoryReads,readsAfterSend);
     await assert.rejects(service.sendTicketTemplate('Synthetic native claims',{...selection,parameters:['43']}),{status:409});
     const delivery=(await c.query('SELECT bot_content,zammad_ticket_id,zammad_article_id FROM delivery_outbox WHERE tenant_id=$1 AND id=$2',
