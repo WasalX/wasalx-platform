@@ -756,7 +756,7 @@ test("tenant identity and provider visuals stay bidi-safe and token-driven", asy
     read("app/CaseLifecycle.tsx"),
     read("app/globals.css"),
   ]);
-  assert.match(app, /<b dir="auto">\{user\.displayName\}<\/b>/u);
+  assert.match(app, /<b dir="auto" title=\{user\.displayName\}>\{user\.displayName\}<\/b>/u);
   assert.match(cases, /<bdi dir="auto">\{row\.group_name\}<\/bdi>/u);
   for (const token of [
     "--wx-color-brand-start",
