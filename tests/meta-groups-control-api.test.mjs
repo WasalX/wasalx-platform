@@ -25,7 +25,7 @@ test("control-api maps provider 131030 to a safe terminal TEST-recipient error",
 });
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
-const connectionId = "40000000-0000-4000-8000-000000000001";
+const connectionId = "40000000-0000-4000-8000-0000000000ab";
 const groupId = "60000000-0000-4000-8000-0000000000ab";
 const request = {
   id: "request-meta-groups-1",
@@ -223,6 +223,74 @@ test("successful create replay returns the provider request ID without a second 
   assert.equal(providerCalls, 1);
 });
 
+for (const [actionType, mutate, targetId, result] of [
+  ["CREATE_GROUP", "createGroup", null, { requestId: "meta-request-1" }],
+  ["UPDATE_GROUP", "updateGroup", groupId, { updated: true }],
+]) {
+  test(
+    actionType +
+      " replays across mixed-case UUIDs without repeating the provider mutation",
+    async () => {
+      const input = { subject: "Operations pod" };
+      const key = "mixed-case-replay";
+      const mixedConnectionId = connectionId.replace("ab", "Ab");
+      const mixedGroupId = targetId?.replace("ab", "aB");
+      const call = (groups, connection, target) =>
+        target
+          ? groups[mutate](request, connection, target, key, input)
+          : groups[mutate](request, connection, key, input);
+
+      const initial = databaseHarness();
+      const first = await call(
+        service(initial, eligibleClient()),
+        connectionId,
+        targetId,
+      );
+      const inserted = initial.writes.find(({ sql }) =>
+        sql.includes("INSERT INTO meta_group_actions"),
+      );
+      const receipt = action({
+        action_type: actionType,
+        whatsapp_group_id: targetId,
+        request_sha256: inserted.values[6],
+        state: "SUCCEEDED",
+        provider_request_id: result.requestId ?? null,
+      });
+      const replay = databaseHarness({ replay: receipt });
+      const groups = service(
+        replay,
+        eligibleClient({
+          [mutate]: async () =>
+            assert.fail("a replay must not dispatch to the provider"),
+        }),
+      );
+      assert.deepEqual(await call(groups, mixedConnectionId, mixedGroupId), {
+        ...result,
+        actionId: first.actionId,
+        duplicate: true,
+      });
+      assert.equal(
+        replay.writes.some(({ sql }) =>
+          sql.includes("INSERT INTO meta_group_actions"),
+        ),
+        false,
+      );
+
+      const mixed = databaseHarness();
+      await call(
+        service(mixed, eligibleClient()),
+        mixedConnectionId,
+        mixedGroupId,
+      );
+      const mixedReceipt = mixed.writes.find(({ sql }) =>
+        sql.includes("INSERT INTO meta_group_actions"),
+      );
+      assert.equal(mixedReceipt.values[1], connectionId);
+      assert.equal(mixedReceipt.values[6], receipt.request_sha256);
+    },
+  );
+}
+
 function resetDigest(id) {
   return createHash("sha256")
     .update(JSON.stringify({ actionType: "RESET_INVITE_LINK", connectionId, groupId: id, input: {} }))
@@ -304,6 +372,46 @@ test("a reset uses the bound UUID for storage and replays existing receipts acro
     /group target changed/u,
   );
   assert.equal(resets, 1);
+});
+
+test("a successful reset replay audits its invite read without storing the bearer", async () => {
+  const direct = databaseHarness();
+  const replay = databaseHarness({ replay: resetReceipt() });
+  const client = eligibleClient({
+    resetInviteLink: async () => assert.fail("no second rotation"),
+  });
+  const read = await service(direct, client).getInviteLink(
+    request,
+    connectionId,
+    groupId,
+  );
+  const repeated = await service(replay, client).resetInviteLink(
+    request,
+    connectionId,
+    groupId,
+    "fixture-reset",
+  );
+  assert.equal(repeated.inviteLink, read.inviteLink);
+  assert.equal(repeated.duplicate, true);
+
+  const audits = ({ writes }) =>
+    writes.filter(({ sql }) => sql.includes("INSERT INTO audit_events"));
+  assert.deepEqual(
+    audits(direct).map(({ values }) => values),
+    [
+      [
+        tenantId,
+        request.principal.userId,
+        "group.meta_invite_link_viewed",
+        "whatsapp_group",
+        groupId,
+        null,
+        { connection_id: connectionId },
+        request.id,
+      ],
+    ],
+  );
+  assert.deepEqual(audits(replay), audits(direct));
 });
 
 test("ambiguous invite-link reset is fenced as OUTCOME_UNKNOWN and never leaks provider detail", async () => {
