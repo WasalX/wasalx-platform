@@ -154,7 +154,7 @@ class MainDeploymentTests(unittest.TestCase):
                 "status": "ahead",
                 "base_commit": {"sha": COMMIT, "commit": {"tree": {"sha": TREE}}},
             }
-        if path == "/actions/runs/12/attempts/3/jobs?per_page=100":
+        if path == f"/actions/runs/12/attempts/{self.run['run_attempt']}/jobs?per_page=100":
             return {
                 "jobs": [
                     {
@@ -210,6 +210,99 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertFalse(self.subject.good.exists())
         self.tick([self.module["PREPARED"], b"DEV_DEPLOY_HEALTHY"])
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOYED")
+
+    def test_persistent_pre_cutover_failure_records_a_terminal_receipt(self):
+        for _ in range(2):
+            self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+            self.assertFalse(self.receipt.exists())
+        self.subject = self.module["Deployment"](
+            self.api,
+            self.state,
+            self.subject.driver,
+            self.subject.token,
+            self.subject.baseline,
+            clock=self.subject.clock,
+        )
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        data = json.loads(self.receipt.read_bytes())
+        self.assertEqual(data["id"], self.identifier)
+        self.assertEqual(data["result"], "DEPLOY_FAILED")
+        self.assertFalse(self.subject.active.exists())
+        self.assertFalse(self.subject.good.exists())
+        self.tick([]).assert_not_called()
+
+    def test_interrupted_retry_cleanup_keeps_the_publication_deployable(self):
+        unlink = Path.unlink
+
+        def interrupt_active_cleanup(path, *args, **kwargs):
+            if path == self.subject.active:
+                raise RuntimeError("interrupted before clearing active state")
+            return unlink(path, *args, **kwargs)
+
+        with (
+            patch.object(Path, "unlink", interrupt_active_cleanup),
+            self.assertRaisesRegex(RuntimeError, "interrupted before clearing"),
+        ):
+            self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        self.assertTrue(self.subject.active.exists())
+        self.subject = self.module["Deployment"](
+            self.api,
+            self.state,
+            self.subject.driver,
+            self.subject.token,
+            self.subject.baseline,
+            clock=self.subject.clock,
+        )
+
+        recovery = self.tick([b"DEV_DEPLOY_UNCHANGED"])
+        self.assertFalse(self.receipt.exists(), "retry cleanup wrote a terminal receipt")
+        recovery.assert_not_called()
+        self.assertFalse(self.subject.active.exists())
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        self.assertFalse(self.receipt.exists(), "resuming counted the same failure twice")
+        self.tick([self.module["PREPARED"], b"DEV_DEPLOY_HEALTHY"])
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOYED")
+        self.assertEqual(json.loads(self.subject.good.read_bytes())["id"], self.identifier)
+
+    def test_interleaved_publication_attempts_keep_independent_retry_counts(self):
+        retry = [self.module["PREPARED"], self.module["RETRYABLE"]]
+        for _ in range(2):
+            self.tick(retry)
+        self.assertFalse(self.receipt.exists())
+
+        with patch.dict(self.run, run_attempt=4):
+            self.tick(retry)
+        other_receipt = self.receipt.with_name(f"{COMMIT}-12-4.json")
+        self.assertFalse(other_receipt.exists())
+
+        self.tick(retry)
+        self.assertTrue(self.receipt.is_file(), "interleaving reset the first retry count")
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED")
+        self.assertFalse(other_receipt.exists())
+        with patch.dict(self.run, run_attempt=4):
+            self.tick(retry)
+            self.assertFalse(other_receipt.exists())
+            self.tick(retry)
+        self.assertEqual(
+            json.loads(other_receipt.read_bytes())["result"], "DEPLOY_FAILED"
+        )
+
+    def test_saved_single_publication_count_keeps_its_budget(self):
+        self.module["record"](
+            self.state / "retry.json", {"id": self.identifier, "attempts": 2}
+        )
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED")
+
+    def test_in_flight_retry_still_recovers_with_a_saved_failure_count(self):
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        candidate = {"id": self.identifier, "commit": COMMIT, "previousCommit": MOVED}
+        self.module["record"](self.subject.active, candidate)
+        self.api.json.reset_mock()
+        recovered = self.tick([b"DEV_DEPLOY_UNCHANGED"])
+        recovered.assert_called_once_with("recover", candidate)
+        self.api.json.assert_not_called()
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED")
 
     def test_real_environment_admission_controls_native_dispatch(self):
         node = shutil.which("node")

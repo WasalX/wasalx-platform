@@ -24,6 +24,7 @@ DEV_COMPOSE = "dev-compose.json"
 RUNS = "/actions/workflows/ci.yml/runs?status=success&event=push&branch=main&per_page=5"
 LIMIT = 1024 * 1024
 NATIVE_TIMEOUT = 18 * 3600
+PRE_CUTOVER_ATTEMPTS = 3
 CANDIDATE_ID = r"[0-9a-f]{40}-[1-9][0-9]*-[1-9][0-9]*"
 COMMAND_ERRORS = (subprocess.SubprocessError, OSError, ValueError)
 GATE_ERRORS = (ValueError, KeyError, TypeError, BadZipFile, PULL["Pending"])
@@ -203,6 +204,7 @@ class Deployment:
         self.baseline = baseline
         self.active = state / "active.json"
         self.good = state / "last-good.json"
+        self.retry = state / "retry.json"
         self.records = state / "records"
         self.records.mkdir(mode=0o700, exist_ok=True)
 
@@ -212,9 +214,54 @@ class Deployment:
             record(path, {**candidate, "result": result, "observedAt": self.clock()})
         if result == "DEPLOYED":
             record(self.good, {"commit": candidate["commit"], "id": candidate["id"]})
+        counts = self.retry_counts()
+        if candidate["id"] in counts:
+            del counts[candidate["id"]]
+            record(self.retry, counts)
         if result != "RECOVERY_REQUIRED" and self.active.exists():
             self.active.unlink()
         print(result, flush=True)
+
+    def retry_counts(self):
+        counts = json.loads(self.retry.read_bytes()) if self.retry.exists() else {}
+        PULL["require"](isinstance(counts, dict))
+        if counts.keys() == {"id", "attempts"}:
+            PULL["require"](PULL["matches"](CANDIDATE_ID, counts["id"]))
+            counts = {counts["id"]: counts["attempts"]}
+        PULL["require"](
+            all(
+                PULL["matches"](CANDIDATE_ID, identifier)
+                and PULL["positive_int"](attempts)
+                and attempts < PRE_CUTOVER_ATTEMPTS
+                for identifier, attempts in counts.items()
+            )
+        )
+        return counts
+
+    def retry_pre_cutover(self, candidate):
+        counts = self.retry_counts()
+        attempts = counts.get(candidate["id"], 0) + 1
+        # Persist the outcome before updating the count or clearing the active install.
+        record(self.active, {**candidate, "preCutoverFailures": attempts})
+        self.complete_retry(candidate, attempts, counts)
+
+    def complete_retry(self, candidate, attempts, counts):
+        identifier = candidate["id"]
+        previous = counts.get(identifier, 0)
+        PULL["require"](
+            PULL["matches"](CANDIDATE_ID, identifier)
+            and PULL["positive_int"](attempts)
+            and attempts in (previous, previous + 1)
+            and attempts <= PRE_CUTOVER_ATTEMPTS
+        )
+        if attempts == PRE_CUTOVER_ATTEMPTS:
+            self.finish(candidate, "DEPLOY_FAILED")
+        else:
+            if attempts != previous:
+                counts[identifier] = attempts
+                record(self.retry, counts)
+            self.active.unlink()
+            print("DEPLOY_FAILED", flush=True)
 
     def invoke(self, action, candidate):
         work = self.state / candidate["id"]
@@ -283,11 +330,15 @@ class Deployment:
             if prepare_only:
                 raise ValueError("deployment recovery is active")
             candidate = json.loads(self.active.read_bytes())
+            retry_recorded = "preCutoverFailures" in candidate
+            attempts = candidate.pop("preCutoverFailures", None)
             path = self.records / f"{candidate['id']}.json"
             if path.exists():
                 outcome = json.loads(path.read_bytes())["result"]
                 if outcome != "RECOVERY_REQUIRED":
                     self.finish(candidate, outcome)
+            elif retry_recorded:
+                self.complete_retry(candidate, attempts, self.retry_counts())
             else:
                 self.recover(candidate)
             return
@@ -349,10 +400,7 @@ class Deployment:
         record(self.active, candidate)
         receipt = self.invoke("install", candidate)
         if receipt == RETRYABLE:
-            # Pre-cutover infrastructure failures can retry the same publication.
-            # An immutable terminal receipt here would permanently suppress it.
-            self.active.unlink()
-            print("DEPLOY_FAILED", flush=True)
+            self.retry_pre_cutover(candidate)
         elif outcome := INSTALL_RECEIPTS.get(receipt):
             self.finish(candidate, outcome)
         else:
