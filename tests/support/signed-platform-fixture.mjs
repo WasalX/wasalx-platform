@@ -57,6 +57,10 @@ export async function withSignedPlatformFixture(run) {
     const wahaOperatorUrl = `postgresql://wasalx_waha_operator_runtime:operator-test@127.0.0.1:${postgresPort}/wasalx`;
     const connectorWorkerUrl = `postgresql://wasalx_connector_worker_runtime:connector-worker-test@127.0.0.1:${postgresPort}/wasalx`;
     const redisUrl = `redis://127.0.0.1:${redisPort}`;
+    resources.costDatabase = {
+      adminUrl, appUrl, platformOperationsUrl: platformUrl,
+      workerConfig: { connectionString: connectorWorkerUrl, options: "-c role=wasalx_connector_worker" },
+    };
     await waitFor(async () => {
       const client = new Client({ connectionString: adminUrl });
       try { await client.connect(); await client.query("SELECT 1"); return true; }

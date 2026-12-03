@@ -7,6 +7,7 @@ import { Pool } from "pg";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
+import { assertSignedUsageCsv } from "./support/signed-meta-usage-csv.mjs";
 import { ConnectionOperationProcessor } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-processor.js";
 import { ConnectionOperationRepository } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js";
 import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture, withTenantTransaction } from "./support/signed-platform-fixture.mjs";
@@ -422,6 +423,8 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
         }
       });
     }
+
+    await assertSignedUsageCsv(t, resources, portalOrigin);
 
     await assertSignedInvitationRevocation(t, resources, portalOrigin);
 
