@@ -1372,7 +1372,7 @@ test("CI gates integration and infrastructure and runs portal integration files 
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, {
     "fail-fast": false,
-    "max-parallel": "${{ github.event_name == 'pull_request' && 2 || 4 }}",
+    "max-parallel": "${{ github.event_name == 'pull_request' && 1 || 4 }}",
     matrix: { shard: [1, 2, 3, 4] },
   });
   assert.match(integration.services.postgres.options, /--tmpfs /u);
@@ -1475,6 +1475,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert(jobs["ci-gate"].needs.includes("platform-operator-e2e"));
   assert.deepEqual(operator.needs, application.needs);
   assert.equal(operator.if, application.if);
+  assert.equal(operator.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 1 || 2 }}");
   assert.deepEqual(operator.strategy.matrix.locale, application.strategy.matrix.locale);
   const operatorRun = operator.steps.find(step => runsFile(step.run ?? "", "tests/hosted-platform-operator.mjs"));
   const operatorCapture = operator.steps.find(step => step.id === "journey-captures");
@@ -1496,7 +1497,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.equal(jobs.changes.outputs["application-e2e"], "${{ steps.application-e2e.outputs.needed }}");
   assert.match(application.if, /needs\.changes\.outputs\.application-e2e != 'false'/u);
   assert.deepEqual(application.needs, ["changes", "portal-browser-build"]);
-  assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 4 || 12 }}");
+  assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 3 || 12 }}");
   assert.deepEqual(application.strategy.matrix.locale, ["en", "ar"]);
   assert.deepEqual(application.strategy.matrix.suite, [
     { roles: "tenant_owner", owner_part: "desktop" }, { roles: "tenant_owner", owner_part: "mobile-tablet" },
@@ -2285,7 +2286,7 @@ test("CI gate requires each event's jobs and rejects unplanned skips, failures, 
   assert(gate.needs.includes("checks"));
   assert.equal(env.CHECKS, "${{ needs.checks.result }}");
   assert.equal(checks.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
-  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 3 || 5 }}");
+  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 2 || 5 }}");
   assert(checks.strategy.matrix.include.some(row => row.mode === "lint"));
   assert.equal(checks["continue-on-error"], undefined);
   assert.equal(lint.if, "matrix.mode == 'lint'");
@@ -2751,7 +2752,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(images.if, "${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.outputs.images == 'true' }}");
   assert.equal(prImages.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' }}");
   assert.equal(images.strategy["max-parallel"], 21);
-  assert.deepEqual(prImages.strategy, { ...images.strategy, "max-parallel": "${{ github.event_name == 'pull_request' && 2 || 21 }}" });
+  assert.deepEqual(prImages.strategy, { ...images.strategy, "max-parallel": "${{ github.event_name == 'pull_request' && 1 || 21 }}" });
   assert.equal(prImages.steps, images.steps);
   const imageBuilder = images.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   const publisherBuilder = branch.publish.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
