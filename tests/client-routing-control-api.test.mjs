@@ -631,7 +631,7 @@ test("routing credential connections are tenant-bound, revisioned, idempotent, a
   assert.match(sql,/CREATE OR REPLACE FUNCTION app\.claim_client_routing_sync_jobs[\s\S]*integration\.provider=state\.kind AND integration\.state='CONNECTED'/u);
   assert.match(sql,/CREATE OR REPLACE FUNCTION app\.resolve_client_routing_webhook_route[\s\S]*integration\.provider=source\.kind AND integration\.state='CONNECTED'/u);
   assert.match(service,/credentialSha256=hash\(input\.credential\)/u);
-  assert.match(service,/payloadSha256=hash\(\{\.\.\.input,credential:credentialSha256\}\)/u);
+  assert.match(service,/\[payloadSha256,\s*legacyPayloadSha256\]\s*=\s*uuidReplayDigests\(\s*\(integrationId\)\s*=>\s*hash\(\{\s*\.\.\.input,\s*credential:\s*credentialSha256,\s*integrationId\s*\}\),\s*input\.integrationId,?\s*\)/u);
   assert.match(service,/SELECT state FROM client_routing_integrations[\s\S]*FOR UPDATE/u);
   assert.doesNotMatch(service,/credential:[^"\n]*input\.credential|appendAudit\([^\n]*input\.credential/u);
 });

@@ -21,7 +21,6 @@ const principal = {
 const request = { id: "uuid-replay-fixture", principal };
 const key = "uuid-replay-fixture";
 const result = { id: otherId, revision: 2 };
-
 const hash = (json) => createHash("sha256").update(json).digest("hex");
 const sortedJson = (value) =>
   JSON.stringify(value, (_key, item) =>
@@ -86,7 +85,6 @@ const routing = {
   ],
   clients: [],
 };
-
 const ruleBody = (active) => ({
   expectedActiveRuleSetId: active,
   expectedActiveRevision: 1,
