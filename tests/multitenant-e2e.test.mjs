@@ -27,6 +27,7 @@ import { Client } from "pg";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const notionClientReference = "secret://fixture/notion-client";
+const dataServicesTenant = randomUUID();
 const postgresImage = "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5";
 const redisImage = "redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483";
 const tenantA = "10000000-0000-4000-8000-000000000001";
@@ -659,15 +660,15 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
     `, [conversationId, tenantB, assignmentId, connectionB, flowId]);
   });
 
-  const withRole = async (role, run) => {
+  const withRole = async (role, run, tenantId = tenantB) => {
     assert.equal((await admin.query("UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3",
-      [role, tenantB, actor])).rowCount, 1);
+      [role, tenantId, actor])).rowCount, 1);
     const context = await browser.newContext();
     try {
-      const login = await context.request.get(`${origin}/auth/login?tenant_id=${tenantB}&return_to=/app`);
+      const login = await context.request.get(`${origin}/auth/login?tenant_id=${tenantId}&return_to=/app`);
       assert.equal(login.status(), 200);
       const { value: session } = await portalSession(context, redis, origin);
-      assert.equal(session.tenantId, tenantB);
+      assert.equal(session.tenantId, tenantId);
       assert.equal(session.role, role);
       await run({
         context,
@@ -716,6 +717,12 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
     });
   });
 
+
+  await withSignedWorkflowTenant(admin, actor, dataServicesTenant, "Signed data services", (readTenant) =>
+    assertSignedDataServices(t, {
+      withRole: (role, run) => withRole(role, run, dataServicesTenant),
+      readTenant, origin, tenantId: dataServicesTenant, actor,
+    }));
 
   await t.test("slice 4 signed delivery open redirects the operator to the linked ticket without writing", async () => {
     const deliveryId = randomUUID();
@@ -787,10 +794,6 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
       });
     });
   }
-  await assertSignedDataServices(t, {
-    withRole, readTenant: (run) => withConnectionFixtureTenant(admin, run),
-    origin, tenantId: tenantB, actor,
-  });
 }
 
 const sliceSixInstance = "32000000-0000-4000-8000-000000000002";
@@ -1269,10 +1272,26 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
   }
 }
 
-async function withConnectionFixtureTenant(admin, run) {
+async function withSignedWorkflowTenant(admin, actor, tenantId, name, run) {
+  const readTenant = (work) => withConnectionFixtureTenant(admin, work, tenantId);
+  await readTenant(async (client) => {
+    await client.query("INSERT INTO tenants (id,name,slug,state) VALUES ($1,$2,$3,'ACTIVE')",
+      [tenantId, name, "signed-workflow-" + tenantId]);
+    await client.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_admin')",
+      [tenantId, actor]);
+  });
+  try {
+    await run(readTenant);
+  } finally {
+    await readTenant((client) => client.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2", [tenantId, actor]));
+  }
+}
+
+async function withConnectionFixtureTenant(admin, run, tenantId = tenantB) {
   await admin.query("BEGIN");
   try {
-    await admin.query("SELECT set_config('app.tenant_id', $1, true)", [tenantB]);
+    await admin.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     const result = await run(admin);
     await admin.query("COMMIT");
     return result;
@@ -1622,8 +1641,8 @@ class IdentityServer {
       const { reference, value } = JSON.parse(await body(request));
       if (request.headers.authorization !== "Bearer test-write-token" ||
           typeof reference !== "string" ||
-          !reference.startsWith(`secret://tenants/${tenantB}/routing/integrations/`) ||
-          !["synthetic-directory-credential", "synthetic-notion-access-value"].includes(value?.accessToken) ||
+          !reference.startsWith(`secret://tenants/${dataServicesTenant}/routing/integrations/`) ||
+          value?.accessToken !== "synthetic-notion-access-value" ||
           typeof value?.hmacKey !== "string") {
         return json(response, 403, {});
       }

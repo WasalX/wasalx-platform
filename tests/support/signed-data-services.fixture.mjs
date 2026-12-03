@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 
@@ -7,7 +8,7 @@ const callback = `${routing}/oauth/notion/callback`;
 const integrations = `${routing}/integrations`;
 
 async function json(response, status = 200) {
-  assert.equal(response.status(), status);
+  assert.equal(response.status(), status, new URL(response.url()).pathname);
   return response.json();
 }
 
@@ -15,61 +16,58 @@ export async function assertSignedDataServices(
   t,
   { withRole, readTenant, origin, tenantId, actor },
 ) {
-  await withRole("tenant_admin", async ({ context, get, post }) => {
-    const sources = [];
-    const connections = [];
+  await withRole("tenant_admin", async ({ context, get }) => {
     const cases = [
       { locale: "en", width: 1440 },
       { locale: "en", width: 390 },
       { locale: "ar", width: 1440 },
       { locale: "ar", width: 390 },
     ];
-    for (const [index] of cases.entries()) {
-      const name = `Synthetic directory ${index + 1}`;
-      const connection = await json(
-        await post(`${integrations}/credential`, {
-          provider: "HTTP_JSON",
-          displayName: name,
-          authScheme: "BEARER",
-          credential: "synthetic-directory-credential",
-          integrationId: null,
-          expectedRevision: null,
-        }),
-        201,
-      );
-      connections.push(connection);
-      sources.push({
-        id: `directory-${index + 1}`,
-        name,
-        kind: "HTTP_JSON",
-        syncMode: "SCHEDULED",
-        scheduleMinutes: 60,
-        endpointUrl: "https://directory.example.test/clients",
-        secretReference: connection.bindingReference,
-        fieldMapping: {},
-      });
-    }
-    const draft = await json(
-      await post(routing, {
+    const routingVersionId = randomUUID();
+    const sources = await readTenant(async (client) => {
+      const sources = [];
+      for (const [index] of cases.entries()) {
+        const integrationId = randomUUID();
+        const name = `Synthetic directory ${index + 1}`;
+        const secretReference = `secret://tenants/${tenantId}/routing/integrations/${integrationId}`;
+        await client.query(
+          `INSERT INTO client_routing_integrations
+             (id,tenant_id,provider,display_name,secret_reference,auth_scheme,state,revision,created_by)
+           VALUES ($1,$2,'HTTP_JSON',$3,$4,'BEARER','CONNECTED',2,$5)`,
+          [integrationId, tenantId, name, secretReference, actor],
+        );
+        sources.push({
+          id: `directory-${index + 1}`,
+          name,
+          kind: "HTTP_JSON",
+          syncMode: "SCHEDULED",
+          scheduleMinutes: 60,
+          endpointUrl: "https://directory.example.test/clients",
+          secretReference,
+          fieldMapping: {},
+        });
+      }
+      const definition = {
         schemaVersion: 1,
         name: "Signed data-service routes",
         supportGroupIds: ["2"],
         fallback: { zammadGroupId: "2" },
         sources,
         clients: [],
-      }),
-      201,
-    );
-    const versions = await json(await get(`${routing}/catalog?limit=25`));
-    const oldActive = versions.items.find((row) => row.state === "ACTIVE");
-    assert.ok(oldActive);
-    const active = await json(
-      await post(`${routing}/${draft.id}/activate`, {
-        expectedRevision: draft.revision,
-        expectedActiveRoutingVersionId: oldActive.id,
-      }),
-    );
-    assert.equal(active.routingVersionId, draft.id);
+      };
+      await client.query(
+        `INSERT INTO client_routing_versions
+           (id,tenant_id,version,state,revision,definition,snapshot_sha256,created_by,
+            activated_by,activated_actor_type,activated_at)
+         VALUES ($1,$2,1,'ACTIVE',2,$3,encode(digest($3::jsonb::text,'sha256'),'hex'),$4,$4,'USER',now())`,
+        [routingVersionId, tenantId, JSON.stringify(definition), actor],
+      );
+      await client.query(
+        "SELECT app.reconcile_client_routing_sources($1,$2,'{}'::jsonb)",
+        [routingVersionId, actor],
+      );
+      return sources;
+    });
 
     for (const [index, { locale, width }] of cases.entries()) {
       await t.test(
@@ -77,7 +75,6 @@ export async function assertSignedDataServices(
         async () => {
           const copy = getMessages(locale);
           const number = index + 1;
-          const connection = connections[index];
           const source = sources[index];
           const page = await context.newPage();
           try {
@@ -162,7 +159,10 @@ export async function assertSignedDataServices(
                 exact: true,
               }),
             ).toBeVisible();
-            const path = `${integrations}/${connection.integrationId}/test`;
+            const connection = rows.find((row) => row.source_id === source.id);
+            assert.ok(connection);
+            assert.equal(connection.state, "CONNECTED");
+            const path = `${integrations}/${connection.id}/test`;
             const tested = page.waitForResponse(
               (response) =>
                 new URL(response.url()).pathname === path &&
@@ -185,7 +185,7 @@ export async function assertSignedDataServices(
             ).toContainText(copy["tenant.status.inProgress"]);
 
             const readback = (await json(await get(integrations))).find(
-              (row) => row.id === connection.integrationId,
+              (row) => row.id === connection.id,
             );
             assert.equal(readback.state, "CONNECTED");
             assert.equal(readback.source_id, source.id);
@@ -201,7 +201,7 @@ export async function assertSignedDataServices(
             );
             assert.equal(jobs.length, 1);
             assert.equal(jobs[0].state, "QUEUED");
-            assert.equal(jobs[0].routing_version_id, draft.id);
+            assert.equal(jobs[0].routing_version_id, routingVersionId);
             const { rows: jobAudit } = await readTenant((client) =>
               client.query(
                 `SELECT actor_id,new_value->>'jobId' AS job_id
