@@ -1066,6 +1066,7 @@ test("privacy holds and retry replay when an internal UUID changes letter case",
   const h = privacySelectionHarness();
   const id = "13000000-0000-4000-8000-0000000000ab";
   const mixed = id.replace("ab","aB");
+  const different = id.replace(/ab$/u,"aC");
   const digest = input => createHash("sha256").update(JSON.stringify(Object.fromEntries(Object.entries(input).sort()))).digest("hex");
   for (const scopeType of ["GROUP_BINDING", "WHATSAPP_GROUP"]) {
     const input = { scopeType, scopeValue: id, reason: "Preserve selected" };
@@ -1073,12 +1074,14 @@ test("privacy holds and retry replay when an internal UUID changes letter case",
     for (const stored of [id, mixed]) {
       h.operations.get(scopeType).request_sha256 = digest({ ...input, scopeValue: stored, expiresAt: null });
       assert.deepEqual(await h.controller.createHold(h.request, { ...input, scopeValue: mixed }, scopeType), { ...held, duplicate: true });
+      await assert.rejects(()=>h.controller.createHold(h.request,{ ...input,scopeValue:different },scopeType),/operation key belongs to another privacy intent/u);
     }
   }
   const retry = await h.controller.retryRequest(h.request, id, "privacy-retry", {});
   for (const stored of [id, mixed]) {
     h.operations.get("privacy-retry").request_sha256 = digest({ id: stored, confirmation: null });
     assert.deepEqual(await h.controller.retryRequest(h.request, mixed, "privacy-retry", {}), { ...retry, duplicate: true });
+    await assert.rejects(()=>h.controller.retryRequest(h.request,different,"privacy-retry",{}),/idempotency key was already used for another privacy retry/u);
   }
 });
 

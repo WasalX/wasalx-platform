@@ -712,9 +712,15 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
       [tenantId,connectionId,phone])).rows[0];
     assert(clock.ends_at);
     let now=clock.before_end,inventoryReads=0,wakes=0;
-    const query=(sql,values)=>sql==='SELECT app.meta_customer_window_open($1,$2) AS open'
-      ? c.query('SELECT app.meta_customer_window_open($1,$2,$3) AS open',[...values,now])
-      : c.query(sql,values);
+    const otherConnectionId=connectionId.replace(/ab$/u,"aC");
+    const query=(sql,values)=>{
+      if(sql==='SELECT app.meta_customer_window_open($1,$2) AS open')
+        return c.query('SELECT app.meta_customer_window_open($1,$2,$3) AS open',[...values,now]);
+      // Give the alternate connection a valid ticket context so the stored receipt decides the conflict.
+      if(sql.includes('SELECT conversation.id,conversation.human_ownership_epoch,connection.secret_reference')&&values[1]===otherConnectionId)
+        return c.query(sql,[values[0],connectionId,...values.slice(2)]);
+      return c.query(sql,values);
+    };
     const db={rows:async(scope,sql,values)=>{assert.equal(scope,tenantId);return (await query(sql,values)).rows},
       withTenant:async(scope,fn)=>{assert.equal(scope,tenantId);return fn({query})}};
     let agentId='3';
@@ -756,10 +762,14 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
     assert.equal(queued.state,'QUEUED');
     const readsAfterSend=inventoryReads;
     const mixed={...selection,connection_id:selection.connection_id.toUpperCase()};
+    const different={...selection,connection_id:otherConnectionId};
+    const assertConflict=()=>assert.rejects(()=>service.sendTicketTemplate('Synthetic native claims',different),/different outbound article/u);
     assert.deepEqual(await service.sendTicketTemplate('Synthetic native claims',mixed),queued);
+    await assertConflict();
     const legacyDigest=hash([mixed.connection_id,mixed.group_id,mixed.template_id,mixed.template_sha256,mixed.parameters]);
     assert.equal((await c.query("UPDATE delivery_outbox SET request_sha256=$1 WHERE tenant_id=$2 AND id=$3",[legacyDigest,tenantId,queued.id])).rowCount,1);
     assert.deepEqual(await service.sendTicketTemplate('Synthetic native claims',mixed),queued);
+    await assertConflict();
     await c.query("UPDATE delivery_outbox SET request_sha256=$1 WHERE tenant_id=$2 AND id=$3",
       [hash([selection.connection_id,selection.group_id,selection.template_id,selection.template_sha256,selection.parameters]),tenantId,queued.id]);
     assert.equal(inventoryReads,readsAfterSend);

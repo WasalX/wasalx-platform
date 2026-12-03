@@ -181,6 +181,8 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
   }))},{},{wakeConnection:async()=>{}});
   const originalB=await seedLegacyPolicy.requestMetaBillingPolicy(request,connectionB,'account-b',bodyB);
   assert.deepEqual(await controller.requestMetaBillingPolicy(request,mixedB,'account-b',bodyB),{...originalB,duplicate:true});
+  await assert.rejects(()=>controller.requestMetaBillingPolicy(request,mixedB,'account-same',body),/Idempotency key was used for another request/u);
+  await assert.rejects(()=>controller.requestMetaBillingPolicy(request,connection.replace(/ab$/u,"aB"),'account-b',bodyB),/Idempotency key was used for another request/u);
   const enrolledB=await claim();
   await operations.completeMetaBillingDiagnostic(enrolledB.job,enrolledB.lease,appId,observed.diagnostic,observed.funding);
   safe=await controller.metaBillingPolicy(request,connection);const sharedRevision=safe.revision;

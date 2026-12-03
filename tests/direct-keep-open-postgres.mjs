@@ -606,7 +606,10 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
       assert.equal((await client.query('SELECT state FROM direct_customer_close_commands WHERE id=$1',[row.id])).rows[0].state,'SUCCEEDED');
       assert.deepEqual(await record(),receipt);
       const mixed={...body,customer_close_receipt:{...receipt,command_id:row.id.toUpperCase()}};
+      const different={...body,customer_close_receipt:{...receipt,command_id:row.id.replace(/ab$/u,"aC")}};
+      const assertConflict=()=>assert.rejects(()=>controller.ticketState(undefined,body.idempotency_key,'direct-close-conflict',different),/different ticket transition/u);
       assert.deepEqual(await controller.ticketState(undefined,body.idempotency_key,'direct-close-replay',mixed),{...applied,duplicate:true});
+      await assertConflict();
       const legacyDigest=createHash("sha256").update(JSON.stringify({
         customerCloseReceipt:mixed.customer_close_receipt,ticketId:route.ticketId,ticketNumber:null,stateId:4,
         stateName:"closed",stateTypeName:"closed",lifecycleState:"RESOLVED",transitionedAt:transitionTime,idempotencyKey:body.idempotency_key,
@@ -614,6 +617,7 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
       assert.equal((await app(()=>client.query("UPDATE zammad_ticket_state_events SET request_sha256=$1 WHERE tenant_id=$2 AND id=$3",
         [legacyDigest,tenantId,applied.id]))).rowCount,1);
       assert.deepEqual(await controller.ticketState(undefined,body.idempotency_key,'direct-close-legacy',mixed),{...applied,duplicate:true});
+      await assertConflict();
       assert.equal((await client.query("SELECT count(*)::int AS n FROM bot_conversation_events WHERE conversation_id=$1 AND event_kind='RESOLVED'",[route.id])).rows[0].n,1);
       await app(()=>assertDirectNativeBarrier(client,{tenantId,conversationId:route.id}));
     }));

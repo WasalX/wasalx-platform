@@ -119,9 +119,13 @@ test("WAHA connection policy mutations replay their durable receipt and re-wake 
   assert.deepEqual(await service.changeConnectionPolicy(principal,connectionId,input,"policy-1","request-1"),{connection_id:connectionId,version:2,enabled:true,allow_human_group_workspace_initiation:true,duplicate:false});
   const mixed = connectionId.replace("ab","aB");
   const replay = {connection_id:connectionId,version:2,enabled:true,allow_human_group_workspace_initiation:true,duplicate:true};
+  const assertConflict=()=>assert.rejects(()=>service.changeConnectionPolicy(principal,connectionId.replace(/ab$/u,"aC"),input,"policy-1","request-conflict"),
+    /different WAHA outbound connection policy/u);
   assert.deepEqual(await service.changeConnectionPolicy(principal,mixed,input,"policy-1","request-2"),replay);
+  await assertConflict();
   receipts.get(tenantId+":policy-1").request_sha256 = createHash("sha256").update(JSON.stringify({connectionId:mixed,...input})).digest("hex");
   assert.deepEqual(await service.changeConnectionPolicy(principal,mixed,input,"policy-1","request-legacy"),replay);
+  await assertConflict();
   await assert.rejects(()=>service.changeConnectionPolicy(principal,connectionId,{...input,reason:"Different request"},"policy-1","request-3"),error=>error?.status===409);
   assert.equal(updates,1);
   assert.deepEqual(wakes,[tenantId,tenantId,tenantId]);

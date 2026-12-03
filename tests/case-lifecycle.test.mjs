@@ -153,8 +153,9 @@ test("a serialized detach replay returns the durable result without requiring a 
   for (const storedId of [correlationId, mixedId]) {
     requestSha256 = digest(storedId);
     assert.deepEqual(await controller.detach(staleRequest,mixedId,"detach-key-replay",requestBody),{...durableResult,duplicate:true});
+    await assert.rejects(()=>controller.detach(staleRequest,correlationId.replace(/ab$/u,"aC"),"detach-key-replay",requestBody),/different detach request/u);
   }
-  assert.equal(queries.length,4);
+  assert.equal(queries.length,8);
 });
 
 test("case permissions match the supervisor/admin product contract",()=>{

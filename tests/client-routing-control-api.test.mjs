@@ -257,7 +257,13 @@ test("credential idempotency fingerprints the write-only credential without pers
     if(sql.includes("SELECT privileged_reauth_minutes"))return{rows:[{privileged_reauth_minutes:15}]};
     if(sql.includes("pg_advisory_xact_lock"))return{rows:[]};
     if(sql.includes("SELECT 1 FROM client_routing_integrations"))return{rows:values[0]===tenantId&&values[1]===stored?.key&&values[2]===stored?.digest?[{}]:[]};
-    if(sql.includes("begin_client_routing_credential")){if(stored)assert.equal(values[7],stored.digest);payloads.push(values[7]);return{rows:[{integration_id:integrationId,secret_reference:reference,provider:"ZOHO",display_name:"Zoho CRM",auth_scheme:"BEARER",state:"CONNECTED",revision:2,duplicate:true}]}}
+    if(sql.includes("begin_client_routing_credential")){
+      if(stored){
+        assert.equal(values[6],stored.key);
+        if(values[7]!==stored.digest)throw Object.assign(new Error("routing credential idempotency key was reused"),{code:"40001"});
+      }
+      payloads.push(values[7]);return{rows:[{integration_id:integrationId,secret_reference:reference,provider:"ZOHO",display_name:"Zoho CRM",auth_scheme:"BEARER",state:"CONNECTED",revision:2,duplicate:true}]};
+    }
     throw new Error(`Unexpected query: ${sql}`);
   }};const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:true},{storeRoutingCredential:async()=>assert.fail("a completed replay must not store a secret")});
   const base={provider:"ZOHO",displayName:"Zoho CRM",authScheme:"BEARER",integrationId:"87000000-0000-4000-8000-0000000000ab",expectedRevision:1,credential:"zoho-access-token-value-123"};
@@ -267,12 +273,18 @@ test("credential idempotency fingerprints the write-only credential without pers
   assert.equal(payloads.length,3);assert.equal(payloads[0],payloads[1]);assert.notEqual(payloads[0],payloads[2]);assert.equal(JSON.stringify(payloads).includes("access-token"),false);
   const mixed = {...base,integrationId:base.integrationId.replace("ab","aB")};
   const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-  stored = {key:hash("same-key"),digest:hash({provider:mixed.provider,displayName:mixed.displayName,authScheme:mixed.authScheme,
-    credential:hash(mixed.credential),integrationId:mixed.integrationId,expectedRevision:mixed.expectedRevision})};
-  assert.notEqual(stored.digest,payloads[0]);
-  const replay = await service.storeRoutingCredential(principal,"same-key","request",mixed);
-  assert.equal(replay.integrationId,integrationId);
-  assert.equal(replay.duplicate,true);
+  const legacyDigest = hash({provider:mixed.provider,displayName:mixed.displayName,authScheme:mixed.authScheme,
+    credential:hash(mixed.credential),integrationId:mixed.integrationId,expectedRevision:mixed.expectedRevision});
+  assert.notEqual(legacyDigest,payloads[0]);
+  const different = {...base,integrationId:base.integrationId.replace(/ab$/u,"aC")};
+  for (const digest of [payloads[0],legacyDigest]) {
+    stored = {key:hash("same-key"),digest};
+    const replay = await service.storeRoutingCredential(principal,"same-key","request",mixed);
+    assert.equal(replay.integrationId,integrationId);
+    assert.equal(replay.duplicate,true);
+    await assert.rejects(()=>service.storeRoutingCredential(principal,"same-key","request",different),
+      {status:409,message:"Routing credential changed; refresh before updating"});
+  }
 });
 
 test("a CONNECTING credential replay repairs the durable stage at the same secret reference",async()=>{

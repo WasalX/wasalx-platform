@@ -242,13 +242,17 @@ test("outbound idempotency fingerprints attachment order and descriptors instead
   replay=true;
   const mixed = {...payload,connection_id:payload.connection_id.replace("ab","aB")};
   const receipt = {id:"21000000-0000-4000-8000-000000000001",state:"QUEUED"};
+  const different = {...payload,connection_id:payload.connection_id.replace(/ab$/u,"aC")};
+  const assertConflict=()=>assert.rejects(()=>controller.outbound(authorization,different),/different outbound article/u);
   assert.deepEqual(await controller.outbound(authorization,mixed),receipt);
+  await assertConflict();
   requestHash = createHash("sha256").update(JSON.stringify({
     connectionId:mixed.connection_id,groupId:payload.group_id,ticketId:"42",body:payload.body,contentType:payload.content_type,
     replyToMessageId:null,agentId:"7",agentDisplayName:payload.agent.display_name,articleId:"10",idempotencyKey:payload.idempotency_key,
     attachments:[{id:19,filename:"proof.png",mimeType:"image/png",byteSize:png.length}],
   })).digest("hex");
   assert.deepEqual(await controller.outbound(authorization,mixed),receipt);
+  await assertConflict();
   await assert.rejects(()=>controller.outbound(authorization,{...payload,attachments:[{...payload.attachments[0],size:String(png.length+1)}]}),/different outbound article/i);
 });
 

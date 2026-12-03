@@ -655,11 +655,17 @@ test("Zammad group workspace links one exact captured message to one ticket arti
   assert.deepEqual(await controller.linkTicket(authorization,key,groupId,messageId,{ticketId:"42",articleId:"91"}),{id:linkId,zammad_article_id:"91",duplicate:false});
   const mixedGroup=groupId.replace("ab","aB"), mixedMessage=messageId.replace("cd","Cd");
   const replayLink=()=>controller.linkTicket(authorization,key,mixedGroup,mixedMessage,{ticketId:"42",articleId:"91"});
+  const assertLinkConflicts=async()=>{
+    await assert.rejects(()=>controller.linkTicket(authorization,key,groupId.replace(/ab$/u,"aC"),mixedMessage,{ticketId:"42",articleId:"91"}),/different ticket link/u);
+    await assert.rejects(()=>controller.linkTicket(authorization,key,mixedGroup,messageId.replace(/cd$/u,"cE"),{ticketId:"42",articleId:"91"}),/different ticket link/u);
+  };
   assert.deepEqual(await replayLink(),{...stored,duplicate:true});
+  await assertLinkConflicts();
   receipts.get(key).request_sha256=createHash("sha256").update(JSON.stringify({
     groupId:mixedGroup,messageId:mixedMessage,ticketId:"42",articleId:"91",
   })).digest("hex");
   assert.deepEqual(await replayLink(),{...stored,duplicate:true});
+  await assertLinkConflicts();
   assert.equal(audits.length,1);assert.deepEqual(audits[0][3],{message_id:messageId,ticket_id:"42",article_id:"91"});
   assert.equal(queries.filter(entry=>entry.sql.includes("INSERT INTO message_links")).length,1);
   assert.equal(queries.filter(entry=>entry.sql.includes("INSERT INTO group_workspace_ticket_receipts")).length,1);
@@ -700,7 +706,7 @@ test("Zammad group workspace queues an authorized ticketless quote once without 
       return{rows:[{id:stored.id,state:stored.state,message_text:stored.message_text,
         participant_name:stored.participant_name,provider_timestamp:stored.provider_timestamp}],rowCount:1};
     }
-    if(sql.includes("delivery.request_sha256")&&sql.includes("FROM delivery_outbox"))return{rows:[stored],rowCount:1};
+    if(sql.includes("delivery.request_sha256")&&sql.includes("FROM delivery_outbox"))return{rows:stored?[{...stored}]:[],rowCount:stored?1:0};
     if(sql.includes("INSERT INTO audit_events")){audits.push(values);return{rows:[],rowCount:1};}
     throw new Error(`Unexpected SQL ${sql}`);
   }};
@@ -721,7 +727,9 @@ test("Zammad group workspace queues an authorized ticketless quote once without 
   assert.deepEqual(first,{...queued,duplicate:false,...projection});
   const mixedGroup=groupId.replace("ab","aB"), mixedMessage=messageId.replace("cd","Cd");
   const replaySend=()=>controller.send(authorization,key,mixedGroup,{...body,replyToMessageId:mixedMessage});
+  const sendWithAnotherQuote=()=>controller.send(authorization,key,mixedGroup,{...body,replyToMessageId:messageId.replace(/cd$/u,"cE")});
   assert.deepEqual(await replaySend(),{...queued,duplicate:true,...projection});
+  await assert.rejects(sendWithAnotherQuote,/different outbound message/u);
   legacyReceipt={
     disposition:"ADMITTED",zammad_instance_id:instanceA,zammad_user_id:"17",whatsapp_group_id:groupId,
     kind:"SEND",target_message_id:null,delivery_id:deliveryId,
@@ -731,6 +739,7 @@ test("Zammad group workspace queues an authorized ticketless quote once without 
     })).digest("hex"),
   };
   assert.deepEqual(await replaySend(),{...queued,duplicate:true,...projection});
+  await assert.rejects(sendWithAnotherQuote,/different group request/u);
   legacyReceipt=undefined;
   assert.equal(audits.length,1);assert.equal(JSON.stringify(audits).includes("Shipment is ready"),false);
   assert.deepEqual(audits[0][3],{delivery_id:deliveryId,quoted_message:true,attachment_count:0,mention_count:0});
@@ -775,7 +784,7 @@ test("Zammad group reactions are tenant-scoped, authorized, audited, and replay-
       stored={id:deliveryId,state:"QUEUED",request_sha256:values[12],message_text:values[8],participant_name:null,provider_timestamp:"2026-08-31T10:00:00.000Z"};
       return{rows:[{id:stored.id,state:stored.state,message_text:stored.message_text,participant_name:null,provider_timestamp:stored.provider_timestamp}]};
     }
-    if(sql.includes("delivery.request_sha256")&&sql.includes("FROM delivery_outbox"))return{rows:[stored]};
+    if(sql.includes("delivery.request_sha256")&&sql.includes("FROM delivery_outbox"))return{rows:stored?[{...stored}]:[]};
     if(sql.includes("INSERT INTO audit_events")){audits+=1;return{rows:[]};}
     throw new Error(`Unexpected SQL ${sql}`);
   }};
@@ -785,14 +794,19 @@ test("Zammad group reactions are tenant-scoped, authorized, audited, and replay-
   const mixedGroup=groupId.replace("ab","aB"), mixedMessage=messageId.replace("cd","Cd");
   const emoji="✅", replayReaction=()=>controller.react(authorization,key,mixedGroup,mixedMessage,{emoji});
   const replay={id:deliveryId,state:"QUEUED",duplicate:true};
+  const reactToAnotherMessage=()=>controller.react(authorization,key,mixedGroup,messageId.replace(/cd$/u,"cE"),{emoji});
   assert.deepEqual(await replayReaction(),replay);
+  await assert.rejects(reactToAnotherMessage,/different outbound message/u);
   legacyReceipt={
     disposition:"ADMITTED",zammad_instance_id:instanceA,zammad_user_id:"17",whatsapp_group_id:groupId,
     kind:"REACTION",target_message_id:messageId,delivery_id:deliveryId,
     request_sha256:createHash("sha256").update(JSON.stringify({groupId:mixedGroup,messageId:mixedMessage,emoji,removed:false})).digest("hex"),
   };
   assert.deepEqual(await replayReaction(),replay);
+  await assert.rejects(reactToAnotherMessage,/different group request/u);
+  stored.request_sha256=legacyReceipt.request_sha256;
   legacyReceipt=undefined;
+  await assert.rejects(reactToAnotherMessage,/different outbound message/u);
   assert.equal(audits,1);assert.deepEqual(wakes,[tenantA,tenantA,tenantA]);
   const route=queries.find(entry=>entry.sql.includes("normalized_messages message"));
   assert.match(route.sql,/message\.tenant_id=\$1 AND message\.id=\$3/);assert.match(route.sql,/groupWorkspace|access_grant/);
