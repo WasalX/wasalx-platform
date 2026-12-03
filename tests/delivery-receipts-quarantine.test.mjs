@@ -280,6 +280,8 @@ test("deterministic review reprocess is version-fenced, audited, idempotent, and
   assert.deepEqual(await controllerUnderTest.reprocess(request,reviewId,key,body),{id:reviewId,state:"REPROCESS_QUEUED",version:2,duplicate:false});
   assert.equal(JSON.parse(events[0][5]).normalizedReference,"1234567890");assert.equal(audits.length,1);assert.deepEqual(wakes,[request.principal.tenantId]);
   assert.deepEqual(await controllerUnderTest.reprocess(request,reviewId.toUpperCase(),key,body),{id:reviewId,state:"REPROCESS_QUEUED",version:2,duplicate:true});
+  assert.deepEqual(await controllerUnderTest.reprocess(request,reviewId,key,{...body,ruleId:ruleId.toUpperCase()}),{id:reviewId,state:"REPROCESS_QUEUED",version:2,duplicate:true});
+  await assert.rejects(()=>controllerUnderTest.reprocess(request,reviewId,key,{...body,ruleId:"22222222-2222-4222-8222-2222222222ab"}),/different review action/);
   assert.equal(events.length,1);assert.equal(audits.length,1);assert.deepEqual(wakes,[request.principal.tenantId]);
   await assert.rejects(()=>controllerUnderTest.reprocess(request,reviewId,key,{...body,normalizedReference:"0987654321"}),/different review action/);
   await assert.rejects(()=>controllerUnderTest.reprocess(request,"77777777-7777-4777-8777-777777777777",key,body),/different review action/);
