@@ -28,8 +28,6 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   const latest = new Map<string, MetaSignupAttemptView | null>([["NEW_NUMBER", null], ["ADD_ACCESS", null]]);
   let sequence = 0, loseSelect = false, wrongPurpose = false, delayLatest = false, cancelUnavailable = false;
   const pendingLatest: { release?: () => void } = {};
-  let holdSdk = false;
-  const pendingSdk: { release?: () => void } = {};
   const releasePendingLatest = () => { pendingLatest.release?.(); delete pendingLatest.release; };
   const save = (view: MetaSignupAttemptView) => { attempts.set(view.attemptId, view); latest.set(view.purpose, view); return view; };
   const initial = (purpose: "NEW_NUMBER" | "ADD_ACCESS"): MetaSignupAttemptView => ({ purpose,
@@ -49,14 +47,8 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   const completed = (view: MetaSignupAttemptView): MetaSignupAttemptView => ({ ...view, revision: view.revision + 1, status: "COMPLETED", nextAction: "DONE",
     outcome: "ACCESS_ADDED_PAUSED", connectionId: alpha, operationId: "77000000-0000-4000-8000-000000000091", canCancel: false, canStartAgain: true });
   page.on("pageerror", error => problems.push(error.message));
-  await page.route("https://connect.facebook.net/en_US/sdk.js", async route => {
-    if (holdSdk) {
-      holdSdk = false;
-      await new Promise<void>(resolve => { pendingSdk.release = resolve; });
-    }
-    return route.fulfill({ contentType: "text/javascript", body:
-      "window.addAccessCallbacks=[];window.FB={init(){},login(callback){window.addAccessCallbacks.push(callback);}};" });
-  });
+  await page.route("https://connect.facebook.net/en_US/sdk.js", route => route.fulfill({ contentType: "text/javascript", body:
+    "window.addAccessCallbacks=[];window.FB={init(){},login(callback){window.addAccessCallbacks.push(callback);}};" }));
   await page.route("**/api/connections/**", async route => {
     const url = new URL(route.request().url());
     if (url.pathname.includes("/meta/signup/")) {
@@ -203,19 +195,18 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   await expect(section().getByRole("button", { name: t("tenant.metaSignup.addAccess.prepare"), exact: true })).toHaveCount(0);
   wrongPurpose = false; delayLatest = true;
   await open(); await expect.poll(() => Boolean(pendingLatest.release)).toBe(true);
-  holdSdk = true;
   await page.getByRole("radio", { name: t("tenant.metaSignup.addAccess.purpose.NEW_NUMBER"), exact: true }).check();
   releasePendingLatest();
   await expect(section().getByRole("heading", { name: t("tenant.metaSignup.title"), exact: true })).toBeVisible();
   await expect(section().getByText(t("tenant.metaSignup.addAccess.status.COMPLETED"), { exact: true })).toHaveCount(0);
-  await expect.poll(() => Boolean(pendingSdk.release)).toBe(true);
+  // Finish loading the shared SDK before the request clock also advances its load timer.
+  await expect(section().getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true })).toBeEnabled();
   delayLatest = true;
   await page.getByRole("radio", { name: t("tenant.metaSignup.addAccess.purpose.ADD_ACCESS"), exact: true }).check();
   await expect.poll(() => Boolean(pendingLatest.release)).toBe(true);
   const deadlineAlert = section().getByRole("alert");
   await expect(deadlineAlert).toHaveCount(0);
   await advancePastRequestDeadline();
-  pendingSdk.release?.();
   await expect(deadlineAlert).toBeVisible();
   await expect(section()).toHaveAttribute("aria-busy", "false");
   releasePendingLatest();
