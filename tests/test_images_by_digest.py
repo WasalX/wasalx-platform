@@ -695,7 +695,7 @@ set -- 'example=1.2.3'
             with self.subTest(key=key), self.assertRaises(ValueError):
                 images.assemble(bad)
 
-    def test_dockerfiles_do_not_fetch_github_generated_archives(self):
+    def test_dockerfiles_require_verified_github_source_archives(self):
         tracked = subprocess.check_output(
             ["git", "ls-files", "-z", "--", ":(glob)**/Dockerfile*"],
             cwd=ROOT, timeout=10,
@@ -710,15 +710,82 @@ set -- 'example=1.2.3'
             with self.subTest(dockerfile=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
                 self.assertIsNone(generated_archive.search(source),
-                                  "Use a commit-pinned Git source or a checksum-pinned release asset")
+                                  "Route generated archives through the bounded, verified downloader")
+                self.assertNotRegex(source, r"(?im)^\s*ADD\s+[^\n]*https://[^\s]+\.git(?:#|\s)")
+                for line in images.instructions(source):
+                    if line.startswith("RUN sh /usr/local/bin/fetch-source-archive"):
+                        self.assertRegex(" ".join(line.split()),
+                                         r"^RUN sh /usr/local/bin/fetch-source-archive "
+                                         r"[\w.-]+/[\w.-]+ [a-f0-9]{40} [a-f0-9]{64} /\S+(?: \S+)?$")
+                        self.assertIn("COPY infra/docker/fetch-source-archive.sh ", source)
+
+    def test_source_archive_download_verifies_before_extraction_without_retry(self):
+        revision = "a" * 40
+        repo_root = f"repo-{revision}"
+        source_tar = io.BytesIO()
+        with tarfile.open(fileobj=source_tar, mode="w") as archive:
+            subtree = tarfile.TarInfo(f"{repo_root}/frontend")
+            subtree.type = tarfile.DIRTYPE
+            archive.addfile(subtree)
+            contents = b"synthetic source\n"
+            entry = tarfile.TarInfo(f"{subtree.name}/fixture")
+            entry.size = len(contents)
+            archive.addfile(entry, io.BytesIO(contents))
+        raw = source_tar.getvalue()
+        expected = images.sha256(raw).removeprefix("sha256:")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload = root / "source.tar.gz"
+            payload.write_bytes(gzip.compress(raw, mtime=0))
+            trace = root / "curl-args"
+            curl = root / "curl"
+            curl.write_text(
+                '''#!/bin/sh
+printf '%s\n' "$@" >> "$TRACE"
+while [ "$1" != --output ]; do shift; done
+cp "$PAYLOAD" "$2"
+exit "$FETCH_STATUS"
+''',
+                encoding="utf-8",
+                newline="\n",
+            )
+            curl.chmod(0o755)
+            for label, digest, fetch_status, failure in [
+                ("ok", expected, "0", None),
+                ("mismatch", "0" * 64, "0", "SHA-256 mismatch"),
+                ("timeout", expected, "28", "120s deadline"),
+            ]:
+                with self.subTest(result=label):
+                    dest = root / label
+                    trace.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["sh", str(ROOT / "infra/docker/fetch-source-archive.sh"),
+                         "owner/repo", revision, digest, str(dest), "frontend"],
+                        capture_output=True, text=True, timeout=10,
+                        env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+                             "TRACE": str(trace), "PAYLOAD": str(payload), "FETCH_STATUS": fetch_status},
+                    )
+                    args = trace.read_text().splitlines()
+                    self.assertEqual(args.count("--max-time"), 1)
+                    self.assertEqual(args[args.index("--max-time") + 1], "120")
+                    self.assertEqual(args[args.index("--retry") + 1], "0")
+                    if failure:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(failure, result.stderr)
+                        self.assertIn(args[-1], result.stderr)
+                        self.assertIn(revision, result.stderr)
+                        self.assertFalse(dest.exists())
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual((dest / "fixture").read_bytes(), contents)
 
     def test_production_observability_source_versions_match_compose(self):
         services = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())["services"]
         # Offline CI checks against the peeled upstream tag commits recorded at update time.
         sources = (
-            ("otel", "otel-collector", "open-telemetry/opentelemetry-collector", ":cmd/builder",
+            ("otel", "otel-collector", "open-telemetry/opentelemetry-collector", "/src/collector-builder cmd/builder",
              {"0.166.0": "4b5ae43f8998fedf783b52917ff0ffb7cad1ed48"}),
-            ("alertmanager", "alertmanager", "prometheus/alertmanager", "",
+            ("alertmanager", "alertmanager", "prometheus/alertmanager", "/src",
              {"0.35.1": "cc2a702d3833dcdb115465827b2820cdef8a0a38"}),
         )
         for image, service, repository, subdir, tag_commits in sources:
@@ -728,8 +795,13 @@ set -- 'example=1.2.3'
                 dockerfile = (ROOT / f"Dockerfile.production-{image}").read_text(encoding="utf-8")
                 self.assertIn(version, tag_commits, f"Record the peeled commit for {repository} v{version}")
                 commit = tag_commits[version]
-                git_adds = re.findall(r"(?m)^ADD\s+(https://\S+\.git#\S+)\s+\S+$", dockerfile)
-                self.assertEqual(git_adds, [f"https://github.com/{repository}.git#{commit}{subdir}"])
+                archives = [
+                    " ".join(line.split()) for line in images.instructions(dockerfile)
+                    if line.startswith("RUN sh /usr/local/bin/fetch-source-archive ")
+                ]
+                self.assertEqual(len(archives), 1)
+                self.assertRegex(archives[0],
+                                 rf" {re.escape(repository)} {commit} [a-f0-9]{{64}} {re.escape(subdir)}$")
                 if image == "otel":
                     self.assertIn(f"\n  version: {version}\n", dockerfile)
                     self.assertIn(f"\n  otelcol_version: {version}\n", dockerfile)

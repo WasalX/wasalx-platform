@@ -3,17 +3,27 @@
 ARG ZAMMAD_BASE_IMAGE=ghcr.io/zammad/zammad@sha256:0aa8ea67e553a34187b9c80d5eab201eb9d3774a30c0ad22a83f22f1037ac100
 ARG NODE_IMAGE=node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d
 
-FROM scratch AS typecheck-source
-ADD https://github.com/zammad/zammad.git#d3f316a4002e123dfb0a7b71712d23434c073178:app/frontend /app/frontend/
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:f451ed0bb366a673c00f8c785c525714aee443096c7e2376b7b98aa0b74c88d7 AS archive-tools
+RUN apk add --no-cache curl tar
+COPY infra/docker/fetch-source-archive.sh /usr/local/bin/fetch-source-archive
 
-FROM scratch AS ruby-openssl-source
+FROM archive-tools AS typecheck-source
+RUN sh /usr/local/bin/fetch-source-archive zammad/zammad d3f316a4002e123dfb0a7b71712d23434c073178 \
+    77cb251b712b2254756ba2f9ed7782552f10a980f98f41f57e96ac78dda7c527 /source/app/frontend app/frontend
+
+FROM archive-tools AS ruby-openssl-source
 # Default OpenSSL extension from the Ruby 3.4.12 shipped by the Zammad base.
-ADD https://github.com/ruby/ruby.git#366f5fdc00cbd2e7997e03b6654d10163ff19bad:ext/openssl /
+RUN sh /usr/local/bin/fetch-source-archive ruby/ruby 366f5fdc00cbd2e7997e03b6654d10163ff19bad \
+    d691ae3d7c16f1e1b2a0633f35789c9eef16ad75d2fd577e0b31c346c7a85a68 /source ext/openssl
+
+FROM archive-tools AS addon-source
+RUN sh /usr/local/bin/fetch-source-archive WasalX/wasalx-zammad-addon e644fbcfb5f84613fd8d33a8cb2cb054e4aad95f \
+    7688caa65b888aee1e88729a9f30ffeaa66a0d894fb59a6b1f8ef89caa910ae4 /src
 
 FROM ${NODE_IMAGE} AS node-toolchain
 RUN npm install --global pnpm@11.25.0 && npm cache clean --force
 WORKDIR /src
-ADD https://github.com/WasalX/wasalx-zammad-addon.git#e644fbcfb5f84613fd8d33a8cb2cb054e4aad95f /src
+COPY --from=addon-source /src /src
 COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
 RUN node scripts/build-zammad-package.mjs
 
@@ -43,7 +53,7 @@ RUN --mount=type=cache,id=wasalx-zammad-pnpm-v11,target=/opt/zammad/.local/share
 # WasalX packages only app/frontend files, so rebuild the Vite bundle that can
 # actually reference those plugins. A full `assets:precompile` needlessly
 # recompiles the entire legacy application and is not required for this package.
-COPY --chown=1000:1000 --from=typecheck-source / /tmp/typecheck-upstream/
+COPY --chown=1000:1000 --from=typecheck-source /source/ /tmp/typecheck-upstream/
 RUN --mount=type=cache,id=wasalx-zammad-pnpm-v11,target=/opt/zammad/.local/share/pnpm/store,uid=1000,gid=1000,sharing=locked \
     node /tmp/prepare-zammad-typecheck.mjs restore /opt/zammad /tmp/typecheck-upstream.json /tmp/typecheck-upstream \
     && rm -rf /tmp/typecheck-upstream \
@@ -81,7 +91,7 @@ COPY --from=package-build /usr/local /usr/local
 COPY --chown=1000:1000 --from=package-build /etc/nginx /etc/nginx
 RUN chown -R 1000:1000 /var/lib/nginx
 # Zammad removes the default gemspec but leaves the Ruby OpenSSL wrapper and extension.
-COPY --from=ruby-openssl-source / /tmp/ruby-openssl/
+COPY --from=ruby-openssl-source /source/ /tmp/ruby-openssl/
 RUN apk add --no-cache 'openssl-dev=3.6.5-r1' \
     && ruby_archdir="$(ruby -rrbconfig -e 'print RbConfig::CONFIG.fetch("archdir")')" \
     && test -f "${ruby_archdir}/openssl.so" \

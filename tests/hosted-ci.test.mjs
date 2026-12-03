@@ -12,6 +12,7 @@ import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
 import { jobSlots, mergeGroupReplay } from "../scripts/ci-slot-replay.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
+import { zammadBuildConfig, zammadBuildFingerprint } from "../scripts/zammad-compat-image.mjs";
 import { reportTimingsWithQuarantine, validateQuarantine } from "../scripts/hosted-ci-timing-reporter.mjs";
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
 import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
@@ -2473,6 +2474,11 @@ test("main pushes only publish and seed caches", async () => {
   const { jobs: zammad } = parse(await read(".github/workflows/zammad-compatibility.yml"));
   assert(zammad.compatibility.steps.some(step => step.uses === imageAction && !step.with));
   const { runs: { steps: imageSteps } } = parse(await read(".github/actions/zammad-compat-image/action.yml"));
+  const cache = imageSteps.find(step => step.id === "layers");
+  assert.match(cache.with.key, /steps\.build-inputs\.outputs\.digest/u);
+  assert.match(cache.with.key, /fromJSON\(steps\.build-inputs\.outputs\.config\)\.dockerfile/u);
+  assert.doesNotMatch(cache.with.key, /compose\.full\.yaml/u);
+  assert(imageSteps.findIndex(step => step.id === "build-inputs") < imageSteps.indexOf(cache));
   const save = imageSteps.find(step => step.uses?.startsWith("actions/cache/save@"));
   assert.match(save.if, /inputs\.seed == 'true'.*github\.event_name == 'push'.*refs\/heads\/main/u);
   const build = imageSteps.find(step => step.name === "Build the full-profile Zammad image");
@@ -2504,6 +2510,23 @@ test("main pushes only publish and seed caches", async () => {
   const lintIndex = seed.steps.findIndex(step => step.run === lint);
   assert(lintIndex >= 0);
   assert(lintIndex < seed.steps.indexOf(eslintSave));
+});
+
+test("Zammad build fingerprint tracks resolved image settings and ignores unrelated Compose edits", async () => {
+  const source = await read("compose.full.yaml");
+  const fingerprint = text => zammadBuildFingerprint(zammadBuildConfig(text));
+  const base = zammadBuildConfig(source);
+  assert.equal(base.dockerfile, "infra/docker/Dockerfile.zammad");
+  const unrelated = source.replace("mirror: ghcr.io/wasalx/minio", "mirror: ghcr.io/wasalx/fixture");
+  assert.notEqual(unrelated, source);
+  assert.equal(fingerprint(unrelated), fingerprint(source));
+  const stamped = source.replace("COMMIT_SHA: ${COMMIT_SHA:-unknown}", "COMMIT_SHA: fixture");
+  assert.notEqual(stamped, source);
+  assert.equal(fingerprint(stamped), fingerprint(source));
+  const image = source.replace(base.image, base.image + "-fixture");
+  assert.notEqual(fingerprint(image), fingerprint(source));
+  const build = source.replace(base.args.ZAMMAD_BASE_IMAGE, "example.invalid/zammad@sha256:" + "a".repeat(64));
+  assert.notEqual(fingerprint(build), fingerprint(source));
 });
 
 test("CI restores pnpm caches and builds cleanly in the merge queue", async t => {
@@ -3209,10 +3232,11 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   const manifest = JSON.parse(await read("infra/docker/full/zammad/typecheck-upstream.json"));
   const dockerfile = (await read("infra/docker/Dockerfile.zammad")).replaceAll("\r\n", "\n");
   assert.match(manifest.revision, /^[a-f0-9]{40}$/u);
-  assert(dockerfile.includes("FROM scratch AS typecheck-source\nADD https://github.com/zammad/zammad.git#"
-    + manifest.revision + ":app/frontend /app/frontend/"));
+  assert(dockerfile.includes("FROM archive-tools AS typecheck-source\n"
+    + "RUN sh /usr/local/bin/fetch-source-archive zammad/zammad " + manifest.revision));
+  assert.match(dockerfile, /[a-f0-9]{64} \/source\/app\/frontend app\/frontend/u);
   const typecheck = dockerfile.split(/^RUN /mu).find(run => run.includes("pnpm lint:ts"));
-  assert(dockerfile.includes("COPY --chown=1000:1000 --from=typecheck-source / /tmp/typecheck-upstream/"));
+  assert(dockerfile.includes("COPY --chown=1000:1000 --from=typecheck-source /source/ /tmp/typecheck-upstream/"));
   assert.match(typecheck, /prepare-zammad-typecheck\.mjs restore \/opt\/zammad \/tmp\/typecheck-upstream\.json \/tmp\/typecheck-upstream [\s\S]+rm -rf \/tmp\/typecheck-upstream[\s\S]+pnpm lint:ts[\s\S]+prepare-zammad-typecheck\.mjs remove/u);
 });
 
