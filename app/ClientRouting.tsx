@@ -1162,8 +1162,10 @@ function RoutingDraftEditor({
       setValue(parsed);
       setRawDraft((current) => ({ ...current, text: normalized, base: normalized }));
       setRawError(null);
-    } catch {
-      setRawError(t("routing.errors.raw"));
+    } catch (problem) {
+      setRawError(problem instanceof ClientRoutingRowError
+        ? t("routing.errors.rejectedClient", { client: isolate(problem.clientId) })
+        : t("routing.errors.raw"));
     }
   };
   const submit = (event: React.FormEvent) => {
