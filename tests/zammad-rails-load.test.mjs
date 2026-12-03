@@ -119,6 +119,18 @@ test("the cold-boot image target unpacks the exact package before optional front
   assert.ok(dockerfile.indexOf("pnpm install --frozen-lockfile", assets) > assets);
 });
 
+test("Zammad verifies the architecture-specific OpenSSL APK before offline installation", async () => {
+  const dockerfile = await readFile(new URL("../infra/docker/Dockerfile.zammad", import.meta.url), "utf8");
+  assert.match(dockerfile, /x86_64\) sha256=[a-f0-9]{64}/u);
+  assert.match(dockerfile, /aarch64\) sha256=[a-f0-9]{64}/u);
+  assert.match(dockerfile, /apk_name="openssl-dev-\$\{OPENSSL_VERSION\}\.apk"/u);
+  const fetch = dockerfile.indexOf('--output "/tmp/$apk_name" "https://apk.cgr.dev/chainguard/$apk_arch/$apk_name"');
+  const verify = dockerfile.indexOf("sha256sum --check --strict", fetch);
+  const install = dockerfile.indexOf('apk --no-network add --no-cache "/tmp/$apk_name"', verify);
+  assert.ok(fetch > 0 && verify > fetch && install > verify, "only install the verified local APK");
+  assert.doesNotMatch(dockerfile, /apk[^\n]*(?:--allow-untrusted|add --no-cache ['"]openssl-dev=)/u);
+});
+
 test("the Zammad runtime image serves the platform's Arabic font and its licence for the add-on panel", async () => {
   const dockerfile = await readFile(new URL("../infra/docker/Dockerfile.zammad", import.meta.url), "utf8");
   const runtime = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));

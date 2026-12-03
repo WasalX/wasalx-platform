@@ -71,18 +71,33 @@ FROM cgr.dev/chainguard/ruby:latest-dev@sha256:81ffd347cb0945b44479dc0d2603803eb
 ARG WASALX_PACKAGE_VERSION=0.5.100
 ARG WASALX_PACKAGE_SHA256=94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e369275f9ce163f
 
+ARG OPENSSL_VERSION=3.6.5-r1
+
 USER 0:0
 RUN apk update && apk add --no-cache \
     ruby-4.0=4.0.7-r0 ruby-4.0-dev=4.0.7-r0 \
     bash curl grep nginx postgresql-17-client imlib2 libx11 libxext libxau libxdmcp libxcb \
-    libpng freetype brotli bzip2 gmp libxcrypt libffi 'openssl=3.6.5-r1' 'libcrypto3=3.6.5-r1' 'libssl3=3.6.5-r1' zlib=1.3.1-r51 zstd coreutils
+    libpng freetype brotli bzip2 gmp libxcrypt libffi "openssl=${OPENSSL_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" zlib=1.3.1-r51 zstd coreutils
 COPY --from=package-build /usr/local /usr/local
 # The application uses copied Ruby 3.4, independently of the fixed system Ruby.
 COPY --chown=1000:1000 --from=package-build /etc/nginx /etc/nginx
 RUN chown -R 1000:1000 /var/lib/nginx
 # Zammad removes the default gemspec but leaves the Ruby OpenSSL wrapper and extension.
 COPY --from=ruby-openssl-source / /tmp/ruby-openssl/
-RUN apk add --no-cache 'openssl-dev=3.6.5-r1' \
+# Keep the large header package separate from the live APK index transaction.
+RUN apk_arch="$(apk --print-arch)" \
+    && case "$apk_arch" in \
+         x86_64) sha256=3deb90dbac72ce2e55a115a390f2d3ab919133331d1dc6d17488f8dbb42658be ;; \
+         aarch64) sha256=2499b33f72d102b7f0b4d6d35e8562ab086e180ba537c0d44bca3b88683d5926 ;; \
+         *) printf 'Unsupported OpenSSL APK architecture: %s\n' "$apk_arch" >&2; exit 1 ;; \
+       esac \
+    && apk_name="openssl-dev-${OPENSSL_VERSION}.apk" \
+    && curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+         --connect-timeout 5 --max-time 15 --retry 1 --retry-max-time 15 \
+         --output "/tmp/$apk_name" "https://apk.cgr.dev/chainguard/$apk_arch/$apk_name" \
+    && printf '%s  %s\n' "$sha256" "/tmp/$apk_name" | sha256sum --check --strict \
+    && apk --no-network add --no-cache "/tmp/$apk_name" \
+    && rm "/tmp/$apk_name" \
     && ruby_archdir="$(ruby -rrbconfig -e 'print RbConfig::CONFIG.fetch("archdir")')" \
     && test -f "${ruby_archdir}/openssl.so" \
     && cd /tmp/ruby-openssl \
