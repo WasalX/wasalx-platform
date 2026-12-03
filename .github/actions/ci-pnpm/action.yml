@@ -27,13 +27,7 @@ runs:
         MODULES_HASH: ${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '**/package.json', 'patches/**', '.npmrc') }}
         RUNNER_PLATFORM: ${{ runner.os }}-${{ runner.arch }}
       run: |
-        corepack enable
-        for attempt in 1 2 3; do
-          if corepack install; then break; fi
-          test "$attempt" != 3
-          sleep "$attempt"
-        done
-        store=$(pnpm store path --silent)
+        store=$(bash .github/actions/ci-pnpm/bootstrap.sh)
         node_version=$(node --version)
         test -n "$MODULES_HASH"
         printf 'store=%s\ndependency-key=pnpm-modules-v1-%s-%s-%s\n' \
