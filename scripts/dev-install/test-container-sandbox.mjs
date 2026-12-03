@@ -207,54 +207,137 @@ const unknownWebhookRoute = {
   error: "Not Found",
 };
 
+function runProbe(args, preload, env = {}) {
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "data:text/javascript," + encodeURIComponent(preload), ...args],
+    { encoding: "utf8", env: { ...process.env, ...env }, timeout: 3000 },
+  );
+  assert.ifError(result.error);
+  return result;
+}
+
 test("the webhook preflight distinguishes the API response from proxy 404s", async (t) => {
   const [, ...args] = model().services["public-webhook-preflight"].command;
-  for (const [name, body, contentType, exitCode] of [
-    ["generic 404 text", "Not Found", "text/plain", 1],
+  for (const [name, status, body, contentType, exitCode, errorClass] of [
+    ["generic 404 text", 404, "synthetic response sentinel", "text/plain", 1],
     [
       "generic 404 JSON",
+      404,
       JSON.stringify({ ...unknownWebhookRoute, message: "Not Found" }),
       "application/json",
       1,
     ],
     [
       "application unknown route",
+      404,
       JSON.stringify(unknownWebhookRoute),
       "application/json",
       0,
     ],
+    ["edge unavailable", 530, "synthetic response sentinel", "text/plain", 1],
+    ["redirect refused", 302, null, "text/plain", 1, "redirect"],
   ]) {
     await t.test(name, () => {
       const preload = `
         globalThis.setTimeout = queueMicrotask;
         globalThis.fetch = async (url, { method, body, redirect }) => {
           if (url.href !== "https://webhook.example.test/webhooks/waha/" + "0".repeat(48) ||
-              method !== "POST" || body !== "{}" || redirect !== "error") {
+              method !== "POST" || body !== "{}" || !["error", "manual"].includes(redirect)) {
             throw new Error("Unexpected synthetic WAHA request");
           }
-          return new Response(${JSON.stringify(body)}, { status: 404, headers: {
+          if (${status} === 302 && redirect === "error") throw new TypeError("unexpected redirect");
+          return new Response(${JSON.stringify(body)}, { status: ${status}, headers: {
             "content-type": ${JSON.stringify(contentType)},
+            location: "https://redirect.example.test/sentinel",
           } });
         };
       `;
-      const result = spawnSync(
-        process.execPath,
-        [
-          "--import",
-          "data:text/javascript," + encodeURIComponent(preload),
-          ...args,
-        ],
-        {
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            PUBLIC_WEBHOOK_BASE_URL: "https://webhook.example.test",
-          },
-          timeout: 3000,
-        },
-      );
-      assert.ifError(result.error);
+      const result = runProbe(args, preload, {
+        PUBLIC_WEBHOOK_BASE_URL: "https://webhook.example.test",
+      });
       assert.equal(result.status, exitCode, result.stderr);
+      const output = result.stdout + result.stderr;
+      const attempts = output.trim().split("\n");
+      assert.equal(attempts.length, exitCode === 0 ? 1 : 6, output);
+      for (const [index, line] of attempts.entries()) {
+        assert.deepEqual(JSON.parse(line), {
+          attempt: index + 1,
+          status,
+          bodyMatched: exitCode === 0,
+          ...(errorClass && { errorClass }),
+        });
+      }
+      assert.doesNotMatch(output, /example\.test|sentinel/u);
+    });
+  }
+});
+
+test("the webhook preflight reports redacted transport failures", () => {
+  const [, ...args] = model().services["public-webhook-preflight"].command;
+  const preload = `
+    globalThis.setTimeout = queueMicrotask;
+    const codes = ["ENOTFOUND", "CERT_HAS_EXPIRED", "ECONNREFUSED",
+      "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "PRIVATE_SENTINEL"];
+    globalThis.fetch = async () => {
+      throw new TypeError("https://webhook.example.test/private-sentinel", {
+        cause: Object.assign(new Error("private-sentinel"), { code: codes.shift() }),
+      });
+    };
+  `;
+  const result = runProbe(args, preload, {
+    PUBLIC_WEBHOOK_BASE_URL: "https://webhook.example.test",
+  });
+  assert.equal(result.status, 1);
+  assert.deepEqual(
+    result.stderr.trim().split("\n").map((line) => JSON.parse(line)),
+    ["dns", "tls", "connect", "timeout", "connect", "transport"].map(
+      (errorClass, index) => ({ attempt: index + 1, errorClass }),
+    ),
+  );
+  assert.equal(result.stdout, "");
+});
+
+test("the invitation mailer health check names only failed readiness stages", async (t) => {
+  const [mode, node, ...args] = model().services["invitation-mailer"].healthcheck.test;
+  assert.equal(mode, "CMD");
+  assert.equal(node, "node");
+  const localArgs = args.map((arg) =>
+    arg === "/app/healthcheck.mjs" ? "services/invitation-mailer/healthcheck.mjs" : arg,
+  );
+  for (const [name, fixture, exitCode, diagnostic] of [
+    ["ready", "new Response('{}')", 0, ""],
+    [
+      "multiple failed stages",
+      `Response.json({ database: true, secretSidecar: false, deliverySecrets: true,
+        providerConnection: false, polling: false, private: "private-sentinel" }, { status: 503 })`,
+      1,
+      "Invitation mailer readiness HTTP 503, failed stages: secretSidecar, providerConnection, polling",
+    ],
+    [
+      "malformed readiness response",
+      `new Response("private-sentinel", { status: 503 })`,
+      1,
+      "Invitation mailer readiness HTTP 503, failed stages: unknown",
+    ],
+    [
+      "unreachable endpoint",
+      `Promise.reject(new Error("private-sentinel"))`,
+      1,
+      "Invitation mailer readiness request failed",
+    ],
+  ]) {
+    await t.test(name, () => {
+      const preload = `
+        globalThis.fetch = async (url) => {
+          if (String(url) !== "http://127.0.0.1:8085/readyz") throw new Error("wrong probe URL");
+          return ${fixture};
+        };
+      `;
+      const result = runProbe(localArgs, preload, { PORT: "8085" });
+      assert.equal(result.status, exitCode);
+      assert.equal(result.stderr.trim(), diagnostic);
+      assert.equal(result.stdout, "");
     });
   }
 });
