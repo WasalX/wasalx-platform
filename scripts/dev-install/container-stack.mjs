@@ -320,6 +320,14 @@ export function render(model, { repository, catalog, smoke }) {
       oneShots.includes(name),
     ),
   );
+  // Check PID 1 while the job runs. Compose still uses the job's exit code.
+  for (const name of oneShots)
+    services[name].healthcheck ??= {
+      test: [
+        "CMD-SHELL",
+        'IFS= read -r stat </proc/1/stat && case "$${stat##*) }" in [!ZXx]" "*) exit 0;; *) exit 1;; esac',
+      ],
+    };
   assertSandbox(result);
   return { model: result, products };
 }

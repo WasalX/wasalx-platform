@@ -152,7 +152,7 @@ One neutral zinc ramp, one violet accent, three status colors and two provider m
 - **Label / table** (550, 12 px): table headers, badges, field labels, buttons.
 - **Right-to-left:** no letter-spacing on any text except codes; Arabic letters join.
 - **Display** (750, `--wx-font-size-display` 60 px, -0.04em): the public-page hero only, fluid from 32 px.
-- **Mono** (12 px): only for values an operator may copy (codes, references). Never for raw ids or internal names. On the platform console, a worker key is such a value: show it in mono with a visible label. Never show a UUID or slug (#779).
+- **Mono** (12 px): only for values an operator may copy (codes, references). Never for raw ids or internal names. On the platform console, a worker key is such a value: show it in mono with a visible label, wrapped rather than truncated so the whole key shows in both directions (#1013). Never show a UUID or slug (#779).
 
 **The Scale Rule.** Use only the size tokens (the 7 steps, plus display for the public hero). A public heading may be fluid: `clamp(<token>, <token> + <n>vw, <token>)`. The governance test rejects any raw `px`/`rem` in a font size in any app stylesheet, also inside `clamp()`.
 
