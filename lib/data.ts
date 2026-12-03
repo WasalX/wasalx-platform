@@ -562,22 +562,46 @@ export async function decideSupportAccess(id:string,action:"approve"|"deny"|"rev
   throw Object.assign(new Error("Support-access decisions require the managed service"),{status:503});
 }
 
-export async function exportAuditCsv(input:{from:string;to:string;limit:number}){
+function auditTargetFilter(targetId: string | undefined) {
+  if (targetId === undefined) {
+    return { sql: "", values: [], matches: () => true };
+  }
+  if (!targetId || targetId.length > 2048 || Array.from(targetId).some((character) => {
+    const code = character.charCodeAt(0);
+    return code < 32 || code === 127;
+  })) {
+    throw new Error("Audit target ID is invalid");
+  }
+  const uuid = targetId.length === 36 && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(targetId);
+  const key = uuid ? targetId.toLowerCase() : targetId;
+  return {
+    sql: uuid ? " AND lower(target) = ?" : " AND target = ?",
+    values: [key],
+    matches: (row: { target: string }) => (uuid ? row.target.toLowerCase() : row.target) === key,
+  };
+}
+
+export async function exportAuditCsv(input:{from:string;to:string;limit:number;targetId?:string}){
   if(controlPlaneMode)return(await controlPlane()).exportAuditCsv(input);
+  const target = auditTargetFilter(input.targetId);
   const source=fixtureMode
-    ? (await fixture()).getDashboardData().then(data=>data.audit)
-    : all<Record<string,unknown>>("SELECT * FROM audit_events WHERE tenant_id = ? AND created_at >= ? AND created_at < ? ORDER BY created_at DESC LIMIT ?",TENANT_ID,input.from,input.to,input.limit);
+    ? (await fixture()).getDashboardData().then(data=>data.audit.filter(target.matches))
+    : all<Record<string,unknown>>(
+      `SELECT * FROM audit_events WHERE tenant_id = ? AND created_at >= ? AND created_at < ?${target.sql} ORDER BY created_at DESC LIMIT ?`,
+      TENANT_ID,input.from,input.to,...target.values,input.limit,
+    );
   const rows=(await source).slice(0,input.limit);
   return{body:auditCsv(rows),filename:`wasalx-audit-${input.from.slice(0,10)}-${input.to.slice(0,10)}.csv`};
 }
 
-export async function getAuditEvents(cursor?:{createdAt:string;id:string},routine:"include"|"exclude"="exclude"){
-  if(controlPlaneMode)return(await controlPlane()).getAuditEvents(cursor,routine);
+export async function getAuditEvents(cursor?:{createdAt:string;id:string},routine:"include"|"exclude"="exclude",targetId?:string){
+  if(controlPlaneMode)return(await controlPlane()).getAuditEvents(cursor,routine,targetId);
+  const target = auditTargetFilter(targetId);
   const rows=fixtureMode
-    ? (await fixture()).getDashboardData().then(data=>data.audit)
+    ? (await fixture()).getDashboardData().then(data=>data.audit.filter(target.matches))
     : all<Record<string,unknown>>(
-      "SELECT * FROM audit_events WHERE tenant_id = ? AND (? IS NULL OR (created_at,id) < (?,?)) ORDER BY created_at DESC,id DESC LIMIT 100",
-      TENANT_ID,cursor?.createdAt??null,cursor?.createdAt??null,cursor?.id??null,
+      `SELECT * FROM audit_events WHERE tenant_id = ? AND (? IS NULL OR (created_at,id) < (?,?))${target.sql} ORDER BY created_at DESC,id DESC LIMIT 100`,
+      TENANT_ID,cursor?.createdAt??null,cursor?.createdAt??null,cursor?.id??null,...target.values,
     );
   const resolved=await rows;
   return resolved.filter(row=>!cursor||String(row.created_at)<cursor.createdAt||(String(row.created_at)===cursor.createdAt&&String(row.id)<cursor.id)).slice(0,100);

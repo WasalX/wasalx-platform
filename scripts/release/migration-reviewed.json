@@ -212,5 +212,7 @@
   {"file": "0211_waha_worker_mode_receipt_subject_guard.sql", "sha256": "7c5af17f8fde3513eada3df29d38ba6c333708706534335c8a94361d4e7cc400", "destructive": false},
   {"file": "0212_group_after_hours_routing.sql", "sha256": "209d5b03d92b90b2f3021e9058557cdfc9e679bf0c711ca6d9cd281df63570b0", "destructive": false},
   {"file": "0213_privacy_list_paging_indexes.sql", "sha256": "6c83fcd340219395f7e8610f3b377102cedf9cb02db0f9612ff0b1be1fffaf02", "destructive": false},
-  {"file": "0214_meta_template_target_paging.sql", "sha256": "3375236fd651277c52bf4b796443b41b324fde6a3238127f1a817f8a2d411b60", "destructive": false}
+  {"file": "0214_meta_template_target_paging.sql", "sha256": "3375236fd651277c52bf4b796443b41b324fde6a3238127f1a817f8a2d411b60", "destructive": false},
+  {"file": "0216_canonical_audit_targets.sql", "sha256": "c03766b263114461a23b5f3909ad49215e963598bba127ad6e10599213e4bd76", "destructive": false},
+  {"file": "0217_audit_target_lookup_index.sql", "sha256": "fd2329faced687dc2f925e6447b399e768e637465aa96a030cef40eba6b509f8", "destructive": false}
 ]

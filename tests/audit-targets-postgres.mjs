@@ -372,6 +372,20 @@ export async function verifyAuditTargetLookup(f, database) {
     assert.ok(csv.includes(`"${legacyId}"`));
     assert.doesNotMatch(csv, /legacy-foreign|unrelated/u);
   }
+  const indexedAudit = new AuditController({
+    rows: (tenantId, sql, values) =>
+      f.tx(f.app, tenantId, async (client) => {
+        await client.query("SET LOCAL enable_seqscan=off");
+        const plan = await client.query(`EXPLAIN (FORMAT JSON) ${sql}`, values);
+        assert.match(
+          JSON.stringify(plan.rows),
+          /audit_events_tenant_target_time_idx/u,
+        );
+        return (await client.query(sql, values)).rows;
+      }),
+  });
+  await indexedAudit.list(f.request, undefined, undefined, "include", legacyId);
+
   const exact = await audit.list(
     f.request,
     undefined,

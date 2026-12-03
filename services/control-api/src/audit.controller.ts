@@ -31,6 +31,10 @@ const AUDIT_SELECT = `SELECT a.id,a.actor_type,a.actor_id,
   a.previous_value,a.new_value,a.request_id,a.created_at
   FROM audit_events a LEFT JOIN users u ON u.id::text=a.actor_id`;
 
+const AUDIT_TARGET_FILTER = `AND hashtextextended(app.audit_target_key(a.target_id) COLLATE "C", 0)
+       = hashtextextended(app.audit_target_key($5) COLLATE "C", 0)
+  AND app.audit_target_key(a.target_id) COLLATE "C" = app.audit_target_key($5)`;
+
 @Controller("v1/audit-events")
 export class AuditController {
   constructor(private readonly database: DatabaseService) {}
@@ -42,6 +46,7 @@ export class AuditController {
     @Query("cursor") cursor?: unknown,
     @Query("cursorId") cursorId?: unknown,
     @Query("routine") routineValue?: string,
+    @Query("targetId") rawTargetId?: unknown,
   ) {
     if ((cursor === undefined) !== (cursorId === undefined)) {
       throw new BadRequestException("Audit cursor timestamp and ID must be provided together");
@@ -49,6 +54,7 @@ export class AuditController {
     const parsedCursor = cursor === undefined ? null : isoTimestamp(cursor, "cursor");
     const parsedCursorId = cursorId === undefined ? null : uuid(cursorId, "cursor ID");
     const includeRoutine = auditRoutine(routineValue) === "include";
+    const targetId = auditTargetId(rawTargetId);
     const rows = await this.database.rows<AuditRow>(
       request.principal.tenantId,
       `${AUDIT_SELECT}
@@ -75,8 +81,9 @@ export class AuditController {
            AND COALESCE(a.new_value->>'exportObjects','0')='0'
            AND COALESCE(a.new_value->>'unmatchedDiagnostics','0')='0'
          ))
+         ${targetId === undefined ? "" : AUDIT_TARGET_FILTER}
        ORDER BY a.created_at DESC,a.id DESC LIMIT 100`,
-      [request.principal.tenantId, parsedCursor, parsedCursorId, includeRoutine],
+      [request.principal.tenantId, parsedCursor, parsedCursorId, includeRoutine, ...(targetId === undefined ? [] : [targetId])],
     );
     return rows.map(projectAuditRow);
   }
@@ -89,6 +96,7 @@ export class AuditController {
     @Query("from") from?: unknown,
     @Query("to") to?: unknown,
     @Query("limit") rawLimit?: string,
+    @Query("targetId") rawTargetId?: unknown,
   ) {
     const toValue = to === undefined ? new Date().toISOString() : isoTimestamp(to, "to");
     const fromValue =
@@ -105,6 +113,7 @@ export class AuditController {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
       throw new BadRequestException("Audit export limit must be between 1 and 10000");
     }
+    const targetId = auditTargetId(rawTargetId);
     const rows = await this.database.withTenant(
       request.principal.tenantId,
       async (client) => {
@@ -112,8 +121,9 @@ export class AuditController {
           await client.query<AuditRow>(
             `${AUDIT_SELECT}
              WHERE a.tenant_id=$1 AND a.created_at>=$2 AND a.created_at<$3
+             ${targetId === undefined ? "" : AUDIT_TARGET_FILTER}
              ORDER BY a.created_at DESC,a.id DESC LIMIT $4`,
-            [request.principal.tenantId, fromValue, toValue, limit],
+            [request.principal.tenantId, fromValue, toValue, limit, ...(targetId === undefined ? [] : [targetId])],
           )
         ).rows;
         await appendAudit(client, request.principal, {
@@ -244,6 +254,14 @@ function isoTimestamp(value: unknown, label: string) {
     throw new BadRequestException(`Audit ${label} timestamp is invalid`);
   }
   return timestamp.toISOString();
+}
+
+function auditTargetId(value: unknown) {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !value || value.length > 2048 || hasControlCharacters(value)) {
+    throw new BadRequestException("Audit target ID is invalid");
+  }
+  return value;
 }
 
 function auditRoutine(value: string | undefined) {
