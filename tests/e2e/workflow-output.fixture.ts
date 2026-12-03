@@ -105,17 +105,22 @@ export function registerWorkflowOutputJourneys(
       .getByRole("button", { name: t("bot.flows.new"), exact: true })
       .click();
     const editor = page.locator("form.bot-flow-editor");
+    await expect(
+      editor.getByRole("heading", { name: t("bot.editor.title"), exact: true }),
+    ).toBeFocused();
     const name = `Workflow media ${locale} ${testInfo.project.name}`;
     await editor.getByLabel(t("bot.editor.name"), { exact: true }).fill(name);
     await editor
-      .getByLabel(t("bot.editor.newStepType"), { exact: true })
+      .getByRole("combobox", { name: t("bot.editor.newStepType"), exact: true })
       .selectOption("send_media");
     await editor
       .getByRole("button", { name: t("bot.editor.addStep"), exact: true })
       .click();
-    const media = editor.locator(".bot-node-card").filter({
-      has: page.getByLabel(t("bot.media.file"), { exact: true }),
+    const savedMedia = page.getByRole("combobox", {
+      name: t("bot.media.file"),
+      exact: true,
     });
+    const media = editor.locator(".bot-node-card").filter({ has: savedMedia });
     const mediaNodeId = (await media.getAttribute("id"))!.replace(
       /^bot-node-/u,
       "",
@@ -124,8 +129,8 @@ export function registerWorkflowOutputJourneys(
       .locator("#bot-node-location select[id$='-next']")
       .selectOption(mediaNodeId);
     await media.locator("select[id$='-next']").selectOption("handoff");
-    const picker = media.getByLabel(t("bot.media.file"), { exact: true });
-    const upload = media.getByLabel(t("bot.media.upload"), { exact: true });
+    const picker = media.locator(savedMedia);
+    const upload = media.getByLabel(t("bot.media.upload"));
     const invalid = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === path &&
@@ -142,6 +147,7 @@ export function registerWorkflowOutputJourneys(
     await expect(picker).toHaveValue("");
     expect(stored).toBe(false);
 
+    await expect(upload).toBeEnabled();
     await upload.setInputFiles({
       name: asset.filename,
       mimeType: asset.mime_type,
