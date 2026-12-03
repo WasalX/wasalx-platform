@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -121,4 +121,54 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   assert.equal(planSelection("pull_request", "0".repeat(40), cwd).full, true);
   assert.equal(planSelection("merge_group", base, cwd).full, true);
   assert.equal(planSelection("push", base, cwd).full, true);
+});
+
+test("single-file changes in the PR tree reach only affected lanes", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ci-selection-tree-"));
+  const cwd = join(directory, "tree");
+  const git = (root, ...args) =>
+    execFileSync("git", [
+      "-C", root, "-c", "user.name=Fixture",
+      "-c", "user.email=fixture@example.invalid", ...args,
+    ], { encoding: "utf8", windowsHide: true }).trim();
+  const repository = git(process.cwd(), "rev-parse", "--show-toplevel");
+  git(repository, "worktree", "add", "--quiet", "--detach", cwd);
+  t.after(() => {
+    git(repository, "worktree", "remove", "--force", cwd);
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const base = git(cwd, "rev-parse", "HEAD");
+  const cases = [
+    ["tests/e2e/team-actions.fixture.ts", lanes => assert.deepEqual(lanes, ["application-e2e"])],
+    ["app/api/team/route.ts", lanes => {
+      assert(lanes.includes("application-e2e"));
+      assert(!lanes.includes("infra") && !lanes.includes("dev-install"), lanes.join(", "));
+    }],
+    ["docs/control-api-pagination.md", lanes => assert.deepEqual(lanes, [])],
+    ["services/workspace-provider/src/repository.ts", lanes => {
+      assert(lanes.includes("integration") && lanes.length <= 3, lanes.join(", "));
+    }],
+  ];
+  for (const [file, check] of cases) {
+    await t.test(file, subtest => {
+      const path = join(cwd, file);
+      const contents = readFileSync(path, "utf8");
+      try {
+        writeFileSync(path, contents + "\n");
+        git(cwd, "add", "--", file);
+        const tree = git(cwd, "write-tree");
+        const feature = git(cwd, "commit-tree", tree, "-p", base, "-m", "Change one input");
+        const merge = git(cwd, "commit-tree", tree, "-p", base, "-p", feature, "-m", "PR test merge");
+        git(cwd, "update-ref", "HEAD", merge);
+        const plan = planSelection("pull_request", base, cwd);
+        const lanes = Object.keys(plan.lanes).filter(lane => plan.lanes[lane]);
+        subtest.diagnostic(`${file}: ${plan.full ? plan.reason : lanes.join(", ") || "no lanes"}`);
+        assert.equal(plan.full, false, plan.reason);
+        check(lanes);
+      } finally {
+        writeFileSync(path, contents);
+        git(cwd, "read-tree", base);
+      }
+    });
+  }
 });
