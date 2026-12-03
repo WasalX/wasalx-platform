@@ -107,7 +107,7 @@ export function parseClientRouting(value:unknown):ClientRoutingDefinition{
   for(const client of clients)for(const matcher of client.matchers){
     if(!sourceIds.has(matcher.sourceId))throw new Error(`Routing matcher source ${matcher.sourceId} does not exist`);
     const key=matcherKey(matcher);const existing=ownership.get(key);
-    if(existing&&existing!==client.id)throw new Error(`Routing matcher ${matcher.kind} ${matcher.value} belongs to more than one client`);
+    if(existing&&existing!==client.id)throw new ClientRoutingRowError(client.id,new Error(`Routing matcher ${matcher.kind} ${matcher.value} belongs to more than one client`));
     ownership.set(key,client.id);
   }
   return{schemaVersion:1,name,...(supportGroupIds===undefined?{}:{supportGroupIds}),fallback,sources,clients};
