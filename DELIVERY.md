@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard v1.29.38.
+Follows engineering standard v1.29.45.
 
 WasalX Delivery owns this document, releases, deploys, rollback, and alerts. See [Test policy](#test-policy) for QA and CI ownership.
 
@@ -8,11 +8,13 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 
 ## Branching and merging
 
+- Split or finish a PR if it is still a draft 12 hours after its last commit.
 - Open PRs from short-lived branches against trunk `main`. Merge, split, or close each PR within two days of its first push. Delete merged branches and branches with no PR after seven days without a push.
 - Workers push their own branches and open ready PRs under the project's agent identity, with auto-merge on (see the critical PR rule below). The queue squashes and requires every PR in a group to pass.
 - Critical changes get one independent full-diff review. The deciding reviewer posts a comment line `VERDICT: GO <sha>` or `VERDICT: NO_GO <sha>` through the project's GitHub App, with the full 40-character head SHA reviewed.
 - On pull requests and in the merge queue, `ci-gate` reads the base commit's [critical-path configuration](.github/critical-paths.json) and verifier. For listed changes, the newest verdict from a configured identity must be a GO and every listed path in the PR diff must match at the PR head and the reviewed commit. The same reviewer re-checks a push that changes a listed file after a GO and any fix after a NO_GO, then posts a new verdict. After posting the verdict, the reviewer reruns the failed `ci-gate` job on the same head so it reads the new comment. Tests verify fixes for review findings.
-- If `main` moves after a PR run starts, push a new commit or update the PR branch so `ci-gate` runs with the current base SHA.
+- Before asking for review, check authorization and idempotency, regression coverage for the whole defect class, lint and API contracts, and measured CI timeouts.
+- Queue a green PR within one hour of `ci-gate` passing. Ruleset 27439829 allows the queue to take the branch as it is. Update from `main` only for a real conflict.
 - Every change to `package.json` needs a verdict, including dependency bumps. A lockfile-only update needs a review only if it falls in a critical class.
 - The App that opens and pushes PRs also posts verdicts, and the engineering standard's Reviews section sets out the upgrade to a dedicated reviewer App with `statuses: write` that posts [`review-verdict` commit statuses](https://docs.github.com/en/rest/commits/statuses#create-a-commit-status) on reviewed SHAs.
 - Use the manual exact-head GO check before enabling auto-merge on a PR that changes workflow files, including the initial gate installation. GitHub runs the proposed workflow YAML. Before a later push to one of these PRs, disable auto-merge and remove it from the queue if queued. For other PRs, required CI enforces verdicts on listed paths.
@@ -76,7 +78,7 @@ The platform counts the existing release alias group as one slot to keep registr
 
 The **five-job reserve** covers Dependabot Updates and any other GitHub-managed jobs. Both repositories run Dependabot Updates on Actions. Overlapping managed workloads can exceed the reserve. [Platform Dependabot run](https://github.com/WasalX/wasalx-platform/actions/runs/46687756498) · [Add-on Dependabot run](https://github.com/WasalX/wasalx-zammad-addon/actions/runs/46458593203)
 
-[CodeQL](.github/workflows/codeql.yml) uses the default query suite on PRs, main pushes, and a weekly schedule. A PR can change its own CodeQL workflow, so changes under `.github/workflows/**` require an exact-head reviewer GO. Its language jobs share platform slots 05 through 09. One competing scan can hold each slot for up to six minutes, delaying merge-group jobs off the critical path and main-push jobs. At depth one, the replay kept `ci-gate` at 28 minutes 24 seconds. The [add-on workflow](https://github.com/WasalX/wasalx-zammad-addon/blob/main/.github/workflows/codeql.yml) shares the add-on's existing slots. The [job timing sample](.github/ci-timings.json) records CodeQL's initial budget from the managed scan durations.
+[CodeQL](.github/workflows/codeql.yml) uses the default query suite on PRs, main pushes, and a weekly schedule. A PR can change its own CodeQL workflow, so changes under [`.github/**`](.github/critical-paths.json) require an exact-head reviewer GO. Its language jobs share platform slots 05 through 09. One competing scan can hold each slot for up to six minutes, delaying merge-group jobs off the critical path and main-push jobs. At depth one, the replay kept `ci-gate` at 28 minutes 24 seconds. The [add-on workflow](https://github.com/WasalX/wasalx-zammad-addon/blob/main/.github/workflows/codeql.yml) shares the add-on's existing slots. The [job timing sample](.github/ci-timings.json) records CodeQL's initial budget from the managed scan durations.
 
 Each slot holds one running job and up to 100 pending jobs with **queue: max**. The platform can hold up to 1,200 pending jobs across its 12 slots. Delivery treats a job cancelled because its slot was full as an infrastructure outage. Delivery authorizes one rerun and records the slot's pending depth and run link on [#952](https://github.com/WasalX/wasalx-platform/issues/952). The daily Delivery check records peak pending depth for each slot across both repositories.
 
@@ -108,6 +110,8 @@ Outside contributors run `python scripts/public-privacy.py` and rely on the [pub
 Run Git with `TZ=UTC` so every new commit carries `+0000` author and committer dates. The private pre-push check refuses commits with any other offset in either date.
 
 The [public privacy workflow](.github/workflows/privacy.yml) scans newly introduced commit text, paths, added lines, and PR and issue titles and bodies with generic patterns. The scan runs on branch pushes, PRs, and the merge queue. `ci-gate` fails if the scan fails on a PR or in the queue. Main receives only commits whose exact tree the queue scanned, so main pushes are not rescanned. PR title or body edits trigger the privacy workflow by itself. Issue findings appear in Actions after publication. Findings show a location, line, and rule, and redact paths that match a rule.
+
+The leak sweep scans current text and edit revisions. When cleaning a leak from an issue, PR or comment, also delete every revision that contains it. The fix is done when the deny check passes on every revision available through GraphQL `userContentEdits`.
 
 The PR run requires an allowed opener. The repository Actions variable `PR_OPENER_ALLOWLIST` accepts comma- or whitespace-separated logins and defaults to the publishing App and `dependabot[bot]`. The merge-queue run skips the opener check because the PR run covers it.
 
