@@ -134,6 +134,7 @@ test("supervisor/admin detach is reauthenticated, optimistic, audited, and repla
 });
 
 test("a serialized detach replay returns the durable result without requiring a fresh privileged session",async()=>{
+  const correlationId = "13000000-0000-4000-8000-0000000000ab";
   const durableResult={id:correlationId,state:"DETACHED",version:8,generation:1,next_generation:2};
   const requestBody={expectedVersion:7,confirmation:"START_NEW_CASE"};
   const requestSha256=(await import("node:crypto")).createHash("sha256")
@@ -148,7 +149,7 @@ test("a serialized detach replay returns the durable result without requiring a 
   }})};
   const controller=new CasesController(database);
   const staleRequest={id:"request-replay",principal:{subject:"oidc-user",userId,tenantId,email:"admin@example.test",displayName:"Admin",role:"supervisor",authenticatedAt:Math.floor(Date.now()/1000)-86_400}};
-  assert.deepEqual(await controller.detach(staleRequest,correlationId,"detach-key-replay",requestBody),{...durableResult,duplicate:true});
+  assert.deepEqual(await controller.detach(staleRequest,correlationId.replace("ab", "aB"),"detach-key-replay",requestBody),{...durableResult,duplicate:true});
   assert.equal(queries.length,2);
 });
 
