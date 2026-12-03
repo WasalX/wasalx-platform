@@ -35,12 +35,12 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     "services/example/package.json": '{"name":"@wasalx/example"}',
     "scripts/test-postgres-integration.mjs":
       'import "../tests/query.fixture.mjs";',
-    "scripts/validate-infra.sh": 'printf "%s" "/api/new-route" "/app"',
+    "scripts/validate-infra.sh": 'printf "%s" "/api/new-route" "/app" "/"',
     "tests/query.fixture.mjs": 'import "@wasalx/example";',
     "playwright.application.config.ts":
       'export default { testDir: "./tests/e2e" };',
     "tests/e2e/new-route.spec.ts":
-      'import "./fixtures.mjs"; const patterns = ["", "/", "//", "/.", "/..", "*", "**", "**/app", "/${view}"];',
+      'import "./fixtures.mjs"; page.goto("/"); const patterns = ["", "//", "/.", "/..", "*", "**", "**/app", "/${view}"];',
     "tests/e2e/fixtures.mjs": 'export const route = "/api/new-route";',
     "docs/guide.md": "# A guide",
     "lib/unmapped.ts": "export const unrelated = 1;",
@@ -107,7 +107,9 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     Object.keys(portal.lanes).filter((lane) => portal.lanes[lane]),
     ["application-e2e"],
   );
-  assert.equal(select("app/page.tsx").reason, "unmapped input (app/page.tsx)");
+  const home = select("app/page.tsx");
+  assert.equal(home.full, false, home.reason);
+  assert.deepEqual(Object.keys(home.lanes).filter(lane => home.lanes[lane]), ["application-e2e"]);
   const action = ".github/actions/ci-pnpm/action.yml";
   assert.deepEqual(select(action), {
     full: true,
@@ -150,14 +152,16 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     rmSync(directory, { recursive: true, force: true });
   });
   const base = git(cwd, "rev-parse", "HEAD");
+  const application = lanes => assert(lanes.includes("application-e2e"), lanes.join(", "));
   const cases = [
     ["tests/e2e/team-actions.fixture.ts", lanes => assert.deepEqual(lanes, ["application-e2e"])],
-    ["app/api/team/route.ts", lanes => {
-      assert(lanes.includes("application-e2e"));
-      assert.deepEqual(
-        lanes.filter(lane => ["infra", "dev-install", "keycloak-identity", "storybook"].includes(lane)),
-        [],
-      );
+    ["app/api/team/route.ts", lanes => assert.deepEqual(lanes, ["application-e2e"])],
+    ["app/platform/PlatformConsole.tsx", application],
+    ["app/page.tsx", application],
+    ["app/not-found.tsx", application],
+    ["services/control-api/src/audit.ts", lanes => {
+      application(lanes);
+      assert(lanes.includes("integration"));
     }],
     ["docs/control-api-pagination.md", lanes => assert.deepEqual(lanes, [])],
     ["services/workspace-provider/src/repository.ts", lanes => {
