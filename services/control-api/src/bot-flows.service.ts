@@ -537,7 +537,9 @@ export class BotFlowsService {
       if(prepared.duplicate&&prepared.state!=="CONNECTING")throw new ConflictException("Routing credential provisioning did not complete; use a new request");
       const secret=input.authScheme==="HMAC"?{hmacKey:input.credential}:{accessToken:input.credential,hmacKey:Buffer.from(randomBytes(32)).toString("base64url")};
       const completed=await this.database.withTenant(principal.tenantId,async client=>{
-        const staged=(await client.query<{state:string}>("SELECT state FROM client_routing_integrations WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[principal.tenantId,prepared!.integration_id])).rows[0];
+        const staged=(await client.query<{state:string}>(
+          "SELECT state FROM app.lock_client_routing_credential($1,$2)",[prepared!.integration_id,principal.userId],
+        )).rows[0];
         if(!staged)throw new ConflictException("Routing credential changed; refresh before updating");
         if(staged.state==="CONNECTING")await this.secretProvisioning!.storeRoutingCredential(prepared!.secret_reference,secret);
         else if(staged.state!=="CONNECTED")throw new ConflictException("Routing credential provisioning stage is no longer available");
@@ -771,7 +773,7 @@ export class BotFlowsService {
     return this.database.withTenant(principal.tenantId,client=>this.withOperation(client,principal,"ROUTING_CREATE",idempotencyKey,
       hash({action:"ROUTING_CREATE",definition}),requestId,async()=>{
         if(definition.sources.some(source=>source.kind!=="MANUAL"))await requirePrivilegedAuthentication(client,principal,"configuring an external routing connection");
-        await this.assertRoutingConnectionBindings(client,principal.tenantId,definition);
+        await this.assertRoutingConnectionBindings(client,definition);
         const row=(await client.query<{id:string;version:string|number;state:string;revision:string|number;snapshot_sha256:string}>(
           "SELECT * FROM app.create_client_routing_version($1,$2)",[definition,principal.userId],
         )).rows[0];
@@ -793,7 +795,7 @@ export class BotFlowsService {
     return this.database.withTenant(principal.tenantId,client=>this.withOperation(client,principal,"ROUTING_ACTIVATE",idempotencyKey,
       hash({action:"ROUTING_ACTIVATE",versionId,input}),requestId,async()=>{
         if(definition.sources.some(source=>source.kind!=="MANUAL"))await requirePrivilegedAuthentication(client,principal,"activating an external routing connection");
-        await this.assertRoutingConnectionBindings(client,principal.tenantId,definition);
+        await this.assertRoutingConnectionBindings(client,definition);
         const webhookHashes=await this.routingWebhookHashes(definition,principal.tenantId);
         let row:{active_version_id:string;retired_version_id:string|null;revision:string|number}|undefined;
         try{row=(await client.query<NonNullable<typeof row>>("SELECT * FROM app.activate_client_routing_version($1,$2,$3,$4)",
@@ -812,12 +814,12 @@ export class BotFlowsService {
 
   private assertExternalRoutingConnectorsEnabled(definition:ClientRoutingDefinition){if(this.routingConnectors?.externalConnectorsEnabled===true)return;if(definition.sources.some(source=>source.kind!=="MANUAL"))throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment")}
 
-  private async assertRoutingConnectionBindings(client:Pick<PoolClient,"query">,tenantId:string,definition:ClientRoutingDefinition){
+  private async assertRoutingConnectionBindings(client:Pick<PoolClient,"query">,definition:ClientRoutingDefinition){
     const sources=definition.sources.filter(source=>source.kind!=="MANUAL");if(!sources.length)return;
     const references=[...new Set(sources.map(source=>source.secretReference!))];
     const rows=(await client.query<{secret_reference:string;provider:string;state:string}>(
-      "SELECT secret_reference,provider,state FROM client_routing_integrations WHERE tenant_id=$1 AND secret_reference=ANY($2::text[]) FOR SHARE",
-      [tenantId,references],
+      "SELECT secret_reference,provider,state FROM app.lock_client_routing_integration_bindings($1)",
+      [references],
     )).rows;
     const bindings=new Map(rows.map(row=>[row.secret_reference,row]));
     for(const source of sources){const binding=bindings.get(source.secretReference!);if(!binding||binding.state!=="CONNECTED"||binding.provider!==source.kind)throw new BadRequestException(`Choose a connected ${source.kind==="HTTP_JSON"?"HTTPS":source.kind.toLocaleLowerCase("en")} connection for ${source.name}`)}

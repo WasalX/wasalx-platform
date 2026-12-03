@@ -6,13 +6,17 @@ import {SecretCleanupProcessor} from '../services/control-api/dist/secret-cleanu
 
 export async function verifyRoutingReconnect(client) {
   const actor='10100000-0000-4000-8000-000000000001';
+  const tenantId='10000000-0000-4000-8000-000000000001';
+  const otherTenant='20000000-0000-4000-8000-000000000002';
   const sha=()=>createHash('sha256').update(randomUUID()).digest('hex');
   const begin='SELECT * FROM app.begin_client_routing_credential($1,$2,$3,$4,$5,$6,$7,$8)';
   const complete='SELECT * FROM app.complete_client_routing_credential($1,$2)';
+  const lockCredential='SELECT state FROM app.lock_client_routing_credential($1,$2)';
+  const lockBindings='SELECT state FROM app.lock_client_routing_integration_bindings($1)';
   for(const state of ['CONNECTING','REVOKED']) {
     await client.query('BEGIN');
     try {
-      await client.query("SELECT set_config('app.tenant_id','10000000-0000-4000-8000-000000000001',true)");
+      await client.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
       const original=(await client.query(begin,[actor,'HTTP_JSON','Reconnect fixture','HMAC',null,null,sha(),sha()])).rows[0];
       if(state==='REVOKED')await client.query('SELECT app.abort_client_routing_credential($1,$2)',[original.integration_id,actor]);
       const revision=state==='REVOKED'?2:1;
@@ -26,6 +30,13 @@ export async function verifyRoutingReconnect(client) {
       const replacement=(await client.query(begin,args)).rows[0];
       assert.equal(replacement.duplicate,false);
       assert.notEqual(replacement.secret_reference,original.secret_reference);
+      await client.query("SELECT set_config('app.tenant_id',$1,true)",[otherTenant]);
+      assert.equal((await client.query(lockCredential,[replacement.integration_id,actor])).rowCount,0);
+      assert.equal((await client.query(lockBindings,[[replacement.secret_reference]])).rowCount,0);
+      await client.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
+      assert.equal((await client.query(lockCredential,[replacement.integration_id,randomUUID()])).rowCount,0);
+      assert.deepEqual((await client.query(lockCredential,[replacement.integration_id,actor])).rows,[{state:'CONNECTING'}]);
+      assert.deepEqual((await client.query(lockBindings,[[replacement.secret_reference]])).rows,[{state:'CONNECTING'}]);
       const replay=(await client.query(begin,args)).rows[0];
       assert.equal(replay.integration_id,replacement.integration_id);assert.equal(replay.duplicate,true);
       await client.query('SAVEPOINT conflicting_payload');
