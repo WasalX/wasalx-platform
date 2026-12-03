@@ -21,7 +21,7 @@ if ! curl --disable --fail --silent --show-error --proto '=https' --retry 0 --ma
   exit 1
 fi
 
-if ! gzip -dc "$scratch/source.tar.gz" > "$scratch/source.tar"; then
+if ! gzip -dc "$scratch/source.tar.gz" >"$scratch/source.tar"; then
   printf 'Invalid source archive from %s (revision %s)\n' "$url" "$revision" >&2
   exit 1
 fi
