@@ -173,18 +173,21 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
   assert.deepEqual((await tx(app,tenant,client=>client.query('SELECT provider_session_id,revision FROM meta_connection_account_bindings WHERE tenant_id=$1 AND connection_id=$2',[tenant,connection]))).rows,originalBinding);
   const viewB=await controller.metaBillingPolicy(request,connectionB);assert.equal(viewB.enrolled,false);assert.equal(viewB.revision,safe.revision);
   await assert.rejects(()=>controller.requestMetaBillingPolicy(request,connectionB,'account-b-stale',{mode:'CUSTOMER',expectedRevision:0}),/changed/);
-  const bodyB={mode:'CUSTOMER',expectedRevision:viewB.revision}, mixedB=connectionB.replace("ab","aB");
+  const bodyB={mode:'CUSTOMER',expectedRevision:viewB.revision}, mixedB=connectionB.replace(/ab$/u,"aB");
   const legacyDigest=createHash("sha256").update(JSON.stringify({connectionId:mixedB,...bodyB})).digest("hex");
   const seedLegacyPolicy=new ConnectionsController({withTenant:(t,fn)=>tx(app,t,c=>fn({
     query:(sql,values)=>c.query(sql,sql.includes("INSERT INTO meta_billing_policy_versions")
-      ? values.map((value,index)=>index===5?legacyDigest:value):values),
+      ? values.map((value,index)=>index===4?legacyDigest:value):values),
   }))},{},{wakeConnection:async()=>{}});
   const originalB=await seedLegacyPolicy.requestMetaBillingPolicy(request,connectionB,'account-b',bodyB);
+  const storedB=await tx(app,tenant,c=>c.query("SELECT request_sha256 FROM meta_billing_policy_versions WHERE tenant_id=$1 AND idempotency_key=$2",[tenant,'account-b']));
+  assert.equal(storedB.rows[0]?.request_sha256,legacyDigest);
   assert.deepEqual(await controller.requestMetaBillingPolicy(request,mixedB,'account-b',bodyB),{...originalB,duplicate:true});
-  await assert.rejects(()=>controller.requestMetaBillingPolicy(request,mixedB,'account-same',body),/Idempotency key was used for another request/u);
-  await assert.rejects(()=>controller.requestMetaBillingPolicy(request,connection.replace(/ab$/u,"aB"),'account-b',bodyB),/Idempotency key was used for another request/u);
   const enrolledB=await claim();
   await operations.completeMetaBillingDiagnostic(enrolledB.job,enrolledB.lease,appId,observed.diagnostic,observed.funding);
+  const receiptConflict={status:409,message:"Idempotency key was used for another request."};
+  await assert.rejects(()=>controller.requestMetaBillingPolicy(request,mixedB,'account-same',body),receiptConflict);
+  await assert.rejects(()=>controller.requestMetaBillingPolicy(request,connection.replace(/ab$/u,"aB"),'account-b',bodyB),receiptConflict);
   safe=await controller.metaBillingPolicy(request,connection);const sharedRevision=safe.revision;
   const queueB=async()=>{const id=randomUUID(),lease=randomUUID();await tx(worker,tenant,client=>client.query(`INSERT INTO delivery_outbox(id,tenant_id,connection_id,group_workspace_group_id,delivery_origin,message_body,content_type,idempotency_key,state,attempts,lease_id,lease_expires_at)
     VALUES($1,$2,$3,$4,'GROUP_WORKSPACE','Second phone','text/plain',$5,'CLAIMED',1,$6,clock_timestamp()+interval '120 seconds')`,[id,tenant,connectionB,groupB,`account-${id}`,lease]));
