@@ -652,7 +652,10 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   const unit = job.steps.find(step => step.name === "Run the unit suite on TypeScript 7 output");
   assert.equal(unit.if, "${{ !cancelled() && steps.compare.outputs.emit == 'different' }}");
   assert.equal(unit["working-directory"], "candidate");
-  assert.match(unit.run, /^\(cd \.zammad-addon && pnpm install --frozen-lockfile --fetch-retries=2\)$/mu);
+  const baseline = job.steps.find(step => step.name === "Compare the main baseline");
+  assert.equal(baseline["working-directory"], "baseline");
+  assert.match(baseline.run, /^bash "\$GITHUB_WORKSPACE\/candidate\/\.github\/actions\/ci-pnpm\/bootstrap\.sh" >\/dev\/null\nexport COREPACK_ENABLE_NETWORK=0\npnpm install --frozen-lockfile --fetch-retries=2$/mu);
+  assert.match(unit.run, /^\(\n {2}cd \.zammad-addon\n {2}bash \.\.\/\.github\/actions\/ci-pnpm\/bootstrap\.sh >\/dev\/null\n {2}COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile --fetch-retries=2\n\)$/mu);
   assert(unit.run.includes("node scripts/test-unit.mjs"));
 
   const directory = await mkdtemp(join(tmpdir(), "typescript-selection-"));
@@ -2531,6 +2534,11 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   assert(!Object.hasOwn(modules.with, "restore-keys"), "Workspace modules require an exact dependency key");
   const cacheDir = "${{ runner.temp }}/ci-pnpm";
   assert(modules.with.path.split("\n").includes(`${cacheDir}/lockfile-verified.jsonl`));
+  const proof = jobs.checks.steps.find(step => step.name === "Verify the offline pnpm workspace cache");
+  assert.equal(proof.if, "matrix.mode == 'lint'");
+  assert.equal(proof.run, "bash tests/ci-pnpm-offline.test.sh");
+  assert.deepEqual(proof.env, { PNPM_CACHE_DIR: cacheDir, COREPACK_ENABLE_NETWORK: "0" });
+  assert(jobs.checks.steps.indexOf(proof) > jobs.checks.steps.findIndex(step => step.id === "pnpm"));
 
   const keyStep = action.runs.steps.find(step => step.id === "pnpm");
   assert.deepEqual(keyStep.env, {
@@ -3217,7 +3225,7 @@ test("Zammad sidebar harness guard rejects skip and error-suppression directives
   assert.throws(() => assertRequiredZammadStep({ "continue-on-error": true }), /propagate failures/u);
 });
 
-test("Zammad compatibility gates CI and reuses the same job on the nightly schedule", async () => {
+test("Zammad compatibility gates CI and reuses the same job on the nightly schedule", async t => {
   const workflow = ".github/workflows/zammad-compatibility.yml";
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const nightly = parse(await read(".github/workflows/nightly-install.yml"));
@@ -3259,9 +3267,11 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   const steps = source.steps;
   const fetch = steps.findIndex(step => /^pnpm run zammad:fetch$/mu.test(step.run ?? ""));
   const install = steps.findIndex(step => step["working-directory"] === ".zammad-addon/tests/zammad-sidebar-component"
-    && step.run === "pnpm install --frozen-lockfile");
+    && step.run === 'bash "$GITHUB_WORKSPACE/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null\n'
+      + "COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile\n");
   const harness = steps.findIndex(step => runsFile(step.run ?? "", "tests/zammad-sidebar-component-harness.test.mjs"));
   assert(fetch >= 0 && fetch < install && install < harness);
+  assertRequiredZammadStep(steps[install]);
   assertRequiredZammadStep(steps[harness]);
   const manifest = JSON.parse(await read("infra/docker/full/zammad/typecheck-upstream.json"));
   const dockerfile = (await read("infra/docker/Dockerfile.zammad")).replaceAll("\r\n", "\n");
@@ -3270,8 +3280,40 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
     + manifest.revision + ":app/frontend /app/frontend/"));
   assert.match(dockerfile, /^FROM \$\{ZAMMAD_BASE_IMAGE\} AS zammad-base$/mu);
   assert.match(dockerfile, /^COPY --from=zammad-base \/opt\/zammad\/package\.json \/tmp\/zammad-package\.json$/mu);
-  assert.match(dockerfile, /require\("\/tmp\/zammad-package\.json"\)\.packageManager/u);
-  assert.match(dockerfile, /npm install --global "\$package_manager"/u);
+  assert.match(dockerfile, /^COPY --chown=1000:1000 --from=node-toolchain \/usr\/local\/share\/corepack \/usr\/local\/share\/corepack$/mu);
+  assert.match(dockerfile, /^ENV COREPACK_HOME=\/usr\/local\/share\/corepack COREPACK_ENABLE_NETWORK=0$/mu);
+  const bootstrap = dockerfile.match(/^RUN <<'PNPM'\n([\s\S]*?)\nPNPM$/mu)?.[1];
+  assert(bootstrap?.includes("/tmp/zammad-package.json"));
+  const script = `
+corepack() { printf '%s\\n' "$*"; }
+timeout() {
+  test "$1 $2" = '--kill-after=2s 20s'
+  shift 2
+  "$@"
+}
+pnpm() {
+  test "$COREPACK_ENABLE_NETWORK" = 0
+  printf '%s\\n' "$PNPM_VERSION"
+}
+` + bootstrap.replace("/tmp/zammad-package.json", '"$PIN_MANIFEST"');
+  const directory = await mkdtemp(join(tmpdir(), "zammad-toolchain-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const pinManifest = join(directory, "package.json").replaceAll("\\", "/");
+  const version = "11.21.0";
+  for (const packageManager of [undefined, "yarn@1.0.0", "pnpm@latest", "pnpm@11.21.0+sha512.00"]) {
+    await writeFile(pinManifest, JSON.stringify({ packageManager }));
+    const rejected = runWorkflowScript(script, { PIN_MANIFEST: pinManifest, PNPM_VERSION: version });
+    assert.equal(rejected.status, 1, rejected.stderr);
+    assert.equal(rejected.stdout, "", "Reject the upstream pin before invoking Corepack");
+    assert.match(rejected.stderr, /Zammad packageManager must pin a pnpm release/u);
+  }
+  const packageManager = `pnpm@${version}+sha512.${"a".repeat(128)}`;
+  await writeFile(pinManifest, JSON.stringify({ packageManager }));
+  for (const [reported, status] of [["11.21.1", 1], [version, 0]]) {
+    const result = runWorkflowScript(script, { PIN_MANIFEST: pinManifest, PNPM_VERSION: reported });
+    assert.equal(result.status, status, result.stderr);
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/u), ["enable", `install --global ${packageManager}`]);
+  }
   assert.match(dockerfile, /^FROM zammad-base AS package-source$/mu);
   const typecheck = dockerfile.split(/^RUN /mu).find(run => run.includes("pnpm lint:ts"));
   assert(dockerfile.includes("COPY --chown=1000:1000 --from=typecheck-source / /tmp/typecheck-upstream/"));

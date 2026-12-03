@@ -471,6 +471,8 @@ jobs:
           COMPARISON_TREE: main
           EXPECTED_COMPARISON_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          bash "$GITHUB_WORKSPACE/candidate/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null
+          export COREPACK_ENABLE_NETWORK=0
           pnpm install --frozen-lockfile --fetch-retries=2
           pnpm run zammad:package
           node "$GITHUB_WORKSPACE/candidate/scripts/compare-typescript.mjs" "$GITHUB_WORKSPACE/candidate/scripts/typescript-comparison"
@@ -493,7 +495,11 @@ jobs:
             sudo apt-get -o Acquire::Retries=2 update
             sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
           fi
-          (cd .zammad-addon && pnpm install --frozen-lockfile --fetch-retries=2)
+          (
+            cd .zammad-addon
+            bash ../.github/actions/ci-pnpm/bootstrap.sh >/dev/null
+            COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile --fetch-retries=2
+          )
           # The package script would rebuild these files with TypeScript 5.
           node scripts/test-unit.mjs
 
@@ -556,6 +562,12 @@ jobs:
       - name: Set up pnpm dependencies
         id: pnpm
         uses: ./.github/actions/ci-pnpm
+      - name: Verify the offline pnpm workspace cache
+        if: matrix.mode == 'lint'
+        env:
+          PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
+          COREPACK_ENABLE_NETWORK: '0'
+        run: bash tests/ci-pnpm-offline.test.sh
       - name: Install Ruby test prerequisites
         if: matrix.mode == 'unit' || matrix.mode == 'collection'
         run: |

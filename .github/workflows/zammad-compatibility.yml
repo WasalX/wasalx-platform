@@ -106,6 +106,8 @@ jobs:
       - *fetch-addon
       - name: Install pinned sidebar harness dependencies
         working-directory: .zammad-addon/tests/zammad-sidebar-component
-        run: pnpm install --frozen-lockfile
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null
+          COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile
       - name: Test the mounted Zammad sidebar
         run: node --test tests/zammad-sidebar-component-harness.test.mjs

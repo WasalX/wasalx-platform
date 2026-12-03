@@ -13,10 +13,22 @@ ADD https://github.com/ruby/ruby.git#366f5fdc00cbd2e7997e03b6654d10163ff19bad:ex
 FROM ${ZAMMAD_BASE_IMAGE} AS zammad-base
 
 FROM ${NODE_IMAGE} AS node-toolchain
+ENV COREPACK_HOME=/usr/local/share/corepack
 COPY --from=zammad-base /opt/zammad/package.json /tmp/zammad-package.json
-RUN package_manager="$(node -p 'require("/tmp/zammad-package.json").packageManager')" \
-    && npm install --global "$package_manager" \
-    && npm cache clean --force
+RUN <<'PNPM'
+set -eu
+package_manager=$(node -e '
+  const pin = require(process.argv[1]).packageManager;
+  if (typeof pin !== "string" || !/^pnpm@[0-9]+\.[0-9]+\.[0-9]+(?:\+sha(?:256\.[0-9a-f]{64}|512\.[0-9a-f]{128}))?$/.test(pin)) {
+    throw new Error("Zammad packageManager must pin a pnpm release");
+  }
+  process.stdout.write(pin);
+' /tmp/zammad-package.json)
+corepack enable
+timeout --kill-after=2s 20s corepack install --global "$package_manager"
+version=${package_manager#pnpm@}
+test "$(COREPACK_ENABLE_NETWORK=0 pnpm --version)" = "${version%%+*}"
+PNPM
 WORKDIR /src
 ADD https://github.com/WasalX/wasalx-zammad-addon.git#e644fbcfb5f84613fd8d33a8cb2cb054e4aad95f /src
 COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
@@ -29,6 +41,8 @@ USER 0:0
 RUN ruby -rresolv -e 'abort "Zammad base must provide resolv 0.7.2" unless Resolv::VERSION == "0.7.2"'
 COPY --from=node-toolchain /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=node-toolchain /usr/local/bin /usr/local/bin
+COPY --chown=1000:1000 --from=node-toolchain /usr/local/share/corepack /usr/local/share/corepack
+ENV COREPACK_HOME=/usr/local/share/corepack COREPACK_ENABLE_NETWORK=0
 COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/wasalx-0.5.100.zpm /tmp/wasalx.zpm
 
 COPY --chown=1000:1000 infra/docker/full/zammad/unpack-zpm.mjs /tmp/unpack-zpm.mjs
@@ -65,6 +79,7 @@ RUN rm -rf .pnpm-store
 USER 0:0
 RUN rm -rf \
       /usr/local/lib/node_modules \
+      /usr/local/share/corepack \
       /usr/local/bin/node \
       /usr/local/bin/npm \
       /usr/local/bin/npx \
