@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
 import { Pool } from "pg";
+import { assertSignedOperatorBoundary, assertSignedOperatorEmptyQueue } from "./support/signed-platform-operator-journeys.mjs";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
@@ -424,6 +425,9 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     }
 
     await assertSignedInvitationRevocation(t, resources, portalOrigin);
+
+    await assertSignedOperatorEmptyQueue(t, { resources, portalOrigin, signIn });
+    await assertSignedOperatorBoundary(t, { resources, portalOrigin, signIn });
 
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
   });
