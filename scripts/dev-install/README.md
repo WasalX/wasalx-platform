@@ -107,7 +107,10 @@ ports. Put the tunnel token in the env file as WASALX_DEV_TUNNEL_TOKEN, and
 nowhere else. The tunnel's remote routes target `portal:3000`,
 `control-api:3001` and `keycloak:8080`. The public webhook preflight waits for
 connector readiness and requires the control API's unknown-route response
-before WAHA starts.
+before WAHA starts. Its logs record the HTTP status and whether the response
+matched, or a fixed transport error class, for each attempt. Invitation-mailer
+health output names failed readiness checks. Capture both before rollback
+removes the containers.
 
 ### Published Compose model
 

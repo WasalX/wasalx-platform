@@ -51,11 +51,12 @@ ENV NODE_ENV=production
 ENV PORT=8085
 WORKDIR /app
 COPY --from=build --chown=65532:65532 /invitation-mailer/ ./
+COPY --chown=65532:65532 services/invitation-mailer/healthcheck.mjs ./
 ARG WASALX_CANDIDATE_SHA=unfrozen
 ARG WASALX_CANDIDATE_TREE=unfrozen
 LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
       io.wasalx.source.tree="${WASALX_CANDIDATE_TREE}"
 USER 65532:65532
 EXPOSE 8085
-HEALTHCHECK --interval=20s --timeout=45s --start-period=60s --retries=3 CMD ["node","-e","fetch('http://127.0.0.1:8085/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+HEALTHCHECK --interval=20s --timeout=45s --start-period=60s --retries=3 CMD ["node","/app/healthcheck.mjs"]
 ENTRYPOINT ["node","dist/bootstrap.js"]
