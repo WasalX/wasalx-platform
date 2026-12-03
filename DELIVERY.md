@@ -25,6 +25,8 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 
 ## Checks
 
+- The main-push Test coverage job publishes two job summaries and artifacts: a [static UI screen map](scripts/ui-coverage.mjs) and Node.js V8 line and branch coverage for the existing unit suite. The UI denominator is tracked app page routes. The map counts attributable Playwright visits by role and viewport, with no control or manual-walk inventory. Unit coverage measures loaded files under `app/` and `services/`, including service JavaScript compiled for the tests. The job is independent of publication and the merge gate. Its initial timeout uses the sum of the two full-unit shard p95s plus the usual margin until the job has its own timing sample.
+
 - The [Docker stack smoke preflight](scripts/test-docker-stack.sh) runs in Unit 1/2 for pull requests, merge groups and manual full CI. Docker Compose renders the DEV and smoke overlays. The smoke preflight checks PostgreSQL settings, host port isolation, the image catalog and synthetic cases for HTTP and stack verification. The [full nightly workflow](.github/workflows/nightly-install.yml) also builds the smoke images, starts a disposable stack and verifies its live responses, database and image identities.
 
 - The [ClamAV runtime workflow](.github/workflows/clamav-runtime.yml) runs on PRs when scanner inputs change. It uses the full-profile image and resource settings with a disposable mirror of signed databases. Two empty-volume starts and two daemon refreshes must validate their downloads and serve a clean scan. The job logs the loaded revisions, time to scan readiness, cgroup memory peaks, and OOM counters.

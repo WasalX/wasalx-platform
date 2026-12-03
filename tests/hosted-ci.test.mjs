@@ -343,7 +343,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const { jobs } = parse(await read(workflow));
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
-  assert.deepEqual(Object.keys(timing.jobs).sort(), Object.keys(jobs).sort());
+  assert.deepEqual(Object.keys(timing.jobs).sort(), Object.keys(jobs).filter(id => id !== "test-coverage").sort());
   const images = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
   const matrixLegs = {
@@ -463,6 +463,12 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   assert(observedZammadSeconds.every(seconds => Number.isSafeInteger(seconds) && seconds > 0));
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
   for (const [id, job] of Object.entries(jobs)) {
+    if (id === "test-coverage") {
+      // Until measured, bound the full instrumented suite using both full-unit shards.
+      const estimate = Object.values(timing.jobs["full-unit"].legs).reduce((total, leg) => total + leg.p95_minutes, 0);
+      assert.equal(job["timeout-minutes"], Math.ceil(estimate * 1.25), id);
+      continue;
+    }
     const record = timing.jobs[id];
     checkRunRange(record, id);
     const p95 = measuredP95(record, id);
@@ -2603,11 +2609,17 @@ test("Chromium refuses wrong checksums before extracting cached or downloaded ar
   }
 });
 
-test("main pushes only publish and seed caches", async () => {
+test("main pushes only publish, seed caches and report coverage", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
-  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache"]);
+  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache", "test-coverage"]);
+  const coverage = jobs["test-coverage"];
+  assert.equal(coverage.if, mainPush);
+  assert(!jobs["ci-gate"].needs.includes("test-coverage"));
+  assert(!jobs.publish.needs?.includes("test-coverage"));
+  assert.deepEqual(coverage.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"))
+    .map(step => step.with.name), ["ui-coverage", "unit-coverage"]);
   const toolSeed = jobs["seed-zammad-cache"];
   const infraRestore = toolSeed.steps.find(step => step.id === "infra-tool-cache");
   for (const id of ["checks", "infra-validate"]) {
