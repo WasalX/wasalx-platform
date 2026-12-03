@@ -54,12 +54,17 @@ export async function assertSignedUsageCsv(
     ...costDatabase,
     runtimeEvidence: syntheticMetaManagedRuntimeEvidence(),
   };
-  const fixture = await createMetaCostScenario(database, { rounding: "LINE" });
+  const previousRecipientScope = process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
+  let fixture;
   try {
+    // Match PostgreSQL integration for the fixture's in-process synthetic receipts.
+    process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = "*";
+    fixture = await createMetaCostScenario(database, { rounding: "LINE" });
     // Let the real retention worker redact aged content while its simulated assessment stays queryable.
-    const expired = await fixture.deliver({
-      createdAt: new Date(Date.now() - 31 * 86_400_000).toISOString(),
-    });
+    const expiredAt = new Date(Date.now() - 31 * 86_400_000).toISOString();
+    const from = expiredAt.slice(0, 10) + "T00:00:00.000Z";
+    const to = fixture.to;
+    const expired = await fixture.deliver({ createdAt: expiredAt });
     const kept = await fixture.deliver();
     await fixture.tx(fixture.app, fixture.tenantId, (client) =>
       client.query(
@@ -85,7 +90,7 @@ export async function assertSignedUsageCsv(
     const summary = await processor.process(job, job.lease);
     assert.notEqual(summary, "deferred");
     assert.equal(await privacy.complete(job, job.lease, summary), true);
-    const selection = await fixture.usage();
+    const selection = await fixture.usage(from, to);
     assert.equal(selection.selectedCount, 4);
     assert.equal(
       selection.rows.filter(
@@ -104,7 +109,7 @@ export async function assertSignedUsageCsv(
     let foreign;
     try {
       const effect = await other.deliver();
-      const otherSelection = await other.usage(fixture.from, fixture.to);
+      const otherSelection = await other.usage(from, to);
       assert(
         otherSelection.rows.some((row) => row.deliveryId === effect.job.id),
       );
@@ -186,12 +191,14 @@ export async function assertSignedUsageCsv(
             await expect(
               accounts.locator("option[value='" + other.accountId + "']"),
             ).toHaveCount(0);
-            await expect(
-              page.getByLabel(copy["cost.from"], { exact: true }),
-            ).toHaveValue(fixture.from.slice(0, 16));
+            const fromField = page.getByLabel(copy["cost.from"], {
+              exact: true,
+            });
+            await expect(fromField).toHaveValue(fixture.from.slice(0, 16));
             await expect(
               page.getByLabel(copy["cost.to"], { exact: true }),
-            ).toHaveValue(fixture.to.slice(0, 16));
+            ).toHaveValue(to.slice(0, 16));
+            await fromField.fill(from.slice(0, 16));
             await accounts.selectOption(fixture.accountId);
             const table = page.getByRole("table", {
               name: copy["cost.tableCaption"],
@@ -258,8 +265,8 @@ export async function assertSignedUsageCsv(
             );
             assert.equal(audit.rowCount, locale === "en" ? 1 : 2);
             assert.deepEqual(audit.rows.at(-1).new_value, {
-              from: fixture.from,
-              to: fixture.to,
+              from,
+              to,
               selectedCount: 4,
               selectedSha256: selection.selectedSha256,
             });
@@ -270,6 +277,11 @@ export async function assertSignedUsageCsv(
       );
     }
   } finally {
-    await fixture.close();
+    if (previousRecipientScope === undefined) {
+      delete process.env.WASALX_TEST_RECIPIENT_ALLOWLIST;
+    } else {
+      process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = previousRecipientScope;
+    }
+    await fixture?.close();
   }
 }
