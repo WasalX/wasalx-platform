@@ -17,10 +17,6 @@ concurrency:
 
 jobs:
   mirror:
-    concurrency:
-      group: wasalx-slot-09
-      cancel-in-progress: false
-      queue: max
     if: github.event_name == 'push' && github.repository == 'WasalX/wasalx-platform' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
