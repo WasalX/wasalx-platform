@@ -1294,7 +1294,7 @@ test("CI gates integration and infrastructure and runs portal integration files 
   assert(Object.hasOwn(on, "merge_group"));
   assert.deepEqual(on.push.branches, ["main"]);
   assert.equal(integration.needs, "changes");
-  assert.equal(integration.if, "${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.integration != 'false'))) }}");
+  assert.equal(integration.if, "${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.integration != 'false'))) }}");
   assert.deepEqual(portal.needs, ["changes", "portal-browser-build"]);
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
   assert.match(portal.if, /needs\.changes\.outputs\.integration != 'false'/u);
@@ -2181,13 +2181,15 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
 });
 
 test("CI gate requires each event's jobs and rejects unplanned skips, failures, and cancellations", async t => {
-  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const { jobs, on } = parse(await read(".github/workflows/ci.yml"));
+  assert.deepEqual(on.schedule, [{ cron: "43 18 * * *" }]);
+  assert.match(jobs["zammad-compatibility"].if, /github\.event_name != 'schedule'/u);
   const { "ci-gate": gate, checks } = jobs;
   const [{ run, env }] = gate.steps;
   const lint = checks.steps.find(step => step.name === "Lint");
   assert(gate.needs.includes("checks"));
   assert.equal(env.CHECKS, "${{ needs.checks.result }}");
-  assert.equal(checks.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+  assert.equal(checks.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule'");
   assert(checks.strategy.matrix.include.some(row => row.mode === "lint"));
   assert.equal(checks["continue-on-error"], undefined);
   assert.equal(lint.if, "matrix.mode == 'lint'");
@@ -2228,6 +2230,11 @@ ${lint.run}`, {});
   };
   const dispatch = { ...queue, EVENT: "workflow_dispatch", CHANGES: "skipped", CHECKS: "skipped", FULL_UNIT: "success",
     IMAGES: "skipped", INSTALLER_PORTAL_NEEDED: "", INSTALLER_PORTAL: "skipped", INFRA: "skipped", PRIVACY: "skipped" };
+
+  const scheduled = {
+    ...dispatch, EVENT: "schedule", CHECKS: "success", FULL_UNIT: "skipped",
+    INFRA: "success", ZAMMAD_COMPATIBILITY: "skipped",
+  };
 
   const operatorOnly = { ...pr, KEYCLOAK_IDENTITY_NEEDED: "false", KEYCLOAK_IDENTITY: "skipped" };
   const keycloakOnly = { ...unselected, KEYCLOAK_IDENTITY_NEEDED: "true", KEYCLOAK_IDENTITY: "success" };
@@ -2296,6 +2303,11 @@ ${lint.run}`, {});
       INSTALLER_PORTAL_NEEDED: "false", INSTALLER_PORTAL: "skipped",
       STORYBOOK_NEEDED: "false", STORYBOOK: "skipped", INFRA_NEEDED: "false", INFRA: "skipped",
     }, 0],
+    ["scheduled source suite", scheduled, {}, 0],
+    ["scheduled source suite with skipped checks", scheduled, { CHECKS: "skipped" }, 1],
+    ["scheduled source suite with failed infrastructure", scheduled, { INFRA: "failure" }, 1],
+    ["scheduled source suite with cancelled browser jobs", scheduled, { APPLICATION_E2E: "cancelled" }, 1],
+    ["scheduled source suite with failed Zammad compatibility", scheduled, { ZAMMAD_COMPATIBILITY: "failure" }, 1],
     ["manual dispatch", dispatch, {}, 0],
     ["manual dispatch with Storybook skipped", dispatch, { STORYBOOK: "skipped" }, 1],
     ["manual dispatch with skipped units", dispatch, { FULL_UNIT: "skipped" }, 1],
@@ -2940,7 +2952,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
   const [gateStep] = gate.steps;
   assert(!Object.hasOwn(jobs, "terraform-test"));
   assert.equal(job.needs, "changes");
-  assert.equal(job.if, "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false') }}");
+  assert.equal(job.if, "${{ !cancelled() && (github.event_name == 'schedule' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}");
   assert.deepEqual(job.permissions, { contents: "read" });
   assert.deepEqual(job.steps.slice(-3).map(({ run, if: condition }) => [run, condition]), [
     ["timeout --verbose --kill-after=2s 25s bash scripts/validate-infra.sh --prepare-tools-only", undefined],
@@ -3318,8 +3330,8 @@ test("source style checks additions, rename destinations, and modified Java", as
   const { env, jobs } = parse(await read(".github/workflows/ci.yml"));
   const step = jobs.checks.steps.find(step => step.name === "Check source style");
   assert.equal(step.if, "matrix.mode == 'lint'");
-  assert.equal(step.env.STYLE_BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}");
-  assert.equal(jobs.checks.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+  assert.equal(step.env.STYLE_BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || (github.event_name == 'schedule' && 'HEAD^') }}");
+  assert.equal(jobs.checks.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule'");
 
   const directory = await mkdtemp(join(tmpdir(), "source-style-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

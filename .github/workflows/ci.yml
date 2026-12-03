@@ -6,6 +6,8 @@ on:
   merge_group:
   push:
     branches: [main]
+  schedule:
+    - cron: '43 18 * * *'
   workflow_dispatch:
 
 permissions:
@@ -502,7 +504,7 @@ jobs:
       group: wasalx-slot-${{ fromJSON('["04","05","06","07","08"]')[strategy.job-index] || '08' }}
       cancel-in-progress: false
       queue: max
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule'
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.mode == 'unit' && 5 || 3 }}
@@ -611,7 +613,7 @@ jobs:
         shell: bash
         env:
           PIPX_HOME: &source-hook-pipx ${{ github.workspace }}/.git/source-hook-pipx
-          STYLE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+          STYLE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || (github.event_name == 'schedule' && 'HEAD^') }}
         run: |
           # Pre-commit installs environments before applying its file filters.
           {
@@ -843,7 +845,7 @@ jobs:
       queue: max
     needs: changes
     if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
+      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
       (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.integration != 'false'))) }}
     name: PostgreSQL ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
@@ -1184,8 +1186,9 @@ jobs:
       queue: max
     needs: changes
     if: >-
-      ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
-      (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false') }}
+      ${{ !cancelled() && (github.event_name == 'schedule' ||
+      ((github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+       (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     permissions:
@@ -1358,8 +1361,8 @@ jobs:
   zammad-compatibility:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' ||
-      needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}
+      ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' &&
+      (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}
     uses: ./.github/workflows/zammad-compatibility.yml
 
   ci-gate:
@@ -1420,21 +1423,25 @@ jobs:
             *) echo 'Keycloak identity browser tests did not pass.'; exit 1 ;;
           esac
           case "$EVENT:$PRIVACY" in
-            pull_request:success|merge_group:success|workflow_dispatch:skipped) ;;
+            pull_request:success|merge_group:success|workflow_dispatch:skipped|schedule:skipped) ;;
             *) echo 'Privacy scan did not pass.'; exit 1 ;;
           esac
           case "$EVENT:$ZAMMAD_NEEDED:$ZAMMAD_COMPATIBILITY" in
             *:*:success) ;;
+            schedule:*:skipped)
+              echo 'The nightly installer workflow runs Zammad compatibility.' >> "$GITHUB_STEP_SUMMARY" ;;
             pull_request:false:skipped|merge_group:false:skipped)
               echo 'Zammad compatibility skipped because its inputs did not change.' >> "$GITHUB_STEP_SUMMARY" ;;
             *) echo "::error::Zammad compatibility result: $ZAMMAD_COMPATIBILITY"; exit 1 ;;
           esac
-          if [[ "$EVENT" == workflow_dispatch ]]; then
-            test "$CHANGES:$CHECKS:$REVIEW:$IMAGES:$DEV_INSTALL:$INSTALLER_PORTAL" = skipped:skipped:skipped:skipped:skipped:skipped || exit 1
-            test "$FULL_UNIT" = success || exit 1
+          if [[ "$EVENT" == workflow_dispatch || "$EVENT" == schedule ]]; then
+            test "$CHANGES:$REVIEW:$IMAGES:$DEV_INSTALL:$INSTALLER_PORTAL" = skipped:skipped:skipped:skipped:skipped || exit 1
             test "$INTEGRATION:$PORTAL_INTEGRATION:$INTEGRATION_COVERAGE" = success:success:success || exit 1
-            test "$INFRA" = skipped || exit 1
-            echo "Event $EVENT ran both full unit shards. Infrastructure validation: $INFRA (skipped on manual dispatch)." >> "$GITHUB_STEP_SUMMARY"
+            case "$EVENT:$CHECKS:$FULL_UNIT:$INFRA" in
+              workflow_dispatch:skipped:success:skipped|schedule:success:skipped:success) ;;
+              *) echo 'The full CI lane was incomplete.'; exit 1 ;;
+            esac
+            echo "Event $EVENT ran both full unit shards. Infrastructure validation: $INFRA." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           test "$CHANGES:$CHECKS:$FULL_UNIT" = success:success:skipped || exit 1
