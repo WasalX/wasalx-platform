@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [browser, native]
+        part: [browser, native, upgrade]
     runs-on: ubuntu-24.04
     timeout-minutes: 31
     steps:

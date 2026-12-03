@@ -644,7 +644,40 @@
       "p95_minutes": 24.2,
       "legs": {
         "browser": { "runs": 34, "p95_minutes": 24.2 },
-        "native": { "runs": 37, "p95_minutes": 23.1167 }
+        "native": { "runs": 37, "p95_minutes": 23.1167, "basis": "Native legs before the upgrade rehearsal was split" },
+        "upgrade": {
+          "measured_at": "2026-12-03",
+          "basis": "Initial estimate from successful first-attempt native legs: job start through the upgrade/restore success marker plus hosted post-job cleanup. The shared cap still comes from the slower browser sample.",
+          "runs": 5,
+          "p95_minutes": 7.5333,
+          "samples": [
+            {
+              "run": 47110085118,
+              "job": 144266342493,
+              "seconds": 447
+            },
+            {
+              "run": 47113370133,
+              "job": 144277850968,
+              "seconds": 452
+            },
+            {
+              "run": 47128265000,
+              "job": 144330697260,
+              "seconds": 438
+            },
+            {
+              "run": 47131120143,
+              "job": 144349134707,
+              "seconds": 432
+            },
+            {
+              "run": 47132023150,
+              "job": 144349342870,
+              "seconds": 412
+            }
+          ]
+        }
       },
       "source_checks": {
         "runs": 68,
