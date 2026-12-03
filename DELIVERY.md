@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard v1.29.38.
+Follows engineering standard v1.29.43.
 
 WasalX Delivery owns this document, releases, deploys, rollback, and alerts. See [Test policy](#test-policy) for QA and CI ownership.
 
@@ -9,14 +9,15 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 ## Branching and merging
 
 - Open PRs from short-lived branches against trunk `main`. Merge, split, or close each PR within two days of its first push. Delete merged branches and branches with no PR after seven days without a push.
-- Workers push their own branches and open ready PRs under the project's agent identity, with auto-merge on (see the critical PR rule below). The queue squashes and requires every PR in a group to pass.
-- Critical changes get one independent full-diff review. The deciding reviewer posts a comment line `VERDICT: GO <sha>` or `VERDICT: NO_GO <sha>` through the project's GitHub App, with the full 40-character head SHA reviewed.
+- Workers push their own branches and open PRs under the project's agent identity. Start the PR watch in the same step as the push and act on each result in the turn it wakes. When a worker ends before the PR merges, the lead who started the worker takes over and starts the watch. Enable auto-merge when the rules below allow it.
+- Critical changes get one independent full-diff review. All other changes merge on required CI without review. The reviewer reports all findings together. Fix every finding and every other instance of the same defect in the affected scope before pushing again.
+- Record the review through the project's GitHub App as one `VERDICT: GO <sha>` or `VERDICT: NO_GO <sha>` comment line naming the full 40-character head SHA reviewed. Use GitHub's CI, merge and release records as evidence. Keep separate evidence for deploy-gate audit and build provenance.
 - On pull requests and in the merge queue, `ci-gate` reads the base commit's [critical-path configuration](.github/critical-paths.json) and verifier. For listed changes, the newest verdict from a configured identity must be a GO and every listed path in the PR diff must match at the PR head and the reviewed commit. The same reviewer re-checks a push that changes a listed file after a GO and any fix after a NO_GO, then posts a new verdict. After posting the verdict, the reviewer reruns the failed `ci-gate` job on the same head so it reads the new comment. Tests verify fixes for review findings.
 - If `main` moves after a PR run starts, push a new commit or update the PR branch so `ci-gate` runs with the current base SHA.
 - Every change to `package.json` needs a verdict, including dependency bumps. A lockfile-only update needs a review only if it falls in a critical class.
 - The App that opens and pushes PRs also posts verdicts, and the engineering standard's Reviews section sets out the upgrade to a dedicated reviewer App with `statuses: write` that posts [`review-verdict` commit statuses](https://docs.github.com/en/rest/commits/statuses#create-a-commit-status) on reviewed SHAs.
 - Use the manual exact-head GO check before enabling auto-merge on a PR that changes workflow files, including the initial gate installation. GitHub runs the proposed workflow YAML. Before a later push to one of these PRs, disable auto-merge and remove it from the queue if queued. For other PRs, required CI enforces verdicts on listed paths.
-- Update `main` only through the protected queue, which qualifies the exact combined tree. Never force-push or rewrite history.
+- GitHub's protected merge queue orders merges to `main` and squash-merges only after the exact combined tree passes. Lanes push and open PRs independently through the App. Keep pushes and PR creation free of a project publisher, inbox or admission lock. Never force-push or rewrite history.
 - Before enabling auto-merge in any project repo, read its `main` branch rules. If they require no check, never use `--auto`, because GitHub merges at once. Merge by hand only after the change's checks pass on its head.
 - Run agent pushes, PR operations, merges, reruns, and issue and board writes only through the project's reviewed GitHub App helper. Never print its installation token. For settings steps the App cannot perform, see "The owner: super-critical items only" in the private delivery-orchestration skill.
 
@@ -103,7 +104,9 @@ The daily Delivery check records each merge group's elapsed time from run creati
 
 ## Privacy checks
 
-Outside contributors run `python scripts/public-privacy.py` and rely on the [public privacy workflow](.github/workflows/privacy.yml) for hosted checks. Project agents also run the private check before every push on the diff, commits, branch name, PR title and body, and any public issue text. Require zero blocking findings and a finished scan. Report counts only.
+Outside contributors run `python scripts/public-privacy.py` and rely on the [public privacy workflow](.github/workflows/privacy.yml) for hosted checks. Private worktree setup must install Git's `pre-push` hook for each agent lane. Git invokes it on App-authenticated pushes. Each lane runs it independently in its own worktree, with a target under 9 seconds.
+
+The hook screens the outgoing commits, diff and branch names with the private deny check and runs the applicable fast checks using the same rules and file selection as [CI source checks](#source-checks). An incomplete or blocked check stops the push with a clear, redacted reason. Require a finished deny scan with zero blocking findings and report counts only. Screen PR titles, bodies and public issue text before sending them to GitHub.
 
 Run Git with `TZ=UTC` so every new commit carries `+0000` author and committer dates. The private pre-push check refuses commits with any other offset in either date.
 
@@ -142,6 +145,7 @@ The DEV runtime move ([#166](https://github.com/WasalX/wasalx-platform/issues/16
 - Stage an object-storage update by setting the service's `staged` reference in the [full Compose inventory](compose.full.yaml) to its configured fallback image at the new digest. After the PR merges, the [image mirror workflow](.github/workflows/mirror-images.yml) copies and verifies that digest. In a second PR, set the service's `image` to its WasalX mirror at the staged digest and clear `staged`. PR and merge-queue CI require a changed digest to be staged on the base and verify the active mirror anonymously.
 - Rename a mirror or retire an inventory row in the same PR as the corresponding CI script change, with a critical-path review.
 - A protected `main` push that touches a [mirror workflow trigger path](.github/workflows/mirror-images.yml) republishes deleted or broken mirrors. If a missing active mirror blocks CI, rerun a retained `main` mirror job for that digest.
+- Cut releases from qualified commits on `main`. Freeze scope at the cut. Only safety, privacy or data-loss fixes enter that release after the cut. Other changes go into the next release.
 - Publish one GitHub Release per release milestone. Cut immutable, annotated `vMAJOR.MINOR.PATCH-rc.N` and `vMAJOR.MINOR.PATCH` tags using the identity authorized by the release tag ruleset. Promote the same image digests across environments. PR builds never publish release images.
 - The App cannot create tags (ruleset release-tags-create). An org admin creates each release tag through an approved settings step, with the tagger set to tree-publisher[bot] and its no-reply address, never a personal identity. Deny-check the tag message first, verify the target commit, and read back the tagger and the peeled target before creating the ref.
 - Follow the [release criteria and nightly installer evidence rules](docs/release.md) for digest promotion, installer rehearsals, and stable release.
@@ -182,7 +186,7 @@ A passing deploy needs no backup, restore proof, full review list, or production
 
 ## Hotfixes
 
-Open an issue and follow the [merge rules](#branching-and-merging) for the PR to `main`. Cut an RC tag for the tested fix and validate it. Ship the stable fix through the [production deploy gate](#deploys).
+Use a release branch only for an urgent fix to an already released version. Open an issue and follow the [merge rules](#branching-and-merging) for the PR to `main`. Cut a new RC tag on the qualified `main` commit and validate it. Ship the stable fix through the [production deploy gate](#deploys) and delete the release branch after it ships.
 
 ## Security
 
@@ -220,7 +224,7 @@ WasalX Delivery records deviations. A deviation that relaxes a rule protecting s
 | --- | --- | --- |
 | CI/CD: CI privacy check on every push and in the queue | Hosted CI uses generic public patterns. The full deny list and commit identity checks stay in the private pre-push check. | 2026-12-14 |
 | CI/CD and Project definition files: Measure job durations and cap timeouts from p95 | The [timing sample](.github/ci-timings.json) covers every CI job and its matrix legs, including the main image publication matrix. The five-minute review gate covers two bounded shell API calls and ten verifier calls on the merge-queue path. Job caps reserve both artifact download attempts where needed. Zammad build jobs retain a separate cold-build allowance based on the 7.2.3 upgrade. Zammad publication has its own cap based on the measured main-push jobs. | 2026-12-14 |
-| CI/CD: Local pre-commit and pre-push hooks | Agents run the checks in their push workflow. | 2026-12-14 |
+| CI/CD: Local pre-commit and pre-push hooks | Until private setup installs the Git hook, agents run the deny check directly before pushing. Hosted CI runs the source checks. | 2026-12-14 |
 | CI/CD: Runner pickup under 5 s | The pickup interval includes matrix scheduling delays. The working target is 60 seconds. | 2026-12-10 |
 | CI/CD: Job setup under 15 s | Setup for PostgreSQL and platform operator jobs exceeds the target. | 2026-12-10 |
 | CI/CD: PR feedback for `ci.yml` (p50 < 1 min and p95 < 2 min) | Affected image builds, integration, Zammad compatibility and application browser jobs can extend the critical path. | 2026-12-10 |
