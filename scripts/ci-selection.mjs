@@ -4,7 +4,7 @@ import { join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const fullInput =
-  /(?:^\.github\/|^patches\/|^tests\/(?:fixtures|helpers|support)\/|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
+  /(?:^\.github\/|^patches\/|^scripts\/ci-selection(?:\.test)?\.mjs$|^tests\/(?:fixtures|helpers|support)\/|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
 const documentation = /^docs\/.*\.md$/u;
 const moduleExtensions = [
   "",
@@ -66,6 +66,7 @@ const runners = {
     "scripts/dev-install/test_dryrun.py",
   ],
 };
+const runnerFiles = new Set(Object.values(runners).flat());
 
 export function readPrDiff(cwd, base) {
   const git = (...args) =>
@@ -113,13 +114,20 @@ function dependencyGraph(tracked, cwd) {
     return readFileSync(path, "utf8");
   };
   const owned = new Map();
+  const sources = new Map();
+  const tests = new Set([...tracked].filter((file) => isSelectionTest(file)));
   for (const file of tracked) {
     if (/^(?:packages|services)\/[^/]+\/package\.json$/u.test(file)) {
       owned.set(JSON.parse(read(file)).name, posix.dirname(file));
     }
+    if (!fullInput.test(file) && /\.(?:py|rb)$/u.test(file)) {
+      const contents = read(file);
+      sources.set(file, contents);
+      if (isSelectionTest(file, contents)) tests.add(file);
+    }
   }
   const dependencies = new Map();
-  const tests = new Set([...tracked].filter((file) => isSelectionTest(file)));
+  const runnerInputs = new Map();
   const directories = new Map();
   for (const file of tracked) {
     for (
@@ -132,19 +140,31 @@ function dependencyGraph(tracked, cwd) {
     }
   }
   for (const file of tracked) {
-    if (
-      !/\.(?:[cm]?[jt]sx?|py|rb|sh|css|[jt]oml|json|ya?ml|hcl)$|(?:^|\/)Dockerfile(?:\.|$)/u.test(
-        file,
-      )
-    )
-      continue;
-    const edges = new Set();
-    dependencies.set(file, edges);
-    const contents = read(file);
-    if (/\.(?:py|rb)$/u.test(file) && isSelectionTest(file, contents))
-      tests.add(file);
+    const runner = runnerFiles.has(file);
+    const terminal = fullInput.test(file);
+    const dockerfile = /(?:^|\/)Dockerfile(?:\.|$)/u.test(file);
+    const source = /\.(?:[cm]?[jt]sx?|py|rb|sh|css|[jt]oml|json|ya?ml|hcl)$/u.test(file);
+    if ((terminal && !runner) || (!source && !dockerfile)) continue;
+
+    // A runner declaration can seed a lane without passing reach to other lanes.
+    const entryInputs = new Set();
+    const edges = terminal ? entryInputs : new Set();
+    if (!terminal) dependencies.set(file, edges);
+    if (runner) runnerInputs.set(file, entryInputs);
+    let contents = sources.get(file) ?? read(file);
+    if (file.startsWith(".github/workflows/")) {
+      const scripts = tracked.has("package.json") ? JSON.parse(read("package.json")).scripts : {};
+      contents = [...contents.matchAll(/^([ ]+)(?:- )?run: +([^\r\n]+)(?:\r?\n((?:\1 +[^\r\n]+\r?\n)*))?/gmu)]
+        .map(([, , command, block]) => {
+          const script = /^pnpm run (\S+)$/u.exec(command)?.[1];
+          if (script) return scripts?.[script] ?? command;
+          return /^[|>]/u.test(command) ? block : command;
+        })
+        .join("\n");
+    }
     const tokens = new Set(contents.match(/[@.\w/\-[\]]+/gu));
-    const testDir = /\btestDir:\s*["']\.\/([^"']+)["']/u.exec(contents)?.[1];
+    const testDir = runner && /^playwright\./u.test(file) &&
+      /\btestDir:\s*["']\.\/([^"']+)["']/u.exec(contents)?.[1];
     if (testDir) {
       for (const candidate of tracked) {
         if (
@@ -153,8 +173,44 @@ function dependencyGraph(tracked, cwd) {
           (!contents.includes("testMatch:") ||
             tokens.has(posix.basename(candidate)))
         )
-          edges.add(candidate);
+          entryInputs.add(candidate);
       }
+    }
+    const imports = new Set();
+    for (const [, reference] of contents.matchAll(/^\s*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?!type\s)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu))
+      imports.add(reference);
+    for (const [, reference] of contents.matchAll(/\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu))
+      imports.add(reference);
+    const commands = new Set();
+    if (runner) {
+      for (const [, reference] of contents.matchAll(/(?:\b(?:ruby|python3?|bash)\s+|--test(?:\s+|["'],\s*))["']?([.\w/-]+\.[\w.]+)/gu))
+        commands.add(reference);
+      for (const [, directory] of contents.matchAll(/-chdir=([.\w/-]+) test\b/gu)) {
+        for (const input of directories.get(`${directory}/tests`) ?? [])
+          if (/\.tftest\.(?:hcl|json)$/u.test(input)) entryInputs.add(input);
+      }
+      if (dockerfile) {
+        for (const [, source, target] of contents.matchAll(/^COPY (?:--\S+ )*(\S+) (\S+)\r?$/gmu)) {
+          if (commands.has(target)) commands.add(source);
+          if (source.endsWith("/") && target.endsWith("/")) {
+            for (const token of tokens) {
+              if (!token.startsWith(target)) continue;
+              const input = source + token.slice(target.length);
+              if (tests.has(input)) entryInputs.add(input);
+            }
+          }
+        }
+      }
+    }
+    // The visual spec delegates each browser journey to a child Node process.
+    if (tests.has(file) && contents.includes("spawn(process.execPath, [script]")) {
+      for (const token of tokens)
+        if (token.endsWith("-browser.mjs")) imports.add(token);
+    }
+    // The native compatibility harness loads these scripts before executing them in Rails.
+    if (tests.has(file) && contents.includes("...railsIntegrationRunner")) {
+      for (const [, reference] of contents.matchAll(/\breadFile\(join\(process\.cwd\(\), ["'](tests\/[^"']+\.rb)["']/gu))
+        imports.add(reference);
     }
     for (const token of tokens) {
       const workspace = /^(?<name>@[^/]+\/[^/]+)/u.exec(token)?.groups.name;
@@ -162,9 +218,11 @@ function dependencyGraph(tracked, cwd) {
       if (!token.includes("/") && !token.includes(".")) continue;
       const local = posix.join(posix.dirname(file), token);
       const path = token.startsWith("@/") ? token.slice(2) : token;
-      if (token.endsWith("/") && !token.startsWith("/")) {
-        for (const input of directories.get(path.slice(0, -1)) ?? [])
-          edges.add(input);
+      if (runner && !dockerfile && token.endsWith("/") && !token.startsWith("/")) {
+        for (const directory of new Set([local, path])) {
+          for (const input of directories.get(directory.replace(/\/$/u, "")) ?? [])
+            if (!tests.has(input)) entryInputs.add(input);
+        }
       }
       if (path.startsWith("/")) {
         for (const entry of ["route.ts", "page.tsx", "layout.tsx"]) {
@@ -184,16 +242,18 @@ function dependencyGraph(tracked, cwd) {
         ])) {
           for (const extension of moduleExtensions) {
             const target = candidate + extension;
-            if (tracked.has(target)) edges.add(target);
+            if (!tracked.has(target)) continue;
+            if (!tests.has(target) || imports.has(token)) edges.add(target);
+            if (tests.has(target) && commands.has(token)) entryInputs.add(target);
           }
         }
       }
     }
   }
-  return { dependencies, owned, tests };
+  return { dependencies, runnerInputs, owned, tests };
 }
 
-function reach(seeds, dependencies, owned, tracked) {
+function reach(seeds, dependencies, owned, tracked, tests) {
   const reached = new Set(seeds);
   const directories = new Set(owned.values());
   for (const file of reached) {
@@ -201,7 +261,7 @@ function reach(seeds, dependencies, owned, tracked) {
       reached.add(dependency);
     if (directories.has(file)) {
       for (const input of tracked)
-        if (input.startsWith(`${file}/`)) reached.add(input);
+        if (input.startsWith(`${file}/`) && !tests.has(input)) reached.add(input);
     }
   }
   return reached;
@@ -220,14 +280,20 @@ export function planSelection(event, base, cwd = process.cwd()) {
         return full(`shared or structural input changed (${file})`);
       }
     }
-    const { dependencies, owned, tests } = dependencyGraph(tracked, cwd);
+    const { dependencies, runnerInputs, owned, tests } = dependencyGraph(tracked, cwd);
     const jobInputs = Object.fromEntries(
       Object.entries(runners).map(([job, seeds]) => [
         job,
-        reach(seeds, dependencies, owned, tracked),
+        reach(
+          seeds.flatMap((seed) => [seed, ...(runnerInputs.get(seed) ?? [])]),
+          dependencies,
+          owned,
+          tracked,
+          tests,
+        ),
       ]),
     );
-    const checkInputs = reach(tests, dependencies, owned, tracked);
+    const checkInputs = reach(tests, dependencies, owned, tracked, tests);
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(
