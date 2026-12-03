@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles } from "../scripts/hosted-ci.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
-import { jobSlots, mergeGroupReplay } from "../scripts/ci-slot-replay.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
 import { reportTimingsWithQuarantine, validateQuarantine } from "../scripts/hosted-ci-timing-reporter.mjs";
@@ -27,109 +26,37 @@ const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
 
-test("portal integration uses the GitHub runner queue while other CI jobs keep their slots", async () => {
+test("runner jobs use GitHub's runner queue", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
-  const owners = new Map();
-  const workflows = new Map(await Promise.all(files.map(async file => [file, parse(await read(join(directory, file)))])));
-  for (const [file, workflow] of workflows) {
-    for (const [id, job] of Object.entries(workflow.jobs)) {
+  const resourceLocks = new Set([
+    "ci.yml:publish",
+    "main-image-aliases.yml:aliases",
+    "nightly-install.yml:nightly-guard",
+  ]);
+
+  for (const file of files) {
+    const { jobs } = parse(await read(join(directory, file)));
+    for (const [id, job] of Object.entries(jobs)) {
       const name = file + ":" + id;
-      if (job.uses || file === "deploy.yml" || file === "release.yml") {
-        if (name !== "ci.yml:publish") assert.equal(job.concurrency, undefined, name + " must leave CI slots free");
-        if (job.uses) assert.equal(job["runs-on"], undefined, name);
-        continue;
+      if (job.uses) {
+        assert.equal(job["runs-on"], undefined, name);
+      } else {
+        assert(job["runs-on"], name + " must be a runner job or a reusable workflow caller");
       }
-      assert(job["runs-on"], name + " must be a runner job or a reusable workflow caller");
-      if (name === "ci.yml:portal-integration") {
-        assert.equal(job.concurrency, undefined, name + " uses the GitHub runner queue");
-        continue;
-      }
-      assert(job.concurrency, name + " must have a job-level slot");
-      const { queue, "cancel-in-progress": cancel } = job.concurrency;
-      assert.equal(queue, "max", name);
-      assert.equal(cancel, false, name);
-      const assigned = jobSlots(job);
-      assert(assigned.length, name + " must use a fixed slot or a bounded matrix slot list");
-      for (const slot of new Set(assigned)) {
-        assert.match(slot, /^(?:wasalx-slot-(?:0[1-9]|1[01])|release-main)$/u, name + " uses out-of-range slot " + slot);
-        owners.set(slot, [...(owners.get(slot) ?? []), name]);
-      }
+      if (resourceLocks.has(name)) continue;
+      assert.equal(job.concurrency, undefined, name + " must use GitHub's runner queue");
     }
-  }
-  assert.equal(owners.size, 12);
-  const { compatibility } = workflows.get("zammad-compatibility.yml").jobs;
-  assert.deepEqual(compatibility.strategy.matrix, { part: ["browser", "native"] });
-  assert.deepEqual(jobSlots(compatibility).slice(0, 2), ["wasalx-slot-10", "wasalx-slot-11"]);
-  for (const slot of ["wasalx-slot-10", "wasalx-slot-11"]) {
-    assert.deepEqual(owners.get(slot), ["zammad-compatibility.yml:compatibility"]);
-  }
-  assert.deepEqual(jobSlots(workflows.get("ci.yml").jobs["ci-gate"]), ["wasalx-slot-01"]);
-  for (const owner of owners.get("wasalx-slot-01")) {
-    if (owner === "ci.yml:ci-gate") continue;
-    const [file, job] = owner.split(":");
-    assert.equal(workflows.get(file).jobs[job]["timeout-minutes"], 1, owner + " shares the short gate slot");
   }
 });
 
-test("CodeQL languages use five existing platform slots", async () => {
+test("CodeQL covers all configured languages within its measured budget", async () => {
   const { jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
   assert.deepEqual(analyze.strategy.matrix.language, [
     "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
   ]);
-  assert.deepEqual(jobSlots(analyze), [
-    "wasalx-slot-05", "wasalx-slot-06", "wasalx-slot-09", "wasalx-slot-07", "wasalx-slot-08", "wasalx-slot-08",
-  ]);
   const { codeql } = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(analyze["timeout-minutes"], Math.ceil(codeql.p95_minutes * 1.25));
-});
-
-test("the historical unsplit portal sample replays within the 60-minute queue deadline", () => {
-  const { run, portalLayout, runnerSeconds, gates: [one, two] } = mergeGroupReplay();
-  assert.equal(portalLayout, "historical-unsplit");
-  assert.deepEqual([one.length, two.length], [1, 2]);
-  assert.equal(runnerSeconds, 10640);
-  assert(one[0] > 0 && one[0] < 3600, "Depth 1 ci-gate finishes after " + one[0] + " seconds");
-  assert(one[0] <= Math.max(...two));
-  assert(Math.max(...two) < 3600, "ci-gate finishes after " + Math.max(...two) + " seconds");
-  console.log("Merge-group slot replay", JSON.stringify({ run, portalLayout, depth1Seconds: one, depth2Seconds: two }));
-});
-
-test("a current merge-group replay rejects a missing portal leg or prerequisite", async () => {
-  const sample = { ...JSON.parse(await read("tests/fixtures/merge-group-slot-timings.json")), event: "merge_group" };
-  assert.throws(() => mergeGroupReplay([1], sample), /requires observed tenant and platform portal legs/u);
-  for (const omitted of ["changes", "portal-browser-build"]) {
-    const incomplete = { ...sample, jobs: sample.jobs.filter(([key]) => key !== omitted) };
-    assert.throws(() => mergeGroupReplay([1], incomplete), { message: "Missing portal prerequisite: " + omitted });
-  }
-});
-
-test("current merge-group samples report portal completion with or without every PostgreSQL shard", () => {
-  const sample = {
-    run: 1,
-    event: "merge_group",
-    jobs: [
-      ["changes", 0, 0, 5, 1],
-      ["portal-browser-build", 0, 8, 10, 2],
-      ["integration", 0, 5, 4, 3],
-      ["integration", 1, 5, 4, 4],
-      ["integration", 2, 5, 40, 5],
-      ["integration", 3, 5, 9, 6],
-      ["portal-integration", 0, 20, 6, 7],
-      ["portal-integration", 1, 45, 20, 8],
-      ["ci-gate", 0, 67, 2, 9],
-    ],
-  };
-  const result = { run: 1, portalLayout: "current-split", portalCompletionSeconds: [[65]] };
-  const missingPostgresShard = sample.jobs.filter(([key, index]) => key !== "integration" || index !== 2);
-  assert.deepEqual(mergeGroupReplay([1], { ...sample, jobs: missingPostgresShard }), result);
-  assert.deepEqual(mergeGroupReplay([1], sample), result);
-
-  const portalOnly = sample.jobs.filter(([key]) => key !== "integration" && key !== "ci-gate");
-  assert.deepEqual(mergeGroupReplay([1, 2], { ...sample, jobs: portalOnly }), {
-    ...result,
-    portalCompletionSeconds: [[65], [65, 75]],
-  });
 });
 
 test("workflow concurrency supersedes only runs of the same pull request", async () => {
@@ -572,8 +499,29 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       assert([setup_seconds, estimated_shard_seconds].every(seconds => Number.isSafeInteger(seconds) && seconds > 0), id);
       const coldUnitSeconds = setup_seconds + estimated_shard_seconds;
       const unitLimit = Math.max(limit, Math.ceil((coldUnitSeconds / 60) * 1.25));
-      assert.equal(job["timeout-minutes"], "${{ matrix.mode == 'unit' && " + unitLimit + " || " + limit + " }}",
-        `Unit shard cap must cover the ${coldUnitSeconds}s cold-install estimate with margin`);
+      const coldLint = record.lint_cold_install;
+      measuredP95(coldLint, "checks/Lint cold install");
+      const lintTails = coldLint.samples.map(sample => sample.seconds - sample.pnpm_setup_seconds).sort((a, b) => a - b);
+      assert(lintTails.every(seconds => Number.isSafeInteger(seconds) && seconds > 0), "Lint setup and tail must be timed");
+      const coldLintSeconds = lintTails[Math.ceil(lintTails.length * 0.95) - 1] + record.unit_cold_install.pnpm_setup_seconds;
+      const lintLimit = Math.max(limit, Math.ceil((coldLintSeconds / 60) * 1.25));
+      assert.equal(job["timeout-minutes"], "${{ matrix.mode == 'unit' && " + unitLimit +
+        " || matrix.mode == 'lint' && " + lintLimit + " || " + limit + " }}",
+        `Unit and Lint caps must cover the ${coldUnitSeconds}s and ${coldLintSeconds}s cold-install estimates with margin`);
+      continue;
+    }
+    if (id === "dev-install-dryrun") {
+      const dryrun = await read("scripts/dev-install/test_dryrun.py");
+      const inspect = Number(dryrun.match(/^IMAGE_CHECK_TIMEOUT = (\d+)$/mu)?.[1]);
+      const pull = Number(dryrun.match(/^REGISTRY_PULL_TIMEOUT = (\d+)$/mu)?.[1]);
+      const backoff = dryrun.match(/^REGISTRY_PULL_BACKOFF = \((\d+(?:, \d+)*)\)$/mu)?.[1].split(", ").map(Number);
+      const { preflight_p95_seconds, sandbox_step_p95_seconds } = record.registry_retry_sample;
+      assert(backoff?.length && [inspect, pull, preflight_p95_seconds, sandbox_step_p95_seconds]
+        .every(seconds => Number.isSafeInteger(seconds) && seconds > 0), "Dry-run phases need bounded registry and measured runtime budgets");
+      const registrySeconds = inspect + pull * (backoff.length + 1) + backoff.reduce((total, seconds) => total + seconds, 0);
+      const dryrunLimit = Math.ceil((registrySeconds + 1.25 * (preflight_p95_seconds + sandbox_step_p95_seconds)) / 60);
+      assert.equal(job["timeout-minutes"], Math.max(limit, dryrunLimit),
+        "The dry-run cap must cover all registry attempts and measured sandbox work");
       continue;
     }
     if (id === "installer-portal") {
@@ -764,6 +712,7 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
     push: { tags: ["v*-rc.*"] },
   });
   assert.deepEqual(jobs["nightly-guard"].permissions, { actions: "read" });
+  assert.deepEqual(jobs["nightly-guard"].concurrency, { group: "nightly-install-admission", queue: "max" });
   for (const name of ["nightly-install", "frozen-disk-qemu", "zammad-compatibility", "docker-smoke"]) {
     assert.equal(jobs[name].needs, "nightly-guard", name);
     assert.match(jobs[name].if, /!cancelled\(\) && needs\.nightly-guard\.outputs\.skip != 'true'/u, name);
@@ -1244,6 +1193,7 @@ test("workflow lint requires verified tools, both embedded diagnostics, and clea
   assert(job.steps.indexOf(prepare) < job.steps.indexOf(step));
   assert.equal(prepare.if, undefined);
   assert.equal(prepare["continue-on-error"], undefined);
+  assert.equal(prepare.env.DOWNLOAD_BUDGET, "30s");
 
   const directory = await mkdtemp(join(tmpdir(), "ci-workflow-lint-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -1275,26 +1225,35 @@ test("workflow lint requires verified tools, both embedded diagnostics, and clea
   const sha256 = createHash("sha256").update(release).digest("hex");
   const mocks = String.raw`
 bash() {
+  if [[ "$1" == "$FETCH_HELPER" ]]; then
+    command bash "$@"
+    return
+  fi
   [[ "$1" == scripts/release/fetch-verified-asset.sh && "$2" == --cache && "$3" == https://* && "$5" =~ ^[a-f0-9]{64}$ ]] || exit 99
   shift
   command bash "$FETCH_HELPER" "$@"
 }
 export -f bash
 curl() {
-  local output
-  local url
+  local output url expired_url="$CHECKSUM_URL"
   for url; do :; done
   if [[ "$DISABLE_NETWORK" == 1 || "$url" == "$FAIL_DOWNLOAD" ]]; then return 7; fi
-  if [[ "$url" == "$ACTIONLINT_URL" && "$ASSET_618" != none ]]; then
+  if [[ -z "$expired_url" ]]; then expired_url="$ACTIONLINT_URL"; fi
+  if [[ "$url" == "$expired_url" && "$ASSET_618" != none ]]; then
     printf 'attempt\n' >> "$RUNNER_TEMP/asset-attempts"
     if [[ "$ASSET_618" == always || $(wc -l < "$RUNNER_TEMP/asset-attempts") == 1 ]]; then
       printf 618
       return 22
     fi
+    [[ " $* " == *" --header Cache-Control: no-cache "* ]] || return 98
   fi
   while [[ "$1" != --output ]]; do shift; done
   output=$2
-  printf '%s' "$RELEASE_CONTENTS" > "$output"
+  if [[ "$url" == "$CHECKSUM_URL" ]]; then
+    printf '%s  tool.tar.gz\n' "$ACTIONLINT_SHA256" > "$output"
+  else
+    printf '%s' "$RELEASE_CONTENTS" > "$output"
+  fi
 }
 sleep() { [[ "$*" == 2 ]]; }
 export -f curl sleep
@@ -1345,7 +1304,8 @@ python3() {
       ACTIONLINT_SHA256: sha256, SHELLCHECK_SHA256: sha256, PYFLAKES_SHA256: sha256,
       RELEASE_CONTENTS: release,
       DOWNLOAD_BUDGET: "30s",
-      FAIL_DOWNLOAD: "", DISABLE_NETWORK: "0", ASSET_618: "none", ACTIONLINT_VERSION: "1.17.1", SHELLCHECK_VERSION: "0.11.0", PYFLAKES_VERSION: "3.4.0",
+      FAIL_DOWNLOAD: "", DISABLE_NETWORK: "0", ASSET_618: "none", CHECKSUM_URL: "",
+      ACTIONLINT_VERSION: "1.17.1", SHELLCHECK_VERSION: "0.11.0", PYFLAKES_VERSION: "3.4.0",
       MISSING: "", FIXTURE_STATUS: "1", REAL_STATUS: "0",
       ...overrides,
     }, directory);
@@ -1356,6 +1316,71 @@ python3() {
       assert.equal((await readFile(join(directory, "asset-attempts"), "utf8")).trim().split("\n").length, 2, name);
     }
   }
+
+  const validator = await read("scripts/validate-infra.sh");
+  const prepareArchive = validator.match(/^prepare_pinned_archive\(\) \{\r?\n[^]*?^\}/mu)?.[0];
+  assert.ok(prepareArchive, "missing infrastructure archive preparer");
+  for (const [expiry, expected] of [["once", 0], ["always", 1]]) {
+    const cache = join(directory, "infra-cache-" + expiry);
+    const tools = join(directory, "infra-tools-" + expiry);
+    await mkdir(cache);
+    await mkdir(tools);
+    await rm(join(directory, "asset-attempts"), { force: true });
+    const result = runWorkflowScript(mocks + `
+source "$FETCH_HELPER"
+${prepareArchive}
+prepare_pinned_archive "$ARCHIVE_URL" "$CHECKSUM_URL" tool.tar.gz "$ACTIONLINT_SHA256"
+`, {
+      ACTIONLINT_SHA256: sha256, RELEASE_CONTENTS: release, ASSET_618: expiry,
+      DISABLE_NETWORK: "0", FAIL_DOWNLOAD: "", BIN_MIRROR_BASE: "",
+      ARCHIVE_URL: "https://example.test/tool.tar.gz",
+      CHECKSUM_URL: "https://example.test/tool.tar.gz.sha256",
+      RUNNER_TEMP: directory.replaceAll("\\", "/"),
+      FETCH_HELPER: helper.replaceAll("\\", "/"),
+      workspace_root: repository.replaceAll("\\", "/").replace(/\/$/u, ""),
+      CACHE_DIR: cache.replaceAll("\\", "/"),
+      TOOLS_DIR: tools.replaceAll("\\", "/"),
+    }, directory);
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, result.stdout + result.stderr);
+    assert.equal(await readFile(join(directory, "asset-attempts"), "utf8"), "attempt\nattempt\n");
+    if (expected === 0) {
+      assert.equal(await readFile(join(cache, "tool.tar.gz.sha256"), "utf8"), sha256 + "  tool.tar.gz\n");
+      assert.equal(await readFile(join(tools, "tool.tar.gz"), "utf8"), release);
+    } else {
+      assert.match(result.stderr, /could not download upstream checksum/u);
+      assert.deepEqual(await readdir(cache), []);
+      assert.deepEqual(await readdir(tools), []);
+    }
+  }
+});
+
+test("local Docker smoke stages configurator inputs from the working tree", async t => {
+  const smoke = await read("scripts/test-docker-stack.sh");
+  const staging = smoke.match(/^ {2}if \[\[ "\$\{GITHUB_ACTIONS:-\}" == true \]\]; then\r?\n[\s\S]*?^ {2}fi$/mu)?.[0];
+  assert.ok(staging, "missing configurator staging branches");
+  const directory = await mkdtemp(join(tmpdir(), "wasalx-configurator-context-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const context = join(directory, "context");
+  await mkdir(context);
+  const git = (...args) => execFileSync("git", args, { cwd: directory, windowsHide: true });
+  git("init", "--quiet");
+  await writeFile(join(directory, "tracked"), "index");
+  await writeFile(join(directory, "deleted"), "index");
+  await writeFile(join(directory, ".gitignore"), "ignored\ncontext/\n");
+  git("add", "tracked", "deleted", ".gitignore");
+  await writeFile(join(directory, "tracked"), "working tree");
+  await writeFile(join(directory, "new source"), "untracked");
+  await writeFile(join(directory, "ignored"), "excluded");
+  await rm(join(directory, "deleted"));
+  const result = runWorkflowScript(staging, {
+    GITHUB_ACTIONS: "", configurator_context: context.replaceAll("\\", "/"),
+  }, directory);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual((await readdir(context)).sort(), [".gitignore", "new source", "tracked"]);
+  assert.equal(await readFile(join(context, "tracked"), "utf8"), "working tree");
+  assert.equal(await readFile(join(context, "new source"), "utf8"), "untracked");
 });
 
 test("CI gates integration and infrastructure and isolates the signed portal suites", async () => {
@@ -1889,6 +1914,13 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     "set -euo pipefail",
     'test "$1" = api',
     "shift",
+    'if [[ -n "$REVIEW_RETRY_ENDPOINT" && ( "${!#}" == "$REVIEW_RETRY_ENDPOINT" || "$1" == "$REVIEW_RETRY_ENDPOINT" ) ]]; then',
+    '  printf "attempt\\n" >> "$REVIEW_FIXTURE.attempts"',
+    '  if [[ "$REVIEW_RETRY_MODE" == always || $(wc -l < "$REVIEW_FIXTURE.attempts") == 1 ]]; then',
+    '    printf "partial response\\n"',
+    '    exit 124',
+    '  fi',
+    'fi',
     'if [[ "$1" == graphql ]]; then',
     '  endpoint="graphql:${!#}"',
     'elif [[ "${2:-}" == --jq ]]; then',
@@ -1899,6 +1931,8 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     'fi',
     'jq -er --arg key "$endpoint" \'.[$key]\' "$REVIEW_FIXTURE"',
   ].join("\n"), { mode: 0o755 });
+
+  await writeFile(join(directory, "sleep"), '#!/usr/bin/env bash\n[[ "$*" == 1 ]]\n', { mode: 0o755 });
 
   const [base, head, reviewed, candidate, headTree, reviewedTree, blob, otherBlob] =
     Array.from("abcdef01", char => char.repeat(40));
@@ -1927,6 +1961,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     files = [changed], comments = [[go]], current = [file(blob)], earlier = current,
     queue = false, badRef = false, staleEntry = false, failure, override = {}, expected,
     liveBase = base, liveBranch = "main", liveHead = head, body = "",
+    retryEndpoint = "", retryMode = "once",
   }) => {
     const number = queue ? 205 : 104;
     const ref = queue
@@ -1960,15 +1995,21 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     if (failure === "commit") delete responses[origin + "/git/commits/" + reviewed];
     if (failure === "snapshot") responses[pull].changed_files += 1;
     await writeFile(fixture, JSON.stringify(responses));
+    await writeFile(fixture + ".attempts", "");
     await writeFile(eventPath, JSON.stringify(queue ? { merge_group: group } : { pull_request: pr }));
     const result = runWorkflowScript(step.run, {
       PATH: directory + ":" + process.env.PATH, REVIEW_FIXTURE: fixture, RUNNER_TEMP: directory,
       REVIEW_BASE: base, GITHUB_REPOSITORY: repo, GITHUB_REF: ref, GITHUB_SHA: candidate,
+      REVIEW_RETRY_ENDPOINT: retryEndpoint, REVIEW_RETRY_MODE: retryMode,
       GITHUB_EVENT_NAME: queue ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: eventPath,
     }, directory);
     assert.ifError(result.error);
     assert.equal(result.status, expected instanceof RegExp ? 1 : expected ?? 0, result.stdout + result.stderr);
     if (expected instanceof RegExp) assert.match(result.stderr, expected);
+    if (retryEndpoint) {
+      assert.equal(await readFile(fixture + ".attempts", "utf8"), "attempt\nattempt\n");
+      assert.match(result.stderr, /Review API read failed \(exit 124/u);
+    }
     return result.stdout;
   };
 
@@ -2018,6 +2059,11 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const retryConfig = "playwright.application.config.ts";
   const cases = [
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
+    ["base policy directory read recovers after one timeout", { retryEndpoint: baseDirectory }],
+    ["base verifier download recovers after one timeout", { retryEndpoint: origin + "/contents/.github/critical-review.py?ref=" + base }],
+    ["base policy directory read fails closed after both attempts", { retryEndpoint: baseDirectory, retryMode: "always", expected: 124 }],
+    ["verifier API read recovers after one timeout", { retryEndpoint: origin + "/pulls/104/files?per_page=100" }],
+    ["verifier API read fails closed after both attempts", { retryEndpoint: origin + "/pulls/104/files?per_page=100", retryMode: "always", expected: apiError }],
     ["webhook ingress change missing a verdict", { comments: [], expected: missing }],
     ["Zammad internal ticket context change missing a verdict", {
       files: [{ filename: "services/control-api/src/zammad-internal.controller.ts", status: "modified" }],
@@ -2563,6 +2609,8 @@ test("main pushes only publish and seed caches", async () => {
   const { jobs: zammad } = parse(await read(".github/workflows/zammad-compatibility.yml"));
   assert(zammad.compatibility.steps.some(step => step.uses === imageAction && !step.with));
   const { runs: { steps: imageSteps } } = parse(await read(".github/actions/zammad-compat-image/action.yml"));
+  const restore = imageSteps.find(step => step.id === "layers");
+  assert.match(restore.with.key, /'public\/fonts\/\*\*'/u);
   const save = imageSteps.find(step => step.uses?.startsWith("actions/cache/save@"));
   assert.match(save.if, /inputs\.seed == 'true'.*github\.event_name == 'push'.*refs\/heads\/main/u);
   const build = imageSteps.find(step => step.name === "Build the full-profile Zammad image");
@@ -2791,7 +2839,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.deepEqual(publish.concurrency, { group: "release-${{ github.sha }}", "cancel-in-progress": false });
   assert.equal(branch.publish.strategy["max-parallel"], 21);
   assert.equal(branch.manifest.needs, "publish");
-  assert.deepEqual(branch.manifest.concurrency, { group: "wasalx-slot-03", "cancel-in-progress": false, queue: "max" });
+  assert.equal(branch.manifest.concurrency, undefined);
   assert.equal(branch.aliases, undefined);
 
   const directory = await mkdtemp(join(tmpdir(), "wasalx-ci-image-results-"));
