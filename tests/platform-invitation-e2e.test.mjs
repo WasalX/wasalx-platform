@@ -4,6 +4,7 @@ import { assertSignedInvitationBrowserJourneys } from "./support/slice-three-inv
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
+import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
 import { Pool } from "pg";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
@@ -431,6 +432,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     }
 
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
+    await assertSignedSupportJourneys(t, resources, portalOrigin);
   });
 });
 
