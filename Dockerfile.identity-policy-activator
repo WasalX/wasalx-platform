@@ -19,7 +19,8 @@ COPY packages/observability/package.json ./packages/observability/package.json
 COPY packages/core/package.json ./packages/core/package.json
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
-    pnpm install --frozen-lockfile --prefer-offline
+    printf '\nallowUnusedPatches: true\n' >> pnpm-workspace.yaml \
+    && pnpm install --frozen-lockfile --prefer-offline
 
 FROM dependencies AS build
 COPY services/identity-policy-activator ./services/identity-policy-activator

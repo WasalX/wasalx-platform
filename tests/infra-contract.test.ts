@@ -901,6 +901,7 @@ test("workspace configurator uses the root lockfile and repository-pinned pnpm",
   assert.match(dockerfile, /corepack install --global "\$package_manager"/u);
   assert.match(dockerfile, /test "\$\(pnpm --version\)" = "\$\{package_manager#pnpm@\}"/u);
   assert.match(dockerfile, /^COPY pnpm-lock\.yaml pnpm-workspace\.yaml \.\/$/mu);
+  assert.ok(dockerfile.includes("printf '\\nallowUnusedPatches: true\\n' >> /workspace/pnpm-workspace.yaml"));
   assert.doesNotMatch(dockerfile, /^COPY (?:\S+ )*package\.json (?:\.\/|\/workspace(?:\/package\.json|\/)?)[ \t]*$/mu);
   assert.match(
     dockerfile,
@@ -1402,6 +1403,7 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
     assert.equal(dependencyStage, dependencyStages[0]);
     assert.match(dependencyStage, /^COPY package\.json .*\nRUN corepack enable && corepack install$/mu);
     assert.match(dependencyStage, /pnpm install --frozen-lockfile --prefer-offline/);
+    assert.ok(dependencyStage.includes("printf '\\nallowUnusedPatches: true\\n' >> pnpm-workspace.yaml"));
     assert.match(dependencyStage, /sharing=locked/);
     assert.match(
       dependencyStage,
@@ -1464,6 +1466,9 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
   const workspace = await read("pnpm-workspace.yaml");
   assert.match(workspace, /allowBuilds:/);
   assert.match(workspace, /^ {2}'vinext>image-size': 2\.0\.3$/m);
+  assert.doesNotMatch(workspace, /^allowUnusedPatches:/mu);
+  const provider = await read("Dockerfile.workspace-provider");
+  assert.ok(provider.includes("printf '\\nallowUnusedPatches: true\\n' >> pnpm-workspace.yaml"));
 });
 
 test("Docker smoke may reuse only a complete, explicitly verified local image set", async () => {

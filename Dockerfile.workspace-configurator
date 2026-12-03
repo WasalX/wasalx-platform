@@ -19,7 +19,8 @@ RUN corepack enable \
     && test "$(pnpm --version)" = "${package_manager#pnpm@}"
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
-    pnpm install --frozen-lockfile --prefer-offline --filter @wasalx/workspace-configurator...
+    printf '\nallowUnusedPatches: true\n' >> /workspace/pnpm-workspace.yaml \
+    && pnpm install --frozen-lockfile --prefer-offline --filter @wasalx/workspace-configurator...
 
 FROM dependencies AS build
 COPY tsconfig.json /workspace/tsconfig.json

@@ -19,7 +19,8 @@ COPY packages/observability/package.json ./packages/observability/package.json
 COPY packages/core/package.json ./packages/core/package.json
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
-    pnpm install --frozen-lockfile --prefer-offline
+    printf '\nallowUnusedPatches: true\n' >> pnpm-workspace.yaml \
+    && pnpm install --frozen-lockfile --prefer-offline
 
 FROM dependencies AS observability-build
 COPY packages/observability ./packages/observability
@@ -43,6 +44,10 @@ COPY public ./public
 COPY worker ./worker
 COPY hosting.json ./hosting.json
 COPY cloudflare-env.d.ts next-env.d.ts next.config.ts vite.config.ts ./
+COPY scripts/verify-braces-patch.mjs ./scripts/verify-braces-patch.mjs
+COPY tests/bundled-editor-security.test.mjs ./tests/bundled-editor-security.test.mjs
+RUN node --input-type=module -e "import { verifyBracesPatch } from './scripts/verify-braces-patch.mjs'; await verifyBracesPatch()" \
+    && node --test tests/bundled-editor-security.test.mjs
 ARG PUBLIC_CONTACT_EMAIL=
 RUN pnpm build
 

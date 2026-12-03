@@ -14,7 +14,8 @@ COPY services/workspace-provider/package.json ./services/workspace-provider/pack
 COPY packages/observability/package.json ./packages/observability/package.json
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
-    pnpm install --frozen-lockfile --prefer-offline --filter @wasalx/workspace-provider...
+    printf '\nallowUnusedPatches: true\n' >> pnpm-workspace.yaml \
+    && pnpm install --frozen-lockfile --prefer-offline --filter @wasalx/workspace-provider...
 
 FROM dependencies AS build
 COPY services/workspace-provider ./services/workspace-provider
