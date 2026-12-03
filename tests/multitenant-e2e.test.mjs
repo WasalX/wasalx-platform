@@ -16,9 +16,11 @@ import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
 import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
+import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
+import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
@@ -115,6 +117,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     const workspacesA = await context.request.get(`${portalOrigin}/api/workspaces`);
     assert.equal(workspacesA.status(), 200);
     assert.equal(workspacesA.headers()["cache-control"], "private, no-store");
+    await assertWorkspacePicker(t, resources.browser, context, portalOrigin, tenantA, tenantB);
 
     await page.setViewportSize({width:390,height:844});
     await page.getByRole("button",{name:"Menu"}).click();
@@ -204,6 +207,8 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedTeamBrowserJourneys(t, resources, portalOrigin, tenantA, "30000000-0000-4000-8000-000000000003");
     await assertSliceFourWorkflowWrites(t, resources, portalOrigin);
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
+    await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
+      (page, action) => waitForApplication(page, resources, action));
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
   } catch (error) {
