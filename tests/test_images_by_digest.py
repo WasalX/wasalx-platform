@@ -14,6 +14,7 @@ import shlex
 import sys
 import tarfile
 import tempfile
+from threading import Event
 import textwrap
 import unittest
 from unittest.mock import patch
@@ -832,6 +833,33 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         self.assertEqual(sleep.call_args_list, [mock.call(10), mock.call(20)])
         self.assertEqual(logs.getvalue().count("Transient registry transport failure"), 2)
 
+    def test_build_progress_is_visible_before_the_command_times_out(self):
+        command = ("docker", "buildx", "build")
+        line = "#7 [build 3/4] RUN compile\n"
+        visible = Event()
+
+        class ProgressLog(io.StringIO):
+            def flush(self):
+                if self.getvalue() == line:
+                    visible.set()
+
+        def timed_out(args, *, check, stdout, stderr, timeout):
+            self.assertEqual(args, command)
+            self.assertTrue(check)
+            self.assertIsNone(stdout)
+            stderr.write(line.encode())
+            stderr.flush()
+            self.assertTrue(visible.wait(5), "progress must flush while the command is still running")
+            raise subprocess.TimeoutExpired(args, timeout)
+
+        with (patch.object(subprocess, "run", side_effect=timed_out),
+              redirect_stderr(ProgressLog()) as logs,
+              self.assertRaises(subprocess.TimeoutExpired) as raised):
+            images.registry_output(*command, timeout=20, delays=(), capture_stdout=False, stream_stderr=True)
+        self.assertEqual(raised.exception.timeout, 20)
+        self.assertEqual(raised.exception.stderr, line.encode())
+        self.assertEqual(logs.getvalue(), line)
+
     def test_registry_retry_shares_its_budget_across_attempts_and_backoff(self):
         command = ("cosign", "sign", "image")
         failure = subprocess.CalledProcessError(
@@ -921,7 +949,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                                   f"#19 ERROR: {command}"
                                   "  | case \"$output\" in *'checksum mismatch'*) exit 1 ;;\n"
                                   f"ERROR: failed to solve: {command}")
-                        raise subprocess.CalledProcessError(1, args, stderr=stderr.encode())
+                        kwargs["stderr"].write(stderr.encode())
+                        raise subprocess.CalledProcessError(1, args)
                 return subprocess.CompletedProcess(args, 0)
 
             with (self.subTest(cause=cause, recovered=recovered), tempfile.TemporaryDirectory() as directory,
