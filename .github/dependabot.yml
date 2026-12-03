@@ -109,12 +109,9 @@ updates:
         versions: [">=2.21.0"]
       # Upgrade with the promtool pin in scripts/validate-infra.sh and the infra contract test.
       - dependency-name: "prom/prometheus"
-      # Stage object-storage pins in the full Compose inventory before activation. See DELIVERY.md.
-      - dependency-name: "minio/minio"
-      - dependency-name: "minio/mc"
       # Refresh the provider contract in tests/fixtures/waha/installed-contract.json with each upgrade.
       - dependency-name: "devlikeapro/waha"
-      # WasalX manages its own local and build image tags.
+      # WasalX manages its own images, including object-storage mirrors staged in full Compose.
       - dependency-name: "wasalx/*"
     groups:
       docker-compose-version-updates:
