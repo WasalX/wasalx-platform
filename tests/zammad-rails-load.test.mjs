@@ -124,11 +124,12 @@ test("Zammad verifies the architecture-specific OpenSSL APK before offline insta
   assert.match(dockerfile, /x86_64\) sha256=[a-f0-9]{64}/u);
   assert.match(dockerfile, /aarch64\) sha256=[a-f0-9]{64}/u);
   assert.match(dockerfile, /apk_name="openssl-dev-\$\{OPENSSL_VERSION\}\.apk"/u);
-  const fetch = dockerfile.indexOf('--output "/tmp/$apk_name" "https://apk.cgr.dev/chainguard/$apk_arch/$apk_name"');
-  const verify = dockerfile.indexOf("sha256sum --check --strict", fetch);
-  const install = dockerfile.indexOf('apk --no-network add --no-cache "/tmp/$apk_name"', verify);
-  assert.ok(fetch > 0 && verify > fetch && install > verify, "only install the verified local APK");
-  assert.doesNotMatch(dockerfile, /apk[^\n]*(?:--allow-untrusted|add --no-cache ['"]openssl-dev=)/u);
+  assert.match(dockerfile, /for apk_entry in APKINDEX\.tar\.gz "\$apk_name"; do/u);
+  const fetch = dockerfile.indexOf('--output "$apk_repository/$apk_arch/$apk_entry" "https://apk.cgr.dev/chainguard/$apk_arch/$apk_entry"');
+  const verify = dockerfile.indexOf('"$apk_repository/$apk_arch/$apk_name" | sha256sum --check --strict', fetch);
+  const install = dockerfile.indexOf('apk --no-network --repositories-file /dev/null --repository "$apk_repository" add --no-cache "openssl-dev=${OPENSSL_VERSION}"', verify);
+  assert.ok(fetch > 0 && verify > fetch && install > verify, "install the pinned package by version through the signed local index");
+  assert.doesNotMatch(dockerfile, /--allow-untrusted|apk add --no-cache ['"]openssl-dev=/u);
 });
 
 test("the Zammad runtime image serves the platform's Arabic font and its licence for the add-on panel", async () => {

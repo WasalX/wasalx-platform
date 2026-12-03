@@ -84,7 +84,7 @@ COPY --chown=1000:1000 --from=package-build /etc/nginx /etc/nginx
 RUN chown -R 1000:1000 /var/lib/nginx
 # Zammad removes the default gemspec but leaves the Ruby OpenSSL wrapper and extension.
 COPY --from=ruby-openssl-source / /tmp/ruby-openssl/
-# Keep the large header package separate from the live APK index transaction.
+# Chainguard signs the index. Install through that index to authenticate the unsigned APK.
 RUN apk_arch="$(apk --print-arch)" \
     && case "$apk_arch" in \
          x86_64) sha256=3deb90dbac72ce2e55a115a390f2d3ab919133331d1dc6d17488f8dbb42658be ;; \
@@ -92,12 +92,17 @@ RUN apk_arch="$(apk --print-arch)" \
          *) printf 'Unsupported OpenSSL APK architecture: %s\n' "$apk_arch" >&2; exit 1 ;; \
        esac \
     && apk_name="openssl-dev-${OPENSSL_VERSION}.apk" \
-    && curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-         --connect-timeout 5 --max-time 15 --retry 1 --retry-max-time 15 \
-         --output "/tmp/$apk_name" "https://apk.cgr.dev/chainguard/$apk_arch/$apk_name" \
-    && printf '%s  %s\n' "$sha256" "/tmp/$apk_name" | sha256sum --check --strict \
-    && apk --no-network add --no-cache "/tmp/$apk_name" \
-    && rm "/tmp/$apk_name" \
+    && apk_repository="$(mktemp -d)" \
+    && mkdir "$apk_repository/$apk_arch" \
+    && for apk_entry in APKINDEX.tar.gz "$apk_name"; do \
+         curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+           --connect-timeout 5 --max-time 15 --retry 1 --retry-max-time 15 \
+           --output "$apk_repository/$apk_arch/$apk_entry" "https://apk.cgr.dev/chainguard/$apk_arch/$apk_entry" \
+           || exit 1; \
+       done \
+    && printf '%s  %s\n' "$sha256" "$apk_repository/$apk_arch/$apk_name" | sha256sum --check --strict \
+    && apk --no-network --repositories-file /dev/null --repository "$apk_repository" add --no-cache "openssl-dev=${OPENSSL_VERSION}" \
+    && rm -r "$apk_repository" \
     && ruby_archdir="$(ruby -rrbconfig -e 'print RbConfig::CONFIG.fetch("archdir")')" \
     && test -f "${ruby_archdir}/openssl.so" \
     && cd /tmp/ruby-openssl \
