@@ -157,12 +157,12 @@ export class QuarantineController{
   @Requires("review:write")
   async reprocess(@Req()request:AuthenticatedRequest,@Param("id")id:string,@Headers("idempotency-key")key:string|undefined,@Body()body:ActionBody){
     validId(id);const idempotencyKey=validKey(key);const expectedVersion=validVersion(body.expectedVersion);
-    const ruleId=typeof body.ruleId==="string"&&UUID.test(body.ruleId)?body.ruleId:"";
+    const submittedRuleId=typeof body.ruleId==="string"&&UUID.test(body.ruleId)?body.ruleId:"";
     const reference=cleanReference(body.normalizedReference);
-    if(!ruleId)throw new BadRequestException("An active rule is required");
-    const digest=(reviewId:string)=>hashRequest({action:"REPROCESS",reviewId,expectedVersion,ruleId,reference});
-    const legacyHash=digest(id);id=id.toLowerCase();
-    const requestHash=digest(id);
+    if(!submittedRuleId)throw new BadRequestException("An active rule is required");
+    const digest=(reviewId:string,ruleId:string)=>hashRequest({action:"REPROCESS",reviewId,expectedVersion,ruleId,reference});
+    const legacyHash=digest(id,submittedRuleId);id=id.toLowerCase();const ruleId=submittedRuleId.toLowerCase();
+    const requestHash=digest(id,ruleId);
     const result=await this.database.withTenant(request.principal.tenantId,async client=>{
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`privacy:${request.principal.tenantId}`]);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`review:${request.principal.tenantId}:${idempotencyKey}`]);
