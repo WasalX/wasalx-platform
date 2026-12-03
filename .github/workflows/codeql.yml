@@ -16,10 +16,6 @@ concurrency:
 
 jobs:
   analyze:
-    concurrency:
-      group: wasalx-slot-${{ fromJSON('["05","06","09","07","08"]')[strategy.job-index] || '08' }}
-      cancel-in-progress: false
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions:
