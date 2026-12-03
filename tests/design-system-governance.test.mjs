@@ -496,3 +496,25 @@ test("Client routing keeps code fields left-to-right, fields at the field height
   assert.match(globals, /\.routing-editor-grid label>small\{[^}]*font-size:var\(--wx-font-size-1\)/u, "field notes use the 12 px minimum");
   assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
 });
+
+test("dialogs stay within 520 px, form fields keep the control height and settings fieldsets draw no border (issue 1037)", async () => {
+  const globals = await read("app/globals.css");
+  const files = (await readdir(new URL("app/", root))).filter((name) => name.endsWith(".tsx"));
+  const sources = await Promise.all(files.map((name) => read(`app/${name}`)));
+  const dialogs = new Set(sources.flatMap((source) => [...source.matchAll(/className="modal ([\w-]+)/gu)].map((match) => match[1])));
+  // The rules governance view is a two-pane version history and diff editor, not a Dialog.
+  dialogs.delete("rule-governance-dialog");
+  assert.ok(dialogs.has("team-dialog"));
+  for (const name of dialogs) {
+    for (const [, width] of globals.matchAll(new RegExp(`\\.${name}\\{width:min\\((\\d+)px`, "gu"))) assert.ok(Number(width) <= 520, `.${name} is ${width} px wide, past the 520 px Dialog width`);
+  }
+  const fields = "input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select";
+  assert.ok(globals.includes(`:where(.modal,.settings-form,.meta-group-form,.meta-credential-grid) :where(${fields}){block-size:var(--wx-control-height)}`), "dialog and settings fields share one fixed-height rule, so Arabic line height cannot grow them");
+  const fieldset = globals.match(/\.settings-form > fieldset \{([^}]*)\}/u)?.[1] ?? "";
+  assert.match(fieldset, /border: 0;/u, "settings fieldsets draw no browser border for the legend to cut into");
+  const settingsFields = globals.match(/\.settings-form > fieldset > label > :is\(input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\), select, textarea\) \{([^}]*)\}/u)?.[1] ?? "";
+  assert.match(settingsFields, /padding: var\(--wx-space-2\) var\(--wx-space-3\);/u, "settings fields leave room for text inside the control height");
+  const teams = sources[files.indexOf("SupportTeams.tsx")];
+  assert.match(teams, /className=\{`panel-heading \$\{styles\.accessHeading\}`\}><div><h3 id="team-grants-heading">/u, "Member access uses the panel heading pattern");
+  assert.match(globals, /\.panel-heading :is\(h2,h3\) \{/u, "panel headings share one title size");
+});
