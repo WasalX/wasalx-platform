@@ -503,10 +503,8 @@ export function registerTeamActionJourneys(
         exact: true,
       }).click();
       const alert = invite.getByRole("alert");
-      // Issue 1037: the English copy names the field in running text.
-      await expect(alert).toContainText(
-        locale === "en" ? "Check the email address and try again." : t("tenant.team.invite.email"),
-      );
+      // Issue 1037: the copy names the field in running text.
+      await expect(alert).toContainText(t("tenant.team.errors.email"));
       await expect(email).toHaveAttribute("aria-invalid", "true");
       await expect(email).toHaveAttribute("aria-describedby", "invite-member-error");
       await expectDangerField(email);
@@ -627,9 +625,7 @@ export function registerTeamActionJourneys(
         await role.selectOption("unknown_role");
       }
       await send.click();
-      await expect(dialog.getByRole("alert")).toContainText(
-        field === "email" ? t("tenant.team.invite.email") : t("tenant.team.invite.role"),
-      );
+      await expect(dialog.getByRole("alert")).toContainText(t(`tenant.team.errors.${field}`));
       const rejected = field === "email" ? email : role;
       await expect(rejected).toHaveAttribute("aria-invalid", "true");
       await expect(rejected).toHaveAttribute(
