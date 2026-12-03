@@ -52,6 +52,7 @@ test("runner jobs use GitHub's runner queue", async () => {
 
 test("CodeQL covers all configured languages within its measured budget", async () => {
   const { jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
+  assert.equal(analyze.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 2 || 5 }}");
   assert.deepEqual(analyze.strategy.matrix.language, [
     "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
   ]);
@@ -62,8 +63,10 @@ test("CodeQL covers all configured languages within its measured budget", async 
 test("workflow concurrency supersedes only runs of the same pull request", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  const pullRequestWorkflows = [];
   for (const file of files) {
-    const { concurrency } = parse(await read(join(directory, file)));
+    const { on, concurrency } = parse(await read(join(directory, file)));
+    if (Object.hasOwn(on, "pull_request")) pullRequestWorkflows.push(file);
     if (file === "privacy.yml") {
       assert.deepEqual(concurrency, { group: "privacy-${{ github.run_id }}", "cancel-in-progress": false });
       continue;
@@ -79,6 +82,7 @@ test("workflow concurrency supersedes only runs of the same pull request", async
       "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
     }, file);
   }
+  assert.deepEqual(pullRequestWorkflows.sort(), ["ci.yml", "clamav-runtime.yml", "codeql.yml", "privacy.yml"]);
 });
 
 function runsFile(text, file, option) {
@@ -1366,7 +1370,11 @@ test("CI gates integration and infrastructure and runs portal integration files 
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
   assert.match(portal.if, /needs\.changes\.outputs\.integration != 'false'/u);
   assert.equal(coverage.needs, "integration");
-  assert.deepEqual(integration.strategy, { "fail-fast": false, matrix: { shard: [1, 2, 3, 4] } });
+  assert.deepEqual(integration.strategy, {
+    "fail-fast": false,
+    "max-parallel": "${{ github.event_name == 'pull_request' && 2 || 4 }}",
+    matrix: { shard: [1, 2, 3, 4] },
+  });
   assert.match(integration.services.postgres.options, /--tmpfs /u);
   assert(coverage.steps.some(step => runsFile(step.run ?? "", "scripts/postgres-scenario-registry.mjs")));
   assert(integration.steps.some(step => runsFile(step.run ?? "", "scripts/test-postgres-integration.mjs", "--shard")));
@@ -1488,6 +1496,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.equal(jobs.changes.outputs["application-e2e"], "${{ steps.application-e2e.outputs.needed }}");
   assert.match(application.if, /needs\.changes\.outputs\.application-e2e != 'false'/u);
   assert.deepEqual(application.needs, ["changes", "portal-browser-build"]);
+  assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 4 || 12 }}");
   assert.deepEqual(application.strategy.matrix.locale, ["en", "ar"]);
   assert.deepEqual(application.strategy.matrix.suite, [
     { roles: "tenant_owner", owner_part: "desktop" }, { roles: "tenant_owner", owner_part: "mobile-tablet" },
@@ -2276,6 +2285,7 @@ test("CI gate requires each event's jobs and rejects unplanned skips, failures, 
   assert(gate.needs.includes("checks"));
   assert.equal(env.CHECKS, "${{ needs.checks.result }}");
   assert.equal(checks.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 3 || 5 }}");
   assert(checks.strategy.matrix.include.some(row => row.mode === "lint"));
   assert.equal(checks["continue-on-error"], undefined);
   assert.equal(lint.if, "matrix.mode == 'lint'");
@@ -2741,7 +2751,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(images.if, "${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.outputs.images == 'true' }}");
   assert.equal(prImages.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' }}");
   assert.equal(images.strategy["max-parallel"], 21);
-  assert.deepEqual(prImages.strategy, { ...images.strategy, "max-parallel": 8 });
+  assert.deepEqual(prImages.strategy, { ...images.strategy, "max-parallel": "${{ github.event_name == 'pull_request' && 2 || 21 }}" });
   assert.equal(prImages.steps, images.steps);
   const imageBuilder = images.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   const publisherBuilder = branch.publish.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));

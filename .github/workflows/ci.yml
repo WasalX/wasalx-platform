@@ -480,7 +480,7 @@ jobs:
     timeout-minutes: ${{ matrix.mode == 'unit' && 5 || matrix.mode == 'lint' && 5 || 3 }}
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: ${{ github.event_name == 'pull_request' && 3 || 5 }}
       matrix:
         include:
           - {name: Lint, mode: lint}
@@ -808,6 +808,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 4 }}
       matrix:
         shard: [1, 2, 3, 4]
     services:
@@ -965,6 +966,7 @@ jobs:
     env: *ci-chromium-env
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 4 || 12 }}
       matrix:
         locale: [en, ar]
         suite:
@@ -1204,7 +1206,7 @@ jobs:
     timeout-minutes: ${{ matrix.image == 'zammad' && 7 || 5 }}
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 21 }}
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     steps: *image-steps
 
