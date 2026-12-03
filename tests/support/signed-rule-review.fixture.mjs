@@ -322,10 +322,10 @@ export async function assertSignedReviewLinkDenied(
     }
   } finally {
     await readTenant((client) =>
-      client.query("DELETE FROM quarantine_records WHERE tenant_id=$1 AND id=$2", [
-        tenantId,
-        reviewId,
-      ]),
+      client.query(
+        "DELETE FROM quarantine_records WHERE tenant_id=$1 AND id=$2",
+        [tenantId, reviewId],
+      ),
     );
   }
 }
