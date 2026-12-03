@@ -70,7 +70,7 @@ export async function verifyMetaRoutingEffects(f){
    const list=await connections.list(request);
    assert.equal(list.find(row=>row.id===connectionId).meta_routing_configuration_ready,true);
    const previous=await configuration.configuration(request,connectionId);
-   const result=await configuration.declare(request,"A"+connectionId.slice(1),randomUUID(),{expectedSessionId:sessionId,expectedVersion:previous.configurationVersion,fallback:'HOLD'});
+   const result=await configuration.declare(request,connectionId.toUpperCase(),randomUUID(),{expectedSessionId:sessionId,expectedVersion:previous.configurationVersion,fallback:'HOLD'});
    assert.deepEqual((await c.query("SELECT target_id FROM audit_events WHERE tenant_id=$1 AND action='meta.routing.declared' AND request_id=$2",[tenantId,request.id])).rows,
     [{target_id:connectionId}],"Meta routing declaration stores the canonical connection ID");
    assert.equal(result.configurationVersion,previous.configurationVersion+1);assert.equal(result.readiness,'REVIEW_REQUIRED');
