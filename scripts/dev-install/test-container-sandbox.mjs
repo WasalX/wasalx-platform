@@ -122,18 +122,53 @@ test("published DEV services declare limits and health checks", () => {
     oneShotServiceNames(model, Object.keys(model.services)),
     oneShots,
   );
-  for (const [name, service] of Object.entries(model.services)) {
-    const cpus = Number(service.cpus);
-    assert.ok(cpus > 0 && cpus <= 2, name + " needs a CPU limit up to 2");
-    if (oneShots.includes(name)) continue;
+  const gaps = {
+    healthcheck: [],
+    cgroup: [],
+    memory: [],
+    cpu: [],
+    nonLoopbackBind: [],
+    publishedPort: [],
+  };
+  const services = Object.entries(model.services);
+  for (const [name, service] of services) {
     const [mode, command] = service.healthcheck?.test ?? [];
-    assert.ok(
-      !service.healthcheck?.disable &&
-        (mode === "CMD" || mode === "CMD-SHELL") &&
-        command?.trim(),
-      name + " needs an enabled Compose health check",
-    );
+    if (
+      service.healthcheck?.disable ||
+      (mode !== "CMD" && mode !== "CMD-SHELL") ||
+      !command?.trim()
+    )
+      gaps.healthcheck.push(name);
+    if (
+      service.cgroup_parent !==
+      "${WASALX_DEV_CGROUP_PARENT:?Required DEV setting}"
+    )
+      gaps.cgroup.push(name);
+    if (!Number.isSafeInteger(service.mem_limit) || service.mem_limit <= 0)
+      gaps.memory.push(name);
+    const cpus = Number(service.cpus);
+    if (!(cpus > 0 && cpus <= 2)) gaps.cpu.push(name);
+    const ports = service.ports ?? [];
+    if (ports.some((port) => port.host_ip !== "127.0.0.1"))
+      gaps.nonLoopbackBind.push(name);
+    if (ports.length) gaps.publishedPort.push(name);
   }
+  console.log(
+    "DEV sandbox services:",
+    services.length,
+    JSON.stringify(
+      Object.fromEntries(
+        Object.entries(gaps).map(([kind, names]) => [kind, names.length]),
+      ),
+    ),
+  );
+  assert.ok(services.length > 0);
+  assert.deepEqual(gaps.healthcheck, [], "missing enabled health checks");
+  assert.deepEqual(gaps.cgroup, [], "missing configured cgroup parents");
+  assert.deepEqual(gaps.memory, [], "missing memory limits");
+  assert.deepEqual(gaps.cpu, [], "missing CPU limits up to 2");
+  assert.deepEqual(gaps.nonLoopbackBind, [], "non-loopback port binds");
+  assert.deepEqual(gaps.publishedPort, [], "host port publications");
 });
 
 test("shared Compose files require no DEV-only setting", () => {
