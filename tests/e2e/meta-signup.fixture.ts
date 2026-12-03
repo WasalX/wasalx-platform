@@ -140,6 +140,17 @@ export async function metaSignupJourney(
   const setup = dialog.locator('section[aria-labelledby="meta-signup-heading"]');
   await expect(setup).toHaveCSS("padding-inline-start", inset);
   await expect(setup).toHaveCSS("padding-inline-end", inset);
+  // The method question shares that inset and sits one inset below the header divider.
+  const question = dialog.getByText(t("tenant.metaSignup.addAccess.purposeLabel"), { exact: true });
+  const textStart = (target: Locator) => target.evaluate(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const rects = [...range.getClientRects()];
+    return getComputedStyle(element).direction === "rtl" ? Math.max(...rects.map(rect => rect.right)) : Math.min(...rects.map(rect => rect.left));
+  });
+  expect(Math.abs(await textStart(question) - await textStart(setup.locator("#meta-signup-heading"))), "method question inset").toBeLessThanOrEqual(1);
+  const [head, questionBox] = await Promise.all([dialog.locator(".modal-head"), question].map(async target => (await target.boundingBox())!));
+  expect(questionBox.y - head.y - head.height, "space under the header divider").toBeGreaterThanOrEqual(15);
   await expectTokenColor(dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }), "backgroundColor", "--wx-color-accent-solid");
   const manual = dialog.getByRole("button", { name: t("tenant.metaSignup.manual"), exact: true });
   await expectTokenColor(manual, "color", "--wx-color-accent");

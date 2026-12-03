@@ -30,9 +30,7 @@
 
 ## Commands
 
-`corepack enable` and `pnpm install --frozen-lockfile`. Run `pnpm run lint`, `pnpm run typecheck`, `pnpm run format:check <paths>`, `pnpm test` and `pnpm run build`. After building prerequisites, use `node --test tests/<file>.test.mjs` for one test file. See [development](docs/development.md) for setup and harnesses and [DELIVERY.md](DELIVERY.md#checks) for CI.
-
-Driving the running app: [docs/verification.md](docs/verification.md).
+See the [development commands](docs/development.md) for setup, checks, builds, and running the app.
 
 ## Hard limits
 
