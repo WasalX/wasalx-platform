@@ -35,14 +35,23 @@ export -f pnpm
 export MODULES_HIT=true
 
 status=0
-PNPM_CACHE_DIR="$scratch/empty" bash -e -o pipefail -c "$install" >"$scratch/missing.log" 2>&1 || status=$?
+missing=$(PNPM_CACHE_DIR="$scratch/empty" bash -e -o pipefail -c "$install" 2>&1) || status=$?
+if [[ "$status" != 1 || "$missing" != '::error::Missing pnpm lockfile verification record for the workspace dependency cache.' ]]; then
+  printf '::error::Expected the cache-hit action to reject the missing record before pnpm (exit %s).\n%s\n' "$status" "$missing"
+  exit 1
+fi
+
+# Check policy verification explicitly because pnpm can fast-path an up-to-date install.
+status=0
+pnpm install --frozen-lockfile --offline --lockfile-only --optimistic-repeat-install=false --cache-dir "$scratch/empty" >"$scratch/missing.log" 2>&1 || status=$?
 if [[ "$status" != 1 ]] || ! grep -Fq 'ERR_PNPM_NO_OFFLINE_META' "$scratch/missing.log"; then
-  printf '::error::Expected pnpm to reject missing offline metadata (exit %s).\n' "$status"
+  printf '::error::Expected pnpm policy verification to reject an empty cache (exit %s).\n' "$status"
   cat "$scratch/missing.log"
   exit 1
 fi
 printf 'An empty cache failed with ERR_PNPM_NO_OFFLINE_META.\n'
 if [[ -e "$store" ]]; then mv -- "$store" "$scratch/negative-store"; fi
 
+pnpm install --frozen-lockfile --offline --lockfile-only --optimistic-repeat-install=false --cache-dir "$scratch/restored"
 PNPM_CACHE_DIR="$scratch/restored" bash -e -o pipefail -c "$install"
-printf 'The cached workspace installed offline with only its lockfile verification record.\n'
+printf 'The cached workspace verified its lockfile and installed offline with only its lockfile verification record.\n'

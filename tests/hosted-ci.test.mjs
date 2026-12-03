@@ -2594,29 +2594,49 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   assert.equal(installStep.env.PNPM_CACHE_DIR, cacheDir);
   const metadata = join(directory, "metadata cache").replaceAll("\\", "/");
   await mkdir(metadata);
-  await writeFile(join(metadata, "lockfile-verified.jsonl"), "fixture\n");
-  const install = 'rm() { echo "cleanup $*"; }\n' + commands(installStep.name);
+  const record = join(metadata, "lockfile-verified.jsonl").replaceAll("\\", "/");
+  const install = `set -f
+rm() {
+  printf '%s\\n' "cleanup $*"
+  if [[ "$1" == -f ]]; then command rm "$@"; fi
+}
+pnpm() {
+  printf '%s\\n' "$*"
+  if [[ "$MODULES_HIT" != true ]]; then
+    test ! -e "$PNPM_CACHE_DIR/lockfile-verified.jsonl"
+    if [[ "$WRITE_RECORD" == true ]]; then
+      printf 'fresh\\n' >"$PNPM_CACHE_DIR/lockfile-verified.jsonl"
+    fi
+  fi
+}
+` + installStep.run;
   const offline = `install --frozen-lockfile --offline --cache-dir ${metadata}`;
   const cold = [
     "cleanup -rf -- node_modules services/*/node_modules packages/*/node_modules",
+    `cleanup -f -- ${record}`,
     `install --frozen-lockfile --fetch-retries=2 --cache-dir ${metadata}`,
   ];
-  for (const [hit, lines] of [
-    ["true", [offline]],
-    ["false", cold],
-    ["", cold],
+  for (const [hit, lines, expected] of [
+    ["true", [offline], "restored\n"],
+    ["false", cold, "fresh\n"],
+    ["", cold, "fresh\n"],
   ]) {
-    const result = runWorkflowScript("set -f\n" + install, { MODULES_HIT: hit, PNPM_CACHE_DIR: metadata });
+    await writeFile(record, "restored\n");
+    const result = runWorkflowScript(install, { MODULES_HIT: hit, PNPM_CACHE_DIR: metadata, WRITE_RECORD: "true" });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.stdout.trim().split(/\r?\n/u), lines);
+    assert.equal(await readFile(record, "utf8"), expected);
   }
-  await rm(join(metadata, "lockfile-verified.jsonl"));
-  const incomplete = runWorkflowScript(install, { MODULES_HIT: "true", PNPM_CACHE_DIR: metadata });
+
+  const missing = "::error::Missing pnpm lockfile verification record for the workspace dependency cache.";
+  const unverified = runWorkflowScript(install, { MODULES_HIT: "false", PNPM_CACHE_DIR: metadata, WRITE_RECORD: "false" });
+  assert.equal(unverified.status, 1, unverified.stderr);
+  assert.deepEqual(unverified.stdout.trim().split(/\r?\n/u), [...cold, missing]);
+  await assert.rejects(stat(record), { code: "ENOENT" });
+
+  const incomplete = runWorkflowScript(install, { MODULES_HIT: "true", PNPM_CACHE_DIR: metadata, WRITE_RECORD: "false" });
   assert.equal(incomplete.status, 1, incomplete.stderr);
-  assert.deepEqual(incomplete.stdout.trim().split(/\r?\n/u), [
-    offline,
-    "::error::Missing pnpm lockfile verification record for the workspace dependency cache.",
-  ]);
+  assert.equal(incomplete.stdout.trim(), missing);
   for (const [force, exact, matched, suffix] of [
     ["true", "", "", " --force"],
     ["false", "true", "main-key", " --build"],
