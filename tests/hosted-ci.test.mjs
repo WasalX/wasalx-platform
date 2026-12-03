@@ -3004,6 +3004,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "tests/rendered-html.test.mjs", "tests/app-first-load-js-budget.json", "tests/installer-preimage.test.mjs"].join(" ")],
     ["zammad", [
       "compose.full.yaml", ".dockerignore", "infra/docker/Dockerfile.zammad", "infra/docker/full/zammad/",
+      "infra/docker/fetch-source-archive.sh",
       "public/fonts/",
       "zammad-addon.json", "zammad-package/", "build/zammad/", "release/installer-images.json",
       ":(glob)scripts/*zammad*", ":(glob)scripts/contracts/*mailbox*", "scripts/release/operator-input.mjs",
@@ -3144,6 +3145,7 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     ["lib/i18n/messages/ar/cases.ts", true],
     ["public/fonts/NotoSansArabic-Variable.woff2", true],
     ["public/fonts/NotoSansArabic-OFL.txt", true],
+    ["infra/docker/fetch-source-archive.sh", true],
     ["tests/simulation-portal-reply-browser.test.mjs", true],
     ["tests/zammad-sidebar-component-harness.test.mjs", true],
     [".github/actions/zammad-compat-image/action.yml", true],
