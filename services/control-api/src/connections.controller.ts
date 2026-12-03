@@ -527,9 +527,10 @@ export class ConnectionsController {
   @Post(":id/meta/billing-policy")
   @Requires("connection:write")
   @HttpCode(HttpStatus.ACCEPTED)
-  async requestMetaBillingPolicy(@Req() request:AuthenticatedRequest,@Param("id") id:string,
+  async requestMetaBillingPolicy(@Req() request:AuthenticatedRequest,@Param("id") submittedId:string,
     @Headers("idempotency-key") key:string|undefined,@Body() body:unknown) {
-    const input=metaPolicyBody(body),tenantId=request.principal.tenantId;id=id.toLowerCase(); // #1060: the stored proof and receipts use the lowercase ID
+    const input=metaPolicyBody(body),tenantId=request.principal.tenantId;
+    const id = submittedId.toLowerCase();
     const result=await this.database.withTenant(tenantId,async client=>{
       await requirePrivilegedAuthentication(client,request.principal,"selecting Meta payment responsibility");
       if((await client.query<{active:boolean}>("SELECT app.lock_current_active_tenant_for_event_admission() AS active")).rows[0]?.active!==true)
@@ -570,7 +571,7 @@ export class ConnectionsController {
         if(!selected.replay)await appendAudit(client,request.principal,{action:'connection.meta_managed_policy_requested',targetType:'connection',targetId:id,requestId:String(request.id),newValue:{mode:'MANAGED',send_ready:false}});
         return {managed:true as const,selected};
       }
-      const result=await requestMetaCustomerPolicy(client,{tenantId,connectionId:id,userId:request.principal.userId,
+      const result=await requestMetaCustomerPolicy(client,{tenantId,connectionId:submittedId,userId:request.principal.userId,
         idempotencyKey:requireIdempotencyKey(key),expectedRevision:input.expectedRevision,requestId:String(request.id),binding,proof:session?.providerStateData.metaAccountProof});
       if(!result.duplicate)await appendAudit(client,request.principal,{action:'connection.meta_customer_policy_requested',targetType:'connection',targetId:id,requestId:String(request.id),newValue:{operation_id:result.operation.id,mode:'CUSTOMER'}});
       return result;
