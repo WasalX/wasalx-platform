@@ -294,6 +294,59 @@ export async function verifyAuditTargetWrites(f) {
     throw new AggregateError(failures, "Canonical audit target writes");
 }
 
+async function withLegacyAuditTargets(f, seed) {
+  await withFixtureTenant(f.admin, f.tenantId, async () => {
+    const trigger = "audit_event_target_id_canonicalize";
+    const { rows } = await f.admin.query(
+      "SELECT 1 FROM pg_trigger WHERE tgrelid='audit_events'::regclass AND tgname=$1",
+      [trigger],
+    );
+    // Seed the pre-upgrade spelling while leaving the append-only guard active.
+    if (rows.length)
+      await f.admin.query(
+        "ALTER TABLE audit_events DISABLE TRIGGER audit_event_target_id_canonicalize",
+      );
+    await seed();
+    if (rows.length)
+      await f.admin.query(
+        "ALTER TABLE audit_events ENABLE TRIGGER audit_event_target_id_canonicalize",
+      );
+  });
+}
+
+export async function verifyStoppedDeliveryAudit(f, database) {
+  const mixedDeliveryId = "aBcdEF12-abCD-4321-bcDE-aBCD01234568";
+  const deliveryId = mixedDeliveryId.toLowerCase();
+  const { tenantId, connectionId } = f;
+  const delivery = new DeliveriesController(database, {});
+  await withFixtureTenant(f.admin, tenantId, async () => {
+    const inserted = await f.admin.query(
+      `INSERT INTO delivery_outbox
+        (id,tenant_id,connection_id,group_workspace_group_id,delivery_origin,message_body,content_type,idempotency_key,state)
+       SELECT $1::uuid,tenant_id,connection_id,id,'GROUP_WORKSPACE','Synthetic stopped delivery','text/plain',$1::uuid::text,'FAILED_TERMINAL'
+       FROM whatsapp_groups WHERE tenant_id=$2 AND connection_id=$3 ORDER BY id LIMIT 1`,
+      [deliveryId, tenantId, connectionId],
+    );
+    assert.equal(inserted.rowCount, 1, "fixture delivery was seeded");
+  });
+  assert.equal(
+    (await delivery.detail(f.request, deliveryId)).retry_stopped,
+    false,
+  );
+  await withLegacyAuditTargets(f, () =>
+    f.admin.query(
+      `INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id)
+       VALUES ($1,'SYSTEM','fixture','delivery.retry_stopped','delivery',$2,$3)`,
+      [tenantId, mixedDeliveryId, randomUUID()],
+    ),
+  );
+  assert.equal(
+    (await delivery.detail(f.request, deliveryId)).retry_stopped,
+    true,
+    "a legacy mixed-case audit target marks the delivery as stopped",
+  );
+}
+
 export async function verifyAuditTargetLookup(f, database) {
   const otherTenantId = randomUUID();
   const legacyId = "dEadBeEF-deAD-4Ead-bEef-0aBCDEF12345";
@@ -307,17 +360,7 @@ export async function verifyAuditTargetLookup(f, database) {
     "INSERT INTO tenants (id,name,slug,state) VALUES ($1,'Audit fixture',$2,'ACTIVE')",
     [otherTenantId, `audit-${otherTenantId}`],
   );
-  await withFixtureTenant(f.admin, f.tenantId, async () => {
-    const trigger = "audit_event_target_id_canonicalize";
-    const { rows } = await f.admin.query(
-      "SELECT 1 FROM pg_trigger WHERE tgrelid='audit_events'::regclass AND tgname=$1",
-      [trigger],
-    );
-    // Seed the pre-upgrade spelling while leaving the append-only guard active.
-    if (rows.length)
-      await f.admin.query(
-        "ALTER TABLE audit_events DISABLE TRIGGER audit_event_target_id_canonicalize",
-      );
+  await withLegacyAuditTargets(f, async () => {
     await f.admin.query(insert, [f.tenantId, "legacy-own", legacyId, from]);
     await f.admin.query("SELECT set_config('app.tenant_id',$1,true)", [
       otherTenantId,
@@ -328,10 +371,6 @@ export async function verifyAuditTargetLookup(f, database) {
       legacyId,
       revision,
     ]);
-    if (rows.length)
-      await f.admin.query(
-        "ALTER TABLE audit_events ENABLE TRIGGER audit_event_target_id_canonicalize",
-      );
   });
   await f.tx(f.app, f.tenantId, async (client) => {
     await client.query(insert, [f.tenantId, "opaque-own", opaqueId, revision]);
