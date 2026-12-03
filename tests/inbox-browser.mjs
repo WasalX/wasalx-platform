@@ -439,11 +439,14 @@ try {
     enteredArticles = { ticket: "42", resolve: draftArticles.resolve };
     await ticket42.click();
     await draftArticles.promise;
-    // Hold the heading focus frame while the operator selects the draft to delete it.
+    const search = page.locator("#inbox-search");
+    await search.focus();
+    // Keep animation frames paused until the held detail has committed.
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
     releaseArticles();
     const draft = page.locator("#inbox-message");
     await expect(draft).toHaveValue("Independent draft during pending create");
+    await expect(search, "loading the conversation must preserve focus moved to search").toBeFocused();
     await draft.selectText();
     await page.clock.runFor(16);
     await page.keyboard.press("Delete");
