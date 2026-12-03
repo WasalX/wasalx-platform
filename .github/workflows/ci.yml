@@ -140,7 +140,7 @@ jobs:
         run: |
           needed=true
           if [[ -n "$BASE" ]] && git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
-            app/ lib/ packages/ public/ .storybook/ tests/visual/ tests/fixtures/ tests/helpers/ \
+            app/ ':(exclude)app/api/' lib/ packages/ public/ .storybook/ tests/visual/ tests/fixtures/ tests/helpers/ \
             ':(glob)tests/*-browser.mjs' tests/storybook-static-contract.test.mjs \
             scripts/serve-storybook-static.mjs scripts/storybook-visual-regression.mjs \
             playwright.storybook.config.ts package.json pnpm-lock.yaml pnpm-workspace.yaml \

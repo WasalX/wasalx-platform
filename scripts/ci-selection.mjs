@@ -128,6 +128,13 @@ function dependencyGraph(tracked, cwd) {
   }
   const dependencies = new Map();
   const runnerInputs = new Map();
+  const browserDirectories = new Map();
+  for (const file of runnerFiles) {
+    if (!tracked.has(file) || !/^playwright\./u.test(file)) continue;
+    const directory = /\btestDir:\s*["']\.\/([^"']+)["']/u.exec(read(file))?.[1];
+    if (directory) browserDirectories.set(file, directory);
+  }
+  const browserSources = [...new Set(browserDirectories.values())];
   const directories = new Map();
   for (const file of tracked) {
     for (
@@ -162,9 +169,8 @@ function dependencyGraph(tracked, cwd) {
         })
         .join("\n");
     }
-    const tokens = new Set(contents.match(/[@.\w/\-[\]]+/gu));
-    const testDir = runner && /^playwright\./u.test(file) &&
-      /\btestDir:\s*["']\.\/([^"']+)["']/u.exec(contents)?.[1];
+    const tokens = new Set(contents.match(/[@.\w/\-[\]*${}]+/gu));
+    const testDir = browserDirectories.get(file);
     if (testDir) {
       for (const candidate of tracked) {
         if (
@@ -174,6 +180,19 @@ function dependencyGraph(tracked, cwd) {
             tokens.has(posix.basename(candidate)))
         )
           entryInputs.add(candidate);
+      }
+    }
+    if (
+      browserSources.some((directory) => file.startsWith(`${directory}/`)) ||
+      (tests.has(file) && file.endsWith("-browser.mjs"))
+    ) {
+      for (const [, , path] of contents.matchAll(
+        /(["'\x60])(\/[\w-]+(?:\/[\w-]+)*\/?)(?:[?#][^"'\x60\s*${}]*)?\1/gu,
+      )) {
+        for (const entry of ["route.ts", "page.tsx", "layout.tsx"]) {
+          const route = posix.join("app", path, entry);
+          if (tracked.has(route)) edges.add(route);
+        }
       }
     }
     const imports = new Set();
@@ -213,21 +232,20 @@ function dependencyGraph(tracked, cwd) {
         imports.add(reference);
     }
     for (const token of tokens) {
+      if (
+        token.startsWith("/") || /[*${}]/u.test(token) ||
+        /(?:^|\/)\.\.?\/?$/u.test(token) || !/\w/u.test(token)
+      )
+        continue;
       const workspace = /^(?<name>@[^/]+\/[^/]+)/u.exec(token)?.groups.name;
       if (owned.has(workspace)) edges.add(owned.get(workspace));
       if (!token.includes("/") && !token.includes(".")) continue;
       const local = posix.join(posix.dirname(file), token);
       const path = token.startsWith("@/") ? token.slice(2) : token;
-      if (runner && !dockerfile && token.endsWith("/") && !token.startsWith("/")) {
+      if (runner && !dockerfile && token.endsWith("/")) {
         for (const directory of new Set([local, path])) {
           for (const input of directories.get(directory.replace(/\/$/u, "")) ?? [])
             if (!tests.has(input)) entryInputs.add(input);
-        }
-      }
-      if (path.startsWith("/")) {
-        for (const entry of ["route.ts", "page.tsx", "layout.tsx"]) {
-          const route = posix.join("app", path, entry);
-          if (tracked.has(route)) edges.add(route);
         }
       }
       for (const reference of [local, path]) {

@@ -583,6 +583,23 @@ test("Storybook selects UI changes and unknown diffs", async (t) => {
     assert.equal(result.status, 0, result.stderr);
     assert.equal((await readFile(output, "utf8")).trim(), `needed=${expected}`);
   }
+
+  const route = "app/api/team/route.ts";
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Fixture", "-c",
+    "user.email=fixture@example.invalid", ...args], { cwd: directory, encoding: "utf8", windowsHide: true }).trim();
+  await mkdir(join(directory, posix.dirname(route)), { recursive: true });
+  await writeFile(join(directory, route), "export const GET = () => new Response();\n");
+  git("init", "--quiet");
+  git("add", "--", route);
+  git("commit", "--quiet", "-m", "Base");
+  const routeBase = git("rev-parse", "HEAD");
+  await writeFile(join(directory, route), "export const GET = () => Response.json([]);\n");
+  git("commit", "--quiet", "-am", "Change the server route");
+  await writeFile(output, "");
+  const routeResult = runWorkflowScript(selection.run,
+    { BASE: routeBase, GITHUB_OUTPUT: output.replaceAll("\\", "/") }, directory);
+  assert.equal(routeResult.status, 0, routeResult.stderr);
+  assert.equal((await readFile(output, "utf8")).trim(), "needed=false");
 });
 
 test("installer portal always builds with the full queue image matrix", async t => {

@@ -31,17 +31,21 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   const fixtures = {
     [pkg]: "export const query = 1;",
     [route]: "export const GET = () => Response.json(true);",
+    "app/page.tsx": "export default function Page() {}",
     "services/example/package.json": '{"name":"@wasalx/example"}',
     "scripts/test-postgres-integration.mjs":
       'import "../tests/query.fixture.mjs";',
+    "scripts/validate-infra.sh": 'printf "%s" "/api/new-route" "/app"',
     "tests/query.fixture.mjs": 'import "@wasalx/example";',
     "playwright.application.config.ts":
       'export default { testDir: "./tests/e2e" };',
-    "tests/e2e/new-route.spec.ts": 'import "./fixtures.mjs";',
+    "tests/e2e/new-route.spec.ts":
+      'import "./fixtures.mjs"; const patterns = ["", "/", "//", "/.", "/..", "*", "**", "**/app", "/${view}"];',
     "tests/e2e/fixtures.mjs": 'export const route = "/api/new-route";',
     "docs/guide.md": "# A guide",
     "lib/unmapped.ts": "export const unrelated = 1;",
     ".github/settings.yml": "setting: true",
+    ".github/actions/ci-pnpm/action.yml": "name: Set up pnpm",
     "package.json": "{}",
     "pnpm-lock.yaml": "lockfileVersion: 9",
     "playwright.other.config.ts": "export default {};",
@@ -103,6 +107,14 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     Object.keys(portal.lanes).filter((lane) => portal.lanes[lane]),
     ["application-e2e"],
   );
+  assert.equal(select("app/page.tsx").reason, "unmapped input (app/page.tsx)");
+  const action = ".github/actions/ci-pnpm/action.yml";
+  assert.deepEqual(select(action), {
+    full: true,
+    checks: true,
+    lanes: {},
+    reason: `shared or structural input changed (${action})`,
+  });
   for (const file of [
     ".github/settings.yml",
     "package.json",
@@ -142,7 +154,10 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     ["tests/e2e/team-actions.fixture.ts", lanes => assert.deepEqual(lanes, ["application-e2e"])],
     ["app/api/team/route.ts", lanes => {
       assert(lanes.includes("application-e2e"));
-      assert(!lanes.includes("infra") && !lanes.includes("dev-install"), lanes.join(", "));
+      assert.deepEqual(
+        lanes.filter(lane => ["infra", "dev-install", "keycloak-identity", "storybook"].includes(lane)),
+        [],
+      );
     }],
     ["docs/control-api-pagination.md", lanes => assert.deepEqual(lanes, [])],
     ["services/workspace-provider/src/repository.ts", lanes => {
