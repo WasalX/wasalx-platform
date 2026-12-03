@@ -152,6 +152,11 @@ export async function captureTenantDesign(
           button.evaluate((element) => getComputedStyle(element.closest("td")!, "::before").content);
         const caption = await cellCaption(toggle);
         if (testInfo.project.name === "mobile-390") {
+          // Beside its warning note the paused switch keeps its full 31 x 18 track.
+          await pausedToggle.scrollIntoViewIfNeeded();
+          const pausedBox = (await pausedToggle.boundingBox())!;
+          expect(pausedBox.width).toBeCloseTo(31, 0);
+          expect(pausedBox.height).toBeCloseTo(18, 0);
           // Phone captions name the state, not the toast event.
           expect.soft(caption).toBe(`"${messages["tenant.group.state.active"]}"`);
           const pausedCaption = await cellCaption(pausedToggle);
