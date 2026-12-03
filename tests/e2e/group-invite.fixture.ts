@@ -159,24 +159,51 @@ export function registerGroupInviteJourneys(
         status: 503,
         body: { error: "Capability unavailable" },
       },
+      { state: "missing", status: 404, body: { error: "Not found" } },
+      { state: "unreadable", status: 200, body: "<!doctype html>" },
+      { state: "unreachable", status: 0, body: {} },
     ]) {
       inviteTest(
         `offers no controls or writes when invite capability is ${state}`,
         async ({ invitePage: page }) => {
           const requests = await observeInviteRequests(page);
+          const consoleErrors: string[] = [];
+          page.on("console", (message) => {
+            // The browser itself reports the failed capability load; the app must add nothing.
+            if (
+              message.type() === "error" &&
+              !(
+                message.text().startsWith("Failed to load resource:") &&
+                message.location().url.endsWith(capabilityPath)
+              )
+            )
+              consoleErrors.push(message.text());
+          });
           await simulateCapability(page, status, body);
           await open(page, "groups");
-          const capability = page.waitForResponse(
-            (response) => new URL(response.url()).pathname === capabilityPath,
-            { timeout: 5_000 },
-          );
+          const isCapability = (request: { url(): string }) =>
+            new URL(request.url()).pathname === capabilityPath;
+          const capability = status
+            ? page
+                .waitForResponse(isCapability, { timeout: 5_000 })
+                .then((response) => response.status())
+            : page
+                .waitForEvent("requestfailed", {
+                  predicate: isCapability,
+                  timeout: 5_000,
+                })
+                .then(() => 0);
           await opener(page, group.name).click();
           await expect(drawer(page)).toBeVisible();
-          expect((await capability).status()).toBe(status);
+          expect(await capability).toBe(status);
+          await expect(
+            drawer(page).locator("form.group-config-fields"),
+          ).toBeVisible();
           for (const name of [label.get, label.copy, label.show, label.reset]) {
             await expect(action(drawer(page), name)).toHaveCount(0);
           }
           expect(requests).toEqual([]);
+          expect(consoleErrors).toEqual([]);
         },
       );
     }
@@ -536,9 +563,17 @@ async function observeInviteRequests(page: Page) {
   return actions;
 }
 
-async function simulateCapability(page: Page, status: number, json: object) {
+async function simulateCapability(
+  page: Page,
+  status: number,
+  body: object | string,
+) {
   await page.route(`**${capabilityPath}`, (route) =>
-    route.fulfill({ status, json }),
+    !status
+      ? route.abort("failed")
+      : typeof body === "string"
+        ? route.fulfill({ status, contentType: "text/html", body })
+        : route.fulfill({ status, json: body }),
   );
 }
 
