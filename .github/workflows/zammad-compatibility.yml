@@ -16,10 +16,6 @@ concurrency:
 
 jobs:
   compatibility:
-    concurrency:
-      group: wasalx-slot-${{ fromJSON('["10","11"]')[strategy.job-index] || '11' }}
-      cancel-in-progress: false
-      queue: max
     name: Zammad compatibility (${{ matrix.part }})
     strategy:
       fail-fast: false
@@ -90,10 +86,6 @@ jobs:
           retention-days: 7
 
   source-checks:
-    concurrency:
-      group: wasalx-slot-03
-      cancel-in-progress: false
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
