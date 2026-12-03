@@ -225,36 +225,71 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
               });
             expect(clippedExcerpts).toBe(0);
             // Filter tabs (label and count) and relative times stay on one line and inside their own box.
-            const wrapped = await page
+            const layout = await page
               .locator(".tabs button, .delivery-table time")
-              .evaluateAll((elements) =>
-                elements
-                  .filter((element) => {
+              .evaluateAll(async (elements) => {
+                const rectangle = ({ x, y, width, height }: DOMRect) => ({
+                  x,
+                  y,
+                  width,
+                  height,
+                });
+                const measure = () =>
+                  elements.map((element) => {
                     const range = document.createRange();
                     range.selectNodeContents(element);
-                    const rects = [...range.getClientRects()].filter(
-                      (rect) => rect.width > 0,
-                    );
-                    const tops = rects.map((rect) => rect.top);
-                    const lineHeight = Math.min(
-                      ...rects.map((rect) => rect.height),
-                    );
-                    if (Math.max(...tops) - Math.min(...tops) > lineHeight / 2)
-                      return true;
-                    if (element.tagName === "BUTTON")
-                      return element.scrollWidth > element.clientWidth;
-                    const cell = element.closest("td")!;
-                    const style = getComputedStyle(cell);
-                    return (
-                      element.getBoundingClientRect().width >
-                      cell.clientWidth -
-                        parseFloat(style.paddingLeft) -
-                        parseFloat(style.paddingRight) +
-                        1
-                    );
-                  })
-                  .map((element) => (element as HTMLElement).innerText),
-              );
+                    const box = rectangle(element.getBoundingClientRect());
+                    const isButton = element.tagName === "BUTTON";
+                    const container = isButton
+                      ? element
+                      : element.closest("td")!;
+                    const style = getComputedStyle(container);
+                    return {
+                      text: (element as HTMLElement).innerText,
+                      box,
+                      textRects: [...range.getClientRects()]
+                        .filter((rect) => rect.width > 0)
+                        .map(rectangle),
+                      containerBox: rectangle(container.getBoundingClientRect()),
+                      measuredWidth: isButton ? element.scrollWidth : box.width,
+                      maxWidth: isButton
+                        ? element.clientWidth
+                        : container.clientWidth -
+                          parseFloat(style.paddingLeft) -
+                          parseFloat(style.paddingRight) +
+                          1,
+                    };
+                  });
+                await document.fonts.ready;
+                let previous: string | undefined;
+                for (;;) {
+                  await new Promise<void>((resolve) =>
+                    requestAnimationFrame(() => resolve()),
+                  );
+                  const current = measure();
+                  const snapshot = JSON.stringify(current);
+                  if (document.fonts.status === "loading") {
+                    previous = undefined;
+                    continue;
+                  }
+                  if (snapshot === previous) return current;
+                  previous = snapshot;
+                }
+              });
+            const wrapped = layout.flatMap((measurement) => {
+              const { textRects, measuredWidth, maxWidth } = measurement;
+              const tops = textRects.map((rect) => rect.y);
+              const lineHeight = Math.min(...textRects.map((rect) => rect.height));
+              if (Math.max(...tops) - Math.min(...tops) > lineHeight / 2) {
+                return [{ reason: "text spans multiple lines", ...measurement }];
+              }
+              if (measuredWidth > maxWidth) {
+                return [
+                  { reason: "text exceeds available width", ...measurement },
+                ];
+              }
+              return [];
+            });
             expect(wrapped).toEqual([]);
           }
           const fullPage = state !== "detail";
