@@ -577,7 +577,8 @@ function auditTargetFilter(targetId: string | undefined) {
   return {
     sql: uuid ? " AND lower(target) = ?" : " AND target = ?",
     values: [key],
-    matches: (row: { target: string }) => (uuid ? row.target.toLowerCase() : row.target) === key,
+    matches: ({ target }: Record<string, unknown>) =>
+      typeof target === "string" && (uuid ? target.toLowerCase() : target) === key,
   };
 }
 

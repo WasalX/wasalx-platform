@@ -643,7 +643,9 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
       )).rows[0];
       if(prior){
         const value=prior.new_value??{};
-        if(prior.target_id!==input.deliveryId||value.request_sha256!==requestSha256)throw new BadRequestException("Idempotency key was already used for a different Zammad retry");
+        const sameDelivery=prior.target_id.toLowerCase()===input.deliveryId.toLowerCase();
+        // Existing receipts fingerprint the submitted spelling.
+        if(!sameDelivery||value.request_sha256!==requestSha256)throw new BadRequestException("Idempotency key was already used for a different Zammad retry");
         return{delivery:{id:input.deliveryId,state:String(value.state??"QUEUED"),duplicate:true},wake:false};
       }
       await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId:input.ticketId});

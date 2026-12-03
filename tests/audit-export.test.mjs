@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { BadRequestException } from "../services/control-api/node_modules/@nestjs/common/index.js";
 import {
@@ -9,6 +11,61 @@ import {
 } from "../services/control-api/dist/audit.controller.js";
 
 const portalBridge = await readFile(new URL("../lib/control-plane-data.ts", import.meta.url), "utf8");
+
+test("demo audit list and CSV match UUID targets before limiting and preserve opaque casing", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  const binding = Symbol.for("wasalx.test.audit-demo-binding");
+  const previousBackend = process.env.PORTAL_DATA_BACKEND;
+  process.env.PORTAL_DATA_BACKEND = "d1";
+  globalThis[binding] = {
+    DB: {
+      prepare: (sql) => ({
+        run: () => sqlite.exec(sql),
+        bind: (...values) => ({
+          run: () => sqlite.prepare(sql).run(...values),
+          first: () => sqlite.prepare(sql).get(...values),
+          all: () => ({ results: sqlite.prepare(sql).all(...values) }),
+        }),
+      }),
+      batch: (statements) => statements.map((statement) => statement.run()),
+    },
+  };
+  t.after(() => {
+    sqlite.close();
+    delete globalThis[binding];
+    if (previousBackend === undefined) delete process.env.PORTAL_DATA_BACKEND;
+    else process.env.PORTAL_DATA_BACKEND = previousBackend;
+  });
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "cloudflare:workers")
+        return { url: 'data:text/javascript,export const env = globalThis[Symbol.for("wasalx.test.audit-demo-binding")]', shortCircuit: true };
+      if (specifier === "./backend" && context.parentURL?.endsWith("/lib/data.ts"))
+        return nextResolve("./backend.ts", context);
+      return nextResolve(specifier, context);
+    },
+  });
+  const { exportAuditCsv, getAuditEvents } = await import("../lib/data.ts").finally(() => hooks.deregister());
+  await getAuditEvents();
+  const uuid = "aBc00000-0000-4000-8000-000000000001";
+  const opaque = "Ticket:CaseSensitive";
+  const from = "2026-11-23T00:00:00.000Z";
+  const to = "2026-11-26T00:00:00.000Z";
+  const insert = sqlite.prepare(`INSERT INTO audit_events
+    (id,tenant_id,actor,action,target,detail,request_id,created_at)
+    VALUES (?,'tenant_northstar','fixture','fixture.audit',?,'fixture',?,?)`);
+  insert.run("audit-demo-uuid", uuid, "request-uuid", from);
+  insert.run("audit-demo-opaque", opaque, "request-opaque", "2026-11-24T00:00:00.000Z");
+
+  for (const [input, expected] of [[uuid.toLowerCase(), [uuid]], [opaque, [opaque]], [opaque.toLowerCase(), []]]) {
+    assert.deepEqual((await getAuditEvents(undefined, "include", input)).map(({ target }) => target), expected);
+    const { body } = await exportAuditCsv({ from, to, limit: 1, targetId: input });
+    assert.deepEqual(
+      body.trim().split("\r\n").slice(1).map((row) => row.split(",")[3]),
+      expected.map((target) => `"${target}"`),
+    );
+  }
+});
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const request = {
