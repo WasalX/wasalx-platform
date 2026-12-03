@@ -279,12 +279,12 @@ export async function verifyMetaRoutingEffects(f){
      assert.equal(projected.source_event_id,null);assert.equal(projected.source_action_id,result.id);
     }
     if(revocationReached)await c.query("UPDATE tenant_memberships SET state='ACTIVE' WHERE tenant_id=$1 AND user_id=$2",[tenantId,userId]);
-    assert.deepEqual(await service.execute(request,conversationId,key,body),result,"same key reads original result without dispatch");
+    assert.deepEqual(await service.execute(request,conversationId.toUpperCase(),key,body),result,"same key reads original result without dispatch");
     assert.equal(calls,outcome==="before-fetch-revoke"?0:1);
     // Simulate a lost POST response and browser reload: reconstruct service,
     // retaining only the original workspace/conversation/key/body client intent.
     const reloaded=new MetaThreadControlService(db,{resolveAccessToken:async()=>{throw new Error('readback cannot resolve provider credentials')}},factory);
-    const readback=await reloaded.inspect(request,conversationId,key);
+    const readback=await reloaded.inspect(request,conversationId.toUpperCase(),key);
     assert.equal(readback.correlation.state,'MATCHED');assert.deepEqual(readback.correlation.command,body);assert.deepEqual(readback.correlation.action,result);
     assert.equal((await reloaded.inspect(request,conversationId,randomUUID())).correlation.state,'ABSENT');
     await rejected(c,()=>reloaded.inspect({...request,principal:{...request.principal,userId:randomUUID()}},conversationId,key),/correlation is unavailable/);

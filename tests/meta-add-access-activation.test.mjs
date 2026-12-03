@@ -67,5 +67,14 @@ test('current local membership is checked before operation replay, and origin/bo
   await assert.rejects(()=>queueMetaActivation(client,{...request,headers:{origin:'https://foreign.invalid'}},connection,'key',{expectedContextVersion:version}),/origin/);assert.equal(calls.length,0);
   await assert.rejects(()=>queueMetaActivation(client,request,connection,'key',{expectedContextVersion:version,actorId:actor}),/invalid/);assert.equal(calls.length,0);
   await assert.rejects(()=>queueMetaActivation(client,request,connection,'key',{expectedContextVersion:version}),/current membership/);assert.ok(calls.some(sql=>sql.includes('meta_add_access_activation_actor')));assert.ok(!calls.some(sql=>sql.includes('FROM connection_operations')));
+  const storedId="72000000-0000-4000-8000-0000000000ab";
+  const operation={connection_id:storedId,operation_type:"START",requested_by_type:"USER",requested_by_id:actor,payload:{metaAddAccessExpectedContextVersion:version}};
+  const replayClient={async query(sql){
+    if(sql.includes("privileged_reauth_minutes"))return{rows:[{privileged_reauth_minutes:15}]};
+    if(sql.includes("meta_add_access_activation_actor"))return{rows:[{current:true}]};
+    if(sql.includes("FROM connection_operations"))return{rows:[operation]};
+    assert.fail("activation replay must not dispatch or write");
+  }};
+  assert.deepEqual(await queueMetaActivation(replayClient,request,storedId.toUpperCase(),"key",{expectedContextVersion:version}),{operation,duplicate:true});
  }finally{if(prior===undefined)delete process.env.PORTAL_PUBLIC_ORIGIN;else process.env.PORTAL_PUBLIC_ORIGIN=prior;}
 });

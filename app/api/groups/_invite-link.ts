@@ -17,7 +17,10 @@ export async function groupInviteRoute(
     await authenticatePortalRequest(request, "group:write");
     if (!isControlPlaneBackend()) {
       if (action === "capability") {
-        return Response.json({ supported: false, eligible: false }, { headers });
+        return Response.json(
+          { supported: false, eligible: false },
+          { headers },
+        );
       }
       return Response.json(
         { error: "Group invite links are unavailable in this environment." },
@@ -37,8 +40,6 @@ export async function groupInviteRoute(
       { headers },
     );
   } catch (error) {
-    const response = authErrorResponse(error);
-    response.headers.set("Cache-Control", headers["Cache-Control"]);
-    return response;
+    return authErrorResponse(error, { request, headers });
   }
 }

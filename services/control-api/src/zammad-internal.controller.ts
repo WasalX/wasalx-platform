@@ -140,6 +140,8 @@ export class ZammadInternalController{
   }
   @Post("routing/acknowledgement")async emailRoutingAcknowledgement(@Headers("authorization")authorization:string|undefined,@Body()body:EmailRoutingAcknowledgementBody,@Req()request?:ZammadServiceRequest){
     const claims=await this.claims(authorization,"zammad:routing",request);const input=validateEmailRoutingAcknowledgement(body,claims);
+    const legacySha256=emailRoutingAcknowledgementSha256(claims,input);
+    input.routeId=input.routeId.toLowerCase();
     const requestSha256=emailRoutingAcknowledgementSha256(claims,input);
     return this.database.withTenant(claims.tenantId,async client=>{
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`zammad-email-route-ack:${claims.tenantId}:${input.routeId}`]);
@@ -155,7 +157,7 @@ export class ZammadInternalController{
         WHERE tenant_id=$1 AND (route_id=$2 OR idempotency_key=$3)
         ORDER BY (route_id=$2) DESC LIMIT 1`,[claims.tenantId,input.routeId,input.idempotencyKey])).rows[0];
       if(existing){
-        if(existing.route_id!==input.routeId||existing.idempotency_key!==input.idempotencyKey||existing.request_sha256!==requestSha256){
+        if(existing.route_id!==route.id||existing.idempotency_key!==input.idempotencyKey||(existing.request_sha256!==requestSha256&&existing.request_sha256!==legacySha256)){
           throw new ConflictException("The routing acknowledgement conflicts with an existing receipt");
         }
         return emailRoutingAcknowledgementResult(existing,true);
@@ -612,6 +614,8 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     const claims=await this.claims(authorization,"zammad:retry",request);
     if(!claims.userId)throw new UnauthorizedException("A Zammad agent identity is required");
     const input=validateRetry(body,claims);
+    const legacySha256=retryFingerprint(input);
+    input.deliveryId=input.deliveryId.toLowerCase();
     if(input.actorId!==claims.userId)throw new UnauthorizedException("Zammad agent identity does not match the retry requester");
     const result=await this.database.withTenant(claims.tenantId,async client=>{
       await lockTicketCommand(client,{tenantId:claims.tenantId,ticketId:input.ticketId});
@@ -643,7 +647,7 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
       )).rows[0];
       if(prior){
         const value=prior.new_value??{};
-        if(prior.target_id!==input.deliveryId||value.request_sha256!==requestSha256)throw new BadRequestException("Idempotency key was already used for a different Zammad retry");
+        if(prior.target_id.toLowerCase()!==previous.id||(value.request_sha256!==requestSha256&&value.request_sha256!==legacySha256))throw new BadRequestException("Idempotency key was already used for a different Zammad retry");
         return{delivery:{id:input.deliveryId,state:String(value.state??"QUEUED"),duplicate:true},wake:false};
       }
       await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId:input.ticketId});

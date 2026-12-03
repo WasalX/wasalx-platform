@@ -1142,7 +1142,7 @@ test("ticket context fails closed for wrong scope, malformed IDs, inactive insta
 });
 
 test("Zammad retry is instance-scoped, audited, and idempotent", async () => {
-  const deliveryId = "30000000-0000-4000-8000-000000000003";
+  const deliveryId = "30000000-0000-4000-8000-0000000000ab";
   const audit = [];
   const wakes = [];
   let deliveryState = "FAILED_RETRYABLE";
@@ -1193,7 +1193,7 @@ test("Zammad retry is instance-scoped, audited, and idempotent", async () => {
     idempotency_key: "retry:42:9:delivery:request",
   };
   assert.deepEqual(await controller.retry(authorization, body), { id: deliveryId, state: "QUEUED", duplicate: false });
-  assert.deepEqual(await controller.retry(authorization, body), { id: deliveryId, state: "QUEUED", duplicate: true });
+  assert.deepEqual(await controller.retry(authorization, { ...body, delivery_id: deliveryId.toUpperCase() }), { id: deliveryId, state: "QUEUED", duplicate: true });
   assert.deepEqual(wakes, [tenantA]);
   assert.equal(audit.length, 1);
 
