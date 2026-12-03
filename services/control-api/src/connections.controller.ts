@@ -529,7 +529,7 @@ export class ConnectionsController {
   @HttpCode(HttpStatus.ACCEPTED)
   async requestMetaBillingPolicy(@Req() request:AuthenticatedRequest,@Param("id") id:string,
     @Headers("idempotency-key") key:string|undefined,@Body() body:unknown) {
-    const input=metaPolicyBody(body),tenantId=request.principal.tenantId;
+    const input=metaPolicyBody(body),tenantId=request.principal.tenantId;id=id.toLowerCase(); // #1060: the stored proof and receipts use the lowercase ID
     const result=await this.database.withTenant(tenantId,async client=>{
       await requirePrivilegedAuthentication(client,request.principal,"selecting Meta payment responsibility");
       if((await client.query<{active:boolean}>("SELECT app.lock_current_active_tenant_for_event_admission() AS active")).rows[0]?.active!==true)
