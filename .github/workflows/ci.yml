@@ -514,6 +514,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.changes.outputs.checks != 'false' }}
     name: ${{ matrix.name }}
+    env:
+      CI_FULL_SUITE: ${{ needs.changes.outputs.full }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.mode == 'unit' && 5 || 3 }}
     strategy:
@@ -699,7 +701,6 @@ jobs:
         if: matrix.mode == 'unit'
         env:
           SHARD: ${{ matrix.shard }}
-          CI_FULL_SUITE: ${{ needs.changes.outputs.full }}
         run: node scripts/hosted-ci.mjs unit "$SHARD" 2
 
   full-unit:
