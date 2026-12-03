@@ -69,6 +69,7 @@ const runners = {
 };
 const runnerFiles = new Set(Object.values(runners).flat());
 const builtWorkspace = /^((?:services|packages)\/[^/]+)\/dist\/(.+)$/u;
+const nonFileToken = /^\/|[*${}]|(?:^|\/)\.\.?\/?$/u;
 
 export function readPrDiff(cwd, base) {
   const git = (...args) =>
@@ -133,7 +134,9 @@ function dependencyGraph(tracked, cwd) {
   const browserDirectories = new Map();
   for (const file of runnerFiles) {
     if (!tracked.has(file) || !/^playwright\./u.test(file)) continue;
-    const directory = /\btestDir:\s*["']\.\/([^"']+)["']/u.exec(read(file))?.[1];
+    const directory = /\btestDir:\s*["']\.\/([^"']+)["']/u.exec(
+      read(file),
+    )?.[1];
     if (directory) browserDirectories.set(file, directory);
   }
   const browserSources = [...new Set(browserDirectories.values())];
@@ -152,18 +155,32 @@ function dependencyGraph(tracked, cwd) {
     const runner = runnerFiles.has(file);
     const terminal = fullInput.test(file);
     const dockerfile = /(?:^|\/)Dockerfile(?:\.|$)/u.test(file);
-    const source = /\.(?:[cm]?[jt]sx?|py|rb|sh|css|[jt]oml|json|ya?ml|hcl)$/u.test(file);
+    const source =
+      /\.(?:[cm]?[jt]sx?|py|rb|sh|css|[jt]oml|json|ya?ml|hcl)$/u.test(file);
     if ((terminal && !runner) || (!source && !dockerfile)) continue;
 
     // A runner declaration can seed a lane without passing reach to other lanes.
     const entryInputs = new Set();
+    const addDirectory = (
+      directory,
+      include = (input) => !tests.has(input),
+    ) => {
+      for (const input of directories.get(directory) ?? [])
+        if (include(input)) entryInputs.add(input);
+    };
     const edges = terminal ? entryInputs : new Set();
     if (!terminal) dependencies.set(file, edges);
     if (runner) runnerInputs.set(file, entryInputs);
     let contents = sources.get(file) ?? read(file);
     if (file.startsWith(".github/workflows/")) {
-      const scripts = tracked.has("package.json") ? JSON.parse(read("package.json")).scripts : {};
-      contents = [...contents.matchAll(/^([ ]+)(?:- )?run: +([^\r\n]+)(?:\r?\n((?:\1 +[^\r\n]+\r?\n)*))?/gmu)]
+      const scripts = tracked.has("package.json")
+        ? JSON.parse(read("package.json")).scripts
+        : {};
+      contents = [
+        ...contents.matchAll(
+          /^([ ]+)(?:- )?run: +([^\r\n]+)(?:\r?\n((?:\1 +[^\r\n]+\r?\n)*))?/gmu,
+        ),
+      ]
         .map(([, , command, block]) => {
           const script = /^pnpm run (\S+)$/u.exec(command)?.[1];
           if (script) return scripts?.[script] ?? command;
@@ -174,24 +191,25 @@ function dependencyGraph(tracked, cwd) {
     const tokens = new Set(contents.match(/[@.\w/\-[\]*${}]+/gu));
     const testDir = browserDirectories.get(file);
     if (file === ".storybook/main.ts") {
-      for (const [, root] of contents.matchAll(/["']([^"'*]+)\/\*\*\/\*\.stories\./gu))
-        for (const input of directories.get(posix.join(".storybook", root)) ?? [])
-          if (/\.stories\.[cm]?[jt]sx?$/u.test(input)) entryInputs.add(input);
+      for (const [, root] of contents.matchAll(
+        /["']([^"'*]+)\/\*\*\/\*\.stories\./gu,
+      ))
+        addDirectory(posix.join(".storybook", root), (input) =>
+          /\.stories\.[cm]?[jt]sx?$/u.test(input),
+        );
     }
     if (testDir) {
       if (/\bvinext\/dist\/cli\.js start\b/u.test(contents)) {
-        for (const directory of ["app", "public"])
-          for (const input of directories.get(directory) ?? []) entryInputs.add(input);
+        addDirectory("app", () => true);
+        addDirectory("public", () => true);
       }
-      for (const candidate of tracked) {
-        if (
-          candidate.startsWith(`${testDir}/`) &&
-          /\.spec\.[cm]?[jt]sx?$/u.test(candidate) &&
-          (!contents.includes("testMatch:") ||
-            tokens.has(posix.basename(candidate)))
-        )
-          entryInputs.add(candidate);
-      }
+      const namedSpecs = contents.includes("testMatch:") ? tokens : null;
+      addDirectory(
+        testDir,
+        (file) =>
+          /\.spec\.[cm]?[jt]sx?$/u.test(file) &&
+          (!namedSpecs || namedSpecs.has(posix.basename(file))),
+      );
     }
     if (
       browserSources.some((directory) => file.startsWith(`${directory}/`)) ||
@@ -200,7 +218,10 @@ function dependencyGraph(tracked, cwd) {
       for (const [, , path] of contents.matchAll(
         /(["'\x60])(\/(?:[\w-]+(?:\/[\w-]+)*\/?)?)(?:[?#][^"'\x60\s*${}]*)?\1/gu,
       )) {
-        const entries = path === "/" ? ["page.tsx", "layout.tsx", "not-found.tsx"] : ["route.ts", "page.tsx", "layout.tsx"];
+        const entries =
+          path === "/"
+            ? ["page.tsx", "layout.tsx", "not-found.tsx"]
+            : ["route.ts", "page.tsx", "layout.tsx"];
         for (const entry of entries) {
           const route = posix.join("app", path, entry);
           if (tracked.has(route)) edges.add(route);
@@ -208,9 +229,13 @@ function dependencyGraph(tracked, cwd) {
       }
     }
     const imports = new Set();
-    for (const [, reference] of contents.matchAll(/^\s*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?!type\s)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu))
+    for (const [, reference] of contents.matchAll(
+      /^\s*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?!type\s)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu,
+    ))
       imports.add(reference);
-    for (const [, reference] of contents.matchAll(/\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu))
+    for (const [, reference] of contents.matchAll(
+      /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu,
+    ))
       imports.add(reference);
     const commands = new Set();
     if (runner) {
@@ -218,30 +243,41 @@ function dependencyGraph(tracked, cwd) {
       const runtimeSources = [contents];
       for (const reference of imports) {
         const fixture = posix.join(posix.dirname(file), reference);
-        if (/^tests\/(?:fixtures|helpers|support)\//u.test(fixture) && tracked.has(fixture))
+        if (
+          /^tests\/(?:fixtures|helpers|support)\//u.test(fixture) &&
+          tracked.has(fixture)
+        )
           runtimeSources.push(read(fixture));
       }
       for (const source of runtimeSources) {
-        for (const [, workspace] of source.matchAll(/(?:\bnode\s+|["']node["'],\s*|process\.execPath,\s*\[\s*)["']?(?:\.\.?\/)*((?:services|packages)\/[\w-]+)\/dist\/[\w./-]+/gu))
+        for (const [, workspace] of source.matchAll(
+          /(?:\bnode\s+|["']node["'],\s*|process\.execPath,\s*\[\s*)["']?(?:\.\.?\/)*((?:services|packages)\/[\w-]+)\/dist\/[\w./-]+/gu,
+        ))
           entryInputs.add(workspace);
-        for (const [, directory] of source.matchAll(/\bmount\(["']([^"']+)["']/gu))
-          for (const input of directories.get(directory) ?? [])
-            if (!tests.has(input)) entryInputs.add(input);
+        for (const [, directory] of source.matchAll(
+          /\bmount\(["']([^"']+)["']/gu,
+        ))
+          addDirectory(directory);
       }
-      for (const [, reference] of contents.matchAll(/(?:\b(?:ruby|python3?|bash)\s+|--test(?:\s+|["'],\s*))["']?([.\w/-]+\.[\w.]+)/gu))
+      for (const [, reference] of contents.matchAll(
+        /(?:\b(?:ruby|python3?|bash)\s+|--test(?:\s+|["'],\s*))["']?([.\w/-]+\.[\w.]+)/gu,
+      ))
         commands.add(reference);
-      for (const [, directory] of contents.matchAll(/-chdir=([.\w/-]+) test\b/gu)) {
-        for (const input of directories.get(directory) ?? [])
-          if (!tests.has(input)) entryInputs.add(input);
-        for (const input of directories.get(`${directory}/tests`) ?? [])
-          if (/\.tftest\.(?:hcl|json)$/u.test(input)) entryInputs.add(input);
+      for (const [, directory] of contents.matchAll(
+        /-chdir=([.\w/-]+) test\b/gu,
+      )) {
+        addDirectory(directory);
+        addDirectory(`${directory}/tests`, (input) =>
+          /\.tftest\.(?:hcl|json)$/u.test(input),
+        );
       }
       if (dockerfile) {
-        for (const [, source, target] of contents.matchAll(/^COPY (?:--\S+ )*(\S+) (\S+)\r?$/gmu)) {
+        for (const [, source, target] of contents.matchAll(
+          /^COPY (?:--\S+ )*(\S+) (\S+)\r?$/gmu,
+        )) {
           if (commands.has(target)) commands.add(source);
           if (source.endsWith("/") && target.endsWith("/")) {
-            for (const input of directories.get(source.slice(0, -1)) ?? [])
-              if (!tests.has(input)) entryInputs.add(input);
+            addDirectory(source.slice(0, -1));
             for (const token of tokens) {
               if (!token.startsWith(target)) continue;
               const input = source + token.slice(target.length);
@@ -252,38 +288,39 @@ function dependencyGraph(tracked, cwd) {
       }
     }
     // The visual spec delegates each browser journey to a child Node process.
-    if (tests.has(file) && contents.includes("spawn(process.execPath, [script]")) {
+    if (
+      tests.has(file) &&
+      contents.includes("spawn(process.execPath, [script]")
+    ) {
       for (const token of tokens)
         if (token.endsWith("-browser.mjs")) imports.add(token);
     }
     // The native compatibility harness loads these scripts before executing them in Rails.
     if (tests.has(file) && contents.includes("...railsIntegrationRunner")) {
-      for (const [, reference] of contents.matchAll(/\breadFile\(join\(process\.cwd\(\), ["'](tests\/[^"']+\.rb)["']/gu))
+      for (const [, reference] of contents.matchAll(
+        /\breadFile\(join\(process\.cwd\(\), ["'](tests\/[^"']+\.rb)["']/gu,
+      ))
         imports.add(reference);
     }
     for (const token of tokens) {
-      if (
-        token.startsWith("/") || /[*${}]/u.test(token) ||
-        /(?:^|\/)\.\.?\/?$/u.test(token) || !/\w/u.test(token)
-      )
-        continue;
+      if (nonFileToken.test(token) || !/\w/u.test(token)) continue;
       const workspace = /^(?<name>@[^/]+\/[^/]+)/u.exec(token)?.groups.name;
       if (owned.has(workspace)) edges.add(owned.get(workspace));
       if (!token.includes("/") && !token.includes(".")) continue;
       const local = posix.join(posix.dirname(file), token);
       const path = token.startsWith("@/") ? token.slice(2) : token;
       if (runner && !dockerfile && token.endsWith("/")) {
-        for (const directory of new Set([local, path])) {
-          for (const input of directories.get(directory.replace(/\/$/u, "")) ?? [])
-            if (!tests.has(input)) entryInputs.add(input);
-        }
+        for (const directory of new Set([local, path]))
+          addDirectory(directory.replace(/\/$/u, ""));
       }
       for (const reference of [local, path]) {
         const built = builtWorkspace.exec(reference);
         let source = reference;
         if (built) {
           const [, workspace, output] = built;
-          source = /^(?:services|packages)\/[^/]+\/src\//u.test(output) ? output : `${workspace}/src/${output}`;
+          source = /^(?:services|packages)\/[^/]+\/src\//u.test(output)
+            ? output
+            : `${workspace}/src/${output}`;
           if (imports.has(token)) edges.add(workspace);
         }
         for (const candidate of new Set([
@@ -295,7 +332,8 @@ function dependencyGraph(tracked, cwd) {
             const target = candidate + extension;
             if (!tracked.has(target)) continue;
             if (!tests.has(target) || imports.has(token)) edges.add(target);
-            if (tests.has(target) && commands.has(token)) entryInputs.add(target);
+            if (tests.has(target) && commands.has(token))
+              entryInputs.add(target);
           }
         }
       }
@@ -304,7 +342,7 @@ function dependencyGraph(tracked, cwd) {
   return { dependencies, runnerInputs, owned, tests };
 }
 
-function reach(seeds, dependencies, owned, tracked, tests) {
+function reach(seeds, tracked, { dependencies, owned, tests }) {
   const reached = new Set(seeds);
   const directories = new Set(owned.values());
   for (const file of reached) {
@@ -312,7 +350,8 @@ function reach(seeds, dependencies, owned, tracked, tests) {
       reached.add(dependency);
     if (directories.has(file)) {
       for (const input of tracked)
-        if (input.startsWith(`${file}/`) && !tests.has(input)) reached.add(input);
+        if (input.startsWith(`${file}/`) && !tests.has(input))
+          reached.add(input);
     }
   }
   return reached;
@@ -331,27 +370,22 @@ export function planSelection(event, base, cwd = process.cwd()) {
         return full(`shared or structural input changed (${file})`);
       }
     }
-    const { dependencies, runnerInputs, owned, tests } = dependencyGraph(tracked, cwd);
-    const jobInputs = Object.fromEntries(
-      Object.entries(runners).map(([job, seeds]) => [
-        job,
-        reach(
-          seeds.flatMap((seed) => [seed, ...(runnerInputs.get(seed) ?? [])]),
-          dependencies,
-          owned,
-          tracked,
-          tests,
-        ),
-      ]),
-    );
-    const checkInputs = reach(tests, dependencies, owned, tracked, tests);
+    const graph = dependencyGraph(tracked, cwd);
+    const jobInputs = Object.entries(runners).map(([job, seeds]) => {
+      const inputs = seeds.flatMap((seed) => [
+        seed,
+        ...(graph.runnerInputs.get(seed) ?? []),
+      ]);
+      return [job, reach(inputs, tracked, graph)];
+    });
+    const checkInputs = reach(graph.tests, tracked, graph);
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(
       (file) =>
         !documentation.test(file) &&
         !checkInputs.has(file) &&
-        !Object.values(jobInputs).some((inputs) => inputs.has(file)),
+        !jobInputs.some(([, inputs]) => inputs.has(file)),
     );
     if (unmapped) return full(`unmapped input (${unmapped})`);
     return {
@@ -359,10 +393,7 @@ export function planSelection(event, base, cwd = process.cwd()) {
       checks:
         files.some((file) => !documentation.test(file)) || selects(checkInputs),
       lanes: Object.fromEntries(
-        Object.entries(jobInputs).map(([job, inputs]) => [
-          job,
-          selects(inputs),
-        ]),
+        jobInputs.map(([job, inputs]) => [job, selects(inputs)]),
       ),
       reason: "verified diff and dependency graph",
     };

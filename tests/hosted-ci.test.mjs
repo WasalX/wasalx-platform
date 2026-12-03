@@ -3088,7 +3088,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "compose.yaml", "compose.full.yaml", "scripts/release/compose-stage-lock.mjs",
       "scripts/release/compose-stage-config.json", "scripts/release/image_registry_retry.py",
       ".github/workflows/ci.yml"].join(" ")],
-    ["integration", [".github/workflows/ci.yml", ".github/actions/ci-chromium/", "scripts/release/fetch-verified-asset.sh",
+    ["integration", [".github/workflows/ci.yml", ".github/actions/ci-pnpm/", ".github/actions/ci-chromium/", "scripts/release/fetch-verified-asset.sh",
       "scripts/test-postgres-integration.mjs",
       "scripts/postgres-scenario-registry.mjs", "services/control-api/", "services/connector-worker/", "packages/", "infra/docker/postgres/",
       "infra/docker/full/postgres/", ":(glob)tests/*postgres*.mjs", "tests/meta-routing-fixture.mjs",

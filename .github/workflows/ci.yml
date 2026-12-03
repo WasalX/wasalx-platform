@@ -89,7 +89,7 @@ jobs:
         run: |
           needed=true
           if git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
-            .github/workflows/ci.yml .github/actions/ci-chromium/ scripts/release/fetch-verified-asset.sh \
+            .github/workflows/ci.yml .github/actions/ci-pnpm/ .github/actions/ci-chromium/ scripts/release/fetch-verified-asset.sh \
             scripts/test-postgres-integration.mjs scripts/postgres-scenario-registry.mjs \
             services/control-api/ services/connector-worker/ packages/ infra/docker/postgres/ infra/docker/full/postgres/ \
             ':(glob)tests/*postgres*.mjs' tests/meta-routing-fixture.mjs tests/group-designation-evidence.mjs \
