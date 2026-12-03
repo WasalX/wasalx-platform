@@ -14,6 +14,7 @@ import test from "node:test";
 import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
+import { assertSignedRoutingAndAttribution } from "./support/signed-routing-attribution.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
@@ -661,6 +662,7 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
       assert.equal(session.tenantId, tenantB);
       assert.equal(session.role, role);
       await run({
+        context,
         get: (path) => context.request.get(`${origin}${path}`, { maxRedirects: 0 }),
         post: (path, data, headers = {}) => context.request.post(`${origin}${path}`, {
           headers: { origin, "content-type": "application/json", "x-wasalx-csrf": session.csrfToken,
@@ -777,6 +779,10 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
       });
     });
   }
+  await assertSignedRoutingAndAttribution(t, {
+    withRole, readTenant: (run) => withConnectionFixtureTenant(admin, run),
+    origin, tenantId: tenantB, assignmentId, actor,
+  });
 }
 
 const sliceSixInstance = "32000000-0000-4000-8000-000000000002";
