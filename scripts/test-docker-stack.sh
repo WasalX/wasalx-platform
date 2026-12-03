@@ -122,9 +122,18 @@ if [[ "$skip_build" == "true" ]]; then
     fi
   done
 else
-  # The pinned add-on is outside the platform checkout and the verifier requires a clean tree.
+  # Stage the pinned add-on without changing the platform checkout.
   configurator_context="$(mktemp -d)"
-  git -c core.autocrlf=false archive "$WASALX_CANDIDATE_SHA" | tar -x -C "$configurator_context"
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    git -c core.autocrlf=false archive "$WASALX_CANDIDATE_SHA" | tar -x -C "$configurator_context"
+  else
+    # Local images all use current working-tree files, including untracked sources.
+    git ls-files --cached --others --exclude-standard --deduplicate -z |
+      while IFS= read -r -d '' file; do
+        if [[ -e "$file" || -L "$file" ]]; then printf '%s\0' "$file"; fi
+      done |
+      tar --null -T - -cf - | tar -x -C "$configurator_context"
+  fi
   (cd "$configurator_context" && node scripts/fetch-zammad-addon.mjs)
   for service in portal control-api connector-worker secret-sidecar invitation-mailer identity-policy-activator; do
     "${compose[@]}" build \
