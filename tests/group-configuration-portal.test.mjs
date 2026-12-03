@@ -201,7 +201,8 @@ test("group invite controls get the existing link and reveal its value only on r
   assert.ok(actions);
   const js = ts.transpileModule(actions.getText(parsed), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
   const Actions = new Function("React", `${js}; return InviteLinkActions;`)(React);
-  const value = "https://example.invalid/group";
+  // Not URL-shaped: the masking checks below must be substring checks, which CodeQL reads as URL sanitization.
+  const value = "fixture-invite-link-value";
   for (const [messages, get, copy] of [
     [englishTenantMessages, "Get invite link", "Copy invite link"],
     [arabicTenantMessages, "الحصول على رابط الدعوة", "نسخ رابط الدعوة"],
@@ -217,7 +218,7 @@ test("group invite controls get the existing link and reveal its value only on r
     const visible = render(value, true);
     assert.ok(/<input\b[^>]*dir="ltr"/u.test(visible));
     assert.ok(/\breadonly\b/iu.test(visible));
-    assert.ok(visible.includes(value));
+    assert.ok(visible.includes(`value="${value}"`));
     assert.ok(!/href=|type="submit"/u.test(visible));
   }
   const events = [];
