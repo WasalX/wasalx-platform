@@ -826,6 +826,8 @@ jobs:
           node-version: '24.22.3'
           package-manager-cache: false
       - uses: ./.github/actions/ci-pnpm
+        with:
+          seed-dependencies: 'true'
       - uses: ./.github/actions/ci-chromium
         with:
           variant: shell

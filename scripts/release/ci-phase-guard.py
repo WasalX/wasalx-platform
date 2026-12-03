@@ -440,7 +440,7 @@ def managed_check(uid, payload, docker_phase=False):
             subprocess.check_output([node, "--version"], text=True).strip()
             != "v22.23.4"
             or subprocess.check_output([pnpm, "--version"], text=True).strip()
-            != "11.16.0"
+            != "11.21.0"
         ):
             raise RuntimeError(
                 "Managed payload requires the exact product Node and pnpm"

@@ -150,7 +150,7 @@ function cpuEvidence(phase, values) {
 
 async function loopbackPreflight() {
   assert.equal(process.version, "v22.23.4", "isolated browser gate requires the qualified Node runtime");
-  assert.equal(checked("pnpm", ["--version"]), "11.16.0", "isolated browser gate requires the packageManager pnpm version");
+  assert.equal(checked("pnpm", ["--version"]), "11.21.0", "isolated browser gate requires the packageManager pnpm version");
   const require = createRequire(join(process.cwd(), "package.json"));
   assert.equal(require("@playwright/test/package.json").version, "1.62.1", "Playwright package version changed");
   const { chromium } = await import("@playwright/test");
@@ -248,7 +248,7 @@ function baseAdmission(env) {
   inside(pnpmRoot, pnpm, "pnpm executable");
   accessSync(process.execPath, constants.X_OK);
   accessSync(pnpm, constants.X_OK);
-  assert.equal(checked(pnpm, ["--version"]), "11.16.0", "quality runner pnpm version changed");
+  assert.equal(checked(pnpm, ["--version"]), "11.21.0", "quality runner pnpm version changed");
   return { workspace, nodeRoot, pnpmRoot, dockerRootDir, daemonNcpu };
 }
 

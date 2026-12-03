@@ -49,6 +49,7 @@ runs:
           node_modules
           services/*/node_modules
           packages/*/node_modules
+          ${{ runner.temp }}/ci-pnpm/lockfile-verified.jsonl
         key: ${{ steps.pnpm.outputs.dependency-key }}
 
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -66,13 +67,18 @@ runs:
       shell: bash
       env:
         MODULES_HIT: ${{ steps.modules.outputs.cache-hit }}
+        PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
       run: |
         if [[ "$MODULES_HIT" == true ]]; then
-          time pnpm install --frozen-lockfile --offline
+          time pnpm install --frozen-lockfile --offline --cache-dir "$PNPM_CACHE_DIR"
         else
           # A failed restore can leave an incomplete workspace install behind.
           rm -rf -- node_modules services/*/node_modules packages/*/node_modules
-          pnpm install --frozen-lockfile --fetch-retries=2
+          pnpm install --frozen-lockfile --fetch-retries=2 --cache-dir "$PNPM_CACHE_DIR"
+        fi
+        if [[ ! -s "$PNPM_CACHE_DIR/lockfile-verified.jsonl" ]]; then
+          echo "::error::Missing pnpm lockfile verification record for the workspace dependency cache."
+          exit 1
         fi
 
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -95,6 +101,7 @@ runs:
           node_modules
           services/*/node_modules
           packages/*/node_modules
+          ${{ runner.temp }}/ci-pnpm/lockfile-verified.jsonl
         key: ${{ steps.pnpm.outputs.dependency-key }}
 
     - name: Report dependency cache hits

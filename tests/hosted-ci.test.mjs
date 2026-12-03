@@ -2528,6 +2528,8 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   assert(store?.if.includes("steps.modules.outputs.cache-hit != 'true'"));
   assert.equal(modules.with.key, "${{ steps.pnpm.outputs.dependency-key }}");
   assert(!Object.hasOwn(modules.with, "restore-keys"), "Workspace modules require an exact dependency key");
+  const cacheDir = "${{ runner.temp }}/ci-pnpm";
+  assert(modules.with.path.split("\n").includes(`${cacheDir}/lockfile-verified.jsonl`));
 
   const keyStep = action.runs.steps.find(step => step.id === "pnpm");
   assert.deepEqual(keyStep.env, {
@@ -2555,6 +2557,7 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   const mainOnly = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
   const saveSteps = action.runs.steps.filter(step => step.uses?.startsWith("actions/cache/save@"));
   assert.equal(saveSteps.length, 3);
+  assert.equal(saveSteps.find(step => step.with.key === modules.with.key)?.with.path, modules.with.path);
   for (const step of saveSteps) {
     assert(step.if.includes(mainOnly));
     assert(step.if.includes("github.repository == 'WasalX/wasalx-platform'"));
@@ -2578,18 +2581,33 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
     "always() && inputs.task == 'build'");
 
   const commands = name => 'pnpm() { printf "%s\\n" "$*"; }\n' + action.runs.steps.find(step => step.name === name).run;
-  const install = 'rm() { echo "cleanup $*"; }\n' + commands("Install workspace dependencies");
+  const installStep = action.runs.steps.find(step => step.name === "Install workspace dependencies");
+  assert.equal(installStep.env.PNPM_CACHE_DIR, cacheDir);
+  const metadata = join(directory, "metadata cache").replaceAll("\\", "/");
+  await mkdir(metadata);
+  await writeFile(join(metadata, "lockfile-verified.jsonl"), "fixture\n");
+  const install = 'rm() { echo "cleanup $*"; }\n' + commands(installStep.name);
+  const offline = `install --frozen-lockfile --offline --cache-dir ${metadata}`;
+  const cold = [
+    "cleanup -rf -- node_modules services/*/node_modules packages/*/node_modules",
+    `install --frozen-lockfile --fetch-retries=2 --cache-dir ${metadata}`,
+  ];
   for (const [hit, lines] of [
-    ["true", ["install --frozen-lockfile --offline"]],
-    ["false", ["cleanup -rf -- node_modules services/*/node_modules packages/*/node_modules",
-      "install --frozen-lockfile --fetch-retries=2"]],
-    ["", ["cleanup -rf -- node_modules services/*/node_modules packages/*/node_modules",
-      "install --frozen-lockfile --fetch-retries=2"]],
+    ["true", [offline]],
+    ["false", cold],
+    ["", cold],
   ]) {
-    const result = runWorkflowScript("set -f\n" + install, { MODULES_HIT: hit });
+    const result = runWorkflowScript("set -f\n" + install, { MODULES_HIT: hit, PNPM_CACHE_DIR: metadata });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.stdout.trim().split(/\r?\n/u), lines);
   }
+  await rm(join(metadata, "lockfile-verified.jsonl"));
+  const incomplete = runWorkflowScript(install, { MODULES_HIT: "true", PNPM_CACHE_DIR: metadata });
+  assert.equal(incomplete.status, 1, incomplete.stderr);
+  assert.deepEqual(incomplete.stdout.trim().split(/\r?\n/u), [
+    offline,
+    "::error::Missing pnpm lockfile verification record for the workspace dependency cache.",
+  ]);
   for (const [force, exact, matched, suffix] of [
     ["true", "", "", " --force"],
     ["false", "true", "main-key", " --build"],
@@ -2602,6 +2620,44 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), `run build:services${suffix}`);
   }
+});
+
+test("pnpm fails offline when lockfile policy metadata is missing", async t => {
+  const fixture = await mkdtemp(join(tmpdir(), "wasalx-pnpm-offline-"));
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+  const { packageManager } = JSON.parse(await read("package.json"));
+  const dependency = "wasalx-offline-fixture";
+  await writeFile(join(fixture, "package.json"), JSON.stringify({
+    private: true, packageManager, dependencies: { [dependency]: "1.0.0" },
+  }));
+  await writeFile(join(fixture, "pnpm-workspace.yaml"), "minimumReleaseAge: 1440\n");
+  await writeFile(join(fixture, "pnpm-lock.yaml"), `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+  .:
+    dependencies:
+      ${dependency}:
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+  ${dependency}@1.0.0:
+    resolution: {integrity: sha512-${createHash("sha512").digest("base64")}}
+
+snapshots:
+  ${dependency}@1.0.0: {}
+`);
+  const result = runWorkflowScript(
+    "pnpm install --frozen-lockfile --offline --lockfile-only --registry=http://127.0.0.1:1 --cache-dir=./cache --store-dir=./store --fetch-retries=0",
+    { COREPACK_ENABLE_NETWORK: "0" }, fixture,
+  );
+  const output = result.stdout + result.stderr;
+  assert.equal(result.status, 1, output);
+  assert.match(output, /ERR_PNPM_NO_OFFLINE_META/u);
 });
 
 test("signing, promotion and nightly workflows use the same Cosign pin", async () => {
