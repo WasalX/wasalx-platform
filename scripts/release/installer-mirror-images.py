@@ -115,7 +115,7 @@ def publish(source, mirrored, fallback=None):
             if reference == references[-1]:
                 raise
             print(
-                f"Copy from {source} failed. Trying the same digest from the fallback.",
+                f"Could not use {source}. Trying the same digest from {fallback}.",
                 file=sys.stderr,
             )
         else:

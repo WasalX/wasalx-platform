@@ -1246,21 +1246,27 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         repository = "ghcr.io/wasalx/mc"
         mirror = f"{repository}@{digest}"
         fallback = "ghcr.io/netvark/mc"
+        fallback_reference = f"{fallback}@{digest}"
+        inspect = ("docker", "buildx", "imagetools", "inspect", "--raw")
+        inspect_mirror = (*inspect, mirror)
+        create_from_fallback = [
+            "docker", "buildx", "imagetools", "create", "--prefer-index=false",
+            "--tag", f"{repository}:sha256-{digest[7:]}", fallback_reference,
+        ]
         available = subprocess.CompletedProcess((), 0, stdout=manifest)
-        missing = subprocess.CalledProcessError(1, "inspect", stderr=b"manifest unknown")
+        missing = subprocess.CalledProcessError(1, inspect_mirror, stderr=b"manifest unknown")
 
         with patch.object(subprocess, "run", return_value=available) as run:
             mirrors.publish(mirror, mirror, fallback)
-            self.assertTrue(all(call.args[0][2] == "inspect" for call in run.call_args_list))
+        self.assertEqual([call.args[0] for call in run.call_args_list], [inspect_mirror, inspect_mirror])
 
         with (patch.object(subprocess, "run", side_effect=[missing, available, available, available]) as run,
-              redirect_stderr(io.StringIO())):
+              redirect_stderr(io.StringIO()) as logs):
             mirrors.publish(mirror, mirror, fallback)
-            self.assertEqual(run.call_args_list[1].args[0][-1], f"{fallback}@{digest}")
-            self.assertEqual(run.call_args_list[2].args[0], [
-                "docker", "buildx", "imagetools", "create", "--prefer-index=false",
-                "--tag", f"{repository}:sha256-{digest[7:]}", f"{fallback}@{digest}",
-            ])
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            inspect_mirror, (*inspect, fallback_reference), create_from_fallback, inspect_mirror,
+        ])
+        self.assertIn(f"Could not use {mirror}. Trying the same digest from {fallback}.", logs.getvalue())
 
     def test_publication_pushes_only_the_commit_tag_and_uses_the_signing_identity(self):
         commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64
