@@ -194,12 +194,14 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
         const token = randomBytes(32).toString("base64url");
         const invitationId = randomUUID();
         resources.identity.profile = `race-invitee-${locale}`;
-        await resources.admin.query(`
-          INSERT INTO tenant_invitations
-            (id,tenant_id,email,display_name,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256)
-          SELECT $1,tenant_id,$2,'Concurrent Invitee','tenant_admin',$3,expires_at,invited_by,$4,$3
-          FROM tenant_invitations WHERE token_hash=$5
-        `, [invitationId, `race-${locale}@invitation.test`, sha256(token), `parallel-invitation-${locale}`, sha256(invitationToken)]);
+        await withTenantTransaction(resources.admin, async (client) => {
+          await client.query(`
+            INSERT INTO tenant_invitations
+              (id,tenant_id,email,display_name,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256)
+            SELECT $1,tenant_id,$2,'Concurrent Invitee','tenant_admin',$3,expires_at,invited_by,$4,$3
+            FROM tenant_invitations WHERE token_hash=$5
+          `, [invitationId, `race-${locale}@invitation.test`, sha256(token), `parallel-invitation-${locale}`, sha256(invitationToken)]);
+        });
         const contexts = await Promise.all([1280, 390].map(async (width) => {
           const candidate = await resources.browser.newContext({ viewport: { width, height: 844 }, locale });
           await candidate.addCookies([{ name: "wasalx_locale", value: locale, url: portalOrigin }]);
@@ -447,12 +449,12 @@ async function assertSignedInvitationRevocation(t, resources, origin) {
       await t.test(name, async () => {
         const token = randomBytes(32).toString("base64url");
         const digest = sha256(token);
-        const { rows: [invitation] } = await resources.admin.query(`
+        const { rows: [invitation] } = await withTenantTransaction(resources.admin, (client) => client.query(`
           INSERT INTO tenant_invitations
             (tenant_id,email,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256)
           VALUES ($1,'revocation@invitation.test','agent',$2,now()+interval '1 day',$3,$4,$2)
           RETURNING id,version
-        `, [tenantId, digest, owner.userId, randomUUID()]);
+        `, [tenantId, digest, owner.userId, randomUUID()]));
         const revoke = () => ownerContext.request.post(`${origin}/api/team/invitations/${invitation.id}/revoke`, {
           headers: { origin, "content-type": "application/json", "x-wasalx-csrf": owner.csrfToken },
           data: { expectedVersion: Number(invitation.version) },
