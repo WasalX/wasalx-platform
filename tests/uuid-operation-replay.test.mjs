@@ -369,8 +369,18 @@ for (const [name, action, input, call, serialize = JSON.stringify] of cases) {
 test("bot draft creation replays media UUIDs in mixed case", async () => {
   const mixed = id.replace("ab", "aB");
   for (const stored of [id, mixed]) {
-    const db = replayDatabase("CREATE", { action: "CREATE", definition: flow(stored) }, JSON.stringify);
-    assert.deepEqual(await bot(db).create(principal, key, request.id, flow(mixed)), { ...result, duplicate: true });
-    await assert.rejects(() => bot(db).create(principal, key, request.id, flow(otherId)), /Idempotency key was already used/u);
+    const db = replayDatabase(
+      "CREATE",
+      { action: "CREATE", definition: flow(stored) },
+      JSON.stringify,
+    );
+    assert.deepEqual(
+      await bot(db).create(principal, key, request.id, flow(mixed)),
+      { ...result, duplicate: true },
+    );
+    await assert.rejects(
+      () => bot(db).create(principal, key, request.id, flow(otherId)),
+      /Idempotency key was already used/u,
+    );
   }
 });
