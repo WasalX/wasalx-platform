@@ -19,6 +19,7 @@ import { adminCaptureTitle, journeyCapturePaths } from "./e2e/journey-captures.m
 import { operatorCaseProgress } from "./support/operator-case-progress.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
+import { fixtureImage } from "./support/ci-fixture-image.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const read = file => readFile(join(repository, file), "utf8");
@@ -1221,6 +1222,41 @@ ${step.run}`, { BASE: base, DIFF: diff, VERIFY: verify, SHA: sha });
   assert.doesNotMatch(dependabot, /manual ghcr\.io\/wasalx mirror dispatch/u);
 });
 
+test("hosted fixture images reach every consumer through the workflow environment", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const { jobs: zammad } = parse(await read(".github/workflows/zammad-compatibility.yml"));
+  const portalExport = 'printf \'WASALX_CI_POSTGRES_IMAGE=%s\\nWASALX_CI_REDIS_IMAGE=%s\\n\' "$postgres" "$redis" >> "$GITHUB_ENV"';
+  const mailboxExport = 'echo "WASALX_CI_MAILBOX_IMAGE=$mailbox_image" >> "$GITHUB_ENV"';
+  for (const [job, run, exportLine] of [
+    [jobs["portal-integration"], "tests/multitenant-e2e.test.mjs", portalExport],
+    [jobs["portal-integration"], "tests/platform-invitation-e2e.test.mjs", portalExport],
+    [jobs["platform-operator-e2e"], "tests/hosted-platform-operator.mjs", portalExport],
+    [zammad.compatibility, "pnpm run zammad:compat:browser", mailboxExport],
+  ]) {
+    const exportAt = job.steps.findIndex(step => step.run?.split("\n").includes(exportLine));
+    const runAt = job.steps.findIndex(step => step.run?.includes(run));
+    assert.ok(exportAt >= 0 && exportAt < runAt, run + " must receive the mirrored images before starting");
+  }
+
+  for (const path of ["tests/multitenant-e2e.test.mjs", "tests/support/signed-platform-fixture.mjs"]) {
+    const source = await read(path);
+    assert.match(source, /const postgresImage = fixtureImage\("WASALX_CI_POSTGRES_IMAGE", /u, path);
+    assert.match(source, /const redisImage = fixtureImage\("WASALX_CI_REDIS_IMAGE", /u, path);
+  }
+  const mailbox = await read("tests/zammad-image-browser-compat.test.mjs");
+  assert.match(mailbox, /const mailboxImage = fixtureImage\("WASALX_CI_MAILBOX_IMAGE"\);/u);
+  assert.match(mailbox, /prepareMailboxFixture\(directory, \{ image: mailboxImage \}\)/u);
+
+  for (const name of ["WASALX_CI_POSTGRES_IMAGE", "WASALX_CI_REDIS_IMAGE", "WASALX_CI_MAILBOX_IMAGE"]) {
+    for (const hosted of [{ GITHUB_ACTIONS: "true" }, { CI: "true" }]) {
+      assert.throws(() => fixtureImage(name, "local", hosted), { message: name + " is required in CI" });
+      assert.throws(() => fixtureImage(name, "local", { ...hosted, [name]: "" }), { message: name + " is required in CI" });
+      assert.equal(fixtureImage(name, "local", { ...hosted, [name]: "mirror" }), "mirror");
+    }
+    assert.equal(fixtureImage(name, "local", {}), "local");
+  }
+});
+
 test("hosted fixture consumers authenticate to private GHCR packages before pulling", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
@@ -1268,7 +1304,7 @@ test("hosted fixture consumers authenticate to private GHCR packages before pull
     }
   }
 
-  for (const name of ["ci.yml:images", "ci.yml:pr-images", "ci.yml:portal-integration",
+  for (const name of ["ci.yml:images", "ci.yml:pr-images", "ci.yml:portal-integration", "ci.yml:platform-operator-e2e",
     "nightly-install.yml:nightly-install", "zammad-compatibility.yml:compatibility"]) {
     assert.ok(consumers.includes(name), name + " fixture pull missing");
   }

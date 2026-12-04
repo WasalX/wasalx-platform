@@ -954,13 +954,15 @@ jobs:
         name: Restore portal build
         run: tar -xzf portal-browser.tar.gz
       - *install-ci-chromium
-      - name: Log in to the fixture registry
+      - &fixture-registry-login
+        name: Log in to the fixture registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Prepare browser fixtures
+      - &portal-fixture-images
+        name: Prepare browser fixtures
         run: |
           postgres=$(python3 -B scripts/release/installer-mirror-images.py fixture portal-postgres --pull)
           redis=$(python3 -B scripts/release/installer-mirror-images.py fixture portal-redis --pull)
@@ -1054,6 +1056,7 @@ jobs:
     needs: [changes, portal-browser-build]
     if: *application-e2e-needed
     name: Platform Operator E2E (${{ matrix.locale }})
+    permissions: {contents: read, packages: read}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     env: *ci-chromium-env
@@ -1070,6 +1073,8 @@ jobs:
       - *retry-download-portal-browser
       - *extract-portal-browser
       - *install-ci-chromium
+      - *fixture-registry-login
+      - *portal-fixture-images
       - name: Run registered Playwright cases with a seeded signed-in operator
         env:
           E2E_LOCALE: ${{ matrix.locale }}
