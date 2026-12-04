@@ -119,6 +119,28 @@ test("published DEV includes an isolated SMTP sink for the invitation mailer", (
       .sort(),
     ["alpha-smtp", "invitation-mailer"],
   );
+  assert.equal(sink.image, model.services["waha-gows"].image);
+  for (const mount of sink.volumes) {
+    assert.equal(mount.source, "dev-assets");
+    assert.equal(mount.read_only, true);
+  }
+  const mailer = model.services["invitation-mailer"];
+  const trust = model.services["invitation-smtp-trust"];
+  assert.deepEqual(mailer.depends_on["alpha-smtp"], {
+    condition: "service_healthy",
+  });
+  assert.deepEqual(mailer.depends_on["invitation-smtp-trust"], {
+    condition: "service_completed_successfully",
+  });
+  assert.ok(trust.volumes[0]);
+  const trustMount = mailer.volumes.find(
+    (mount) => mount.source === "invitation-smtp-trust",
+  );
+  assert.deepEqual(trustMount, { ...trust.volumes[0], read_only: true });
+  assert.equal(
+    mailer.environment.NODE_EXTRA_CA_CERTS,
+    trustMount.target + "/ca.pem",
+  );
 });
 
 test("published DEV services declare limits and health checks", () => {
@@ -126,6 +148,7 @@ test("published DEV services declare limits and health checks", () => {
   const oneShots = [
     "dev-assets",
     "full-qualification-seed",
+    "invitation-smtp-trust",
     "keycloak-bootstrap",
     "migrate",
     "minio-bootstrap",
