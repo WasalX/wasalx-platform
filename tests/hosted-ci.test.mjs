@@ -789,15 +789,18 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   }
 });
 
-test("the nightly guard only skips for a recent admitted main run", async () => {
+test("the nightly guard only skips for a recent successful full main run", async () => {
   const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
   const { run: script, env: { NIGHTLY_WINDOW_HOURS } } = jobs["nightly-guard"].steps.find(step => step.id === "recent");
   const directory = await mkdtemp(join(tmpdir(), "nightly-guard-"));
   const output = join(directory, "output").replaceAll("\\", "/");
   const calls = join(directory, "calls").replaceAll("\\", "/");
-  const recent = { id: 1, event: "schedule", run_started_at: "2026-01-02T04:00:00Z", conclusion: null };
+  const summary = join(directory, "summary").replaceAll("\\", "/");
+  const recent = { id: 1, event: "schedule", run_started_at: "2026-01-02T04:00:00Z", conclusion: "success" };
   const admitted = { name: "nightly-guard", conclusion: "success",
     steps: [{ name: "Admit full nightly", conclusion: "success" }] };
+  const installed = { name: "nightly-install", status: "completed", conclusion: "success" };
+  const fullNightly = [admitted, installed];
   const fixture = String.raw`
 date() { printf '%s\n' "$NOW"; }
 sleep() { [[ "$*" == 1 ]]; }
@@ -816,26 +819,38 @@ timeout() {
   try {
     for (const [name, runs, runJobs, decision, requests] of [
       ["old and current runs", [{ ...recent, run_started_at: "2026-01-02T03:59:59Z" }, { ...recent, id: 2 }], [], "", 1],
-      ["admitted scheduled run", [recent], [admitted], "skip", 2],
-      ["failed nightly", [{ ...recent, conclusion: "failure" }], [admitted], "skip", 2],
-      ["admitted full dispatch", [{ ...recent, event: "workflow_dispatch" }], [admitted], "skip", 2],
-      ["already-started pre-rollout schedule", [recent], [{ name: "nightly-install", status: "in_progress" }], "skip", 2],
-      ["cancelled run", [{ ...recent, conclusion: "cancelled" }], [admitted], "", 1],
-      ["clean skip", [recent], [{ ...admitted, steps: [{ name: "Admit full nightly", conclusion: "skipped" }] }], "", 2],
-      ["ordinary dispatch", [{ ...recent, event: "workflow_dispatch" }], [{ name: "nightly-install", status: "in_progress" }], "", 2],
+      ["failed full nightly", [{ ...recent, conclusion: "failure" }], fullNightly, "", 1],
+      ["cancelled full nightly", [{ ...recent, conclusion: "cancelled" }], fullNightly, "", 1],
+      ["skipped full nightly", [{ ...recent, conclusion: "skipped" }], fullNightly, "", 1],
+      ["in-progress full nightly", [{ ...recent, conclusion: null }], fullNightly, "", 1],
+      ["successful scheduled nightly", [recent], fullNightly, "skip", 2],
+      ["successful full dispatch", [{ ...recent, event: "workflow_dispatch" }], fullNightly, "skip", 2],
+      ["successful pre-guard schedule", [recent], [installed], "skip", 2],
+      ["successful run with skipped execution", [recent],
+        [admitted, { ...installed, conclusion: "skipped" }], "", 2],
+      ["ordinary dispatch", [{ ...recent, event: "workflow_dispatch" }], [installed], "", 2],
       ["run list API error", null, [], "warn", 2],
       ["job list API error", [recent], null, "warn", 3],
     ]) {
       await writeFile(output, "");
       await writeFile(calls, "");
+      await writeFile(summary, "");
       const result = runWorkflowScript(fixture + script, {
         NOW: String(Date.parse("2026-01-02T23:00:00Z") / 1000), GITHUB_REPOSITORY: "example/repo",
         GITHUB_RUN_ID: "2", GITHUB_OUTPUT: output, CALLS: calls, NIGHTLY_WINDOW_HOURS,
+        GITHUB_STEP_SUMMARY: summary, GITHUB_SERVER_URL: "https://github.com",
         RUNS: runs ? JSON.stringify({ workflow_runs: runs }) : "",
         JOBS: runJobs ? JSON.stringify({ jobs: runJobs }) : "",
       }, directory);
       assert.equal(result.status, 0, `${name} — ${result.stderr}`);
       assert.equal((await readFile(output, "utf8")).trim(), decision === "skip" ? "skip=true" : "", name);
+      const runSummary = await readFile(summary, "utf8");
+      if (decision === "skip") {
+        assert.match(runSummary, /^## Nightly skipped.*no install result/im, name);
+        assert(runSummary.includes("https://github.com/example/repo/actions/runs/1"), name);
+      } else {
+        assert.equal(runSummary, "", name);
+      }
       assert.equal(result.stdout.includes("::notice::"), decision === "skip", name);
       assert.equal(result.stdout.includes("::warning::"), decision === "warn", name);
       assert.equal((await readFile(calls, "utf8")).trim().split("\n").length, requests, name);
