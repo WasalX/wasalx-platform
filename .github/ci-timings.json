@@ -719,6 +719,26 @@
       "first_run": 46132757022,
       "last_run": 46281013917,
       "p95_minutes": 3.0333,
+      "pinned_jdk_evidence": {
+        "run": 47447794683,
+        "head_sha": "bb14bef05e4044d081e3cbf59c3c040c5d7c925e",
+        "p95_basis": "Nearest-rank p95 from ten first-attempt copies of the identity job on fresh runners, using job start and completion timestamps.",
+        "p95_seconds": 185,
+        "samples_seconds_by_job": {
+          "145441571325": 185,
+          "145441571475": 168,
+          "145441571268": 182,
+          "145441571426": 139,
+          "145441571361": 163,
+          "145441571455": 178,
+          "145441571258": 178,
+          "145441571422": 149,
+          "145441571301": 170,
+          "145441571298": 167
+        },
+        "unavailable_digest_job": 145441570924,
+        "before": {"run": 47393660141, "job": 145260623017, "conclusion": "cancelled", "seconds": 496}
+      },
       "timeout_evidence": {
         "runs": 627,
         "p95_seconds": 189,
