@@ -60,6 +60,7 @@ try {
       /^127\.0\.0\.1:\d+$/u,
       "The migration source must use a loopback port",
     );
+    const port = address.slice(address.lastIndexOf(":") + 1);
     execFileSync(
       process.execPath,
       [
@@ -70,7 +71,7 @@ try {
       {
         env: {
           ...process.env,
-          DATABASE_ADMIN_URL: `postgresql://postgres:${password}@${address}/postgres`,
+          DATABASE_ADMIN_URL: `postgresql://postgres:${password}@127.0.0.1:${port}/postgres`,
         },
         stdio: "inherit",
         timeout: 90_000,
