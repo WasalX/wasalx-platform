@@ -91,14 +91,18 @@ test("control-plane recovery rehearses on quarterly schedules and affected PRs",
   assert.equal(workflow.on.schedule.length, 1);
   assert.deepEqual(workflow.on.schedule[0].cron.split(" ").slice(2), ["1", "1,4,7,10", "*"]);
   assert.deepEqual(workflow.on.pull_request.paths, [
-    path, "scripts/dr/**", "services/control-api/migrations/0001_control_plane.sql",
+    path, "scripts/dr/**", "services/control-api/migrations/**",
+    "services/control-api/src/migrate.ts", "services/control-api/package.json", "pnpm-lock.yaml",
+    ".github/actions/ci-pnpm/**",
   ]);
   assert.deepEqual(workflow.permissions, { contents: "read" });
   const job = workflow.jobs.rehearse;
   assert.equal(job["runs-on"], "ubuntu-24.04");
   assert.equal(job.environment, undefined);
   assert.equal(job.if, undefined);
-  assert(job.steps.some(step => step.run === "node scripts/dr/rehearse-postgres-restore-ci.mjs"));
+  const dependencies = job.steps.findIndex(step => step.uses === "./.github/actions/ci-pnpm");
+  const rehearsal = job.steps.findIndex(step => step.run === "node scripts/dr/rehearse-postgres-restore-ci.mjs");
+  assert(dependencies >= 0 && rehearsal > dependencies, "Install the migration runner dependencies before rehearsal");
 });
 
 function runsFile(text, file, option) {

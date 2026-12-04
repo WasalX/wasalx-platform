@@ -126,7 +126,7 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 
 | Environment | Use and data |
 | --- | --- |
-| `dev` | Every green `main` build, unattended. Shared test environment. Use only synthetic data and keep it scoped to test tenants. The [backup runbook](docs/runbooks/control-plane-backup-restore.md#configure-the-synthetic-dev-producer) covers the approved synthetic control-plane backup source. |
+| `dev` | Every green `main` build, unattended, no backup. Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
 | `stg` | Configured for synthetic data only. Not in service. |
 | `prod` | Reserved for live workloads with authorized tenant data. Not in service yet. |
 

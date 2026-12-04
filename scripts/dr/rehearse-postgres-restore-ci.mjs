@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTROL_BACKUP_PREFIX, validateBackupManifest } from "./contracts.mjs";
-import { POSTGRES_IMAGE, runPostgresRestore } from "./rehearse-postgres-restore.mjs";
+import {
+  POSTGRES_IMAGE,
+  runPostgresRestore,
+  waitForPostgres,
+} from "./rehearse-postgres-restore.mjs";
 
 const scratch = await mkdtemp(join(tmpdir(), "wasalx-ci-restore-"));
 try {
@@ -16,23 +20,111 @@ try {
   const manifest = join(scratch, "manifest.json");
   const output = join(scratch, "receipt.json");
 
-  const schema = await readFile("services/control-api/migrations/0001_control_plane.sql", "utf8");
-  const setup = schema + `
-    CREATE TABLE wasalx_schema_migrations (name text PRIMARY KEY);
-    INSERT INTO wasalx_schema_migrations VALUES ('0001_control_plane.sql');
-  `;
-  execFileSync("docker", ["pull", POSTGRES_IMAGE], { stdio: "inherit", timeout: 90_000 });
-  const dump = execFileSync("docker", [
-    "run", "--rm", "--interactive", "--pull=never", "--network", "none",
-    "--user", "postgres", "--entrypoint", "sh", POSTGRES_IMAGE, "-ceu", `
-      export PGHOST=/tmp
-      initdb -A trust -D /tmp/pgdata >&2
-      pg_ctl -D /tmp/pgdata -o "-k /tmp -h ''" -w start >&2
-      psql --no-psqlrc -q -v ON_ERROR_STOP=1 -d postgres >&2
-      pg_dump --format=custom --dbname=postgres
-    `,
-  ], { input: setup, timeout: 90_000, stdio: ["pipe", "pipe", "inherit"] });
-  await writeFile(artifact, dump, { mode: 0o600 });
+  const password = randomUUID();
+  const docker = (args, options = {}) =>
+    execFileSync("docker", args, { timeout: 90_000, ...options });
+  docker(["pull", POSTGRES_IMAGE], { stdio: "inherit" });
+  const source = docker(
+    [
+      "run",
+      "--detach",
+      "--pull=never",
+      "--publish",
+      "127.0.0.1::5432",
+      "--env",
+      "POSTGRES_PASSWORD",
+      POSTGRES_IMAGE,
+    ],
+    { encoding: "utf8", env: { ...process.env, POSTGRES_PASSWORD: password } },
+  ).trim();
+  assert.match(
+    source,
+    /^[a-f0-9]{64}$/u,
+    "The rehearsal source must have a full container ID",
+  );
+  let dump;
+  let migrationCount;
+  let pgDumpMajor;
+  try {
+    await waitForPostgres(
+      (args, options) =>
+        spawnSync("docker", args, { ...options, stdio: "ignore" }),
+      source,
+      "postgres",
+    );
+    const address = docker(["port", source, "5432/tcp"], {
+      encoding: "utf8",
+    }).trim();
+    assert.match(
+      address,
+      /^127\.0\.0\.1:\d+$/u,
+      "The migration source must use a loopback port",
+    );
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        'import { migrate } from "./services/control-api/src/migrate.ts"; await migrate("services/control-api/migrations");',
+      ],
+      {
+        env: {
+          ...process.env,
+          DATABASE_ADMIN_URL: `postgresql://postgres:${password}@${address}/postgres`,
+        },
+        stdio: "inherit",
+        timeout: 90_000,
+      },
+    );
+    const migrateLedger = docker(
+      [
+        "exec",
+        source,
+        "psql",
+        "--no-psqlrc",
+        "--tuples-only",
+        "--no-align",
+        "--set",
+        "ON_ERROR_STOP=1",
+        "--username",
+        "postgres",
+        "--dbname",
+        "postgres",
+        "--command",
+        "SELECT count(*) FROM public.wasalx_schema_migrations",
+      ],
+      { encoding: "utf8" },
+    ).trim();
+    migrationCount = Number(migrateLedger);
+    assert(
+      Number.isSafeInteger(migrationCount) && migrationCount > 0,
+      "The source must contain an applied migration ledger",
+    );
+    const dumpVersion = docker(["exec", source, "pg_dump", "--version"], {
+      encoding: "utf8",
+    });
+    pgDumpMajor = Number(
+      dumpVersion.match(/^pg_dump \(PostgreSQL\) (\d+)\./u)?.[1],
+    );
+    dump = docker(
+      [
+        "exec",
+        source,
+        "pg_dump",
+        "--format=custom",
+        "--no-owner",
+        "--no-privileges",
+        "--username",
+        "postgres",
+        "--dbname",
+        "postgres",
+      ],
+      { maxBuffer: 16 * 1_024 * 1_024 },
+    );
+    await writeFile(artifact, dump, { mode: 0o600 });
+  } finally {
+    docker(["rm", "--force", "--volumes", source]);
+  }
 
   // Contract fixture only. This job has no object-store credentials or access.
   const backupId = randomUUID();
@@ -40,13 +132,18 @@ try {
   const metadata = validateBackupManifest({
     schemaVersion: 1,
     backupId,
-    workload: { kind: "control-plane", tenantId: null, databaseName: "postgres", region: "test" },
+    workload: {
+      kind: "control-plane",
+      tenantId: null,
+      databaseName: "postgres",
+      region: "test",
+    },
     createdAt: timestamp,
     completedAt: timestamp,
     artifact: {
       format: "postgres-custom",
       sizeBytes: dump.length,
-      pgDumpMajor: 18,
+      pgDumpMajor,
       plaintextSha256: createHash("sha256").update(dump).digest("hex"),
     },
     storage: {
@@ -55,21 +152,46 @@ try {
       objectVersionId: "synthetic-ci",
       versioningState: "Enabled",
       observedAt: timestamp,
-      observationSource: { mode: "provider-api-live", provider: "synthetic-ci", requestId: backupId },
+      observationSource: {
+        mode: "provider-api-live",
+        provider: "synthetic-ci",
+        requestId: backupId,
+      },
       lifecycleRuleId: "synthetic-ci",
-      encryption: { mode: "SSE_KMS", algorithm: "AES256", keyReference: "key:synthetic-ci" },
+      encryption: {
+        mode: "SSE_KMS",
+        algorithm: "AES256",
+        keyReference: "key:synthetic-ci",
+      },
     },
   });
   await writeFile(manifest, JSON.stringify(metadata), { mode: 0o600 });
-  await runPostgresRestore([
-    "--manifest", manifest, "--artifact", artifact, "--output", output, "--timeout-seconds", "60",
-  ], { state, cache });
+  await runPostgresRestore(
+    [
+      "--manifest",
+      manifest,
+      "--artifact",
+      artifact,
+      "--output",
+      output,
+      "--timeout-seconds",
+      "60",
+    ],
+    { state, cache },
+  );
   const receipt = JSON.parse(await readFile(output, "utf8"));
   assert.equal(receipt.backupId, backupId);
   assert.equal(receipt.artifact.manifestSha256, metadata.manifestSha256);
   assert.equal(receipt.validation.result, "PASSED");
+  assert.equal(
+    receipt.validation.migrationCount,
+    migrationCount,
+    "The complete migration ledger must survive restore",
+  );
   assert.equal(receipt.target.destroyed, true);
-  console.log("Synthetic control-plane PostgreSQL archive restored and isolated target removed");
+  console.log(
+    `Restored the synthetic control-plane archive with ${migrationCount} migrations and removed the isolated target`,
+  );
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }
