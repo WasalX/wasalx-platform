@@ -13,6 +13,7 @@ import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
 import { isSelectionTest, planSelection } from "../scripts/ci-selection.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
+import { MAILBOX_FIXTURE_NODE_IMAGE } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
 import { reportTimingsWithQuarantine, validateQuarantine } from "../scripts/hosted-ci-timing-reporter.mjs";
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
 import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
@@ -1384,6 +1385,11 @@ gh() {
   }
 });
 
+test("the mailbox mirror and local TLS fixture use the same upstream Node pin", async () => {
+  const full = parse(await read("compose.full.yaml"), { logLevel: "silent" });
+  assert.equal(full["x-ci-fixture-mirrors"]["zammad-mailbox"].source, "docker.io/library/" + MAILBOX_FIXTURE_NODE_IMAGE);
+});
+
 test("object-storage mirrors publish only on main and qualify through read-only CI", async () => {
   const publisher = parse(await read(".github/workflows/mirror-images.yml"));
   const { mirror } = publisher.jobs;
@@ -1393,7 +1399,7 @@ test("object-storage mirrors publish only on main and qualify through read-only 
     "scripts/release/installer-mirror-images.py",
     "scripts/release/image_registry_retry.py",
   ];
-  assert.deepEqual(publisher.on, { push: { branches: ["main"], paths: inputs } });
+  assert.deepEqual(publisher.on, { push: { branches: ["main"], paths: ["compose.yaml", ...inputs] } });
   assert.deepEqual(publisher.permissions, {});
   assert.deepEqual(Object.keys(publisher.jobs), ["mirror"]);
   assert.deepEqual(mirror.permissions, { contents: "read", packages: "write" });
