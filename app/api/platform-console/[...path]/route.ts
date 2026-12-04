@@ -4,6 +4,7 @@ import {
 } from "../../../../lib/platform-request-auth";
 import { allowedPlatformProxyRoute } from "../../../../lib/platform-proxy-routes";
 import { BoundedBodyError, readBoundedBody } from "../../../../lib/bounded-json";
+import { decodeCsv } from "../../../../lib/csv.ts";
 
 import { platformOperatorRecoveryScope } from "../../../../lib/platform-operator-recovery-scope.ts";
 import { platformOidcConfiguration } from "../../../../lib/platform-oidc.ts";
@@ -85,13 +86,29 @@ async function proxy(request: Request, context: RouteContext) {
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
-    const responseBody = /^meta-costs\/tenants\/[0-9a-f-]{36}\/statements(?:\/|$)/iu.test(normalizedPath)
-      ? new TextDecoder("utf-8", { fatal: true }).decode(await readBoundedBody(response, 10_485_760, 15_000))
-      : await response.text();
+    const contentType =
+      response.headers.get("content-type") ?? "application/json";
+    const isCsv =
+      contentType.split(";", 1)[0]?.trim().toLowerCase() === "text/csv";
+    const isStatementResponse =
+      /^meta-costs\/tenants\/[0-9a-f-]{36}\/statements(?:\/|$)/iu.test(
+        normalizedPath,
+      );
+    let responseBody: string;
+    if (isCsv || isStatementResponse) {
+      const bytes = isStatementResponse
+        ? await readBoundedBody(response, 10_485_760, 15_000)
+        : await response.arrayBuffer();
+      responseBody = isCsv
+        ? decodeCsv(bytes, isStatementResponse)
+        : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } else {
+      responseBody = await response.text();
+    }
     return new Response(responseBody || null, {
       status: response.status,
       headers: {
-        "content-type": response.headers.get("content-type") ?? "application/json",
+        "content-type": contentType,
         "cache-control": "no-store",
       },
     });
