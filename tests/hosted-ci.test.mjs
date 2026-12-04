@@ -1570,10 +1570,17 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert(application.steps.indexOf(extract) < application.steps.indexOf(run));
   assert.equal(extract.if, undefined);
   assert.equal(extract["continue-on-error"], undefined);
-  const artifact = build.steps.find(step => step.uses?.startsWith("actions/upload-artifact@")).with.name;
-  for (const job of [portal, application]) {
-    assert.deepEqual(job.env, build.env);
-    assert.equal(job.steps.find(step => step.uses?.startsWith("actions/download-artifact@")).with.name, artifact);
+  const upload = build.steps.find(step => step.uses?.startsWith("actions/upload-artifact@"));
+  const chromium = jobs.storybook.steps.find(step => step.uses === "./.github/actions/ci-chromium");
+  assert.equal(upload.with.path, "portal-browser.tar.gz");
+  assert(build.steps.some(step => step.run === "tar -czf portal-browser.tar.gz dist packages/observability/dist"));
+  assert(!build.steps.some(step => step.uses === chromium.uses));
+  for (const job of [portal, application, operator]) {
+    assert.deepEqual(job.env, jobs.storybook.env);
+    assert.equal(job.steps.find(step => step.uses?.startsWith("actions/download-artifact@")).with.name, upload.with.name);
+    const restore = job.steps.findIndex(step => step.run === extract.run);
+    assert(restore >= 0, "Every portal consumer restores the build");
+    assert.deepEqual(job.steps[restore + 1], chromium);
   }
 
   const directory = await mkdtemp(join(tmpdir(), "application-selection-"));
@@ -2503,7 +2510,7 @@ test("browser jobs share the pinned Chromium archive installer and only main see
   const path = "${{ github.workspace }}/.wrangler/ci-chromium";
   const action = "./.github/actions/ci-chromium";
   const onMiss = "steps.chromium-cache.outputs.cache-hit != 'true'";
-  for (const id of ["storybook", "portal-browser-build", "keycloak-identity"]) {
+  for (const id of ["storybook", "portal-integration", "application-e2e", "platform-operator-e2e", "keycloak-identity"]) {
     const job = jobs[id];
     const install = job.steps.find(step => step.uses === action);
     assert.equal(install.if, undefined, id);
