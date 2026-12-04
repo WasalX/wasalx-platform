@@ -381,10 +381,8 @@ export function planSelection(event, base, cwd = process.cwd()) {
   try {
     const { changes, tracked } = readPrDiff(cwd, base);
     for (const { status, file } of changes) {
-      if (
-        fullInput.test(file) ||
-        (status !== "M" && !(status === "A" && documentation.test(file)))
-      ) {
+      // Any added, deleted or renamed path runs everything: the checks matrix guards every new path name.
+      if (fullInput.test(file) || status !== "M") {
         return full(`shared or structural input changed (${file})`);
       }
     }
