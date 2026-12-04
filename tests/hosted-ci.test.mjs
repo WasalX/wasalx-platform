@@ -6,6 +6,7 @@ import { join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles } from "../scripts/hosted-ci.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
@@ -3569,6 +3570,31 @@ ${detector.run}`, {
   }
 });
 
+async function zammadFixtureDependencies() {
+  const tracked = new Set(execFileSync("git", ["ls-files", "-z"], {
+    cwd: repository, encoding: "utf8", windowsHide: true,
+  }).split("\0"));
+  const sources = new Set([
+    "tests/zammad-image-browser-compat.test.mjs",
+    "tests/outbound-media.test.mjs",
+    "tests/helpers/operator-input-fixtures.mjs", // The source-checks Node preload.
+    "tests/simulation-portal-reply-browser.test.mjs",
+    "tests/zammad-sidebar-component-harness.test.mjs",
+    "scripts/release/simulation-portal-reply-browser.mjs", // Read as text by its unit test.
+    "scripts/build-services.mjs",
+    ...[...tracked].filter(file => /^scripts\/(?:[^/]*zammad[^/]*|contracts\/[^/]*mailbox[^/]*)\.mjs$/u.test(file)),
+  ]);
+  for (const file of sources) {
+    const { importedFiles } = ts.preProcessFile(await read(file), true, true);
+    for (const { fileName } of importedFiles) {
+      if (!fileName.startsWith(".")) continue;
+      const dependency = posix.join(posix.dirname(file), fileName);
+      if (tracked.has(dependency) && /\.[cm]?[jt]sx?$/u.test(dependency)) sources.add(dependency);
+    }
+  }
+  return [...sources].filter(file => /^tests\/(?:fixtures|helpers|support)\//u.test(file)).sort();
+}
+
 test("Zammad compatibility selects changes to outbound dependencies and service build inputs", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const { run, env } = jobs.changes.steps.find(step => step.id === "zammad");
@@ -3617,6 +3643,8 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     [".github/actions/ci-buildx/action.yml", true],
     ["scripts/release/prepare-buildx-cache.sh", true],
     ["scripts/release/fetch-verified-asset.sh", true],
+    ...(await zammadFixtureDependencies()).map(path => [path, true]),
+    ["tests/support/workspace-picker.fixture.mjs", false],
     ["tests/support/ci-fixture-network.mjs", true],
     [".github/workflows/zammad-compatibility.yml", true],
     [".github/workflows/ci.yml", false],
