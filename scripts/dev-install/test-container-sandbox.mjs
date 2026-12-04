@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,42 +8,10 @@ import { parseEnv } from "node:util";
 import { oneShotServiceNames } from "../release/installer-stack.mjs";
 import {
   assertSandbox,
-  profiles,
-  render,
   verifySignIn,
   verifyStack,
 } from "./container-stack.mjs";
-
-const binary = process.env.WASALX_TEST_COMPOSE;
-const compose = (args) =>
-  execFileSync(binary ?? "docker", binary ? args : ["compose", ...args], {
-    encoding: "utf8",
-    timeout: 30_000,
-    maxBuffer: 8 * 1024 * 1024,
-  });
-const model = () =>
-  JSON.parse(
-    compose([
-      "-f",
-      "compose.yaml",
-      "-f",
-      "compose.full.yaml",
-      ...profiles.flatMap((profile) => ["--profile", profile]),
-      "config",
-      "--no-interpolate",
-      "--no-env-resolution",
-      "--format",
-      "json",
-    ]),
-  );
-
-function admitted() {
-  return render(model(), {
-    repository: process.cwd(),
-    catalog: JSON.parse(readFileSync("release/installer-images.json", "utf8")),
-    smoke: readFileSync("scripts/release/docker-smoke-http.mjs", "utf8"),
-  });
-}
+import { admitted, compose, model } from "./test-compose-model.mjs";
 
 test("the full DEV Compose model meets the receiving sandbox rules", () => {
   const result = admitted();

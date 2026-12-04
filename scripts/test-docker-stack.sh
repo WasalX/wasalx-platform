@@ -9,8 +9,8 @@ esac
 repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repository"
 case "$#:${1:-}" in
-  0:|1:--preflight) ;;
-  *) printf 'Usage: %s [--preflight]\n' "$0" >&2; exit 2 ;;
+  0:|1:--preflight|1:--smoke-model) ;;
+  *) printf 'Usage: %s [--preflight|--smoke-model]\n' "$0" >&2; exit 2 ;;
 esac
 project="wasalx-smoke-$$"
 compose=(docker compose --file compose.yaml --file compose.smoke.yaml --project-name "$project")
@@ -48,9 +48,13 @@ done
 export WASALX_SMOKE_IMAGES
 node --test tests/installer-dev-recreatability.test.mjs
 unset WASALX_SMOKE_IMAGES
-if [[ "${1:-}" == "--preflight" ]]; then
-  exit 0
-fi
+case "${1:-}" in
+  --preflight)
+    node --test scripts/dev-install/test-startup-preflight.mjs
+    exit 0
+    ;;
+  --smoke-model) exit 0 ;;
+esac
 
 configurator_context=""
 cleanup() {

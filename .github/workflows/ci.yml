@@ -81,7 +81,10 @@ jobs:
         run: |
           needed=true
           if git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
-            scripts/dev-install/ scripts/release/installer-stages.mjs scripts/release/installer-stack.mjs \
+            scripts/dev-install/ scripts/test-docker-stack.sh tests/installer-dev-recreatability.test.mjs \
+            scripts/contracts/smtp-simulation-server.mjs services/invitation-mailer/ packages/observability/ \
+            .github/actions/ci-pnpm/bootstrap.sh pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc patches/ \
+            scripts/release/installer-stages.mjs scripts/release/installer-stack.mjs \
             .github/workflows/branch-image.yml compose.yaml compose.full.yaml \
             scripts/release/compose-stage-lock.mjs scripts/release/compose-stage-config.json \
             scripts/release/image_registry_retry.py .github/workflows/ci.yml; then
@@ -385,6 +388,12 @@ jobs:
         with:
           node-version: '24.13.1'
           package-manager-cache: false
+      - name: Test DEV startup preflights
+        run: |
+          bash .github/actions/ci-pnpm/bootstrap.sh >/dev/null
+          pnpm --filter @wasalx/invitation-mailer... install --frozen-lockfile
+          pnpm --filter @wasalx/invitation-mailer... -r build
+          bash scripts/test-docker-stack.sh --preflight
       - name: Test container DEV install and recovery
         run: &test-container-install |
           python3 -I -B scripts/dev-install/test_container_install.py -v
@@ -503,7 +512,7 @@ jobs:
         if: matrix.mode == 'unit' && matrix.shard == 1
         env:
           WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
-        run: bash scripts/test-docker-stack.sh --preflight
+        run: bash scripts/test-docker-stack.sh --smoke-model
       - name: Check image publication contracts
         if: matrix.mode == 'lint'
         run: |
