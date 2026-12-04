@@ -16,7 +16,7 @@ defaults:
     shell: bash
 
 env:
-  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
 
 jobs:
   build-integration:
@@ -31,7 +31,7 @@ jobs:
       - &node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24.13.1'
+          node-version: "24.13.1"
           package-manager-cache: false
       - &pnpm
         name: Set up pnpm dependencies
@@ -50,7 +50,7 @@ jobs:
       - *pnpm
       - name: Build add-on prerequisites
         env:
-          GIT_TERMINAL_PROMPT: '0'
+          GIT_TERMINAL_PROMPT: "0"
         run: pnpm run zammad:package
       - name: Build services and typecheck
         run: pnpm run typecheck
