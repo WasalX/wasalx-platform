@@ -328,7 +328,7 @@ test("OIDC completion enforces tenant, subject, and MFA evidence without requiri
           return Response.json({ access_token: "access-token", id_token: idToken, expires_in: 300 });
         }
         if (url === "https://identity.wasalx.test/jwks") return Response.json({ keys: [publicJwk] });
-        if (url === "https://control.wasalx.test/v1/session") {
+        if (url === `https://control.wasalx.test/v1/session?tenantId=${requestedTenantId}`) {
           return Response.json({
             subject: discoveredSubject,
             user: { id: "user-1", email: "owner@example.com", display_name: "Owner" },

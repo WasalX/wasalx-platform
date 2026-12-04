@@ -16,17 +16,13 @@ concurrency:
 
 jobs:
   compatibility:
-    concurrency:
-      group: wasalx-slot-${{ fromJSON('["10","11"]')[strategy.job-index] || '11' }}
-      cancel-in-progress: false
-      queue: max
     name: Zammad compatibility (${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
         part: [browser, native]
     runs-on: ubuntu-24.04
-    timeout-minutes: 31
+    timeout-minutes: 39
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,12 +86,8 @@ jobs:
           retention-days: 7
 
   source-checks:
-    concurrency:
-      group: wasalx-slot-03
-      cancel-in-progress: false
-      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
       - *checkout
       - *node

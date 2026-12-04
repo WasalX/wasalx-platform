@@ -107,7 +107,10 @@ ports. Put the tunnel token in the env file as WASALX_DEV_TUNNEL_TOKEN, and
 nowhere else. The tunnel's remote routes target `portal:3000`,
 `control-api:3001` and `keycloak:8080`. The public webhook preflight waits for
 connector readiness and requires the control API's unknown-route response
-before WAHA starts.
+before WAHA starts. Its logs record the HTTP status and whether the response
+matched, or a fixed transport error class, for each attempt. Invitation-mailer
+health output names failed readiness checks. Capture both before rollback
+removes the containers.
 
 ### Published Compose model
 
@@ -118,17 +121,22 @@ Compose wrapper seeds those bytes in a project-owned named volume. Services
 mount only their read-only, content-addressed subpaths.
 
 Each published service has a memory and CPU cap. The project cgroup provides
-the aggregate limit. Long-running services declare Compose health checks, and
-one-shot prerequisites must exit successfully. The container sandbox CI test
-checks the limits and the named one-shot exemptions in the rendered model.
+the aggregate limit. Every service has a Compose health check. One-shot jobs
+check that their main process is alive while they run. Compose 2.40.3 uses
+`service_completed_successfully` during `up -d --wait` to accept their clean
+exit. The container sandbox CI test checks the rendered model and exercises
+this startup path with that Compose version.
 
 The pull agent checks the publication attempt, source identity, manifest and
 Compose checksums. The driver prepares the exact model and writes
 compose.prepared.json plus its binding in the candidate directory. Recovery
 reads the last-good candidate's prepared model, even after a topology or
 asset change. A pre-cutover registry or PostgreSQL connection failure reports
-DEPLOY_FAILED and can retry the same publication. Child diagnostics are
-private in state/installer.stderr.log.
+`DEPLOY_FAILED`. The agent allows three attempts per publication, then writes
+a terminal receipt for the relay. Counts are persisted by commit, run and run
+attempt. If interrupted after journaling a confirmed pre-cutover failure, the
+agent resumes recording that failure. An install with an unknown outcome still
+goes through recovery. Child diagnostics are private in `state/installer.stderr.log`.
 
 The host validates the applied ledger and pending Git migrations through the
 shared admission gate. With the application writers stopped, the host takes
@@ -145,6 +153,16 @@ Keycloak bootstrap settings. After returning to preserve-existing, use
 verify <candidate-dir> --target dev to prove the running digests, services
 and public sign-in redirect. Record the healthy candidate as last-good before
 enabling unattended updates.
+
+## DEV invitation email
+
+The published model runs the simulation SMTP sink on an internal network shared
+with the invitation mailer. The sink uses STARTTLS and authenticated submission,
+restricts recipients to the configured test allowlist, and discards accepted mail
+without persisting it or forwarding it. The installer prepares a private
+deployment's CA file on a project-owned volume and mounts it read-only in the
+mailer. The mailer uses the private environment's provider URL and existing SMTP
+credential reference. Its ordinary readiness probe verifies the relay.
 
 ## Installer dry run
 
