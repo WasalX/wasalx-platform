@@ -24,8 +24,9 @@ failed push attempt and its output. The first read-back after the push also
 retries Docker's missing-manifest error for the exact published digest with the
 same 10 and 20 second backoff, with a 20-second timeout per read.
 The Prometheus publication build has seven minutes for all build attempts and
-backoff. Each Cosign sign or attest command has one minute for its attempts and
-backoff. The Prometheus build and publish steps also share a deadline starting
+backoff. Cosign signing and attestation each allow two 28-second attempts with
+2 seconds of backoff for a transient failure, inside the one-minute budget.
+The Prometheus build and publish steps also share a deadline starting
 at the first job step. The deadline allows 505 seconds for work and five seconds
 for termination, leaving 30 seconds of the nine-minute job cap for runner
 startup, receipt upload and cleanup.
