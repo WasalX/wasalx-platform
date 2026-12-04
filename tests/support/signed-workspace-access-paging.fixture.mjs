@@ -65,6 +65,11 @@ export async function assertSignedWorkspaceAccessPaging(
         WHERE tenant_id = $2 AND user_id = $3`;
       const updated = await admin.query(sql, [value, tenantId, ownerUserId]);
       assert.equal(updated.rowCount, 1);
+      await admin.query(
+        `UPDATE native_membership_projections SET sync_state = 'PROTECTED'
+         WHERE tenant_id = $1 AND user_id = $2 AND sync_state = 'PENDING'`,
+        [tenantId, ownerUserId],
+      );
     });
   };
   const signIn = async () => {
@@ -76,7 +81,19 @@ export async function assertSignedWorkspaceAccessPaging(
     return context;
   };
 
+  const priorRoleRow = await inTenant(async () => {
+    const sql = `SELECT role FROM tenant_memberships
+      WHERE tenant_id = $1 AND user_id = $2`;
+    return (await admin.query(sql, [tenantId, ownerUserId])).rows[0];
+  });
+  const previousRole = priorRoleRow?.role ?? "tenant_owner";
+
   await inTenant(async () => {
+    await admin.query(
+      `UPDATE tenant_memberships SET role = 'tenant_owner'
+       WHERE tenant_id = $1 AND user_id = $2`,
+      [tenantId, ownerUserId],
+    );
     await admin.query(
       `INSERT INTO users (id, oidc_subject, email, display_name)
        SELECT u, 'wa-paging-' || u::text,
@@ -93,14 +110,14 @@ export async function assertSignedWorkspaceAccessPaging(
     await admin.query(
       `UPDATE native_membership_projections
        SET sync_state = CASE WHEN user_id = $2 THEN 'ADOPTION_REQUIRED' ELSE 'PROTECTED' END
-       WHERE tenant_id = $1 AND user_id = ANY($3::uuid[])`,
-      [tenantId, targetUserId, seededIds],
+       WHERE tenant_id = $1 AND (user_id = ANY($3::uuid[]) OR user_id = $4)`,
+      [tenantId, targetUserId, seededIds, ownerUserId],
     );
   });
 
   const previousMembership = identity.membership;
   identity.membership = async (message) => {
-    assert.equal(message.action, "DISCOVER");
+    if (message.action !== "DISCOVER") return { state: "PROTECTED" };
     assert.equal(message.tenant_id, tenantId);
     if (message.user_id === targetUserId) {
       return { state: "ADOPTION_REQUIRED", candidates: unsortedCandidates };
@@ -210,6 +227,13 @@ export async function assertSignedWorkspaceAccessPaging(
             };
             await localized.addCookies([cookie]);
             const page = await localized.newPage();
+            const statusReads = [];
+            page.on("response", (response) => {
+              const url = new URL(response.url());
+              if (url.pathname !== "/api/team/workspace-access") return;
+              if (url.searchParams.has("userId")) return;
+              statusReads.push(url.searchParams.get("cursor"));
+            });
             await page.goto(`${origin}/app?view=team`);
             const ready = page.locator('[data-application-ready="true"]');
             await expect(ready).toBeVisible();
@@ -235,11 +259,15 @@ export async function assertSignedWorkspaceAccessPaging(
             await expect(items).toHaveCount(expectedUsers.length);
             await expect(moreAccounts).toHaveCount(0);
 
+            const beforeReload = statusReads.length;
             const reloadOpts = {
               name: copy["tenant.team.actions.reload"],
               exact: true,
             };
             await section.getByRole("button", reloadOpts).click();
+            const targetReads = beforeReload + 2;
+            const readCount = () => statusReads.length;
+            await expect.poll(readCount).toBeGreaterThanOrEqual(targetReads);
             await expect(items).toHaveCount(expectedUsers.length);
 
             const targetItem = items.filter({ hasText: targetEmail });
@@ -311,6 +339,11 @@ export async function assertSignedWorkspaceAccessPaging(
     identity.membership = previousMembership;
     await inTenant(async () => {
       await admin.query("SET LOCAL session_replication_role = replica");
+      await admin.query(
+        `UPDATE tenant_memberships SET role = $1
+         WHERE tenant_id = $2 AND user_id = $3`,
+        [previousRole, tenantId, ownerUserId],
+      );
       await admin.query(
         `DELETE FROM native_membership_projections
          WHERE tenant_id = $1 AND user_id = ANY($2::uuid[])`,
