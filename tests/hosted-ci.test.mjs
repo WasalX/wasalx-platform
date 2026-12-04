@@ -512,7 +512,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       : p95;
     const timeout = Math.ceil(defaultP95 * 1.25);
     const retryBudget = retryBudgets.get("ci.yml/" + id) ?? 0;
-    // The review step can make two shell API calls and ten bounded Python calls.
+    // The review step can make two shell API calls and twelve bounded Python calls.
     const reviewBudget = id === "ci-gate" ? 5 : 0;
     const floor = Math.max(timeout, retryBudget, reviewBudget);
     // PR and merge-queue image jobs share the same caps and census job names.
