@@ -1187,6 +1187,10 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         row = compose[mirrors.INVENTORY]["minio"]
         staged = f"{row['fallback']}:next@sha256:" + "a" * 64
         row["staged"] = staged
+        base = mirrors.load_compose((ROOT / mirrors.BASE_COMPOSE).read_bytes())
+        fixture_row = compose[mirrors.FIXTURES]["keycloak-bootstrap"]
+        fixture_row["staged"] = "docker.io/library/node:next@sha256:" + "b" * 64
+        fixtures = list(mirrors.fixture_inventory(compose, base))
         with (tempfile.TemporaryDirectory() as directory, patch.object(mirrors, "publish") as publish,
               patch.object(sys, "argv", ["installer-mirror-images.py", "publish"])):
             path = Path(directory) / mirrors.COMPOSE
@@ -1200,7 +1204,29 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             mock.call(active, active, row["fallback"]),
             mock.call(staged.replace(":next@", "@"), f"{row['mirror']}@sha256:" + "a" * 64),
             mock.call(client, client, "ghcr.io/netvark/mc"),
+            mock.call(fixtures[0][2], fixtures[0][2], "docker.io/library/node"),
+            mock.call("docker.io/library/node@sha256:" + "b" * 64,
+                      f'{fixture_row["mirror"]}@sha256:' + "b" * 64),
+            *(mock.call(active, active, upstream) for _, upstream, active, _ in fixtures[1:]),
         ])
+
+    def test_ci_fixture_mirror_keeps_the_canonical_compose_digest(self):
+        compose = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())
+        base = mirrors.load_compose((ROOT / mirrors.BASE_COMPOSE).read_bytes())
+        canonical = compose["services"]["keycloak-bootstrap"]["image"]
+        digest = canonical.split("@", 1)[1]
+        fixture, upstream, reference, staged = next(
+            row for row in mirrors.fixture_inventory(compose, base) if row[0] == "keycloak-bootstrap"
+        )
+        self.assertEqual(upstream, "docker.io/library/node")
+        self.assertEqual(reference, f'{compose[mirrors.FIXTURES][fixture]["mirror"]}@{digest}')
+        self.assertIsNone(staged)
+        with (patch.object(sys, "argv", ["installer-mirror-images.py", "fixture", fixture, "--pull"]),
+              redirect_stdout(io.StringIO()) as output, patch.object(subprocess, "run") as run,
+              patch.object(mirrors, "load_compose", side_effect=[compose, base])):
+            mirrors.main()
+        run.assert_called_once_with(["docker", "pull", reference], check=True, stdout=sys.stderr)
+        self.assertEqual(output.getvalue().strip(), reference)
 
     def test_mirror_activation_accepts_unchanged_digests_from_configured_mirrors(self):
         candidate = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())

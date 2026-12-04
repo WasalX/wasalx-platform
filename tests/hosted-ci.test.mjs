@@ -1144,7 +1144,7 @@ test("object-storage mirrors publish only on main and qualify through read-only 
     "scripts/release/installer-mirror-images.py",
     "scripts/release/image_registry_retry.py",
   ];
-  assert.deepEqual(publisher.on, { push: { branches: ["main"], paths: inputs } });
+  assert.deepEqual(publisher.on, { push: { branches: ["main"], paths: ["compose.yaml", ...inputs] } });
   assert.deepEqual(publisher.permissions, {});
   assert.deepEqual(Object.keys(publisher.jobs), ["mirror"]);
   assert.deepEqual(mirror.permissions, { contents: "read", packages: "write" });
