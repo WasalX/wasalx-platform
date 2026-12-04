@@ -61,9 +61,16 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const pkg = "services/example/src/query.ts";
   const route = "app/api/new-route/route.ts";
+  const served = "services/runtime/src/served.ts";
   const fixtures = {
     [pkg]: "export const query = 1;",
     [route]: "export const GET = () => Response.json(true);",
+    [served]: "export const served = true;",
+    "services/runtime/package.json": '{"name":"@wasalx/runtime"}',
+    "tests/hosted-platform-operator.mjs": 'import "./support/portal.mjs";',
+    "tests/support/portal.mjs": 'import "../helpers/start-service.mjs";',
+    "tests/helpers/start-service.mjs":
+      'const entry = "services/runtime/dist/cli.js"; spawn(process.execPath, [entry]);',
     "app/page.tsx": "export default function Page() {}",
     "services/example/package.json": '{"name":"@wasalx/example"}',
     "scripts/test-postgres-integration.mjs":
@@ -78,6 +85,7 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     "docs/guide.md": "# A guide",
     "lib/unmapped.ts": "export const unrelated = 1;",
     ".github/settings.yml": "setting: true",
+    ".github/workflows/ci.yml": "name: CI",
     ".github/actions/ci-pnpm/action.yml": "name: Set up pnpm",
     "package.json": "{}",
     "pnpm-lock.yaml": "lockfileVersion: 9",
@@ -95,6 +103,7 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   assert.deepEqual(selectedLanes(docs), []);
   assert.equal(docs.checks, false);
   assert.deepEqual(selectedLanes(change(pkg)), ["integration"]);
+  assert.deepEqual(selectedLanes(change(served)), ["application-e2e"]);
   assert.deepEqual(selectedLanes(change(route)), ["application-e2e"]);
   assert.deepEqual(selectedLanes(change("app/page.tsx")), ["application-e2e"]);
   const action = ".github/actions/ci-pnpm/action.yml";
@@ -106,6 +115,7 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   });
   for (const file of [
     ".github/settings.yml",
+    ".github/workflows/ci.yml",
     "package.json",
     "pnpm-lock.yaml",
     "playwright.other.config.ts",

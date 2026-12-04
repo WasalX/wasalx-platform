@@ -74,6 +74,13 @@ test("DEV review origins require an explicit matching literal suffix", t => {
   assert.throws(() => devReviewAuthConfiguration({ ...origins, identityOrigin: origins.portalOrigin }), /origins must be distinct/);
 });
 
+test("DEV review rejects a suffix without a DNS label boundary", t => {
+  operatorEnvironment(t, "WASALX_DEV_REVIEW_ORIGIN_SUFFIX");
+  process.env.WASALX_DEV_REVIEW_ORIGIN_SUFFIX = "example.test";
+  const origins = { portalOrigin: "https://otherexample.test", identityOrigin: "https://otherexample.test:8443" };
+  assert.throws(() => devReviewAuthConfiguration(origins), /WASALX_DEV_REVIEW_ORIGIN_SUFFIX.*leading dot/);
+});
+
 test("installer CLIs name refused host configuration before preflight or Docker", () => {
   const envFile = fileURLToPath(new URL("./missing-installer-env", import.meta.url));
   const stageArgs = ["scripts/release/installer-stages.mjs", "preflight", "--env-file", envFile, "--project-name", "wasalx-live"];

@@ -71,6 +71,19 @@ const runnerFiles = new Set(Object.values(runners).flat());
 const builtWorkspace = /^((?:services|packages)\/[^/]+)\/dist\/(.+)$/u;
 const nonFileToken = /^\/|[*${}]|(?:^|\/)\.\.?\/?$/u;
 
+function sourceImports(contents) {
+  const imports = new Set();
+  for (const [, reference] of contents.matchAll(
+    /^\s*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?!type\s)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu,
+  ))
+    imports.add(reference);
+  for (const [, reference] of contents.matchAll(
+    /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu,
+  ))
+    imports.add(reference);
+  return imports;
+}
+
 export function readPrDiff(cwd, base) {
   const git = (...args) =>
     execFileSync("git", args, {
@@ -228,30 +241,23 @@ function dependencyGraph(tracked, cwd) {
         }
       }
     }
-    const imports = new Set();
-    for (const [, reference] of contents.matchAll(
-      /^\s*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?!type\s)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu,
-    ))
-      imports.add(reference);
-    for (const [, reference] of contents.matchAll(
-      /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu,
-    ))
-      imports.add(reference);
+    const imports = sourceImports(contents);
     const commands = new Set();
     if (runner) {
-      // Shared fixtures stay terminal in the graph. A runner also owns what its fixtures launch.
-      const runtimeSources = [contents];
-      for (const reference of imports) {
-        const fixture = posix.join(posix.dirname(file), reference);
-        if (
-          /^tests\/(?:fixtures|helpers|support)\//u.test(fixture) &&
-          tracked.has(fixture)
-        )
-          runtimeSources.push(read(fixture));
-      }
-      for (const source of runtimeSources) {
+      // Runner fixtures can start workspace executables through nested helpers.
+      const runtimeFiles = new Set([file]);
+      for (const runtimeFile of runtimeFiles) {
+        const source = runtimeFile === file ? contents : read(runtimeFile);
+        for (const reference of sourceImports(source)) {
+          const fixture = posix.join(posix.dirname(runtimeFile), reference);
+          if (
+            /^tests\/(?:fixtures|helpers|support)\//u.test(fixture) &&
+            tracked.has(fixture)
+          )
+            runtimeFiles.add(fixture);
+        }
         for (const [, workspace] of source.matchAll(
-          /(?:\bnode\s+|["']node["'],\s*|process\.execPath,\s*\[\s*)["']?(?:\.\.?\/)*((?:services|packages)\/[\w-]+)\/dist\/[\w./-]+/gu,
+          /\b((?:services|packages)\/[\w-]+)\/dist\/[\w./-]+/gu,
         ))
           entryInputs.add(workspace);
         for (const [, directory] of source.matchAll(
