@@ -81,7 +81,11 @@ jobs:
         run: |
           needed=true
           if git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
-            scripts/dev-install/ scripts/release/installer-stages.mjs scripts/release/installer-stack.mjs \
+            scripts/dev-install/ scripts/test-docker-stack.sh tests/installer-dev-recreatability.test.mjs \
+            scripts/contracts/smtp-simulation-server.mjs scripts/contracts/prepare-smtp-test-tls.mjs \
+            services/invitation-mailer/ packages/observability/ scripts/release/fetch-verified-asset.sh \
+            .github/actions/ci-pnpm/bootstrap.sh pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.json .npmrc patches/ \
+            scripts/release/installer-stages.mjs scripts/release/installer-stack.mjs \
             .github/workflows/branch-image.yml compose.yaml compose.full.yaml \
             scripts/release/compose-stage-lock.mjs scripts/release/compose-stage-config.json \
             scripts/release/image_registry_retry.py .github/workflows/ci.yml; then
@@ -385,13 +389,21 @@ jobs:
         with:
           node-version: '24.13.1'
           package-manager-cache: false
+      - name: Set up pinned DEV Compose
+        run: &setup-dev-compose |
+          WASALX_TEST_COMPOSE="$RUNNER_TEMP/docker-compose-2.40.3"
+          bash scripts/release/fetch-verified-asset.sh 'https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64' "$WASALX_TEST_COMPOSE" dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
+          chmod +x "$WASALX_TEST_COMPOSE"
+          printf 'WASALX_TEST_COMPOSE=%s\nWASALX_DEV_COMPOSE_BINARY=%s\n' "$WASALX_TEST_COMPOSE" "$WASALX_TEST_COMPOSE" >> "$GITHUB_ENV"
+      - name: Test DEV startup preflights
+        run: |
+          bash .github/actions/ci-pnpm/bootstrap.sh >/dev/null
+          pnpm --filter @wasalx/invitation-mailer... install --frozen-lockfile
+          pnpm --filter @wasalx/invitation-mailer... -r build
+          bash scripts/test-docker-stack.sh --preflight
       - name: Test container DEV install and recovery
         run: &test-container-install |
           python3 -I -B scripts/dev-install/test_container_install.py -v
-          WASALX_TEST_COMPOSE="$RUNNER_TEMP/docker-compose-2.40.3"
-          export WASALX_TEST_COMPOSE
-          bash scripts/release/fetch-verified-asset.sh 'https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64' "$WASALX_TEST_COMPOSE" dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
-          chmod +x "$WASALX_TEST_COMPOSE"
           node --test scripts/dev-install/test-container-sandbox.mjs
       - name: Test disk proof and lease inputs
         run: &test-frozen-disk python3 -I -B scripts/dev-install/test_frozen_disk.py -v
@@ -509,7 +521,7 @@ jobs:
         if: matrix.mode == 'unit' && matrix.shard == 1
         env:
           WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
-        run: bash scripts/test-docker-stack.sh --preflight
+        run: bash scripts/test-docker-stack.sh --smoke-model
       - name: Check image publication contracts
         if: matrix.mode == 'lint'
         run: |
@@ -925,6 +937,9 @@ jobs:
         if: *portal-installer-checks
         run: python3 -I -B scripts/dev-install/test_dryrun.py --container
       - *integration-node
+      - name: Set up pinned DEV Compose
+        if: *portal-installer-checks
+        run: *setup-dev-compose
       - name: Test container DEV install and recovery
         if: *portal-installer-checks
         run: *test-container-install
