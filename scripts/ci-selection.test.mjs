@@ -148,9 +148,21 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     assert(lanes.includes("application-e2e"), lanes.join(", "));
   const onlyApplication = (lanes) =>
     assert.deepEqual(lanes, ["application-e2e"]);
+  const integration = (lanes) =>
+    assert(lanes.includes("integration"), lanes.join(", "));
   const cases = [
     ["tests/e2e/team-actions.fixture.ts", onlyApplication],
-    ["app/api/team/route.ts", onlyApplication],
+    [
+      "app/api/team/route.ts",
+      (lanes) => {
+        application(lanes);
+        assert.deepEqual(lanes, ["integration", "application-e2e"]);
+      },
+    ],
+    ["app/platform/page.tsx", integration],
+    ["app/api/connections/[id]/disconnect/route.ts", integration],
+    ["public/favicon.svg", integration],
+    ["tests/multitenant-e2e.test.mjs", integration],
     ["app/platform/PlatformConsole.tsx", application],
     ["app/page.tsx", application],
     ["app/not-found.tsx", application],
@@ -158,7 +170,7 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
       "services/control-api/src/audit.ts",
       (lanes) => {
         application(lanes);
-        assert(lanes.includes("integration"));
+        integration(lanes);
       },
     ],
     ["docs/control-api-pagination.md", (lanes) => assert.deepEqual(lanes, [])],

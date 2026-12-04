@@ -34,11 +34,20 @@ export function isSelectionTest(file, source = "") {
   );
 }
 
+const portalIntegrationTests = [
+  "tests/multitenant-e2e.test.mjs",
+  "tests/platform-invitation-e2e.test.mjs",
+  "tests/portal-security-headers.test.mjs",
+  "tests/rendered-html.test.mjs",
+  "tests/installer-preimage.test.mjs",
+];
+
 // These are the runners' entry points. Reach comes from their source and fixtures.
 const runners = {
   integration: [
     "scripts/test-postgres-integration.mjs",
     "scripts/dev-install/test-database-restore.sh",
+    ...portalIntegrationTests,
   ],
   "application-e2e": [
     "playwright.application.config.ts",
@@ -211,11 +220,14 @@ function dependencyGraph(tracked, cwd) {
           /\.stories\.[cm]?[jt]sx?$/u.test(input),
         );
     }
+    if (
+      portalIntegrationTests.includes(file) ||
+      (testDir && /\bvinext\/dist\/cli\.js start\b/u.test(contents))
+    ) {
+      addDirectory("app", () => true);
+      addDirectory("public", () => true);
+    }
     if (testDir) {
-      if (/\bvinext\/dist\/cli\.js start\b/u.test(contents)) {
-        addDirectory("app", () => true);
-        addDirectory("public", () => true);
-      }
       const namedSpecs = contents.includes("testMatch:") ? tokens : null;
       addDirectory(
         testDir,

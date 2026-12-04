@@ -611,6 +611,7 @@ test("Storybook selects UI changes and unknown diffs", async (t) => {
   assert.equal(selection.if, undefined);
   assert.equal(selection.env.BASE, "${{ steps.selector-base.outputs.sha }}");
   assert.equal(jobs.storybook.needs, "changes");
+  assert.match(jobs.storybook.if, /github\.event_name != 'push'/u);
   assert.match(jobs.storybook.if, /github\.event_name != 'pull_request'/u);
   assert.match(jobs.storybook.if, /needs\.changes\.result != 'success' \|\| needs\.changes\.outputs\.storybook != 'false'/u);
   assert(jobs.storybook.steps.some(({ run }) =>
@@ -718,6 +719,10 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   const unit = job.steps.find(step => step.name === "Run the unit suite on TypeScript 7 output");
   assert.equal(unit.if, "${{ !cancelled() && steps.compare.outputs.emit == 'different' }}");
   assert.equal(unit["working-directory"], "candidate");
+  const baseline = job.steps.find(step => step.name === "Compare the main baseline");
+  assert.equal(baseline["working-directory"], "baseline");
+  assert.match(baseline.run, /^bash "\$GITHUB_WORKSPACE\/candidate\/\.github\/actions\/ci-pnpm\/bootstrap\.sh" >\/dev\/null\nexport COREPACK_ENABLE_NETWORK=0\npnpm install --frozen-lockfile --fetch-retries=2$/mu);
+  assert.match(unit.run, /^\(\n {2}cd \.zammad-addon\n {2}bash \.\.\/\.github\/actions\/ci-pnpm\/bootstrap\.sh >\/dev\/null\n {2}COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile --fetch-retries=2\n\)$/mu);
   assert(unit.run.includes("node scripts/test-unit.mjs"));
 
   const directory = await mkdtemp(join(tmpdir(), "typescript-selection-"));
@@ -2574,8 +2579,9 @@ curl() {
       [[annotation], "::error::Dependency review was cancelled at its time limit."],
       [[{ ...annotation, message: "The operation was canceled." }], "::error::Dependency review was cancelled."],
     ]) {
-      const execution = runWorkflowScript(metadata + run, {
+      const execution = runGate(metadata + run, {
         ...unselected, REVIEW: "cancelled", GITHUB_STEP_SUMMARY: summary,
+        REQUIRED_JOBS: '{"changes":{"result":"success"},"dependency-review":{"result":"cancelled"}}',
         GITHUB_API_URL: "https://example.invalid", GITHUB_REPOSITORY: "Example/platform",
         GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2", REVIEW_ANNOTATIONS: JSON.stringify(annotations),
       });
@@ -2731,8 +2737,9 @@ test("main pushes only publish, seed caches and report coverage", async () => {
   };
   for (const [id, job] of Object.entries(jobs)) {
     if (pushJobs.includes(id)) continue;
+    assert.doesNotMatch(job.if, /github\.event_name == 'push'/u, id);
     if (dependencyGuards[id]) assert(job.if.includes(dependencyGuards[id]), id);
-    else assert.match(job.if, /github\.event_name (?:!=|==) /u, id);
+    else assert.match(job.if, /github\.event_name (?:!= 'push'|== '(?:pull_request|merge_group|workflow_dispatch)')/u, id);
   }
 
   const seed = jobs["seed-caches"];
@@ -2813,6 +2820,13 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   assert(store?.if.includes("steps.modules.outputs.cache-hit != 'true'"));
   assert.equal(modules.with.key, "${{ steps.pnpm.outputs.dependency-key }}");
   assert(!Object.hasOwn(modules.with, "restore-keys"), "Workspace modules require an exact dependency key");
+  const cacheDir = "${{ runner.temp }}/ci-pnpm";
+  assert(modules.with.path.split("\n").includes(`${cacheDir}/lockfile-verified.jsonl`));
+  const proof = jobs.checks.steps.find(step => step.name === "Verify the offline pnpm workspace cache");
+  assert.equal(proof.if, "matrix.mode == 'lint'");
+  assert.equal(proof.run, "bash tests/ci-pnpm-offline.test.sh");
+  assert.deepEqual(proof.env, { PNPM_CACHE_DIR: cacheDir, COREPACK_ENABLE_NETWORK: "0" });
+  assert(jobs.checks.steps.indexOf(proof) > jobs.checks.steps.findIndex(step => step.id === "pnpm"));
 
   const keyStep = action.runs.steps.find(step => step.id === "pnpm");
   assert.deepEqual(keyStep.env, {
@@ -2887,6 +2901,7 @@ node() { echo "$NODE_VERSION"; }
   const mainOnly = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
   const saveSteps = action.runs.steps.filter(step => step.uses?.startsWith("actions/cache/save@"));
   assert.equal(saveSteps.length, 3);
+  assert.equal(saveSteps.find(step => step.with.key === modules.with.key)?.with.path, modules.with.path);
   for (const step of saveSteps) {
     assert(step.if.includes(mainOnly));
     assert(step.if.includes("github.repository == 'WasalX/wasalx-platform'"));
@@ -2910,18 +2925,53 @@ node() { echo "$NODE_VERSION"; }
     "always() && inputs.task == 'build'");
 
   const commands = name => 'pnpm() { printf "%s\\n" "$*"; }\n' + action.runs.steps.find(step => step.name === name).run;
-  const install = 'rm() { echo "cleanup $*"; }\n' + commands("Install workspace dependencies");
-  for (const [hit, lines] of [
-    ["true", ["install --frozen-lockfile --offline"]],
-    ["false", ["cleanup -rf -- node_modules services/*/node_modules packages/*/node_modules",
-      "install --frozen-lockfile --fetch-retries=2"]],
-    ["", ["cleanup -rf -- node_modules services/*/node_modules packages/*/node_modules",
-      "install --frozen-lockfile --fetch-retries=2"]],
+  const installStep = action.runs.steps.find(step => step.name === "Install workspace dependencies");
+  assert.equal(installStep.env.PNPM_CACHE_DIR, cacheDir);
+  const metadata = join(directory, "metadata cache").replaceAll("\\", "/");
+  await mkdir(metadata);
+  const record = join(metadata, "lockfile-verified.jsonl").replaceAll("\\", "/");
+  const install = `set -f
+rm() {
+  printf '%s\\n' "cleanup $*"
+  if [[ "$1" == -f ]]; then command rm "$@"; fi
+}
+pnpm() {
+  printf '%s\\n' "$*"
+  if [[ "$MODULES_HIT" != true ]]; then
+    test ! -e "$PNPM_CACHE_DIR/lockfile-verified.jsonl"
+    if [[ "$WRITE_RECORD" == true ]]; then
+      printf 'fresh\\n' >"$PNPM_CACHE_DIR/lockfile-verified.jsonl"
+    fi
+  fi
+}
+` + installStep.run;
+  const offline = `install --frozen-lockfile --offline --cache-dir ${metadata}`;
+  const cold = [
+    "cleanup -rf -- node_modules services/*/node_modules packages/*/node_modules",
+    `cleanup -f -- ${record}`,
+    `install --frozen-lockfile --fetch-retries=2 --cache-dir ${metadata}`,
+  ];
+  for (const [hit, lines, expected] of [
+    ["true", [offline], "restored\n"],
+    ["false", cold, "fresh\n"],
+    ["", cold, "fresh\n"],
   ]) {
-    const result = runWorkflowScript("set -f\n" + install, { MODULES_HIT: hit });
+    await writeFile(record, "restored\n");
+    const result = runWorkflowScript(install, { MODULES_HIT: hit, PNPM_CACHE_DIR: metadata, WRITE_RECORD: "true" });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.stdout.trim().split(/\r?\n/u), lines);
+    assert.equal(await readFile(record, "utf8"), expected);
   }
+
+  const missing = "::error::Missing pnpm lockfile verification record for the workspace dependency cache.";
+  const unverified = runWorkflowScript(install, { MODULES_HIT: "false", PNPM_CACHE_DIR: metadata, WRITE_RECORD: "false" });
+  assert.equal(unverified.status, 1, unverified.stderr);
+  assert.deepEqual(unverified.stdout.trim().split(/\r?\n/u), [...cold, missing]);
+  await assert.rejects(stat(record), { code: "ENOENT" });
+
+  const incomplete = runWorkflowScript(install, { MODULES_HIT: "true", PNPM_CACHE_DIR: metadata, WRITE_RECORD: "false" });
+  assert.equal(incomplete.status, 1, incomplete.stderr);
+  assert.equal(incomplete.stdout.trim(), missing);
   for (const [force, exact, matched, suffix] of [
     ["true", "", "", " --force"],
     ["false", "true", "main-key", " --build"],
@@ -2934,6 +2984,44 @@ node() { echo "$NODE_VERSION"; }
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), `run build:services${suffix}`);
   }
+});
+
+test("pnpm fails offline when lockfile policy metadata is missing", async t => {
+  const fixture = await mkdtemp(join(tmpdir(), "wasalx-pnpm-offline-"));
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+  const { packageManager } = JSON.parse(await read("package.json"));
+  const dependency = "wasalx-offline-fixture";
+  await writeFile(join(fixture, "package.json"), JSON.stringify({
+    private: true, packageManager, dependencies: { [dependency]: "1.0.0" },
+  }));
+  await writeFile(join(fixture, "pnpm-workspace.yaml"), "minimumReleaseAge: 1440\n");
+  await writeFile(join(fixture, "pnpm-lock.yaml"), `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+  .:
+    dependencies:
+      ${dependency}:
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+  ${dependency}@1.0.0:
+    resolution: {integrity: sha512-${createHash("sha512").digest("base64")}}
+
+snapshots:
+  ${dependency}@1.0.0: {}
+`);
+  const result = runWorkflowScript(
+    "pnpm install --frozen-lockfile --offline --lockfile-only --registry=http://127.0.0.1:1 --cache-dir=./cache --store-dir=./store --fetch-retries=0",
+    { COREPACK_ENABLE_NETWORK: "0" }, fixture,
+  );
+  const output = result.stdout + result.stderr;
+  assert.equal(result.status, 1, output);
+  assert.match(output, /ERR_PNPM_NO_OFFLINE_META/u);
 });
 
 test("signing, promotion and nightly workflows use the same Cosign pin", async () => {
@@ -2980,7 +3068,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert(!gate.needs.includes("pr-image-results"));
   assert.deepEqual(images.needs, ["changes"]);
   assert.deepEqual(prImages.needs, images.needs);
-  assert.equal(images.if, "${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'push') && needs.changes.outputs.images == 'true' }}");
+  assert.equal(images.if, "${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.outputs.images == 'true' }}");
   assert.equal(prImages.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' }}");
   assert.equal(images.strategy["max-parallel"], 21);
   assert.deepEqual(prImages.strategy, { ...images.strategy, "max-parallel": 8 });
@@ -3026,9 +3114,9 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(build.run, 'python3 scripts/release/images-by-digest.py build --cache read --image "$IMAGE" --output "records/$IMAGE.json"');
   assert.equal(publish.if, "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' }}");
   assert.equal(publish.uses, "./.github/workflows/branch-image.yml");
-  assert.equal(jobs["workflow-lint"].if, "github.event_name != 'push'");
-  for (const id of ["portal-browser-build", "keycloak-identity", "zammad-compatibility"]) {
-    assert.match(jobs[id].if, /github\.event_name != 'pull_request'/u, id);
+  for (const id of ["workflow-lint", "portal-browser-build", "keycloak-identity", "zammad-compatibility"]) {
+    assert.match(jobs[id].if, /github\.event_name != 'push'/u, id);
+    if (id !== "workflow-lint") assert.match(jobs[id].if, /github\.event_name != 'pull_request'/u, id);
   }
   assert.equal(jobs.privacy.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
   assert.deepEqual(publish.concurrency, { group: "release-${{ github.sha }}", "cancel-in-progress": false });
@@ -3283,7 +3371,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
   const [gateStep] = gate.steps;
   assert(!Object.hasOwn(jobs, "terraform-test"));
   assert.equal(job.needs, "changes");
-  assert.equal(job.if, "${{ !cancelled() && github.event_name != 'workflow_dispatch' && (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false') }}");
+  assert.equal(job.if, "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false') }}");
   assert.deepEqual(job.permissions, { contents: "read" });
   assert.deepEqual(job.steps.slice(-3).map(({ run, if: condition }) => [run, condition]), [
     ["timeout --verbose --kill-after=2s 25s bash scripts/validate-infra.sh --prepare-tools-only", undefined],
@@ -3505,7 +3593,7 @@ test("Zammad sidebar harness guard rejects skip and error-suppression directives
   assert.throws(() => assertRequiredZammadStep({ "continue-on-error": true }), /propagate failures/u);
 });
 
-test("Zammad compatibility gates CI and reuses the same job on the nightly schedule", async () => {
+test("Zammad compatibility gates CI and reuses the same job on the nightly schedule", async t => {
   const workflow = ".github/workflows/zammad-compatibility.yml";
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const nightly = parse(await read(".github/workflows/nightly-install.yml"));
@@ -3547,15 +3635,54 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   const steps = source.steps;
   const fetch = steps.findIndex(step => /^pnpm run zammad:fetch$/mu.test(step.run ?? ""));
   const install = steps.findIndex(step => step["working-directory"] === ".zammad-addon/tests/zammad-sidebar-component"
-    && step.run === "pnpm install --frozen-lockfile");
+    && step.run === 'bash "$GITHUB_WORKSPACE/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null\n'
+      + "COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile\n");
   const harness = steps.findIndex(step => runsFile(step.run ?? "", "tests/zammad-sidebar-component-harness.test.mjs"));
   assert(fetch >= 0 && fetch < install && install < harness);
+  assertRequiredZammadStep(steps[install]);
   assertRequiredZammadStep(steps[harness]);
   const manifest = JSON.parse(await read("infra/docker/full/zammad/typecheck-upstream.json"));
   const dockerfile = (await read("infra/docker/Dockerfile.zammad")).replaceAll("\r\n", "\n");
   assert.match(manifest.revision, /^[a-f0-9]{40}$/u);
   assert(dockerfile.includes("FROM scratch AS typecheck-source\nADD https://github.com/zammad/zammad.git#"
     + manifest.revision + ":app/frontend /app/frontend/"));
+  assert.match(dockerfile, /^FROM \$\{ZAMMAD_BASE_IMAGE\} AS zammad-base$/mu);
+  assert.match(dockerfile, /^COPY --from=zammad-base \/opt\/zammad\/package\.json \/tmp\/zammad-package\.json$/mu);
+  assert.match(dockerfile, /^COPY --chown=1000:1000 --from=node-toolchain \/usr\/local\/share\/corepack \/usr\/local\/share\/corepack$/mu);
+  assert.match(dockerfile, /^ENV COREPACK_HOME=\/usr\/local\/share\/corepack COREPACK_ENABLE_NETWORK=0$/mu);
+  const bootstrap = dockerfile.match(/^RUN <<'PNPM'\n([\s\S]*?)\nPNPM$/mu)?.[1];
+  assert(bootstrap?.includes("/tmp/zammad-package.json"));
+  const script = `
+corepack() { printf '%s\\n' "$*"; }
+timeout() {
+  test "$1 $2" = '--kill-after=2s 20s'
+  shift 2
+  "$@"
+}
+pnpm() {
+  test "$COREPACK_ENABLE_NETWORK" = 0
+  printf '%s\\n' "$PNPM_VERSION"
+}
+` + bootstrap.replace("/tmp/zammad-package.json", '"$PIN_MANIFEST"');
+  const directory = await mkdtemp(join(tmpdir(), "zammad-toolchain-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const pinManifest = join(directory, "package.json").replaceAll("\\", "/");
+  const version = "11.21.0";
+  for (const packageManager of [undefined, "yarn@1.0.0", "pnpm@latest", "pnpm@11.21.0+sha512.00"]) {
+    await writeFile(pinManifest, JSON.stringify({ packageManager }));
+    const rejected = runWorkflowScript(script, { PIN_MANIFEST: pinManifest, PNPM_VERSION: version });
+    assert.equal(rejected.status, 1, rejected.stderr);
+    assert.equal(rejected.stdout, "", "Reject the upstream pin before invoking Corepack");
+    assert.match(rejected.stderr, /Zammad packageManager must pin a pnpm release/u);
+  }
+  const packageManager = `pnpm@${version}+sha512.${"a".repeat(128)}`;
+  await writeFile(pinManifest, JSON.stringify({ packageManager }));
+  for (const [reported, status] of [["11.21.1", 1], [version, 0]]) {
+    const result = runWorkflowScript(script, { PIN_MANIFEST: pinManifest, PNPM_VERSION: reported });
+    assert.equal(result.status, status, result.stderr);
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/u), ["enable", `install --global ${packageManager}`]);
+  }
+  assert.match(dockerfile, /^FROM zammad-base AS package-source$/mu);
   const typecheck = dockerfile.split(/^RUN /mu).find(run => run.includes("pnpm lint:ts"));
   assert(dockerfile.includes("COPY --chown=1000:1000 --from=typecheck-source / /tmp/typecheck-upstream/"));
   assert.match(typecheck, /prepare-zammad-typecheck\.mjs restore \/opt\/zammad \/tmp\/typecheck-upstream\.json \/tmp\/typecheck-upstream [\s\S]+rm -rf \/tmp\/typecheck-upstream[\s\S]+pnpm lint:ts[\s\S]+prepare-zammad-typecheck\.mjs remove/u);
@@ -3735,8 +3862,8 @@ test("source style checks additions, rename destinations, and modified Java", as
   await write("original.txt", "#!/bin/sh\nprintf 'renamed file with identical contents\\n'\n");
   commit();
 
-  const before = git("rev-parse", "HEAD").trim();
-  await write("push-only.sh", "#!/bin/sh\nexit 0\n");
+  const queueBase = git("rev-parse", "HEAD").trim();
+  await write("queued.sh", "#!/bin/sh\nexit 0\n");
   commit();
 
   const selected = [
@@ -3766,8 +3893,7 @@ test("source style checks additions, rename destinations, and modified Java", as
     + 'shift || exit 1\nprintf "%s\\0" "$@"\n');
   await chmod(join(directory, ".git/bin/pipx"), 0o755);
   const run = 'export PATH="$PWD/.git/bin:$PATH"\n' + step.run;
-  const execute = (STYLE_BASE, GITHUB_EVENT_NAME = "pull_request") =>
-    runWorkflowScript(run, { PRE_COMMIT_VERSION: env.PRE_COMMIT_VERSION, STYLE_BASE, GITHUB_EVENT_NAME }, directory);
+  const execute = STYLE_BASE => runWorkflowScript(run, { PRE_COMMIT_VERSION: env.PRE_COMMIT_VERSION, STYLE_BASE }, directory);
   const result = execute("HEAD^1");
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(result.stdout.split("\0").filter(Boolean).sort(), [...selected, "renamed.sh", "Existing.java"].sort());
@@ -3775,13 +3901,11 @@ test("source style checks additions, rename destinations, and modified Java", as
   assert.equal(empty.status, 0, empty.stderr);
   assert.equal(empty.stdout, "");
   assert.equal(execute("invalid-base").status, 128);
-  const push = execute(before, "push");
-  assert.equal(push.status, 0, push.stderr);
-  assert.deepEqual(push.stdout.split("\0").filter(Boolean).sort(),
-    [...selected, "renamed.sh", "Existing.java", "push-only.sh"].sort());
-  const initialPush = execute("0".repeat(40), "push");
-  assert.equal(initialPush.status, 0, initialPush.stderr);
-  assert(initialPush.stdout.split("\0").includes("push-only.sh"));
+  const queue = execute(queueBase);
+  assert.equal(queue.status, 0, queue.stderr);
+  assert.deepEqual(queue.stdout.split("\0").filter(Boolean).sort(),
+    [...selected, "renamed.sh", "Existing.java", "queued.sh"].sort());
+  assert.equal(execute("0".repeat(40)).status, 128);
 });
 
 test("source hook environments use the same runtime-specific key and save only on main", async t => {
@@ -4004,7 +4128,8 @@ test("CI accepts new service migrations and refuses changes to base migrations",
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const step = jobs.changes.steps.find(row => row.name === "Require additive service migrations");
   assert.equal(step.env.BASE, "${{ steps.selector-base.outputs.sha }}");
-  assert.equal(step.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+  assert.equal(step.if, undefined);
+  assert.equal(jobs.changes.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
   const directory = await mkdtemp(join(tmpdir(), "migration-diff-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", args, { cwd: directory, encoding: "utf8", windowsHide: true });
