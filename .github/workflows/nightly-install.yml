@@ -1,6 +1,11 @@
 name: nightly-install
 
 on:
+  workflow_call:
+    inputs:
+      tier3:
+        type: boolean
+        required: true
   schedule:
     - cron: '17 2 * * *'
     - cron: '17 8 * * *'
@@ -29,7 +34,7 @@ concurrency:
 jobs:
   nightly-guard:
     if: >-
-      github.repository == 'WasalX/wasalx-platform' &&
+      !inputs.tier3 && github.repository == 'WasalX/wasalx-platform' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -102,15 +107,19 @@ jobs:
 
   zammad-compatibility:
     needs: nightly-guard
-    if: &full-nightly >-
-      !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
+    if: >-
+      !inputs.tier3 && !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
       github.repository == 'WasalX/wasalx-platform' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
     uses: ./.github/workflows/zammad-compatibility.yml
 
   docker-smoke:
     needs: nightly-guard
-    if: *full-nightly
+    if: >-
+      !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
+      github.repository == 'WasalX/wasalx-platform' &&
+      (inputs.tier3 || github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
     name: Docker smoke runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -184,7 +193,7 @@ jobs:
         id: publication
         env:
           GH_TOKEN: ${{ github.token }}
-          DISPATCH_COMMIT: ${{ inputs.commit }}
+          DISPATCH_COMMIT: ${{ inputs.tier3 && github.sha || inputs.commit }}
         run: |
           work="$RUNNER_TEMP/wasalx-nightly"
           install -d -m 0700 "$work/diagnostics"

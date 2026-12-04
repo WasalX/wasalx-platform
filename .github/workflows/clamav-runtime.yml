@@ -1,6 +1,7 @@
 name: ClamAV runtime
 
 on:
+  workflow_call:
   pull_request:
     paths:
       - compose.yaml

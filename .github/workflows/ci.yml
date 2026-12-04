@@ -6,8 +6,11 @@ on:
   merge_group:
   push:
     branches: [main]
-  schedule:
-    - cron: '43 23 * * *'
+  workflow_call:
+    inputs:
+      tier3:
+        type: boolean
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -27,7 +30,7 @@ env:
 
 jobs:
   changes:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    if: inputs.tier3 || github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
@@ -49,7 +52,7 @@ jobs:
           persist-credentials: false
       - id: selector-base
         env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+          BASE: ${{ (inputs.tier3 || github.event_name == 'pull_request') && 'HEAD^1' || github.event.merge_group.base_sha }}
         run: |
           if [[ -n "$BASE" ]] && git merge-base --is-ancestor "$BASE" HEAD; then
             printf 'sha=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
@@ -319,7 +322,7 @@ jobs:
   storybook:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' ||
+      ${{ !cancelled() && github.event_name != 'push' && (inputs.tier3 || github.event_name == 'workflow_dispatch' ||
       needs.changes.result != 'success' || needs.changes.outputs.storybook != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 9
@@ -376,7 +379,7 @@ jobs:
 
   dev-install-dryrun:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false')) }}
+    if: ${{ !cancelled() && (inputs.tier3 || (github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -478,7 +481,7 @@ jobs:
           node scripts/test-unit.mjs
 
   checks:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule'
+    if: inputs.tier3 || github.event_name == 'pull_request' || github.event_name == 'merge_group'
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
@@ -512,8 +515,8 @@ jobs:
           python3 -B -m unittest discover -s tests -p 'test_images_by_digest.py' -v
           node --test tests/fetch-zammad-addon.test.mjs
           ruby tests/zammad-database-entrypoint.test.rb
-      - name: Test privacy detection and redaction on schedule
-        if: github.event_name == 'schedule' && matrix.mode == 'lint'
+      - name: Test privacy detection and redaction in Tier 3
+        if: inputs.tier3 && matrix.mode == 'lint'
         run: python3 -I -B tests/test_public_privacy.py
       - name: Restore pinned infrastructure tools
         if: matrix.mode == 'lint'
@@ -590,7 +593,7 @@ jobs:
         shell: bash
         env:
           PIPX_HOME: &source-hook-pipx ${{ github.workspace }}/.git/source-hook-pipx
-          STYLE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || (github.event_name == 'schedule' && 'HEAD^') }}
+          STYLE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || (inputs.tier3 && 'HEAD^') }}
         run: |
           # Pre-commit installs environments before applying its file filters.
           {
@@ -668,7 +671,7 @@ jobs:
         run: node scripts/hosted-ci.mjs unit "$SHARD" 2
 
   full-unit:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.tier3
     name: Full ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -806,7 +809,7 @@ jobs:
   integration:
     needs: changes
     if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
+      ${{ !cancelled() && (inputs.tier3 || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.integration != 'false'))) }}
     name: PostgreSQL ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
@@ -1130,7 +1133,7 @@ jobs:
   infra-validate:
     needs: changes
     if: >-
-      ${{ !cancelled() && (github.event_name == 'schedule' ||
+      ${{ !cancelled() && (inputs.tier3 ||
       ((github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
       (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}
     runs-on: ubuntu-24.04
@@ -1154,7 +1157,7 @@ jobs:
 
   images:
     needs: [changes]
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.outputs.images == 'true' }}
+    if: ${{ !cancelled() && (inputs.tier3 || github.event_name == 'merge_group') && needs.changes.outputs.images == 'true' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}
@@ -1202,6 +1205,11 @@ jobs:
         run: |
           reference=$(jq -er .reference records/foundation-keycloak.json)
           bash scripts/release/test-foundation-keycloak.sh "$reference"
+      - name: Require the pinned add-on source for Tier 3
+        if: inputs.tier3 && matrix.pending
+        run: |
+          echo '::error::Tier 3 requires a published pin for the Zammad add-on.'
+          exit 1
       - name: Record pending add-on source
         if: matrix.pending
         env:
@@ -1293,8 +1301,8 @@ jobs:
   zammad-compatibility:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' &&
-      (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}
+      ${{ !cancelled() && github.event_name != 'push' &&
+      (inputs.tier3 || github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}
     uses: ./.github/workflows/zammad-compatibility.yml
 
   test-coverage:
@@ -1355,6 +1363,7 @@ jobs:
     steps:
       - name: Require checks and the applicable image lane
         env:
+          TIER3: ${{ inputs.tier3 || false }}
           EVENT: ${{ github.event_name }}
           CHANGES: ${{ needs.changes.result }}
           WORKFLOW_LINT: ${{ needs.workflow-lint.result }}
@@ -1385,6 +1394,18 @@ jobs:
           ZAMMAD_COMPATIBILITY: ${{ needs.zammad-compatibility.result }}
         run: |
           test "$WORKFLOW_LINT" = success || exit 1
+          if [[ "${TIER3:-false}" == true ]]; then
+            result=0
+            for job in CHANGES STORYBOOK CHECKS IMAGES INSTALLER_PORTAL INTEGRATION PORTAL_INTEGRATION \
+                       APPLICATION_E2E PLATFORM_OPERATOR_E2E KEYCLOAK_IDENTITY INTEGRATION_COVERAGE \
+                       INFRA DEV_INSTALL ZAMMAD_COMPATIBILITY; do
+              if [[ "${!job}" != success ]]; then
+                echo "::error::Tier 3 requires $job to pass (result: ${!job})."
+                result=1
+              fi
+            done
+            exit "$result"
+          fi
           case "$EVENT:$STORYBOOK_NEEDED:$STORYBOOK" in
             *:*:success|pull_request:false:skipped|merge_group:false:skipped) ;;
             *) echo 'Storybook did not pass.'; exit 1 ;;
@@ -1398,25 +1419,21 @@ jobs:
             *) echo 'Keycloak identity browser tests did not pass.'; exit 1 ;;
           esac
           case "$EVENT:$PRIVACY" in
-            pull_request:success|merge_group:success|workflow_dispatch:skipped|schedule:skipped) ;;
+            pull_request:success|merge_group:success|workflow_dispatch:skipped) ;;
             *) echo 'Privacy scan did not pass.'; exit 1 ;;
           esac
           case "$EVENT:$ZAMMAD_NEEDED:$ZAMMAD_COMPATIBILITY" in
             *:*:success) ;;
-            schedule:*:skipped)
-              echo 'The nightly installer workflow runs Zammad compatibility.' >> "$GITHUB_STEP_SUMMARY" ;;
             pull_request:false:skipped|merge_group:false:skipped)
               echo 'Zammad compatibility skipped because its inputs did not change.' >> "$GITHUB_STEP_SUMMARY" ;;
             *) echo "::error::Zammad compatibility result: $ZAMMAD_COMPATIBILITY"; exit 1 ;;
           esac
-          if [[ "$EVENT" == workflow_dispatch || "$EVENT" == schedule ]]; then
-            test "$CHANGES:$REVIEW:$IMAGES:$INSTALLER_PORTAL" = skipped:skipped:skipped:skipped || exit 1
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            test "$CHANGES:$CHECKS:$REVIEW:$IMAGES:$DEV_INSTALL:$INSTALLER_PORTAL" = skipped:skipped:skipped:skipped:skipped:skipped || exit 1
+            test "$FULL_UNIT" = success || exit 1
             test "$INTEGRATION:$PORTAL_INTEGRATION:$INTEGRATION_COVERAGE" = success:success:success || exit 1
-            case "$EVENT:$CHECKS:$FULL_UNIT:$INFRA:$DEV_INSTALL" in
-              workflow_dispatch:skipped:success:skipped:skipped|schedule:success:skipped:success:success) ;;
-              *) echo "The full CI lane was incomplete. DEV installer dry-run: $DEV_INSTALL."; exit 1 ;;
-            esac
-            echo "Event $EVENT ran both full unit shards. Infrastructure validation: $INFRA. DEV installer dry-run: $DEV_INSTALL." >> "$GITHUB_STEP_SUMMARY"
+            test "$INFRA" = skipped || exit 1
+            echo "Event $EVENT ran both full unit shards. Infrastructure validation: $INFRA (skipped on manual dispatch)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           test "$CHANGES:$CHECKS:$FULL_UNIT" = success:success:skipped || exit 1

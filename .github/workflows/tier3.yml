@@ -1,0 +1,69 @@
+name: Tier 3 full suite
+
+on:
+  schedule:
+    - cron: '43 5,11,17,23 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasalx-run-tier3-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  source:
+    if: &on-main github.repository == 'WasalX/wasalx-platform' && github.ref == 'refs/heads/main'
+    # GitHub validates the skipped push-only publisher's permissions at call time.
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      tier3: true
+
+  codeql:
+    if: *on-main
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+    with:
+      gate-security: true
+
+  clamav:
+    if: *on-main
+    uses: ./.github/workflows/clamav-runtime.yml
+
+  installer:
+    needs: source
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/nightly-install.yml
+    with:
+      tier3: true
+
+  lkgr:
+    if: success() && github.run_attempt == 1
+    needs: [source, codeql, clamav, installer]
+    runs-on: ubuntu-slim
+    timeout-minutes: 1
+    permissions:
+      statuses: write
+    steps:
+      - name: Record the last known good main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            --raw-field state=success \
+            --raw-field context=tier3/lkgr \
+            --raw-field description='Tier 3 full suite passed' \
+            --raw-field target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
+            --jq .id
