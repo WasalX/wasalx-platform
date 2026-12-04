@@ -1,0 +1,56 @@
+name: Tier 2 fast guard
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasalx-tier-2-main
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+jobs:
+  build-integration:
+    name: Build and test portal HTTP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - &pnpm
+        name: Set up pnpm dependencies
+        uses: ./.github/actions/ci-pnpm
+      - name: Build portal
+        run: pnpm run build
+      - name: Test portal HTTP integration
+        run: node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
+
+  typecheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - *checkout
+      - *node
+      - *pnpm
+      - name: Build add-on prerequisites
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: pnpm run zammad:package
+      - name: Build services and typecheck
+        run: pnpm run typecheck
