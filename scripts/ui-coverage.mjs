@@ -152,17 +152,46 @@ function navigation(url) {
 
 function bind(bindings, name, value) {
   if (ts.isIdentifier(name)) {
-    bindings.set(name.text, value ?? bindings.get(name.text));
-  } else if (ts.isArrayBindingPattern(name) && Array.isArray(value)) {
-    for (const [index, entry] of name.elements.entries())
-      if (ts.isBindingElement(entry)) bind(bindings, entry.name, value[index]);
+    bindings.set(name.text, value);
+    bindings.set("@page:" + name.text, Symbol(name.text));
+  } else if (ts.isArrayBindingPattern(name) || ts.isObjectBindingPattern(name)) {
+    for (const [index, entry] of name.elements.entries()) {
+      if (!ts.isBindingElement(entry)) continue;
+      const key = ts.isArrayBindingPattern(name) ? index : (entry.propertyName ?? entry.name).text;
+      const member = !entry.dotDotDotToken && value && typeof value === "object" && Object.hasOwn(value, key)
+        ? value[key] : undefined;
+      bind(bindings, entry.name, member);
+    }
   }
 }
+
+const navigationMethods = new Set([
+  "click", "dblclick", "tap", "press", "pressSequentially", "goBack", "goForward",
+  "goto", "reload", "setContent", "waitForURL", "waitForNavigation", "evaluate",
+]);
 
 function collectEvidence(sources, file, project, role, locale, messages, record) {
   const active = new Set();
 
   const pageName = (name, bindings) => bindings.get("@page:" + name) ?? name;
+  function receiver(node, bindings) {
+    node = unwrap(node);
+    const alias = bindings.get(node.getText());
+    if (alias && typeof alias === "object" && "locator" in alias) return pageName(alias.origin, bindings);
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression))
+      return receiver(node.expression.expression, bindings);
+    if (ts.isPropertyAccessExpression(node)) return receiver(node.expression, bindings);
+    return pageName(node.getText(), bindings);
+  }
+  function mayNavigate(node) {
+    if (!node) return false;
+    if (ts.isCallExpression(node)) {
+      const method = ts.isPropertyAccessExpression(node.expression) && node.expression.name.text;
+      if (navigationMethods.has(method)
+        || sources.get(node.getSourceFile().fileName).helpers.has(node.expression.getText())) return true;
+    }
+    return ts.forEachChild(node, mayNavigate);
+  }
   function visit(node, bindings, state) {
     if (ts.isBlock(node) || ts.isSourceFile(node)) {
       const scope = new Map(bindings);
@@ -193,18 +222,23 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
     }
     if (ts.isVariableDeclaration(node)) {
       const result = value(node.initializer, bindings) ?? controlLocator(node.initializer, bindings, value);
+      const alias = node.initializer && ts.isIdentifier(unwrap(node.initializer)) && pageName(unwrap(node.initializer).text, bindings);
       bind(bindings, node.name, result);
+      if (alias && ts.isIdentifier(node.name)) bindings.set("@page:" + node.name.text, alias);
       if (node.initializer && !ts.isArrowFunction(node.initializer))
         visit(node.initializer, bindings, state);
       return;
     }
-    if (ts.isIfStatement(node)) {
-      const condition = value(node.expression, bindings);
-      const branch =
-        condition === true
-          ? node.thenStatement
-          : condition === false && node.elseStatement;
-      if (branch) visit(branch, new Map(bindings), state);
+    if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
+      const condition = value(node.condition ?? node.expression, bindings);
+      const yes = node.thenStatement ?? node.whenTrue;
+      const no = node.elseStatement ?? node.whenFalse;
+      if (condition === undefined) {
+        if (mayNavigate(yes) || mayNavigate(no)) state.pages.clear();
+      } else {
+        const branch = condition === true ? yes : condition === false && no;
+        if (branch) visit(branch, new Map(bindings), state);
+      }
       return;
     }
     if (ts.isForOfStatement(node)) {
@@ -221,15 +255,29 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
     if (ts.isCallExpression(node)) {
       if (propertyAccess(node, "setViewportSize"))
         state.viewport = project.viewports.get(value(property(node.arguments[0], "width"), bindings));
-      if (propertyAccess(node, "goto") || propertyAccess(node, "waitForURL")) {
-        const target = navigation(value(node.arguments[0], bindings));
-        const page = pageName(node.expression.expression.getText(), bindings);
+      const directNavigation = propertyAccess(node, "goto") || propertyAccess(node, "waitForURL");
+      if (directNavigation) {
+        const url = value(node.arguments[0], bindings);
+        const target = propertyAccess(node, "waitForURL") && /[{}*]/u.test(url) ? undefined : navigation(url);
+        const page = receiver(node.expression.expression, bindings);
         state.pages.set(page, target);
         if (target && state.viewport) record(state.viewport, target);
       }
       const action = exercisedControl(node, bindings, value);
       const targetPage = action && state.pages.get(pageName(action.origin, bindings));
       if (targetPage && state.viewport) record(state.viewport, targetPage, action);
+      // A locator's action may navigate even when its target cannot be matched.
+      if (!directNavigation && ts.isPropertyAccessExpression(node.expression)
+        && navigationMethods.has(node.expression.name.text)
+        && !state.pages.delete(receiver(node.expression.expression, bindings))) state.pages.clear();
+
+      if (propertyAccess(node, "toHaveURL")) {
+        const expect = node.expression.expression;
+        if (ts.isCallExpression(expect) && expect.expression.getText() === "expect" && expect.arguments[0]) {
+          const page = receiver(expect.arguments[0], bindings);
+          state.pages.set(page, navigation(value(node.arguments[0], bindings)));
+        }
+      }
       let target = node.expression;
       if (ts.isConditionalExpression(unwrap(target))) {
         target = unwrap(target);
@@ -277,9 +325,6 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
     ["ar", messages.ar],
     ["process.env.WASALX_E2E_PLATFORM_URL", project.platformUrl],
   ]);
-  if (project.platformUrl) {
-    bindings.set("origin", "");
-  }
   visit(sources.get(file).ast, bindings, { viewport: project.viewport, pages: new Map() });
 }
 
@@ -505,7 +550,7 @@ function controlReport(screens, rows, inventory) {
     "",
     "Controls are source declarations reachable from an app page or its layouts. Repeated records from one JSX declaration count once per route. The denominator includes conditional controls across roles, viewports and page states.",
     "",
-    "A Playwright action counts when its locator identifies one control on a known route or Storybook story. Story actions count for the visual fixture profile when the story renders the same app control. Dynamic or ambiguous locators and manual walks supply no automated evidence.",
+    "A Playwright action counts when exactly one control can match on a known route or Storybook story. An unresolved control that could match blocks credit. Actions that may navigate clear the route until a known URL is established. Story actions can credit the same app control in the visual fixture profile.",
     "",
     "| Role | Viewport | Covered/total | " + screens.map((route) => `\`${route}\``).join(" | ") + " |",
     "| --- | --- | ---: | " + screens.map(() => "---:").join(" | ") + " |",

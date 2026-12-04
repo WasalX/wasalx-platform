@@ -133,7 +133,7 @@ function controlRole(node, tag) {
 }
 
 function textValues(node, messages) {
-  if (!node) return [];
+  if (!node) return [undefined];
   if (ts.isJsxExpression(node)) return textValues(node.expression, messages);
   if (ts.isJsxText(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)) return [node.text];
   if (ts.isConditionalExpression(node)) return [
@@ -141,60 +141,82 @@ function textValues(node, messages) {
   ];
   if (ts.isCallExpression(node)) {
     const key = literal(node.arguments[0]);
-    if (typeof key === "string") return messages.map((dictionary) => dictionary[key]).filter(Boolean);
+    if (typeof key === "string") return messages.map((dictionary) => dictionary[key]);
   }
-  if (jsx(node) && attr(node, "aria-hidden") === "true") return [""];
+  if (jsx(node) && [true, "true"].includes(attr(node, "aria-hidden"))) return [""];
   if (jsx(node) && ["input", "select", "textarea"].includes(opening(node).tagName.getText())) return [""];
-  if (!children(node).length) return [];
+  if (!children(node).length) return [undefined];
   return children(node).reduce((prefixes, child) => {
     const values = textValues(child, messages);
-    return prefixes.flatMap((prefix) => values.map((value) => prefix + value));
+    return [...new Set(prefixes.flatMap((prefix) => values.map((value) =>
+      prefix === undefined || value === undefined ? undefined : prefix + value)))];
   }, [""]);
 }
 
 function controlDetails(node, tag, role, labels, messages) {
   const file = node.getSourceFile();
   const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
-  const id = attr(node, "id");
-  const testId = attr(node, "data-testid");
-  const title = attr(node, "title");
-  const placeholder = attr(node, "placeholder");
-  const textOf = (entry) => [...new Set(messages
-    .flatMap((dictionary) => textValues(entry, [dictionary])).map(normalize).filter(Boolean))];
-  const ariaLabel = textOf(attribute(node, "aria-label")?.initializer);
-  const labelledBy = labels.ids.get(attr(node, "aria-labelledby"));
+  const props = opening(node).attributes.properties;
+  const lastSpread = props.findLastIndex(ts.isJsxSpreadAttribute);
+  const attrs = new Map(props.filter(ts.isJsxAttribute)
+    .map((entry) => [entry.name.getText(), attr(node, entry.name.getText())]));
+  const spreadOverrides = (name) =>
+    props.findLastIndex((entry) => ts.isJsxAttribute(entry) && entry.name.getText() === name) < lastSpread;
+  const uncertainAttr = (name) =>
+    spreadOverrides(name) || (attrs.has(name) && attrs.get(name) === undefined);
+  const describeText = (entry) => {
+    if (!entry) return { known: [], unknown: false };
+    const values = messages.flatMap((dictionary) => textValues(entry, [dictionary]));
+    return { known: [...new Set(values.filter((value) => value !== undefined).map(normalize).filter(Boolean))],
+      unknown: values.includes(undefined) };
+  };
+  const ariaLabel = describeText(attribute(node, "aria-label")?.initializer);
+  const labelledBy = labels.ids.get(attrs.get("aria-labelledby"));
   let parent = node.parent;
   while (parent && !(jsx(parent) && opening(parent).tagName.getText() === "label")) parent = parent.parent;
-  const label = textOf(labelledBy ?? parent ?? labels.for.get(id));
-  const text = textOf(node);
-  const name = label.length && labelledBy ? label : ariaLabel.length ? ariaLabel
-    : label.length ? label : text.length ? text : textOf(attribute(node, "value")?.initializer);
+  const id = attrs.get("id");
+  const label = describeText(labelledBy ?? parent ?? labels.for.get(id));
+  const text = describeText(node);
+  const value = describeText(attribute(node, "value")?.initializer);
+  const name = label.known.length && labelledBy ? label : ariaLabel.known.length ? ariaLabel
+    : label.known.length ? label : text.known.length ? text : value;
+  const unknownLabel = ariaLabel.unknown || label.unknown
+    || spreadOverrides("aria-label") || (uncertainAttr("aria-label") && !ariaLabel.known.length)
+    || uncertainAttr("aria-labelledby")
+    || uncertainAttr("id") || (attrs.has("aria-labelledby") && !labelledBy)
+    || (typeof id === "string" && (labels.dynamicFor || (labels.for.has(id) && !labels.for.get(id))));
   return {
     source: `${file.fileName.slice(1)}:${line + 1}:${character + 1}`,
-    tag, role, id, testId, title, placeholder, name, text, labels: label.concat(ariaLabel),
-    attrs: new Map(opening(node).attributes.properties.flatMap((entry) => {
-      if (!ts.isJsxAttribute(entry)) return [];
-      const name = entry.name.getText();
-      return [[name, attr(node, name)]];
-    })),
+    tag, role, attrs, uncertainAttr,
+    name: name.known, text: text.known, labels: label.known.concat(ariaLabel.known),
+    unknownName: !name.known.length || name.unknown || unknownLabel
+      || (!label.known.length && !ariaLabel.known.length && text.unknown),
+    unknownText: text.unknown,
+    unknownLabel,
+    unknownRole: uncertainAttr("role") || (tag === "input" && uncertainAttr("type"))
+      || (tag === "select" && (uncertainAttr("multiple") || uncertainAttr("size"))),
   };
 }
 
 function sourceLabels(source) {
   const ids = new Map();
   const forId = new Map();
+  let dynamicFor = false;
   function visit(node) {
     if (jsx(node)) {
       const id = attr(node, "id");
       if (typeof id === "string") ids.set(id, ids.has(id) ? undefined : node);
       const htmlFor = attr(node, "htmlFor");
-      if (opening(node).tagName.getText() === "label" && typeof htmlFor === "string")
-        forId.set(htmlFor, forId.has(htmlFor) ? undefined : node);
+      if (opening(node).tagName.getText() === "label") {
+        if (typeof htmlFor === "string") forId.set(htmlFor, forId.has(htmlFor) ? undefined : node);
+        else if (attribute(node, "htmlFor") || opening(node).attributes.properties.some(ts.isJsxSpreadAttribute))
+          dynamicFor = true;
+      }
     }
     ts.forEachChild(node, visit);
   }
   visit(source);
-  return { ids, for: forId };
+  return { ids, for: forId, dynamicFor };
 }
 
 function storyId(part) {
@@ -319,7 +341,8 @@ export function controlLocator(node, bindings, value) {
   return { locator: method, origin, selector, accessibleName, exact: value(option("exact"), bindings) };
 }
 
-function nameMatches(names, expected, exact) {
+function matchingName(names, unknown, expected, exact) {
+  if (unknown) return;
   if (expected instanceof RegExp) return names.some((name) => {
     expected.lastIndex = 0;
     return expected.test(name);
@@ -329,23 +352,36 @@ function nameMatches(names, expected, exact) {
   return names.some((name) => exact ? text === name : name.toLowerCase().includes(text.toLowerCase()));
 }
 
-function matchesSelector(control, locator) {
+// An undefined result is a possible match whose JSX cannot establish the value.
+function selectorMatch(control, locator) {
   const { selector, accessibleName, exact } = locator;
+  const { attrs, uncertainAttr } = control;
+  const matchingAttr = (name, exactMatch = exact) => matchingName(
+    [attrs.get(name)].filter((value) => typeof value === "string"), uncertainAttr(name), selector, exactMatch,
+  );
   switch (locator.locator) {
-    case "getByRole": return control.role === selector
-      && (accessibleName === undefined || nameMatches(control.name, accessibleName, exact));
-    case "getByLabel": return nameMatches(control.labels, selector, exact);
-    case "getByText": return exact === true && nameMatches(control.text, selector, true);
-    case "getByTitle": return nameMatches([control.title].filter(Boolean), selector, exact);
-    case "getByPlaceholder": return nameMatches([control.placeholder].filter(Boolean), selector, exact);
-    case "getByTestId": return nameMatches([control.testId].filter(Boolean), selector, true);
+    case "getByRole": {
+      if (!control.unknownRole && control.role !== selector) return false;
+      const name = accessibleName === undefined ? true
+        : matchingName(control.name, control.unknownName, accessibleName, exact);
+      return name !== false && control.unknownRole ? undefined : name;
+    }
+    case "getByLabel": return matchingName(control.labels, control.unknownLabel, selector, exact);
+    case "getByText": return exact === true && matchingName(control.text, control.unknownText, selector, true);
+    case "getByTitle": return matchingAttr("title");
+    case "getByPlaceholder": return matchingAttr("placeholder");
+    case "getByTestId": return matchingAttr("data-testid", true);
     case "locator": {
       if (typeof selector !== "string") return false;
       const css = /^(?<tag>[a-z][\w-]*)?(?:#(?<id>[\w-]+))?(?:\[(?<attr>[\w-]+)(?:=(?:"(?<quoted>[^"]+)"|'(?<single>[^']+)'|(?<bare>[\w-]+)))?\])?$/u.exec(selector)?.groups;
-      if (!css || !(css.tag || css.id || css.attr)) return false;
+      if (!css || !(css.tag || css.id || css.attr) || (css.tag && css.tag !== control.tag)) return false;
       const expected = css.quoted ?? css.single ?? css.bare;
-      return (!css.tag || css.tag === control.tag) && (!css.id || css.id === control.id)
-        && (!css.attr || (control.attrs.has(css.attr) && (expected === undefined || expected === control.attrs.get(css.attr))));
+      const id = !css.id || (uncertainAttr("id") ? undefined : css.id === attrs.get("id"));
+      const field = !css.attr || (uncertainAttr(css.attr) ? undefined
+        : attrs.has(css.attr) && (expected === undefined || expected === attrs.get(css.attr)));
+      if (id === false || field === false) return false;
+      if (id === undefined || field === undefined) return;
+      return true;
     }
     default: return false;
   }
@@ -357,6 +393,11 @@ export function exercisedControl(call, bindings, value) {
 }
 
 export function matchControl(controls, locator) {
-  const matches = controls.filter((control) => matchesSelector(control, locator));
-  return matches.length === 1 ? matches[0] : undefined;
+  let match;
+  for (const control of controls) {
+    const result = selectorMatch(control, locator);
+    if (result === undefined || (result && match)) return;
+    if (result) match = control;
+  }
+  return match;
 }
