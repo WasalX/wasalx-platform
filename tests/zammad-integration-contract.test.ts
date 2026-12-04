@@ -20,6 +20,13 @@ test("the WasalX compiler delegates package frontend validation to Zammad", asyn
   );
 });
 
+test("Zammad compatibility lets Docker assign loopback ports", async () => {
+  const source = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
+  assert.ok(!source.includes("availablePort("), "Keep port allocation and binding in Docker");
+  assert.ok(source.includes('ports: ["127.0.0.1::8080"]'), "Nginx must publish an ephemeral loopback port");
+  assert.ok(source.includes('ports = ["127.0.0.1::5432"]'), "PostgreSQL must publish an ephemeral loopback port");
+});
+
 test("native expected denials reject timeout, signal and unknown process failures", async () => {
   const source = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
   const start = source.indexOf("async function rejectedDocker("), end = source.indexOf("\nasync function availablePort()", start);
