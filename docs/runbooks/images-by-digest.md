@@ -13,9 +13,18 @@ GHCR cache layers for heavy images, then publishes, signs, and verifies the
 image digest. DEV admission uses the successful publish run and complete
 `images-manifest` for the exact commit.
 
+The hosted publisher renders `dev-compose.json` from the same source tree and
+verifies its signed provenance bundle before uploading it as `dev-compose-attestation`.
+The pull agent verifies the exact Compose bytes against that bundle and the
+main publication workflow and commit before preparing a new container candidate.
+The signature covers the bundled mount inputs and third-party image pins.
+Recovery still reads the retained prepared model and its existing local binding.
+
 The GHCR cache package must be public for anonymous cache hits. The first
 publish creates the package and seeds the cache. Check anonymous access before
-claiming a warm-cache timing. Cosign produces the signature and SLSA attestation.
+claiming a warm-cache timing. The build step logs source preparation, live
+BuildKit progress, and image inspection. Hosted log timestamps identify the
+phase active at a job deadline. Cosign produces the signature and SLSA attestation.
 The [registry retry policy](../../scripts/release/image_registry_retry.py)
 allows at most three attempts for recognized transient HTTP and network
 failures or a registry command deadline. The immutable image push also retries

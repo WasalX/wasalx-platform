@@ -14,6 +14,7 @@ import shlex
 import sys
 import tarfile
 import tempfile
+from threading import Event
 import textwrap
 import unittest
 from unittest.mock import patch
@@ -832,6 +833,33 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         self.assertEqual(sleep.call_args_list, [mock.call(10), mock.call(20)])
         self.assertEqual(logs.getvalue().count("Transient registry transport failure"), 2)
 
+    def test_build_progress_is_visible_before_the_command_times_out(self):
+        command = ("docker", "buildx", "build")
+        line = "#7 [build 3/4] RUN compile\n"
+        visible = Event()
+
+        class ProgressLog(io.StringIO):
+            def flush(self):
+                if self.getvalue() == line:
+                    visible.set()
+
+        def timed_out(args, *, check, stdout, stderr, timeout):
+            self.assertEqual(args, command)
+            self.assertTrue(check)
+            self.assertIsNone(stdout)
+            stderr.write(line.encode())
+            stderr.flush()
+            self.assertTrue(visible.wait(5), "progress must flush while the command is still running")
+            raise subprocess.TimeoutExpired(args, timeout)
+
+        with (patch.object(subprocess, "run", side_effect=timed_out),
+              redirect_stderr(ProgressLog()) as logs,
+              self.assertRaises(subprocess.TimeoutExpired) as raised):
+            images.registry_output(*command, timeout=20, delays=(), capture_stdout=False, stream_stderr=True)
+        self.assertEqual(raised.exception.timeout, 20)
+        self.assertEqual(raised.exception.stderr, line.encode())
+        self.assertEqual(logs.getvalue(), line)
+
     def test_registry_retry_shares_its_budget_across_attempts_and_backoff(self):
         command = ("cosign", "sign", "image")
         failure = subprocess.CalledProcessError(
@@ -921,7 +949,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                                   f"#19 ERROR: {command}"
                                   "  | case \"$output\" in *'checksum mismatch'*) exit 1 ;;\n"
                                   f"ERROR: failed to solve: {command}")
-                        raise subprocess.CalledProcessError(1, args, stderr=stderr.encode())
+                        kwargs["stderr"].write(stderr.encode())
+                        raise subprocess.CalledProcessError(1, args)
                 return subprocess.CompletedProcess(args, 0)
 
             with (self.subTest(cause=cause, recovered=recovered), tempfile.TemporaryDirectory() as directory,
@@ -1750,26 +1779,50 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     images.verify_publication(path)
                 inspect.assert_not_called()
 
-    def test_workflow_restricts_package_writes_to_publish_and_aliases_and_oidc_to_publish(self):
+    def test_workflow_restricts_publication_permissions_and_actions(self):
         text = (ROOT / ".github/workflows/branch-image.yml").read_text()
         alias_workflow = (ROOT / ".github/workflows/main-image-aliases.yml").read_text()
         self.assertEqual(text.count("driver-opts: image=moby/buildkit:v0.26.3"), 1)
         self.assertNotIn("pull_request_target", text + alias_workflow)
         self.assertEqual(text.count("packages: write"), 1)
         self.assertEqual(alias_workflow.count("packages: write"), 1)
-        self.assertEqual(text.count("id-token: write"), 1)
+        self.assertEqual(text.count("id-token: write"), 2)
         self.assertNotIn("id-token: write", alias_workflow)
-        self.assertNotIn("attestations: write", text + alias_workflow)
-        jobs = re.split(r"(?m)^  (\w+):\n", text.split("jobs:\n", 1)[1])
-        bodies = dict(zip(jobs[1::2], jobs[2::2]))
-        bodies["aliases"] = alias_workflow.split("jobs:\n", 1)[1]
+        self.assertEqual(text.count("attestations: write"), 1)
+        self.assertNotIn("attestations: write", alias_workflow)
+        bodies = {}
+        for workflow in (text, alias_workflow):
+            header, jobs = workflow.split("jobs:\n", 1)
+            self.assertEqual(
+                re.findall(r"(?m)^permissions:(?:\n  [^\n]+)+", header),
+                ["permissions:\n  contents: read"],
+            )
+            blocks = re.split(r"(?m)^  ([\w-]+):\n", jobs)
+            bodies.update(zip(blocks[1::2], blocks[2::2]))
+        grants = {
+            "queue": ["actions: read"],
+            "publish": ["contents: read", "packages: write", "id-token: write"],
+            "manifest": ["contents: read", "id-token: write", "attestations: write"],
+            "aliases": ["actions: read", "contents: read", "packages: write"],
+        }
+        self.assertEqual(bodies.keys(), grants.keys())
+        provenance = "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
         for name, body in bodies.items():
-            self.assertIn("runs-on: ubuntu-24.04", body)
-            self.assertIn("HOSTED_KIND: ${{ runner.environment }}", body)
-            self.assertIn('test "$HOSTED_KIND" = github-hosted', body)
-            self.assertEqual("id-token: write" in body, name == "publish")
-            self.assertEqual("packages: write" in body, name in ("publish", "aliases"))
-            self.assertEqual("secrets.GITHUB_TOKEN" in body, name in ("publish", "aliases"))
+            with self.subTest(job=name):
+                self.assertIn("runs-on: ubuntu-24.04", body)
+                self.assertIn("HOSTED_KIND: ${{ runner.environment }}", body)
+                self.assertIn('test "$HOSTED_KIND" = github-hosted', body)
+                permissions = re.findall(r"(?m)^    permissions:((?:\n      [^\n]+)+)", body)
+                self.assertEqual(len(permissions), 1)
+                self.assertCountEqual(
+                    [line.strip() for line in permissions[0].strip().splitlines()],
+                    grants[name],
+                )
+                self.assertEqual("secrets.GITHUB_TOKEN" in body, name in ("publish", "aliases"))
+                self.assertEqual(
+                    re.findall(r"uses: (actions/attest-build-provenance@\S+)", body),
+                    [provenance] if name == "manifest" else [],
+                )
         guard = ("github.event_name == 'push' && github.ref == 'refs/heads/main'"
                  " && github.repository == 'WasalX/wasalx-platform'")
         self.assertIn(guard, bodies["publish"])
@@ -1782,9 +1835,9 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         publish = 'images-by-digest.py publish --output "records/$IMAGE.json"'
         self.assertLess(bodies["publish"].index(build), bodies["publish"].index(publish))
         self.assertNotIn("actions/download-artifact@", bodies["publish"])
-        self.assertNotIn("actions/attest-build-provenance@", text)
         self.assertNotIn("url:", text)
-        allowed = {"actions/checkout", "actions/setup-node", "actions/upload-artifact", "actions/download-artifact",
+        allowed = {"actions/attest-build-provenance", "actions/checkout", "actions/setup-node",
+                   "actions/upload-artifact", "actions/download-artifact",
                    "docker/setup-buildx-action", "docker/login-action", "sigstore/cosign-installer"}
         actions = re.findall(r"uses: (\S+)", text + alias_workflow)
         cosign_action = "./.github/actions/cosign"
