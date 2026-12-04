@@ -29,9 +29,14 @@ test("portal CSV exports preserve the upstream bytes, including one UTF-8 BOM", 
       return { format: "module", source, shortCircuit: true };
     },
     resolve(specifier, context, nextResolve) {
-      if (context.parentURL !== bridgeUrl) return nextResolve(specifier, context);
+      if (context.parentURL !== bridgeUrl)
+        return nextResolve(specifier, context);
       const stub = stubs.get(specifier);
-      if (stub) return { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true };
+      if (stub)
+        return {
+          url: `data:text/javascript,${encodeURIComponent(stub)}`,
+          shortCircuit: true,
+        };
       if (specifier.startsWith(".") && !specifier.endsWith(".ts")) {
         return nextResolve(`${specifier}.ts`, context);
       }
@@ -63,8 +68,13 @@ test("portal CSV exports preserve the upstream bytes, including one UTF-8 BOM", 
     [
       "audit",
       async () =>
-        (await exportAuditCsv({ from: "2026-08-01", to: "2026-08-02", limit: 10 }))
-          .body,
+        (
+          await exportAuditCsv({
+            from: "2026-08-01",
+            to: "2026-08-02",
+            limit: 10,
+          })
+        ).body,
     ],
     ["Meta usage", () => exportMetaCostCsv("")],
     ["Meta statements", () => exportMetaCostCsv("", true)],
