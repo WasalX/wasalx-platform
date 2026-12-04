@@ -58,29 +58,37 @@ jobs:
             printf '%s\n' "$response"
           }
           recent_nightly() {
-            local now runs run_id event admitted
+            local now runs run_id event conclusion decision
             now=$(date -u +%s) || return 2
             runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-install.yml/runs?branch=main&per_page=100" |
               jq -r --arg current "$GITHUB_RUN_ID" --argjson now "$now" --argjson hours "$NIGHTLY_WINDOW_HOURS" '
-                .workflow_runs[]
-                | select((.id | tostring) != $current and .conclusion == "success")
-                | select(.event == "schedule" or .event == "workflow_dispatch")
-                | select(.run_started_at != null)
-                | (.run_started_at | fromdateiso8601) as $started
-                | select($started >= ($now - $hours * 60 * 60) and $started <= $now)
-                | [.id, .event] | @tsv
+                [.workflow_runs[]
+                 | select((.id | tostring) != $current and .status == "completed" and .conclusion != "cancelled")
+                 | select(.event == "schedule" or .event == "workflow_dispatch")
+                 | select(.run_started_at != null)
+                 | (.run_started_at | fromdateiso8601) as $started
+                 | select($started >= ($now - $hours * 60 * 60) and $started <= $now)]
+                | sort_by(.run_started_at, .id) | reverse | .[]
+                | [.id, .event, .conclusion] | @tsv
               ') || return 2
             [[ -n "$runs" ]] || return 1
-            while IFS=$'\t' read -r run_id event; do
-              # Require a successful rehearsal, and distinguish full dispatches from ordinary ones.
-              admitted=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" |
-                jq -r --arg event "$event" '
-                  any(.jobs[]; .name == "nightly-install" and .conclusion == "success") and
-                  ($event == "schedule" or any(.jobs[];
-                    .name == "nightly-guard" and .conclusion == "success" and
-                    any(.steps[]; .name == "Admit full nightly" and .conclusion == "success")))
+            while IFS=$'\t' read -r run_id event conclusion; do
+              decision=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" |
+                jq -r --arg event "$event" --arg conclusion "$conclusion" '
+                  ([.jobs[] | select(.name == "nightly-install") | .conclusion] | .[0]) as $install
+                  | if $install == null or $install == "skipped" then "ignore"
+                    elif $conclusion != "success" or $install != "success" then "run"
+                    elif $event == "schedule" or any(.jobs[];
+                      .name == "nightly-guard" and .conclusion == "success" and
+                      any(.steps[]; .name == "Admit full nightly" and .conclusion == "success")) then "skip"
+                    else "ignore"
+                    end
                 ') || return 2
-              if [[ "$admitted" == true ]]; then
+              # A failure with an executed rehearsal supersedes older successes.
+              if [[ "$decision" == run ]]; then
+                return 1
+              fi
+              if [[ "$decision" == skip ]]; then
                 printf '## Nightly skipped (no install result)\n\nA [successful full nightly](%s/%s/actions/runs/%s) started within the last %s hours.\n' \
                   "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run_id" "$NIGHTLY_WINDOW_HOURS" >> "$GITHUB_STEP_SUMMARY" || return 2
                 echo "::notice::Nightly skipped (no install result). Successful full run: $run_id."
