@@ -51,7 +51,9 @@ async function proxy(request: Request, context: RouteContext) {
       const scope = await platformOperatorRecoveryScope(platformOidcConfiguration().issuer, session.subject);
       if (request.headers.get("x-wasalx-platform-recovery-scope") !== scope) return Response.json({ error: "Platform operator context changed" }, { status: 403, headers: { "cache-control": "no-store" } });
       const keys = [...incomingUrl.searchParams.keys()];
-      if (keys.length && (request.method !== "GET" || !normalizedPath.endsWith("/review") || keys.length !== 1 || keys[0] !== "requestKey" || !uuid.test(incomingUrl.searchParams.get("requestKey") ?? ""))) return Response.json({ error: "Invalid review query" }, { status: 400 });
+      // The plan list takes one page cursor; a plan review takes one original request key. Nothing else passes.
+      const allowedKey = normalizedPath.endsWith("/review") ? "requestKey" : normalizedPath.endsWith("/account-transitions") ? "cursor" : null;
+      if (keys.length && (request.method !== "GET" || !allowedKey || keys.length !== 1 || keys[0] !== allowedKey || !uuid.test(incomingUrl.searchParams.get(allowedKey) ?? ""))) return Response.json({ error: "Invalid review query" }, { status: 400 });
     }
     target.search = incomingUrl.search;
     let body: string | undefined;
