@@ -550,13 +550,13 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   for (const { name, files } of dialogs.values()) {
     for (const file of files) {
       // Rules whose subject (last compound selector) carries the class, such as `.x`, `.modal.x` or `.x[open]`.
-      for (const { body } of sheets.get(file).filter((rule) => rule.selectors.some((selector) => selector.split(/[\s>+~]+/u).at(-1).split(/(?=[.:#[])/u).includes(`.${name}`)))) {
+      for (const { body } of sheets.get(file).filter((rule) => rule.selectors.some((selector) => new RegExp(`\\.${name}(?![\\w-])`, "u").test(selector.split(/[\s>+~]+/u).at(-1))))) {
         for (const [, property, declared] of body.matchAll(/(?:^|;)\s*((?:min-|max-)?(?:width|inline-size))\s*:([^;]*)/gu)) {
           const value = declared.replace(/!important/u, "").trim();
           // The largest px, rem or em length anywhere in the value, at any depth inside min(), max(), clamp() and calc(), bounds the dialog.
           const lengths = [...value.matchAll(/(?<![\w.-])(\d*\.?\d+)(px|rem|em)\b/gu)].map(([, number, unit]) => Number(number) * (unit === "px" ? 1 : 16));
-          // Fail closed: a width with no such length must be a plain percentage, 0 or a safe keyword; vw, ch, var() and anything else unreadable fails.
-          assert.ok(lengths.length || /^(?:\d*\.?\d+%|0|auto|fit-content|none)$/u.test(value), `.${name} in ${file} has ${property}: ${value}, a width the 520 px Dialog check cannot read`);
+          // Fail closed: after the lengths, percentages, min(), calc(), clamp() and operators, only auto, fit-content or none may remain; max(), vw, ch, var() and anything else fails.
+          assert.ok(/^(?:auto|fit-content|none)?$/u.test(value.replace(/(?<![\w.-])\d*\.?\d+(?:px|rem|em|%)?|\b(?:min|calc|clamp)\(|[()+\-*/,\s]/gu, "")), `.${name} in ${file} has ${property}: ${value}, a width the 520 px Dialog check cannot read`);
           const px = Math.max(0, ...lengths);
           assert.ok(px <= 520, `.${name} in ${file} has ${property}: ${value} (${px} px), past the 520 px Dialog width`);
         }
