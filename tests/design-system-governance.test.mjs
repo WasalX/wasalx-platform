@@ -504,6 +504,15 @@ test("Client routing keeps code fields left-to-right, fields at the field height
   assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
 });
 
+test("drawers share the 16 px inset and tenant copy never names the internal safe-field idea (issue 1040)", async () => {
+  const [globals, english, arabic] = await Promise.all(["app/globals.css", "lib/i18n/messages/en/tenant.ts", "lib/i18n/messages/ar/tenant.ts"].map(read));
+  assert.match(globals, /\.group-drawer-head\{flex:0 0 auto;padding:var\(--wx-space-4\);/u, "every drawer header uses the body's 16 px inset");
+  assert.match(globals, /\.group-drawer-loading\{[^}]*padding:var\(--wx-space-4\);/u, "a loading drawer body uses the same inset");
+  assert.match(globals, /\.support-metadata-preview>span\{[^}]*padding:var\(--wx-space-3\) var\(--wx-space-4\);/u, "evidence cells sit on the 16 px inset of their section heading");
+  assert.doesNotMatch(english, /:\s*"[^"]*\bsafe (?:issue|summary|evidence|request metadata|review metadata)\b/iu, "English tenant copy says what the operator sees, not the internal safe field");
+  assert.doesNotMatch(arabic, /المشكلة الآمنة|ملخص آمن|الأدلة الآمنة|الوصفية الآمنة|المراجعة الآمنة/u, "Arabic tenant copy says what the operator sees, not the internal safe field");
+});
+
 test("List-pane filter fields keep the control height in Arabic (issue 1133)", async () => {
   // Every list-pane filter bar's single-line field rule; a new filter bar joins this list.
   const rules = [

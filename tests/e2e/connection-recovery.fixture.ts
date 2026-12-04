@@ -69,15 +69,18 @@ export function registerConnectionRecoveryJourneys(
     }
   });
 
-  if (!admin) test("data-service privileged step-up returns to the originating Connections page", async ({
+  test("data-service privileged step-up returns to the originating Connections page", async ({
     page,
   }) => {
+    const submitted: string[] = [];
     await page.route("**/api/client-routing/integrations", async (route) => {
       await route.fulfill({ json: [] });
     });
     await page.route(
       "**/api/client-routing/integrations/credential",
       async (route) => {
+        expect(route.request().method()).toBe("POST");
+        submitted.push(route.request().postDataJSON().displayName);
         expectFailure(page, "/api/client-routing/integrations/credential", 403);
         await route.fulfill({
           status: 403,
@@ -108,6 +111,13 @@ export function registerConnectionRecoveryJourneys(
       "href",
       "/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dconnections",
     );
+    expect(submitted).toEqual(["Step-up CRM"]);
+    await expect(page.getByLabel(t("routing.integrations.connectionName"))).toHaveValue("Step-up CRM");
+    const saved = await page.evaluate(async () => {
+      const response = await fetch("/api/client-routing/integrations", { cache: "no-store" });
+      return { status: response.status, integrations: await response.json() };
+    });
+    expect(saved).toEqual({ status: 200, integrations: [] });
   });
 
   test("owner onboarding is keyboard-contained and recovers an idempotent failed request", async ({
@@ -459,11 +469,12 @@ export function registerConnectionRecoveryJourneys(
     }
   });
 
-  if (!admin) test("connection lifecycle polling reconciles stale provider health and surfaces QR automatically", async ({
+  test("connection lifecycle polling reconciles stale provider health and surfaces QR automatically", async ({
     page,
   }) => {
     test.setTimeout(20_000);
-    const now = new Date().toISOString();
+    const now = "2026-11-29T00:30:00.000Z";
+    await page.clock.setFixedTime(new Date(now));
     const png =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     let detailRequests = 0;
@@ -517,7 +528,7 @@ export function registerConnectionRecoveryJourneys(
           imageDataUrl: `data:image/png;base64,${png}`,
           providerState: "SCAN_QR_CODE",
           issuedAt: now,
-          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          expiresAt: new Date(Date.parse(now) + 60_000).toISOString(),
           sequence: 1,
           expired: false,
         }),
@@ -543,6 +554,11 @@ export function registerConnectionRecoveryJourneys(
     ).toBeVisible({ timeout: 8_000 });
     expect(detailRequests).toBeGreaterThanOrEqual(2);
     expect(qrRequests).toBe(2);
+    expect(await readSimulatedConnection(page, returnsPath)).toMatchObject({
+      state: "AWAITING_AUTH",
+      provider_state: "SCAN_QR_CODE",
+      latest_operation_state: "SUCCEEDED",
+    });
     await expect(
       dialog.getByRole("heading", {
         name: t("tenant.connection.guidance.connecting.title"),
@@ -706,10 +722,11 @@ export function registerConnectionRecoveryJourneys(
     await expectAxeClean(page);
   });
 
-  if (!admin) test("an ambiguous pairing-code outcome stays visible after the provider state changes", async ({
+  test("an ambiguous pairing-code outcome stays visible after the provider state changes", async ({
     page,
   }) => {
     let failed = false;
+    const requests: Array<{ key: string; body: unknown }> = [];
     await page.route(`**${returnsPath}`, async (route) =>
       route.fulfill({
         status: 200,
@@ -730,6 +747,11 @@ export function registerConnectionRecoveryJourneys(
     const safeError =
       "WhatsApp accepted the request, but WasalX could not finalize its status. Refresh the connection before trying again.";
     await page.route(`**${returnsPath}/auth/pairing-code`, async (route) => {
+      expect(route.request().method()).toBe("POST");
+      requests.push({
+        key: route.request().headers()["idempotency-key"],
+        body: route.request().postDataJSON(),
+      });
       failed = true;
       expectFailure(page, `${returnsPath}/auth/pairing-code`, 503);
       await route.fulfill({
@@ -783,6 +805,14 @@ export function registerConnectionRecoveryJourneys(
     await expect(
       alert.getByRole("button", { name: t("tenant.actions.retrySameRequest") }),
     ).toBeVisible();
+    expect(requests).toEqual([{
+      key: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+      body: { phoneNumber: "+12025550131" },
+    }]);
+    expect(await readSimulatedConnection(page, returnsPath)).toMatchObject({
+      state: "FAILED",
+      provider_state: "FAILED",
+    });
     await expectAxeClean(page);
   });
 

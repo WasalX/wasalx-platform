@@ -343,6 +343,23 @@ export function registerTeamActionJourneys(
         expect(cell.full || facts.filter((other) => other.top === cell.top).length > 1).toBe(true);
         if (cell.atEnd) expect(cell.endBorder).toBe("0px");
       }
+      // Issue 1040: header, body, section headings and evidence cells share the 16 px inset, in operator language.
+      const insets = await reviewDialog.locator(".operational-drawer").evaluate((panel) => {
+        const start = (element: Element) => getComputedStyle(element).paddingInlineStart;
+        return [
+          ".group-drawer-head",
+          ".operational-drawer-body",
+          ".connection-detail-section-head",
+          ".support-request-facts > div",
+          ".support-metadata-preview > span",
+        ].map((selector) => [selector, Array.from(panel.querySelectorAll(selector), start)] as const);
+      });
+      for (const [selector, values] of insets) {
+        expect(values.length, selector).toBeGreaterThan(0);
+        expect(values, selector).toEqual(values.map(() => "16px"));
+      }
+      await expect(reviewDialog.getByText(t("tenant.support.drawer.deliveryHealthBody"), { exact: true })).toBeVisible();
+      expect(t("tenant.support.drawer.deliveryHealthBody")).not.toMatch(/\bsafe\b|آمن/u);
       await capture("support-access-review", "support");
 
       await open(page, "team");

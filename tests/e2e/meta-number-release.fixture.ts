@@ -101,6 +101,16 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
   await expect(dialog().getByText(t('error.forbidden'),{exact:true})).toBeVisible();section=await open();await expect(section.getByText(t('error.unknown'),{exact:true})).toBeVisible();expect(writes).toHaveLength(5);expect(writes[4]).toEqual(original);
   await act().click();mode='success';await dialog().getByRole('button',{name:t('retry'),exact:true}).click();
   await expect(section.getByText(t('released'),{exact:true})).toBeVisible();await expect(dialog()).toHaveCount(0);await expect(refresh()).toBeFocused();expect(writes).toHaveLength(6);expect(writes[5]).toEqual(original);
+  // The committed release survives a reload. The old connection can only be reviewed.
+  section=await open();
+  await expect(section.getByRole('status').filter({hasText:t('released')})).toBeVisible();
+  await expect(act()).toHaveCount(0);
+  await expect(section.getByRole('button')).toHaveText([t('refresh')]);
+  const detail=page.getByRole('dialog',{name:copy['tenant.connection.detailsLabel'],exact:true});
+  await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.start'],exact:true})).toBeDisabled();
+  await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.restart'],exact:true})).toBeDisabled();
+  expect(view).toMatchObject({state:'REVOKED',releaseId,reconnectRequiresNewConnection:true});
+  expect(writes).toHaveLength(6);
   await retiredAccess();
   await refresh().scrollIntoViewIfNeeded();await info.attach('release-number-completed',{body:await page.screenshot(),contentType:'image/png'});
   expect((await (await axeOnReady(page, `section[aria-labelledby="number-release-${id}"]`)).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);

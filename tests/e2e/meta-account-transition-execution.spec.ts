@@ -5,6 +5,8 @@ import {expect,test,type Page,type Route} from '@playwright/test';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import type {MetaTransitionExecutionAction,MetaTransitionExecutionView,MetaTransitionPreviewPage,MetaTransitionPreviewView} from '../../packages/core/src/meta-account-transition-contract';
+import {languageTag} from '../../lib/i18n/locales';
+import type {MetaLegacyMigrationView} from '../../packages/core/src/meta-legacy-migration-contract';
 import type {MetaSignupAttemptView} from '../../lib/meta-signup-contract';
 
 const connection='12000000-0000-4000-8000-000000000093',otherConnection='12000000-0000-4000-8000-000000000094';
@@ -230,6 +232,27 @@ test('An unadmitted request is resolved with its original key without repeating 
 
 test('Account change read deadlines and scope changes cannot restore stale actions or clear a draft',async({page},testInfo)=>{
   test.skip(testInfo.project.name!=='desktop'||locale()!=='en'||role()!=='tenant_owner');
+  await assertReadDeadlineAndScopeChange(page);
+});
+
+if (role() === 'tenant_owner') {
+  if (locale() === 'ar') {
+    test('Arabic account change preserves scope and draft through a read deadline', { tag: '@desktop-only' }, async ({page}) => {
+      await assertReadDeadlineAndScopeChange(page);
+    });
+  }
+
+  test.describe('Account change on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+    test('At 390 px, account change preserves scope and draft through a read deadline', { tag: '@desktop-only' }, async ({page}) => {
+      await assertReadDeadlineAndScopeChange(page);
+      expect(await page.evaluate(() => innerWidth)).toBe(390);
+    });
+  });
+}
+
+async function assertReadDeadlineAndScopeChange(page: Page) {
   await page.clock.install();const f=await fixture(page);
   f.set({...f.get(),expiresAt:new Date(Date.now()-60_000).toISOString()});
   await page.goto(`/app?view=connections&connection=${connection}`);await expect(button(page,'initiate')).toBeDisabled();expect(f.writes).toHaveLength(0);
@@ -245,7 +268,79 @@ test('Account change read deadlines and scope changes cannot restore stale actio
   await section(page).getByLabel(copy('currency'),{exact:true}).fill('SAR');await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.clock.runFor(100);
   await expect(section(page).getByLabel(copy('currency'),{exact:true})).toHaveValue('SAR');expect(f.writes).toHaveLength(0);
   expect(f.pageErrors).toEqual([]);expect(f.consoleErrors).toEqual([]);expect(f.expectedErrors).toEqual([]);
-});
+}
+
+if (role() === 'tenant_owner') {
+  test.describe('Meta setup and recovery in the operator time zone', () => {
+    const timeZone = 'America/New_York';
+    test.use({ timezoneId: timeZone });
+
+    test('Meta setup deadline and recovered account-change history use the local date across UTC midnight', { tag: '@desktop-only' }, async ({page}) => {
+      const expiresAt = '2026-11-28T23:55:00.000Z';
+      const attemptedAt = '2026-11-29T00:02:00.000Z';
+      const observedAt = '2026-11-29T00:05:00.000Z';
+      const language = locale() === 'ar' ? 'ar' : 'en';
+      const messages = language === 'ar' ? arabicTenantMessages : englishTenantMessages;
+      const format = new Intl.DateTimeFormat(languageTag(language), {
+        dateStyle: 'medium', timeStyle: 'short', timeZone,
+      });
+      await page.clock.setFixedTime(new Date('2026-11-28T23:50:00.000Z'));
+      const f = await fixture(page);
+
+      const setup: MetaLegacyMigrationView = {
+        id: planId,
+        revision: 1,
+        sourceConnection: { id: connection, name: 'Transition account' },
+        destinationAccount: { label: 'Simulated destination', paymentResponsibility: 'CUSTOMER' },
+        state: 'READY',
+        reviewSha256: digest,
+        expiresAt,
+        reasons: [],
+        capability: { live: false, qualificationOnly: true },
+        impact: { sourceConnections: 1, destinationConnections: 1, inheritedFlowVersions: 0, templates: 0, keepsOriginalHistory: true, result: 'PAUSED' },
+        authorization: null,
+        actions: { observe: true, register: true, reconcile: false, cancel: true },
+        originalRegistration: null,
+        pendingAction: null,
+      };
+      await page.route(`**/api/connections/${connection}/meta/legacy-migrations`, route => {
+        expect(route.request().method()).toBe('GET');
+        return route.fulfill({ json: { prepare: null, currentPlan: setup } });
+      });
+
+      await page.goto(`/app?view=connections&connection=${connection}`);
+      const legacy = page.getByRole('region', { name: messages['tenant.metaLegacy.title'], exact: true });
+      await legacy.getByRole('button', { name: messages['tenant.metaLegacy.open'], exact: true }).click();
+      await expect(legacy.locator(`time[datetime="${expiresAt}"]`)).toHaveText(format.format(new Date(expiresAt)));
+      await expect(legacy.getByRole('button', { name: messages['tenant.metaLegacy.reviewRegister'], exact: true })).toBeEnabled();
+
+      await page.clock.setFixedTime(new Date('2026-11-29T00:10:00.000Z'));
+      const saved = f.get();
+      f.set({
+        ...saved,
+        canCancel: false,
+        canRefresh: false,
+        execution: {
+          ...saved.execution!,
+          revision: 2,
+          state: 'RECONCILED_PAUSED',
+          observedAt,
+          history: [{ stage: 'COMPLETE', outcome: 'SUCCEEDED', attemptedAt }],
+          actions: { initiate: false, complete: false, observe: false, reconcile: false, cancel: false },
+        },
+      });
+      await page.reload();
+      const accountChange = section(page);
+      await expect(accountChange.getByText(copy('execution.state.RECONCILED_PAUSED'), { exact: true })).toBeVisible();
+      await expect(accountChange.getByText(format.format(new Date(observedAt)), { exact: true })).toBeVisible();
+      await expect(accountChange.getByRole('listitem').filter({ hasText: copy('execution.outcome.SUCCEEDED') }))
+        .toHaveText(`${copy('execution.action.complete')} · ${copy('execution.outcome.SUCCEEDED')} · ${format.format(new Date(attemptedAt))}`);
+      expect(f.writes).toEqual([]);
+      expect(f.pageErrors).toEqual([]);
+      expect(f.consoleErrors).toEqual([]);
+    });
+  });
+}
 
 
 test('Reserved account change cancellation follows current execution authority without provider work',async({page},testInfo)=>{
