@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { fixtureNetwork, fixtureNetworkArgs } from "./ci-fixture-network.mjs";
 import { waitForChildExit } from "./bounded-command.mjs";
 import { pollFor } from "./poll-for.mjs";
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { access } from "node:fs/promises";
@@ -54,6 +54,7 @@ export async function withSignedPlatformFixture(run) {
     const adminUrl = `postgresql://wasalx:wasalx-local-admin@127.0.0.1:${postgresPort}/wasalx`;
     const appUrl = `postgresql://wasalx_runtime:wasalx-local-app@127.0.0.1:${postgresPort}/wasalx`;
     const platformUrl = `postgresql://wasalx_platform_operations_runtime:platform-test@127.0.0.1:${postgresPort}/wasalx`;
+    const supportUrl = `postgresql://wasalx_support_runtime:support-test@127.0.0.1:${postgresPort}/wasalx`;
     const wahaOperatorUrl = `postgresql://wasalx_waha_operator_runtime:operator-test@127.0.0.1:${postgresPort}/wasalx`;
     const connectorWorkerUrl = `postgresql://wasalx_connector_worker_runtime:connector-worker-test@127.0.0.1:${postgresPort}/wasalx`;
     const redisUrl = `redis://127.0.0.1:${redisPort}`;
@@ -71,6 +72,7 @@ export async function withSignedPlatformFixture(run) {
     assert.equal((await resources.admin.query("SELECT current_setting('fsync') || '|' || current_setting('synchronous_commit') || '|' || current_setting('full_page_writes') AS settings")).rows[0].settings, "off|off|off", "Disposable PostgreSQL durability settings must be effective");
     await seed(resources.admin);
 
+    const { publicKey: invitationKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     resources.identity = await IdentityServer.start();
     const controlPort = process.env.WASALX_E2E_CONTROL_PORT ?? await freePort();
     const portalPort = process.env.WASALX_E2E_PORTAL_PORT ?? await freePort();
@@ -78,7 +80,9 @@ export async function withSignedPlatformFixture(run) {
     const portalOrigin = `http://127.0.0.1:${portalPort}`;
     resources.control = start("control-api", process.execPath, ["services/control-api/dist/cli.js", "serve"], {
       NODE_ENV: "development", PORT: String(controlPort), DATABASE_URL: appUrl, DATABASE_POOL_SIZE: "4",
+      INVITATION_TOKEN_ENCRYPTION_PUBLIC_KEY: invitationKey.export({ type: "spki", format: "der" }).toString("base64"),
       PLATFORM_OPERATIONS_DATABASE_URL: platformUrl, PLATFORM_OPERATIONS_DATABASE_POOL_SIZE: "2",
+      SUPPORT_ACCESS_DATABASE_URL: supportUrl,
       WAHA_OPERATOR_DATABASE_URL: wahaOperatorUrl, SECRET_CLEANUP_DATABASE_URL: appUrl, META_GRAPH_VERSION: "v24.0",
       REDIS_URL: redisUrl, WORKER_JOB_JWT_SECRET: "test-worker-secret-value-at-least-32-bytes",
       SECRET_SIDECAR_URL: resources.identity.origin, SECRET_SIDECAR_TOKEN: "test-read-token", SECRET_SIDECAR_WRITE_TOKEN: "test-write-token",
@@ -437,9 +441,11 @@ async function signInPlatform(resources, portalOrigin, context, page) {
   return firstPlatform;
 }
 
-export async function storedSession(context, redis, origin, cookieName, prefix) {
+export async function storedSession(context, redis, origin, cookieName, prefix, phase) {
+  phase?.("read-browser-session-cookie");
   const cookie = (await context.cookies(origin)).find(({ name }) => name === cookieName);
   assert.ok(cookie?.value);
+  phase?.("read-redis-session-row");
   const raw = await redis.get(`${prefix}${cookie.value}`);
   assert.ok(raw);
   return { id: cookie.value, value: JSON.parse(raw) };
@@ -589,6 +595,9 @@ class IdentityServer {
 }
 
 function identityFor(profile) {
+  if (/^slice-three-invite-(supervisor|auditor)-(en|ar)-(1440|390)$/u.test(profile)) {
+    return { subject: profile, email: profile + "@example.test", name: "Synthetic Invitee" };
+  }
   if (/^slice-five-(tenant_admin|supervisor|agent|auditor)$/u.test(profile)) {
     const role = profile.slice("slice-five-".length);
     return { subject: profile, email: role + "@invitation.test", name: "Fixture " + role };
@@ -596,6 +605,7 @@ function identityFor(profile) {
   if (profile === "privacy-paging-admin") return { subject: profile, email: "privacy-paging@invitation.test", name: "Privacy Paging Admin" };
   if (profile === "inviter") return { subject: "inviter-subject", email: "owner@invitation.test", name: "Invitation Owner" };
   if (profile === "revocation-invitee") return { subject: "revocation-invitee", email: "revocation@invitation.test", name: "Revocation Invitee" };
+  if (/^revocation-invitee-(en|ar)-(1440|390)$/u.test(profile)) return { subject: profile, email: profile + "@invitation.test", name: "Revocation Invitee" };
   if (profile === "platform") return { subject: "platform-operator-subject", email: "operator@platform.test", name: "Platform Operator" };
   if (profile === "valid-invitee") return { subject: "valid-invitee-subject", email: "invitee@invitation.test", name: "Valid Invitee" };
   if (profile === "expired-invitee") return { subject: "expired-invitee-subject", email: "expired@invitation.test", name: "Expired Invitee" };
