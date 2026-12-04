@@ -3712,12 +3712,28 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     assert.equal(await selected("HEAD^1", "merge_group"), 'needed=' + (expected || path === ".github/workflows/ci.yml"), path);
   }
   assert.equal(await selected(base, "merge_group"), "needed=true", "the group includes affected changes before its final commit");
-  assert.equal(await selected(git("rev-parse", "HEAD^1").trim(), "merge_group"), "needed=false", "a docs-only group skips compatibility");
+  assert.equal(await selected(git("rev-parse", "HEAD^1").trim(), "merge_group"), "needed=false", "the path filter reports false for a docs-only group");
   assert.equal(await selected(""), "needed=true", "a missing base cannot skip compatibility");
   assert.equal(await selected("0".repeat(40)), "needed=true", "an unresolvable base cannot skip compatibility");
   const nonAncestor = git("commit-tree", git("rev-parse", "HEAD^{tree}").trim(), "-p", base, "-m", "Other branch").trim();
   git("diff", "--quiet", nonAncestor, "HEAD");
   assert.equal(await selected(nonAncestor), "needed=true", "a clean diff against a non-ancestor cannot skip compatibility");
+
+  await t.test("a fixture-only PR runs Zammad compatibility through full-suite selection", async () => {
+    const fixture = "tests/support/workspace-picker.fixture.mjs";
+    const fixtureBase = git("rev-parse", "HEAD").trim();
+    await writeFile(join(directory, fixture), "updated fixture\n");
+    git("add", "--", fixture);
+    const tree = git("write-tree").trim();
+    const feature = git("commit-tree", tree, "-p", fixtureBase, "-m", "Modify the fixture").trim();
+    git("update-ref", "HEAD", git("commit-tree", tree, "-p", fixtureBase, "-p", feature, "-m", "PR test merge").trim());
+    assert.equal(git("diff", "--name-status", fixtureBase, "HEAD").trim(), "M\t" + fixture);
+    assert.equal(await selected(fixtureBase), "needed=false");
+    const selection = planSelection("pull_request", fixtureBase, directory);
+    assert.equal(selection.full, true, selection.reason);
+    assert.equal(selection.reason, `shared or structural input changed (${fixture})`);
+    assert.equal(jobs.changes.outputs.zammad, "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.zammad == 'true') && 'true' || steps.zammad.outputs.needed }}");
+  });
 });
 
 function assertRequiredZammadStep(step) {
