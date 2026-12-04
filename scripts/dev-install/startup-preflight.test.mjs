@@ -151,13 +151,15 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
               "INVITATION_EMAIL_FROM",
               "INVITATION_EMAIL_PROVIDER_SECRET_REFERENCE",
               "INVITATION_EMAIL_TEMPLATE_ID",
-              "INVITATION_TOKEN_PRIVATE_KEY_REFERENCES_JSON",
               "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST",
             ].map((name) => [name, mailer.environment[name]]),
           ),
           INVITATION_MAILER_DATABASE_URL: "postgresql://fixture/fixture",
           SECRET_SIDECAR_URL: "http://example.internal",
           SECRET_SIDECAR_TOKEN: "synthetic-sidecar-token",
+          INVITATION_TOKEN_PRIVATE_KEY_REFERENCES_JSON: JSON.stringify({
+            "fixture-v1": "secret://fixture/invitation-token-private-key",
+          }),
           PORTAL_PUBLIC_ORIGIN: "http://example.internal",
           FIXTURE_SMTP_CREDENTIAL:
             "${WASALX_FULL_INVITATION_EMAIL_PROVIDER_API_KEY:?}",
