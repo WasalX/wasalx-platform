@@ -65,6 +65,7 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 ### Source checks
 
 Pull requests and merge groups may add service migrations. CI rejects edits, renames, and deletions of migrations already in the base. The hosted unit suite checks the root agent instructions for broken relative links and anchors, missing package scripts, the code-wins rule, and the size limit.
+CI requires new SQL migrations to use the next consecutive four-digit numbers for their service on current `main` and rejects duplicate numbers and gaps in merge groups.
 
 The lint job keeps the full ESLint check and runs the [source hooks](.pre-commit-config.yaml) on eligible additions, rename destinations, and edits to existing Java files. Its filter covers shell suffixes such as `.sh`, `.bash`, `.dash` and `.ksh`, and executable scripts with a recognized shebang. Prettier checks JavaScript, TypeScript, CSS, and YAML. Stylelint lints CSS, Ruff formats and lints Python, RuboCop checks Ruby layout and lint rules, ShellCheck and shfmt check shell scripts, and SQLFluff checks PostgreSQL syntax, style, and layout. Google Java Format and [Checkstyle](.github/checkstyle.xml) check Java. Hadolint lints Dockerfiles. The workflow lint job runs actionlint on GitHub Actions YAML.
 
