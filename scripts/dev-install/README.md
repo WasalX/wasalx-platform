@@ -151,6 +151,16 @@ verify <candidate-dir> --target dev to prove the running digests, services
 and public sign-in redirect. Record the healthy candidate as last-good before
 enabling unattended updates.
 
+## DEV invitation email
+
+The published model runs the simulation SMTP sink on an internal network shared
+with the invitation mailer. The sink uses STARTTLS and authenticated submission,
+restricts recipients to the configured test allowlist, and discards accepted mail
+without persisting it or forwarding it. The installer prepares a private
+deployment's CA file on a project-owned volume and mounts it read-only in the
+mailer. The mailer uses the private environment's provider URL and existing SMTP
+credential reference. Its ordinary readiness probe verifies the relay.
+
 ## Installer dry run
 
 The CI container deployment test is

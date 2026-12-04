@@ -31,6 +31,37 @@ test("workspace discovery returns only authenticated membership metadata", async
     const result = await discoverOidcMemberships("access-token");
     assert.equal(result.tenants.length, 2);
     assert.equal(result.subject, "subject-1");
+
+    const currentTenantId = result.tenants[0].id;
+    const cursor = result.tenants[1].id;
+    const legacy = { subject: result.subject, user: result.user, tenants: result.tenants };
+    globalThis.fetch = async (input) => {
+      const params = new URL(input).searchParams;
+      assert.equal(params.get("currentTenantId"), currentTenantId);
+      assert.ok([null, cursor].includes(params.get("cursor")));
+      return Response.json(legacy);
+    };
+    assert.equal((await discoverOidcMemberships("access-token", { currentTenantId })).tenants.length, 2);
+    await assert.rejects(
+      () => discoverOidcMemberships("access-token", { cursor, currentTenantId }),
+      (error) => error.status === 503,
+      "an older API can serve the first page but cannot authorize a continuation",
+    );
+    globalThis.fetch = async () => Response.json({
+      ...legacy, tenants: [],
+    }, { headers: { "x-wasalx-validated-workspace": result.tenants[1].id } });
+    await assert.rejects(
+      () => discoverOidcMemberships("access-token", { cursor, currentTenantId }),
+      (error) => error.status === 503,
+    );
+    globalThis.fetch = async () => Response.json({
+      ...legacy, tenants: [],
+    }, { headers: { "x-wasalx-validated-workspace": currentTenantId } });
+    assert.deepEqual(
+      (await discoverOidcMemberships("access-token", { cursor, currentTenantId })).tenants,
+      [],
+    );
+
     for (const value of ["http://external.example", "http://wasalx-api.evil:3001", "http://wasalx-api:3002", "https://fixture:placeholder@api.example.test/path", "http://wasalx-api:3001/path", "http://wasalx-api:3001?query=1", "http://wasalx-api:3001#fragment"]) {
       process.env.CONTROL_API_URL = value;
       assert.throws(() => oidcConfiguration(), /CONTROL_API_URL/);

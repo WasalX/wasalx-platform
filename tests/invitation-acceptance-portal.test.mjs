@@ -108,12 +108,14 @@ test("OIDC invitation flow proves fresh MFA before accepting membership", async 
   const verificationPosition = sourceText.indexOf("await verifyIdToken(");
   const mfaPosition = sourceText.indexOf("if (!verified.mfa)");
   const acceptPosition = sourceText.indexOf("await acceptInvitation(");
-  const discoverPosition = sourceText.indexOf("await discover(");
+  const discoverPosition = sourceText.search(
+    /await discoverOidcMemberships\(\s*tokens\.access_token,\s*\{\s*tenantId:\s*accepted\.tenant_id,?\s*\}\s*,?\s*\)/u,
+  );
   assert.ok(
     verificationPosition > 0 && mfaPosition > verificationPosition && acceptPosition > mfaPosition,
     "authoritative MFA must be verified before the invitation is consumed",
   );
-  assert.ok(discoverPosition > acceptPosition, "tenant session discovery follows membership acceptance");
+  assert.ok(discoverPosition > acceptPosition, "the accepted tenant is looked up after membership acceptance");
   assert.match(sourceText, /response\.status === 410[\s\S]*expired_or_used/);
   assert.match(sourceText, /response\.status === 403[\s\S]*identity_mismatch/);
   assert.match(sourceText, /response\.status === 401[\s\S]*identity_unverified/);

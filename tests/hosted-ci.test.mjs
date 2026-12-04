@@ -343,7 +343,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const { jobs } = parse(await read(workflow));
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
-  assert.deepEqual(Object.keys(timing.jobs).sort(), Object.keys(jobs).sort());
+  assert.deepEqual(Object.keys(timing.jobs).sort(), Object.keys(jobs).filter(id => id !== "test-coverage").sort());
   const images = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
   const matrixLegs = {
@@ -463,6 +463,12 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   assert(observedZammadSeconds.every(seconds => Number.isSafeInteger(seconds) && seconds > 0));
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
   for (const [id, job] of Object.entries(jobs)) {
+    if (id === "test-coverage") {
+      // Until measured, bound the full instrumented suite using both full-unit shards.
+      const estimate = Object.values(timing.jobs["full-unit"].legs).reduce((total, leg) => total + leg.p95_minutes, 0);
+      assert.equal(job["timeout-minutes"], Math.ceil(estimate * 1.25), id);
+      continue;
+    }
     const record = timing.jobs[id];
     checkRunRange(record, id);
     const p95 = measuredP95(record, id);
@@ -1563,10 +1569,17 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert(application.steps.indexOf(extract) < application.steps.indexOf(run));
   assert.equal(extract.if, undefined);
   assert.equal(extract["continue-on-error"], undefined);
-  const artifact = build.steps.find(step => step.uses?.startsWith("actions/upload-artifact@")).with.name;
-  for (const job of [portal, application]) {
-    assert.deepEqual(job.env, build.env);
-    assert.equal(job.steps.find(step => step.uses?.startsWith("actions/download-artifact@")).with.name, artifact);
+  const upload = build.steps.find(step => step.uses?.startsWith("actions/upload-artifact@"));
+  const chromium = jobs.storybook.steps.find(step => step.uses === "./.github/actions/ci-chromium");
+  assert.equal(upload.with.path, "portal-browser.tar.gz");
+  assert(build.steps.some(step => step.run === "tar -czf portal-browser.tar.gz dist packages/observability/dist"));
+  assert(!build.steps.some(step => step.uses === chromium.uses));
+  for (const job of [portal, application, operator]) {
+    assert.deepEqual(job.env, jobs.storybook.env);
+    assert.equal(job.steps.find(step => step.uses?.startsWith("actions/download-artifact@")).with.name, upload.with.name);
+    const restore = job.steps.findIndex(step => step.run === extract.run);
+    assert(restore >= 0, "Every portal consumer restores the build");
+    assert.deepEqual(job.steps[restore + 1], chromium);
   }
 
   const directory = await mkdtemp(join(tmpdir(), "application-selection-"));
@@ -2496,7 +2509,7 @@ test("browser jobs share the pinned Chromium archive installer and only main see
   const path = "${{ github.workspace }}/.wrangler/ci-chromium";
   const action = "./.github/actions/ci-chromium";
   const onMiss = "steps.chromium-cache.outputs.cache-hit != 'true'";
-  for (const id of ["storybook", "portal-browser-build", "keycloak-identity"]) {
+  for (const id of ["storybook", "portal-integration", "application-e2e", "platform-operator-e2e", "keycloak-identity"]) {
     const job = jobs[id];
     const install = job.steps.find(step => step.uses === action);
     assert.equal(install.if, undefined, id);
@@ -2603,11 +2616,17 @@ test("Chromium refuses wrong checksums before extracting cached or downloaded ar
   }
 });
 
-test("main pushes only publish and seed caches", async () => {
+test("main pushes only publish, seed caches and report coverage", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
-  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache"]);
+  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache", "test-coverage"]);
+  const coverage = jobs["test-coverage"];
+  assert.equal(coverage.if, mainPush);
+  assert(!jobs["ci-gate"].needs.includes("test-coverage"));
+  assert(!jobs.publish.needs?.includes("test-coverage"));
+  assert.deepEqual(coverage.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"))
+    .map(step => step.with.name), ["ui-coverage", "unit-coverage"]);
   const toolSeed = jobs["seed-zammad-cache"];
   const infraRestore = toolSeed.steps.find(step => step.id === "infra-tool-cache");
   for (const id of ["checks", "infra-validate"]) {
@@ -2913,7 +2932,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(imageBuilder.with.cleanup, false);
   assert.equal(images["continue-on-error"], undefined);
   assert.equal(prImages["continue-on-error"], undefined);
-  assert.equal(report.if, "always() && github.event_name == 'pull_request'");
+  assert.equal(report.if, "${{ !cancelled() && github.event_name == 'pull_request' }}");
   assert.equal(report.needs, "pr-images");
   assert.equal(report.steps[0].env.IMAGES, "${{ needs.pr-images.result }}");
   assert.equal(gate.steps[0].env.IMAGES, "${{ github.event_name == 'pull_request' && needs.pr-images.result || needs.images.result }}");

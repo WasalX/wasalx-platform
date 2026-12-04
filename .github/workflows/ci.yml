@@ -532,7 +532,7 @@ jobs:
         uses: ./.github/actions/ci-pnpm
       - name: Install Ruby test prerequisites
         if: matrix.mode == 'unit' || matrix.mode == 'collection'
-        run: |
+        run: &unit-ruby-prerequisites |
           if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
             sudo apt-get -o Acquire::Retries=2 update
             sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
@@ -541,7 +541,7 @@ jobs:
         if: matrix.mode == 'unit' || matrix.mode == 'collection' || matrix.mode == 'typecheck'
         env:
           GIT_TERMINAL_PROMPT: '0'
-        run: pnpm run zammad:package
+        run: &unit-addon-prerequisites pnpm run zammad:package
       - name: Build service prerequisites
         if: matrix.mode != 'lint'
         uses: ./.github/actions/ci-pnpm
@@ -873,16 +873,14 @@ jobs:
       needs.changes.outputs.application-e2e != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
-    env: *ci-chromium-env
     steps:
       - *integration-checkout
       - *integration-node
       - *integration-pnpm
       - name: Build the portal
         run: pnpm run build
-      - *install-ci-chromium
-      - name: Package portal and Chromium
-        run: tar -czf portal-browser.tar.gz dist packages/observability/dist .wrangler/ci-chromium
+      - name: Package portal build
+        run: tar -czf portal-browser.tar.gz dist packages/observability/dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: portal-browser
@@ -938,8 +936,9 @@ jobs:
         timeout-minutes: 1
         with: *download-portal-browser-inputs
       - &extract-portal-browser
-        name: Restore portal and Chromium
+        name: Restore portal build
         run: tar -xzf portal-browser.tar.gz
+      - *install-ci-chromium
       - name: Prepare browser fixtures
         env:
           POSTGRES_IMAGE: *integration-postgres-image
@@ -998,6 +997,7 @@ jobs:
       - *download-portal-browser
       - *retry-download-portal-browser
       - *extract-portal-browser
+      - *install-ci-chromium
       - name: Test application fixtures
         env:
           WASALX_E2E_SKIP_BUILD: '1'
@@ -1053,6 +1053,7 @@ jobs:
       - *download-portal-browser
       - *retry-download-portal-browser
       - *extract-portal-browser
+      - *install-ci-chromium
       - name: Run registered Playwright cases with a seeded signed-in operator
         env:
           E2E_LOCALE: ${{ matrix.locale }}
@@ -1222,7 +1223,7 @@ jobs:
 
   pr-image-results:
     name: PR image results
-    if: always() && github.event_name == 'pull_request'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     needs: pr-images
     runs-on: ubuntu-slim
     timeout-minutes: 1
@@ -1288,6 +1289,53 @@ jobs:
       ${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' ||
       needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}
     uses: ./.github/workflows/zammad-compatibility.yml
+
+  test-coverage:
+    if: *main-cache-seed
+    name: Test coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - *integration-checkout
+      - *integration-node
+      - *integration-pnpm
+      - name: Map UI screen coverage
+        run: |
+          mkdir -p "$RUNNER_TEMP/test-coverage"
+          node scripts/ui-coverage.mjs | tee "$RUNNER_TEMP/test-coverage/ui-coverage.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-coverage
+          path: ${{ runner.temp }}/test-coverage/ui-coverage.md
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install Ruby test prerequisites
+        run: *unit-ruby-prerequisites
+      - name: Build check prerequisites
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: *unit-addon-prerequisites
+      - name: Build service prerequisites
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+      - name: Measure unit coverage
+        env:
+          WASALX_UNIT_COVERAGE_DIR: ${{ runner.temp }}/test-coverage
+        run: |
+          node scripts/hosted-ci.mjs unit 1 1
+          test -s "$WASALX_UNIT_COVERAGE_DIR/unit-coverage.md"
+          test -s "$WASALX_UNIT_COVERAGE_DIR/lcov.info"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$WASALX_UNIT_COVERAGE_DIR/unit-coverage.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-coverage
+          path: |
+            ${{ runner.temp }}/test-coverage/unit-coverage.md
+            ${{ runner.temp }}/test-coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 7
 
   ci-gate:
     if: always() && github.event_name != 'push'

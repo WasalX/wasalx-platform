@@ -67,7 +67,7 @@ RUN rm -rf \
       /usr/local/bin/pnpm \
       /usr/local/bin/pnpx
 
-FROM cgr.dev/chainguard/ruby:latest-dev@sha256:81ffd347cb0945b44479dc0d2603803eb465c7984c1f5c8ba93eea58fc8a0c7f
+FROM cgr.dev/chainguard/ruby:latest-dev@sha256:1ea8e6dfc110f9f05aa4b20ba8eb8ef47266c87621e266e57b2ce93769018843
 ARG WASALX_PACKAGE_VERSION=0.5.100
 ARG WASALX_PACKAGE_SHA256=94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e369275f9ce163f
 
