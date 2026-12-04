@@ -77,8 +77,10 @@ test("both panels keep the latest shared observation across interleaved Team and
 test("both localized UI surfaces describe generic drift without inventing inactivity or a reconciliation action", async () => {
   const source = await readFile(new URL("../app/NativeAccountStatus.tsx", import.meta.url), "utf8");
   const ast = ts.createSourceFile("NativeAccountStatus.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "NativeAccountStatus")!;
-  const compiled = ts.transpileModule(declaration.getText(ast).replace(/^export /u, ""), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
+  // The component and the module-level tone map and state helper it renders with.
+  const declarations = ast.statements.filter(node => !ts.isImportDeclaration(node) && !ts.isExpressionStatement(node));
+  assert.ok(declarations.some(node => ts.isFunctionDeclaration(node) && node.name?.text === "NativeAccountStatus"));
+  const compiled = ts.transpileModule(declarations.map(node => node.getText(ast).replace(/^export /u, "")).join("\n"), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
   for (const [locale, dictionary] of [["en", englishTenantMessages], ["ar", arabicTenantMessages]] as const) {
     const Component = new Function("useI18n", "React", "nativeAccountObservationState", "formatDateTime", `${compiled};return NativeAccountStatus;`)(
       () => ({ locale, t: createTranslator(dictionary) }), React, nativeAccountObservationState, formatDateTime,

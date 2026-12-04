@@ -154,7 +154,7 @@ class MainDeploymentTests(unittest.TestCase):
                 "status": "ahead",
                 "base_commit": {"sha": COMMIT, "commit": {"tree": {"sha": TREE}}},
             }
-        if path == "/actions/runs/12/attempts/3/jobs?per_page=100":
+        if path == f"/actions/runs/12/attempts/{self.run['run_attempt']}/jobs?per_page=100":
             return {
                 "jobs": [
                     {
@@ -210,6 +210,99 @@ class MainDeploymentTests(unittest.TestCase):
         self.assertFalse(self.subject.good.exists())
         self.tick([self.module["PREPARED"], b"DEV_DEPLOY_HEALTHY"])
         self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOYED")
+
+    def test_persistent_pre_cutover_failure_records_a_terminal_receipt(self):
+        for _ in range(2):
+            self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+            self.assertFalse(self.receipt.exists())
+        self.subject = self.module["Deployment"](
+            self.api,
+            self.state,
+            self.subject.driver,
+            self.subject.token,
+            self.subject.baseline,
+            clock=self.subject.clock,
+        )
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        data = json.loads(self.receipt.read_bytes())
+        self.assertEqual(data["id"], self.identifier)
+        self.assertEqual(data["result"], "DEPLOY_FAILED")
+        self.assertFalse(self.subject.active.exists())
+        self.assertFalse(self.subject.good.exists())
+        self.tick([]).assert_not_called()
+
+    def test_interrupted_retry_cleanup_keeps_the_publication_deployable(self):
+        unlink = Path.unlink
+
+        def interrupt_active_cleanup(path, *args, **kwargs):
+            if path == self.subject.active:
+                raise RuntimeError("interrupted before clearing active state")
+            return unlink(path, *args, **kwargs)
+
+        with (
+            patch.object(Path, "unlink", interrupt_active_cleanup),
+            self.assertRaisesRegex(RuntimeError, "interrupted before clearing"),
+        ):
+            self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        self.assertTrue(self.subject.active.exists())
+        self.subject = self.module["Deployment"](
+            self.api,
+            self.state,
+            self.subject.driver,
+            self.subject.token,
+            self.subject.baseline,
+            clock=self.subject.clock,
+        )
+
+        recovery = self.tick([b"DEV_DEPLOY_UNCHANGED"])
+        self.assertFalse(self.receipt.exists(), "retry cleanup wrote a terminal receipt")
+        recovery.assert_not_called()
+        self.assertFalse(self.subject.active.exists())
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        self.assertFalse(self.receipt.exists(), "resuming counted the same failure twice")
+        self.tick([self.module["PREPARED"], b"DEV_DEPLOY_HEALTHY"])
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOYED")
+        self.assertEqual(json.loads(self.subject.good.read_bytes())["id"], self.identifier)
+
+    def test_interleaved_publication_attempts_keep_independent_retry_counts(self):
+        retry = [self.module["PREPARED"], self.module["RETRYABLE"]]
+        for _ in range(2):
+            self.tick(retry)
+        self.assertFalse(self.receipt.exists())
+
+        with patch.dict(self.run, run_attempt=4):
+            self.tick(retry)
+        other_receipt = self.receipt.with_name(f"{COMMIT}-12-4.json")
+        self.assertFalse(other_receipt.exists())
+
+        self.tick(retry)
+        self.assertTrue(self.receipt.is_file(), "interleaving reset the first retry count")
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED")
+        self.assertFalse(other_receipt.exists())
+        with patch.dict(self.run, run_attempt=4):
+            self.tick(retry)
+            self.assertFalse(other_receipt.exists())
+            self.tick(retry)
+        self.assertEqual(
+            json.loads(other_receipt.read_bytes())["result"], "DEPLOY_FAILED"
+        )
+
+    def test_saved_single_publication_count_keeps_its_budget(self):
+        self.module["record"](
+            self.state / "retry.json", {"id": self.identifier, "attempts": 2}
+        )
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED")
+
+    def test_in_flight_retry_still_recovers_with_a_saved_failure_count(self):
+        self.tick([self.module["PREPARED"], self.module["RETRYABLE"]])
+        candidate = {"id": self.identifier, "commit": COMMIT, "previousCommit": MOVED}
+        self.module["record"](self.subject.active, candidate)
+        self.api.json.reset_mock()
+        recovered = self.tick([b"DEV_DEPLOY_UNCHANGED"])
+        recovered.assert_called_once_with("recover", candidate)
+        self.api.json.assert_not_called()
+        self.assertEqual(json.loads(self.receipt.read_bytes())["result"], "DEPLOY_FAILED")
 
     def test_real_environment_admission_controls_native_dispatch(self):
         node = shutil.which("node")
@@ -838,7 +931,7 @@ class MainDeploymentTests(unittest.TestCase):
         with self.assertRaises(self.module["PULL"]["Pending"]):
             forward(api, MOVED, COMMIT)
 
-    def archive(self, *, extra=False, **changes):
+    def archive(self, *, extra=False, compose=None, **changes):
         manifest = json.loads(RAW)
         del manifest["verifiedProvenance"]
         manifest.update(changes)
@@ -846,15 +939,16 @@ class MainDeploymentTests(unittest.TestCase):
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as files:
             files.writestr(agent.ASSET, body)
+            binding = {
+                "runId": "12",
+                "runAttempt": "3",
+                "manifestSha256": agent.content_digest(body),
+            }
+            if compose is not None:
+                files.writestr("dev-compose.json", compose)
+                binding["composeSha256"] = agent.content_digest(compose)
             files.writestr(
-                "images-manifest-attempt.json",
-                json.dumps(
-                    {
-                        "runId": "12",
-                        "runAttempt": "3",
-                        "manifestSha256": agent.content_digest(body),
-                    }
-                ),
+                "images-manifest-attempt.json", json.dumps(binding)
             )
             if extra:
                 files.writestr("extra.json", "{}")
@@ -895,22 +989,7 @@ class MainDeploymentTests(unittest.TestCase):
                     "manifestDigest": agent.content_digest(manifest),
                 }
             ).encode()
-            archive = io.BytesIO()
-            with zipfile.ZipFile(archive, "w") as files:
-                files.writestr(agent.ASSET, manifest)
-                files.writestr("dev-compose.json", compose)
-                files.writestr(
-                    "images-manifest-attempt.json",
-                    json.dumps(
-                        {
-                            "runId": "12",
-                            "runAttempt": "3",
-                            "manifestSha256": agent.content_digest(manifest),
-                            "composeSha256": agent.content_digest(compose),
-                        }
-                    ),
-                )
-            publication = archive.getvalue()
+            publication, _ = self.archive(compose=compose)
             checksum = agent.content_digest(publication)
             if commit == COMMIT:
                 self.assertEqual(
@@ -924,6 +1003,103 @@ class MainDeploymentTests(unittest.TestCase):
                     ValueError, "Compose publication identity mismatch"
                 ):
                     parse(publication, checksum, source, self.state)
+
+    def test_fetch_manifest_requires_provenance_for_exact_compose_bytes(self):
+        fetch = self.module["fetch_manifest"]
+        _, manifest = self.archive()
+        source = {"run": 12, "attempt": 3, "commit": COMMIT, "tree": TREE}
+        compose = {
+            "commit": COMMIT,
+            "tree": TREE,
+            "manifestDigest": agent.content_digest(manifest),
+            "model": {
+                "services": {
+                    "dev-assets": {"command": ["seed", "a" * 64, "fixture-bytes"]},
+                    "postgres": {"image": "postgres@sha256:" + "b" * 64},
+                },
+            },
+        }
+        approved = json.dumps(compose).encode()
+        bundle = b'{"fixture": "approved subject"}'
+        bundle_zip = io.BytesIO()
+        with zipfile.ZipFile(bundle_zip, "w") as files:
+            files.writestr("dev-compose.sigstore.json", bundle)
+        bundle_archive = bundle_zip.getvalue()
+
+        def artifact(name, identifier, data):
+            return {
+                "id": identifier,
+                "name": name,
+                "expired": False,
+                "digest": agent.content_digest(data),
+                "size_in_bytes": len(data),
+            }
+
+        for model, with_bundle, error in (
+            (approved, False, "missing dev-compose-attestation artifact"),
+            (approved, True, None),
+            (
+                approved.replace(b"fixture-bytes", b"different-bytes"),
+                True,
+                "invalid DEV Compose attestation",
+            ),
+            (
+                approved.replace(b"b" * 64, b"c" * 64),
+                True,
+                "invalid DEV Compose attestation",
+            ),
+        ):
+            with self.subTest(digest=agent.content_digest(model), bundle=with_bundle):
+                raw, _ = self.archive(compose=model)
+                api = Mock()
+                published = {
+                    "images-manifest": [artifact("images-manifest", 5, raw)],
+                    "dev-compose-attestation": (
+                        [artifact("dev-compose-attestation", 6, bundle_archive)]
+                        if with_bundle
+                        else []
+                    ),
+                }
+
+                def list_artifacts(path):
+                    name = path.removeprefix("/actions/runs/12/artifacts?name=")
+                    entries = published[name]
+                    return {"total_count": len(entries), "artifacts": entries}
+
+                api.json.side_effect = list_artifacts
+
+                def command(args, work, timeout, *, env):
+                    if args[:2] == ["gh", "api"]:
+                        return {"5": raw, "6": bundle_archive}[args[2].split("/")[-2]]
+                    self.assertEqual(args[:2], ["bash", "-c"])
+                    subject = work / "dev-compose.json"
+                    proof = work / "dev-compose.sigstore.json"
+                    self.assertEqual(
+                        args[5:],
+                        [subject, COMMIT, "--bundle", proof, "--deny-self-hosted-runners"],
+                    )
+                    self.assertEqual(proof.read_bytes(), bundle)
+                    if subject.read_bytes() != approved:
+                        raise subprocess.CalledProcessError(os.EX_DATAERR, args)
+                    return b""
+
+                with patch.dict(fetch.__globals__, {"command": command}):
+                    if error:
+                        with self.assertRaisesRegex(ValueError, error):
+                            fetch(api, source, self.state, "fixture-token")
+                        if with_bundle:
+                            self.assertEqual(
+                                (self.state / "dev-compose.json").read_bytes(), approved
+                            )
+                        else:
+                            self.assertFalse((self.state / "dev-compose.json").exists())
+                    else:
+                        self.assertEqual(
+                            fetch(api, source, self.state, "fixture-token"), manifest
+                        )
+                        self.assertEqual(
+                            (self.state / "dev-compose.json").read_bytes(), approved
+                        )
 
     def test_fetch_manifest_refuses_invalid_artifacts_before_download(self):
         fetch = self.module["fetch_manifest"]

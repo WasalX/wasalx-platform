@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { Locale } from "./i18n/locales.ts";
-import { assertPrivilegedOidcClaims, oidcConfiguration, oidcSessionBinding } from "./oidc.ts";
+import { assertPrivilegedOidcClaims, discoverOidcMemberships, oidcConfiguration, oidcSessionBinding } from "./oidc.ts";
 import { BoundedBodyError, readBoundedBody, readBoundedJson } from "./bounded-json.ts";
 import { oidcTransactionCookieName } from "./oidc-transaction-cookies.ts";
 import {
@@ -33,20 +33,6 @@ type InvitationAcceptance = {
   tenant_slug: string;
   user_id: string;
   membership_role: PortalSession["role"];
-};
-
-type SessionDiscovery = {
-  subject: string;
-  user: { id: string; email: string; display_name: string };
-  tenants: Array<{
-    id: string;
-    name: string;
-    slug: string;
-    state: string;
-    role: PortalSession["role"];
-    mfaRequiredRoles: string[];
-    sessionTimeoutMinutes: number;
-  }>;
 };
 
 export type InvitationFailureState =
@@ -177,7 +163,9 @@ export async function completeInvitationAcceptance(input: {
   if (!verified.mfa) throw new InvitationAcceptanceError("authentication_failed");
   const accepted = await acceptInvitation(config.controlApiUrl, tokens.access_token, input.transaction.token, verified.subject);
   try {
-    const discovery: SessionDiscovery = await discover(config.controlApiUrl, tokens.access_token);
+    const discovery = await discoverOidcMemberships(tokens.access_token, {
+      tenantId: accepted.tenant_id,
+    });
     if (discovery.subject !== verified.subject) throw new Error("subject_mismatch");
     const tenant = discovery.tenants.find((candidate) => candidate.id === accepted.tenant_id);
     if (!tenant || tenant.role !== accepted.membership_role) throw new Error("membership_missing");
@@ -313,23 +301,6 @@ async function acceptInvitation(controlApiUrl: string, accessToken: string, toke
     throw new InvitationAcceptanceError("authentication_failed");
   }
   return value;
-}
-
-async function discover(controlApiUrl: string, accessToken: string) {
-  try {
-    const response = await fetch(`${controlApiUrl}/v1/session`, {
-      headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
-      redirect: "error",
-      signal: AbortSignal.timeout(10_000),
-    });
-    const value = await readBoundedJson<SessionDiscovery>(response);
-    if (!response.ok || !value?.subject || !value.user || !Array.isArray(value.tenants)) {
-      throw new Error("discovery_failed");
-    }
-    return value;
-  } catch {
-    throw new InvitationAcceptanceError("authentication_failed");
-  }
 }
 
 function randomToken(bytes: number) {

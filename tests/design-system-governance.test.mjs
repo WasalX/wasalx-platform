@@ -506,3 +506,38 @@ test("drawers share the 16 px inset and tenant copy never names the internal saf
   assert.doesNotMatch(english, /:\s*"[^"]*\bsafe (?:issue|summary|evidence|request metadata|review metadata)\b/iu, "English tenant copy says what the operator sees, not the internal safe field");
   assert.doesNotMatch(arabic, /المشكلة الآمنة|ملخص آمن|الأدلة الآمنة|الوصفية الآمنة|المراجعة الآمنة/u, "Arabic tenant copy says what the operator sees, not the internal safe field");
 });
+
+test("directional marks mirror in right-to-left, destructive actions are danger buttons and a not-verified note takes the warning tone (issue 1039)", async () => {
+  const [globals, status] = await Promise.all(["app/globals.css", "app/NativeAccountStatus.tsx"].map(read));
+  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".tsx") && !path.includes(".stories."));
+  assert.match(globals, /\[dir="rtl"\] \.mirror-rtl\{transform:scaleX\(-1\)\}/u, "one shared rule mirrors direction-bearing marks");
+  for (const path of files) {
+    const source = await read(path);
+    for (const match of source.matchAll(/[↗↖↘↙→←⇢⇠]/gu)) {
+      const tag = source.slice(source.lastIndexOf("<", match.index), match.index);
+      assert.match(tag, /mirror-rtl/u, `${path}: the ${match[0]} mark sits in a .mirror-rtl element`);
+    }
+    assert.doesNotMatch(source, /className="text-button danger-text"/u, `${path}: a destructive action uses the danger button, not red text`);
+  }
+  assert.match(status, /UNVERIFIED: "warning"/u, "a not-verified ticket account note takes the warning tone");
+});
+
+test("the platform console keeps the primary, full-value, heading and Arabic tracking fixes from issue 1013", async () => {
+  const css = await read("app/platform/PlatformConsole.module.css");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.trim().split(",").map((part) => part.trim()), body }));
+  const rule = (selector) => rules.filter((entry) => entry.selectors.includes(selector)).map((entry) => entry.body).join(";");
+  assert.match(rule(".primaryButton"), /border-color: var\(--wx-color-accent-solid\); background: var\(--wx-color-accent-solid\); color: var\(--wx-color-on-solid\);/u, "primary actions use the violet primary");
+  assert.match(rule(".primaryButton:hover"), /border-color: var\(--wx-color-accent-solid-hover\); background: var\(--wx-color-accent-solid-hover\);/u, "primary actions use the violet hover");
+  assert.doesNotMatch(css, /background: var\(--wx-color-text\)/u, "no action uses the old text-colour fill");
+  assert.doesNotMatch(css, /text-overflow: ellipsis/u, "no value is clipped; long values wrap");
+  for (const selector of [".workerKey", ".scopeCard b", ".workerList small"]) assert.match(rule(selector), /overflow-wrap: anywhere/u, `${selector} wraps so the whole value shows`);
+  assert.match(rule(".hero h1"), /font-size: var\(--wx-font-size-6\)/u, "the hero heading uses the page-heading size");
+  assert.ok(rules.filter((entry) => entry.selectors.some((selector) => /\bh[1-3]$/u.test(selector))).every((entry) => !/font-size: var\(--wx-font-size-[7-9]\)/u.test(entry.body)), "no heading exceeds the page-heading size");
+  const reset = css.match(/\[lang="ar"\] :is\(([^)]*)\) \{ letter-spacing: normal; \}/u);
+  assert.ok(reset, "Arabic has one letter-spacing reset");
+  const resetSelectors = reset[1].split(",");
+  for (const { selectors, body } of rules) {
+    if (!/letter-spacing: (?!normal)/u.test(body)) continue;
+    for (const selector of selectors) assert.ok(resetSelectors.includes(selector), `${selector} is tracked, so Arabic resets it`);
+  }
+});

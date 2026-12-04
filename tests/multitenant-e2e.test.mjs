@@ -16,10 +16,12 @@ import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
+import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
+import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
@@ -208,6 +210,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
     await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
       (page, action) => waitForApplication(page, resources, action));
+    await assertWorkspacePaging(resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
   } catch (error) {
@@ -628,6 +631,7 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
   const familyId = randomUUID();
   const flowId = randomUUID();
   const assignmentId = randomUUID();
+  const deliveryId = randomUUID();
   const conversationId = randomUUID();
   const zammadInstanceId = "32000000-0000-4000-8000-000000000002";
   const definition = {
@@ -655,17 +659,18 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
     `, [conversationId, tenantB, assignmentId, connectionB, flowId]);
   });
 
-  const withRole = async (role, run) => {
+  const withRole = async (role, run, tenantId = tenantB) => {
     assert.equal((await admin.query("UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3",
-      [role, tenantB, actor])).rowCount, 1);
+      [role, tenantId, actor])).rowCount, 1);
     const context = await browser.newContext();
     try {
-      const login = await context.request.get(`${origin}/auth/login?tenant_id=${tenantB}&return_to=/app`);
+      const login = await context.request.get(`${origin}/auth/login?tenant_id=${tenantId}&return_to=/app`);
       assert.equal(login.status(), 200);
       const { value: session } = await portalSession(context, redis, origin);
-      assert.equal(session.tenantId, tenantB);
+      assert.equal(session.tenantId, tenantId);
       assert.equal(session.role, role);
       await run({
+        context,
         get: (path) => context.request.get(`${origin}${path}`, { maxRedirects: 0 }),
         post: (path, data, headers = {}) => context.request.post(`${origin}${path}`, {
           headers: { origin, "content-type": "application/json", "x-wasalx-csrf": session.csrfToken,
@@ -677,6 +682,13 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
       await context.close();
     }
   };
+
+  const rollbackTenant = randomUUID();
+  await withSignedWorkflowTenant(admin, actor, rollbackTenant, "Signed rule rollback", (readTenant) =>
+    assertSignedRollback(t, {
+      withRole: (role, run) => withRole(role, run, rollbackTenant),
+      readTenant, origin, tenantId: rollbackTenant, actor,
+    }));
 
   await t.test("slice 4 signed client-routing activation admits one contender and rejects the stale revision", async () => {
     await withRole("tenant_admin", async ({ get, post }) => {
@@ -713,7 +725,6 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
 
 
   await t.test("slice 4 signed delivery open redirects the operator to the linked ticket without writing", async () => {
-    const deliveryId = randomUUID();
     await withConnectionFixtureTenant(admin, async (client) => {
       await client.query(`
         UPDATE bot_conversations
@@ -766,8 +777,8 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
     "ticket_event_bindings", "audit_events",
   ]);
   for (const role of ["supervisor", "agent", "auditor"]) {
-    await t.test(`slice 4 signed workflow denials leave no durable effects for ${role}`, async () => {
-      await withRole(role, async ({ post }) => {
+    await t.test(`slice 4 signed workflow denials leave no durable effects for ${role}`, async (roleTest) => {
+      await withRole(role, async ({ context, get, post }) => {
         const before = await readEffects();
         for (const [target, input, headers, permission = "bot:write"] of [
           ...checks, ...(role === "auditor" ? [[command(conversationId), close, {}, "bot:operate"]] : []),
@@ -779,6 +790,12 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
         const metaThread = await post(`${path}/conversations/${conversationId}/meta-thread-control`, {});
         assert.equal(metaThread.status(), 403);
         assert.deepEqual(await readEffects(), before);
+        if (role === "agent") {
+          await assertSignedReviewLinkDenied(roleTest, {
+            context, get, readTenant: (run) => withConnectionFixtureTenant(admin, run),
+            origin, tenantId: tenantB, deliveryId, connectionId: connectionB,
+          });
+        }
       });
     });
   }
@@ -1260,10 +1277,26 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
   }
 }
 
-async function withConnectionFixtureTenant(admin, run) {
+async function withSignedWorkflowTenant(admin, actor, tenantId, name, run) {
+  const readTenant = (work) => withConnectionFixtureTenant(admin, work, tenantId);
+  await readTenant(async (client) => {
+    await client.query("INSERT INTO tenants (id,name,slug,state) VALUES ($1,$2,$3,'ACTIVE')",
+      [tenantId, name, "signed-workflow-" + tenantId]);
+    await client.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_admin')",
+      [tenantId, actor]);
+  });
+  try {
+    await run(readTenant);
+  } finally {
+    await readTenant((client) => client.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2", [tenantId, actor]));
+  }
+}
+
+async function withConnectionFixtureTenant(admin, run, tenantId = tenantB) {
   await admin.query("BEGIN");
   try {
-    await admin.query("SELECT set_config('app.tenant_id', $1, true)", [tenantB]);
+    await admin.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     const result = await run(admin);
     await admin.query("COMMIT");
     return result;
@@ -1380,6 +1413,108 @@ async function assertConnectionLifecycleRace(admin, context, origin) {
   } finally {
     bothSubmitted.resolve();
     await Promise.all(pages.map(page => page.close()));
+  }
+}
+
+async function assertWorkspacePaging(resources, origin) {
+  const { admin, browser } = resources;
+  const context = await browser.newContext();
+  try {
+    const tenantIds = Array.from({ length: 101 }, () => randomUUID()).sort();
+    const backupOwner = randomUUID();
+    const userId = "30000000-0000-4000-8000-000000000003";
+    await admin.query(
+      `INSERT INTO tenants (id,name,slug,state)
+       SELECT id,'Paging workspace','paging-'||id,'ACTIVE'
+       FROM unnest($1::uuid[]) AS fixture(id)`,
+      [tenantIds],
+    );
+    await admin.query(
+      `INSERT INTO users (id,oidc_subject,email,display_name)
+       VALUES ($1,'paging-backup-owner','paging-owner@example.test','Paging owner')`,
+      [backupOwner],
+    );
+    for (const tenantId of [...tenantIds, tenantA]) {
+      await withFixtureTenant(admin, tenantId, () => admin.query(
+        "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,$3)",
+        tenantId === tenantA
+          ? [tenantId, backupOwner, "tenant_owner"]
+          : [tenantId, userId, "auditor"],
+      ));
+    }
+
+    const page = await context.newPage();
+    await waitForApplication(page, resources, () =>
+      page.goto(`${origin}/auth/login?tenant_id=${tenantA}&return_to=/app`),
+    );
+    await page.close();
+    assert.equal((await portalSession(context, resources.redis, origin)).value.tenantId, tenantA);
+
+    const read = async (cursor, status = 200) => {
+      const url = new URL("/api/workspaces", origin);
+      if (cursor) url.searchParams.set("cursor", cursor);
+      const response = await context.request.get(url.toString());
+      assert.equal(response.status(), status);
+      assert.equal(response.headers()["cache-control"], "private, no-store");
+      const body = await response.text();
+      assert.ok(Buffer.byteLength(body) <= 256 * 1024);
+      return { workspaces: JSON.parse(body).data, next: response.headers()["x-next-cursor"] };
+    };
+
+    const first = await read();
+    assert.deepEqual(first.workspaces.filter((item) => item.current).map(({ id, role }) => ({ id, role })), [
+      { id: tenantA, role: "tenant_owner" },
+    ]);
+    assert.ok(first.next);
+    const rest = await read(first.next);
+    assert.equal(rest.next, undefined);
+    assert.ok(rest.workspaces.every((item) => !item.current));
+    assert.deepEqual(
+      [...first.workspaces, ...rest.workspaces].map((item) => item.id),
+      [tenantA, ...tenantIds, tenantB],
+    );
+
+    const lateTenant = tenantIds.at(-1);
+    await withFixtureTenant(admin, lateTenant, () => admin.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
+      [lateTenant, userId],
+    ));
+    const visible = await read(first.next);
+    assert.deepEqual(
+      visible.workspaces.map((item) => item.id),
+      rest.workspaces.map((item) => item.id).filter((id) => id !== lateTenant),
+    );
+
+    const boundary = first.workspaces.at(-1).id;
+    await withFixtureTenant(admin, boundary, () => admin.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
+      [boundary, userId],
+    ));
+    await read(first.next, 409);
+    const restarted = await read();
+    assert.ok(restarted.next);
+    const restartedRest = await read(restarted.next);
+    assert.deepEqual(
+      [...restarted.workspaces, ...restartedRest.workspaces].map((item) => item.id),
+      [tenantA, ...tenantIds.filter((id) => id !== boundary && id !== lateTenant), tenantB],
+    );
+
+    await withFixtureTenant(admin, tenantA, () => admin.query(
+      "UPDATE tenant_memberships SET role='supervisor' WHERE tenant_id=$1 AND user_id=$2",
+      [tenantA, userId],
+    ));
+    const changed = await read();
+    assert.equal(changed.workspaces.find((item) => item.current)?.role, "supervisor");
+
+    await withFixtureTenant(admin, tenantA, () => admin.query(
+      "UPDATE tenant_memberships SET state='SUSPENDED' WHERE tenant_id=$1 AND user_id=$2",
+      [tenantA, userId],
+    ));
+    await read(undefined, 403);
+    await read(restarted.next, 403);
+    console.log("Signed workspace discovery passed: bounded pages, restart, current role and revocation");
+  } finally {
+    await context.close();
   }
 }
 
