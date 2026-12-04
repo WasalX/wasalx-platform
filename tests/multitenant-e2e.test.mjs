@@ -90,7 +90,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       REDIS_URL: redisUrl, WORKER_JOB_JWT_SECRET: "test-worker-secret-value-at-least-32-bytes",
       SECRET_SIDECAR_URL: resources.identity.origin, SECRET_SIDECAR_TOKEN: "test-read-token", SECRET_SIDECAR_WRITE_TOKEN: "test-write-token",
       OIDC_ISSUER: resources.identity.origin, OIDC_AUDIENCE: "wasalx-control-api", OIDC_JWKS_URI: `${resources.identity.origin}/jwks`,
-      CLIENT_ROUTING_EXTERNAL_CONNECTORS_ENABLED: "false", OTEL_SDK_DISABLED: "true",
+      CLIENT_ROUTING_EXTERNAL_CONNECTORS_ENABLED: "true", OTEL_SDK_DISABLED: "true",
     });
     await waitHttp(`${controlOrigin}/health/ready`, "control API", resources.control);
     resources.portal = start("portal", process.execPath, ["node_modules/vinext/dist/cli.js", "start", "--hostname", "127.0.0.1", "-p", String(portalPort)], {
@@ -723,6 +723,102 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
     });
   });
 
+  await t.test("signed portal adds and rotates an HTTP JSON routing credential with runtime database privileges", async () => {
+    const { rows: [privileges] } = await admin.query(`
+      SELECT pg_has_role('wasalx_runtime','wasalx_app','USAGE') AS app_access,
+        has_any_column_privilege('wasalx_runtime','client_routing_integrations','UPDATE') AS can_update
+    `);
+    assert.deepEqual(privileges, { app_access: true, can_update: false });
+
+    await withRole("tenant_admin", async ({ get, post }) => {
+      const path = "/api/client-routing";
+      const input = { provider: "HTTP_JSON", displayName: "Signed directory", authScheme: "HMAC" };
+      const originalKey = randomUUID();
+      const rotatedKey = randomUUID();
+      const added = await post(`${path}/integrations/credential`, { ...input, credential: originalKey });
+      assert.equal(added.status(), 201, "adding a routing credential");
+      const original = await added.json();
+      const replaced = await post(`${path}/integrations/credential`, {
+        ...input, credential: rotatedKey, integrationId: original.integrationId, expectedRevision: original.revision,
+      });
+      assert.equal(replaced.status(), 201, "rotating a routing credential");
+      const rotated = await replaced.json();
+      assert.notEqual(rotated.integrationId, original.integrationId);
+      assert.ok(identity.routingSecrets.get(original.bindingReference) === originalKey);
+      assert.ok(identity.routingSecrets.get(rotated.bindingReference) === rotatedKey);
+
+      const listed = await get(`${path}/integrations`);
+      assert.equal(listed.status(), 200);
+      const connected = (await listed.json()).find(({ id }) => id === rotated.integrationId);
+      assert.equal(connected?.state, "CONNECTED");
+      assert.equal(Number(connected.revision), rotated.revision);
+      assert.equal(connected.binding_reference, rotated.bindingReference);
+
+      const { rows: audits } = await withConnectionFixtureTenant(admin, client => client.query(`
+        SELECT actor_id,action,target_id,new_value->>'replaces_integration_id' AS replaced_id
+        FROM audit_events
+        WHERE tenant_id=$1 AND target_type='client_routing_integration' AND target_id=ANY($2::text[])
+        ORDER BY action
+      `, [tenantB, [original.integrationId, rotated.integrationId]]));
+      assert.deepEqual(audits, [
+        { actor_id: actor, action: "client_routing.integration_connected", target_id: original.integrationId, replaced_id: null },
+        { actor_id: actor, action: "client_routing.integration_rotated", target_id: rotated.integrationId, replaced_id: original.integrationId },
+      ]);
+
+      const draft = await post(path, {
+        schemaVersion: 1, name: "Signed external routing", supportGroupIds: ["2"],
+        fallback: { zammadGroupId: "2" }, clients: [],
+        sources: [{
+          id: "directory", name: input.displayName, kind: "HTTP_JSON", syncMode: "SCHEDULED",
+          secretReference: rotated.bindingReference, endpointUrl: "https://directory.example.test/clients",
+          scheduleMinutes: 60, fieldMapping: {},
+        }],
+      });
+      assert.equal(draft.status(), 201, "saving routing with the rotated credential");
+      assert.equal((await draft.json()).state, "DRAFT");
+    });
+  });
+
+  await t.test("signed portal activates HTTP JSON routing with runtime database privileges", async () => {
+    await withRole("tenant_admin", async ({ get, post }) => {
+      const path = "/api/client-routing";
+      const integrationId = randomUUID();
+      const secretReference = `secret://tenants/${tenantB}/routing/integrations/${integrationId}`;
+      const definition = {
+        schemaVersion: 1, name: "Signed HTTP JSON activation", supportGroupIds: ["2"],
+        fallback: { zammadGroupId: "2" }, clients: [],
+        sources: [{
+          id: "activation-directory", name: "Activation directory", kind: "HTTP_JSON", syncMode: "SCHEDULED",
+          secretReference, endpointUrl: "https://directory.example.test/clients",
+          scheduleMinutes: 60, fieldMapping: {},
+        }],
+      };
+      // Both credential setup and draft save take the affected locks. Seed them so activation reaches its own lock.
+      const { draft, activeId } = await withConnectionFixtureTenant(admin, async (client) => {
+        await client.query(`
+          INSERT INTO client_routing_integrations
+            (id,tenant_id,provider,display_name,secret_reference,state,created_by,auth_scheme)
+          VALUES ($1,$2,'HTTP_JSON',$3,$4,'CONNECTED',$5,'HMAC')
+        `, [integrationId, tenantB, definition.sources[0].name, secretReference, actor]);
+        const { rows: [draft] } = await client.query(
+          "SELECT id,revision::integer AS revision FROM app.create_client_routing_version($1,$2)", [definition, actor],
+        );
+        const { rows: [active] } = await client.query(
+          "SELECT id FROM client_routing_versions WHERE tenant_id=$1 AND state='ACTIVE'", [tenantB],
+        );
+        return { draft, activeId: active?.id ?? null };
+      });
+      const activation = await post(`${path}/${draft.id}/activate`, {
+        expectedRevision: draft.revision, expectedActiveRoutingVersionId: activeId,
+      });
+      assert.equal(activation.status(), 200, "activating routing with a seeded HTTP JSON binding");
+      const active = await get(`${path}/${draft.id}`);
+      assert.equal(active.status(), 200);
+      const { state, revision } = await active.json();
+      assert.equal(state, "ACTIVE");
+      assert.equal(Number(revision), draft.revision + 1);
+    });
+  });
 
   await t.test("slice 4 signed delivery open redirects the operator to the linked ticket without writing", async () => {
     await withConnectionFixtureTenant(admin, async (client) => {
@@ -1716,6 +1812,7 @@ function roleEnvironment() {
 
 class IdentityServer {
   codes = new Map();
+  routingSecrets = new Map();
   refreshTokens = new Map();
   refreshRequests = 0;
   refreshBarrier = undefined;
@@ -1755,6 +1852,16 @@ class IdentityServer {
         jwt_secret: "synthetic-zammad-signing-fixture-value",
         token: "synthetic-zammad-catalog-token",
       });
+    }
+
+    if (url.pathname === "/v1/store" && request.method === "POST") {
+      const { reference, value } = JSON.parse(await body(request));
+      if (request.headers.authorization !== "Bearer test-write-token" ||
+          typeof reference !== "string" ||
+          !reference.startsWith(`secret://tenants/${tenantB}/routing/integrations/`) ||
+          typeof value?.hmacKey !== "string") return json(response, 400, {});
+      this.routingSecrets.set(reference, value.hmacKey);
+      return json(response, 200, {});
     }
 
     if (this.workspace && url.pathname === "/api/v1/wasalx/portal-workspace" && request.method === "POST") {
