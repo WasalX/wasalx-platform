@@ -4,7 +4,7 @@ import { join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const fullInput =
-  /(?:^\.github\/|^patches\/|^scripts\/ci-selection(?:\.test)?\.mjs$|^tests\/(?:fixtures|helpers|support)\/|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
+  /(?:^\.github\/|^patches\/|^scripts\/ci-selection(?:\.test)?\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
 const documentation = /^docs\/.*\.md$/u;
 const moduleExtensions = [
   "",
@@ -194,7 +194,8 @@ function dependencyGraph(tracked, cwd) {
     if (!terminal) dependencies.set(file, edges);
     if (runner) runnerInputs.set(file, entryInputs);
     let contents = sources.get(file) ?? read(file);
-    if (file.startsWith(".github/workflows/")) {
+    const workflow = file.startsWith(".github/workflows/");
+    if (workflow) {
       const scripts = tracked.has("package.json")
         ? JSON.parse(read("package.json")).scripts
         : {};
@@ -326,7 +327,10 @@ function dependencyGraph(tracked, cwd) {
       if (owned.has(workspace)) edges.add(owned.get(workspace));
       if (!token.includes("/") && !token.includes(".")) continue;
       const local = posix.join(posix.dirname(file), token);
-      const path = token.startsWith("@/") ? token.slice(2) : token;
+      const path =
+        token.startsWith("@/") || (workflow && token.startsWith("./"))
+          ? token.slice(2)
+          : token;
       if (runner && !dockerfile && token.endsWith("/")) {
         for (const directory of new Set([local, path]))
           addDirectory(directory.replace(/\/$/u, ""));

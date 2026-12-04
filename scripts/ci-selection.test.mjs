@@ -110,6 +110,10 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   );
   assert.deepEqual(selectedLanes(change(pkg)), ["integration"]);
   assert.deepEqual(selectedLanes(change(served)), ["application-e2e"]);
+  assert.deepEqual(
+    selectedLanes(change("tests/helpers/start-service.mjs")),
+    ["application-e2e"],
+  );
   assert.deepEqual(selectedLanes(change(route)), ["application-e2e"]);
   assert.deepEqual(selectedLanes(change("app/page.tsx")), ["application-e2e"]);
   const action = ".github/actions/ci-pnpm/action.yml";
