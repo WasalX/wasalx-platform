@@ -1692,8 +1692,21 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   const operatorCapture = operator.steps.find(step => step.id === "journey-captures");
   const operatorUploads = operator.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
   assert(operatorRun && operatorCapture);
-  assert.equal(operatorUploads.length, 1);
-  const [operatorUpload] = operatorUploads;
+  assert.equal(operatorUploads.length, 2);
+  const [failureUpload, operatorUpload] = operatorUploads;
+  const sanitize = operator.steps.find(step => step.name === "Sanitize platform operator failure traces");
+  assert.equal(sanitize.if, "failure() && steps.operator-cases.outcome == 'failure'");
+  assert.equal(failureUpload.if, sanitize.if);
+  assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(sanitize));
+  assert(operator.steps.indexOf(sanitize) < operator.steps.indexOf(failureUpload));
+  const results = operatorRun.env.WASALX_E2E_OPERATOR_RESULTS;
+  assert.equal(sanitize.env.WASALX_E2E_OPERATOR_RESULTS, results);
+  assert.deepEqual(failureUpload.with, {
+    name: "platform-operator-failure-${{ matrix.locale }}",
+    path: `${results}/*/test-failed-*.png\n${results}/*/sanitized-trace.zip\n`,
+    "if-no-files-found": "warn",
+    "retention-days": 7,
+  });
   assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorCapture));
   assert(operator.steps.indexOf(operatorCapture) < operator.steps.indexOf(operatorUpload));
   assert.equal(operatorCapture.if, undefined);
@@ -1914,7 +1927,13 @@ with ZipFile(raw, "w") as archive:
         {"type": "console", "text": marker},
     ]
     archive.writestr("trace.trace", "\\n".join(map(json.dumps, events)))
+    archive.writestr("0-trace.trace", "\\n".join(map(json.dumps, events)))
+    archive.writestr("test.trace", json.dumps({
+        "type": "before", "method": "expect", "stepId": "expect@1",
+        "title": marker, "params": {"actual": marker},
+    }))
     archive.writestr("trace.network", marker)
+    archive.writestr("0-trace.network", marker)
     archive.writestr("resources/body", marker)
     archive.writestr("trace.stacks", json.dumps({
         "files": [f"/{marker}/tests/inbox-browser.mjs", f"/{marker}/elsewhere.js"],
@@ -1922,11 +1941,12 @@ with ZipFile(raw, "w") as archive:
     }))
 runpy.run_path("tests/helpers/public-browser-trace.py")["public_trace"](raw, output)
 with ZipFile(output) as archive:
-    assert set(archive.namelist()) == {"trace.trace", "trace.stacks"}
+    assert set(archive.namelist()) == {"trace.trace", "trace.stacks", "0-trace.trace", "test.trace"}
     assert not any(marker.encode() in archive.read(name) for name in archive.namelist())
     events = [json.loads(line) for line in archive.read("trace.trace").splitlines()]
     assert [event["type"] for event in events] == ["context-options", "before", "after"]
     assert events[1]["method"] == "fill" and events[2]["error"]["name"] == "Error"
+    assert json.loads(archive.read("test.trace"))["stepId"] == "expect@1"
     assert json.loads(archive.read("trace.stacks")) == {
         "files": ["tests/inbox-browser.mjs", ""], "stacks": [[1, [[0, 23, 4, ""]]]],
     }

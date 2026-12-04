@@ -1197,7 +1197,9 @@ test("ticket context fails closed for wrong scope, malformed IDs, inactive insta
 });
 
 test("Zammad retry is instance-scoped, audited, and idempotent", async () => {
-  const deliveryId = "30000000-0000-4000-8000-0000000000ab";
+  const submittedId = "aB000000-0000-4000-8000-000000000003";
+  const deliveryId = submittedId.toLowerCase();
+  const differentId = "30000000-0000-4000-8000-000000000004";
   const audit = [];
   const wakes = [];
   let deliveryState = "FAILED_RETRYABLE";
@@ -1208,8 +1210,12 @@ test("Zammad retry is instance-scoped, audited, and idempotent", async () => {
       if (sql.includes("FROM audit_events")) return { rows: audit, rowCount: audit.length };
       if (sql.includes("SELECT delivery.id,delivery.state,delivery.manual_retry_allowed")) {
         assert.match(sql,/group_workspace_grants[\s\S]*subject_type='USER'[\s\S]*subject_type='TEAM'/u);
-        assert.deepEqual(values, [tenantA, deliveryId, "42", "9", "77", ["4"], false]);
-        return { rows: [{ id: deliveryId, state: deliveryState, manual_retry_allowed: false, safe_error: "Provider outcome is unknown." }], rowCount: 1 };
+        const [tenantId, requestedId, ...scope] = values;
+        assert.equal(tenantId, tenantA);
+        assert.deepEqual(scope, ["42", "9", "77", ["4"], false]);
+        const id = requestedId.toLowerCase();
+        assert.ok(id === deliveryId || id === differentId);
+        return { rows: [{ id, state: deliveryState, manual_retry_allowed: false, safe_error: "Provider outcome is unknown." }], rowCount: 1 };
       }
       if (sql.includes("FROM group_disclosure_deliveries")) return { rows: [], rowCount: 0 };
       if (sql.includes("UPDATE delivery_outbox")) {
@@ -1219,10 +1225,10 @@ test("Zammad retry is instance-scoped, audited, and idempotent", async () => {
       if (sql.includes("UPDATE group_disclosure_deliveries")) return { rows: [], rowCount: 0 };
       if (sql.includes("INSERT INTO audit_events")) {
         assert.equal(values[1], `${instanceA}:77`);
-        assert.equal(values[2], deliveryId);
+        assert.equal(values[2].toLowerCase(), deliveryId);
         assert.equal(values[4].zammad_instance_id, instanceA);
         assert.equal("unknown_outcome_confirmed" in values[4], false);
-        audit.push({ target_id: deliveryId, new_value: values[4] });
+        audit.push({ target_id: values[2].toLowerCase(), new_value: values[4] });
         return { rows: [], rowCount: 1 };
       }
       throw new Error(`Unexpected SQL: ${sql}`);
@@ -1243,12 +1249,22 @@ test("Zammad retry is instance-scoped, audited, and idempotent", async () => {
     instance_id: instanceA,
     ticket_id: 42,
     article_id: 9,
-    delivery_id: deliveryId,
+    delivery_id: submittedId,
     actor_id: 77,
     idempotency_key: "retry:42:9:delivery:request",
   };
   assert.deepEqual(await controller.retry(authorization, body), { id: deliveryId, state: "QUEUED", duplicate: false });
-  assert.deepEqual(await controller.retry(authorization, { ...body, delivery_id: deliveryId.toUpperCase() }), { id: deliveryId, state: "QUEUED", duplicate: true });
+  for (const replayInput of [deliveryId, deliveryId.toUpperCase()]) {
+    assert.deepEqual(await controller.retry(authorization, { ...body, delivery_id: replayInput }), { id: deliveryId, state: "QUEUED", duplicate: true });
+  }
+  await assert.rejects(
+    () => controller.retry(authorization, { ...body, delivery_id: differentId }),
+    { message: "Idempotency key was already used for a different Zammad retry", status: 400 },
+  );
+  for (const storedId of [deliveryId, deliveryId.toUpperCase(), submittedId]) {
+    audit[0].target_id = storedId;
+    assert.deepEqual(await controller.retry(authorization, body), { id: deliveryId, state: "QUEUED", duplicate: true });
+  }
   assert.deepEqual(wakes, [tenantA]);
   assert.equal(audit.length, 1);
 

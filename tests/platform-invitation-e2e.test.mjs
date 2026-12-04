@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { assertNativeStepUpJourneys, prepareNativeStepUp } from "./support/slice-three-keycloak-step-up.fixture.mjs";
 import test from "node:test";
 import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
+import { assertSignedAuditDownloads } from "./support/signed-audit-downloads.mjs";
 import { Pool } from "pg";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { assertSignedOwnerPrivacy } from "./support/signed-owner-privacy.mjs";
@@ -432,6 +433,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     for (const [locale, width] of [["en", 390], ["ar", 1440], ["ar", 390]]) {
       await assertSignedInvitationRevocation(t, resources, portalOrigin, { locale, width });
     }
+    await assertSignedAuditDownloads(t, resources, portalOrigin);
 
     // Invitation cases observe every fetch while the simulated provider is installed.
     const native = await prepareNativeStepUp({ freePort, nativeTenantRuntime });

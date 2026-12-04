@@ -308,9 +308,10 @@ function friendlyTicketNumber(value: unknown) {
   return `#${number}`;
 }
 
-export async function getAuditEvents(cursor?: { createdAt: string; id: string }, routine: "include" | "exclude" = "exclude") {
+export async function getAuditEvents(cursor?: { createdAt: string; id: string }, routine: "include" | "exclude" = "exclude", targetId?: string) {
   const query = new URLSearchParams({ routine });
   if(cursor){query.set("cursor",cursor.createdAt);query.set("cursorId",cursor.id)}
+  if (targetId !== undefined) query.set("targetId", targetId);
   return normalizeAuditRows(
     await call<Row[]>(await currentPortalSession(), `/v1/audit-events?${query}`),
   );
@@ -876,6 +877,7 @@ export async function exportAuditCsv(input: {
   from: string;
   to: string;
   limit: number;
+  targetId?: string;
 }) {
   const session = await currentPortalSession();
   const base = process.env.CONTROL_API_URL?.replace(/\/$/u, "");
@@ -885,6 +887,7 @@ export async function exportAuditCsv(input: {
     to: input.to,
     limit: String(input.limit),
   });
+  if (input.targetId !== undefined) query.set("targetId", input.targetId);
   const response = await fetch(`${base}/v1/audit-events/export?${query}`, {
     headers: {
       authorization: `Bearer ${session.accessToken}`,
