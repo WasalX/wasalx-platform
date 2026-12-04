@@ -53,6 +53,7 @@
 .toolbar label { flex: 1; }
 .toolbar input,.toolbar select,.formGrid input,.formGrid select,.formGrid textarea { width: 100%; min-height: var(--wx-control-height); border: 1px solid var(--wx-color-border); border-radius: var(--wx-radius-control); background: var(--wx-color-surface-raised); color: var(--wx-color-text); padding: var(--wx-space-2) var(--wx-space-3); }
 .toolbar select { width: auto; }
+.toolbar input,.toolbar select { block-size: var(--wx-control-height); padding-block: 0; }
 .toolbar input:focus,.toolbar select:focus,.formGrid input:focus,.formGrid select:focus,.formGrid textarea:focus { border-color: var(--wx-color-accent); box-shadow: 0 0 0 var(--wx-space-1) var(--wx-color-accent-wash); }
 .tableScroll { position: relative; overflow: auto; overscroll-behavior-inline: contain; }
 .tableScroll:focus-visible { outline: 2px solid var(--wx-color-accent); outline-offset: -2px; }

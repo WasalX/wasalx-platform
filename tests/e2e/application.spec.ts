@@ -25,6 +25,7 @@ import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixtur
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
+import { registerWorkflowOutputJourneys } from "./workflow-output.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
@@ -330,6 +331,9 @@ async function open(page: Page, view = "overview") {
 
 registerTeamActionJourneys("en", role, open);
 registerRoutingBotActionJourneys("en", role, open, (page, path) =>
+  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+);
+registerWorkflowOutputJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
 registerSliceFourJourneys("en", role, open, (page, path) =>

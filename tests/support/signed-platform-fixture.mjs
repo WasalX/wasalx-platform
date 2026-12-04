@@ -20,6 +20,8 @@ const postgresImage = "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc3
 const redisImage = "redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483";
 export const tenantId = "10000000-0000-4000-8000-000000000001";
 export const tenantName = "Invitation Proof Workspace";
+export const exportStorageOrigin = "https://privacy-exports.example.test";
+export const exportStorageBucket = "fixture-privacy-exports";
 export const invitationToken = Buffer.alloc(32, 7).toString("base64url");
 export const expiredInvitationToken = Buffer.alloc(32, 8).toString("base64url");
 
@@ -90,6 +92,9 @@ export async function withSignedPlatformFixture(run) {
       PLATFORM_OPERATOR_OIDC_ISSUER: resources.identity.origin, PLATFORM_OPERATOR_OIDC_AUDIENCE: "wasalx-platform-api",
       PLATFORM_OPERATOR_OIDC_JWKS_URI: `${resources.identity.origin}/jwks`, ALLOW_INSECURE_PLATFORM_OPERATOR_OIDC: "true",
       CLIENT_ROUTING_EXTERNAL_CONNECTORS_ENABLED: "false", OTEL_SDK_DISABLED: "true",
+      PRIVACY_EXPORT_S3_ENDPOINT: exportStorageOrigin, PRIVACY_EXPORT_S3_REGION: "us-east-1",
+      PRIVACY_EXPORT_S3_BUCKET: exportStorageBucket, PRIVACY_EXPORT_S3_ACCESS_KEY_ID: "fixture-privacy",
+      PRIVACY_EXPORT_S3_SECRET_ACCESS_KEY: "synthetic-privacy-export-signing-key",
     };
     resources.control = start("control-api", process.execPath, ["services/control-api/dist/cli.js", "serve"], controlEnv);
     await waitHttp(`${controlOrigin}/health/ready`, "control API", resources.control);
