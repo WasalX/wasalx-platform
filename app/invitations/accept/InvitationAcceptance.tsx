@@ -87,18 +87,15 @@ export function InvitationAcceptance({
 
   const content = state === "preparing"
     ? {
-        symbol: "→",
         title: copy.preparingTitle,
         detail: copy.preparingDetail,
       }
     : state === "invalid"
       ? {
-          symbol: "!",
           title: copy.invalidTitle,
           detail: copy.invalidDetail,
         }
       : {
-          symbol: "↻",
           title: copy.unavailableTitle,
           detail: copy.unavailableDetail,
         };

@@ -213,7 +213,7 @@ export function CaseLifecycle({
 
     {selected ? <ModalDialog close={closeDetach} className="modal-backdrop" role="alertdialog" aria-labelledby="detach-title" aria-describedby="detach-description">
       <section className={styles.dialog}>
-        <div className={styles.dialogIcon}>↗</div>
+        <div className={`${styles.dialogIcon} mirror-rtl`} aria-hidden="true">↗</div>
         <h2 id="detach-title">{t("cases.dialog.title")}</h2>
         <p id="detach-description">{t("cases.dialog.description", { reference: isolate(selected.normalized_reference), ticket: isolate(`#${selected.zammad_ticket_number}`), generation: formatNumber(Number(selected.generation) + 1, locale) })}</p>
         <div className={styles.guardrail}><b>{t("cases.dialog.guardrail")}</b><span>{t("cases.dialog.reauthHelp")}</span></div>
