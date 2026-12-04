@@ -85,7 +85,9 @@ export default defineConfig({
     },
     screenshot: "only-on-failure",
     timezoneId: "Asia/Riyadh",
-    trace: "retain-on-failure",
+    trace: platformUrl && process.env.WASALX_E2E_OPERATOR_FAILURE_DIR
+      ? { mode: "retain-on-failure", attachments: false, screenshots: false, snapshots: false, sources: false }
+      : "retain-on-failure",
   },
   projects: [
     {

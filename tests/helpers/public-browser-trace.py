@@ -1,12 +1,13 @@
 """Keep only Playwright action metadata in a public browser trace."""
 
 import json
+import re
 import sys
 from pathlib import PurePosixPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
-def public_trace(raw, output):
+def action_events(trace):
     fields = {
         "context-options": (
             "version",
@@ -22,27 +23,36 @@ def public_trace(raw, output):
         "before": ("callId", "startTime", "class", "method", "pageId"),
         "after": ("callId", "endTime"),
     }
-    with ZipFile(raw) as archive:
-        events = []
-        for line in archive.read("trace.trace").splitlines():
-            event = json.loads(line)
-            kind = event["type"]
-            if kind not in fields:
-                continue
-            public = {
-                "type": kind,
-                **{key: event[key] for key in fields[kind] if key in event},
+    for line in trace.splitlines():
+        event = json.loads(line)
+        kind = event["type"]
+        if kind not in fields:
+            continue
+        public = {
+            "type": kind,
+            **{key: event[key] for key in fields[kind] if key in event},
+        }
+        if kind == "context-options":
+            public["options"] = {}
+        if kind == "before":
+            public["params"] = {}
+        if kind == "after" and event.get("error"):
+            public["error"] = {
+                "name": "Error",
+                "message": "Action failed. See the CI job log.",
             }
-            if kind == "context-options":
-                public["options"] = {}
-            if kind == "before":
-                public["params"] = {}
-            if kind == "after" and event.get("error"):
-                public["error"] = {
-                    "name": "Error",
-                    "message": "Action failed. See the CI job log.",
-                }
-            events.append(public)
+        yield json.dumps(public) + "\n"
+
+
+def public_trace(raw, output):
+    with ZipFile(raw) as archive:
+        traces = {
+            name: "".join(action_events(archive.read(name)))
+            for name in archive.namelist()
+            if re.fullmatch(r"test\.trace|(?:[0-9]+-)?trace\.trace", name)
+        }
+        if not traces:
+            raise ValueError("No Playwright action events found")
 
         stacks = {"files": [], "stacks": []}
         if "trace.stacks" in archive.namelist():
@@ -65,10 +75,10 @@ def public_trace(raw, output):
                     stacks["stacks"].append([call, safe_frames])
 
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
-        archive.writestr(
-            "trace.trace", "".join(json.dumps(event) + "\n" for event in events)
-        )
-        archive.writestr("trace.stacks", json.dumps(stacks))
+        for name, events in traces.items():
+            archive.writestr(name, events)
+        if "trace.trace" in traces:
+            archive.writestr("trace.stacks", json.dumps(stacks))
 
 
 if __name__ == "__main__":
