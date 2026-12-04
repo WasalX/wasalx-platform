@@ -8,7 +8,7 @@ inputs:
     description: Destination for the Playwright browser installation.
     default: ""
   seed:
-    description: Save the verified archives on a main push.
+    description: Save the verified archives during scheduled main maintenance.
     default: "false"
 runs:
   using: composite
@@ -81,7 +81,7 @@ runs:
         echo "PLAYWRIGHT_BROWSERS_PATH=$browsers" >> "$GITHUB_ENV"
     - if: >-
         inputs.seed == 'true' && steps.chromium-cache.outputs.cache-hit != 'true' &&
-        github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
         github.repository == 'WasalX/wasalx-platform'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:

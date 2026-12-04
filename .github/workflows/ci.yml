@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '43 */6 * * *'
 
 permissions:
   contents: read
@@ -242,7 +244,7 @@ jobs:
           fi
 
   workflow-lint:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && github.event_name != 'schedule'
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-validation' || format('non-pr-workflow-lint-{0}', github.run_id) }}
       queue: max
@@ -329,7 +331,7 @@ jobs:
   storybook:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' ||
+      ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' ||
       needs.changes.result != 'success' || needs.changes.outputs.storybook != 'false') }}
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-storybook' || format('non-pr-storybook-{0}', github.run_id) }}
@@ -713,7 +715,7 @@ jobs:
     steps: *check-steps
 
   seed-caches:
-    if: &main-cache-seed github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
+    if: &main-maintenance github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     # A cache seed failure must leave a successful publication usable.
     continue-on-error: true
     runs-on: ubuntu-24.04
@@ -800,7 +802,7 @@ jobs:
           seed: 'true'
 
   seed-zammad-cache:
-    if: *main-cache-seed
+    if: *main-maintenance
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -913,7 +915,7 @@ jobs:
   portal-browser-build:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
       needs.changes.result != 'success' || needs.changes.outputs.integration != 'false' ||
       needs.changes.outputs.application-e2e != 'false') }}
     concurrency:
@@ -1136,7 +1138,7 @@ jobs:
   keycloak-identity:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' && (github.event_name != 'pull_request' ||
       needs.changes.result != 'success' || needs.changes.outputs.keycloak-identity != 'false') }}
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-keycloak-identity' || format('non-pr-keycloak-identity-{0}', github.run_id) }}
@@ -1365,12 +1367,12 @@ jobs:
   zammad-compatibility:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' ||
+      ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' ||
       needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}
     uses: ./.github/workflows/zammad-compatibility.yml
 
   test-coverage:
-    if: *main-cache-seed
+    if: *main-maintenance
     name: Test coverage
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -1417,7 +1419,7 @@ jobs:
           retention-days: 7
 
   ci-gate:
-    if: always() && github.event_name != 'push'
+    if: always() && github.event_name != 'push' && github.event_name != 'schedule'
     needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, installer-portal, integration, portal-integration, application-e2e, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility]
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-results' || format('non-pr-ci-gate-{0}', github.run_id) }}

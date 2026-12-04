@@ -1259,7 +1259,7 @@ test("workflow lint requires verified tools, both embedded diagnostics, and clea
   const cache = job.steps.find(step => step.id === "workflow-tool-cache");
   const prepare = job.steps.find(step => step.name === "Prepare pinned workflow lint tools");
   const step = job.steps.find(step => step.name === "Lint workflows with actionlint");
-  assert.equal(job.if, "github.event_name != 'push'");
+  assert.equal(job.if, "github.event_name != 'push' && github.event_name != 'schedule'");
   assert.equal(job["continue-on-error"], undefined);
   assert.equal(step.if, undefined);
   assert.equal(step["continue-on-error"], undefined);
@@ -2653,7 +2653,7 @@ test("browser jobs share the pinned Chromium archive installer and only main see
   assert.equal(install.env.ARCHIVES, restore.with.path);
   assert.match(save.uses, /^actions\/cache\/save@[a-f0-9]{40}$/u);
   assert(save.if.includes(onMiss));
-  assert.match(save.if, /inputs\.seed == 'true'.*github\.event_name == 'push'.*github\.ref == 'refs\/heads\/main'.*github\.repository == 'WasalX\/wasalx-platform'/u);
+  assert.match(save.if, /inputs\.seed == 'true'.*github\.event_name == 'schedule'.*github\.ref == 'refs\/heads\/main'.*github\.repository == 'WasalX\/wasalx-platform'/u);
   assert.deepEqual(save.with, {
     path: restore.with.path, key: "${{ steps.chromium-cache.outputs.cache-primary-key }}",
   });
@@ -2731,13 +2731,17 @@ test("Chromium refuses wrong checksums before extracting cached or downloaded ar
   }
 });
 
-test("main pushes only publish, seed caches and report coverage", async () => {
-  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+test("main pushes publish and scheduled maintenance seeds caches and reports coverage", async () => {
+  const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
-  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache", "test-coverage"]);
+  assert.deepEqual(pushJobs, ["publish"]);
+  assert(on.schedule.length > 0);
+  const mainMaintenance = mainPush.replace("'push'", "'schedule'");
+  const maintenanceJobs = Object.keys(jobs).filter(id => jobs[id].if === mainMaintenance);
+  assert.deepEqual(maintenanceJobs.sort(), ["seed-caches", "seed-zammad-cache", "test-coverage"]);
   const coverage = jobs["test-coverage"];
-  assert.equal(coverage.if, mainPush);
+  assert.equal(coverage.if, mainMaintenance);
   assert(!jobs["ci-gate"].needs.includes("test-coverage"));
   assert(!jobs.publish.needs?.includes("test-coverage"));
   assert.deepEqual(coverage.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"))
@@ -2763,20 +2767,23 @@ test("main pushes only publish, seed caches and report coverage", async () => {
     "installer-portal": "needs.changes.outputs.installer-portal == 'true'",
   };
   for (const [id, job] of Object.entries(jobs)) {
-    if (pushJobs.includes(id)) continue;
-    assert.doesNotMatch(job.if, /github\.event_name == 'push'/u, id);
+    if (pushJobs.includes(id) || maintenanceJobs.includes(id)) continue;
+    assert.doesNotMatch(job.if, /github\.event_name == '(?:push|schedule)'/u, id);
+    if (job.if.includes("github.event_name != 'push'")) {
+      assert(job.if.includes("github.event_name != 'schedule'"), id);
+    }
     if (dependencyGuards[id]) assert(job.if.includes(dependencyGuards[id]), id);
     else assert.match(job.if, /github\.event_name (?:!= 'push'|== '(?:pull_request|merge_group|workflow_dispatch)')/u, id);
   }
 
   const seed = jobs["seed-caches"];
-  assert.equal(seed.if, mainPush);
+  assert.equal(seed.if, mainMaintenance);
   assert.equal(seed["continue-on-error"], true);
   assert.equal(seed.needs, undefined);
   assert.equal(jobs.publish.needs, undefined);
   assert(!jobs["ci-gate"].needs.includes("seed-caches"));
   const imageSeed = jobs["seed-zammad-cache"];
-  assert.equal(imageSeed.if, mainPush);
+  assert.equal(imageSeed.if, mainMaintenance);
   assert.equal(imageSeed["continue-on-error"], true);
   const zammadBuildLimit = jobs["pr-images"]["timeout-minutes"].match(/matrix\.image == 'zammad' && (\d+)/u)?.[1];
   assert(imageSeed["timeout-minutes"] > Number(zammadBuildLimit),
@@ -2793,7 +2800,7 @@ test("main pushes only publish, seed caches and report coverage", async () => {
   const restore = imageSteps.find(step => step.id === "layers");
   assert.match(restore.with.key, /'public\/fonts\/\*\*'/u);
   const save = imageSteps.find(step => step.uses?.startsWith("actions/cache/save@"));
-  assert.match(save.if, /inputs\.seed == 'true'.*github\.event_name == 'push'.*refs\/heads\/main/u);
+  assert.match(save.if, /inputs\.seed == 'true'.*github\.event_name == 'schedule'.*refs\/heads\/main/u);
   const build = imageSteps.find(step => step.name === "Build the full-profile Zammad image");
   assert.match(build.run, /--cache-from/u);
   assert.match(build.run, /--cache-to/u);
@@ -3089,7 +3096,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const branch = parse(await read(".github/workflows/branch-image.yml")).jobs;
   const { images, "pr-images": prImages, "pr-image-results": report, "ci-gate": gate, publish } = jobs;
-  assert.equal(gate.if, "always() && github.event_name != 'push'");
+  assert.equal(gate.if, "always() && github.event_name != 'push' && github.event_name != 'schedule'");
   assert(gate.needs.includes("images"));
   assert(gate.needs.includes("pr-images"));
   assert(!gate.needs.includes("pr-image-results"));
@@ -3115,7 +3122,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.match(restore.uses, /^actions\/cache\/restore@[a-f0-9]{40}$/u);
   assert.match(restore.with.key, /steps\.pin\.outputs\.version.*steps\.pin\.outputs\.sha256/u);
   assert.match(prepare.run, /prepare-buildx-cache\.sh --hosted --install/u);
-  assert.match(save.if, /github\.event_name == 'push'.*refs\/heads\/main/u);
+  assert.match(save.if, /github\.event_name == 'schedule'.*refs\/heads\/main/u);
   assert.deepEqual(save.with, {
     path: restore.with.path, key: "${{ steps.buildx-cache.outputs.cache-primary-key }}",
   });
@@ -3630,7 +3637,7 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   const compatibility = parse(await read(workflow));
   const job = jobs["zammad-compatibility"];
   assert.equal(job.needs, "changes");
-  assert.equal(job.if, "${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}");
+  assert.equal(job.if, "${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' || needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}");
   assert.equal(job.uses, `./${workflow}`);
   assert(jobs["ci-gate"].needs.includes("zammad-compatibility"));
   assert.equal(jobs["ci-gate"].steps[0].env.ZAMMAD_COMPATIBILITY, "${{ needs.zammad-compatibility.result }}");
