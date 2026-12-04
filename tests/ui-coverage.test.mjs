@@ -78,6 +78,7 @@ test("UI coverage maps tracked pages and attributable visits", () => {
 
 test("UI control inventory follows pages, layouts and shared components and counts attributable actions", () => {
   const source = {
+    "tsconfig.json": `{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }`,
     "app/layout.tsx": `export default function Layout({ children }) {
       return <><a href="/">Home</a>{children}</>;
     }`,
@@ -171,11 +172,14 @@ test("UI control inventory follows pages, layouts and shared components and coun
       });
     `,
     "tests/visual/storybook.spec.ts": `
-      test("shared editor", async ({ page }) => {
-        await page.goto("/iframe.html?" + new URLSearchParams({ id: "product-editor-example--default-state" }));
-        await page.getByTestId("notes").fill("sample");
-        await page.getByRole("switch", { name: "Enable routing" }).click();
-      });
+      for (const viewport of ["desktop", "phone"] as const) {
+        test("shared editor", async ({ page }) => {
+          if (viewport === "phone") await page.setViewportSize({ width: 390 });
+          await page.goto("/iframe.html?" + new URLSearchParams({ id: "product-editor-example--default-state" }));
+          await page.getByTestId("notes").fill("sample");
+          if (viewport === "desktop") await page.getByRole("switch", { name: "Enable routing" }).click();
+        });
+      }
     `,
   };
   const { controls, rows } = uiCoverage({
@@ -208,5 +212,5 @@ test("UI control inventory follows pages, layouts and shared components and coun
   assert.deepEqual(controlNames("agent", "phone"), [item + " Save"]);
   assert.deepEqual(controlNames("platform_operator", "phone"), ["/platform Save"]);
   assert.deepEqual(controlNames("visual_fixture", "desktop"), [item + " Enable routing", item + " Notes"]);
-  assert.deepEqual(controlNames("visual_fixture", "phone"), []);
+  assert.deepEqual(controlNames("visual_fixture", "phone"), [item + " Notes"]);
 });

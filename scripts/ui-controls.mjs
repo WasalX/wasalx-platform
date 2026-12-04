@@ -44,26 +44,33 @@ function attr(node, name) {
 }
 
 function moduleProgram(files, read) {
-  const sources = new Set(files.filter((file) => /^app\/.*\.[cm]?[jt]sx?$/u.test(file)));
-  const options = { allowJs: true, jsx: ts.JsxEmit.Preserve, noLib: true, types: [] };
+  const sources = new Set(files.filter((file) => /^app\/.*\.[cm]?[jt]sx?$/u.test(file)).map((file) => "/" + file));
+  const directories = new Set(["/"]);
+  for (const file of sources) {
+    for (let dir = posix.dirname(file); !directories.has(dir); dir = posix.dirname(dir)) directories.add(dir);
+  }
+  const { config } = ts.parseConfigFileTextToJson("tsconfig.json", read("tsconfig.json") ?? "{}");
+  const options = {
+    allowJs: true,
+    jsx: ts.JsxEmit.Preserve,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    noLib: true,
+    types: [],
+    baseUrl: "/",
+    paths: config?.compilerOptions?.paths,
+  };
+  const readFile = (file) => sources.has(file) ? read(file.slice(1)) : undefined;
   return ts.createProgram([...sources], options, {
     ...ts.createCompilerHost(options),
     getCurrentDirectory: () => "/",
     getSourceFile: (file, version) => sources.has(file)
-      ? ts.createSourceFile(file, read(file), version, true)
+      ? ts.createSourceFile(file, readFile(file), version, true)
       : undefined,
-    resolveModuleNames(names, file) {
-      return names.map((name) => {
-        const base = name.startsWith(".") ? posix.join(posix.dirname(file), name)
-          : name.startsWith("@/app/") ? name.slice(2) : "";
-        if (!base) return undefined;
-        const extensions = [".ts", ".tsx", ".js", ".jsx", ".mjs"];
-        const path = [base, ...extensions.flatMap((suffix) => [
-          base + suffix, posix.join(base, "index" + suffix),
-        ])].find((candidate) => sources.has(candidate));
-        return path && { resolvedFileName: path, extension: posix.extname(path) };
-      });
-    },
+    directoryExists: (directory) => directories.has(directory),
+    fileExists: (file) => sources.has(file),
+    realpath: (file) => file,
+    readFile,
   });
 }
 
@@ -132,7 +139,7 @@ function controlDetails(node, tag, role, labels, messages) {
   const name = label.length && labelledBy ? label : ariaLabel.length ? ariaLabel
     : label.length ? label : text.length ? text : textOf(attribute(node, "value")?.initializer);
   return {
-    source: `${file.fileName}:${line + 1}:${character + 1}`,
+    source: `${file.fileName.slice(1)}:${line + 1}:${character + 1}`,
     tag, role, id, testId, title, placeholder, name, text, labels: label.concat(ariaLabel),
     attrs: new Map(opening(node).attributes.properties.flatMap((entry) => {
       if (!ts.isJsxAttribute(entry)) return [];
@@ -220,7 +227,7 @@ export function controlInventory({ files, read, pageRoute, messages }) {
     if (!symbol) continue;
     const exports = checker.getExportsOfModule(symbol);
     const roots = declarations(exports.find(({ name }) => name === "default"));
-    const file = source.fileName;
+    const file = source.fileName.slice(1);
     const route = pageRoute(file);
     if (route) pages.push({ file, route, roots });
     if (/\/layout\.[jt]sx?$/u.test(file)) layouts.set(posix.dirname(file), roots);

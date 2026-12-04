@@ -163,12 +163,12 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
   const active = new Set();
 
   const pageName = (name, bindings) => bindings.get("@page:" + name) ?? name;
-  function visit(node, bindings, viewport, pages) {
+  function visit(node, bindings, state) {
     if (ts.isBlock(node) || ts.isSourceFile(node)) {
       const scope = new Map(bindings);
       for (const statement of node.statements) {
         if (ts.isReturnStatement(statement)) {
-          if (statement.expression) visit(statement.expression, scope, viewport, pages);
+          if (statement.expression) visit(statement.expression, scope, state);
           return;
         }
         if (
@@ -186,12 +186,8 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
               value(call.arguments[0], scope) !== false)
           )
             return;
-          if (propertyAccess(call, "setViewportSize"))
-            viewport = project.viewports.get(
-              value(property(call.arguments[0], "width"), scope),
-            );
         }
-        visit(statement, scope, viewport, pages);
+        visit(statement, scope, state);
       }
       return;
     }
@@ -199,7 +195,7 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
       const result = value(node.initializer, bindings) ?? controlLocator(node.initializer, bindings, value);
       bind(bindings, node.name, result);
       if (node.initializer && !ts.isArrowFunction(node.initializer))
-        visit(node.initializer, bindings, viewport, pages);
+        visit(node.initializer, bindings, state);
       return;
     }
     if (ts.isIfStatement(node)) {
@@ -208,7 +204,7 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
         condition === true
           ? node.thenStatement
           : condition === false && node.elseStatement;
-      if (branch) visit(branch, new Map(bindings), viewport, pages);
+      if (branch) visit(branch, new Map(bindings), state);
       return;
     }
     if (ts.isForOfStatement(node)) {
@@ -217,21 +213,23 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
       for (const item of Array.isArray(items) ? items : [undefined]) {
         const scope = new Map(bindings);
         if (name) bind(scope, name, item);
-        visit(node.statement, scope, viewport, pages);
+        visit(node.statement, scope, state);
       }
       return;
     }
     if (ts.isFunctionDeclaration(node) || ts.isImportDeclaration(node)) return;
     if (ts.isCallExpression(node)) {
+      if (propertyAccess(node, "setViewportSize"))
+        state.viewport = project.viewports.get(value(property(node.arguments[0], "width"), bindings));
       if (propertyAccess(node, "goto") || propertyAccess(node, "waitForURL")) {
         const target = navigation(value(node.arguments[0], bindings));
         const page = pageName(node.expression.expression.getText(), bindings);
-        pages.set(page, target);
-        if (target && viewport) record(viewport, target);
+        state.pages.set(page, target);
+        if (target && state.viewport) record(state.viewport, target);
       }
       const action = exercisedControl(node, bindings, value);
-      const targetPage = action && pages.get(pageName(action.origin, bindings));
-      if (targetPage && viewport) record(viewport, targetPage, action);
+      const targetPage = action && state.pages.get(pageName(action.origin, bindings));
+      if (targetPage && state.viewport) record(state.viewport, targetPage, action);
       let target = node.expression;
       if (ts.isConditionalExpression(unwrap(target))) {
         target = unwrap(target);
@@ -240,14 +238,14 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
         target = enabled ? target.whenTrue : target.whenFalse;
       }
       const name = target.getText();
-      if (["test.skip", "test.fixme", "test.fail"].includes(name)) return;
+      if (/^test(?:\.describe)?\.(?:skip|fixme|fail)$/u.test(name)) return;
       if (name === "test") {
         const tag = value(property(node.arguments[1], "tag"), bindings);
         const tags = [value(node.arguments[0], bindings), tag].flat().join(" ");
         if (project.exclude.test(tags)) return;
         const callback = node.arguments.at(-1);
         if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)))
-          visit(callback.body, new Map(bindings), viewport, new Map(pages));
+          visit(callback.body, new Map(bindings), { viewport: state.viewport, pages: new Map(state.pages) });
         return;
       }
       const source = sources.get(node.getSourceFile().fileName);
@@ -262,11 +260,11 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
             context.set("@page:" + parameter.name.text, pageName(argument.text, bindings));
         }
         active.add(helper);
-        visit(helper.body, context, viewport, pages);
+        visit(helper.body, context, state);
         active.delete(helper);
       }
     }
-    ts.forEachChild(node, (child) => visit(child, bindings, viewport, pages));
+    ts.forEachChild(node, (child) => visit(child, bindings, state));
   }
 
   const bindings = new Map([
@@ -274,6 +272,7 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
     ["process.env.WASALX_E2E_LOCALE", locale],
     ["testInfo.project.name", project.name],
     ["@messages", messages],
+    ["supportedLocales", Object.keys(messages)],
     ["en", messages.en],
     ["ar", messages.ar],
     ["process.env.WASALX_E2E_PLATFORM_URL", project.platformUrl],
@@ -281,7 +280,7 @@ function collectEvidence(sources, file, project, role, locale, messages, record)
   if (project.platformUrl) {
     bindings.set("origin", "");
   }
-  visit(sources.get(file).ast, bindings, project.viewport, new Map());
+  visit(sources.get(file).ast, bindings, { viewport: project.viewport, pages: new Map() });
 }
 
 export function uiCoverage({ files, read, messages = { en: englishMessages, ar: arabicMessages } }) {
