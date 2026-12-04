@@ -19,14 +19,14 @@ cat >"$scratch/corepack" <<'BASH'
 #!/usr/bin/env bash
 if [[ "$1" == install && -n "$MANAGER_FAILURE" ]]; then
   printf '%s\n' 'raw registry fixture diagnostic' >&2
-  printf '%s\n' 'Error: Cannot find matching keyid: registry-fixture-detail' >&2
-  printf '%s\n' "::warning::untrusted fixture annotation" >&2
+  printf '%s\n' "$MANAGER_DIAGNOSTIC" >&2
+  printf '%s\n' '::warning::untrusted fixture annotation' >&2
   exit "$MANAGER_FAILURE"
 fi
 BASH
 cat >"$scratch/pnpm" <<'BASH'
 #!/usr/bin/env bash
-[[ "$*" == 'store path --silent' ]] || exit 1
+[[ "$*" == 'store path --silent' && "$COREPACK_ENABLE_NETWORK" == 0 ]] || exit 1
 if [[ "${STORE_HAS_NUL:-}" == 1 ]]; then
   printf '%s\000\n' "$STORE_OUTPUT"
   exit 0
@@ -44,18 +44,27 @@ grep -Fxq "store=$store" "$GITHUB_OUTPUT"
 printf 'Usable manager published the store output.\n'
 
 failed=0
-export GITHUB_OUTPUT="$scratch/unavailable-output" MANAGER_FAILURE=42
-status=0
-bash -e -o pipefail -c "$step" >"$scratch/unavailable-log" 2>&1 || status=$?
-if [[ "$status" != 42 || -e "$GITHUB_OUTPUT" ]] ||
-  ! grep -Fxq '::error::Could not install the pinned manager (exit 42)' "$scratch/unavailable-log" ||
-  ! grep -Fq 'Corepack could not match the registry signing key' "$scratch/unavailable-log" ||
-  grep -Eq 'raw registry fixture diagnostic|registry-fixture-detail|untrusted fixture annotation' "$scratch/unavailable-log"; then
-  printf '::error::Unavailable manager failed the redacted stderr contract (exit %s).\n' "$status"
-  failed=1
-else
-  printf 'Unavailable manager reported the signing failure without exposing stderr details or publishing cache outputs.\n'
-fi
+for problem in signing connection; do
+  if [[ "$problem" == signing ]]; then
+    export MANAGER_DIAGNOSTIC='Error: Cannot find matching keyid: registry-fixture-detail'
+    diagnostic='Corepack could not match the registry signing key'
+  else
+    export MANAGER_DIAGNOSTIC='Error: connect ETIMEDOUT registry-fixture-detail'
+    diagnostic='Registry connection failed'
+  fi
+  export GITHUB_OUTPUT="$scratch/$problem-output" MANAGER_FAILURE=42
+  status=0
+  bash -e -o pipefail -c "$step" >"$scratch/unavailable-log" 2>&1 || status=$?
+  if [[ "$status" != 42 || -e "$GITHUB_OUTPUT" ]] ||
+    ! grep -Fxq '::error::Could not install the pinned manager (exit 42)' "$scratch/unavailable-log" ||
+    ! grep -Fxq "pnpm bootstrap stderr: $diagnostic" "$scratch/unavailable-log" ||
+    grep -Eq 'raw registry fixture diagnostic|registry-fixture-detail|untrusted fixture annotation' "$scratch/unavailable-log"; then
+    printf '::error::Manager %s failure failed the redacted stderr contract (exit %s).\n' "$problem" "$status"
+    failed=1
+  else
+    printf 'The bootstrap reported a %s failure and withheld registry details and cache outputs.\n' "$problem"
+  fi
+done
 
 export MANAGER_FAILURE=""
 for caller in cache comparison; do
@@ -117,8 +126,8 @@ corepack() {
 timeout() {
   [[ "$1" == --kill-after=2s ]] || return 99
   case "$2 $3 $4" in
-    '5s corepack enable' | '20s corepack install' | '5s pnpm --version') ;;
-    *) return 99 ;;
+  '5s corepack enable' | '20s corepack install' | '5s pnpm --version') ;;
+  *) return 99 ;;
   esac
   if [[ "$4" == "$STALLED_PHASE" ]]; then return 124; fi
   shift 2
@@ -126,7 +135,7 @@ timeout() {
 }
 pnpm() {
   [[ "$*" == --version && "${COREPACK_ENABLE_NETWORK:-}" == 0 ]] || return 98
-  node -p 'require(process.env.PIN_MANIFEST).packageManager.slice(5)'
+  node -p 'require(process.env.PIN_MANIFEST).packageManager.slice(5).split("+", 1)[0]'
 }
 export -f corepack timeout pnpm
 export BOOTSTRAP_TRACE="$scratch/image-trace" PIN_MANIFEST="$PWD/package.json"
@@ -135,21 +144,32 @@ for dockerfile in Dockerfile.{connector-worker,control-api,identity-policy-activ
   bootstrap=$(ruby -e '
     dockerfile = File.read(ARGV.fetch(0))
     step = dockerfile[/^RUN <<\x27PNPM\x27\n(.*?)^PNPM$/m, 1] ||
-           dockerfile[/^RUN ((?:corepack enable|echo \x27pnpm bootstrap: enable Corepack shims\x27)(?:[^\n]*\\\n)*[^\n]*)$/, 1]
+           dockerfile.gsub(/\\\n[ \t]*/, " ")[/^RUN (.*\bcorepack (?:enable|prepare|install)\b.*)$/, 1]
     abort "Missing pnpm bootstrap RUN" unless step
     puts step.gsub(%r{/tmp/(?:wasalx|zammad)-package\.json}, ENV.fetch("PIN_MANIFEST"))
   ' "$dockerfile")
-  for phase in enable install; do
+  phases=(enable install)
+  if [[ "$dockerfile" == Dockerfile.workspace-configurator || "$dockerfile" == infra/docker/Dockerfile.zammad ]]; then
+    phases+=(--version)
+  fi
+  for phase in "${phases[@]}"; do
     : >"$BOOTSTRAP_TRACE"
     status=0
     STALLED_PHASE=$phase bash -e -o pipefail -c "$bootstrap" >"$scratch/image-log" 2>&1 || status=$?
-    expected='corepack enable'
-    diagnostic='enable Corepack shims'
-    if [[ "$phase" == enable ]]; then
+    case "$phase" in
+    enable)
       expected=""
-    else
+      diagnostic='enable Corepack shims'
+      ;;
+    install)
+      expected='corepack enable'
       diagnostic='install the pinned manager'
-    fi
+      ;;
+    --version)
+      expected=$'corepack enable\ncorepack install'
+      diagnostic='verify the installed manager'
+      ;;
+    esac
     if [[ "$status" == 124 && "$(cat "$BOOTSTRAP_TRACE")" == "$expected" ]] &&
       grep -Fq "pnpm bootstrap: $diagnostic" "$scratch/image-log"; then
       printf '%s stopped during the bounded %s phase.\n' "$dockerfile" "$phase"
@@ -158,6 +178,10 @@ for dockerfile in Dockerfile.{connector-worker,control-api,identity-policy-activ
       failed=1
     fi
   done
+  if ! grep -Eq '^ENV .*COREPACK_ENABLE_NETWORK=0$' "$dockerfile"; then
+    printf '::error::%s allows Corepack downloads after the bootstrap.\n' "$dockerfile"
+    failed=1
+  fi
 done
 
 exit "$failed"
