@@ -233,6 +233,30 @@ test("one-shot liveness rejects a missing or dead PID 1", () => {
   }
 });
 
+test("Zammad scheduler health recognizes the Bundler process title", () => {
+  const [mode, command] = model().services["zammad-scheduler"].healthcheck.test;
+  assert.equal(mode, "CMD-SHELL");
+  const fromStdin = command
+    .replaceAll("$$", "$")
+    .replace(" /proc/[0-9]*/cmdline", "");
+  for (const [cmdline, expected] of [
+    ["script/background-worker.rb start\0", 0],
+    ["/opt/zammad/script/background-worker.rb start\0", 0],
+    ["ruby\0script/background-worker.rb\0start\0", 0],
+    ["ruby\0script/background-worker.rb.bak\0start\0", 1],
+    ["script/background-worker.rb start-other\0", 1],
+    ["/bin/bash\0/opt/zammad/bin/docker-entrypoint\0zammad-scheduler\0", 1],
+    [`/bin/sh\0-c\0${command}\0`, 1],
+  ]) {
+    const result = spawnSync("/bin/sh", ["-c", fromStdin], {
+      input: cmdline,
+      timeout: 1000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, JSON.stringify(cmdline));
+  }
+});
+
 test("shared Compose files require no DEV-only setting", () => {
   for (const file of ["compose.yaml", "compose.full.yaml"])
     assert.deepEqual(
