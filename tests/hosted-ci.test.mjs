@@ -805,6 +805,9 @@ test("the nightly guard only skips for a recent successful full main run", async
   const failedDispatch = { ...newerDispatch, conclusion: "failure" };
   const cancelledDispatch = { ...newerDispatch, conclusion: "cancelled" };
   const failedInstall = { ...installed, conclusion: "failure" };
+  const inProgress = { ...newerDispatch, status: "in_progress", conclusion: null };
+  const rerun = { ...inProgress, run_attempt: 2 };
+  const runningInstall = { ...installed, status: "in_progress", conclusion: null, completed_at: null };
   const fixture = String.raw`
 date() { printf '%s\n' "$NOW"; }
 sleep() { [[ "$*" == 1 ]]; }
@@ -829,7 +832,13 @@ timeout() {
       ["cancelled full nightly", [{ ...recent, conclusion: "cancelled" }], fullNightly, "", 2],
       ["skipped full nightly", [{ ...recent, conclusion: "skipped" }],
         [{ ...installed, conclusion: "skipped" }], "", 2],
-      ["in-progress full nightly", [{ ...recent, status: "in_progress", conclusion: null }], fullNightly, "", 1],
+      ["in-progress run with a failed installer supersedes an older success",
+        [inProgress, recent], fullNightly, "", 3, [admitted, failedInstall]],
+      ["in-progress installer is considered and leaves an older success eligible",
+        [inProgress, recent], fullNightly, "skip", 3, [admitted, runningInstall]],
+      ["earlier attempt failure is visible while a re-run is in progress",
+        [rerun, recent], fullNightly, "", 3, [admitted, { ...failedInstall, run_attempt: 1 },
+          { ...runningInstall, run_attempt: 2 }]],
       ["newer failed full dispatch supersedes an older success", [failedDispatch, recent], fullNightly, "", 2,
         [admitted, failedInstall]],
       ["newer dispatch cancelled after installer failure supersedes an older success",
