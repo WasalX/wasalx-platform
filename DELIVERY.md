@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard v1.29.45.
+Follows engineering standard v1.29.49.
 
 WasalX Delivery owns this document, releases, deploys, rollback, and alerts. See [Test policy](#test-policy) for QA and CI ownership.
 
@@ -64,6 +64,68 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 - The installer portal job retains a four-minute cold-archive floor. The cold archive estimate is 167 seconds, combining 133 seconds to the Vinext build banner in the timed-out merge-group run and a 34-second p95 from that banner to completion in five successful cold merge-group builds on the same Vite version. The usual 25 percent margin rounds up to four minutes. [CI timing sample](.github/ci-timings.json) · [Timed-out job](https://github.com/WasalX/wasalx-platform/actions/runs/46732854609/job/142948886319)
 - Artifact downloads in every workflow use the measured step p95 plus 25 percent, rounded up to at least one minute. A failed download gets one retry with the same limit. A second failure fails the job. The job cap also covers both attempts plus the measured p95 of the rest of the job. The [CI timing sample](.github/ci-timings.json) records the measurements.
 - The [workflow lint job](.github/workflows/ci.yml) restores the main-push cache for the pinned actionlint and ShellCheck archives and Pyflakes wheel. It verifies SHA-256 on hits and downloads, then checks all three tool versions. Lint and infrastructure validation restore the main-push cache for pinned infrastructure tools and verify their SHA-256 before use. Image checks and Zammad compatibility also restore and verify the pinned Buildx binary before creating their builders. These versioned asset downloads run on cache misses with bounded network retries and backoff. Workflow lint and infrastructure validation bound tool preparation within their job limits. Workflow lint uses the pinned actionlint fork for GitHub's `concurrency.queue` syntax while [upstream support](https://github.com/rhysd/actionlint/issues/657) is pending. On each qualification run, a negative fixture verifies that actionlint reports both a ShellCheck finding in an embedded shell `run` step and a Pyflakes finding in an embedded Python `run` step. The job then requires zero findings across all workflows. ShellCheck covers supported shell `run` steps and Pyflakes covers `run` steps with the Python shell. Scripts invoked by a step and Python inside shell heredocs are outside this coverage. `ci-gate` requires the job to pass.
+
+### CI/CD tiers
+
+Each row gives a job's destination in the [three-tier migration](https://github.com/WasalX/wasalx-platform/issues/1134). Existing triggers and requirements continue during the transition. Tier 1 governs PR admission, Tier 2 checks and builds main, and Tier 3 qualifies main for promotion. Jobs that prepare or consume promotion evidence are listed alongside their tier.
+
+| Workflow | Job | Tier | Why |
+| --- | --- | --- | --- |
+| [CI](.github/workflows/ci.yml) | `changes` | 1 | Selects affected checks and guards applied migrations. |
+| CI | `workflow-lint` | 1 | Rejects invalid workflow changes before merge. |
+| CI | `storybook` | 3 | Runs Chromium accessibility, RTL and visual journeys. |
+| CI | `privacy` | 1 | Enforces the privacy result before admission. |
+| CI | `dependency-review` | 1 | Reviews dependency changes against the PR base. |
+| CI | `dev-install-dryrun` | 3 | Exercises the installer in a disposable container. |
+| CI | `typescript-comparison` | 1 | Compares diagnostics and service output for affected PRs. |
+| CI | `checks` | 1 | Runs source checks and the affected unit shards. |
+| CI | `full-unit` | 3 | Runs the complete unit inventory. |
+| CI | `seed-caches` | 2 | Warms shared tool and build caches from main. |
+| CI | `seed-zammad-cache` | 2 | Warms image layers from the canonical Zammad source. |
+| CI | `integration` | 3 | Runs all PostgreSQL suites across four shards. |
+| CI | `portal-browser-build` | 3 | Builds the portal artifact used by browser jobs. |
+| CI | `portal-integration` | 3 | Exercises the built portal, signed sessions and platform flows. |
+| CI | `application-e2e` | 3 | Covers operator journeys across Chromium roles and locales. |
+| CI | `platform-operator-e2e` | 3 | Covers platform operator journeys in both locales. |
+| CI | `keycloak-identity` | 3 | Exercises Keycloak sign-in, recovery and MFA in a browser. |
+| CI | `integration-coverage` | 3 | Verifies all PostgreSQL scenarios ran across the shards. |
+| CI | `infra-validate` | 1 | Validates affected Compose, Helm and OpenTofu configuration. |
+| CI | `images` | 3 | Builds the full image matrix and rehearses Foundation upgrades. |
+| CI | `pr-images` | 1 | Checks the affected image build before admission. |
+| CI | `pr-image-results` | 1 | Reports the result of affected PR image builds. |
+| CI | `installer-portal` | 3 | Exercises the portal build from the installer archive. |
+| CI | `publish` | 2 | Publishes candidate image digests for main. |
+| CI | `zammad-compatibility` | 3 | Qualifies the pinned Zammad image and add-on together. |
+| CI | `test-coverage` | 2 | Reports source and UI coverage from main. |
+| CI | `ci-gate` | 1 | Requires successful selected checks and any applicable verdict. |
+| [Branch image](.github/workflows/branch-image.yml) | `queue` | 2 | Binds main publication to the exact admitted tree during migration. |
+| Branch image | `publish` | 2 | Builds, inspects and signs the main image matrix. |
+| Branch image | `manifest` | 2 | Records the published image digests for promotion. |
+| [ClamAV runtime](.github/workflows/clamav-runtime.yml) | `clamav-runtime` | 3 | Rehearses scanner startup and refresh against a disposable mirror. |
+| [CodeQL](.github/workflows/codeql.yml) | `analyze` | 3 | Scans Actions, Java/Kotlin, JavaScript/TypeScript, Python and Ruby. |
+| [Deploy](.github/workflows/deploy.yml) | `record` | 3 | Records the promotion gate and deploy evidence. |
+| Deploy | `record-dev-receipt` | 3 | Binds the DEV receipt to its deployed revision and image digests. |
+| [Main image aliases](.github/workflows/main-image-aliases.yml) | `aliases` | 2 | Advances registry aliases from verified main publication. |
+| [Mirror images](.github/workflows/mirror-images.yml) | `mirror` | 2 | Prepares pinned upstream objects used by main builds and installers. |
+| [Nightly install](.github/workflows/nightly-install.yml) | `nightly-guard` | 3 | Admits the previous installer cadence during the transition. |
+| Nightly install | `zammad-compatibility` | 3 | Runs compatibility in the installer lane. |
+| Nightly install | `docker-smoke` | 3 | Validates the live disposable Docker stack. |
+| Nightly install | `frozen-disk-qemu` | 3 | Rehearses immutable disk handling in QEMU. |
+| Nightly install | `nightly-install` | 3 | Rehearses installation and recreation using published artifacts. |
+| [Privacy](.github/workflows/privacy.yml) | `privacy-scan` | 1 | Screens PRs and keeps independent coverage for repository events. |
+| [Release](.github/workflows/release.yml) | `stg` | 3 | Verifies candidate provenance for staging promotion. |
+| Release | `stable-preflight` | 3 | Resolves and verifies the release candidate for stable promotion. |
+| Release | `prod` | 3 | Applies the approved stable promotion gate. |
+| [Zammad compatibility](.github/workflows/zammad-compatibility.yml) | `compatibility` | 3 | Runs the browser and Rails upgrade and restore matrix. |
+| Zammad compatibility | `source-checks` | 3 | Runs the image contracts and pinned add-on sidebar harness. |
+
+The [CI timing sample](.github/ci-timings.json) records PR feedback p95 at 23.4 minutes, above the two-minute target.
+
+### Red main runbook
+
+1. Delivery captures the failing job, test and SHA. Bisect from the last green run to the failing SHA, including commits whose Tier 2 runs were superseded.
+2. Open a revert PR for the breaking commit and use the Tier 1 gate. Aim to land the revert within 15 minutes.
+3. File a Bug for the owning lead with the failing test and run link. Verify the affected tier goes green on the reverted main revision, then land the forward fix with regression coverage. No quarantine, known-failure entry or retry of the unchanged failure.
 
 ### Source checks
 
@@ -225,6 +287,7 @@ WasalX Delivery records deviations. A deviation that relaxes a rule protecting s
 
 | Rule | Reason | Review date |
 | --- | --- | --- |
+| Protected merge: GitHub merge queue | The existing queue is the approved transition while WasalX lands and verifies all three tiers, including PR privacy coverage. Delivery removes it through a reviewed settings change with readback in [step 6 of #1134](https://github.com/WasalX/wasalx-platform/issues/1134). | #1134 step 6 |
 | CI/CD: CI privacy check on every push and in the queue | Hosted CI uses generic public patterns. The full deny list and commit identity checks stay in the private pre-push check. | 2026-12-14 |
 | CI/CD and Project definition files: Measure job durations and cap timeouts from p95 | The [timing sample](.github/ci-timings.json) covers every CI job, including the main image publication matrix. Increases add 25 percent to the greater of the measured p95 and the slowest verified success, with the old limit included for a verified cut-off. The p95-based limits cut off normal runs during the period of slow runner pickup. [Runner pickup #952](https://github.com/WasalX/wasalx-platform/issues/952) and [Job limits #1019](https://github.com/WasalX/wasalx-platform/issues/1019). Portal integration records separate successful job durations for both matrix legs and uses the slower leg's measured p95. The review gate bounds each GitHub API read, including one retry with backoff, inside the verifier's existing deadline. The Lint cap covers lockfile cache misses and slow shared dependency setup. The DEV dry-run cap covers registry retries and measured sandbox work. Job caps reserve both artifact download attempts where needed. Zammad build jobs retain a separate cold-build allowance based on the 7.2.3 upgrade. Zammad publication has its own cap based on the measured main-push jobs. | 2026-12-11 |
 | CI/CD: Local pre-commit and pre-push hooks | The private Git hook runs the deny check. Hosted CI runs the [source checks](#source-checks) until the hook runs the applicable fast checks using the same rules and file selection. | 2026-12-14 |
