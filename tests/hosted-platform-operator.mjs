@@ -74,7 +74,7 @@ async function verifyWorkerModeReplay(request, portalOrigin, csrfToken, admin) {
 async function runRegisteredCases(locale, env, scratch) {
   const args = [
     "node_modules/@playwright/test/cli.js", "test", "--config", "playwright.application.config.ts",
-    "--reporter=json", "--trace", "off", "--output", join(scratch, "results"),
+    "--reporter=json", "--output", env.WASALX_E2E_OPERATOR_RESULTS ?? join(scratch, "results"),
   ];
   for (const project of projects) args.push("--project", project);
   const execution = await promisify(execFile)(process.execPath, args, {
@@ -104,7 +104,7 @@ async function runRegisteredCases(locale, env, scratch) {
       if (test.expectedStatus === "passed" && test.results.length === 1 && first?.status === "passed") passed++;
       const status = first?.status ?? "unreported";
       const message = first?.error?.message ?? "";
-      const action = /\b(locator\.(?:click|fill|selectOption|setInputFiles|check)|page\.(?:goto|evaluate|reload)|expect\.(?:poll|toBeVisible|toHaveCount|toBeDisabled|toEqual))\b/u.exec(message)?.[0];
+      const action = /\b(locator\.(?:click|fill|selectOption|setInputFiles|check)|page\.(?:goto|evaluate|reload)|expect(?:\(locator\))?\.(?:poll|toBeVisible|toHaveCount|toBeDisabled|toEqual))\b/u.exec(message)?.[0];
       const stackLine = /\/tests\/e2e\/[a-z0-9-]+\.spec\.ts:(\d+):\d+/u.exec(first?.error?.stack ?? "")?.[1];
       const line = first?.error?.location?.line ?? (stackLine ? Number(stackLine) : undefined);
       console.log(JSON.stringify({ locale, case: key, specLine: spec.line, assertionLine: line,
