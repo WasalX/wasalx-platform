@@ -374,7 +374,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   assert.deepEqual({ missing, stale, invalid }, { missing: [], stale: [], invalid: [] });
 });
 
-test("CI job timeouts are covered by the measured limits", async () => {
+test("CI job timeouts are covered by the measured limits", async (t) => {
   const workflowDir = ".github/workflows";
   const workflow = workflowDir + "/ci.yml";
   const { jobs } = parse(await read(workflow));
@@ -394,6 +394,7 @@ test("CI job timeouts are covered by the measured limits", async () => {
     checks: jobs.checks.strategy.matrix.include.map(({ name }) => name),
     "full-unit": jobs["full-unit"].strategy.matrix.include.map(({ name }) => name),
     integration: jobs.integration.strategy.matrix.shard.map(String),
+    "portal-integration": jobs["portal-integration"].strategy.matrix.suite,
     "application-e2e": timedApplicationSuites.flatMap(({ roles, owner_part, shard }) =>
       locale.map(language => [language, roles, owner_part, shard && "shard " + shard + "/3"]
         .filter(Boolean).join(", "))),
@@ -417,12 +418,41 @@ test("CI job timeouts are covered by the measured limits", async () => {
     assert(first >= timing.first_run && last <= timing.last_run, id);
     assert(runs <= timing.runs, id);
   };
+  const preSplitPortalTiming = { runs: 126, first_run: 46132757022, last_run: 46280660875, p95_minutes: 2.6167 };
   const matrixP95 = (record, legs, id) => {
-    assert.deepEqual(Object.keys(record.legs).sort(), [...legs].sort(), id);
+    if (id === "portal-integration" && !Object.hasOwn(record, "legs")) {
+      assert.deepEqual(record, preSplitPortalTiming, "Only the archived unsplit portal timing sample may omit matrix legs");
+      return;
+    }
+    assert.deepEqual(Object.keys(record.legs ?? {}).sort(), [...legs].sort(), id + " requires all measured matrix legs");
+    if (id === "portal-integration") {
+      const jobIds = new Set();
+      for (const leg of legs) {
+        const { samples } = record.legs[leg];
+        assert(Array.isArray(samples), id + "/" + leg + " requires job observations");
+        const runs = new Set();
+        for (const { run, job, seconds } of samples) {
+          assert(Number.isSafeInteger(run) && run >= record.first_run && run <= record.last_run && !runs.has(run),
+            id + "/" + leg + " requires each observed run once");
+          assert(Number.isSafeInteger(job) && job > 0 && !jobIds.has(job) && Number.isSafeInteger(seconds) && seconds > 0,
+            id + "/" + leg + " requires distinct observed job durations");
+          jobIds.add(job);
+          runs.add(run);
+        }
+      }
+    }
     const p95 = Math.max(...legs.map(leg => measuredP95(record.legs[leg], id + "/" + leg)));
     assert.equal(record.p95_minutes, p95, id);
     return p95;
   };
+  await t.test("the portal timeout sample rejects later aggregate-only and incomplete matrix measurements", () => {
+    const id = "portal-integration";
+    const legs = matrixLegs[id];
+    const later = { ...preSplitPortalTiming, last_run: preSplitPortalTiming.last_run + 1 };
+    assert.throws(() => matrixP95(later, legs, id), /Only the archived unsplit portal timing sample/u);
+    assert.throws(() => matrixP95({ ...later, legs: { tenant: {} } }, legs, id), /requires all measured matrix legs/u);
+    assert.throws(() => matrixP95({ ...later, legs: { tenant: {}, platform: {} } }, legs, id), /requires job observations/u);
+  });
   const downloads = timing.artifact_downloads;
   for (const [id, sample] of Object.entries(downloads.steps)) {
     const seconds = Object.values(sample.samples_seconds).flat().sort((a, b) => a - b);
@@ -1401,7 +1431,7 @@ test("local Docker smoke stages configurator inputs from the working tree", asyn
   assert.equal(await readFile(join(context, "new source"), "utf8"), "untracked");
 });
 
-test("CI gates integration and infrastructure and runs portal integration files serially", async () => {
+test("CI gates integration and infrastructure and isolates the signed portal suites", async () => {
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const { integration, "integration-coverage": coverage, "portal-integration": portal,
     "ci-gate": gate, "dev-install-dryrun": dryrun } = jobs;
@@ -1413,6 +1443,9 @@ test("CI gates integration and infrastructure and runs portal integration files 
   assert.deepEqual(portal.needs, ["changes", "portal-browser-build"]);
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
   assert.match(portal.if, /needs\.changes\.outputs\.integration != 'false'/u);
+  assert.deepEqual(portal.strategy, { "fail-fast": false, matrix: { suite: ["tenant", "platform"] } });
+  assert.equal(portal["timeout-minutes"], 5);
+  assert.equal(portal["continue-on-error"], undefined);
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, { "fail-fast": false, matrix: { shard: [1, 2, 3, 4] } });
   assert.match(integration.services.postgres.options, /--tmpfs /u);
@@ -1432,13 +1465,28 @@ test("CI gates integration and infrastructure and runs portal integration files 
   const shardStep = jobs.checks.steps.find(step => runsFile(step.run ?? "", "scripts/hosted-ci.mjs", "unit"));
   assert(jobs.checks.steps.indexOf(devPreflightSteps[0]) < jobs.checks.steps.indexOf(shardStep));
   const dryrunFile = "scripts/dev-install/test_dryrun.py";
-  assert(portal.steps.some(step => step.if === "github.event_name != 'pull_request'" && runsFile(step.run ?? "", dryrunFile, "--container")));
+  const platformOnly = "matrix.suite == 'platform'";
+  const portalInstaller = portal.steps.find(step => step.name === "dev-install-dryrun");
+  assert(runsFile(portalInstaller?.run ?? "", dryrunFile, "--container"));
+  for (const name of ["Test disk proof and lease inputs", "dev-install-dryrun", "Test container DEV install and recovery"]) {
+    assert.equal(portal.steps.find(step => step.name === name)?.if, `${platformOnly} && github.event_name != 'pull_request'`);
+  }
+  assert.equal(portal.steps.find(step => runsFile(step.run ?? "", "tests/installer-preimage.test.mjs"))?.if, platformOnly);
   assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", dryrunFile, "--container")));
   assert.equal(dryrun.needs, "changes");
   assert.equal(dryrun.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false' }}");
-  const portalIntegration = portal.steps.find(step => step.name === "Test portal and tenant integration");
-  assert.match(portalIntegration?.run, /^node --test --test-concurrency=1 /u);
-  assert.deepEqual(portalIntegration.env, { WASALX_E2E_CONTROL_PORT: "14101", WASALX_E2E_PORTAL_PORT: "14102" });
+  const portalInstall = portal.steps.find(step => step.id === "pnpm");
+  assert.equal(portalInstall?.uses, "./.github/actions/ci-pnpm");
+  assert.equal(portalInstall.if, undefined);
+  const suiteSteps = portal.steps.filter(step => step.run?.startsWith("node --test --test-concurrency=1 "));
+  assert.deepEqual(suiteSteps.map(step => [step.if, ...words(step.run).slice(3)]), [
+    ["matrix.suite == 'tenant'", "tests/multitenant-e2e.test.mjs"],
+    [platformOnly, "tests/platform-invitation-e2e.test.mjs", "tests/portal-security-headers.test.mjs", "tests/rendered-html.test.mjs"],
+  ]);
+  for (const step of suiteSteps) {
+    assert.deepEqual(step.env, { WASALX_E2E_CONTROL_PORT: "14101", WASALX_E2E_PORTAL_PORT: "14102" });
+    assert.equal(step["continue-on-error"], undefined);
+  }
   for (const job of ["integration", "portal-integration", "integration-coverage"]) assert(gate.needs.includes(job));
   assert(gate.needs.includes("dev-install-dryrun"));
   const [gateStep] = gate.steps;
@@ -3296,6 +3344,8 @@ ${detector.run}`, {
     ["pull_request", "true", "success", "success", "success", 0],
     ["pull_request", "true", "skipped", "skipped", "skipped", 1],
     ["pull_request", "", "skipped", "skipped", "skipped", 1],
+    ["pull_request", "true", "success", "failure", "success", 1],
+    ["pull_request", "true", "success", "cancelled", "success", 1],
     ["merge_group", "", "success", "success", "success", 0],
     ["merge_group", "", "failure", "success", "success", 1],
     ["merge_group", "", "success", "skipped", "success", 1],
