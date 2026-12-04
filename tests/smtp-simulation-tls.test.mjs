@@ -80,7 +80,7 @@ const endpoint=new URL('smtp://127.0.0.1:${submissionPort}');
 const [sender,password]=process.argv.slice(1);
 const secrets={resolve:async()=>({apiKey:password})};
 const client=new SmtpTransactionalEmailProvider(endpoint,'synthetic',secrets,sender);
-console.log(JSON.stringify({providerConnection:await client.ready()}));`;
+console.log(JSON.stringify({providerConnection:(await client.ready()).ready}));`;
   const verify=async(password,caFile)=>{
    const env={...process.env};
    delete env.NODE_EXTRA_CA_CERTS;
