@@ -190,6 +190,7 @@ jobs:
             ':(glob)**/*.ts' ':(glob)**/*.tsx' ':(glob)**/*.[cm]ts' \
             ':(glob)**/*.js' ':(glob)**/*.jsx' ':(glob)**/*.[cm]js' ':(glob)**/*.json' \
             scripts/ tests/ build/ packages/ services/ zammad-package/ \
+            .github/actions/ci-pnpm/bootstrap.sh \
             pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches/ .github/workflows/ci.yml; then
             needed=false
           fi
@@ -310,6 +311,8 @@ jobs:
 
           "${lint[@]}"
           echo 'Workflow lint passed with zero findings.'
+      - name: Check pinned pnpm bootstrap
+        run: bash tests/ci-pnpm-bootstrap.test.sh
 
   storybook:
     needs: changes
@@ -427,9 +430,8 @@ jobs:
       - name: Enable pinned pnpm
         working-directory: candidate
         run: |
-          corepack enable
-          corepack install
-          echo "PNPM_STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+          store=$(bash .github/actions/ci-pnpm/bootstrap.sh)
+          printf 'PNPM_STORE_PATH=%s\n' "$store" >> "$GITHUB_ENV"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         env:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
@@ -894,23 +896,29 @@ jobs:
       ${{ !cancelled() && needs.portal-browser-build.result == 'success' &&
       (github.event_name != 'pull_request' || needs.changes.result != 'success' ||
       needs.changes.outputs.integration != 'false') }}
+    name: Portal integration (${{ matrix.suite }})
     env: *ci-chromium-env
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [tenant, platform]
     steps:
       - *integration-checkout
       - name: Test disk proof and lease inputs
-        if: github.event_name != 'pull_request'
+        if: &portal-installer-checks matrix.suite == 'platform' && github.event_name != 'pull_request'
         run: *test-frozen-disk
       - name: dev-install-dryrun
-        if: github.event_name != 'pull_request'
+        if: *portal-installer-checks
         run: python3 -I -B scripts/dev-install/test_dryrun.py --container
       - *integration-node
       - name: Test container DEV install and recovery
-        if: github.event_name != 'pull_request'
+        if: *portal-installer-checks
         run: *test-container-install
       - *integration-pnpm
       - name: Test native installer preimage capture
+        if: matrix.suite == 'platform'
         run: >-
           node --experimental-strip-types --import ./tests/helpers/operator-input-fixtures.mjs --test --test-concurrency=1
           tests/installer-preimage.test.mjs
@@ -936,21 +944,25 @@ jobs:
         env:
           POSTGRES_IMAGE: *integration-postgres-image
         run: |
-          # Keep both shared fixture images available for the serialized browser tests.
           docker pull "$POSTGRES_IMAGE"
           for attempt in 1 2 3; do
             if docker pull redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483; then break; fi
             test "$attempt" != 3
             sleep "$attempt"
           done
-      - name: Test portal and tenant integration
-        # Keep Docker fixture network changes out of Chromium page loads.
-        env:
-          # The dedicated runner executes these files serially. Stay outside Linux's ephemeral range.
+      - name: Test signed tenant sessions
+        if: matrix.suite == 'tenant'
+        env: &portal-test-ports
+          # Stay outside Linux's ephemeral range on each isolated runner.
           WASALX_E2E_CONTROL_PORT: '14101'
           WASALX_E2E_PORTAL_PORT: '14102'
+        run: node --test --test-concurrency=1 tests/multitenant-e2e.test.mjs
+      - name: Test platform and invitation journeys, headers, and rendered HTML
+        if: matrix.suite == 'platform'
+        env: *portal-test-ports
+        # Keep Docker fixture network changes out of Chromium page loads.
         run: >-
-          node --test --test-concurrency=1 tests/multitenant-e2e.test.mjs tests/platform-invitation-e2e.test.mjs
+          node --test --test-concurrency=1 tests/platform-invitation-e2e.test.mjs
           tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
 
   application-e2e:

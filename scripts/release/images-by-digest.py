@@ -1155,9 +1155,8 @@ def publish(receipt_path):
     }
     predicate_path = str(receipt_path) + ".predicate.json"
     write(predicate_path, predicate)
-    registry_output(
-        "cosign", "sign", "--yes", reference, budget=60, retry_actions_oidc=True
-    )
+    signing_limits = dict(timeout=28, budget=60, delays=(2,), retry_actions_oidc=True)
+    registry_output("cosign", "sign", "--yes", reference, **signing_limits)
     registry_output(
         "cosign",
         "attest",
@@ -1167,8 +1166,7 @@ def publish(receipt_path):
         "--predicate",
         predicate_path,
         reference,
-        budget=60,
-        retry_actions_oidc=True,
+        **signing_limits,
     )
     verify_signatures(reference, retry_missing_bundle=True)
     pull(reference)
