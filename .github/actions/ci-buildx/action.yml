@@ -2,7 +2,7 @@ name: Cache pinned CI Buildx
 description: Verify the pinned Buildx release and install it on disposable Linux CI runners.
 inputs:
   seed:
-    description: Save the verified binary during scheduled main maintenance.
+    description: Save the verified binary during main maintenance.
     default: "false"
 runs:
   using: composite
@@ -31,7 +31,7 @@ runs:
         fi
     - if: >-
         inputs.seed == 'true' && steps.buildx-cache.outputs.cache-hit != 'true' &&
-        github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
+        (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' &&
         github.repository == 'WasalX/wasalx-platform'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
