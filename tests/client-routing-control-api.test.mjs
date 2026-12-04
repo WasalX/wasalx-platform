@@ -134,7 +134,7 @@ test("external routing connectors default closed while manual drafts remain avai
   const disabled=new BotFlowsService({withTenant:async()=>assert.fail("database must not be reached")},null,null);
   assert.throws(()=>disabled.createRouting(principal,"routing","request",external),/not enabled in this deployment/);
   assert.deepEqual(disabled.routingCapabilities(),{externalConnectorsEnabled:false,notionOAuthEnabled:false});
-  const enabled=new BotFlowsService({withTenant:async(_tenant,callback)=>callback({query:async sql=>sql.includes("SELECT privileged_reauth_minutes")?{rows:[{privileged_reauth_minutes:15}]}:sql.includes("app.create_client_routing_version")?{rows:[{id:"52000000-0000-4000-8000-000000000001",version:1,state:"DRAFT",revision:1,snapshot_sha256:"a".repeat(64)}]}:sql.includes("FROM client_routing_integrations")?{rows:[{secret_reference:`secret://tenants/${tenantId}/routing/notion`,provider:"NOTION",state:"CONNECTED"}]}:{rows:[]}})},null,null,undefined,{externalConnectorsEnabled:true});
+  const enabled=new BotFlowsService({withTenant:async(_tenant,callback)=>callback({query:async sql=>sql.includes("SELECT privileged_reauth_minutes")?{rows:[{privileged_reauth_minutes:15}]}:sql.includes("app.create_client_routing_version")?{rows:[{id:"52000000-0000-4000-8000-000000000001",version:1,state:"DRAFT",revision:1,snapshot_sha256:"a".repeat(64)}]}:sql.includes("app.lock_client_routing_integration_bindings")?{rows:[{secret_reference:`secret://tenants/${tenantId}/routing/notion`,provider:"NOTION",state:"CONNECTED"}]}:{rows:[]}})},null,null,undefined,{externalConnectorsEnabled:true});
   assert.equal((await enabled.createRouting(principal,"routing","request",external)).state,"DRAFT");
 });
 
@@ -143,7 +143,7 @@ test("rejects cross-provider connection reuse when creating or activating routin
   const client={query:async sql=>{
     if(sql.includes("pg_advisory_xact_lock")||sql.includes("FROM bot_flow_operations"))return{rows:[]};
     if(sql.includes("SELECT privileged_reauth_minutes"))return{rows:[{privileged_reauth_minutes:15}]};
-    if(sql.includes("FROM client_routing_integrations"))return{rows:[{secret_reference:reference,provider:"NOTION",state:"CONNECTED"}]};
+    if(sql.includes("app.lock_client_routing_integration_bindings"))return{rows:[{secret_reference:reference,provider:"NOTION",state:"CONNECTED"}]};
     mutations+=1;throw new Error(`Unexpected mutation: ${sql}`);
   }};const database={rows:async()=>[{definition:external}],withTenant:async(_tenant,operation)=>operation(client)};const catalogs={get:async()=>({groups:[{id:"2",name:"Support",active:true,serviceIdentityCanCreate:true}],owners:[],slas:[],calendars:[]})};const service=new BotFlowsService(database,null,catalogs,undefined,{externalConnectorsEnabled:true});
   await assert.rejects(()=>service.createRouting(principal,"provider-create","request",external),/connected HTTPS connection/u);
@@ -211,7 +211,7 @@ test("provisions a versioned Zoho connection without returning or auditing its w
     databaseValues.push(values);
     if(sql.includes("SELECT privileged_reauth_minutes"))return{rows:[{privileged_reauth_minutes:15}]};
     if(sql.includes("begin_client_routing_credential"))return{rows:[{integration_id:integrationId,secret_reference:reference,provider:"ZOHO",display_name:"Zoho CRM",auth_scheme:"BEARER",state:"CONNECTING",revision:1,duplicate:false}]};
-    if(sql.includes("SELECT state FROM client_routing_integrations"))return{rows:[{state:"CONNECTING"}]};
+    if(sql.includes("app.lock_client_routing_credential"))return{rows:[{state:"CONNECTING"}]};
     if(sql.includes("complete_client_routing_credential"))return{rows:[{integration_id:integrationId,provider:"ZOHO",display_name:"Zoho CRM",auth_scheme:"BEARER",secret_reference:reference,revision:2,changed:true}]};
     if(sql.includes("INSERT INTO audit_events")){audits.push(values);return{rows:[]}};
     throw new Error(`Unexpected query: ${sql}`);
@@ -229,7 +229,7 @@ test("provisions generic HTTPS request signing without copying its secret into c
   const client={query:async(sql)=>{
     if(sql.includes("SELECT privileged_reauth_minutes"))return{rows:[{privileged_reauth_minutes:15}]};
     if(sql.includes("begin_client_routing_credential"))return{rows:[{integration_id:integrationId,secret_reference:reference,provider:"HTTP_JSON",display_name:"Shipment directory",auth_scheme:"HMAC",state:"CONNECTING",revision:1,duplicate:false}]};
-    if(sql.includes("SELECT state FROM client_routing_integrations"))return{rows:[{state:"CONNECTING"}]};
+    if(sql.includes("app.lock_client_routing_credential"))return{rows:[{state:"CONNECTING"}]};
     if(sql.includes("complete_client_routing_credential"))return{rows:[{integration_id:integrationId,provider:"HTTP_JSON",display_name:"Shipment directory",auth_scheme:"HMAC",secret_reference:reference,revision:2,changed:true}]};
     if(sql.includes("INSERT INTO audit_events"))return{rows:[]};throw new Error(`Unexpected query: ${sql}`);
   }};const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:true},{storeRoutingCredential:async(_reference,value)=>{stored=value},deleteSecret:async()=>assert.fail("completed credential must not be deleted")});
@@ -296,7 +296,7 @@ test("a CONNECTING credential replay repairs the durable stage at the same secre
   const client={query:async(sql)=>{
     if(sql.includes("SELECT privileged_reauth_minutes"))return{rows:[{privileged_reauth_minutes:15}]};
     if(sql.includes("begin_client_routing_credential"))return{rows:[{integration_id:integrationId,secret_reference:reference,provider:"ZOHO",display_name:"Zoho CRM",auth_scheme:"BEARER",state:"CONNECTING",revision:1,duplicate:true}]};
-    if(sql.includes("SELECT state FROM client_routing_integrations"))return{rows:[{state:"CONNECTING"}]};
+    if(sql.includes("app.lock_client_routing_credential"))return{rows:[{state:"CONNECTING"}]};
     if(sql.includes("complete_client_routing_credential"))return{rows:[{integration_id:integrationId,provider:"ZOHO",display_name:"Zoho CRM",auth_scheme:"BEARER",secret_reference:reference,revision:2,changed:true}]};
     if(sql.includes("INSERT INTO audit_events"))return{rows:[]};
     throw new Error(`Unexpected query: ${sql}`);
@@ -700,7 +700,7 @@ test("routing credential connections are tenant-bound, revisioned, idempotent, a
   assert.match(sql,/CREATE OR REPLACE FUNCTION app\.resolve_client_routing_webhook_route[\s\S]*integration\.provider=source\.kind AND integration\.state='CONNECTED'/u);
   assert.match(service,/credentialSha256=hash\(input\.credential\)/u);
   assert.match(service,/\[payloadSha256,\s*legacyPayloadSha256\]\s*=\s*uuidReplayDigests\(\s*\(integrationId\)\s*=>\s*hash\(\{\s*\.\.\.input,\s*credential:\s*credentialSha256,\s*integrationId\s*\}\),\s*input\.integrationId,?\s*\)/u);
-  assert.match(service,/SELECT state FROM client_routing_integrations[\s\S]*FOR UPDATE/u);
+  assert.match(service,/app\.lock_client_routing_credential[\s\S]*storeRoutingCredential[\s\S]*app\.complete_client_routing_credential/u);
   assert.doesNotMatch(service,/credential:[^"\n]*input\.credential|appendAudit\([^\n]*input\.credential/u);
 });
 
