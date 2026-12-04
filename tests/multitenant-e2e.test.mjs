@@ -207,7 +207,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       OIDC_REDIRECT_URI: "https://portal.wasalx.test/auth/callback",
     });
     await context.close();
-    await assertSliceOneRoutes(resources, portalOrigin);
+    await assertSliceOneRoutes(t, resources, portalOrigin);
     await assertSignedTeamRoutes(t, resources, portalOrigin);
     await assertSignedTeamBrowserJourneys(t, resources, portalOrigin, tenantA, "30000000-0000-4000-8000-000000000003");
     await assertSliceFourWorkflowWrites(t, resources, portalOrigin);
@@ -301,7 +301,7 @@ async function portalSession(context, redis, origin) {
   return { id: cookie.value, value: JSON.parse(raw) };
 }
 
-async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
+async function assertSliceOneRoutes(t, { admin, browser, redis }, origin) {
   const caseId = randomUUID(), olderId = randomUUID();
   const groupId = randomUUID(), familyId = randomUUID(), ruleId = randomUUID(), bindingId = randomUUID();
   const ownerId = "30000000-0000-4000-8000-000000000003";
@@ -371,8 +371,11 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
           assert.equal(stale.status(), 409);
           if (locale === "en") {
             await assertConnectionLifecycleRace(admin, context, origin);
-            await assertConnectionPagination(admin, context, origin);
+            await seedPagedConnections(admin);
           }
+          await t.test(`${locale}: Connections reads and opens a record beyond the 200-row control API page`, () =>
+            assertConnectionPagination(context, origin, locale),
+          );
           continue;
         }
 
@@ -1532,7 +1535,7 @@ async function tenantWriteEvidence(admin, tables) {
   return evidence;
 }
 
-async function assertConnectionPagination(admin, context, origin) {
+async function seedPagedConnections(admin) {
   await withConnectionFixtureTenant(admin, client => client.query(`
     INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference,created_at)
     SELECT ('23000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid, $1,
@@ -1540,16 +1543,36 @@ async function assertConnectionPagination(admin, context, origin) {
            statement_timestamp()-interval '1 day'
       FROM generate_series(1,201) AS sequence(n)
   `, [tenantB]));
+}
+
+async function assertConnectionPagination(context, origin, locale) {
+  const copy = getMessages(locale);
+  const finalConnectionId = "23000000-0000-4000-8000-000000000001";
+  const finalConnectionName = "Paged connection 1";
   const page = await context.newPage();
   try {
     await page.goto(`${origin}/app?view=connections`);
-    const catalog = page.getByRole("region", { name: "Messaging connections" }).getByRole("table");
-    await catalog.getByText("Paged connection 1", { exact: true }).waitFor();
+    await expect(page.locator("html")).toHaveAttribute("lang", locale);
+    const catalog = page.getByRole("region", { name: copy["tenant.connections.messagingTitle"], exact: true }).getByRole("table");
+    await catalog.getByText(finalConnectionName, { exact: true }).waitFor();
     const names = await catalog.locator("tbody td:first-child b > bdi").allTextContents();
     assert.deepEqual(names, [
       "BETA-ONLY-CONNECTION",
       ...Array.from({ length: 201 }, (_, index) => `Paged connection ${201 - index}`),
     ]);
+
+    const row = catalog.getByRole("row").filter({ has: page.getByText(finalConnectionName, { exact: true }) });
+    await row.getByRole("button", {
+      name: copy["tenant.connections.viewNamed"].replace("{name}", finalConnectionName),
+      exact: true,
+    }).click();
+    await page.waitForURL(`**/app?view=connections&connection=${finalConnectionId}`);
+    const dialog = page.getByRole("dialog", { name: copy["tenant.connection.detailsLabel"], exact: true });
+    await expect(dialog.getByRole("heading", { name: finalConnectionName, exact: true })).toBeVisible();
+    const readback = await context.request.get(`${origin}/api/connections/${finalConnectionId}`);
+    assert.equal(readback.status(), 200);
+    const { id, name, state } = await readback.json();
+    assert.deepEqual({ id, name, state }, { id: finalConnectionId, name: finalConnectionName, state: "PAUSED" });
   } finally {
     await page.close();
   }
