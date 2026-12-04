@@ -527,8 +527,12 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
       tags.push(source.slice(start, end), child ? child.slice(0, tagEnd(child, 0)) : "");
     }
     for (const tag of tags) {
-      for (const [, plain, template, module, key] of tag.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\}|\{(\w+)\.(\w+)\})/gu)) {
-        const tokens = module ? [`${module}.${key}`] : (plain ?? template.replace(/\$\{(\w+\.\w+)\}/gu, " $1 ").replace(/\$\{[^}]*\}/gu, " ")).split(/\s+/u).filter(Boolean);
+      for (const [, plain, template, expression] of tag.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\}|\{([^`{}]*)\})/gu)) {
+        // Static class text, every string literal in the expression (so `${open ? "a" : ""}` and `open && "a"` count) and every CSS module reference.
+        const code = expression ?? [...(template ?? "").matchAll(/\$\{([^}]*)\}/gu)].map(([, inner]) => inner).join(" ");
+        const literals = [...code.matchAll(/"([^"]*)"|'([^']*)'/gu)].map(([, double, single]) => double ?? single);
+        const references = [...code.replace(/"[^"]*"|'[^']*'/gu, " ").matchAll(/\b\w+\.\w+\b/gu)].map(([reference]) => reference);
+        const tokens = [...[plain ?? (template ?? "").replace(/\$\{[^}]*\}/gu, " "), ...literals].join(" ").split(/\s+/u).filter(Boolean), ...references];
         for (const token of tokens) {
           const [sheet, name] = token.includes(".") ? token.split(".") : [undefined, token];
           const files = sheet ? [modules.get(sheet)] : globalSheets;
@@ -547,9 +551,14 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
     for (const file of files) {
       // Rules whose subject (last compound selector) carries the class, such as `.x`, `.modal.x` or `.x[open]`.
       for (const { body } of sheets.get(file).filter((rule) => rule.selectors.some((selector) => selector.split(/[\s>+~]+/u).at(-1).split(/(?=[.:#[])/u).includes(`.${name}`)))) {
-        for (const [, value, unit] of body.matchAll(/(?:^|;)\s*(?:min-|max-)?(?:width|inline-size):\s*(?:min\()?(\d+(?:\.\d+)?)(px|rem|em)/gu)) {
-          const px = Number(value) * (unit === "px" ? 1 : 16);
-          assert.ok(px <= 520, `.${name} in ${file} is ${value}${unit} (${px} px) wide, past the 520 px Dialog width`);
+        for (const [, property, declared] of body.matchAll(/(?:^|;)\s*((?:min-|max-)?(?:width|inline-size))\s*:([^;]*)/gu)) {
+          const value = declared.replace(/!important/u, "").trim();
+          // The largest px, rem or em length anywhere in the value, at any depth inside min(), max(), clamp() and calc(), bounds the dialog.
+          const lengths = [...value.matchAll(/(?<![\w.-])(\d*\.?\d+)(px|rem|em)\b/gu)].map(([, number, unit]) => Number(number) * (unit === "px" ? 1 : 16));
+          // Fail closed: a width with no such length must be a plain percentage, 0 or a safe keyword; vw, ch, var() and anything else unreadable fails.
+          assert.ok(lengths.length || /^(?:\d*\.?\d+%|0|auto|fit-content|none)$/u.test(value), `.${name} in ${file} has ${property}: ${value}, a width the 520 px Dialog check cannot read`);
+          const px = Math.max(0, ...lengths);
+          assert.ok(px <= 520, `.${name} in ${file} has ${property}: ${value} (${px} px), past the 520 px Dialog width`);
         }
       }
     }
