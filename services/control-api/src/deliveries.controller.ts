@@ -1,3 +1,4 @@
+import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import {directControlDeliveryAllowed,directHumanDeliveryAllowed} from '@wasalx/core/direct-delivery-guards';
 import { createHash } from "node:crypto";
 import {
@@ -321,7 +322,9 @@ export class DeliveriesController {
     if (!UUID.test(id) || body?.confirmation!=="STOP" || typeof body.expectedRevision!=="string"
       || !body.expectedRevision || body.expectedRevision.length>80) throw new BadRequestException("Delivery confirmation is invalid");
     const key=requireOperationKey(idempotencyKey);
-    const requestSha256=createHash("sha256").update(JSON.stringify({id,expectedRevision:body.expectedRevision,confirmation:"STOP"})).digest("hex");
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (id) => createHash("sha256").update(JSON.stringify({id,expectedRevision:body.expectedRevision,confirmation:"STOP"})).digest("hex"), id,
+    );
     const result=await this.database.withTenant(request.principal.tenantId,client=>
       withOperationReceipt(client,request.principal,"DELIVERY_STOP_RETRY",key,requestSha256,String(request.id),async()=>{
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`privacy:${request.principal.tenantId}`]);
@@ -339,7 +342,7 @@ export class DeliveriesController {
         await appendAudit(client,request.principal,{action:"delivery.retry_stopped",targetType:"delivery",targetId:id,
           requestId:request.id,previousValue:previous,newValue:{state:"FAILED_TERMINAL",manual_retry_allowed:false,reason:"OPERATOR_STOP_RETRY"}});
         return{id,state:"FAILED_TERMINAL",manual_retry_allowed:false};
-      }));
+      }, undefined, legacySha256));
     await this.drain.wake(request.principal.tenantId);
     return result;
   }
@@ -353,7 +356,9 @@ export class DeliveriesController {
   ) {
     if (!UUID.test(id)) throw new BadRequestException("Delivery ID is invalid");
     const key = requireOperationKey(idempotencyKey);
-    const requestSha256 = createHash("sha256").update(JSON.stringify({ deliveryId: id })).digest("hex");
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (deliveryId) => createHash("sha256").update(JSON.stringify({ deliveryId })).digest("hex"), id,
+    );
     const result = await this.database.withTenant(request.principal.tenantId, async (client) => {
       return withOperationReceipt(client, request.principal, "DELIVERY_RETRY", key, requestSha256, String(request.id), async () => {
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`privacy:${request.principal.tenantId}`]);
@@ -454,7 +459,7 @@ export class DeliveriesController {
         },
       });
         return queued;
-      }, "Idempotency key was already used for another delivery retry");
+      }, "Idempotency key was already used for another delivery retry", legacySha256);
     });
     await this.drain.wake(request.principal.tenantId);
     return result;
