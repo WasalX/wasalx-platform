@@ -1,3 +1,4 @@
+import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { metaLifecyclePayloadSha256 } from '@wasalx/core/meta-account-relation';
@@ -45,9 +46,12 @@ export class MetaRoutingService {
       await routingWriterCurrent(client,request);
       const session=await currentSession(client,request.principal.tenantId,connectionId,true);
       const previous=session.provider_state_data.metaRouting as {version?:number;idempotencyKey?:string;requestHash?:string}|undefined;
-      const hash=routingHash({connectionId,userId:request.principal.userId,input});
-      if(previous?.idempotencyKey===idempotencyKey){if(previous.requestHash!==hash)throw new ConflictException('Idempotency key was reused');return configurationView(client,request.principal.tenantId,connectionId,session)}
-      if(session.id!==input.expectedSessionId||Number(previous?.version??0)!==input.expectedVersion)throw new ConflictException('Routing configuration changed');
+      const [hash, legacyHash] = uuidReplayDigests(
+        (connectionId, expectedSessionId) => routingHash({connectionId,userId:request.principal.userId,input:{...input,expectedSessionId}}),
+        connectionId, input.expectedSessionId,
+      );
+      if(previous?.idempotencyKey===idempotencyKey){if(previous.requestHash!==hash&&previous.requestHash!==legacyHash)throw new ConflictException('Idempotency key was reused');return configurationView(client,request.principal.tenantId,connectionId,session)}
+      if(session.id!==input.expectedSessionId.toLowerCase()||Number(previous?.version??0)!==input.expectedVersion)throw new ConflictException('Routing configuration changed');
       const declaration={version:input.expectedVersion+1,declaredAt:new Date().toISOString(),declaredBy:request.principal.userId,
         fallback:input.fallback,idempotencyKey,requestHash:hash};
       await client.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,'{metaRouting}',$1::jsonb,true),updated_at=now() WHERE tenant_id=$2 AND id=$3",[declaration,request.principal.tenantId,session.id]);
@@ -64,8 +68,13 @@ export class MetaRoutingService {
     let input;try{input=parseMetaRoutingReview(body)}catch{throw new BadRequestException('Routing observation is invalid')}
     const appId=process.env.META_APP_ID??'';if(!/^[0-9]{1,32}$/u.test(appId))throw new ServiceUnavailableException('Meta routing review is unavailable');
     const runtime=metaRoutingRuntime(process.env);
-    try{return await this.platform.recordMetaRoutingReview({tenantId:routingId(tenantId),connectionId:routingId(connectionId),body:input,appId,runtime,key:routingKey(key),
-      hash:routingHash({tenantId,connectionId,input,appId,runtime}),operator:request.platformOperator,requestId:String(request.id)})}
+    const [hash, legacyHash] = uuidReplayDigests(
+      (tenantId, connectionId, expectedSessionId) => routingHash({tenantId,connectionId,input:{...input,expectedSessionId},appId,runtime}),
+      routingId(tenantId), routingId(connectionId), input.expectedSessionId,
+    );
+    try{return await this.platform.recordMetaRoutingReview({tenantId,connectionId,
+      body:{...input,expectedSessionId:input.expectedSessionId.toLowerCase()},appId,runtime,key:routingKey(key),
+      hash,legacyHash,operator:request.platformOperator,requestId:String(request.id)})}
     catch(error){const code=(error as {code?:string})?.code;if(['40001','23505'].includes(code??''))throw new ConflictException('Routing observation changed');if(code==='P0002')throw new NotFoundException('Routing connection was not found');throw error}
   }
 }

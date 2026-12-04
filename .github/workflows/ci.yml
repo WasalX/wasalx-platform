@@ -29,17 +29,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
+      full: ${{ steps.selection.outputs.full }}
+      checks: ${{ steps.selection.outputs.checks }}
+      reason: ${{ steps.selection.outputs.reason }}
       images: ${{ steps.matrix.outputs.images }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       installer-portal: ${{ steps.matrix.outputs.installer-portal }}
-      infra: ${{ steps.infra.outputs.needed }}
-      dev-install: ${{ steps.dev-install.outputs.needed }}
-      typescript-comparison: ${{ steps.typescript-comparison.outputs.needed }}
-      integration: ${{ steps.integration.outputs.needed }}
-      storybook: ${{ steps.storybook.outputs.needed }}
-      application-e2e: ${{ steps.application-e2e.outputs.needed }}
-      zammad: ${{ steps.zammad.outputs.needed }}
-      keycloak-identity: ${{ steps.keycloak-identity.outputs.needed }}
+      infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
+      dev-install: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.dev-install == 'true') && 'true' || steps.dev-install.outputs.needed }}
+      typescript-comparison: ${{ (steps.selection.outputs.full == 'true') && 'true' || steps.typescript-comparison.outputs.needed }}
+      integration: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.integration == 'true') && 'true' || steps.integration.outputs.needed }}
+      storybook: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.storybook == 'true') && 'true' || steps.storybook.outputs.needed }}
+      application-e2e: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.application-e2e == 'true') && 'true' || steps.application-e2e.outputs.needed }}
+      zammad: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.zammad == 'true') && 'true' || steps.zammad.outputs.needed }}
+      keycloak-identity: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.keycloak-identity == 'true') && 'true' || steps.keycloak-identity.outputs.needed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,17 +55,10 @@ jobs:
           if [[ -n "$BASE" ]] && git merge-base --is-ancestor "$BASE" HEAD; then
             printf 'sha=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
           fi
-      - name: Require additive service migrations
+      - id: selection
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
-        run: |
-          test -n "$BASE"
-          changed=$(git diff --name-only --no-ext-diff --no-renames --diff-filter=CDMRTUXB "$BASE" HEAD -- ':(glob)services/*/migrations/**')
-          if [[ -n "$changed" ]]; then
-            echo 'Existing service migrations must remain unchanged. Add a new migration instead.'
-            printf '%s\n' "$changed"
-            exit 1
-          fi
+        run: node scripts/ci-selection.mjs
       - id: infra
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
@@ -81,7 +77,11 @@ jobs:
         run: |
           needed=true
           if git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
-            scripts/dev-install/ scripts/release/installer-stages.mjs scripts/release/installer-stack.mjs \
+            scripts/dev-install/ scripts/test-docker-stack.sh tests/installer-dev-recreatability.test.mjs \
+            scripts/contracts/smtp-simulation-server.mjs scripts/contracts/prepare-smtp-test-tls.mjs \
+            services/invitation-mailer/ packages/observability/ scripts/release/fetch-verified-asset.sh \
+            .github/actions/ci-pnpm/bootstrap.sh pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.json .npmrc patches/ \
+            scripts/release/installer-stages.mjs scripts/release/installer-stack.mjs \
             .github/workflows/branch-image.yml compose.yaml compose.full.yaml \
             scripts/release/compose-stage-lock.mjs scripts/release/compose-stage-config.json \
             scripts/release/image_registry_retry.py .github/workflows/ci.yml; then
@@ -93,7 +93,7 @@ jobs:
         run: |
           needed=true
           if git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
-            .github/workflows/ci.yml .github/actions/ci-chromium/ scripts/release/fetch-verified-asset.sh \
+            .github/workflows/ci.yml .github/actions/ci-pnpm/ .github/actions/ci-chromium/ scripts/release/fetch-verified-asset.sh \
             scripts/test-postgres-integration.mjs scripts/postgres-scenario-registry.mjs \
             services/control-api/ services/connector-worker/ packages/ infra/docker/postgres/ infra/docker/full/postgres/ \
             ':(glob)tests/*postgres*.mjs' tests/meta-routing-fixture.mjs tests/group-designation-evidence.mjs \
@@ -140,7 +140,7 @@ jobs:
         run: |
           needed=true
           if [[ -n "$BASE" ]] && git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
-            app/ lib/ packages/ public/ .storybook/ tests/visual/ tests/fixtures/ tests/helpers/ \
+            app/ ':(exclude)app/api/' lib/ packages/ public/ .storybook/ tests/visual/ tests/fixtures/ tests/helpers/ \
             ':(glob)tests/*-browser.mjs' tests/storybook-static-contract.test.mjs \
             scripts/serve-storybook-static.mjs scripts/storybook-visual-regression.mjs \
             playwright.storybook.config.ts package.json pnpm-lock.yaml pnpm-workspace.yaml \
@@ -164,9 +164,12 @@ jobs:
             compose.full.yaml .dockerignore infra/docker/Dockerfile.zammad infra/docker/full/zammad/ \
             public/fonts/ \
             zammad-addon.json zammad-package/ build/zammad/ release/installer-images.json \
-            ':(glob)scripts/*zammad*' ':(glob)scripts/contracts/*mailbox*' scripts/release/operator-input.mjs \
+            ':(glob)scripts/*zammad*' ':(glob)scripts/contracts/*mailbox*' scripts/contracts/meta-simulation-server.mjs \
+            scripts/release/operator-input.mjs scripts/release/simulation-meta-input.mjs \
             app/AttachmentFilePicker.tsx app/Inbox.tsx app/TicketInbox.tsx app/GroupInbox.tsx app/api/inbox/attachment/ lib/i18n/ \
-            tests/zammad-image-browser-compat.test.mjs tests/fixtures/ tests/helpers/ tests/support/ ':(glob)tests/**/*.rb' \
+            tests/zammad-image-browser-compat.test.mjs tests/meta-routing-fixture.mjs ':(glob)tests/**/*.rb' \
+            tests/fixtures/native-compat-cleanup.mjs tests/fixtures/zammad-ticket-template-fixture.mjs \
+            tests/helpers/meta-simulation-fixture.mjs tests/helpers/operator-input-fixtures.mjs \
             services/control-api/ services/connector-worker/ packages/ lib/domain.ts lib/literal-matcher.ts \
             scripts/build-services.mjs tsconfig.json ':(glob)services/*/tsconfig*.json' .gitattributes \
             tests/outbound-media.test.mjs tests/simulation-portal-reply-browser.test.mjs \
@@ -196,21 +199,19 @@ jobs:
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
       - id: matrix
+        if: ${{ !cancelled() }}
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ steps.selector-base.outputs.sha }}
+          FULL: ${{ steps.selection.outputs.full != 'false' }}
         run: |
           args=()
-          if [ "$EVENT" = pull_request ]; then
+          if [[ "$EVENT" == pull_request && "$FULL" != true ]]; then
             args+=(--pull-request)
           fi
           matrix=$(python3 scripts/release/images-by-digest.py matrix "${args[@]}")
           images=$(jq '.include | length > 0' <<< "$matrix")
-          affected="$matrix"
-          if [[ "$EVENT" == merge_group && -n "$BASE" ]]; then
-            affected=$(python3 scripts/release/images-by-digest.py matrix --base-sha "$BASE")
-          fi
-          installer_portal=$(jq 'any(.include[]; .image == "portal")' <<< "$affected")
+          installer_portal=$(jq 'any(.include[]; .image == "portal")' <<< "$matrix")
           if [[ -z "$BASE" ]] || ! git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
             scripts/release/installer-stages.mjs scripts/release/installer-artifacts.mjs release/installer-images.json; then
             installer_portal=true
@@ -218,6 +219,20 @@ jobs:
           printf 'matrix=%s\nimages=%s\ninstaller-portal=%s\n' \
             "$matrix" "$images" "$installer_portal" >> "$GITHUB_OUTPUT"
 
+      - name: Check fail-safe test selection
+        if: steps.selection.outputs.full == 'true'
+        run: node --test scripts/ci-selection.test.mjs
+      - name: Require additive service migrations
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          test -n "$BASE"
+          changed=$(git diff --name-only --no-ext-diff --no-renames --diff-filter=CDMRTUXB "$BASE" HEAD -- ':(glob)services/*/migrations/**')
+          if [[ -n "$changed" ]]; then
+            echo 'Existing service migrations must remain unchanged. Add a new migration instead.'
+            printf '%s\n' "$changed"
+            exit 1
+          fi
       - name: Verify active installer object-storage mirrors
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
@@ -317,7 +332,7 @@ jobs:
   storybook:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' ||
+      ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' ||
       needs.changes.result != 'success' || needs.changes.outputs.storybook != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 9
@@ -374,7 +389,7 @@ jobs:
 
   dev-install-dryrun:
     needs: changes
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'workflow_dispatch' && needs.changes.outputs.dev-install != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -385,13 +400,21 @@ jobs:
         with:
           node-version: '24.13.1'
           package-manager-cache: false
+      - name: Set up pinned DEV Compose
+        run: &setup-dev-compose |
+          WASALX_TEST_COMPOSE="$RUNNER_TEMP/docker-compose-2.40.3"
+          bash scripts/release/fetch-verified-asset.sh 'https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64' "$WASALX_TEST_COMPOSE" dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
+          chmod +x "$WASALX_TEST_COMPOSE"
+          printf 'WASALX_TEST_COMPOSE=%s\nWASALX_DEV_COMPOSE_BINARY=%s\n' "$WASALX_TEST_COMPOSE" "$WASALX_TEST_COMPOSE" >> "$GITHUB_ENV"
+      - name: Test DEV startup preflights
+        run: |
+          bash .github/actions/ci-pnpm/bootstrap.sh >/dev/null
+          pnpm --filter @wasalx/invitation-mailer... install --frozen-lockfile
+          pnpm --filter @wasalx/invitation-mailer... -r build
+          bash scripts/test-docker-stack.sh --preflight
       - name: Test container DEV install and recovery
         run: &test-container-install |
           python3 -I -B scripts/dev-install/test_container_install.py -v
-          WASALX_TEST_COMPOSE="$RUNNER_TEMP/docker-compose-2.40.3"
-          export WASALX_TEST_COMPOSE
-          bash scripts/release/fetch-verified-asset.sh 'https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64' "$WASALX_TEST_COMPOSE" dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
-          chmod +x "$WASALX_TEST_COMPOSE"
           node --test scripts/dev-install/test-container-sandbox.mjs
       - name: Test disk proof and lease inputs
         run: &test-frozen-disk python3 -I -B scripts/dev-install/test_frozen_disk.py -v
@@ -449,6 +472,8 @@ jobs:
           COMPARISON_TREE: main
           EXPECTED_COMPARISON_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          bash "$GITHUB_WORKSPACE/candidate/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null
+          export COREPACK_ENABLE_NETWORK=0
           pnpm install --frozen-lockfile --fetch-retries=2
           pnpm run zammad:package
           node "$GITHUB_WORKSPACE/candidate/scripts/compare-typescript.mjs" "$GITHUB_WORKSPACE/candidate/scripts/typescript-comparison"
@@ -471,13 +496,20 @@ jobs:
             sudo apt-get -o Acquire::Retries=2 update
             sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
           fi
-          pnpm --dir .zammad-addon install --frozen-lockfile --fetch-retries=2
+          (
+            cd .zammad-addon
+            bash ../.github/actions/ci-pnpm/bootstrap.sh >/dev/null
+            COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile --fetch-retries=2
+          )
           # The package script would rebuild these files with TypeScript 5.
           node scripts/test-unit.mjs
 
   checks:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'workflow_dispatch' && needs.changes.outputs.checks != 'false' }}
     name: ${{ matrix.name }}
+    env:
+      CI_FULL_SUITE: ${{ needs.changes.outputs.full }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
     strategy:
@@ -503,7 +535,7 @@ jobs:
         if: matrix.mode == 'unit' && matrix.shard == 1
         env:
           WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
-        run: bash scripts/test-docker-stack.sh --preflight
+        run: bash scripts/test-docker-stack.sh --smoke-model
       - name: Check image publication contracts
         if: matrix.mode == 'lint'
         run: |
@@ -530,6 +562,12 @@ jobs:
       - name: Set up pnpm dependencies
         id: pnpm
         uses: ./.github/actions/ci-pnpm
+      - name: Verify the offline pnpm workspace cache
+        if: matrix.mode == 'lint'
+        env:
+          PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
+          COREPACK_ENABLE_NETWORK: '0'
+        run: bash tests/ci-pnpm-offline.test.sh
       - name: Install Ruby test prerequisites
         if: matrix.mode == 'unit' || matrix.mode == 'collection'
         run: &unit-ruby-prerequisites |
@@ -788,6 +826,8 @@ jobs:
           node-version: '24.22.3'
           package-manager-cache: false
       - uses: ./.github/actions/ci-pnpm
+        with:
+          seed-dependencies: 'true'
       - uses: ./.github/actions/ci-chromium
         with:
           variant: shell
@@ -897,7 +937,7 @@ jobs:
     name: Portal integration (${{ matrix.suite }})
     env: *ci-chromium-env
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
@@ -911,6 +951,9 @@ jobs:
         if: *portal-installer-checks
         run: python3 -I -B scripts/dev-install/test_dryrun.py --container
       - *integration-node
+      - name: Set up pinned DEV Compose
+        if: *portal-installer-checks
+        run: *setup-dev-compose
       - name: Test container DEV install and recovery
         if: *portal-installer-checks
         run: *test-container-install
@@ -1296,7 +1339,7 @@ jobs:
   zammad-compatibility:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' ||
+      ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' ||
       needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}
     uses: ./.github/workflows/zammad-compatibility.yml
 
@@ -1348,8 +1391,8 @@ jobs:
           retention-days: 7
 
   ci-gate:
-    if: always() && github.event_name != 'push'
-    needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, installer-portal, integration, portal-integration, application-e2e, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility]
+    if: always()
+    needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, installer-portal, integration, portal-browser-build, portal-integration, application-e2e, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility, publish]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
@@ -1359,6 +1402,12 @@ jobs:
       - name: Require checks and the applicable image lane
         env:
           EVENT: ${{ github.event_name }}
+          PUBLICATION_EXPECTED: ${{ github.repository == 'WasalX/wasalx-platform' }}
+          PUBLICATION: ${{ needs.publish.result }}
+          REQUIRED_JOBS: ${{ toJSON(needs) }}
+          SELECTION_REASON: ${{ needs.changes.outputs.reason }}
+          CHECKS_NEEDED: ${{ needs.changes.outputs.checks }}
+          PORTAL_BUILD: ${{ needs.portal-browser-build.result }}
           CHANGES: ${{ needs.changes.result }}
           WORKFLOW_LINT: ${{ needs.workflow-lint.result }}
           STORYBOOK_NEEDED: ${{ needs.changes.outputs.storybook }}
@@ -1387,7 +1436,37 @@ jobs:
           ZAMMAD_NEEDED: ${{ needs.changes.outputs.zammad }}
           ZAMMAD_COMPATIBILITY: ${{ needs.zammad-compatibility.result }}
         run: |
+          if [[ "$EVENT" == push ]]; then
+            case "$PUBLICATION_EXPECTED:$PUBLICATION" in
+              true:success|false:skipped) exit 0 ;;
+              *) echo "::error::Main image publication result: expected=$PUBLICATION_EXPECTED result=$PUBLICATION"; exit 1 ;;
+            esac
+          fi
+          jq -e 'has("changes") and all(to_entries[]; .value.result == "success" or .value.result == "skipped" or (.key == "dependency-review" and .value.result == "cancelled"))' <<< "$REQUIRED_JOBS" >/dev/null
           test "$WORKFLOW_LINT" = success || exit 1
+          if [[ "$EVENT" == pull_request ]]; then
+            test -n "$SELECTION_REASON"
+            for job in "$CHECKS_NEEDED:$CHECKS" "$INTEGRATION_NEEDED:$INTEGRATION" \
+              "$INTEGRATION_NEEDED:$PORTAL_INTEGRATION" "$INTEGRATION_NEEDED:$INTEGRATION_COVERAGE" \
+              "$APPLICATION_NEEDED:$APPLICATION_E2E" "$APPLICATION_NEEDED:$PLATFORM_OPERATOR_E2E" \
+              "$STORYBOOK_NEEDED:$STORYBOOK" "$INFRA_NEEDED:$INFRA" "$DEV_INSTALL_NEEDED:$DEV_INSTALL" \
+              "$ZAMMAD_NEEDED:$ZAMMAD_COMPATIBILITY" "$KEYCLOAK_IDENTITY_NEEDED:$KEYCLOAK_IDENTITY" \
+              "$INSTALLER_PORTAL_NEEDED:$INSTALLER_PORTAL" "$IMAGES_NEEDED:$IMAGES"; do
+              case "$job" in
+                *:success|false:skipped) ;;
+                *) echo "::error::Invalid PR selection result: $job"; exit 1 ;;
+              esac
+            done
+            jq -r 'to_entries[] | select(.value.result == "skipped" and .key != "images" and .key != "full-unit" and .key != "publish") | .key' <<< "$REQUIRED_JOBS" |
+              while IFS= read -r job; do printf '%s skipped (PR selection: %s).\n' "$job" "$SELECTION_REASON"; done >> "$GITHUB_STEP_SUMMARY"
+          fi
+          case "$EVENT:$INTEGRATION_NEEDED:$APPLICATION_NEEDED:$PORTAL_BUILD" in
+            pull_request:false:false:skipped|*:*:*:success) ;;
+            *) echo "::error::Portal browser build did not pass."; exit 1 ;;
+          esac
+          if [[ "$EVENT" == merge_group ]]; then
+            test "$STORYBOOK:$INSTALLER_PORTAL:$INFRA:$ZAMMAD_COMPATIBILITY" = success:success:success:success
+          fi
           case "$EVENT:$STORYBOOK_NEEDED:$STORYBOOK" in
             *:*:success|pull_request:false:skipped|merge_group:false:skipped) ;;
             *) echo 'Storybook did not pass.'; exit 1 ;;
@@ -1418,9 +1497,10 @@ jobs:
             echo "Event $EVENT ran both full unit shards. Infrastructure validation: $INFRA (skipped on manual dispatch)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          test "$CHANGES:$CHECKS:$FULL_UNIT" = success:success:skipped || exit 1
+          test "$CHANGES:$FULL_UNIT" = success:skipped
+          if [[ "$EVENT" != pull_request ]]; then test "$CHECKS" = success; fi
           case "$EVENT:$INSTALLER_PORTAL_NEEDED:$INSTALLER_PORTAL" in
-            pull_request:false:skipped|merge_group:false:skipped|pull_request:true:success|merge_group:true:success) ;;
+            pull_request:false:skipped|pull_request:true:success|merge_group:true:success) ;;
             *) echo 'Installer portal build did not pass.'; exit 1 ;;
           esac
           if [[ "$EVENT:$REVIEW" == pull_request:cancelled ]]; then
@@ -1449,7 +1529,7 @@ jobs:
             *) exit 1 ;;
           esac
           case "$EVENT:$DEV_INSTALL_NEEDED:$DEV_INSTALL" in
-            pull_request:*:success|pull_request:false:skipped|merge_group:*:skipped) ;;
+            pull_request:*:success|pull_request:false:skipped|merge_group:true:success) ;;
             *) exit 1 ;;
           esac
           case "$EVENT:$INFRA_NEEDED:$INFRA" in

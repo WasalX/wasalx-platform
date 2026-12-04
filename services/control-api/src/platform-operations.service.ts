@@ -1,3 +1,4 @@
+import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import {
   ConflictException,
   Injectable,
@@ -95,19 +96,15 @@ export class PlatformOperationsService {
     operator: PlatformOperatorPrincipal;
     requestId: string;
   }) {
+    const [requestSha256, legacyRequestSha256] = uuidReplayDigests(
+      (tenantId) => operationHash({
+        action: "SET_QUOTA", tenantId, meter: input.meter, period: input.period,
+        softLimit: input.softLimit, hardLimit: input.hardLimit ?? null,
+        expectedVersion: input.expectedVersion ?? null,
+      }), input.tenantId,
+    );
     const result = await this.execute(() =>
-      this.repository.setQuota({
-        ...input,
-        requestSha256: operationHash({
-          action: "SET_QUOTA",
-          tenantId: input.tenantId,
-          meter: input.meter,
-          period: input.period,
-          softLimit: input.softLimit,
-          hardLimit: input.hardLimit ?? null,
-          expectedVersion: input.expectedVersion ?? null,
-        }),
-      }),
+      this.repository.setQuota({ ...input, requestSha256, legacyRequestSha256 }),
     );
     safeMetric("wasalx_platform_quota_changes_total", 1, {
       meter: input.meter.toLowerCase(),

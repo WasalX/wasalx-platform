@@ -61,7 +61,7 @@ test("the portal audit-export bridge never reflects upstream error bodies", () =
   const end = portalBridge.indexOf("export async function inviteTeamMember", start);
   const source = portalBridge.slice(start, end);
   assert.match(source, /if \(!response\.ok\) \{[\s\S]*new ControlPlaneError\("Audit export failed", response\.status\)/u);
-  assert.ok(source.indexOf("if (!response.ok)") < source.indexOf("await response.text()"));
+  assert.match(source, /if \(!response\.ok\) \{[^}]*throw new ControlPlaneError[^}]*\}[\s\S]*await response\.arrayBuffer\(\)/u);
   assert.doesNotMatch(source, /body\.slice|JSON\.parse\(body\)|parsed\.message|parsed\.error/u);
 });
 
