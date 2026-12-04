@@ -426,7 +426,7 @@ test("the webhook preflight reports redacted transport failures", () => {
   assert.equal(result.stdout, "");
 });
 
-test("the invitation mailer health check names only failed readiness stages", async (t) => {
+test("the invitation mailer health check names failed readiness stages and fixed SMTP classes", async (t) => {
   const [mode, node, ...args] = model().services["invitation-mailer"].healthcheck.test;
   assert.equal(mode, "CMD");
   assert.equal(node, "node");
@@ -441,6 +441,20 @@ test("the invitation mailer health check names only failed readiness stages", as
         providerConnection: false, polling: false, private: "private-sentinel" }, { status: 503 })`,
       1,
       "Invitation mailer readiness HTTP 503, failed stages: secretSidecar, providerConnection, polling",
+    ],
+    [
+      "SMTP authentication refused",
+      `Response.json({ database: true, secretSidecar: true, deliverySecrets: true,
+        providerConnection: false, providerConnectionError: "auth_refused", polling: true,
+        message: "private-sentinel" }, { status: 503 })`,
+      1,
+      "Invitation mailer readiness HTTP 503, failed stages: providerConnection, provider error: auth_refused",
+    ],
+    [
+      "untrusted SMTP diagnostic",
+      `Response.json({ providerConnection: false, providerConnectionError: "private-sentinel" }, { status: 503 })`,
+      1,
+      "Invitation mailer readiness HTTP 503, failed stages: providerConnection",
     ],
     [
       "malformed readiness response",
