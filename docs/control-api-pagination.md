@@ -42,3 +42,10 @@ filter on later requests. The cursor retains the boundary item's original
 priority if it is resolved between requests. Review states remain live, so
 consumers can use review IDs to reconcile an item that moves to the resolved
 section. Clients can restart from the first page to refresh the ordering.
+
+`GET /v1/reviews/summary` (and `GET /api/reviews/summary` in the portal)
+returns `{ open, attention }` from a single tenant-scoped SQL aggregate under
+row-level security. `open` counts every open review in the workspace, and
+`attention` counts open reviews whose own delivery is not already in a failed
+or unknown state. Overview attention totals and the Operator review badge use
+this aggregate instead of counting the first page of `/v1/reviews`.

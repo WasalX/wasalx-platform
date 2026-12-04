@@ -82,6 +82,7 @@ type DashboardData = {
   deliveries: RecordRow[];
   audit: RecordRow[];
   reviews?: RecordRow[];
+  reviewSummary?: { open: number; attention: number } | null;
   reviewQueueAvailable?: boolean;
   health?: RecordRow;
 };
@@ -428,6 +429,7 @@ function TenantWasalXApp({
   const dashboardLoadFence=useRef(createLatestRequestFence());
   const [expiredSessionReturnTo, setExpiredSessionReturnTo] = useState<string | null>(null);
   const [openReviews, setOpenReviews] = useState<RecordRow[]>([]);
+  const [reviewSummary, setReviewSummary] = useState<{ open: number; attention: number } | null>(null);
   const [reviewQueueAvailable, setReviewQueueAvailable] = useState<boolean | undefined>();
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
@@ -687,19 +689,41 @@ function TenantWasalXApp({
     const request=openReviewsLoadFence.current.begin();
     const isCurrent=()=>!signal?.aborted&&openReviewsLoadFence.current.isCurrent(request);
     try {
-      const response = await fetch("/api/reviews", { cache: "no-store", signal });
+      const [response, summaryResponse] = await Promise.all([
+        fetch("/api/reviews", { cache: "no-store", signal }),
+        fetch("/api/reviews/summary", { cache: "no-store", signal }),
+      ]);
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const rows = await response.json() as RecordRow[];
-      if(isCurrent()){setOpenReviews(rows.filter((row) => String(row.state) === "OPEN"));setReviewQueueAvailable(true)}
+      const summary = summaryResponse.ok ? await summaryResponse.json() as { open: unknown; attention: unknown } : null;
+      if (isCurrent()) {
+        setOpenReviews(rows.filter((row) => String(row.state) === "OPEN"));
+        setReviewSummary(
+          summary && Number.isSafeInteger(summary.open) && Number.isSafeInteger(summary.attention)
+            ? { open: Number(summary.open), attention: Number(summary.attention) }
+            : null,
+        );
+        setReviewQueueAvailable(true);
+      }
     } catch (problem) {
       if (problem instanceof DOMException && problem.name === "AbortError") return;
-      if(isCurrent()){setOpenReviews([]);setReviewQueueAvailable(false)}
+      if (isCurrent()) { setOpenReviews([]); setReviewSummary(null); setReviewQueueAvailable(false); }
     }
   }, [canReadReview, runtime]);
   const handleReviewsLoaded = useCallback((rows: RecordRow[]) => {
     setOpenReviews(rows.filter((row) => String(row.state) === "OPEN"));
     setReviewQueueAvailable(true);
-  }, []);
+    if (runtime !== "D1" && canReadReview) {
+      void fetch("/api/reviews/summary", { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() as Promise<{ open: unknown; attention: unknown }> : null))
+        .then((summary) => {
+          if (summary && Number.isSafeInteger(summary.open) && Number.isSafeInteger(summary.attention)) {
+            setReviewSummary({ open: Number(summary.open), attention: Number(summary.attention) });
+          }
+        })
+        .catch(() => undefined);
+    }
+  }, [canReadReview, runtime]);
   useEffect(() => {
     if (runtime === "D1" || !canReadReview) return;
     const controller = new AbortController();
@@ -882,7 +906,7 @@ function TenantWasalXApp({
   ];
   const connectionActionCount = connections.filter((c) => c.state === "ACTION_REQUIRED" && !isDuplicateIdentityRejection(c.action_reason)).length;
   const assignableConnections = connections.filter((connection) => String(connection.state).toUpperCase() !== "REVOKED");
-  const dashboardData = { ...liveData, connections, reviews: openReviews, reviewQueueAvailable };
+  const dashboardData = { ...liveData, connections, reviews: openReviews, reviewSummary, reviewQueueAvailable };
   const reconcileConnection = useCallback((detail: ConnectionDetailRow) => {
     dashboardLoadFence.current.invalidate();
     setConnectionOverrides((current) => ({
@@ -1296,6 +1320,7 @@ function TenantWasalXApp({
                 canInspect={!isPrivateDemo}
                 canReadContent={canReadDeliveryContent}
                 showDiagnostics={role === "auditor"}
+                openReviewCount={reviewSummary?.open ?? null}
                 reviewsLoaded={handleReviewsLoaded}
                 mutationHeaders={mutationHeaders}
                 selectedDeliveryId={selectedDeliveryId}
@@ -1414,14 +1439,11 @@ function Overview({
   const working = data.connections.filter((connection) => connectionIsReady(connection)).length;
   const noneWorking = data.connections.length > 0 && working === 0;
   const activeGroups = data.groups.filter((g) => Boolean(g.enabled)).length;
-  const failed = data.deliveries.filter((d) =>
-    String(d.state).includes("FAILED"),
-  ).length;
-  const deliveryIssues = issueDeliveries(data).length;
+  const health=data.health??{};const deliveryHealth=(health.deliveries as RecordRow|undefined)??{};const inboxHealth=(health.inbox as RecordRow|undefined)??{};const zammadHealth=(health.zammad as RecordRow|undefined)??{};
+  const deliveryIssues = Math.max(issueDeliveries(data).length, Number(deliveryHealth.terminal ?? 0) + Number(deliveryHealth.outcome_unknown ?? 0));
   const successful=data.deliveries.filter((d)=>["SENT","DELIVERED","READ"].includes(String(d.state))).length;
   const success=data.deliveries.length?Math.round(successful/data.deliveries.length*1000)/10:null;
-  const health=data.health??{};const deliveryHealth=(health.deliveries as RecordRow|undefined)??{};const inboxHealth=(health.inbox as RecordRow|undefined)??{};const zammadHealth=(health.zammad as RecordRow|undefined)??{};
-  const reviewIssues=unmatchedReviews(data).length;const connectionIssues=data.connections.filter(row=>connectionNeedsAttention(row)&&!isDuplicateIdentityRejection(row.action_reason)).length;const zammadState=String(zammadHealth.state??"").toUpperCase();const zammadIssue=Boolean(zammadState)&&zammadState!=="WORKING";const attention=deliveryIssues+reviewIssues+connectionIssues+(zammadIssue?1:0);
+  const reviewIssues=data.reviewSummary?data.reviewSummary.attention:unmatchedReviews(data).length;const connectionIssues=data.connections.filter(row=>connectionNeedsAttention(row)&&!isDuplicateIdentityRejection(row.action_reason)).length;const zammadState=String(zammadHealth.state??"").toUpperCase();const zammadIssue=Boolean(zammadState)&&zammadState!=="WORKING";const attention=deliveryIssues+reviewIssues+connectionIssues+(zammadIssue?1:0);
   const openAttention = () => {
     const delivery = data.deliveries.find((row) => String(row.state).includes("FAILED") || String(row.state) === "OUTCOME_UNKNOWN");
     const connection = data.connections.find((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
@@ -1491,7 +1513,7 @@ function Overview({
               <p>{t("tenant.overview.deliveryWindowDescription")}</p>
             </div>
           </div>
-          <div className="health-list"><Health name={t("tenant.status.successful")} value={formatNumber(Number(deliveryHealth.successful??successful),locale)} detail={t("tenant.status.sentDeliveredRead")}/><Health name={t("tenant.status.needsReview")} value={formatNumber(Math.max(Number(deliveryHealth.terminal??failed),deliveryIssues)+reviewIssues,locale)} detail={t("tenant.status.supervisorAction")} warn={Math.max(Number(deliveryHealth.terminal??failed),deliveryIssues)+reviewIssues>0}/><Health name={t("tenant.overview.oldestPendingDelivery")} value={duration(deliveryHealth.queue_age_seconds, locale)} detail={t("tenant.status.pendingSendingRetrying")}/><Health name={t("tenant.overview.totalRetained")} value={formatNumber(Number(deliveryHealth.total??data.deliveries.length),locale)} detail={t("tenant.overview.currentWindow")}/></div>
+          <div className="health-list"><Health name={t("tenant.status.successful")} value={formatNumber(Number(deliveryHealth.successful??successful),locale)} detail={t("tenant.status.sentDeliveredRead")}/><Health name={t("tenant.status.needsReview")} value={formatNumber(deliveryIssues+reviewIssues,locale)} detail={t("tenant.status.supervisorAction")} warn={deliveryIssues+reviewIssues>0}/><Health name={t("tenant.overview.oldestPendingDelivery")} value={duration(deliveryHealth.queue_age_seconds, locale)} detail={t("tenant.status.pendingSendingRetrying")}/><Health name={t("tenant.overview.totalRetained")} value={formatNumber(Number(deliveryHealth.total??data.deliveries.length),locale)} detail={t("tenant.overview.currentWindow")}/></div>
         </section>
         <section className="panel" id="system-health">
           <div className="panel-heading">

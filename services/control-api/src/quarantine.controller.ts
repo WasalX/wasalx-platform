@@ -90,6 +90,26 @@ export class QuarantineController{
     ));
   }
 
+  @Get("summary")
+  @Requires("review:read")
+  async summary(@Req() request: AuthenticatedRequest) {
+    const [row] = await this.database.rows<{ open: number; attention: number }>(
+      request.principal.tenantId,
+      `SELECT
+         count(*)::int AS open,
+         count(*) FILTER (
+           WHERE d.id IS NULL
+              OR d.state NOT IN ('FAILED_RETRYABLE','FAILED_TERMINAL','OUTCOME_UNKNOWN')
+         )::int AS attention
+       FROM quarantine_records q
+       LEFT JOIN delivery_outbox d
+         ON d.tenant_id=q.tenant_id AND d.id=q.delivery_id
+       WHERE q.tenant_id=$1 AND q.state='OPEN'`,
+      [request.principal.tenantId],
+    );
+    return { open: row?.open ?? 0, attention: row?.attention ?? 0 };
+  }
+
   @Get(":id")
   @Requires("review:read")
   async detail(@Req()request:AuthenticatedRequest,@Param("id")id:string){
