@@ -182,7 +182,7 @@ export async function assertSignedDataServices(
             ).toBeVisible();
             await expect(
               dataService.locator(".data-connection-verification > span"),
-            ).toContainText(copy["tenant.status.inProgress"]);
+            ).toContainText(copy["automation.status.queued"]);
 
             const readback = (await json(await get(integrations))).find(
               (row) => row.id === connection.id,
