@@ -3829,11 +3829,11 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     git("commit", "--quiet", "-m", "Seed the fixture dependencies");
     assert.equal(jobs.changes.outputs.zammad, "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.zammad == 'true') && 'true' || steps.zammad.outputs.needed }}");
 
-    for (const [fixture, lane] of [
-      [portal, "integration"],
-      [zammad, "zammad"],
-      [preload, "zammad"],
-      [unmapped, null],
+    for (const [fixture, lanes] of [
+      [portal, ["integration"]],
+      [zammad, ["zammad"]],
+      [preload, ["integration", "zammad"]],
+      [unmapped, []],
     ]) {
       await t.test(fixture, async () => {
         const fixtureBase = git("rev-parse", "HEAD").trim();
@@ -3845,11 +3845,11 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
         assert.equal(git("diff", "--name-status", fixtureBase, "HEAD").trim(), "M\t" + fixture);
 
         const selection = planSelection("pull_request", fixtureBase, directory);
-        assert.equal(selection.full, lane === null, selection.reason);
+        assert.equal(selection.full, lanes.length === 0, selection.reason);
         assert.equal(selection.checks, true);
-        assert.deepEqual(Object.keys(selection.lanes).filter(key => selection.lanes[key]), lane ? [lane] : []);
-        if (lane === null) assert.equal(selection.reason, "unmapped input (" + fixture + ")");
-        assert.equal(await selected(fixtureBase), "needed=" + (lane === "zammad"));
+        assert.deepEqual(Object.keys(selection.lanes).filter(key => selection.lanes[key]), lanes);
+        if (lanes.length === 0) assert.equal(selection.reason, "unmapped input (" + fixture + ")");
+        assert.equal(await selected(fixtureBase), "needed=" + lanes.includes("zammad"));
       });
     }
   });

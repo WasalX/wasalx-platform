@@ -68,6 +68,7 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     [served]: "export const served = true;",
     "services/runtime/package.json": '{"name":"@wasalx/runtime"}',
     "tests/hosted-platform-operator.mjs": 'import "./support/portal.mjs";',
+    "tests/helpers/public-browser-trace.py": "# Trace sanitizer\n",
     "tests/support/portal.mjs": 'import "../helpers/start-service.mjs";',
     "tests/helpers/start-service.mjs":
       'const entry = "services/runtime/dist/cli.js"; spawn(process.execPath, [entry]);',
@@ -112,6 +113,10 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   assert.deepEqual(selectedLanes(change(served)), ["application-e2e"]);
   assert.deepEqual(
     selectedLanes(change("tests/helpers/start-service.mjs")),
+    ["application-e2e"],
+  );
+  assert.deepEqual(
+    selectedLanes(change("tests/helpers/public-browser-trace.py")),
     ["application-e2e"],
   );
   assert.deepEqual(selectedLanes(change(route)), ["application-e2e"]);
@@ -173,6 +178,10 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     ["app/api/connections/[id]/disconnect/route.ts", integration],
     ["public/favicon.svg", integration],
     ["tests/multitenant-e2e.test.mjs", integration],
+    [
+      "tests/support/compose-readiness.mjs",
+      (lanes) => assert.deepEqual(lanes, ["integration", "dev-install"]),
+    ],
     ["app/platform/PlatformConsole.tsx", application],
     ["app/page.tsx", application],
     ["app/not-found.tsx", application],

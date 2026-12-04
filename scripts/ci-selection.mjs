@@ -47,12 +47,16 @@ const runners = {
   integration: [
     "scripts/test-postgres-integration.mjs",
     "scripts/dev-install/test-database-restore.sh",
+    // Node preload for the portal-integration preimage step.
+    "tests/helpers/operator-input-fixtures.mjs",
     ...portalIntegrationTests,
   ],
   "application-e2e": [
     "playwright.application.config.ts",
     "scripts/run-application-e2e.mjs",
     "tests/hosted-platform-operator.mjs",
+    // The platform operator job runs this on failure.
+    "tests/helpers/public-browser-trace.py",
   ],
   "keycloak-identity": [
     "playwright.identity.config.ts",
@@ -74,6 +78,8 @@ const runners = {
     "scripts/dev-install/test_container_install.py",
     "scripts/dev-install/test-container-sandbox.mjs",
     "scripts/dev-install/test_dryrun.py",
+    // The DEV Compose preflight runs this test via test-docker-stack.sh.
+    "tests/installer-dev-recreatability.test.mjs",
   ],
 };
 const runnerFiles = new Set(Object.values(runners).flat());
