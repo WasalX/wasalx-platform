@@ -5,7 +5,7 @@ import {metaRoutingUnits,metaRoutingRuntime} from "../packages/core/dist/meta-ro
 import {assertMetaDirectEffectCurrent} from "../packages/core/dist/meta-direct-identity.js";
 import {applyMetaPassiveRouting,bindMetaPrimaryRouting} from "../services/connector-worker/dist/services/connector-worker/src/meta-routing.js";
 import {MetaThreadControlService} from "../services/control-api/dist/meta-thread-control.service.js";
-import {MetaRoutingService} from "../services/control-api/dist/meta-routing.service.js";
+import {MetaRoutingService,routingHash} from "../services/control-api/dist/meta-routing.service.js";
 import {ConnectionsController} from "../services/control-api/dist/connections.controller.js";
 import {BotFlowsService} from "../services/control-api/dist/bot-flows.service.js";
 import {HttpMetaGroupsClient} from "../services/control-api/dist/meta-groups.client.js";
@@ -70,7 +70,17 @@ export async function verifyMetaRoutingEffects(f){
    const list=await connections.list(request);
    assert.equal(list.find(row=>row.id===connectionId).meta_routing_configuration_ready,true);
    const previous=await configuration.configuration(request,connectionId);
-   const result=await configuration.declare(request,connectionId,randomUUID(),{expectedSessionId:sessionId,expectedVersion:previous.configurationVersion,fallback:'HOLD'});
+   const key=randomUUID();
+   const declaration={expectedSessionId:sessionId,expectedVersion:previous.configurationVersion,fallback:'HOLD'};
+   const result=await configuration.declare(request,connectionId,key,declaration);
+   const replay=await configuration.declare(request,connectionId.toUpperCase(),key,{...declaration,expectedSessionId:sessionId.toUpperCase()});
+   assert.deepEqual(replay,result);
+   // A receipt saved before #1060 hashed the submitted mixed-case spelling; the same key and spelling still replays.
+   const upper=connectionId.toUpperCase(),upperSession=sessionId.toUpperCase();
+   const legacyHash=routingHash({connectionId:upper,userId,input:{expectedVersion:declaration.expectedVersion,expectedSessionId:upperSession,fallback:'HOLD'}});
+   await c.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,'{metaRouting,requestHash}',to_jsonb($1::text)) WHERE id=$2",[legacyHash,sessionId]);
+   assert.deepEqual(await configuration.declare(request,upper,key,{...declaration,expectedSessionId:upperSession}),result);
+   await assert.rejects(configuration.declare(request,upper,key,{...declaration,expectedSessionId:randomUUID().toUpperCase()}),/Idempotency key was reused/);
    assert.equal(result.configurationVersion,previous.configurationVersion+1);assert.equal(result.readiness,'REVIEW_REQUIRED');
    const held=await connections.detail(request,connectionId);
    assert.equal(held.meta_routing_configuration_ready,false);

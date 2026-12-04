@@ -14,6 +14,7 @@ import test from "node:test";
 import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
+import { assertSignedRoutingAndAttribution } from "./support/signed-routing-attribution.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
 import { assertSignedMailboxPaging } from "./support/slice-six-mailbox.fixture.mjs";
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
@@ -898,6 +899,10 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
       });
     });
   }
+  await assertSignedRoutingAndAttribution(t, {
+    withRole, readTenant: (run) => withConnectionFixtureTenant(admin, run),
+    origin, tenantId: tenantB, assignmentId, actor,
+  });
 }
 
 const sliceSixInstance = "32000000-0000-4000-8000-000000000002";

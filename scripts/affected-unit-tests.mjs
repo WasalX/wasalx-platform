@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript";
+import { readPrDiff } from "./ci-selection.mjs";
 
 const moduleFile = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const sourcePath = /^(?:app\/|lib\/|(?:packages|services)\/[^/]+\/src\/)/u;
@@ -44,24 +44,16 @@ export function selectUnitFiles(unitFiles, { event = process.env.GITHUB_EVENT_NA
   const full = reason => ({ files: unitFiles, reason });
   if (event !== "pull_request") return full("full suite for this event");
   try {
-    const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    const parents = git("rev-list", "--parents", "-1", "HEAD").trim().split(" ");
-    if (parents.length !== 3) return full("PR merge base unavailable");
-    const diff = git("diff", "--name-status", "--no-ext-diff", "--no-renames", "-z", parents[1], "HEAD", "--").split("\0");
-    diff.pop();
-    if (diff.length === 0 || diff.length % 2 !== 0) return full("empty or unreadable PR diff");
-
+    const { changes, tracked } = readPrDiff(cwd, "HEAD^1");
     const tests = new Set(unitFiles);
     const changed = new Set();
-    for (let index = 0; index < diff.length; index += 2) {
-      const [status, file] = [diff[index], diff[index + 1]];
+    for (const { status, file } of changes) {
       if (status !== "M" || sharedPath.test(file) || !(tests.has(file) || (sourcePath.test(file) && moduleFile.test(file)))) {
         return full("PR diff includes shared, non-source or structural changes");
       }
       changed.add(file);
     }
 
-    const tracked = new Set(git("ls-files", "-z").split("\0"));
     const sources = new Set(unitFiles);
     const dependents = new Map();
     const opaque = new Set();
@@ -87,6 +79,6 @@ export function selectUnitFiles(unitFiles, { event = process.env.GITHUB_EVENT_NA
     const uncertain = reachable(opaque, dependents);
     return { files: unitFiles.filter(file => affected.has(file) || uncertain.has(file)), reason: "affected graph and uncertain importers" };
   } catch (error) {
-    return full("could not construct import graph (" + (error.code ?? error.name) + ")");
+    return full("could not construct import graph (" + (error.code ?? error.message) + ")");
   }
 }

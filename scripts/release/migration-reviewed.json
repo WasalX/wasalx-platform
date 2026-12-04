@@ -214,5 +214,6 @@
   {"file": "0213_privacy_list_paging_indexes.sql", "sha256": "6c83fcd340219395f7e8610f3b377102cedf9cb02db0f9612ff0b1be1fffaf02", "destructive": false},
   {"file": "0214_meta_template_target_paging.sql", "sha256": "3375236fd651277c52bf4b796443b41b324fde6a3238127f1a817f8a2d411b60", "destructive": false},
   {"file": "0215_oidc_membership_paging.sql", "sha256": "6fab9f9ca8500cd3993e56dd300cfe19c4317a976bac8717c2dbdd2a0f895c17", "destructive": false},
-  {"file": "0216_client_routing_integration_locks.sql", "sha256": "de5ddb751a7d701230ea00388d4c930c9df19e1ed2cb252a705496a2af17404e", "destructive": false}
+  {"file": "0216_client_routing_integration_locks.sql", "sha256": "de5ddb751a7d701230ea00388d4c930c9df19e1ed2cb252a705496a2af17404e", "destructive": false},
+  {"file": "0217_uuid_replay_digests.sql", "sha256": "16672d979eb0de44be03af62067bcd8ccfd54c63ad1c290c7c5073f77c47199e", "destructive": false}
 ]
