@@ -14,42 +14,10 @@ import { parseEnv } from "node:util";
 import { oneShotServiceNames } from "../release/installer-stack.mjs";
 import {
   assertSandbox,
-  profiles,
-  render,
   verifySignIn,
   verifyStack,
 } from "./container-stack.mjs";
-
-const binary = process.env.WASALX_TEST_COMPOSE;
-const compose = (args) =>
-  execFileSync(binary ?? "docker", binary ? args : ["compose", ...args], {
-    encoding: "utf8",
-    timeout: 30_000,
-    maxBuffer: 8 * 1024 * 1024,
-  });
-const model = () =>
-  JSON.parse(
-    compose([
-      "-f",
-      "compose.yaml",
-      "-f",
-      "compose.full.yaml",
-      ...profiles.flatMap((profile) => ["--profile", profile]),
-      "config",
-      "--no-interpolate",
-      "--no-env-resolution",
-      "--format",
-      "json",
-    ]),
-  );
-
-function admitted() {
-  return render(model(), {
-    repository: process.cwd(),
-    catalog: JSON.parse(readFileSync("release/installer-images.json", "utf8")),
-    smoke: readFileSync("scripts/release/docker-smoke-http.mjs", "utf8"),
-  });
-}
+import { admitted, compose, model } from "./test-compose-model.mjs";
 
 test("the full DEV Compose model meets the receiving sandbox rules", () => {
   const result = admitted();
@@ -132,6 +100,22 @@ test("published DEV includes an isolated SMTP sink for the invitation mailer", (
   }
   const mailer = model.services["invitation-mailer"];
   const trust = model.services["invitation-smtp-trust"];
+  assert.match(
+    mailer.environment.INVITATION_EMAIL_PROVIDER_URL,
+    /^\$\{WASALX_FULL_INVITATION_EMAIL_PROVIDER_URL:\?/u,
+  );
+  assert.equal(
+    mailer.environment.INVITATION_EMAIL_FROM,
+    sink.environment.SMTP_USERNAME,
+  );
+  assert.match(
+    mailer.environment.INVITATION_EMAIL_TEMPLATE_ID,
+    /^\$\{WASALX_FULL_INVITATION_EMAIL_TEMPLATE_ID:\?/u,
+  );
+  assert.equal(
+    mailer.environment.WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST,
+    sink.environment.SMTP_RECIPIENTS,
+  );
   assert.deepEqual(mailer.depends_on["alpha-smtp"], {
     condition: "service_healthy",
   });

@@ -272,9 +272,13 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
     if (runsFile(command, file)) return true;
     switch (runner) {
       case "checks":
-        return (runsFile(command, dockerSmoke, "--preflight") && runsFile(smokeSource, file))
+        return (file === "tests/installer-dev-recreatability.test.mjs"
+          && runsFile(command, dockerSmoke, "--smoke-model") && runsFile(smokeSource, file))
           || (file.endsWith(".py") && unitWrappers.some(source =>
             referencesFile(source, file) || referencesFile(source, file.replace(/^tests\//u, "./"))));
+      case "dev-install-dryrun":
+        return file === "scripts/dev-install/startup-preflight.test.mjs"
+          && runsFile(command, dockerSmoke, "--preflight") && runsFile(smokeSource, file);
       case "infra-validate":
         return commands(command).includes("bash scripts/validate-infra.sh")
           && (runsFile(validation, file) || (runsTofu && tofuFile(file)));
@@ -1452,8 +1456,10 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.match(integration.services.postgres.image, /^postgres:[^@]+@sha256:[a-f0-9]{64}$/u);
   const devPreflightFile = "tests/installer-dev-recreatability.test.mjs";
   const smokeScript = "scripts/test-docker-stack.sh";
-  assert(runsFile(await read(smokeScript), devPreflightFile));
-  const devPreflightSteps = jobs.checks.steps.filter(step => runsFile(step.run ?? "", smokeScript, "--preflight"));
+  const smokeSource = await read(smokeScript);
+  assert(runsFile(smokeSource, devPreflightFile));
+  assert(runsFile(smokeSource, "scripts/dev-install/startup-preflight.test.mjs"));
+  const devPreflightSteps = jobs.checks.steps.filter(step => runsFile(step.run ?? "", smokeScript, "--smoke-model"));
   assert.equal(devPreflightSteps.length, 1);
   assert.equal(devPreflightSteps[0].if, "matrix.mode == 'unit' && matrix.shard == 1");
   assert.match(devPreflightSteps[0].env?.WASALX_DEV_COMPOSE_BINARY ?? "", /^\/.*\/docker-compose$/u);
@@ -1470,6 +1476,13 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   }
   assert.equal(portal.steps.find(step => runsFile(step.run ?? "", "tests/installer-preimage.test.mjs"))?.if, platformOnly);
   assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", dryrunFile, "--container")));
+  const startupStep = dryrun.steps.find(step => !step.if && runsFile(step.run ?? "", smokeScript, "--preflight"));
+  assert(startupStep);
+  const devCompose = dryrun.steps.find(step => step.name === "Set up pinned DEV Compose");
+  assert(devCompose);
+  assert(dryrun.steps.indexOf(devCompose) < dryrun.steps.indexOf(startupStep));
+  assert.match(devCompose.run, /WASALX_TEST_COMPOSE=%s\\nWASALX_DEV_COMPOSE_BINARY=%s/u);
+  assert.equal(portal.steps.find(step => step.name === devCompose.name)?.run, devCompose.run);
   assert.equal(dryrun.needs, "changes");
   assert.equal(dryrun.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false' }}");
   const portalInstall = portal.steps.find(step => step.id === "pnpm");
@@ -3442,8 +3455,12 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
   const summary = join(directory, "gate-summary").replaceAll("\\", "/");
   for (const [id, diffPaths] of [
     ["infra", paths],
-    ["dev-install", ["scripts/dev-install/", "scripts/release/installer-stages.mjs",
-      "scripts/release/installer-stack.mjs", ".github/workflows/branch-image.yml",
+    ["dev-install", [
+      "scripts/dev-install/", "scripts/test-docker-stack.sh", "tests/installer-dev-recreatability.test.mjs",
+      "scripts/contracts/smtp-simulation-server.mjs", "scripts/contracts/prepare-smtp-test-tls.mjs",
+      "services/invitation-mailer/", "packages/observability/", "scripts/release/fetch-verified-asset.sh",
+      ".github/actions/ci-pnpm/bootstrap.sh", "pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", "tsconfig.json", ".npmrc", "patches/",
+      "scripts/release/installer-stages.mjs", "scripts/release/installer-stack.mjs", ".github/workflows/branch-image.yml",
       "compose.yaml", "compose.full.yaml", "scripts/release/compose-stage-lock.mjs",
       "scripts/release/compose-stage-config.json", "scripts/release/image_registry_retry.py",
       ".github/workflows/ci.yml"].join(" ")],
