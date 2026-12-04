@@ -803,6 +803,7 @@ test("the nightly guard only skips for a recent successful full main run", async
   const fullNightly = [admitted, installed];
   const newerDispatch = { ...recent, id: 3, event: "workflow_dispatch", run_started_at: "2026-01-02T20:00:00Z" };
   const failedDispatch = { ...newerDispatch, conclusion: "failure" };
+  const cancelledDispatch = { ...newerDispatch, conclusion: "cancelled" };
   const failedInstall = { ...installed, conclusion: "failure" };
   const fixture = String.raw`
 date() { printf '%s\n' "$NOW"; }
@@ -825,12 +826,16 @@ timeout() {
     for (const [name, runs, runJobs, decision, requests, newerJobs] of [
       ["old and current runs", [{ ...recent, run_started_at: "2026-01-02T03:59:59Z" }, { ...recent, id: 2 }], [], "", 1],
       ["failed full nightly", [{ ...recent, conclusion: "failure" }], fullNightly, "", 2],
-      ["cancelled full nightly", [{ ...recent, conclusion: "cancelled" }], fullNightly, "", 1],
+      ["cancelled full nightly", [{ ...recent, conclusion: "cancelled" }], fullNightly, "", 2],
       ["skipped full nightly", [{ ...recent, conclusion: "skipped" }],
         [{ ...installed, conclusion: "skipped" }], "", 2],
       ["in-progress full nightly", [{ ...recent, status: "in_progress", conclusion: null }], fullNightly, "", 1],
       ["newer failed full dispatch supersedes an older success", [failedDispatch, recent], fullNightly, "", 2,
         [admitted, failedInstall]],
+      ["newer dispatch cancelled after installer failure supersedes an older success",
+        [cancelledDispatch, recent], fullNightly, "", 2, [admitted, failedInstall]],
+      ["newer dispatch whose installer was cancelled at its time limit supersedes an older success",
+        [cancelledDispatch, recent], fullNightly, "", 2, [admitted, { ...installed, conclusion: "cancelled" }]],
       ["newer failed ordinary dispatch supersedes an older success", [failedDispatch, recent], fullNightly, "", 2,
         [failedInstall]],
       ["newer failed full dispatch with successful rehearsal supersedes an older success",
