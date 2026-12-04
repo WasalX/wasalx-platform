@@ -3413,6 +3413,19 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert.deepEqual(compatibility.permissions, { contents: "read" });
   const { compatibility: shards, "source-checks": source } = compatibility.jobs;
   assert.deepEqual(shards.strategy, { "fail-fast": false, matrix: { part: ["browser", "native"] } });
+  const chromiumDeps = shards.steps.find(step => step.name === "Install Chromium system dependencies");
+  assert(chromiumDeps, "Zammad browser compatibility must install Chromium system dependencies");
+  assert.equal(chromiumDeps.if, "matrix.part == 'browser'");
+  assert.equal(chromiumDeps["timeout-minutes"], 7);
+  assert.equal(chromiumDeps["continue-on-error"], undefined);
+  assert.equal(chromiumDeps.run.trimEnd(), [
+    "sudo tee /etc/apt/apt.conf.d/99playwright-downloads >/dev/null <<'APT'",
+    'Acquire::http::Timeout "30";',
+    'Acquire::https::Timeout "30";',
+    'Acquire::Retries "3";',
+    "APT",
+    "pnpm exec playwright install-deps chromium",
+  ].join("\n"));
   const part = shards.steps.find(step => step.run === "pnpm run zammad:compat:browser");
   const outbound = source.steps.find(step => runsFile(step.run ?? "", "tests/outbound-media.test.mjs"));
   assertRequiredZammadStep(part);
