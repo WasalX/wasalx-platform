@@ -63,7 +63,7 @@ jobs:
             runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-install.yml/runs?branch=main&per_page=100" |
               jq -r --arg current "$GITHUB_RUN_ID" --argjson now "$now" --argjson hours "$NIGHTLY_WINDOW_HOURS" '
                 [.workflow_runs[]
-                 | select((.id | tostring) != $current and .status == "completed" and .conclusion != "cancelled")
+                 | select((.id | tostring) != $current and .status == "completed")
                  | select(.event == "schedule" or .event == "workflow_dispatch")
                  | select(.run_started_at != null)
                  | (.run_started_at | fromdateiso8601) as $started
