@@ -106,6 +106,7 @@ jobs:
       !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
       github.repository == 'WasalX/wasalx-platform' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
+    permissions: {contents: read, packages: read}
     uses: ./.github/workflows/zammad-compatibility.yml
 
   docker-smoke:
@@ -171,8 +172,8 @@ jobs:
       (github.event_name == 'push' && github.ref_type == 'tag'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # The built-in token needs artifact read access for main CI's cross-run download.
-    permissions: {contents: read, actions: read}
+    # The job token reads main CI artifacts and private fixture packages.
+    permissions: {contents: read, actions: read, packages: read}
     defaults:
       run:
         shell: bash
@@ -222,11 +223,18 @@ jobs:
         run: bash scripts/release/installer-nightly.sh stage-bundles
       - name: Test the installer Grafana probe
         run: node --test tests/installer-nightly-grafana.test.mjs
+      - name: Log in to the fixture registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Rehearse full installation and controlled recreation
         timeout-minutes: 47
         env:
           MAIN_SHA: ${{ steps.publication.outputs.commit }}
           TRUSTED_ROOT: ${{ steps.trust.outputs.root }}
+          GHCR_FIXTURE_TOKEN: ${{ github.token }}
         run: bash scripts/release/installer-nightly.sh
       - name: Tear down the disposable stack and volumes
         if: always()

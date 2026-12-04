@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   compatibility:
+    permissions: {contents: read, packages: read}
     name: Zammad compatibility (${{ matrix.part }})
     strategy:
       fail-fast: false
@@ -59,6 +60,12 @@ jobs:
         uses: ./.github/actions/ci-chromium
         with:
           variant: shell
+      - name: Log in to the fixture registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Preload the pinned mailbox fixture image
         run: |
           # The fixture uses pull_policy: never and cannot rely on BuildKit's cache.

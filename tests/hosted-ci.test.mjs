@@ -782,7 +782,7 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   assert.match(job.if, /\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/u);
   assert.match(job.if, /github\.event_name == 'workflow_dispatch'/u);
   assert.deepEqual(permissions, { contents: "read" });
-  assert.deepEqual(job.permissions, { contents: "read", actions: "read" });
+  assert.deepEqual(job.permissions, { contents: "read", actions: "read", packages: "read" });
   assert.equal(job["runs-on"], "ubuntu-24.04");
   const actions = job.steps.filter(step => step.uses);
   const { runs } = parse(await read(cosignAction + "/action.yml"));
@@ -1219,6 +1219,59 @@ ${step.run}`, { BASE: base, DIFF: diff, VERIFY: verify, SHA: sha });
   assert.doesNotMatch(delivery, /manual \[image mirror workflow\]/u);
   const dependabot = await read(".github/dependabot.yml");
   assert.doesNotMatch(dependabot, /manual ghcr\.io\/wasalx mirror dispatch/u);
+});
+
+test("hosted fixture consumers authenticate to private GHCR packages before pulling", async () => {
+  const directory = ".github/workflows";
+  const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  const workflows = await Promise.all(files.map(async file => [file, parse(await read(join(directory, file)))]));
+
+  const nightly = "scripts/release/installer-nightly.sh";
+  const keycloak = "scripts/release/test-foundation-keycloak.sh";
+  const isNightlyRun = script => commands(script).includes("bash " + nightly);
+  const usesFixture = script => /\binstaller-mirror-images\.py\s+fixture\s/u.test(script)
+    || runsFile(script, keycloak) || isNightlyRun(script);
+  const fixtureWorkflows = new Set();
+  const consumers = [];
+  const token = "${{ github.token }}";
+
+  for (const [file, { jobs }] of workflows) {
+    for (const [id, job] of Object.entries(jobs)) {
+      for (const [index, step] of (job.steps ?? []).entries()) {
+        const script = step.run ?? "";
+        if (!usesFixture(script)) continue;
+
+        const name = file + ":" + id;
+        consumers.push(name);
+        fixtureWorkflows.add("./" + directory + "/" + file);
+        assert.equal(job.permissions?.packages, "read", name);
+        const login = job.steps.slice(0, index).find(candidate =>
+          /^docker\/login-action@[a-f0-9]{40}$/u.test(candidate.uses ?? "")
+          && candidate.with?.registry === "ghcr.io");
+        assert.ok(login, name + " needs pinned GHCR login before the first fixture pull");
+        assert.equal(login.with.username, "${{ github.actor }}", name);
+        assert.equal(login.with.password, token, name);
+        assert.ok(login.if === undefined || login.if === step.if, name + " login must run with fixture pull");
+        assert.equal(login["continue-on-error"], undefined, name);
+
+        if (isNightlyRun(script)) {
+          assert.equal(step.env.GHCR_FIXTURE_TOKEN, token, name);
+          const rehearsal = await read(nightly);
+          assert.match(rehearsal, /export DOCKER_CONFIG="\$work\/docker"[^]*printf '%s' "\$\{GHCR_FIXTURE_TOKEN:[^"]+\}" \|\s*docker login ghcr\.io --username "\$GITHUB_ACTOR" --password-stdin[^]*phase registry-stage/u, name);
+        }
+      }
+    }
+  }
+
+  for (const name of ["ci.yml:images", "ci.yml:pr-images", "ci.yml:portal-integration",
+    "nightly-install.yml:nightly-install", "zammad-compatibility.yml:compatibility"]) {
+    assert.ok(consumers.includes(name), name + " fixture pull missing");
+  }
+  for (const [file, { jobs }] of workflows) {
+    for (const [id, job] of Object.entries(jobs)) {
+      if (fixtureWorkflows.has(job.uses)) assert.equal(job.permissions?.packages, "read", file + ":" + id);
+    }
+  }
 });
 
 test("workflow lint requires verified tools, both embedded diagnostics, and clean workflows", async t => {

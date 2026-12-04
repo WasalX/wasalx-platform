@@ -909,6 +909,7 @@ jobs:
       (github.event_name != 'pull_request' || needs.changes.result != 'success' ||
       needs.changes.outputs.integration != 'false') }}
     name: Portal integration (${{ matrix.suite }})
+    permissions: {contents: read, packages: read}
     env: *ci-chromium-env
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -953,6 +954,12 @@ jobs:
         name: Restore portal build
         run: tar -xzf portal-browser.tar.gz
       - *install-ci-chromium
+      - name: Log in to the fixture registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Prepare browser fixtures
         run: |
           postgres=$(python3 -B scripts/release/installer-mirror-images.py fixture portal-postgres --pull)
@@ -1165,6 +1172,7 @@ jobs:
       fail-fast: false
       max-parallel: 21
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
+    permissions: {contents: read, packages: read}
     steps: &image-steps
       - name: Require GitHub-hosted execution
         env:
@@ -1200,6 +1208,13 @@ jobs:
         run: |
           reference=$(jq -er .reference "records/$IMAGE.json")
           bash scripts/release/test-foundation-postgres.sh "$reference"
+      - name: Log in to the fixture registry
+        if: matrix.image == 'foundation-keycloak'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Verify foundation Keycloak libraries, upgrade, and restore
         if: matrix.image == 'foundation-keycloak'
         run: |
@@ -1228,6 +1243,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
+    permissions: {contents: read, packages: read}
     steps: *image-steps
 
   pr-image-results:
@@ -1298,6 +1314,7 @@ jobs:
     if: >-
       ${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' ||
       needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}
+    permissions: {contents: read, packages: read}
     uses: ./.github/workflows/zammad-compatibility.yml
 
   test-coverage:
