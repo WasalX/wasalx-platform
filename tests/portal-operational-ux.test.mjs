@@ -644,7 +644,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /const localizedTitle = \[t\(title\[0\]\), t\(title\[1\]\)\] as const/u);
   assert.doesNotMatch(app, /<title>\{`\$\{localizedTitle\[0\]\} · WasalX`\}<\/title>/u);
   assert.doesNotMatch(app, /<title>/u);
-  assert.match(app, /data-application-ready=\{shellValidationState==="ready"\?"true":"false"\}/u);
+  assert.match(app, /data-application-ready=\{hydrated && shellValidationState === "ready" \? "true" : "false"\}/u);
   assert.doesNotMatch(app, /MutationObserver/u);
   assert.match(app, /document\.title = `\$\{documentTitle\} · WasalX`/u);
   assert.match(app, /if \(!tenantRole\) document\.title = `\$\{t\("tenant\.boundary\.error\.heading"\)\} · WasalX`/u);

@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { ChatGPTUser } from "./chatgpt-auth";
 import { LocaleSwitcher } from "./LocaleSwitcher";
@@ -32,6 +33,8 @@ import { connectionDisplayState, connectionIsReady } from "../lib/connection-rea
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, duration, exactTime, connectionMethod, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, statusPresentation, Status, Empty, WorkspaceLoading, SectionLoading, WideTable, ScrollRegion, Toolbar, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
+
+const subscribeToHydration = () => () => {};
 
 const InboxWorkspace = lazy(async () => ({ default: (await import("./InboxWorkspace")).InboxWorkspace }));
 const SupportTeams = lazy(async () => ({ default: (await import("./SupportTeams")).SupportTeams }));
@@ -345,6 +348,7 @@ function TenantWasalXApp({
   inboxScope: string;
 }) {
   const { t, locale, direction } = useI18n();
+  const hydrated = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const runtime = String(initialData.tenant.runtime ?? "D1").toUpperCase();
   const isPrivateDemo = runtime === "D1";
   const canConfigure = !isPrivateDemo && can(role, "connection:write");
@@ -1009,7 +1013,7 @@ function TenantWasalXApp({
       <div
         ref={applicationRootRef}
         className={theme === "dark" ? "theme-dark" : "theme-light"}
-        data-application-ready={shellValidationState==="ready"?"true":"false"}
+        data-application-ready={hydrated && shellValidationState === "ready" ? "true" : "false"}
         data-shell-validation={shellValidationState}
         data-locale={locale}
         lang={locale}
