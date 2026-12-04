@@ -103,7 +103,11 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   assert.deepEqual(selectedLanes(docs), []);
   assert.equal(docs.checks, false);
   const addedDocs = change("docs/agents.md", "# Agents");
-  assert.equal(addedDocs.full, true, "an added docs file must run the path-name guards");
+  assert.equal(
+    addedDocs.full,
+    true,
+    "an added docs file must run the path-name guards",
+  );
   assert.deepEqual(selectedLanes(change(pkg)), ["integration"]);
   assert.deepEqual(selectedLanes(change(served)), ["application-e2e"]);
   assert.deepEqual(selectedLanes(change(route)), ["application-e2e"]);
