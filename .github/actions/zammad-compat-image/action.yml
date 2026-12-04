@@ -2,7 +2,7 @@ name: Zammad compatibility image
 description: Build the candidate's full-profile image using layers seeded from main.
 inputs:
   seed:
-    description: Build and save the layers on a main push.
+    description: Build and save the layers during main maintenance.
     default: "false"
 runs:
   using: composite
@@ -63,7 +63,7 @@ runs:
         const cache = join(process.env.RUNNER_TEMP, 'zammad-build-cache');
         const seed = process.env.SEED === 'true';
         if (seed) {
-          assert.equal(process.env.GITHUB_EVENT_NAME, 'push');
+          assert(['schedule', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME));
           assert.equal(process.env.GITHUB_REF, 'refs/heads/main');
           assert.equal(process.env.GITHUB_REPOSITORY, 'WasalX/wasalx-platform');
         }
@@ -81,7 +81,7 @@ runs:
     - name: Save Zammad image layers
       if: >-
         inputs.seed == 'true' && steps.layers.outputs.cache-hit != 'true' &&
-        github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' &&
         github.repository == 'WasalX/wasalx-platform'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
