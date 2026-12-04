@@ -18,6 +18,8 @@ For control API actions with canonical UUID fingerprints, keep the same idempote
 
 The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platform/page.tsx) have separate sessions. Access-only entries describe the permission or read-only state the test checks.
 
+Audit, Meta usage, and Meta statement CSV downloads begin with one UTF-8 byte-order mark so spreadsheet apps can recognize Arabic text as UTF-8. This includes Meta usage exports from the platform console.
+
 | Role | Inbox and groups | Connections | Client routing | Rules and workflows | Case handoff and deliveries | Team, support and privacy | Audit | Platform operations |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `tenant_owner` | [Open exact inbox record](../tests/e2e/application.spec.ts#L1701), [grant group history access](../tests/e2e/application.spec.ts#L1504) | [Connect and recover data services](../tests/e2e/application.spec.ts#L492), [recover Meta signup](../tests/e2e/application.spec.ts#L94) | [Save and reconcile queue defaults](../tests/e2e/application.spec.ts#L45) | [Clone a rule draft](../tests/e2e/application.spec.ts#L210), [publish and bind a ticket workflow](../tests/e2e/application.spec.ts#L2051) | [Follow linked cases](../tests/e2e/application.spec.ts#L1701), [retry a delivery](../tests/e2e/application.spec.ts#L1636) | [Invite a member, review support access and request a privacy export](../tests/e2e/application.spec.ts#L1837) | [Download redacted CSV](../tests/e2e/application.spec.ts#L38) | not covered |
@@ -30,3 +32,5 @@ The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platfo
 Storybook exercises inbox replies and group messages through a generic synthetic operator in `synthetic inbox operators complete browser journeys` and `synthetic groups operators complete browser journeys`. The signed-in platform checks run in the platform operator CI job. [Storybook spec](../tests/visual/inbox-synthetic.spec.ts#L10) · [CI jobs](../DELIVERY.md#checks)
 
 The synthetic Inbox journey verifies that a recovered conversation receives heading focus when its detail appears and that a slow conversation load preserves focus the operator moved to another control. The journey runs in English and Arabic. [Inbox browser journey](../tests/inbox-browser.mjs)
+
+PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
