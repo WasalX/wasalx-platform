@@ -83,7 +83,7 @@ jobs:
           if git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
             scripts/dev-install/ scripts/test-docker-stack.sh tests/installer-dev-recreatability.test.mjs \
             scripts/contracts/smtp-simulation-server.mjs services/invitation-mailer/ packages/observability/ \
-            .github/actions/ci-pnpm/bootstrap.sh pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc patches/ \
+            .github/actions/ci-pnpm/bootstrap.sh pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.json .npmrc patches/ \
             scripts/release/installer-stages.mjs scripts/release/installer-stack.mjs \
             .github/workflows/branch-image.yml compose.yaml compose.full.yaml \
             scripts/release/compose-stage-lock.mjs scripts/release/compose-stage-config.json \
