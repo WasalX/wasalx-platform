@@ -453,7 +453,7 @@ test("SMTP readiness reports only fixed classes on verification and cached failu
       let now = 1_000;
       let resolves = 0;
       const provider = new SmtpTransactionalEmailProvider(
-        new URL("smtp://example.home.arpa:587"),
+        new URL("smtp://example.internal:587"),
         "secret://platform/email/provider",
         {
           ready: async () => true,
