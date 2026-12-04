@@ -191,6 +191,7 @@ jobs:
             app/AttachmentFilePicker.tsx app/Inbox.tsx app/TicketInbox.tsx app/GroupInbox.tsx app/api/inbox/attachment/ lib/i18n/ \
             tests/zammad-image-browser-compat.test.mjs tests/meta-routing-fixture.mjs ':(glob)tests/**/*.rb' \
             tests/fixtures/native-compat-cleanup.mjs tests/fixtures/zammad-ticket-template-fixture.mjs \
+            tests/helpers/browser-readiness.mjs \
             tests/helpers/meta-simulation-fixture.mjs tests/helpers/operator-input-fixtures.mjs \
             services/control-api/ services/connector-worker/ packages/ lib/domain.ts lib/literal-matcher.ts \
             scripts/build-services.mjs tsconfig.json ':(glob)services/*/tsconfig*.json' .gitattributes \
