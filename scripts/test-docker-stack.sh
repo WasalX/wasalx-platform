@@ -50,7 +50,7 @@ node --test tests/installer-dev-recreatability.test.mjs
 unset WASALX_SMOKE_IMAGES
 case "${1:-}" in
   --preflight)
-    node --test scripts/dev-install/test-startup-preflight.mjs
+    node --test scripts/dev-install/startup-preflight.test.mjs
     exit 0
     ;;
   --smoke-model) exit 0 ;;
