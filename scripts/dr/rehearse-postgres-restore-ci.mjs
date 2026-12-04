@@ -71,7 +71,8 @@ try {
       {
         env: {
           ...process.env,
-          DATABASE_ADMIN_URL: `postgresql://postgres:${password}@127.0.0.1:${port}/postgres`,
+          DATABASE_ADMIN_URL: `postgresql://postgres@127.0.0.1:${port}/postgres`,
+          PGPASSWORD: password,
         },
         stdio: "inherit",
         timeout: 90_000,
