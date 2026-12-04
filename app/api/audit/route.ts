@@ -15,7 +15,7 @@ export async function GET(request: Request) {
       throw new Error("Audit cursor timestamp and ID must be provided together");
     }
     const cursor = createdAt && id ? auditCursor(createdAt, id) : undefined;
-    return Response.json(await getAuditEvents(cursor, routine), {
+    return Response.json(await getAuditEvents(cursor, routine, query.get("targetId") ?? undefined), {
       headers: { "cache-control": "private, no-store" },
     });
   } catch (error) {
