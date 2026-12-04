@@ -51,7 +51,7 @@ jobs:
     needs: queue
     name: Publish ${{ matrix.image }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
-    timeout-minutes: ${{ matrix.image == 'connector-worker' && 6 || matrix.image == 'zammad' && 14 || 9 }}
+    timeout-minutes: ${{ matrix.image == 'connector-worker' && 8 || matrix.image == 'zammad' && 18 || 12 }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
