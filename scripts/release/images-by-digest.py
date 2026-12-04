@@ -779,6 +779,12 @@ def cache_options(image, mode):
     )
 
 
+def built_image_version(reference, *, entrypoint=None):
+    override = ("--entrypoint", entrypoint) if entrypoint else ()
+    return run("docker", "run", "--rm", "--network", "none", "--pull", "never",
+               *override, reference, "--version")
+
+
 def build(image, output, cache="off"):
     row = next(r for r in catalog() if r["image"] == image)
     cache_args = cache_options(image, cache)
@@ -887,17 +893,7 @@ def build(image, output, cache="off"):
         print(f"[{image}] Inspect the image", file=sys.stderr, flush=True)
         inspection = inspect_image(reference, row, commit, tree, directory, licenses)
         if image == "foundation-postgres":
-            version = run(
-                "docker",
-                "run",
-                "--rm",
-                "--network",
-                "none",
-                "--pull",
-                "never",
-                reference,
-                "--version",
-            )
+            version = built_image_version(reference)
             require(
                 version.startswith("postgres (PostgreSQL) 18."),
                 f"foundation-postgres must run PostgreSQL 18, got {version!r}",
@@ -919,19 +915,7 @@ def build(image, output, cache="off"):
                 expected,
                 f"zammad-redis compose image must pin a Redis major.minor and digest, got {compose_pin!r}",
             )
-            version = run(
-                "docker",
-                "run",
-                "--rm",
-                "--network",
-                "none",
-                "--pull",
-                "never",
-                "--entrypoint",
-                "redis-server",
-                reference,
-                "--version",
-            )
+            version = built_image_version(reference, entrypoint="redis-server")
             actual = re.match(r"Redis server v=(\d+\.\d+)\.\d+(?:\s|$)", version)
             require(
                 actual and actual[1] == expected[1],
