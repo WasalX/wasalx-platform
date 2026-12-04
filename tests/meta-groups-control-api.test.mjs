@@ -289,6 +289,32 @@ for (const [actionType, mutate, targetId, result] of [
       assert.equal(mixedReceipt.values[6], receipt.request_sha256);
     },
   );
+
+  test(`${actionType} replays a legacy mixed-case receipt`, async () => {
+    const mixedConnectionId = connectionId.replace("ab", "Ab");
+    const mixedGroupId = targetId?.replace("ab", "aB") ?? null;
+    const input = { subject: "Operations pod" };
+    const key = "legacy-group-action";
+    const receipt = action({
+      action_type: actionType,
+      whatsapp_group_id: targetId,
+      external_group_id: targetId ? "official_group_1" : null,
+      request_sha256: createHash("sha256").update(JSON.stringify({
+        actionType, connectionId: mixedConnectionId, groupId: mixedGroupId, input,
+      })).digest("hex"),
+      state: "SUCCEEDED",
+      provider_request_id: result.requestId ?? null,
+    });
+    const harness = databaseHarness({ replay: receipt });
+    const groups = service(harness, eligibleClient({
+      [mutate]: async () => assert.fail("a replay must not dispatch to the provider"),
+    }));
+    const replay = await (mixedGroupId
+      ? groups[mutate](request, mixedConnectionId, mixedGroupId, key, input)
+      : groups[mutate](request, mixedConnectionId, key, input));
+    assert.deepEqual(replay, { ...result, actionId: receipt.id, duplicate: true });
+    assert.equal(harness.writes.some(({ sql }) => sql.includes("INSERT INTO meta_group_actions")), false);
+  });
 }
 
 function resetDigest(id) {
@@ -372,6 +398,19 @@ test("a reset uses the bound UUID for storage and replays existing receipts acro
     /group target changed/u,
   );
   assert.equal(resets, 1);
+});
+
+test("RESET_INVITE_LINK replays a legacy mixed-case receipt", async () => {
+  const mixedGroupId = groupId.replace("ab", "Ab");
+  const receipt = resetReceipt(mixedGroupId);
+  const harness = databaseHarness({ replay: receipt });
+  const groups = service(harness, eligibleClient({
+    resetInviteLink: async () => assert.fail("a replay must not rotate the invite again"),
+  }));
+  const replay = await groups.inviteAdapter.reset(request, connectionId, mixedGroupId, "legacy-group-reset");
+  assert.equal(replay.actionId, receipt.id);
+  assert.equal(replay.duplicate, true);
+  assert.equal(harness.writes.some(({ sql }) => sql.includes("INSERT INTO meta_group_actions")), false);
 });
 
 test("a successful reset replay audits its invite read without storing the bearer", async () => {

@@ -42,7 +42,8 @@ export async function requestMetaTransitionPreview(client:PoolClient,actor:Actor
   const requestSha=safeHash({connectionId:actor.connectionId,...request});
   const replay=(await client.query<{id:string;request_sha256:string;current_observation_operation_id:string}>(
     'SELECT id,request_sha256,current_observation_operation_id FROM meta_account_transitions WHERE tenant_id=$1 AND idempotency_key=$2',[actor.tenantId,key])).rows[0];
-  if(replay){if(replay.request_sha256!==requestSha&&replay.request_sha256!==legacySha)throw new ConflictException('This request key belongs to another preview.');
+  void legacySha;
+  if(replay){if(replay.request_sha256!==requestSha)throw new ConflictException('This request key belongs to another preview.');
     return{id:replay.id,operationId:replay.current_observation_operation_id,duplicate:true};}
   if(request.expectedAccountRevision!==ctx.accountRevision||request.expectedBindingRevision!==ctx.bindingRevision)throw conflict();
   if((await client.query('SELECT 1 FROM meta_account_transitions WHERE tenant_id=$1 AND source_account_id=$2 AND state<>\'CANCELLED\' AND execution_state<>\'RECONCILED_PAUSED\'',[actor.tenantId,ctx.accountId])).rowCount)

@@ -617,14 +617,12 @@ function assertReplay(
   requestSha256: string,
   legacySha256?: string,
 ) {
+  void legacySha256;
   if (
     action.connection_id !== connectionId ||
     action.whatsapp_group_id !== groupId ||
     action.action_type !== actionType ||
-    // A reset has no other inputs. Its bound identity also matches receipts hashed with a legacy UUID spelling.
-    (actionType !== "RESET_INVITE_LINK" &&
-      action.request_sha256 !== requestSha256 &&
-      action.request_sha256 !== legacySha256)
+    action.request_sha256 !== requestSha256
   ) {
     throw new ConflictException("Idempotency-Key was already used for a different Meta group request.");
   }

@@ -76,6 +76,13 @@ test("pins one body-free email decision and replays the same Zammad route",async
   const applied=await controller.emailRoutingAcknowledgement("Bearer service",acknowledgement);const appliedReplay=await controller.emailRoutingAcknowledgement("Bearer service",{...acknowledgement,route_id:routeId.toUpperCase()});
   assert.equal(applied.application_status,"APPLIED");assert.equal(applied.duplicate,false);assert.equal(appliedReplay.duplicate,true);
   await assert.rejects(()=>controller.emailRoutingAcknowledgement("Bearer service",{...acknowledgement,application_status:"MANUAL_OVERRIDE"}),/conflicts with an existing receipt/);
+  const mixedRouteId=routeId.replace("ab","aB");
+  receipt.request_sha256=createHash("sha256").update(JSON.stringify([
+    tenantId,instanceId,mixedRouteId,"42","9",acknowledgement.idempotency_key,"APPLIED","2","8",
+  ])).digest("hex");
+  assert.deepEqual(await controller.emailRoutingAcknowledgement("Bearer service",{...acknowledgement,route_id:mixedRouteId}),{
+    ...applied,route_id:routeId,duplicate:true,
+  });
   assert.equal(audits,2);
 });
 

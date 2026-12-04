@@ -1265,6 +1265,11 @@ test("Zammad retry is instance-scoped, audited, and idempotent", async () => {
     audit[0].target_id = storedId;
     assert.deepEqual(await controller.retry(authorization, body), { id: deliveryId, state: "QUEUED", duplicate: true });
   }
+  audit[0].new_value.request_sha256 = createHash("sha256").update(JSON.stringify({
+    ticketId: "42", articleId: "9", actorId: "77", deliveryId: submittedId,
+    idempotencyKey: body.idempotency_key, confirmOutcomeUnknown: false,
+  })).digest("hex");
+  assert.deepEqual(await controller.retry(authorization, body), { id: deliveryId, state: "QUEUED", duplicate: true });
   assert.deepEqual(wakes, [tenantA]);
   assert.equal(audit.length, 1);
 

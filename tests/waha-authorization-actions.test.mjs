@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import {
   ConflictException,
@@ -291,6 +292,28 @@ test("passkey replay returns an audit-safe accepted result without forwarding th
   assert.deepEqual(await service.submitPasskey(request, connectionId.replace("ab", "Ab"), "passkey-1", assertion), { accepted: true, duplicate: true });
   assert.equal(providerCalls, 1);
   assert.doesNotMatch(JSON.stringify(database.action), /Y2xpZW50|c2lnbmF0dXJl/);
+});
+
+test("WAHA passkey confirmation replays a legacy mixed-case receipt", async () => {
+  const mixedId = connectionId.replace("ab", "aB");
+  const database = new FakeAuthorizationDatabase();
+  database.action = {
+    connection_id: connectionId,
+    action_type: "PASSKEY_CONFIRM",
+    state: "SUCCEEDED",
+    request_sha256: createHash("sha256").update(JSON.stringify({
+      connectionId: mixedId, input: {}, step: "PASSKEY_CONFIRM",
+    })).digest("hex"),
+  };
+  const service = new WahaAuthorizationService(
+    database,
+    { resolveApiKey: async () => assert.fail("a replay must not resolve credentials") },
+    { create: () => assert.fail("a replay must not create a provider client") },
+  );
+  assert.deepEqual(
+    await service.confirmPasskey(request, mixedId, "legacy-passkey-confirm"),
+    { confirmed: true, duplicate: true },
+  );
 });
 
 test("controller requires connection write permission for every no-store authorization route", () => {

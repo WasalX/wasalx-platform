@@ -206,6 +206,32 @@ export async function verifyMetaRoutingEffects(f){
    await c.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,'{metaRouting,version}','2') WHERE id=$1",[sessionId]);
    assert.equal((await guard(c)).allowed,false,"configuration CAS invalidates prior observation");
   });
+  await scenario(async c=>{
+   const mixedId=conversationId.slice(0,-2)+'aB';
+   const current=await guard(c),id=randomUUID(),key=randomUUID();
+   const command={action:'pass',targetRole:'customer_service',expectedRoutingEpoch:Number(current.epoch),
+    expectedConfigurationVersion:Number(current.configuration_version),expectedReviewVersion:Number(current.review_version)};
+   const digest=routingHash({actorId:userId,conversationId:mixedId,command});
+   await c.query(`INSERT INTO meta_thread_control_actions(id,tenant_id,connection_id,provider_session_id,participant_identity_id,conversation_id,
+    phone_number_id,account_id,app_id,routing_epoch,configuration_version,review_version,action,target_role,
+    recipient_snapshot,runtime_binding,credential_context,actor_id,idempotency_key,request_sha256)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+    [id,tenantId,connectionId,sessionId,participantId,conversationId,phoneNumberId,wabaId,appId,command.expectedRoutingEpoch,
+     command.expectedConfigurationVersion,command.expectedReviewVersion,command.action,command.targetRole,{kind:'PHONE',value:phone},runtime,
+     {secretReference:f.secretReference,proof:f.proof},userId,key,digest]);
+   await c.query(`UPDATE meta_thread_control_actions SET state='SUCCEEDED',dispatched_at=clock_timestamp(),
+    completed_at=clock_timestamp(),provider_request_id='legacy-thread-receipt' WHERE id=$1`,[id]);
+   const service=new MetaThreadControlService(
+    {withTenant:async(scope,work)=>{assert.equal(scope,tenantId);return work(c)}},
+    {resolveAccessToken:async()=>assert.fail('A receipt replay must not resolve provider credentials')},
+    {create:()=>assert.fail('A receipt replay must not create a provider client')});
+   const result={id,action:'pass',targetRole:'customer_service',state:'SUCCEEDED',requestId:'legacy-thread-receipt',reason:null,retryable:false};
+   // Capture both outcomes so either digest check can be diagnosed in CI.
+   const execution=await service.execute(request,mixedId,key,command).catch(error=>error.message);
+   const correlation=await service.inspect(request,mixedId,key).then(response=>response.correlation,error=>error.message);
+   assert.deepEqual({execution,correlation},
+    {execution:result,correlation:{state:'MATCHED',action:result,command}},'Meta thread control replays and finds a legacy mixed-case receipt');
+  });
   for(const outcome of ["accepted","rejected","unknown","malformed","before-fetch-revoke",
    "accepted-after-revoke","rejected-after-revoke","unknown-after-revoke","malformed-after-revoke"]){
    await scenario(async c=>{

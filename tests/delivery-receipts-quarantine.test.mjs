@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
@@ -286,6 +286,50 @@ test("deterministic review reprocess is version-fenced, audited, idempotent, and
   await assert.rejects(()=>controllerUnderTest.reprocess(request,reviewId,key,{...body,normalizedReference:"0987654321"}),/different review action/);
   await assert.rejects(()=>controllerUnderTest.reprocess(request,"77777777-7777-4777-8777-777777777777",key,body),/different review action/);
 });
+
+for (const [method, action, state, body, digestFields] of [
+  ["reprocess", "REPROCESS", "REPROCESS_QUEUED",
+    { ruleId: "22222222-2222-4222-8222-22222222aBcd", normalizedReference: "1234567890" },
+    { ruleId: "22222222-2222-4222-8222-22222222aBcd", reference: "1234567890" }],
+  ["resolve", "RESOLVE", "RESOLVED",
+    { resolutionCode: "REVIEWED_NO_ACTION" }, { resolutionCode: "REVIEWED_NO_ACTION" }],
+  ["discard", "DISCARD", "DISCARDED", {}, { resolutionCode: "DISCARDED_BY_OPERATOR" }],
+]) {
+  test(`quarantine ${method} replays a legacy mixed-case receipt`, async () => {
+    const reviewId = "11111111-1111-4111-8111-1111111111ab";
+    const mixedId = reviewId.replace("ab", "Ab");
+    const userId = "55555555-5555-4555-8555-555555555555";
+    const tenantId = "66666666-6666-4666-8666-666666666666";
+    const request = { principal: { tenantId, userId, role: "tenant_owner" } };
+    const key = "legacy-review-action";
+    const expectedVersion = 1;
+    const receipt = {
+      quarantine_id: reviewId,
+      actor_id: userId,
+      request_sha256: createHash("sha256").update(JSON.stringify({
+        action, reviewId: mixedId, expectedVersion, ...digestFields,
+      })).digest("hex"),
+      action,
+      result_state: state,
+      result_version: 2,
+    };
+    const controller = new QuarantineController({
+      async withTenant(scope, operation) {
+        assert.equal(scope, tenantId);
+        return operation({ async query(sql, values) {
+          if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
+          assert.match(sql, /FROM quarantine_action_requests/u);
+          assert.deepEqual(values, [tenantId, key]);
+          return { rows: [receipt] };
+        } });
+      },
+    }, new RuleTestService(), { wakeInbound: async () => assert.fail("a replay must not queue work") });
+
+    assert.deepEqual(await controller[method](request, mixedId, key, { expectedVersion, ...body }), {
+      id: reviewId, state, version: 2, duplicate: true,
+    });
+  });
+}
 
 test("review reprocess fails closed before mutation while deletion or targeted retention is active",async()=>{
   const reviewId="11111111-1111-4111-8111-111111111112";const ruleId="22222222-2222-4222-8222-222222222223";

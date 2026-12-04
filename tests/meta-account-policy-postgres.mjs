@@ -672,6 +672,21 @@ async function verifyAbsentRequesterMembership({admin,app,tx,tenant,connection,a
    assert.equal((await c.query('DELETE FROM public.tenant_memberships WHERE tenant_id=$1 AND user_id=$2',[tenant,actorId])).rowCount,1);
    const after=(await c.query('SELECT to_jsonb(p) value FROM public.meta_account_transitions p WHERE tenant_id=$1 AND id=$2',[tenant,created.id])).rows[0].value;
    assert.deepEqual(after,{...before,requested_by:null},'Actual app membership removal clears only the original requester, without private-helper execution');
+   await c.query('ROLLBACK TO SAVEPOINT requester_membership');
+
+   // Insert the pre-canonicalization receipt without rewriting immutable intent.
+   const mixedActor={...actor,connectionId:connection.replace('ab','aB')};
+   const legacyDigest=createHash('sha256').update(JSON.stringify({connectionId:mixedActor.connectionId,...body})).digest('hex');
+   await c.query(`INSERT INTO connection_operations(id,tenant_id,connection_id,operation_type,idempotency_key,payload,requested_by_type,requested_by_id,request_id,max_attempts)
+    VALUES($1,$2,$3,'PREVIEW_META_ACCOUNT_TRANSITION',$4,$5,'USER',$6,$4,1)`,
+    [created.operationId,tenant,connection,key,created.operation.payload,actorId]);
+   await c.query(`INSERT INTO meta_account_transitions(id,tenant_id,source_account_id,initiating_connection_id,initiating_binding_id,requested_by,
+    requested_mode,target_currency,request_sha256,idempotency_key,initial_account_revision,initial_binding_revision,current_observation_operation_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+    [created.id,tenant,context.accountId,connection,context.bindingId,actorId,
+     body.requestedMode,body.targetCurrency,legacyDigest,key,body.expectedAccountRevision,body.expectedBindingRevision,created.operationId]);
+   assert.deepEqual(await requestMetaTransitionPreview(c,mixedActor,key,body),
+    {id:created.id,operationId:created.operationId,duplicate:true},'Meta transition preview replays a legacy mixed-case receipt');
    await c.query('ROLLBACK TO SAVEPOINT requester_membership');await c.query('RELEASE SAVEPOINT requester_membership');
   });
  }finally{

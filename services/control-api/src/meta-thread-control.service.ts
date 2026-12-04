@@ -33,7 +33,7 @@ function input(value:unknown):ActionInput{
 function threadRequestDigests(actorId:string,conversationId:string,command:ActionInput):[string,...string[]]{
  const canonicalId=conversationId.toLowerCase();
  const digest=(conversationId:string)=>routingHash({actorId,conversationId,command});
- return canonicalId===conversationId?[digest(canonicalId)]:[digest(canonicalId),digest(conversationId)];
+ return [digest(canonicalId)];
 }
 
 @Injectable()

@@ -390,8 +390,9 @@ export class TenantAdministrationController {
           WHERE delivery.tenant_id=$1 AND delivery.idempotency_key=$2`,
         [request.principal.tenantId, idempotencyKey],
       )).rows[0];
+      void legacyHash;
       if (replay) {
-        if (replay.id !== id || (replay.request_sha256 !== requestHash && replay.request_sha256 !== legacyHash)) {
+        if (replay.id !== id || replay.request_sha256 !== requestHash) {
           throw new ConflictException("The idempotency key was already used for another invitation request");
         }
         return invitationResponse(replay, true);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, privateDecrypt, constants } from "node:crypto";
+import { createHash, generateKeyPairSync, privateDecrypt, constants } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
@@ -257,6 +257,14 @@ test("verified unknown resend records the decision and queues exactly one replac
   const replay = await controller.resend(ownerRequest, invitation.id.toUpperCase(), "verified-unknown-resend", input);
   assert.equal(replay.duplicate, true);
   assert.equal(replay.id, invitation.id);
+  const mixedId = invitation.id.replace("ab", "aB");
+  receipt.request_sha256 = createHash("sha256").update(JSON.stringify({
+    action: "RESEND", invitationId: mixedId, ...input,
+  })).digest("hex");
+  assert.deepEqual(
+    await controller.resend(ownerRequest, mixedId, "verified-unknown-resend", input),
+    replay,
+  );
   assert.equal(inserted, 1);
   assert.equal(result.delivery_state, "PENDING");
   assert.equal(result.delivery_error_code, null);
