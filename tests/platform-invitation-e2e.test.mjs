@@ -20,6 +20,14 @@ import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantI
 
 test("platform and invitation journeys cross signed OIDC, portal, API, Redis, and PostgreSQL", { timeout: 300_000 }, async (t) => {
   await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn, connectorWorkerUrl, freePort, nativeTenantRuntime }) => {
+    await t.test("identity fixture returns a generic error when its handler fails", async (t) => {
+      t.mock.method(resources.identity, "handle", async () => {
+        throw new Error("Synthetic identity fixture failure");
+      });
+      const response = await fetch(`${resources.identity.origin}/health`);
+      assert.equal(response.status, 500);
+      assert.equal(await response.text(), "Internal Server Error");
+    });
     const context = await resources.browser.newContext();
     const page = await context.newPage();
     const browserErrors = [];
