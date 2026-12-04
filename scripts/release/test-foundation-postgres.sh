@@ -39,6 +39,12 @@ CREATE TABLE labels (id integer PRIMARY KEY, label text NOT NULL);
 INSERT INTO labels VALUES (1, 'a'), (2, 'Á'), (3, 'ä'), (4, 'z'), (5, 'Å'), (6, 'é');
 CREATE INDEX labels_text_idx ON labels (label);
 CREATE INDEX labels_icu_idx ON labels (label COLLATE "en-US-x-icu");
+
+CREATE TABLE multilingual_labels (id integer PRIMARY KEY, label text NOT NULL);
+INSERT INTO multilingual_labels VALUES
+  (1, 'ألف'), (2, 'بَاء'), (3, 'ياء'), (4, 'a سلام'), (5, 'Z سلام');
+CREATE INDEX multilingual_labels_libc_idx ON multilingual_labels (label);
+CREATE INDEX multilingual_labels_icu_idx ON multilingual_labels (label COLLATE "en-US-x-icu");
 SQL
 chmod 0444 "$scratch/init.sql"
 
@@ -111,11 +117,21 @@ SQL
 }
 check_data() {
   local container=$1 database=$2 labels
-  labels=$(sql "$container" "$database" -Atc "SELECT string_agg(label, ',' ORDER BY id) FROM labels")
-  [[ $labels == 'a,Á,ä,z,Å,é' ]]
-  sql "$container" "$database" <<'SQL'
+  labels=$(sql "$container" "$database" -At <<'SQL'
+SELECT string_agg(label, ',' ORDER BY id) FROM labels;
+SELECT string_agg(label, ',' ORDER BY id) FROM multilingual_labels;
+SQL
+  ) || return
+  if [[ $labels != $'a,Á,ä,z,Å,é\nألف,بَاء,ياء,a سلام,Z سلام' ]]; then
+    echo 'Expected Latin, Arabic and mixed-script labels in the fixture database.' >&2
+    return 1
+  fi
+  sql "$container" "$database" -v VERBOSITY=verbose <<'SQL'
+SET lc_messages = 'C';
 SELECT bt_index_parent_check('labels_text_idx', true, true);
 SELECT bt_index_parent_check('labels_icu_idx', true, true);
+SELECT bt_index_check('multilingual_labels_libc_idx', heapallindexed => true);
+SELECT bt_index_check('multilingual_labels_icu_idx', heapallindexed => true);
 SELECT digest('postgres image compatibility', 'sha256');
 SQL
 }
@@ -136,13 +152,13 @@ actual=$(collations "$after")
 printf 'Existing volume collation provider, locale and version:\n%s\n' "$actual"
 [[ $actual == "$baseline" ]]
 check_data "$after" image_compat
-echo 'amcheck passed on the existing volume text and ICU indexes.'
+echo 'amcheck passed on the existing volume text indexes.'
 test "$(sql "$after" image_compat -Atc "SELECT count(*) FROM pg_available_extensions WHERE name = 'pgaudit'")" = 1
 client "$after" pg_dump -Fc image_compat >"$scratch/image_compat.dump"
 client "$after" createdb image_restored
 client "$after" pg_restore --exit-on-error -d image_restored <"$scratch/image_compat.dump"
 check_data "$after" image_restored
-echo 'pg_dump/pg_restore round trip preserved rows and passed amcheck on both restored indexes.'
+echo 'pg_dump/pg_restore round trip preserved rows and passed amcheck on the restored text indexes.'
 
 fresh=$(create_fixture --mount type=volume,dst=/var/lib/postgresql/data "$candidate" -c listen_addresses=127.0.0.1)
 containers+=("$fresh")
@@ -155,4 +171,24 @@ docker logs "$fresh" >"$scratch/fresh.log" 2>&1
 if grep -Ei 'collation.*(mismatch|has no actual version)' "$scratch/"*.log; then
   exit 1
 fi
+# Simulate collation drift in the disposable restored database. The C order
+# puts 'Z سلام' before 'a سلام', unlike the fixture's en_US collation.
+sql "$after" image_restored <<'SQL'
+ALTER INDEX multilingual_labels_libc_idx RENAME TO original_libc_idx;
+CREATE INDEX multilingual_labels_libc_idx ON multilingual_labels (label COLLATE "C");
+UPDATE pg_catalog.pg_index AS misordered
+SET indcollation = original.indcollation
+FROM pg_catalog.pg_index AS original
+WHERE misordered.indexrelid = 'multilingual_labels_libc_idx'::regclass
+  AND original.indexrelid = 'original_libc_idx'::regclass;
+SQL
+if corruption_log=$(check_data "$after" image_restored 2>&1); then
+  echo 'Fixture accepted a misordered multilingual libc index.' >&2
+  exit 1
+elif [[ $corruption_log != *'XX002: item order invariant violated for index "multilingual_labels_libc_idx"'* ]]; then
+  printf 'Unexpected error from the index corruption check:\n%s\n' "$corruption_log" >&2
+  exit 1
+fi
+echo 'Fixture rejected the misordered multilingual libc index (XX002).'
+
 echo 'PostgreSQL 18 existing volume, collation versions, amcheck, dump/restore and fresh initialization passed.'
