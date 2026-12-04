@@ -5,6 +5,7 @@ FROM node-base AS dependencies
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 ENV XDG_CACHE_HOME=/pnpm/cache
+ENV COREPACK_HOME=/usr/local/share/corepack
 WORKDIR /workspace
 COPY infra/docker/pnpm.npmrc ./.npmrc
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
