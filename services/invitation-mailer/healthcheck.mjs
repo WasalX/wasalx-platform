@@ -10,7 +10,11 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     if (!response.ok) {
       const readiness = await response.json().catch(() => null);
       const failed = [
-        "database", "secretSidecar", "deliverySecrets", "providerConnection", "polling",
+        "database",
+        "secretSidecar",
+        "deliverySecrets",
+        "providerConnection",
+        "polling",
       ].filter((stage) => readiness?.[stage] === false);
       process.stderr.write(
         `Invitation mailer readiness HTTP ${response.status}, failed stages: ${failed.join(", ") || "unknown"}\n`,
