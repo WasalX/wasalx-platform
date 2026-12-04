@@ -1,4 +1,4 @@
-"""Publish and verify object-storage digests from the full Compose inventory."""
+"""Publish and verify pinned image mirrors from the Compose inventory."""
 
 import argparse
 import hashlib
@@ -11,7 +11,9 @@ from pathlib import Path
 from image_registry_retry import registry_output
 
 COMPOSE = Path("compose.full.yaml")
+BASE_COMPOSE = Path("compose.yaml")
 INVENTORY = "x-object-storage-mirrors"
+FIXTURES = "x-ci-fixture-mirrors"
 REPOSITORY = r"[a-z0-9.-]+(?:/[a-z0-9._-]+)+"
 IMAGE = re.compile(rf"({REPOSITORY})(?::[\w.-]+)?@(sha256:[0-9a-f]{{64}})")
 MIRROR = re.compile(r"ghcr\.io/wasalx/[a-z0-9._-]+")
@@ -68,6 +70,39 @@ def inventory(compose):
                     f"{service}: stage a different digest from the fallback repository"
                 )
         yield service, f"{mirror}@{digest}", fallback, staged
+
+
+def fixture_inventory(full, base):
+    rows = full.get(FIXTURES)
+    if not isinstance(rows, dict) or not rows:
+        raise ValueError(f"Missing {FIXTURES} in {COMPOSE}")
+    services = {"base-service": base["services"], "full-service": full["services"]}
+    for name, row in rows.items():
+        if not isinstance(row, dict):
+            raise ValueError(f"{name}: expected a fixture mirror row")
+        source_fields = row.keys() - {"mirror", "staged"}
+        if len(source_fields) != 1 or not source_fields <= {"source", *services}:
+            raise ValueError(f"{name}: configure exactly one source or Compose service")
+        field = next(iter(source_fields))
+        mirror = row.get("mirror")
+        if not isinstance(mirror, str) or not MIRROR.fullmatch(mirror):
+            raise ValueError(f"{name}: invalid mirror repository")
+        source = row[field]
+        if field in services:
+            if not isinstance(source, str) or source not in services[field]:
+                raise ValueError(f"{name}: unknown {field}: {source}")
+            source = services[field][source]["image"]
+            if isinstance(source, str) and "/" not in source:
+                source = f"docker.io/library/{source}"
+        upstream, digest = parse_reference(source, name)
+        if upstream == mirror:
+            raise ValueError(f"{name}: source already uses its mirror repository")
+        staged = row.get("staged")
+        if staged is not None:
+            staged_upstream, staged_digest = parse_reference(staged, name)
+            if staged_upstream != upstream or staged_digest == digest:
+                raise ValueError(f"{name}: stage a different digest from {upstream}")
+        yield name, upstream, f"{mirror}@{digest}", staged
 
 
 def verify_manifest(reference, *, published=False, timeout=10, delays=()):
@@ -145,12 +180,36 @@ def verify_active(rows, base):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["publish", "verify", "references"])
+    parser.add_argument("command", choices=["publish", "verify", "references", "fixture"])
+    parser.add_argument("fixture", nargs="?")
+    parser.add_argument("--pull", action="store_true")
     parser.add_argument("--base")
     args = parser.parse_args()
     if args.command == "verify" and not re.fullmatch("[0-9a-f]{40}", args.base or ""):
         parser.error("verify requires the exact protected base SHA")
-    rows = list(inventory(load_compose(COMPOSE.read_bytes())))
+    if args.command == "fixture" and not args.fixture:
+        parser.error("fixture requires an inventory name")
+    if args.command != "fixture" and (args.fixture or args.pull):
+        parser.error("only fixture accepts a name or --pull")
+
+    compose = load_compose(COMPOSE.read_bytes())
+    if args.command in {"fixture", "publish"}:
+        fixtures = {
+            name: (upstream, reference, staged)
+            for name, upstream, reference, staged in fixture_inventory(
+                compose, load_compose(BASE_COMPOSE.read_bytes())
+            )
+        }
+    if args.command == "fixture":
+        if args.fixture not in fixtures:
+            parser.error(f"unknown fixture: {args.fixture}")
+        _, reference, _ = fixtures[args.fixture]
+        if args.pull:
+            subprocess.run(["docker", "pull", reference], check=True, stdout=sys.stderr)
+        print(reference)
+        return
+
+    rows = list(inventory(compose))
     if args.command == "references":
         references = [
             {"source": active, "mirror": active} for _, active, _, _ in rows
@@ -168,6 +227,12 @@ def main():
                 upstream, digest = parse_reference(staged, service)
                 mirror = active.split("@", 1)[0]
                 publish(f"{upstream}@{digest}", f"{mirror}@{digest}")
+        for upstream, active, staged in fixtures.values():
+            publish(active, active, upstream)
+            if staged is not None:
+                _, digest = parse_reference(staged, active)
+                mirror = active.split("@", 1)[0]
+                publish(f"{upstream}@{digest}", f"{mirror}@{digest}")
 
 
 if __name__ == "__main__":
@@ -180,4 +245,4 @@ if __name__ == "__main__":
         OSError,
         subprocess.SubprocessError,
     ) as error:
-        sys.exit(f"Object-storage mirrors: {error}")
+        sys.exit(f"Image mirrors: {error}")

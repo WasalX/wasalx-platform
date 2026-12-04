@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { AuthService } from "../services/control-api/dist/auth.service.js";
 import { BotFlowsController } from "../services/control-api/dist/bot-flows.controller.js";
 import { BotFlowsService } from "../services/control-api/dist/bot-flows.service.js";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { QuarantineController } from "../services/control-api/dist/quarantine.controller.js";
 import { TenantSupportAccessController } from "../services/control-api/dist/support-access.controller.js";
+import { SessionController } from "../services/control-api/dist/session.controller.js";
 import { SupportAccessService } from "../services/control-api/dist/support-access.service.js";
 import { createMetaTemplatePreparationFixture } from "./meta-template-preparation-fixture-postgres.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
+import { verifyAuditTargetLookup, verifyAuditTargetWrites, verifyStoppedDeliveryAudit } from "./audit-targets-postgres.mjs";
 
 const timestamp = "2026-11-25T12:00:00.123456Z";
 const invalidCursor = "invalid-cursor";
@@ -33,6 +36,9 @@ export async function verifyListPaging(options) {
     const review = new QuarantineController(database, {}, {});
     const bots = new BotFlowsController(new BotFlowsService(database, {}, {}));
     const suites = [
+      ["canonical audit target writes", () => verifyAuditTargetWrites(f)],
+      ["legacy audit target lookup", () => verifyAuditTargetLookup(f, database)],
+      ["legacy stopped-delivery audit target", () => verifyStoppedDeliveryAudit(f, database)],
       [
         "support access",
         () =>
@@ -43,9 +49,18 @@ export async function verifyListPaging(options) {
       [
         "review queue",
         () =>
-          assertPages(members.review.toReversed(), 100, (reply, cursor) =>
-            review.list(f.request, undefined, cursor, undefined, reply),
+          assertPages(
+            members.review.toReversed(),
+            100,
+            (reply, cursor) =>
+              review.list(f.request, undefined, cursor, undefined, reply),
+            (row) => row.id,
+            (id) => `review-1.${id}`,
           ),
+      ],
+      [
+        "review queue after resolving the page boundary",
+        () => assertReviewBoundary(f, review, members.review.toReversed()),
       ],
       [
         "bot assignments",
@@ -101,6 +116,32 @@ export async function verifyListPaging(options) {
   }
 }
 
+async function assertReviewBoundary(f, review, expected) {
+  const headers = new Map();
+  const reply = { header: (name, value) => headers.set(name, value) };
+  const first = await review.list(f.request, undefined, undefined, "100", reply);
+  const boundary = expected[99];
+  assert.equal(first.at(-1).id, boundary);
+  const cursor = headers.get("x-next-cursor");
+  assert.ok(cursor, "the review queue has another page");
+
+  await withFixtureTenant(f.admin, f.tenantId, () =>
+    f.admin.query(
+      `UPDATE quarantine_records SET state='RESOLVED',
+         resolution_code='REVIEWED_NO_ACTION',resolved_at=$3
+       WHERE tenant_id=$1 AND id=$2`,
+      [f.tenantId, boundary, timestamp],
+    ),
+  );
+
+  const next = await review.list(f.request, undefined, cursor, "1");
+  assert.deepEqual(
+    next.map(({ id, state }) => ({ id, state })),
+    [{ id: expected[100], state: "OPEN" }],
+    "resolving the boundary does not skip the remaining open review",
+  );
+}
+
 async function assertWorkspaceDiscoveryBound(f) {
   const userId = randomUUID();
   const subject = "paging-membership-" + userId;
@@ -121,17 +162,140 @@ async function assertWorkspaceDiscoveryBound(f) {
       ),
     );
   }
-  const actual = await DatabaseService.prototype.resolveOidcMemberships.call(
-    { pool: f.app },
-    subject,
+  const { rows: actual } = await f.app.query(
+    "SELECT * FROM app.resolve_oidc_memberships($1)",
+    [subject],
   );
   assert.deepEqual(
     actual.map((row) => row.tenant_id),
     tenants.slice(0, 100),
   );
+
+  const database = {
+    resolveOidcMemberships: (...args) =>
+      DatabaseService.prototype.resolveOidcMemberships.call(
+        { pool: f.app },
+        ...args,
+      ),
+    rows: (tenantId, text, values) =>
+      f.tx(
+        f.app,
+        tenantId,
+        async (client) => (await client.query(text, values)).rows,
+      ),
+  };
+  const controller = new SessionController({
+    discover: AuthService.prototype.discover.bind({
+      database,
+      verify: async (verifiedSubject) => ({ subject: verifiedSubject }),
+    }),
+  });
+  const read = async (
+    cursor,
+    tenantId,
+    sessionSubject = subject,
+    currentTenantId,
+  ) => {
+    const headers = new Map();
+    const body = await controller.session(
+      "Bearer " + sessionSubject,
+      cursor,
+      tenantId,
+      currentTenantId,
+      { header: (name, value) => headers.set(name, value) },
+    );
+    assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 256 * 1024);
+    assert.equal(body.subject, sessionSubject);
+    return {
+      ids: body.tenants.map((tenant) => tenant.id),
+      next: headers.get("x-next-cursor"),
+    };
+  };
+
+  const first = await read();
+  assert.deepEqual(first.ids, tenants.slice(0, 100));
+  assert.ok(first.next, "the 101st authorized workspace is reachable");
+  assert.deepEqual(await read(first.next), {
+    ids: tenants.slice(100),
+    next: undefined,
+  });
+  assert.deepEqual(await read(undefined, tenants[100]), {
+    ids: tenants.slice(100),
+    next: undefined,
+  });
+  await assert.rejects(
+    () => read(undefined, tenants[100], "unrelated-membership"),
+    (error) => error.getStatus?.() === 403,
+  );
+  await assert.rejects(() => read(invalidCursor), isBadRequest);
+
+  const limitedUser = randomUUID();
+  const limitedSubject = "paging-revoked-" + limitedUser;
+  const boundary = tenants[99];
+  await f.admin.query(
+    "INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,$2,'revoked@example.test','Former member')",
+    [limitedUser, limitedSubject],
+  );
+  await withFixtureTenant(f.admin, boundary, () =>
+    f.admin.query(
+      "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'auditor')",
+      [boundary, limitedUser],
+    ),
+  );
+  assert.deepEqual(await read(first.next, undefined, limitedSubject), {
+    ids: [],
+    next: undefined,
+  });
+  await withFixtureTenant(f.admin, boundary, () =>
+    f.admin.query(
+      "UPDATE tenant_memberships SET state='SUSPENDED' WHERE tenant_id=$1 AND user_id=$2",
+      [boundary, limitedUser],
+    ),
+  );
+  await assert.rejects(
+    () => read(first.next, undefined, limitedSubject),
+    (error) => error.getStatus?.() === 403,
+    "an existing account without an eligible membership cannot page discovery",
+  );
+
+  await f.admin.query("UPDATE tenants SET name='Renamed workspace' WHERE id=$1", [boundary]);
+  await assert.rejects(
+    () => read(first.next),
+    (error) => error.getStatus?.() === 409,
+    "a renamed boundary requires an explicit restart",
+  );
+
+  await f.admin.query(
+    `UPDATE tenants SET name=repeat(chr(30028), 600), slug='paging-'||id||repeat(chr(30028), 300)
+     WHERE id=ANY($1::uuid[])`,
+    [tenants],
+  );
+  const bounded = await read();
+  assert.ok(bounded.ids.length > 0 && bounded.ids.length < 100);
+  assert.ok(bounded.next, "the byte bound does not truncate the workspace list");
+  const rest = await read(bounded.next);
+  assert.deepEqual([...bounded.ids, ...rest.ids], tenants);
+  assert.equal(rest.next, undefined);
+
+  const current = tenants[100];
+  const picker = await read(undefined, undefined, subject, current);
+  assert.equal(picker.ids[0], current);
+  assert.ok(picker.next);
+  const pickerRest = await read(picker.next, undefined, subject, current);
+  assert.deepEqual([...picker.ids, ...pickerRest.ids], [
+    current,
+    ...tenants.slice(0, 100),
+  ]);
+  assert.equal(pickerRest.next, undefined);
 }
 
-async function assertPages(expected, limit, read, key = (row) => row.id) {
+async function assertPages(
+  expected,
+  limit,
+  read,
+  key = (row) => row.id,
+  cursorFor = (id) => id,
+) {
   const request = async (cursor) => {
     const headers = new Map();
     const items = await read(
@@ -144,7 +308,7 @@ async function assertPages(expected, limit, read, key = (row) => row.id) {
   assert.equal(first.items.length, limit, "first page uses its normal limit");
   assert.ok(first.next, "a full first page must link to the remaining item");
   assert.deepEqual(first.items, expected.slice(0, limit));
-  assert.equal(first.next, first.items.at(-1));
+  assert.equal(first.next, cursorFor(first.items.at(-1)));
   const last = await request(first.next);
   assert.deepEqual(last, { items: expected.slice(limit), next: undefined });
   assert.deepEqual(await request(last.items.at(-1)), {

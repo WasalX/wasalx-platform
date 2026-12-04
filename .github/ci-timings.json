@@ -228,6 +228,16 @@
         "p50_minutes": 16.0,
         "p95_minutes": 23.4
       },
+      "pull_requests_last_24h": {
+        "window_start": "2026-12-03T15:25:06Z",
+        "window_end": "2026-12-04T15:25:06Z",
+        "basis": "Run creation to ci-gate completion for successful first-attempt pull request runs completed in the window",
+        "completed_gates": 47,
+        "p50_seconds": 1597,
+        "p95_seconds": 10050,
+        "first_run": 47132624689,
+        "last_run": 47357601263
+      },
       "pull_requests_with_images_integration_and_zammad": {
         "p50_minutes": 20.0,
         "p95_minutes": 23.7
@@ -245,6 +255,44 @@
       "last_merge_group_run": 46186144841
     }
   },
+  "main_fast": {
+    "measured_at": "2026-12-04",
+    "workflow": ".github/workflows/main-fast.yml",
+    "runs": 6,
+    "first_run": 47348105809,
+    "last_run": 47361029157,
+    "window_start": "2026-12-04T13:52:00Z",
+    "window_end": "2026-12-04T15:25:06Z",
+    "p95_basis": "Nearest-rank p95 of successful attempt-one jobs from main pushes, measured from job start to completion.",
+    "jobs": {
+      "build-integration": {
+        "runs": 6,
+        "p95_minutes": 0.7333,
+        "max_success": {"run": 47359927564, "job": 145134426129, "seconds": 44},
+        "samples": [
+          {"run": 47348105809, "job": 145093030033, "seconds": 34},
+          {"run": 47349789020, "job": 145098884082, "seconds": 39},
+          {"run": 47352734414, "job": 145109153867, "seconds": 39},
+          {"run": 47355377267, "job": 145118367243, "seconds": 33},
+          {"run": 47359927564, "job": 145134426129, "seconds": 44},
+          {"run": 47361029157, "job": 145138263820, "seconds": 42}
+        ]
+      },
+      "typecheck": {
+        "runs": 6,
+        "p95_minutes": 1.2167,
+        "max_success": {"run": 47361029157, "job": 145138264534, "seconds": 73},
+        "samples": [
+          {"run": 47348105809, "job": 145093029481, "seconds": 58},
+          {"run": 47349789020, "job": 145098884445, "seconds": 72},
+          {"run": 47352734414, "job": 145109154541, "seconds": 52},
+          {"run": 47355377267, "job": 145118366874, "seconds": 50},
+          {"run": 47359927564, "job": 145134425683, "seconds": 63},
+          {"run": 47361029157, "job": 145138264534, "seconds": 73}
+        ]
+      }
+    }
+  },
   "codeql": {
     "measured_at": "2026-12-01",
     "workflow": "dynamic/github-code-scanning/codeql",
@@ -253,37 +301,76 @@
     "last_run": 46743295798,
     "p95_minutes": 4.15
   },
+  "timeout_window": {
+    "start": "2026-11-27T07:49:57Z",
+    "end": "2026-12-04T07:49:57Z",
+    "basis": "The cutoff evidence uses the annotated job limit. The p95 uses the highest of pooled and eligible event p95s from successful first attempts. The maximum uses successful jobs ending in the window."
+  },
   "jobs": {
     "changes": {
       "runs": 200,
       "first_run": 46132757022,
       "last_run": 46282951591,
-      "p95_minutes": 0.1833
+      "p95_minutes": 0.1833,
+      "timeout_evidence": {
+        "runs": 1296,
+        "p95_seconds": 13,
+        "max_success": {"run": 47188520924, "job": 144547271260, "seconds": 54},
+        "old_limit_minutes": 1,
+        "cutoff": {"run": 47162309641, "job": 144454049633}
+      }
     },
     "workflow-lint": {
       "runs": 200,
       "first_run": 46132757022,
       "last_run": 46282951591,
-      "p95_minutes": 0.2333
+      "p95_minutes": 0.2333,
+      "timeout_evidence": {
+        "runs": 1345,
+        "p95_seconds": 15,
+        "max_success": {"run": 47241186064, "job": 144732863558, "seconds": 54},
+        "old_limit_minutes": 1,
+        "cutoff": {"run": 47201046772, "job": 144592459325}
+      }
     },
     "storybook": {
       "runs": 93,
       "first_run": 46132757022,
       "last_run": 46280020167,
-      "p95_minutes": 5.9167
+      "p95_minutes": 5.9167,
+      "timeout_evidence": {
+        "runs": 532,
+        "p95_seconds": 364,
+        "max_success": {"run": 47036007228, "job": 144012336212, "seconds": 424},
+        "old_limit_minutes": 8
+      }
     },
     "privacy": {
       "workflow": ".github/workflows/privacy.yml",
       "runs": 200,
       "first_run": 46132757022,
       "last_run": 46282951591,
-      "p95_minutes": 0.1333
+      "p95_minutes": 0.1333,
+      "timeout_evidence": {
+        "runs": 1288,
+        "p95_seconds": 10,
+        "max_success": {"run": 46423917371, "job": 141865895454, "seconds": 20},
+        "old_limit_minutes": 1,
+        "cutoff": {"run": 47241186064, "job": 144732863676}
+      }
     },
     "dependency-review": {
       "runs": 100,
       "first_run": 46199308168,
       "last_run": 46282951591,
-      "p95_minutes": 0.1
+      "p95_minutes": 0.1,
+      "timeout_evidence": {
+        "runs": 938,
+        "p95_seconds": 7,
+        "max_success": {"run": 47242741808, "job": 144737293881, "seconds": 28},
+        "old_limit_minutes": 1,
+        "cutoff": {"run": 47241336087, "job": 144733250361}
+      }
     },
     "dev-install-dryrun": {
       "runs": 18,
@@ -305,7 +392,13 @@
       "runs": 81,
       "first_run": 46200113952,
       "last_run": 46282951591,
-      "p95_minutes": 5.1
+      "p95_minutes": 5.1,
+      "timeout_evidence": {
+        "runs": 571,
+        "p95_seconds": 329,
+        "max_success": {"run": 47058892867, "job": 144089418691, "seconds": 387},
+        "old_limit_minutes": 7
+      }
     },
     "checks": {
       "runs": 200,
@@ -337,11 +430,60 @@
         ]
       },
       "legs": {
-        "Collection": { "runs": 200, "p95_minutes": 0.9167 },
-        "Lint": { "runs": 194, "p95_minutes": 1.1 },
-        "Typecheck": { "runs": 197, "p95_minutes": 1.25 },
-        "Unit 1/2": { "runs": 192, "p95_minutes": 1.9167 },
-        "Unit 2/2": { "runs": 193, "p95_minutes": 2.2333 }
+        "Collection": {
+          "runs": 200,
+          "p95_minutes": 0.9167,
+          "timeout_evidence": {
+            "runs": 1204,
+            "p95_seconds": 58,
+            "max_success": {"run": 47241336087, "job": 144733249887, "seconds": 167},
+            "old_limit_minutes": 3,
+            "cutoff": {"run": 46908644681, "job": 143557685911}
+          }
+        },
+        "Lint": {
+          "runs": 194,
+          "p95_minutes": 1.1,
+          "timeout_evidence": {
+            "runs": 1141,
+            "p95_seconds": 86,
+            "max_success": {"run": 47236010337, "job": 144715197313, "seconds": 258},
+            "old_limit_minutes": 5
+          }
+        },
+        "Typecheck": {
+          "runs": 197,
+          "p95_minutes": 1.25,
+          "timeout_evidence": {
+            "runs": 1221,
+            "p95_seconds": 77,
+            "max_success": {"run": 47150670645, "job": 144411671192, "seconds": 140},
+            "old_limit_minutes": 3,
+            "cutoff": {"run": 47236010337, "job": 144715197401}
+          }
+        },
+        "Unit 1/2": {
+          "runs": 192,
+          "p95_minutes": 1.9167,
+          "timeout_evidence": {
+            "runs": 1153,
+            "p95_seconds": 154,
+            "max_success": {"run": 47132799288, "job": 144351487875, "seconds": 215},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 46875489248, "job": 143440709304}
+          }
+        },
+        "Unit 2/2": {
+          "runs": 193,
+          "p95_minutes": 2.2333,
+          "timeout_evidence": {
+            "runs": 1192,
+            "p95_seconds": 137,
+            "max_success": {"run": 47241336087, "job": 144733249881, "seconds": 292},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 47240647048, "job": 144731034627}
+          }
+        }
       }
     },
     "full-unit": {
@@ -358,13 +500,27 @@
       "runs": 100,
       "first_run": 45945362173,
       "last_run": 46277343763,
-      "p95_minutes": 1.5333
+      "p95_minutes": 1.5333,
+      "timeout_evidence": {
+        "runs": 227,
+        "p95_seconds": 77,
+        "max_success": {"run": 46155224225, "job": 141010291113, "seconds": 125},
+        "old_limit_minutes": 2,
+        "cutoff": {"run": 47236006032, "job": 144715181450}
+      }
     },
     "seed-zammad-cache": {
       "runs": 14,
       "first_run": 46240648689,
       "last_run": 46277343763,
-      "p95_minutes": 6.6333
+      "p95_minutes": 6.6333,
+      "timeout_evidence": {
+        "runs": 145,
+        "p95_seconds": 386,
+        "max_success": {"run": 47273342384, "job": 144841030541, "seconds": 410},
+        "old_limit_minutes": 9,
+        "cutoff": {"run": 47053536189, "job": 144071152438}
+      }
     },
     "integration": {
       "runs": 143,
@@ -372,23 +528,96 @@
       "last_run": 46282951591,
       "p95_minutes": 2.5333,
       "legs": {
-        "1": { "runs": 142, "p95_minutes": 2.5 },
-        "2": { "runs": 143, "p95_minutes": 1.9167 },
+        "1": {
+          "runs": 142,
+          "p95_minutes": 2.5,
+          "timeout_evidence": {
+            "runs": 760,
+            "p95_seconds": 158,
+            "max_success": {"run": 47058467578, "job": 144088002175, "seconds": 218},
+            "old_limit_minutes": 4
+          }
+        },
+        "2": {
+          "runs": 143,
+          "p95_minutes": 1.9167,
+          "timeout_evidence": {
+            "runs": 799,
+            "p95_seconds": 121,
+            "max_success": {"run": 47126275743, "job": 144323552938, "seconds": 150},
+            "old_limit_minutes": 4,
+            "cutoff": {"run": 47236010337, "job": 144718361248}
+          }
+        },
         "3": { "runs": 142, "p95_minutes": 2.5167 },
-        "4": { "runs": 142, "p95_minutes": 2.5333 }
+        "4": {
+          "runs": 142,
+          "p95_minutes": 2.5333,
+          "timeout_evidence": {
+            "runs": 792,
+            "p95_seconds": 159,
+            "max_success": {"run": 47185112536, "job": 144553728736, "seconds": 210},
+            "old_limit_minutes": 4
+          }
+        }
       }
     },
     "portal-browser-build": {
       "runs": 192,
       "first_run": 46132757022,
       "last_run": 46282951591,
-      "p95_minutes": 1.1833
+      "p95_minutes": 1.1833,
+      "timeout_evidence": {
+        "runs": 1105,
+        "p95_seconds": 79,
+        "max_success": {"run": 46001703369, "job": 140515001424, "seconds": 146},
+        "old_limit_minutes": 2,
+        "cutoff": {"run": 46439841356, "job": 141921890137}
+      }
     },
     "portal-integration": {
-      "runs": 126,
-      "first_run": 46132757022,
-      "last_run": 46280660875,
-      "p95_minutes": 2.6167
+      "runs": 8,
+      "first_run": 47309065548,
+      "last_run": 47316306390,
+      "window_start": "2026-12-04T09:42:00Z",
+      "window_end": "2026-12-04T10:34:00Z",
+      "p95_minutes": 4.3333,
+      "timeout_evidence": {
+        "runs": 8,
+        "p95_seconds": 260,
+        "max_success": {"run": 47309067730, "job": 144960518088, "seconds": 260},
+        "old_limit_minutes": 5
+      },
+      "legs": {
+        "tenant": {
+          "runs": 8,
+          "p95_minutes": 3.3667,
+          "samples": [
+            {"run": 47309065548, "job": 144959930176, "seconds": 185},
+            {"run": 47309067730, "job": 144960518042, "seconds": 181},
+            {"run": 47309118399, "job": 144965375681, "seconds": 170},
+            {"run": 47312296091, "job": 144972081264, "seconds": 202},
+            {"run": 47313618640, "job": 144976603205, "seconds": 183},
+            {"run": 47314537386, "job": 144978905845, "seconds": 194},
+            {"run": 47314540437, "job": 144979212851, "seconds": 173},
+            {"run": 47316306390, "job": 144984587495, "seconds": 191}
+          ]
+        },
+        "platform": {
+          "runs": 8,
+          "p95_minutes": 4.3333,
+          "samples": [
+            {"run": 47309065548, "job": 144959929987, "seconds": 179},
+            {"run": 47309067730, "job": 144960518088, "seconds": 260},
+            {"run": 47309118399, "job": 144965375680, "seconds": 217},
+            {"run": 47312296091, "job": 144972081318, "seconds": 251},
+            {"run": 47313618640, "job": 144976603002, "seconds": 256},
+            {"run": 47314537386, "job": 144978905797, "seconds": 258},
+            {"run": 47314540437, "job": 144979212838, "seconds": 204},
+            {"run": 47316306390, "job": 144984587499, "seconds": 247}
+          ]
+        }
+      }
     },
     "application-e2e": {
       "runs": 180,
@@ -397,17 +626,64 @@
       "p95_minutes": 8.0667,
       "legs": {
         "ar, agent,auditor": { "runs": 176, "p95_minutes": 3.3167 },
-        "ar, tenant_admin,supervisor, shard 1/3": { "runs": 111, "p95_minutes": 5.1333 },
-        "ar, tenant_admin,supervisor, shard 2/3": { "runs": 109, "p95_minutes": 4.1167 },
+        "ar, tenant_admin,supervisor, shard 1/3": {
+          "runs": 111,
+          "p95_minutes": 5.1333,
+          "timeout_evidence": {
+            "runs": 613,
+            "p95_seconds": 363,
+            "max_success": {"run": 46851504576, "job": 143362642000, "seconds": 441},
+            "old_limit_minutes": 11,
+            "cutoff": {"run": 47034939198, "job": 144009355424}
+          }
+        },
+        "ar, tenant_admin,supervisor, shard 2/3": {
+          "runs": 109,
+          "p95_minutes": 4.1167,
+          "timeout_evidence": {
+            "runs": 620,
+            "p95_seconds": 372,
+            "max_success": {"run": 47169788047, "job": 144540313436, "seconds": 429},
+            "old_limit_minutes": 11,
+            "cutoff": {"run": 47199687948, "job": 144592287392}
+          }
+        },
         "ar, tenant_admin,supervisor, shard 3/3": { "runs": 122, "p95_minutes": 2.3333 },
         "ar, tenant_owner, desktop": { "runs": 155, "p95_minutes": 6.3833 },
-        "ar, tenant_owner, mobile-tablet": { "runs": 150, "p95_minutes": 6.85 },
+        "ar, tenant_owner, mobile-tablet": {
+          "runs": 150,
+          "p95_minutes": 6.85,
+          "timeout_evidence": {
+            "runs": 803,
+            "p95_seconds": 452,
+            "max_success": {"run": 46709997894, "job": 142868460099, "seconds": 533},
+            "old_limit_minutes": 11
+          }
+        },
         "en, agent,auditor": { "runs": 173, "p95_minutes": 3.6333 },
         "en, tenant_admin,supervisor, shard 1/3": { "runs": 111, "p95_minutes": 4.7333 },
         "en, tenant_admin,supervisor, shard 2/3": { "runs": 109, "p95_minutes": 5.05 },
         "en, tenant_admin,supervisor, shard 3/3": { "runs": 122, "p95_minutes": 2.2167 },
-        "en, tenant_owner, desktop": { "runs": 149, "p95_minutes": 8.0667 },
-        "en, tenant_owner, mobile-tablet": { "runs": 151, "p95_minutes": 7.45 }
+        "en, tenant_owner, desktop": {
+          "runs": 149,
+          "p95_minutes": 8.0667,
+          "timeout_evidence": {
+            "runs": 799,
+            "p95_seconds": 495,
+            "max_success": {"run": 46910201554, "job": 143564863462, "seconds": 561},
+            "old_limit_minutes": 11
+          }
+        },
+        "en, tenant_owner, mobile-tablet": {
+          "runs": 151,
+          "p95_minutes": 7.45,
+          "timeout_evidence": {
+            "runs": 790,
+            "p95_seconds": 471,
+            "max_success": {"run": 47140967035, "job": 144444130440, "seconds": 540},
+            "old_limit_minutes": 11
+          }
+        }
       }
     },
     "platform-operator-e2e": {
@@ -416,27 +692,65 @@
       "last_run": 46281013917,
       "p95_minutes": 3.0333,
       "legs": {
-        "ar": { "runs": 173, "p95_minutes": 2.9833 },
-        "en": { "runs": 174, "p95_minutes": 3.0333 }
+        "ar": {
+          "runs": 173,
+          "p95_minutes": 2.9833,
+          "timeout_evidence": {
+            "runs": 933,
+            "p95_seconds": 190,
+            "max_success": {"run": 47132455862, "job": 144404759509, "seconds": 276},
+            "old_limit_minutes": 5
+          }
+        },
+        "en": {
+          "runs": 174,
+          "p95_minutes": 3.0333,
+          "timeout_evidence": {
+            "runs": 946,
+            "p95_seconds": 194,
+            "max_success": {"run": 47209133917, "job": 144623907829, "seconds": 282},
+            "old_limit_minutes": 5
+          }
+        }
       }
     },
     "keycloak-identity": {
       "runs": 115,
       "first_run": 46132757022,
       "last_run": 46281013917,
-      "p95_minutes": 3.0333
+      "p95_minutes": 3.0333,
+      "timeout_evidence": {
+        "runs": 627,
+        "p95_seconds": 189,
+        "max_success": {"run": 46070042017, "job": 140744586808, "seconds": 361},
+        "old_limit_minutes": 4,
+        "cutoff": {"run": 46694504118, "job": 142816973769}
+      }
     },
     "integration-coverage": {
       "runs": 142,
       "first_run": 46132757022,
       "last_run": 46282951591,
-      "p95_minutes": 0.55
+      "p95_minutes": 0.55,
+      "timeout_evidence": {
+        "runs": 742,
+        "p95_seconds": 48,
+        "max_success": {"run": 46711353490, "job": 142873215022, "seconds": 164},
+        "old_limit_minutes": 3
+      }
     },
     "infra-validate": {
       "runs": 44,
       "first_run": 46133638301,
       "last_run": 46255833562,
-      "p95_minutes": 0.5833
+      "p95_minutes": 0.5833,
+      "timeout_evidence": {
+        "runs": 335,
+        "p95_seconds": 37,
+        "max_success": {"run": 46716695806, "job": 142890784774, "seconds": 55},
+        "old_limit_minutes": 1,
+        "cutoff": {"run": 47162309641, "job": 144470361367}
+      }
     },
     "images": {
       "runs": 100,
@@ -444,26 +758,178 @@
       "last_run": 46281013917,
       "p95_minutes": 3.6667,
       "legs": {
-        "connector-worker": { "runs": 100, "p95_minutes": 2.2833 },
-        "control-api": { "runs": 100, "p95_minutes": 2.3333 },
-        "foundation-keycloak": { "runs": 100, "p95_minutes": 3.6667 },
-        "foundation-postgres": { "runs": 100, "p95_minutes": 1.6667 },
-        "identity-policy-activator": { "runs": 100, "p95_minutes": 1.8667 },
-        "invitation-mailer": { "runs": 100, "p95_minutes": 1.8833 },
+        "connector-worker": {
+          "runs": 100,
+          "p95_minutes": 2.2833,
+          "timeout_evidence": {
+            "runs": 678,
+            "p95_seconds": 141,
+            "max_success": {"run": 46834659861, "job": 143300221567, "seconds": 222},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 47101351643, "job": 144242576356}
+          }
+        },
+        "control-api": {
+          "runs": 100,
+          "p95_minutes": 2.3333,
+          "timeout_evidence": {
+            "runs": 664,
+            "p95_seconds": 150,
+            "max_success": {"run": 47025599611, "job": 143977805457, "seconds": 253},
+            "old_limit_minutes": 5
+          }
+        },
+        "foundation-keycloak": {
+          "runs": 100,
+          "p95_minutes": 3.6667,
+          "timeout_evidence": {
+            "runs": 541,
+            "p95_seconds": 233,
+            "max_success": {"run": 46709201720, "job": 142863870551, "seconds": 290},
+            "old_limit_minutes": 5
+          }
+        },
+        "foundation-postgres": {
+          "runs": 100,
+          "p95_minutes": 1.6667,
+          "timeout_evidence": {
+            "runs": 544,
+            "p95_seconds": 106,
+            "max_success": {"run": 46287575182, "job": 141423675288, "seconds": 216},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 47236010337, "job": 144718361862}
+          }
+        },
+        "identity-policy-activator": {
+          "runs": 100,
+          "p95_minutes": 1.8667,
+          "timeout_evidence": {
+            "runs": 598,
+            "p95_seconds": 120,
+            "max_success": {"run": 47222482269, "job": 144673921904, "seconds": 182},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 46603327502, "job": 142489844314}
+          }
+        },
+        "invitation-mailer": {
+          "runs": 100,
+          "p95_minutes": 1.8833,
+          "timeout_evidence": {
+            "runs": 599,
+            "p95_seconds": 127,
+            "max_success": {"run": 46603327502, "job": 142489844557, "seconds": 285},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 47236010337, "job": 144718361913}
+          }
+        },
         "portal": { "runs": 100, "p95_minutes": 1.9167 },
-        "production-alertmanager": { "runs": 100, "p95_minutes": 1.4833 },
-        "production-cloudflared": { "runs": 100, "p95_minutes": 1.4 },
-        "production-ingress": { "runs": 100, "p95_minutes": 0.9333 },
+        "production-alertmanager": {
+          "runs": 100,
+          "p95_minutes": 1.4833,
+          "timeout_evidence": {
+            "runs": 537,
+            "p95_seconds": 50,
+            "max_success": {"run": 47236010337, "job": 144718361861, "seconds": 280},
+            "old_limit_minutes": 5
+          }
+        },
+        "production-cloudflared": {
+          "runs": 100,
+          "p95_minutes": 1.4,
+          "timeout_evidence": {
+            "runs": 535,
+            "p95_seconds": 87,
+            "max_success": {"run": 47169788047, "job": 144527533001, "seconds": 125},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 47236010337, "job": 144718362074}
+          }
+        },
+        "production-ingress": {
+          "runs": 100,
+          "p95_minutes": 0.9333,
+          "timeout_evidence": {
+            "runs": 536,
+            "p95_seconds": 58,
+            "max_success": {"run": 46432097118, "job": 141894391639, "seconds": 81},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 47236010337, "job": 144718361748}
+          }
+        },
         "production-otel": { "runs": 100, "p95_minutes": 2.7333 },
-        "production-prometheus": { "runs": 100, "p95_minutes": 1.4167 },
-        "secret-sidecar": { "runs": 100, "p95_minutes": 0.9 },
-        "tenant-provisioner": { "runs": 100, "p95_minutes": 2.0333 },
-        "tenant-workspace-controller": { "runs": 100, "p95_minutes": 2.0 },
-        "workspace-configurator": { "runs": 100, "p95_minutes": 1.1333 },
-        "workspace-provider": { "runs": 100, "p95_minutes": 1.75 },
+        "production-prometheus": {
+          "runs": 100,
+          "p95_minutes": 1.4167,
+          "timeout_evidence": {
+            "runs": 542,
+            "p95_seconds": 87,
+            "max_success": {"run": 47144073815, "job": 144444759924, "seconds": 294},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 47236010337, "job": 144718361863}
+          }
+        },
+        "secret-sidecar": {
+          "runs": 100,
+          "p95_minutes": 0.9,
+          "timeout_evidence": {
+            "runs": 578,
+            "p95_seconds": 56,
+            "max_success": {"run": 46707384728, "job": 142857293727, "seconds": 152},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 47236010337, "job": 144718361704}
+          }
+        },
+        "tenant-provisioner": {
+          "runs": 100,
+          "p95_minutes": 2.0333,
+          "timeout_evidence": {
+            "runs": 603,
+            "p95_seconds": 132,
+            "max_success": {"run": 47136782876, "job": 144386423016, "seconds": 222},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 47236010337, "job": 144718361657}
+          }
+        },
+        "tenant-workspace-controller": {
+          "runs": 100,
+          "p95_minutes": 2.0,
+          "timeout_evidence": {
+            "runs": 604,
+            "p95_seconds": 131,
+            "max_success": {"run": 47210581933, "job": 144629365608, "seconds": 233},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 47236010337, "job": 144718361619}
+          }
+        },
+        "workspace-configurator": {
+          "runs": 100,
+          "p95_minutes": 1.1333,
+          "timeout_evidence": {
+            "runs": 602,
+            "p95_seconds": 69,
+            "max_success": {"run": 47236010337, "job": 144718361718, "seconds": 285},
+            "old_limit_minutes": 5
+          }
+        },
+        "workspace-provider": {
+          "runs": 100,
+          "p95_minutes": 1.75,
+          "timeout_evidence": {
+            "runs": 584,
+            "p95_seconds": 112,
+            "max_success": {"run": 46924061447, "job": 143613914147, "seconds": 234},
+            "old_limit_minutes": 5,
+            "cutoff": {"run": 47236010337, "job": 144718361732}
+          }
+        },
         "zammad": {
           "runs": 39,
           "p95_minutes": 3.2167,
+          "timeout_evidence": {
+            "runs": 537,
+            "p95_seconds": 302,
+            "max_success": {"run": 46221061595, "job": 141215686426, "seconds": 388},
+            "old_limit_minutes": 7
+          },
           "base_upgrade": {
             "version": "7.2.3",
             "measured_at": "2026-11-28",
@@ -553,6 +1019,12 @@
       "first_run": 46132757022,
       "last_run": 46281013917,
       "p95_minutes": 1.3667,
+      "timeout_evidence": {
+        "runs": 781,
+        "p95_seconds": 90,
+        "max_success": {"run": 46834659861, "job": 143300220309, "seconds": 226},
+        "old_limit_minutes": 4
+      },
       "cold_archive_build": {
         "timeout_run": 46732854609,
         "timeout_job": 142948886319,
@@ -574,18 +1046,66 @@
       "last_run": 46277343763,
       "p95_minutes": 10.55,
       "image_legs": {
-        "connector-worker": { "runs": 100, "p95_minutes": 4.6667 },
-        "control-api": { "runs": 100, "p95_minutes": 5.2833 },
+        "connector-worker": {
+          "runs": 100,
+          "p95_minutes": 4.6667,
+          "timeout_evidence": {
+            "runs": 227,
+            "p95_seconds": 290,
+            "max_success": {"run": 47205309339, "job": 144608141055, "seconds": 336},
+            "old_limit_minutes": 6,
+            "cutoff": {"run": 47280735405, "job": 144865475751}
+          }
+        },
+        "control-api": {
+          "runs": 100,
+          "p95_minutes": 5.2833,
+          "timeout_evidence": {
+            "runs": 227,
+            "p95_seconds": 326,
+            "max_success": {"run": 47110080223, "job": 144266259197, "seconds": 492},
+            "old_limit_minutes": 9
+          }
+        },
         "foundation-keycloak": { "runs": 100, "p95_minutes": 2.85 },
         "foundation-postgres": { "runs": 100, "p95_minutes": 2.1 },
-        "identity-policy-activator": { "runs": 100, "p95_minutes": 4.6333 },
+        "identity-policy-activator": {
+          "runs": 100,
+          "p95_minutes": 4.6333,
+          "timeout_evidence": {
+            "runs": 227,
+            "p95_seconds": 280,
+            "max_success": {"run": 47100835634, "job": 144238952752, "seconds": 379},
+            "old_limit_minutes": 9,
+            "cutoff": {"run": 47236006032, "job": 144716690963}
+          }
+        },
         "invitation-mailer": { "runs": 100, "p95_minutes": 4.7667 },
         "portal": { "runs": 99, "p95_minutes": 4.9833 },
         "production-alertmanager": { "runs": 99, "p95_minutes": 2.9 },
         "production-cloudflared": { "runs": 100, "p95_minutes": 1.9333 },
         "production-ingress": { "runs": 100, "p95_minutes": 1.5167 },
-        "production-otel": { "runs": 100, "p95_minutes": 5.6667 },
-        "production-prometheus": { "runs": 99, "p95_minutes": 7.2 },
+        "production-otel": {
+          "runs": 100,
+          "p95_minutes": 5.6667,
+          "timeout_evidence": {
+            "runs": 227,
+            "p95_seconds": 352,
+            "max_success": {"run": 46466686855, "job": 142017459264, "seconds": 410},
+            "old_limit_minutes": 9,
+            "cutoff": {"run": 46451913935, "job": 141964521703}
+          }
+        },
+        "production-prometheus": {
+          "runs": 99,
+          "p95_minutes": 7.2,
+          "timeout_evidence": {
+            "runs": 225,
+            "p95_seconds": 428,
+            "max_success": {"run": 47236006032, "job": 144716691039, "seconds": 520},
+            "old_limit_minutes": 9
+          }
+        },
         "secret-sidecar": { "runs": 99, "p95_minutes": 1.45 },
         "tenant-provisioner": { "runs": 100, "p95_minutes": 4.7333 },
         "tenant-workspace-controller": { "runs": 100, "p95_minutes": 4.7 },
@@ -594,6 +1114,13 @@
         "zammad": {
           "runs": 100,
           "p95_minutes": 10.55,
+          "timeout_evidence": {
+            "runs": 224,
+            "p95_seconds": 674,
+            "max_success": {"run": 47110080223, "job": 144266259277, "seconds": 753},
+            "old_limit_minutes": 14,
+            "cutoff": {"run": 47053536189, "job": 144071216638}
+          },
           "recent_main_pushes": {
             "measured_at": "2026-11-29",
             "runs": 25,
@@ -643,14 +1170,40 @@
       "last_run": 46280020167,
       "p95_minutes": 24.2,
       "legs": {
-        "browser": { "runs": 34, "p95_minutes": 24.2 },
-        "native": { "runs": 37, "p95_minutes": 23.1167 }
+        "browser": {
+          "runs": 34,
+          "p95_minutes": 24.2,
+          "timeout_evidence": {
+            "runs": 355,
+            "p95_seconds": 1453,
+            "max_success": {"run": 47276766218, "job": 144852368287, "seconds": 1859},
+            "old_limit_minutes": 31,
+            "cutoff": {"run": 47246559789, "job": 144754175164}
+          }
+        },
+        "native": {
+          "runs": 37,
+          "p95_minutes": 23.1167,
+          "timeout_evidence": {
+            "runs": 362,
+            "p95_seconds": 1312,
+            "max_success": {"run": 47178705404, "job": 144533011994, "seconds": 1502},
+            "old_limit_minutes": 31
+          }
+        }
       },
       "source_checks": {
         "runs": 68,
         "first_run": 46193399970,
         "last_run": 46280020167,
-        "p95_minutes": 1.2167
+        "p95_minutes": 1.2167,
+        "timeout_evidence": {
+          "runs": 455,
+          "p95_seconds": 77,
+          "max_success": {"run": 47241336087, "job": 144736587455, "seconds": 108},
+          "old_limit_minutes": 2,
+          "cutoff": {"run": 46698954945, "job": 142828203528}
+        }
       }
     },
     "ci-gate": {

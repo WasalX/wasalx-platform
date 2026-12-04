@@ -498,6 +498,49 @@ test("Client routing keeps code fields left-to-right, fields at the field height
   assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
 });
 
+test("drawers share the 16 px inset and tenant copy never names the internal safe-field idea (issue 1040)", async () => {
+  const [globals, english, arabic] = await Promise.all(["app/globals.css", "lib/i18n/messages/en/tenant.ts", "lib/i18n/messages/ar/tenant.ts"].map(read));
+  assert.match(globals, /\.group-drawer-head\{flex:0 0 auto;padding:var\(--wx-space-4\);/u, "every drawer header uses the body's 16 px inset");
+  assert.match(globals, /\.group-drawer-loading\{[^}]*padding:var\(--wx-space-4\);/u, "a loading drawer body uses the same inset");
+  assert.match(globals, /\.support-metadata-preview>span\{[^}]*padding:var\(--wx-space-3\) var\(--wx-space-4\);/u, "evidence cells sit on the 16 px inset of their section heading");
+  assert.doesNotMatch(english, /:\s*"[^"]*\bsafe (?:issue|summary|evidence|request metadata|review metadata)\b/iu, "English tenant copy says what the operator sees, not the internal safe field");
+  assert.doesNotMatch(arabic, /المشكلة الآمنة|ملخص آمن|الأدلة الآمنة|الوصفية الآمنة|المراجعة الآمنة/u, "Arabic tenant copy says what the operator sees, not the internal safe field");
+});
+
+test("List-pane filter fields keep the control height in Arabic (issue 1133)", async () => {
+  // Every list-pane filter bar's single-line field rule; a new filter bar joins this list.
+  const rules = [
+    ["app/Inbox.module.css", ".filters :is(input,select)"],
+    ["app/CaseLifecycle.module.css", ".toolbar input,.toolbar select"],
+    ["app/globals.css", ".search"],
+    ["app/globals.css", ".filter-select select"],
+    ["app/platform/PlatformConsole.module.css", ".toolbar input,.toolbar select"],
+    ["app/MetaCostUsage.module.css", ".filters input,.filters select"],
+  ];
+  for (const [path, selector] of rules) {
+    const css = (await read(path)).replace(/\s*([,{}])\s*/gu, "$1").replace(/\s+/gu, " ");
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    const bodies = [...css.matchAll(new RegExp(`(?:^|\\})${escaped}\\{([^}]*)\\}`, "gu"))].map((match) => match[1]);
+    assert.ok(bodies.length, `${path} has a ${selector} rule`);
+    assert.ok(bodies.some((body) => /(?:^|;) ?block-size: ?var\(--wx-control-height\)/u.test(body)), `${path} ${selector} has a fixed block size equal to the control height, so Arabic line height cannot grow it`);
+  }
+});
+
+test("directional marks mirror in right-to-left, destructive actions are danger buttons and a not-verified note takes the warning tone (issue 1039)", async () => {
+  const [globals, status] = await Promise.all(["app/globals.css", "app/NativeAccountStatus.tsx"].map(read));
+  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".tsx") && !path.includes(".stories."));
+  assert.match(globals, /\[dir="rtl"\] \.mirror-rtl\{transform:scaleX\(-1\)\}/u, "one shared rule mirrors direction-bearing marks");
+  for (const path of files) {
+    const source = await read(path);
+    for (const match of source.matchAll(/[↗↖↘↙→←⇢⇠]/gu)) {
+      const tag = source.slice(source.lastIndexOf("<", match.index), match.index);
+      assert.match(tag, /mirror-rtl/u, `${path}: the ${match[0]} mark sits in a .mirror-rtl element`);
+    }
+    assert.doesNotMatch(source, /className="text-button danger-text"/u, `${path}: a destructive action uses the danger button, not red text`);
+  }
+  assert.match(status, /UNVERIFIED: "warning"/u, "a not-verified ticket account note takes the warning tone");
+});
+
 test("the platform console keeps the primary, full-value, heading and Arabic tracking fixes from issue 1013", async () => {
   const css = await read("app/platform/PlatformConsole.module.css");
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.trim().split(",").map((part) => part.trim()), body }));
