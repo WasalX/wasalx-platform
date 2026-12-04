@@ -74,3 +74,72 @@ test("cost usage preserves exact money, role boundaries, account changes and com
   expect((await (await axeOnReady(page, "details[open]")).analyze()).violations).toEqual([]);
   await testInfo.attach(`meta-cost-${locale}-${testInfo.project.name}`,{body:await cost.screenshot(),contentType:"image/png"});
 });
+
+// New usage checks run only on the auditor shard.
+if (role === "auditor") {
+  test.describe("Meta usage at the UTC month boundary", () => {
+    test.use({ timezoneId: "America/Los_Angeles" });
+
+    test("validates the UTC range and reaches usage rows 201 and 202", async ({ page }) => {
+      await page.clock.setFixedTime(new Date("2026-11-01T00:15:00.000Z"));
+      const usage = result(accountA, 202);
+      usage.rows[200].amount = "201.01";
+      usage.rows[201].amount = "202.02";
+      const reads: URLSearchParams[] = [];
+      await page.route("**/api/meta-costs/**", (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname.endsWith("/accounts")) {
+          return route.fulfill({ json: [{ id: accountA, names: ["Usage fixture"] }] });
+        }
+        if (url.pathname.endsWith("/statements")) return route.fulfill({ json: [] });
+        expect(url.pathname).toBe("/api/meta-costs/usage");
+        reads.push(url.searchParams);
+        return route.fulfill({
+          json: url.searchParams.get("accountId") === accountA
+            ? usage
+            : { ...result(accountA, 0), accountId: null, totals: [], coverage: [] },
+        });
+      });
+
+      await page.goto("/app?view=connections");
+      await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+      expect(await page.evaluate(() => new Date().getDate())).toBe(31);
+      await page.locator("summary").filter({ hasText: t("cost.title") }).click();
+      const from = page.getByLabel(t("cost.from"), { exact: true });
+      const to = page.getByLabel(t("cost.to"), { exact: true });
+      await expect(from).toHaveValue("2026-11-01T00:00");
+      await expect(to).toHaveValue("2026-12-01T00:00");
+      await expect(page.getByText(t("cost.empty"), { exact: true })).toBeVisible();
+
+      const before = reads.length;
+      await to.fill("2026-10-31T23:59");
+      await expect(page.getByRole("alert").filter({ hasText: t("cost.invalidPeriod") })).toBeVisible();
+      await expect(page.getByRole("button", { name: t("cost.export"), exact: true })).toBeDisabled();
+      expect(reads).toHaveLength(before);
+
+      await from.fill("2026-10-31T23:58");
+      await expect(page.getByText(t("cost.empty"), { exact: true })).toBeVisible();
+      await to.fill("2026-11-01T00:01");
+      await page.getByRole("combobox", { name: t("cost.account"), exact: true }).selectOption(accountA);
+      const table = page.getByRole("table", { name: t("cost.tableCaption"), exact: true });
+      await expect(table.getByRole("row")).toHaveCount(101);
+      expect(Object.fromEntries(reads.at(-1)!)).toEqual({
+        accountId: accountA,
+        from: "2026-10-31T23:58:00.000Z",
+        to: "2026-11-01T00:01:00.000Z",
+      });
+
+      const pager = page.getByRole("navigation", { name: t("cost.pages"), exact: true });
+      const next = pager.getByRole("button", { name: t("cost.next"), exact: true });
+      for (const count of [101, 101]) {
+        await expect(table.getByRole("row")).toHaveCount(count);
+        await expect(table.getByText("USD 201.01", { exact: true })).toHaveCount(0);
+        await next.click();
+      }
+      const rows = table.locator("tbody").getByRole("row");
+      await expect(rows).toHaveCount(2);
+      await expect(rows).toContainText(["USD 201.01", "USD 202.02"]);
+      await expect(next).toBeDisabled();
+    });
+  });
+}

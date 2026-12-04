@@ -27,11 +27,43 @@ export function registerUnavailableDeletionReceipt(locale: Locale, role: string)
         await expect(page).toHaveURL(/\/privacy\/meta-deletion$/u);
         expect(lookups).toEqual(expectedLookups);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        expect(await page.evaluate(() => window.innerWidth)).toBe(width);
         visibleStates.push(await main.innerText());
       }
       expect(visibleStates[1]).toBe(visibleStates[0]);
     }
   });
+
+  test("a public deletion receipt becomes unavailable at expiry", { tag: "@desktop-only" }, async ({ page }) => {
+    const width = 390;
+    const code = "c".repeat(64);
+    const expiresAt = Date.parse("2026-12-03T18:00:00.000Z");
+    let now = expiresAt - 1;
+    const lookups: unknown[] = [];
+    await page.setViewportSize({ width, height: 844 });
+    await page.clock.setFixedTime(now);
+    await page.route("**/api/meta-deletion/status", async route => {
+      const request = route.request();
+      expect(request.method()).toBe("POST");
+      expect(new URL(request.url()).search).toBe("");
+      lookups.push(request.postDataJSON());
+      const instant = await page.evaluate(() => Date.now());
+      expect(instant).toBe(now);
+      await route.fulfill({ json: { state: instant < expiresAt ? "HELD" : "UNAVAILABLE" } });
+    });
+
+    await page.goto("/privacy/meta-deletion#" + code);
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { name: copy["platform.deletion.state.HELD"], exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/privacy\/meta-deletion$/u);
+    now = expiresAt;
+    await page.clock.setFixedTime(now);
+    await main.getByRole("button", { name: copy["platform.deletion.check"], exact: true }).click();
+    await expect(main.getByRole("heading", { name: copy["platform.deletion.state.UNAVAILABLE"], exact: true })).toBeVisible();
+    await expect(main.getByRole("alert")).toHaveCount(0);
+    expect(lookups).toEqual([{ code }, { code }]);
+  });
+
 }
 
 // UI fixture only. It does not prove an actual Meta callback or delete outcome.

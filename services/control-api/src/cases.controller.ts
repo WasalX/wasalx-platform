@@ -1,3 +1,4 @@
+import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import { createHash } from "node:crypto";
 import {
   BadRequestException,
@@ -134,9 +135,12 @@ export class CasesController {
       throw new BadRequestException("Confirmation START_NEW_CASE is required");
     }
     const key = cleanIdempotencyKey(idempotencyKey);
-    const requestSha256 = createHash("sha256")
-      .update(JSON.stringify({ correlationId: id, expectedVersion, confirmation: body.confirmation }))
-      .digest("hex");
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (correlationId) => createHash("sha256")
+        .update(JSON.stringify({ correlationId, expectedVersion, confirmation: body.confirmation }))
+        .digest("hex"),
+      id,
+    );
 
     return this.database.withTenant(request.principal.tenantId, async (client) => {
       // Serialize equal idempotency keys before reading their operation row.
@@ -156,7 +160,7 @@ export class CasesController {
         )
       ).rows[0];
       if (replay) {
-        if (replay.request_sha256 !== requestSha256) {
+        if (replay.request_sha256 !== requestSha256 && replay.request_sha256 !== legacySha256) {
           throw new ConflictException("Idempotency key was already used for a different detach request");
         }
         return { ...replay.result, duplicate: true };

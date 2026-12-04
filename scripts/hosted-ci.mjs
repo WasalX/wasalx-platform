@@ -75,8 +75,22 @@ async function main() {
       "--test-reporter=spec", "--test-reporter=./scripts/hosted-ci-timing-reporter.mjs",
       "--test-reporter-destination=stdout", "--test-reporter-destination=stdout",
     ] : [];
+    const coverageDir = process.env.WASALX_UNIT_COVERAGE_DIR;
+    const coverage = coverageDir ? [
+      "--experimental-test-coverage",
+      "--test-coverage-include=app/**",
+      "--test-coverage-include=services/**",
+      "--test-coverage-exclude=services/*/dist/packages/**",
+      "--test-reporter=lcov",
+      `--test-reporter-destination=${resolve(coverageDir, "lcov.info")}`,
+      "--test-reporter=./scripts/unit-coverage-reporter.mjs",
+      `--test-reporter-destination=${resolve(coverageDir, "unit-coverage.md")}`,
+    ] : [];
+    if (coverageDir && !reporters.length) {
+      reporters.push("--test-reporter=spec", "--test-reporter-destination=stdout");
+    }
     const result = spawnSync(process.execPath, ["--experimental-strip-types", "--import", "./tests/helpers/operator-input-fixtures.mjs",
-      "--test", "--test-concurrency=4", ...reporters, ...selected], { stdio: "inherit", windowsHide: true });
+      "--test", "--test-concurrency=4", ...reporters, ...coverage, ...selected], { stdio: "inherit", windowsHide: true });
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
     return;

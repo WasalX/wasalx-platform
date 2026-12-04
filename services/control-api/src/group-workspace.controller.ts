@@ -1,3 +1,4 @@
+import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get,
   Headers, InternalServerErrorException, NotFoundException, Optional, Param, Post, Put, Query, Req,
@@ -247,7 +248,9 @@ export class GroupWorkspaceController{
     const agentPrefix=workspaceAgentPrefix(body.agentPrefix);
     const agentIdentityPlacement=oneOf(body.agentIdentityPlacement,new Set(["HEADER","FOOTER","OFF"]),"agentIdentityPlacement");
     const expectedVersion=integer(body.expectedVersion,0,Number.MAX_SAFE_INTEGER,"expectedVersion");
-    const requestSha256=operationHash({groupId,captureEnabled,retentionDays,visibility,agentPrefix,agentIdentityPlacement,expectedVersion});
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (groupId) => operationHash({groupId,captureEnabled,retentionDays,visibility,agentPrefix,agentIdentityPlacement,expectedVersion}), groupId,
+    );
     return this.database.withTenant(request.principal.tenantId,async client=>{
       return withOperationReceipt(client,request.principal,"GROUP_WORKSPACE_CAPTURE",key,requestSha256,String(request.id),async()=>{
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`group-workspace-consent:${request.principal.tenantId}`]);
@@ -287,7 +290,7 @@ export class GroupWorkspaceController{
         await appendAudit(client,request.principal,{action:"group_workspace.group_updated",targetType:"whatsapp_group",
           targetId:groupId,requestId:String(request.id),previousValue:previous,newValue:updated});
         return{...updated,version:apiVersion(updated.version)};
-      },"Idempotency key was already used for different group capture settings");
+      },"Idempotency key was already used for different group capture settings", legacySha256);
     });
   }
 
@@ -299,7 +302,9 @@ export class GroupWorkspaceController{
     const key=requireOperationKey(idempotencyHeader);
     const subjectType=oneOf(body.subjectType,SUBJECT_TYPES,"subjectType");
     const subjectExternalId=positiveId(body.subjectExternalId,"subjectExternalId");
-    const requestSha256=operationHash({groupId,subjectType,subjectExternalId});
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (groupId) => operationHash({groupId,subjectType,subjectExternalId}), groupId,
+    );
     return this.database.withTenant(request.principal.tenantId,async client=>{
       return withOperationReceipt(client,request.principal,"GROUP_WORKSPACE_GRANT",key,requestSha256,String(request.id),async()=>{
         const created=(await client.query<{id:string}>(`INSERT INTO group_workspace_grants
@@ -319,7 +324,7 @@ export class GroupWorkspaceController{
         await appendAudit(client,request.principal,{action:"group_workspace.access_granted",targetType:"whatsapp_group",
           targetId:groupId,requestId:String(request.id),newValue:{grant_id:created.id,subject_type:subjectType,subject_external_id:subjectExternalId}});
         return created;
-      },"Idempotency key was already used for a different group access grant");
+      },"Idempotency key was already used for a different group access grant", legacySha256);
     });
   }
 
@@ -328,7 +333,9 @@ export class GroupWorkspaceController{
   async revoke(@Req()request:AuthenticatedRequest,@Param("groupId")groupId:string,@Param("grantId")grantId:string,
     @Headers("idempotency-key")idempotencyHeader:string|undefined){
     assertUuid(groupId,"Group ID");assertUuid(grantId,"Grant ID");
-    const key=requireOperationKey(idempotencyHeader);const requestSha256=operationHash({groupId,grantId});
+    const key=requireOperationKey(idempotencyHeader);const [requestSha256, legacySha256] = uuidReplayDigests(
+      (groupId, grantId) => operationHash({groupId,grantId}), groupId, grantId,
+    );
     return this.database.withTenant(request.principal.tenantId,async client=>{
       return withOperationReceipt(client,request.principal,"GROUP_WORKSPACE_REVOKE",key,requestSha256,String(request.id),async()=>{
         const removed=(await client.query<{subject_type:string;subject_external_id:string}>(`DELETE FROM group_workspace_grants
@@ -339,7 +346,7 @@ export class GroupWorkspaceController{
         await appendAudit(client,request.principal,{action:"group_workspace.access_revoked",targetType:"whatsapp_group",
           targetId:groupId,requestId:String(request.id),previousValue:{grant_id:grantId,...removed}});
         return{removed:true};
-      },"Idempotency key was already used for a different group access revoke");
+      },"Idempotency key was already used for a different group access revoke", legacySha256);
     });
   }
 }
@@ -910,7 +917,9 @@ export class ZammadGroupWorkspaceController{
     const claims=await this.agent(authorization,request);assertUuid(groupId,"Group ID");assertUuid(messageId,"Message ID");
     const key=boundedKey(idempotencyKey,"Idempotency key");
     const ticketId=positiveId(body.ticketId,"Ticket ID");const articleId=positiveId(body.articleId,"Article ID");
-    const requestSha256=createHash("sha256").update(JSON.stringify({groupId,messageId,ticketId,articleId}),"utf8").digest("hex");
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (groupId, messageId) => operationHash({groupId,messageId,ticketId,articleId}), groupId, messageId,
+    );
     await this.assertAccess(claims,groupId);
     return this.database.withTenant(claims.tenantId,async client=>{
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`${claims.tenantId}:${key}`]);
@@ -919,7 +928,7 @@ export class ZammadGroupWorkspaceController{
         claims.tenantId,key,
       ])).rows[0];
       if(replay){
-        if(replay.request_sha256!==requestSha256)throw new ConflictException("Idempotency key was already used for a different ticket link");
+        if(replay.request_sha256!==requestSha256&&replay.request_sha256!==legacySha256)throw new ConflictException("Idempotency key was already used for a different ticket link");
         return{id:replay.message_link_id,zammad_article_id:replay.zammad_article_id,duplicate:true};
       }
       const message=(await client.query<{connection_id:string;external_message_id:string;from_me:boolean;quoted_external_message_id:string|null}>(`SELECT message.connection_id,
@@ -1035,12 +1044,19 @@ export class ZammadGroupWorkspaceController{
     const replyToMessageId=body.replyToMessageId==null?null:String(body.replyToMessageId);if(replyToMessageId)assertUuid(replyToMessageId,"Quoted message ID");
     const agentDisplayName=cleanDisplayName(body.agentDisplayName);
     const logicalAttachments=attachments.map(({uploadCacheId,sourceStoreId,filename,mimeType,byteSize})=>({uploadCacheId,sourceStoreId,filename,mimeType,byteSize}));
-    const fingerprint=createHash("sha256").update(JSON.stringify({groupId,message,replyToMessageId,agentDisplayName,attachments:logicalAttachments,mentions}),"utf8").digest("hex");
+    const [fingerprint, legacyFingerprint] = uuidReplayDigests(
+      (groupId, replyToMessageId, ...cacheIds) => operationHash({
+        groupId, message, replyToMessageId, agentDisplayName,
+        attachments: logicalAttachments.map((attachment, index) => ({ ...attachment, uploadCacheId: cacheIds[index] })),
+        mentions,
+      }),
+      groupId, replyToMessageId, ...logicalAttachments.map((attachment) => attachment.uploadCacheId),
+    );
     const binding={claims,groupId,key,kind:"SEND" as const,targetMessageId:null};
     const result=await this.database.withTenant(claims.tenantId,async client=>{
       await lockGroupWorkspaceOperation(client,binding);
       const prior=await readGroupWorkspaceOperation(client,binding);
-      const replay=await replayGroupWorkspaceOperation(client,binding,prior,fingerprint);
+      const replay=await replayGroupWorkspaceOperation(client,binding,prior,fingerprint,legacyFingerprint);
       if(replay)return{...replay,sender_phone:replay.sender_phone??null};
       const route=(await client.query<{connection_id:string;provider:"WAHA"|"META";phone_e164:string;external_message_id:string|null;agent_prefix:string;agent_identity_placement:"HEADER"|"FOOTER"|"OFF"}>(`SELECT g.connection_id,
         connection.provider,connection.phone_e164,quoted.external_message_id,
@@ -1100,9 +1116,10 @@ export class ZammadGroupWorkspaceController{
       }
       const created=await queueOutboundParts(client,{tenantId:claims.tenantId,connectionId:route.connection_id,
         groupBindingId:null,workspaceGroupId:groupId,botConversationId:null,externalChatId:null,ticketId:null,articleId:null,
-        body:message,contentType:"text/plain",replyToMessageId:route.external_message_id,idempotencyKey:key,requestSha256:fingerprint,
+        body:message,contentType:"text/plain",replyToMessageId:route.external_message_id,idempotencyKey:key,requestSha256:fingerprint,legacyRequestSha256:legacyFingerprint,
         agentDisplayName,agentPrefixSnapshot:route.agent_prefix,agentIdentityPlacementSnapshot:route.agent_identity_placement,
-        deliveryOrigin:"GROUP_WORKSPACE",directOrigin:null,attachments,mentions});
+        deliveryOrigin:"GROUP_WORKSPACE",directOrigin:null,
+        attachments:attachments.map((attachment) => ({ ...attachment, uploadCacheId: attachment.uploadCacheId.toLowerCase() })),mentions});
       if(!prior)await recordGroupWorkspaceOperation(client,binding,fingerprint,created.id);
       if(!created.duplicate)await client.query(`INSERT INTO audit_events
           (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
@@ -1124,12 +1141,14 @@ export class ZammadGroupWorkspaceController{
     @Req()request?:ZammadServiceRequest){
     const claims=await this.agent(authorization,request);assertUuid(groupId,"Group ID");assertUuid(messageId,"Message ID");
     const key=canonicalGroupWorkspaceSubmissionKey("REACTION",claims.userId!,boundedKey(idempotencyKey,"Idempotency key"));const removed=body.removed===undefined?false:requireBoolean(body.removed,"Reaction removal");const emoji=workspaceReaction(body.emoji,removed);
-    const requestSha256=createHash("sha256").update(JSON.stringify({groupId,messageId,emoji,removed}),"utf8").digest("hex");
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (groupId, messageId) => operationHash({groupId,messageId,emoji,removed}), groupId, messageId,
+    );
     const binding={claims,groupId,key,kind:"REACTION" as const,targetMessageId:messageId};
     const result=await this.database.withTenant(claims.tenantId,async client=>{
       await lockGroupWorkspaceOperation(client,binding);
       const prior=await readGroupWorkspaceOperation(client,binding);
-      const replay=await replayGroupWorkspaceOperation(client,binding,prior,requestSha256);
+      const replay=await replayGroupWorkspaceOperation(client,binding,prior,requestSha256,legacySha256);
       if(replay)return{id:replay.id,state:replay.state,duplicate:true};
       const target=(await client.query<{connection_id:string;external_message_id:string;provider:"WAHA"|"META"}>(`SELECT g.connection_id,
         message.external_message_id,connection.provider
@@ -1153,7 +1172,7 @@ export class ZammadGroupWorkspaceController{
       const created=await queueOutboundParts(client,{tenantId:claims.tenantId,connectionId:target.connection_id,
         groupBindingId:null,workspaceGroupId:groupId,botConversationId:null,externalChatId:null,ticketId:null,articleId:null,
         body:emoji,contentType:GROUP_REACTION_CONTENT_TYPE,replyToMessageId:target.external_message_id,
-        idempotencyKey:key,requestSha256,agentDisplayName:null,agentPrefixSnapshot:"Agent:",agentIdentityPlacementSnapshot:"OFF",
+        idempotencyKey:key,requestSha256,legacyRequestSha256:legacySha256,agentDisplayName:null,agentPrefixSnapshot:"Agent:",agentIdentityPlacementSnapshot:"OFF",
         deliveryOrigin:"GROUP_WORKSPACE",directOrigin:null,attachments:[],mentions:[]});
       if(!prior)await recordGroupWorkspaceOperation(client,binding,requestSha256,created.id);
       if(!created.duplicate)await client.query(`INSERT INTO audit_events
@@ -1243,7 +1262,7 @@ function workspaceAttachments(value:unknown):Extract<QueuedOutboundAttachment,{s
     const mimeType=String(record.mimeType??"").trim().toLowerCase().split(";",1)[0]??"";if(!MIME_TYPE.test(mimeType)||mimeType.length>127)throw new BadRequestException("Attachment content type is invalid");
     const byteSize=Number(positiveId(record.byteSize,"Attachment size"));if(byteSize>100_000_000)throw new BadRequestException("Attachment is too large");
     return{source:"WORKSPACE",uploadId,storeId,uploadCacheId,sourceStoreId,filename,mimeType,byteSize};});
-  if(new Set(result.map(item=>`${item.uploadCacheId}:${item.sourceStoreId}`)).size!==result.length)throw new BadRequestException("Attachment items must be unique");
+  if(new Set(result.map(item=>`${item.uploadCacheId.toLowerCase()}:${item.sourceStoreId}`)).size!==result.length)throw new BadRequestException("Attachment items must be unique");
   if(result.reduce((sum,item)=>sum+item.byteSize,0)>GROUP_WORKSPACE_MAX_TOTAL_BYTES)throw new BadRequestException("Total attachment size is too large");
   return result;
 }
