@@ -109,6 +109,7 @@ Each row gives a job's destination in the [three-tier migration](https://github.
 | Branch image | `manifest` | 2 | Records the published image digests for promotion. |
 | [ClamAV runtime](.github/workflows/clamav-runtime.yml) | `clamav-runtime` | 3 | Rehearses scanner startup and refresh against a disposable mirror. |
 | [CodeQL](.github/workflows/codeql.yml) | `analyze` | 3 | Scans Actions, Java/Kotlin, JavaScript/TypeScript, Python and Ruby. |
+| [Control-plane restore](.github/workflows/control-plane-restore.yml) | `rehearse` | 3 | Restores a synthetic archive with the full control API schema. |
 | [Deploy](.github/workflows/deploy.yml) | `record` | 3 | Records the promotion gate and deploy evidence. |
 | Deploy | `record-dev-receipt` | 3 | Binds the DEV receipt to its deployed revision and image digests. |
 | [Main image aliases](.github/workflows/main-image-aliases.yml) | `aliases` | 2 | Advances registry aliases from verified main publication. |

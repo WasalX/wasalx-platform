@@ -185,7 +185,9 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
     }, file);
   }
-  assert.deepEqual(pullRequestWorkflows.sort(), ["ci.yml", "clamav-runtime.yml", "codeql.yml", "privacy.yml"]);
+  assert.deepEqual(pullRequestWorkflows.sort(), [
+    "ci.yml", "clamav-runtime.yml", "codeql.yml", "control-plane-restore.yml", "privacy.yml",
+  ]);
 });
 
 test("control-plane recovery rehearses on quarterly schedules and affected PRs", async () => {
