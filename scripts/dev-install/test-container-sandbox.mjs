@@ -103,11 +103,52 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
   }
 });
 
+test("published DEV includes an isolated SMTP sink for the invitation mailer", () => {
+  const { model } = admitted();
+  const sink = model.services["alpha-smtp"];
+  assert.ok(sink, "DEV must include alpha-smtp");
+  assert.match(sink.image, /@sha256:[a-f0-9]{64}$/u);
+  assert.equal(sink.ports, undefined);
+  assert.deepEqual(Object.keys(sink.networks), ["invitation-smtp"]);
+  assert.equal(model.networks["invitation-smtp"].internal, true);
+  assert.deepEqual(
+    Object.keys(model.services)
+      .filter((name) =>
+        Object.hasOwn(model.services[name].networks ?? {}, "invitation-smtp"),
+      )
+      .sort(),
+    ["alpha-smtp", "invitation-mailer"],
+  );
+  assert.equal(sink.image, model.services["waha-gows"].image);
+  for (const mount of sink.volumes) {
+    assert.equal(mount.source, "dev-assets");
+    assert.equal(mount.read_only, true);
+  }
+  const mailer = model.services["invitation-mailer"];
+  const trust = model.services["invitation-smtp-trust"];
+  assert.deepEqual(mailer.depends_on["alpha-smtp"], {
+    condition: "service_healthy",
+  });
+  assert.deepEqual(mailer.depends_on["invitation-smtp-trust"], {
+    condition: "service_completed_successfully",
+  });
+  assert.ok(trust.volumes[0]);
+  const trustMount = mailer.volumes.find(
+    (mount) => mount.source === "invitation-smtp-trust",
+  );
+  assert.deepEqual(trustMount, { ...trust.volumes[0], read_only: true });
+  assert.equal(
+    mailer.environment.NODE_EXTRA_CA_CERTS,
+    trustMount.target + "/ca.pem",
+  );
+});
+
 test("published DEV services declare limits and health checks", () => {
   const { model } = admitted(); // The renderer rejects missing memory limits.
   const oneShots = [
     "dev-assets",
     "full-qualification-seed",
+    "invitation-smtp-trust",
     "keycloak-bootstrap",
     "migrate",
     "minio-bootstrap",

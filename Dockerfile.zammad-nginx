@@ -1,1 +1,1 @@
-FROM cgr.dev/chainguard/nginx:latest@sha256:07295c9284f8db3f8ed77b74ee8ee5284e4372e05851aa2288bcbc881ebf8acf
+FROM cgr.dev/chainguard/nginx:latest@sha256:4ac89a9a480cb9108ed55825a4f1fdedcc27148d580de02b647b2bc2533d39b7

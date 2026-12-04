@@ -129,6 +129,31 @@ def load_policy(repo, base):
     return set(ids), patterns
 
 
+def queue_object(parent, field, number):
+    value = parent.get(field) if isinstance(parent, dict) else None
+    if not isinstance(value, dict):
+        raise ValueError(
+            f"PR #{number} has no {field} object in the merge-queue response"
+        )
+    return value
+
+
+def queue_commit_identity(repo, sha):
+    revision = github(f"{repo}/git/commits/{sha}")
+    if not isinstance(revision, dict) or revision.get("sha") != sha:
+        raise ValueError(f"Could not identify merge-queue commit {sha}")
+    try:
+        tree = commit_sha(revision["tree"]["sha"])
+        parents = tuple(commit_sha(parent["sha"]) for parent in revision["parents"])
+        if not parents:
+            raise ValueError("Expected at least one parent")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Could not read the tree and parents of merge-queue commit {sha}"
+        ) from exc
+    return tree, parents
+
+
 def event_pr(event_name, event, repository, ref, candidate, base):
     if event_name == "pull_request":
         pr = event["pull_request"]
@@ -170,17 +195,30 @@ def event_pr(event_name, event, repository, ref, candidate, base):
         "-F",
         f"number={number}",
     )
-    if response.get("errors"):
-        raise ValueError("Could not read the PR's merge-queue entry")
-    pr = response["data"]["repository"]["pullRequest"]
-    entry = pr["mergeQueueEntry"]
-    if (
-        not entry
-        or entry["baseCommit"]["oid"] != base
-        or entry["headCommit"]["oid"] != candidate
+    if isinstance(response, dict) and response.get("errors"):
+        raise ValueError(f"Could not read the merge-queue entry for PR #{number}")
+    data = queue_object(response, "data", number)
+    repo_data = queue_object(data, "repository", number)
+    pr = queue_object(repo_data, "pullRequest", number)
+    entry = queue_object(pr, "mergeQueueEntry", number)
+    queue_base = queue_object(entry, "baseCommit", number).get("oid")
+    queue_head = queue_object(entry, "headCommit", number).get("oid")
+    try:
+        head = commit_sha(pr.get("headRefOid"))
+        queue_base, queue_head = commit_sha(queue_base), commit_sha(queue_head)
+    except ValueError as exc:
+        raise ValueError(
+            f"PR #{number} has a missing or invalid merge-queue SHA"
+        ) from exc
+    repo = f"repos/{repository}"
+    # GitHub can re-create a squash commit for the same tree and parents.
+    if queue_base != base or (
+        queue_head != candidate
+        and queue_commit_identity(repo, queue_head)
+        != queue_commit_identity(repo, candidate)
     ):
         raise ValueError(f"PR #{number} no longer matches the merge-group candidate")
-    return number, commit_sha(pr["headRefOid"]), branch
+    return number, head, branch
 
 
 def pr_snapshot(endpoint, number):
