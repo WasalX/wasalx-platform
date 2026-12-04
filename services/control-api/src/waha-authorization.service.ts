@@ -782,11 +782,10 @@ function assertReplay(
   requestSha256: string,
   legacySha256?: string,
 ) {
-  void legacySha256;
   if (
     action.connection_id !== connectionId ||
     action.action_type !== step ||
-    action.request_sha256 !== requestSha256
+    (action.request_sha256 !== requestSha256 && action.request_sha256 !== legacySha256)
   ) {
     throw new ConflictException(
       "Idempotency-Key was already used for a different authorization request.",
