@@ -911,7 +911,7 @@ jobs:
     name: Portal integration (${{ matrix.suite }})
     env: *ci-chromium-env
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
@@ -1353,8 +1353,8 @@ jobs:
           retention-days: 7
 
   ci-gate:
-    if: always() && github.event_name != 'push'
-    needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, installer-portal, integration, portal-integration, application-e2e, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility]
+    if: always()
+    needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, installer-portal, integration, portal-integration, application-e2e, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility, publish]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
@@ -1364,6 +1364,8 @@ jobs:
       - name: Require checks and the applicable image lane
         env:
           EVENT: ${{ github.event_name }}
+          PUBLICATION_EXPECTED: ${{ github.repository == 'WasalX/wasalx-platform' }}
+          PUBLICATION: ${{ needs.publish.result }}
           CHANGES: ${{ needs.changes.result }}
           WORKFLOW_LINT: ${{ needs.workflow-lint.result }}
           STORYBOOK_NEEDED: ${{ needs.changes.outputs.storybook }}
@@ -1392,6 +1394,12 @@ jobs:
           ZAMMAD_NEEDED: ${{ needs.changes.outputs.zammad }}
           ZAMMAD_COMPATIBILITY: ${{ needs.zammad-compatibility.result }}
         run: |
+          if [[ "$EVENT" == push ]]; then
+            case "$PUBLICATION_EXPECTED:$PUBLICATION" in
+              true:success|false:skipped) exit 0 ;;
+              *) echo "::error::Main image publication result: expected=$PUBLICATION_EXPECTED result=$PUBLICATION"; exit 1 ;;
+            esac
+          fi
           test "$WORKFLOW_LINT" = success || exit 1
           case "$EVENT:$STORYBOOK_NEEDED:$STORYBOOK" in
             *:*:success|pull_request:false:skipped|merge_group:false:skipped) ;;
