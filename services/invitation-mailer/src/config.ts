@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isAbsolute } from "node:path";
 
 export type InvitationMailerConfig = {
   port: number;
@@ -12,6 +13,7 @@ export type InvitationMailerConfig = {
   secretSidecarToken: string;
   privateKeyReferences: ReadonlyMap<string, string>;
   providerUrl: URL;
+  providerCaFile?: string;
   providerSecretReference: string;
   sender: string;
   templateId: string;
@@ -33,6 +35,10 @@ export function loadInvitationMailerConfig(
     "INVITATION_EMAIL_PROVIDER_URL",
     production,
   );
+  const providerCaFile = environment.INVITATION_EMAIL_PROVIDER_CA_FILE;
+  if (providerCaFile !== undefined && (!isAbsolute(providerCaFile) || hasControlCharacter(providerCaFile))) {
+    throw new Error("INVITATION_EMAIL_PROVIDER_CA_FILE must be an absolute file path");
+  }
   const portalUrl = new URL(required(environment.PORTAL_PUBLIC_ORIGIN, "PORTAL_PUBLIC_ORIGIN"));
   if (
     !["http:", "https:"].includes(portalUrl.protocol) ||
@@ -60,6 +66,7 @@ export function loadInvitationMailerConfig(
       required(environment.INVITATION_TOKEN_PRIVATE_KEY_REFERENCES_JSON, "INVITATION_TOKEN_PRIVATE_KEY_REFERENCES_JSON"),
     ),
     providerUrl,
+    providerCaFile,
     providerSecretReference: secretReference(
       required(environment.INVITATION_EMAIL_PROVIDER_SECRET_REFERENCE, "INVITATION_EMAIL_PROVIDER_SECRET_REFERENCE"),
       "INVITATION_EMAIL_PROVIDER_SECRET_REFERENCE",
