@@ -178,8 +178,9 @@ export class DeliveriesController {
                 d.batch_part_count,d.created_at,d.updated_at,d.updated_at::text AS revision,c.provider,
                 ${deliveryOrderingPredecessorSql("d")} AS ordering_predecessor_id,
                 EXISTS (SELECT 1 FROM audit_events stopped WHERE stopped.tenant_id=d.tenant_id
-                  AND stopped.target_id=d.id::text AND stopped.target_type='delivery'
-                  AND stopped.action='delivery.retry_stopped') AS retry_stopped,
+                  AND app.audit_target_hash(stopped.target_id) = app.audit_target_hash(d.id::text)
+                  AND app.audit_target_key(stopped.target_id) COLLATE "C" = d.id::text
+                  AND stopped.target_type='delivery' AND stopped.action='delivery.retry_stopped') AS retry_stopped,
                 CASE WHEN d.bot_conversation_id IS NOT NULL THEN 'Private WhatsApp conversation'
                      ELSE COALESCE(workspace_group.wasalx_name,workspace_group.display_name,
                                    bound_group.wasalx_name,bound_group.display_name) END AS group_name,

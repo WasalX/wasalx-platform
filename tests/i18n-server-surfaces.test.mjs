@@ -71,7 +71,7 @@ test("tenant startup has localized loading and safe recovery boundaries", async 
   assert.match(error, /data-boundary-recovery/u);
   assert.match(error, /theme-\$\{theme\}/u);
   assert.match(error, /textDirection\(locale\)/u);
-  assert.match(error, /onClick=\{reset\}/u);
+  assert.match(error, /onClick=\{retry\}/u);
   assert.match(error, /\/auth\/login\?return_to=\/app/u);
   assert.doesNotMatch(error, /error\.message/u);
 
@@ -117,6 +117,19 @@ test("global recovery follows the active locale and theme",async()=>{
   assert.match(platformError,/textDirection\(locale\)/u);
   assert.match(platformError,/aria-hidden="true"/u);
   assert.doesNotMatch(platformError,/error\.message/u);
+});
+
+test("recovery Retry refetches the failed server render instead of replaying it",async()=>{
+  const [tenantError,platformError,globalError]=await Promise.all([files.tenantError,files.platformError,files.globalError].map(file=>readFile(file,"utf8")));
+  // reset() alone re-renders the payload that already failed, so the boundary never clears (#1106).
+  for (const source of [tenantError,platformError,globalError]) assert.doesNotMatch(source,/onClick=\{reset\}/u);
+  for (const source of [tenantError,platformError]) {
+    assert.match(source,/const retry=useBoundaryRetry\(reset\)/u);
+    assert.match(source,/onClick=\{retry\}/u);
+  }
+  assert.match(await readFile(new URL("../app/boundary-retry.ts",import.meta.url),"utf8"),/startTransition\(\(\)\s*=>\s*\{\s*router\.refresh\(\);\s*reset\(\);\s*\}\)/u);
+  // global-error renders outside the App Router context, so only a document reload refetches.
+  assert.match(globalError,/onClick=\{\(\)=>window\.location\.reload\(\)\}/u);
 });
 
 test("error boundaries carry only their own catalogue-equal strings in both locales",async()=>{

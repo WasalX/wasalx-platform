@@ -8,6 +8,7 @@ export async function getNativeRoutingSync(){return call<NativeRoutingSyncStatus
 export async function requestNativeRoutingSync(command:NativeRoutingSyncCommand,key:string){return call<NativeRoutingSyncStatus>(await currentPortalSession(),"/v1/zammad/routing-sync",{method:"POST",headers:{"idempotency-key":key},body:JSON.stringify(command)});}
 import { traceCarrierHeaders, withSpan } from "@wasalx/observability";
 import { readBoundedBody, readBoundedJson } from "./bounded-json.ts";
+import { decodeCsv } from "./csv.ts";
 import {
   BOT_CONVERSATION_PAGE_SIZE,
   type BotConversationEventPage,
@@ -306,9 +307,10 @@ function friendlyTicketNumber(value: unknown) {
   return `#${number}`;
 }
 
-export async function getAuditEvents(cursor?: { createdAt: string; id: string }, routine: "include" | "exclude" = "exclude") {
+export async function getAuditEvents(cursor?: { createdAt: string; id: string }, routine: "include" | "exclude" = "exclude", targetId?: string) {
   const query = new URLSearchParams({ routine });
   if(cursor){query.set("cursor",cursor.createdAt);query.set("cursorId",cursor.id)}
+  if (targetId !== undefined) query.set("targetId", targetId);
   return normalizeAuditRows(
     await call<Row[]>(await currentPortalSession(), `/v1/audit-events?${query}`),
   );
@@ -861,6 +863,7 @@ export async function exportAuditCsv(input: {
   from: string;
   to: string;
   limit: number;
+  targetId?: string;
 }) {
   const session = await currentPortalSession();
   const base = process.env.CONTROL_API_URL?.replace(/\/$/u, "");
@@ -870,6 +873,7 @@ export async function exportAuditCsv(input: {
     to: input.to,
     limit: String(input.limit),
   });
+  if (input.targetId !== undefined) query.set("targetId", input.targetId);
   const response = await fetch(`${base}/v1/audit-events/export?${query}`, {
     headers: {
       authorization: `Bearer ${session.accessToken}`,
@@ -884,7 +888,7 @@ export async function exportAuditCsv(input: {
   if (!response.ok) {
     throw new ControlPlaneError("Audit export failed", response.status);
   }
-  const body = await response.text();
+  const body = decodeCsv(await response.arrayBuffer());
   return {
     body,
     filename: auditFilename(response.headers.get("content-disposition"), input),
@@ -915,8 +919,7 @@ export async function exportMetaCostCsv(query: string, statements=false) {
   if(!response.ok)throw new ControlPlaneError("Cost export could not be completed; try a shorter period",response.status);
   if(!(response.headers.get("content-type")??"").startsWith("text/csv"))throw new Error("Cost export is unavailable");
   // The API rejects incomplete or over-10 MiB exports before returning bytes.
-  const body=new TextDecoder("utf-8",{fatal:true}).decode(await readBoundedBody(response,10*1024*1024,15_000));
-  return body;
+  return decodeCsv(await readBoundedBody(response,10*1024*1024,15_000), true);
 }
 
 export async function inviteTeamMember(input: Record<string, unknown>, idempotencyKey: string) {

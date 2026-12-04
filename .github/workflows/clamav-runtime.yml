@@ -18,6 +18,9 @@ concurrency:
 
 jobs:
   clamav-runtime:
+    concurrency:
+      group: wasalx-pr-clamav
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
