@@ -44,8 +44,14 @@ if tool != "compose-wrapper":
             print("synthetic connection refusal", file=sys.stderr)
             raise SystemExit(46)
         print((root / "ledger").read_text())
-    elif tool == "pg_restore" and sys.stdin.buffer.read() != user.encode():
-        raise SystemExit(91)
+    elif tool == "pg_restore":
+        if sys.stdin.buffer.read() != user.encode():
+            raise SystemExit(91)
+        if args[0] == "--clean":
+            if user == "keycloak" and (root / "scenario").read_text() == "restore-interrupted":
+                raise SystemExit(95)
+            with (root / "restored-databases").open("a") as restored:
+                restored.write(user + "\n")
     raise SystemExit(0)
 
 verb = args[0]
@@ -425,6 +431,28 @@ class ContainerInstallerTest(unittest.TestCase):
         self.assertEqual(
             sum(call[:2] == ["pg_restore", "--clean"] for call in self.calls()), 3
         )
+
+    def test_recovery_replays_the_snapshot_set_after_the_second_restore_fails(self):
+        work = self.fixtures(pending=True)
+        result = self.invoke("install", work, "restore")
+        self.assertEqual(result.returncode, 1, result.stderr)
+
+        result = self.invoke("recover", work, "restore-interrupted")
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+        self.assertIn("pg_restore failed", result.stderr)
+        journal = work / "container-install.json"
+        self.assertEqual(json.loads(journal.read_bytes())["phase"], "restore-databases")
+        restored = self.root / "restored-databases"
+        self.assertEqual(restored.read_text().splitlines(), ["wasalx"])
+        self.assertEqual((self.root / "running").read_text(), "")
+
+        self.expect("recover", work, "RESTORED")
+        self.assertEqual(
+            restored.read_text().splitlines(),
+            ["wasalx", "wasalx", "keycloak", "zammad"],
+        )
+        self.assertEqual(json.loads(journal.read_bytes())["phase"], "restored")
+        self.assertTrue((self.root / "running").read_text().endswith("-1-1"))
 
     def test_destructive_admission_has_no_runtime_cutover(self):
         work = self.fixtures(pending=True, destructive=True)

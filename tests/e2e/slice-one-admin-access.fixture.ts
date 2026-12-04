@@ -163,6 +163,105 @@ export function registerSliceOneAdminAndAccessJourneys(
     await expect(error).toContainText(rejectedRow);
   });
 
+  test("names the rejected client row when raw routing JSON is applied", async ({
+    page,
+    request,
+  }) => {
+    await page.clock.setFixedTime(now);
+    const before = await readRoutingCatalog(request);
+    const writes: string[] = [];
+    page.on("request", (attempt) => {
+      if (
+        attempt.method() === "POST" &&
+        new URL(attempt.url()).pathname === routing
+      )
+        writes.push(attempt.url());
+    });
+    await open(page, "routing");
+    const editor = await newDraft(page);
+    await editor
+      .getByText(t("routing.editor.rawTitle"), { exact: true })
+      .click();
+    const raw = editor.getByLabel(t("routing.editor.rawLabel"));
+    const draft = JSON.parse(await raw.inputValue()) as {
+      clients: Array<{
+        id: string;
+        matchers: Array<{ kind: string; sourceId: string; value: string }>;
+      }>;
+    };
+    const rejectedRow = "synthetic-rejected-client";
+    const client = draft.clients[0]!;
+    client.id = rejectedRow;
+    client.matchers.push({
+      kind: "EMAIL",
+      sourceId: client.matchers[0]!.sourceId,
+      value: "invalid-email",
+    });
+    await raw.fill(JSON.stringify(draft, null, 2));
+    await editor
+      .getByRole("button", { name: t("routing.editor.applyJson"), exact: true })
+      .click();
+    const error = editor.getByRole("alert");
+    await expect(error).toBeVisible();
+    await expect(error).toContainText(rejectedRow);
+    expect(await error.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(writes).toEqual([]);
+    expect(await readRoutingCatalog(request)).toEqual(before);
+  });
+
+  test("names the client row whose match value another client already owns", async ({
+    page,
+    request,
+  }) => {
+    await page.clock.setFixedTime(now);
+    const before = await readRoutingCatalog(request);
+    const writes: string[] = [];
+    page.on("request", (attempt) => {
+      if (
+        attempt.method() === "POST" &&
+        new URL(attempt.url()).pathname === routing
+      )
+        writes.push(attempt.url());
+    });
+    await open(page, "routing");
+    const editor = await newDraft(page);
+    const addClient = editor.getByRole("button", {
+      name: t("routing.editor.addClient"),
+      exact: true,
+    });
+    await addClient.click();
+    await addClient.click();
+    const groups = editor.getByRole("group", {
+      name: t("routing.editor.matchValues"),
+    });
+    const count = await groups.count();
+    for (const index of [count - 2, count - 1])
+      await groups
+        .nth(index)
+        .locator(".routing-matcher-row")
+        .last()
+        .getByLabel(t("routing.editor.value"))
+        .fill("synthetic-duplicate.example");
+    const rejectedRow = "synthetic-duplicate-client";
+    await editor
+      .getByText(t("routing.editor.advancedClient"), { exact: true })
+      .last()
+      .click();
+    await editor
+      .getByLabel(t("routing.editor.clientId"), { exact: true })
+      .last()
+      .fill(rejectedRow);
+    await editor
+      .getByRole("button", { name: t("routing.editor.create"), exact: true })
+      .click();
+    const error = editor.getByRole("alert");
+    await expect(error).toBeVisible();
+    await expect(error).toContainText(rejectedRow);
+    expect(await error.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(writes).toEqual([]);
+    expect(await readRoutingCatalog(request)).toEqual(before);
+  });
+
   test("discards an unsaved routing draft and keeps the active version unchanged", async ({
     page,
     request,

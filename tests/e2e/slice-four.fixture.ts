@@ -48,7 +48,7 @@ export function registerSliceFourJourneys(
     return dialog;
   };
 
-  if (role === "auditor" && locale === "en") {
+  if (role === "auditor") {
     const catalogs = [
       {
         view: "automation",
@@ -84,7 +84,6 @@ export function registerSliceFourJourneys(
     for (const { view, path, limit, empty, more, prefix, row } of catalogs) {
       test(
         `slice 4 ${prefix.toLowerCase()} catalog shows empty state and appends the next page`,
-        { tag: "@desktop-only" },
         async ({ page }) => {
           let populated = false;
           const cursor = "older+/page";
@@ -167,7 +166,6 @@ export function registerSliceFourJourneys(
 
     test(
       "slice 4 execution history shows empty state and appends older events",
-      { tag: "@desktop-only" },
       async ({ page }) => {
         let populated = false;
         const cursor = "older+/events";
@@ -256,6 +254,70 @@ export function registerSliceFourJourneys(
         expect(cursors).toEqual([cursor]);
       },
     );
+
+    test("slice 4 read-only auditor cannot reveal content, stop retries or act on a review", async ({
+      page,
+      request,
+    }) => {
+      const inboundReview = "/api/reviews/11111111-1111-4111-8111-111111111111";
+      const key = "10070000-0000-4000-8000-000000000001";
+      await open(page, "deliveries");
+      await expect(
+        page.getByRole("button", {
+          name: t("tenant.deliveries.actions.revealEllipsis"),
+          exact: true,
+        }),
+      ).toHaveCount(0);
+      const scenarios = [
+        [
+          `${deliveryPath}/content`,
+          "delivery:content:read",
+          { purpose: "OPERATIONAL_REVIEW", confirmation: "REVEAL" },
+        ],
+        [
+          `${deliveryPath}/stop-retrying`,
+          "delivery:retry",
+          { expectedRevision: observedAt, confirmation: "STOP" },
+        ],
+        [`${inboundReview}/discard`, "review:write", { expectedVersion: 1 }],
+        [
+          `${inboundReview}/reprocess`,
+          "review:write",
+          {
+            expectedVersion: 1,
+            ruleId: "ba000000-0000-4000-8000-000000000001",
+            normalizedReference: "CASE-813",
+          },
+        ],
+      ] as const;
+      for (const [path, permission, data] of scenarios) {
+        const response = await request.post(path, {
+          headers: { "idempotency-key": key },
+          data,
+        });
+        expect(response.status()).toBe(403);
+        const body = await response.json();
+        expect(
+          Object.keys(body).length === 1 &&
+            body.error === `Role auditor lacks ${permission}`,
+        ).toBe(true);
+      }
+      const delivery = await request.get(deliveryPath);
+      expect(delivery.ok()).toBe(true);
+      const savedDelivery = await delivery.json();
+      expect(
+        savedDelivery.id === deliveryId &&
+          savedDelivery.state === "FAILED_RETRYABLE" &&
+          savedDelivery.retry_stopped !== true &&
+          !Object.hasOwn(savedDelivery, "message_body"),
+      ).toBe(true);
+      const review = await request.get(inboundReview);
+      expect(review.ok()).toBe(true);
+      const savedReview = await review.json();
+      expect(savedReview.state === "OPEN" && savedReview.version === 1).toBe(
+        true,
+      );
+    });
   }
 
   if (role === "tenant_admin") {
@@ -398,10 +460,9 @@ export function registerSliceFourJourneys(
     });
   }
 
-  if (role === "agent" && locale === "en") {
+  if (role === "agent") {
     test(
       "slice 4 deliveries show the empty workspace after refresh",
-      { tag: "@desktop-only" },
       async ({ page }) => {
         await page.route("**/api/dashboard", async (route) => {
           const response = await route.fetch();
@@ -424,7 +485,6 @@ export function registerSliceFourJourneys(
 
     test(
       "slice 4 delivery open can return to the list and recover the exact case after a 409",
-      { tag: "@desktop-only" },
       async ({ page }) => {
         const ticket = {
           id: "382",
@@ -482,6 +542,9 @@ export function registerSliceFourJourneys(
         await openCase.click();
         await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
         await expect(page.getByRole("alert")).toContainText(t("inbox.failed"));
+        await expect(
+          page.getByRole("heading", { name: ticket.title, exact: true }),
+        ).toHaveCount(0);
         await page.goBack();
         await expect(openCase).toBeVisible();
         expect(opened).toEqual([ticket.id]);
@@ -501,7 +564,6 @@ export function registerSliceFourJourneys(
       test.use({ timezoneId: "America/New_York" });
       test(
         "slice 4 timeline renders the same UTC instant in the operator time zone",
-        { tag: "@desktop-only" },
         async ({ page }) => {
           await page.clock.setFixedTime(clockTime);
           await page.route(`**${deliveryPath}`, (route) =>
@@ -540,17 +602,22 @@ export function registerSliceFourJourneys(
           await expect(times).toHaveCount(2);
           for (const time of await times.all()) {
             await expect(time).toHaveAttribute("title", expected);
-            await expect(time).toHaveText("30 minutes ago");
+            if (locale === "en") {
+              await expect(time).toHaveText("30 minutes ago");
+            } else {
+              await expect(time).toHaveText(
+                new Intl.RelativeTimeFormat(languageTag(locale), {
+                  numeric: "auto",
+                }).format(-30, "minute"),
+              );
+            }
           }
         },
       );
     });
-  }
 
-  if (role === "agent") {
     test(
       "slice 4 deliveries expose records past the first 200",
-      { tag: "@desktop-only" },
       async ({ page }) => {
         const rows = Array.from({ length: 201 }, (_, index) => ({
           id: `16000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
@@ -571,6 +638,10 @@ export function registerSliceFourJourneys(
           cursors.push(new URL(route.request().url()).searchParams.get("before"));
           return route.fulfill({ json: rows.slice(200) });
         });
+        const last = rows[200];
+        await page.route(`**/api/deliveries/${last.id}`, (route) =>
+          route.fulfill({ json: { ...last, attempts: 1 } }),
+        );
         const loadOlder = page.getByRole("button", {
           name: t("tenant.deliveries.loadOlder"),
           exact: true,
@@ -591,6 +662,22 @@ export function registerSliceFourJourneys(
         ).toBeVisible();
         await expect(loadOlder).toHaveCount(0);
         expect(cursors).toEqual([rows[199].id]);
+        await expect(
+          page.getByText("Paged delivery 200", { exact: true }),
+        ).toBeVisible();
+        await page
+          .getByRole("row")
+          .filter({ hasText: last.group_name })
+          .getByRole("button", {
+            name: t("tenant.deliveries.actions.inspect"),
+            exact: true,
+          })
+          .click();
+        await expect(
+          page
+            .getByRole("dialog", { name: detailTitle })
+            .getByText(last.group_name, { exact: true }),
+        ).toBeVisible();
       },
     );
   }
@@ -663,13 +750,13 @@ export function registerSliceFourJourneys(
 
     test(
       "slice 4 content cancel sends nothing and a conflict leaves the message redacted",
-      { tag: "@desktop-only" },
       async ({ page }) => {
         await page.clock.install({ time: clockTime });
         const content = "Synthetic reviewed delivery content";
         const path = `${deliveryPath}/content`;
         const requests: unknown[] = [];
         await page.route(`**${path}`, (route) => {
+          expect(route.request().method()).toBe("POST");
           requests.push(route.request().postDataJSON());
           return requests.length === 1
             ? route.fulfill({ status: 409, json: {} })
@@ -699,6 +786,7 @@ export function registerSliceFourJourneys(
         await dialog.getByRole("button", { name: cancel, exact: true }).click();
         await expect(dialog).toHaveCount(0);
         expect(requests).toEqual([]);
+        expect((await row.textContent())?.includes(content)).toBe(false);
         await reveal.click();
         expectFailure(page, path, 409);
         await confirm.click();
@@ -721,7 +809,6 @@ export function registerSliceFourJourneys(
 
     test(
       "slice 4 stop-retrying cancels and recovers with the refreshed delivery revision",
-      { tag: "@desktop-only" },
       async ({ page }) => {
         let revision = observedAt;
         let stopped = false;
@@ -742,6 +829,7 @@ export function registerSliceFourJourneys(
           }),
         );
         await page.route(`**${path}`, (route) => {
+          expect(route.request().method()).toBe("POST");
           requests.push({
             key: route.request().headers()["idempotency-key"],
             body: route.request().postDataJSON(),
@@ -796,6 +884,15 @@ export function registerSliceFourJourneys(
         ]);
         expect(requests.every(({ key }) => Boolean(key))).toBe(true);
         expect(requests[0].key).not.toBe(requests[1].key);
+        await selectDelivery(page);
+        await expect(
+          detail.getByText(t("tenant.deliveries.stopRetry.stopped"), {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expect(
+          detail.getByRole("button", { name: stop, exact: true }),
+        ).toHaveCount(0);
       },
     );
 
@@ -809,19 +906,19 @@ export function registerSliceFourJourneys(
       ],
     ] as const satisfies ReadonlyArray<readonly [string, MessageKey, string]>;
     for (const [action, label, completed] of reviewActions) {
-      if (action !== "resolve" && locale !== "en") continue;
       test(
         `slice 4 review ${action} cancels and recovers after a stale version`,
-        action === "resolve" ? {} : { tag: "@desktop-only" },
         async ({ page }) => {
           const reason = t(
             "tenant.deliveries.review.reason.identifier_limit_exceeded",
           );
           const rule = "ba000000-0000-4000-8000-000000000001";
+          const group = "Synthetic review group";
           let version = 1;
           let state = "OPEN";
           const item = () => ({
             id: reviewId,
+            group_name: group,
             reason_code: "IDENTIFIER_LIMIT_EXCEEDED",
             source_kind: "INBOUND",
             state,
@@ -841,6 +938,7 @@ export function registerSliceFourJourneys(
             route.fulfill({ json: item() }),
           );
           await page.route(`**${path}`, (route) => {
+            expect(route.request().method()).toBe("POST");
             requests.push({
               key: route.request().headers()["idempotency-key"],
               body: route.request().postDataJSON(),
@@ -866,7 +964,7 @@ export function registerSliceFourJourneys(
               exact: true,
             }),
           ).toBeVisible();
-          const row = page.getByRole("row").filter({ hasText: reason });
+          const row = page.getByRole("row").filter({ hasText: group });
           const inspect = row.getByRole("button", {
             name: t("tenant.deliveries.review.review"),
             exact: true,
@@ -950,6 +1048,18 @@ export function registerSliceFourJourneys(
           }
           expect(requests.every(({ key }) => Boolean(key))).toBe(true);
           expect(requests[0].key).not.toBe(requests[1].key);
+          if (action !== "resolve") {
+            await expect(
+              row.getByText(
+                t(
+                  action === "discard"
+                    ? "tenant.status.discarded"
+                    : "tenant.status.inProgress",
+                ),
+                { exact: true },
+              ),
+            ).toBeVisible();
+          }
         },
       );
     }
