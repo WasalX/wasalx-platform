@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard v1.29.46.
+Follows engineering standard v1.29.47.
 
 WasalX Delivery owns this document, releases, deploys, rollback, and alerts. See [Test policy](#test-policy) for QA and CI ownership.
 
@@ -10,7 +10,7 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 
 - Split or finish a PR if it is still a draft 12 hours after its last commit.
 - Open PRs from short-lived branches against trunk `main`. Merge, split, or close each PR within two days of its first push. Delete merged branches and branches with no PR after seven days without a push.
-- Open a ready PR under the project's agent identity and act on check results as they arrive. Use a PR watch within the project's budget only for a PR in or entering the queue, or for a critical PR whose verdict awaits checks. Read other PR states through the App helper. When a worker finishes before merge, the lead who started it takes over.
+- Open a ready PR under the project's agent identity and act on check results as they arrive. Use a PR watch within the project's budget only for a PR in or entering the queue, or for a critical PR whose verdict awaits checks. The project holds at most 10 PR watches in all: Design 2, Delivery 5 and QA 3. Each PR has one watch, held only by the lead that pushes it. Read other PR states through the App helper. When a worker finishes before merge, the lead who started it takes over.
 - Critical changes get one independent full-diff review in parallel with CI. The trunk ruleset requires zero approving reviews and requires review conversations to be resolved before merge. All other changes merge on required CI without review. The reviewer reports every finding together. Fix all findings and other instances of the same defect in the affected scope before the corrective push.
 - Record the review through the project's GitHub App with pull-request write permission as one `VERDICT: GO <sha>` or `VERDICT: NO_GO <sha>` comment line naming the full 40-character head SHA. Post GO after all other required checks and code scanning pass for that head. Each open code-scanning alert on a changed line is a finding. Re-run the failed `ci-gate` job so it reads the new verdict. GitHub retains the review, CI, merge and release records. Keep separate deploy-gate audit and build provenance.
 - On pull requests and in merge groups, the [verdict step](.github/workflows/ci.yml) reads the base commit's [critical-path configuration](.github/critical-paths.json) and [verifier](.github/critical-review.py). For a critical change, the newest verdict from a configured identity must be a GO. CI can carry that GO forward only when every review-required file in the PR has the same Git object and file mode at both SHAs or is absent at both. The same reviewer checks a push that changes a review-required file after a GO, or any fix after a NO_GO, and posts a new verdict. Tests verify fixes for review findings.
