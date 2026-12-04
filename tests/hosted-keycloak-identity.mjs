@@ -21,6 +21,8 @@ const realmName = "signin-review";
 const identityOrigin = "http://127.0.0.1:4174";
 const recoveryUsername = "signin-recovery";
 const recoveryRecipient = recoveryUsername + "@example.test";
+const arabicRecoveryUsername = "signin-recovery-ar";
+const arabicRecoveryRecipient = arabicRecoveryUsername + "@example.test";
 const realmPath = "infra/docker/full/keycloak/wasalx-realm.json";
 let scratch;
 let smtp;
@@ -43,7 +45,8 @@ async function runCases(env) {
     "--reporter=json", "--output", join(scratch, "results"),
   ], { env, maxBuffer: 16 * 1024 * 1024 }).catch(error => error);
   const report = JSON.parse(execution.stdout);
-  const cases = report.suites.flatMap(suite => suite.specs).flatMap(spec => spec.tests.map(test => ({ spec, test })));
+  const specsIn = suite => [...suite.specs, ...(suite.suites ?? []).flatMap(specsIn)];
+  const cases = report.suites.flatMap(specsIn).flatMap(spec => spec.tests.map(test => ({ spec, test })));
   let executed = 0;
   let passed = 0;
   for (const { spec, test } of cases) {
@@ -53,13 +56,16 @@ async function runCases(env) {
     console.log(JSON.stringify({ case: spec.title, line: first?.error?.location?.line ?? spec.line,
       status: first?.status ?? "unreported", durationMs: first?.duration }));
   }
-  console.log(JSON.stringify({ expected: 4, executed, passed, authorizationCallbacks: [...callbacks.values()].reduce((a, b) => a + b, 0) }));
+  console.log(JSON.stringify({ expected: 7, executed, passed, authorizationCallbacks: [...callbacks.values()].reduce((a, b) => a + b, 0) }));
   assert.equal(report.errors.length, 0);
-  assert.equal(cases.length, 4);
-  assert.equal(executed, 4);
-  assert.equal(passed, 4);
+  assert.equal(cases.length, 7);
+  assert.equal(executed, 7);
+  assert.equal(passed, 7);
   assert.equal(callbacks.get(""), 2);
   assert.equal(callbacks.get("recovery-completed-signin"), 1);
+  assert.equal(callbacks.get("arabic-recovery-completed"), 1);
+  assert.equal(callbacks.has("mfa-expired-en"), false);
+  assert.equal(callbacks.has("mfa-wrong-ar"), false);
   assert.equal(execution.code, undefined);
 }
 
@@ -82,7 +88,8 @@ try {
   realm.realm = realmName;
   realm.resetPasswordAllowed = true;
   const journal = join(scratch, "synthetic-reset-mail.jsonl");
-  smtp = createSmtpBoundary({ journal, allowedRecipients: [recoveryRecipient] });
+  const recoveryRecipients = [recoveryRecipient, arabicRecoveryRecipient];
+  smtp = createSmtpBoundary({ journal, allowedRecipients: recoveryRecipients });
   smtp.listen(0, "127.0.0.1");
   await once(smtp, "listening");
   realm.smtpServer = { host: "127.0.0.1", port: String(smtp.address().port), from: "identity@example.test",
@@ -95,10 +102,11 @@ try {
     secret: randomBytes(32).toString("hex"),
   }]));
   actors.recovery = { username: recoveryUsername, password: "Qa9!" + randomBytes(24).toString("hex") };
+  actors.arabicRecovery = { username: arabicRecoveryUsername, password: "Qa9!" + randomBytes(24).toString("hex") };
   realm.users = Object.entries(actors).map(([locale, actor]) => ({
     username: actor.username, enabled: true, emailVerified: true,
     email: actor.username + "@example.test", firstName: "Synthetic", lastName: "Identity",
-    attributes: { locale: [locale === "recovery" ? "en" : locale] },
+    attributes: { locale: [{ recovery: "en", arabicRecovery: "ar" }[locale] ?? locale] },
     credentials: [
       { type: "password", value: actor.password, temporary: false },
       ...(actor.secret ? [{ type: "otp", secretData: JSON.stringify({ value: actor.secret }),
@@ -119,7 +127,7 @@ try {
   const theme = "/opt/keycloak/themes/wasalx";
   containerId = await docker("run", "--detach", "--init", "--name", container,
     "--log-driver", "local", "--network", "host",
-    "--env", "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST=" + JSON.stringify([recoveryRecipient]),
+    "--env", "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST=" + JSON.stringify(recoveryRecipients),
     "--env", "WASALX_KEYCLOAK_PASSWORD_RESET_ENABLED=true",
     "--env", "WASALX_PORTAL_PUBLIC_ORIGIN=" + callbackOrigin,
     ...mount(realmFile, "/opt/keycloak/data/import/" + realmName + "-realm.json"),

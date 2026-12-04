@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { parsePrivateMail } from '../../scripts/release/simulation-private-mail.mjs';
 
 // Run against an isolated Keycloak realm, using synthetic credentials supplied privately.
 const base = process.env.WASALX_AUTH_TEST_ORIGIN;
@@ -296,4 +297,95 @@ test('native password recovery delivers one reset link and signs in with the new
   });
   await page.locator('#kc-login').click();
   expect((await authorization).status()).toBe(200);
+});
+
+test.describe('native recovery and MFA locale parity', () => {
+  const callback = 'http://127.0.0.1:4173/';
+  const authorize = (locale: string, state: string, mfa = false) => {
+    const query = new URLSearchParams({
+      client_id: 'wasalx-portal', redirect_uri: callback, response_type: 'code', scope: 'openid',
+      ui_locales: locale, code_challenge: createHash('sha256').update(randomBytes(32)).digest('base64url'),
+      code_challenge_method: 'S256', prompt: 'login', state,
+    });
+    if (mfa) query.set('acr_values', 'urn:wasalx:loa:2');
+    return `${base}/realms/signin-review/protocol/openid-connect/auth?${query}`;
+  };
+
+  test('Arabic password reset delivers one link and accepts the new password', async ({ page }) => {
+    const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
+    const actor = fixtures.arabicRecovery;
+    const recipient = actor.username + '@example.test';
+    await page.goto(authorize('ar', 'arabic-recovery-request'));
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await page.getByRole('link', { name: 'نسيت كلمة المرور؟', exact: true }).click();
+    await page.locator('#username').fill(actor.username);
+    await page.locator('#kc-reset-password-form #kc-form-buttons').click();
+    await expect(page.getByText('إذا كان الحساب مؤهلاً للاستعادة ونجح الإرسال، فستصل تعليمات إعادة التعيين قريباً.', { exact: true })).toBeVisible();
+
+    const mail = await readFile(process.env.WASALX_AUTH_TEST_RECOVERY_MAIL!, 'utf8');
+    const accepted = mail.trim().split('\n').map(line => JSON.parse(line))
+      .filter(row => row.type === 'accepted' && row.recipients.includes(recipient));
+    expect(accepted.map(row => row.recipients)).toEqual([[recipient]]);
+    const { text } = await parsePrivateMail(Buffer.from(accepted[0].bytesBase64, 'base64'));
+    const link = text.match(/https?:\/\/[^\s<>"]+\/realms\/signin-review\/login-actions\/action-token\?[^\s<>"]+/u)?.[0];
+    expect(Boolean(link), 'reset email contains the action link').toBe(true);
+    const action = new URL(link!);
+    expect(action.origin).toBe(base);
+    expect(action.searchParams.has('key')).toBe(true);
+    await page.goto(action.href);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+    const password = 'Qa9!' + randomBytes(24).toString('hex');
+    await page.locator('#password-new').fill(password);
+    await page.locator('#password-confirm').fill(password);
+    await page.locator('#kc-passwd-update-form #kc-submit').click();
+    await expect(page.locator('#password-new')).toHaveCount(0);
+
+    await page.context().clearCookies();
+    const state = 'arabic-recovery-completed';
+    await page.goto(authorize('ar', state));
+    await page.locator('#username').fill(actor.username);
+    await page.locator('#password').fill(password);
+    const authorization = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.origin === new URL(callback).origin && url.searchParams.has('code') && url.searchParams.get('state') === state;
+    });
+    await page.locator('#kc-login').click();
+    expect((await authorization).status()).toBe(200);
+  });
+
+  for (const [locale, rejection] of [['en', 'expired'], ['ar', 'wrong']] as const) {
+    test(`native ${locale} MFA rejects a ${rejection} code without authorizing`, async ({ page }) => {
+      const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
+      const actor = fixtures[locale];
+      const state = `mfa-${rejection}-${locale}`;
+      await page.goto(authorize(locale, state, true));
+      await page.locator('#username').fill(actor.username);
+      await page.locator('#password').fill(actor.password);
+      await page.locator('#kc-login').click();
+      const field = page.locator('#otp');
+      await expect(field).toBeVisible();
+      await expect(page.locator('html')).toHaveAttribute('lang', locale);
+
+      const otpAt = (step: number) => {
+        const counter = Buffer.alloc(8);
+        counter.writeBigUInt64BE(BigInt(step));
+        const mac = createHmac('sha256', actor.secret).update(counter).digest();
+        const offset = mac.at(-1)! & 15;
+        return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+      };
+      // Sample the native runtime's shared host clock once. No wait for a code to expire.
+      const step = Math.floor(Date.now() / 30_000);
+      const nearby = new Set([-2, -1, 0, 1, 2].map(offset => otpAt(step + offset)));
+      const candidates = rejection === 'expired'
+        ? [-10, -11, -12, -13].map(offset => otpAt(step + offset))
+        : ['000000', '111111', '222222', '333333'];
+      const rejected = candidates.find(value => !nearby.has(value));
+      expect(Boolean(rejected), 'code is outside the accepted time window').toBe(true);
+      await field.fill(rejected!);
+      await page.locator('#kc-login').click();
+      await expect(page.locator('[role="alert"]').filter({ visible: true })).toBeVisible();
+      await expect(field).toBeVisible();
+      expect(new URL(page.url()).origin).toBe(base);
+    });
+  }
 });
