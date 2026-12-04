@@ -476,7 +476,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     "pr-installer-portal": "installer-portal",
   };
   const measuredJobId = id => Object.hasOwn(sharedTiming, id) ? sharedTiming[id] : id;
-  const requiredTimings = new Set(Object.keys(jobs).filter(id => id !== "test-coverage").map(measuredJobId));
+  const requiredTimings = new Set(Object.keys(jobs).map(measuredJobId));
   assert.deepEqual(Object.keys(timing.jobs).sort(), [...requiredTimings].sort());
   for (const [id, measured] of Object.entries(sharedTiming)) {
     assert.equal(jobs[id]["timeout-minutes"], jobs[measured]["timeout-minutes"], id);
@@ -509,7 +509,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   };
   const checkRunRange = ({ first_run: first, last_run: last, runs, window_start, window_end }, id) => {
     assert(Number.isSafeInteger(first) && Number.isSafeInteger(last) && first < last, id);
-    if (id === "portal-integration") {
+    if (window_start !== undefined || window_end !== undefined) {
       assert(Date.parse(window_start) < Date.parse(window_end), id);
     } else {
       assert(first >= timing.first_run && last <= timing.last_run, id);
@@ -610,12 +610,6 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   assert(observedZammadSeconds.every(seconds => Number.isSafeInteger(seconds) && seconds > 0));
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
   for (const [jobId, job] of Object.entries(jobs)) {
-    if (jobId === "test-coverage") {
-      // Until measured, bound the full instrumented suite using both full-unit shards.
-      const estimate = Object.values(timing.jobs["full-unit"].legs).reduce((total, leg) => total + leg.p95_minutes, 0);
-      assert.equal(job["timeout-minutes"], Math.ceil(estimate * 1.25), jobId);
-      continue;
-    }
     const id = measuredJobId(jobId);
     const record = timing.jobs[id];
     checkRunRange(record, id);
