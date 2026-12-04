@@ -3,7 +3,9 @@ import { expect } from "@playwright/test";
 import { assertSignedInvitationBrowserJourneys } from "./support/slice-three-invitation.fixture.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { assertNativeStepUpJourneys, prepareNativeStepUp } from "./support/slice-three-keycloak-step-up.fixture.mjs";
 import test from "node:test";
+import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
 import { Pool } from "pg";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
@@ -14,7 +16,7 @@ import { ConnectionOperationRepository } from "../services/connector-worker/dist
 import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture, withTenantTransaction } from "./support/signed-platform-fixture.mjs";
 
 test("platform and invitation journeys cross signed OIDC, portal, API, Redis, and PostgreSQL", { timeout: 300_000 }, async (t) => {
-  await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn, connectorWorkerUrl }) => {
+  await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn, connectorWorkerUrl, freePort, nativeTenantRuntime }) => {
     const context = await resources.browser.newContext();
     const page = await context.newPage();
     const browserErrors = [];
@@ -433,7 +435,15 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       await assertSignedInvitationRevocation(t, resources, portalOrigin, { locale, width });
     }
 
+    // Invitation cases observe every fetch while the simulated provider is installed.
+    const native = await prepareNativeStepUp({ freePort, nativeTenantRuntime });
+    try {
+      await assertNativeStepUpJourneys(t, resources, native);
+    } finally {
+      await native.close();
+    }
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
+    await assertSignedSupportJourneys(t, resources, portalOrigin);
   });
 });
 

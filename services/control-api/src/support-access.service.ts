@@ -1,3 +1,4 @@
+import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import {
   ConflictException,
   ForbiddenException,
@@ -34,15 +35,17 @@ export class SupportAccessService {
   ) {
     this.assertOperatorRuntime();
     try {
-      return await this.repository.request(tenantId, reason, durationSeconds, {
-        ...input,
-        requestSha256: hashRequest({
+      const [requestSha256, legacyRequestSha256] = uuidReplayDigests(
+        (tenantId) => hashRequest({
           action: "REQUEST",
           tenantId,
           reason,
           durationSeconds,
           operatorSubject: input.operator.subject,
-        }),
+        }), tenantId,
+      );
+      return await this.repository.request(tenantId, reason, durationSeconds, {
+        ...input, requestSha256, legacyRequestSha256,
       });
     } catch (error) {
       throw mapSupportError(error);
@@ -85,13 +88,15 @@ export class SupportAccessService {
   async cancel(id: string, input: OperatorCall) {
     this.assertOperatorRuntime();
     try {
-      return await this.repository.cancel(id, {
-        ...input,
-        requestSha256: hashRequest({
+      const [requestSha256, legacyRequestSha256] = uuidReplayDigests(
+        (id) => hashRequest({
           action: "CANCEL",
           id,
           operatorSubject: input.operator.subject,
-        }),
+        }), id,
+      );
+      return await this.repository.cancel(id, {
+        ...input, requestSha256, legacyRequestSha256,
       });
     } catch (error) {
       throw mapSupportError(error);

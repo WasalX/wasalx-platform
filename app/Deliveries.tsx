@@ -149,7 +149,7 @@ export function Deliveries({
   return (<>
     <section className="panel table-panel">
       <div className="delivery-workspace-switch" role="group" aria-label={t("tenant.deliveries.workspaceLabel")}>
-        <button type="button" aria-pressed={mode==="deliveries"} className={mode==="deliveries"?"active":""} onClick={()=>selectMode("deliveries")}><span aria-hidden="true">⇢</span>{t("tenant.deliveries.messageDelivery")}</button>
+        <button type="button" aria-pressed={mode==="deliveries"} className={mode==="deliveries"?"active":""} onClick={()=>selectMode("deliveries")}><span className="mirror-rtl" aria-hidden="true">⇢</span>{t("tenant.deliveries.messageDelivery")}</button>
         {canReadReview?<button type="button" aria-pressed={mode==="review"} className={mode==="review"?"active":""} onClick={()=>selectMode("review")}><span aria-hidden="true">◇</span>{t("tenant.deliveries.operatorReview")}{reviews?<em>{formatNumber(reviews.filter(item=>item.state==="OPEN").length, locale)}</em>:null}</button>:null}
       </div>
       {mode==="deliveries"?<div>

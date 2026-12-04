@@ -182,6 +182,94 @@ fs.renameSync(temporary, root);
 
 export const profiles = ["full", "runtime-workers", "dev-tunnel"];
 
+const smtpNetwork = "invitation-smtp";
+const smtpTrust = "invitation-smtp-trust";
+const smtpTrustDirectory = "/run/invitation-smtp-trust";
+const smtpCa = smtpTrustDirectory + "/ca.pem";
+
+function configureDevSmtp(services, repository) {
+  // The existing simulation prepares alpha-smtp with the pinned WAHA Node image.
+  const { image, platform } = services["waha-gows"];
+  const restricted = {
+    read_only: true,
+    cap_drop: ["ALL"],
+    security_opt: ["no-new-privileges:true"],
+    mem_limit: "128m",
+    cpus: 0.5,
+  };
+  const trustMount = {
+    type: "volume",
+    source: smtpTrust,
+    target: smtpTrustDirectory,
+  };
+  services[smtpTrust] = {
+    ...restricted,
+    image: services["keycloak-bootstrap"].image,
+    entrypoint: ["node", "-e"],
+    command: [
+      "const { X509Certificate } = require('node:crypto'); " +
+        "const { writeFileSync, renameSync } = require('node:fs'); " +
+        "try { const pem = process.env.SMTP_CA_PEM; " +
+        "if (!new X509Certificate(pem).ca) throw Error(); " +
+        "writeFileSync(process.argv[1] + '.tmp', pem, { mode: 0o644 }); " +
+        "renameSync(process.argv[1] + '.tmp', process.argv[1]); " +
+        "} catch { console.error('DEV_SMTP_CA_INVALID'); process.exitCode = 1; }",
+      smtpCa,
+    ],
+    environment: {
+      SMTP_CA_PEM: requiredEnvironment("WASALX_DEV_SMTP_CA_PEM"),
+    },
+    networks: { core: null },
+    volumes: [trustMount],
+  };
+  const sinkEntry = "/smtp/dev-install/smtp-sink.mjs";
+  services["alpha-smtp"] = {
+    ...restricted,
+    image,
+    platform,
+    init: true,
+    user: "1000:1000",
+    restart: "unless-stopped",
+    entrypoint: ["node", sinkEntry],
+    command: [],
+    environment: {
+      SMTP_USERNAME: requiredEnvironment("WASALX_FULL_INVITATION_EMAIL_FROM"),
+      SMTP_PASSWORD: requiredEnvironment(
+        "WASALX_FULL_INVITATION_EMAIL_PROVIDER_API_KEY",
+      ),
+      SMTP_RECIPIENTS: requiredEnvironment("WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST"),
+      SMTP_CERT_PEM: requiredEnvironment("WASALX_DEV_SMTP_CERT_PEM"),
+      SMTP_KEY_PEM: requiredEnvironment("WASALX_DEV_SMTP_KEY_PEM"),
+    },
+    healthcheck: {
+      test: ["CMD", "node", sinkEntry, "--health"],
+      interval: "5s",
+      timeout: "2s",
+      retries: 3,
+    },
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,mode=1777,size=1m"],
+    networks: { [smtpNetwork]: null },
+    volumes: [
+      "dev-install/smtp-sink.mjs",
+      "contracts/smtp-simulation-server.mjs",
+    ].map((file) => ({
+      type: "bind",
+      source: resolve(repository, "scripts", file),
+      target: "/smtp/" + file,
+      read_only: true,
+    })),
+  };
+  const mailer = services["invitation-mailer"];
+  mailer.environment.NODE_EXTRA_CA_CERTS = smtpCa;
+  mailer.networks[smtpNetwork] = null;
+  mailer.depends_on["alpha-smtp"] = { condition: "service_healthy" };
+  mailer.depends_on[smtpTrust] = { condition: "service_completed_successfully" };
+  mailer.volumes = [
+    ...(mailer.volumes ?? []),
+    { ...trustMount, read_only: true },
+  ];
+}
+
 export function render(model, { repository, catalog, smoke }) {
   const products = {};
   const files = {};
@@ -193,6 +281,14 @@ export function render(model, { repository, catalog, smoke }) {
     !services["dev-assets"] && !model.volumes?.["dev-assets"],
     "reserved DEV asset name is in use",
   );
+  assert.ok(
+    !services["alpha-smtp"] &&
+      !services[smtpTrust] &&
+      !model.volumes?.[smtpTrust] &&
+      !model.networks?.[smtpNetwork],
+    "reserved DEV SMTP resource name is in use",
+  );
+  configureDevSmtp(services, repository);
   const mounts = [];
   for (const [name, service] of Object.entries(services)) {
     if (service.build) {
@@ -307,8 +403,8 @@ export function render(model, { repository, catalog, smoke }) {
     ],
   };
   const result = {
-    volumes: { ...model.volumes, "dev-assets": {} },
-    networks: model.networks,
+    volumes: { ...model.volumes, "dev-assets": {}, [smtpTrust]: {} },
+    networks: { ...model.networks, [smtpNetwork]: { internal: true } },
     services,
   };
   for (const resources of [result.volumes, result.networks]) {
@@ -445,9 +541,8 @@ async function plan({ offer, work }) {
 }
 
 function authConfiguration(environment) {
-  const suffix = environment.WASALX_DEV_REVIEW_ORIGIN_SUFFIX;
-  assert.match(suffix ?? "", /^\.[a-z0-9.-]+$/u);
-  process.env.WASALX_DEV_REVIEW_ORIGIN_SUFFIX = suffix;
+  process.env.WASALX_DEV_REVIEW_ORIGIN_SUFFIX =
+    environment.WASALX_DEV_REVIEW_ORIGIN_SUFFIX ?? "";
   const value = devReviewAuthConfiguration({
     portalOrigin: environment.WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN,
     identityOrigin: environment.WASALX_DEV_REVIEW_IDENTITY_ORIGIN,

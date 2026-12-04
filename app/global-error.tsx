@@ -10,7 +10,8 @@ import styles from "./platform/PlatformBoundary.module.css";
 const neutralEnglish=createTranslator(getBoundaryMessages("en"));
 const neutralArabic=createTranslator(getBoundaryMessages("ar"));
 
-export default function GlobalError({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
+// This boundary renders outside the App Router, so Retry reloads the document to refetch what failed.
+export default function GlobalError() {
   const {surface,locale,theme}=useBoundaryPreferences(undefined,true);
   const activeLocale=locale??"en";
   const t=useMemo(()=>createTranslator(getBoundaryMessages(activeLocale)),[activeLocale]);
@@ -30,7 +31,7 @@ export default function GlobalError({ reset }: { error: Error & { digest?: strin
               <p><span lang="en" dir="ltr">{neutralEnglish("common.boundary.error.description")}</span><br/><span lang="ar" dir="rtl">{neutralArabic("common.boundary.error.description")}</span></p>
             </>}
             <div className={styles.recoveryActions}>
-              <button className={styles.primaryButton} type="button" onClick={reset}>{locale?t("common.actions.retry"):<><span lang="en" dir="ltr">{neutralEnglish("common.actions.retry")}</span> / <span lang="ar" dir="rtl">{neutralArabic("common.actions.retry")}</span></>}</button>
+              <button className={styles.primaryButton} type="button" onClick={()=>window.location.reload()}>{locale?t("common.actions.retry"):<><span lang="en" dir="ltr">{neutralEnglish("common.actions.retry")}</span> / <span lang="ar" dir="rtl">{neutralArabic("common.actions.retry")}</span></>}</button>
               {locale?<a className={styles.secondaryButton} href={recovery.href}>{t(recovery.action)}</a>:null}
             </div>
           </section>
