@@ -1978,8 +1978,8 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
 
   await writeFile(join(directory, "sleep"), '#!/usr/bin/env bash\n[[ "$*" == 1 ]]\n', { mode: 0o755 });
 
-  const [base, head, reviewed, candidate, headTree, reviewedTree, blob, otherBlob] =
-    Array.from("abcdef01", char => char.repeat(40));
+  const [base, head, reviewed, candidate, headTree, reviewedTree, blob, otherBlob, queuedCandidate] =
+    Array.from("abcdef012", char => char.repeat(40));
   const repo = "example/fixture";
   const origin = "repos/" + repo;
   const policyPath = ".github/critical-paths.json";
@@ -2000,6 +2000,8 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const noGo = verdict("VERDICT: NO_GO " + reviewed);
   const file = (sha, mode = "100644") => ({ path: filename, type: "blob", mode, sha });
   const tree = (sha, entries) => ({ sha, tree: entries, truncated: false });
+  const queuedCommit = (sha, treeSha, parent = base) => ({ sha, tree: { sha: treeSha }, parents: [{ sha: parent }] });
+  const candidateEndpoint = origin + "/git/commits/" + candidate;
 
   const run = async ({
     files = [changed], comments = [[go]], current = [file(blob)], earlier = current,
@@ -2024,12 +2026,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       [commentsEndpoint]: comments,
       [origin + "/git/commits/" + head]: { sha: head, tree: { sha: headTree } },
       [origin + "/git/commits/" + reviewed]: { sha: reviewed, tree: { sha: reviewedTree } },
+      [candidateEndpoint]: queuedCommit(candidate, reviewedTree),
+      [origin + "/git/commits/" + queuedCandidate]: queuedCommit(queuedCandidate, headTree),
       [origin + "/git/trees/" + headTree + "?recursive=1"]: tree(headTree, current),
       [origin + "/git/trees/" + reviewedTree + "?recursive=1"]: tree(reviewedTree, earlier),
       "graphql:number=205": {
         data: { repository: { pullRequest: {
           headRefOid: head,
-          mergeQueueEntry: { baseCommit: { oid: base }, headCommit: { oid: staleEntry ? head : candidate } },
+          mergeQueueEntry: { baseCommit: { oid: base }, headCommit: { oid: staleEntry ? queuedCandidate : candidate } },
         } } },
       },
       ...override,
@@ -2151,6 +2155,34 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["docs-only queue entry ignores earlier entries", { queue: true, files: [docs], failure: "comments" }],
     ["unresolvable queue ref", { queue: true, badRef: true, expected: /Merge-group ref/u }],
     ["stale queue entry", { queue: true, staleEntry: true, expected: /merge-group candidate/u }],
+    ["re-created queue commit with the same tree and parents", {
+      queue: true, staleEntry: true, override: { [candidateEndpoint]: queuedCommit(candidate, headTree) },
+    }],
+    ["re-created queue commit with different parents", {
+      queue: true, staleEntry: true, override: { [candidateEndpoint]: queuedCommit(candidate, headTree, reviewed) },
+      expected: /merge-group candidate/u,
+    }],
+    ["re-created queue commit without its tree", {
+      queue: true, staleEntry: true, override: { [candidateEndpoint]: { ...queuedCommit(candidate, headTree), tree: null } },
+      expected: /Could not read the tree and parents of merge-queue commit/u,
+    }],
+    ...[
+      ["data", { data: null }],
+      ["repository", { data: { repository: null } }],
+      ["pullRequest", { data: { repository: { pullRequest: null } } }],
+      ...[
+        ["mergeQueueEntry", null],
+        ["baseCommit", { baseCommit: null, headCommit: { oid: candidate } }],
+        ["headCommit", { baseCommit: { oid: base }, headCommit: null }],
+      ].map(([field, mergeQueueEntry]) => [
+        field, { data: { repository: { pullRequest: { headRefOid: head, mergeQueueEntry } } } },
+      ]),
+    ].map(([field, response]) => [
+      "queue response missing " + field, {
+        queue: true, override: { "graphql:number=205": response },
+        expected: new RegExp("PR #205 has no " + field + " object in the merge-queue response", "u"),
+      },
+    ]),
     ["queue accepts a stale REST base when the queue entry matches", { queue: true, liveBase: reviewed }],
     ["incomplete base installation fails closed", { override: { [baseDirectory]: installed.slice(0, 1) }, expected: 1 }],
     ["adding an assertion does not require review", {
