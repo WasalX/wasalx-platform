@@ -16,6 +16,28 @@ x-object-storage-mirrors:
     fallback: ghcr.io/netvark/mc
     staged: null
 
+# CI-only mirrors take their active digest from the upstream fixture pin.
+# Set staged to a new source digest and publish it on main before changing that pin.
+x-ci-fixture-mirrors:
+  keycloak-bootstrap:
+    mirror: ghcr.io/wasalx/ci-node
+    full-service: keycloak-bootstrap
+  keycloak-postgres:
+    mirror: ghcr.io/wasalx/ci-postgres
+    full-service: keycloak-postgresql
+  portal-postgres:
+    mirror: ghcr.io/wasalx/ci-postgres
+    base-service: postgres
+  portal-redis:
+    mirror: ghcr.io/wasalx/ci-redis
+    base-service: redis
+  zammad-mailbox:
+    mirror: ghcr.io/wasalx/ci-node
+    source: docker.io/library/node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d
+  nightly-registry:
+    mirror: ghcr.io/wasalx/ci-registry
+    source: docker.io/library/registry@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+
 x-full-zammad-environment: &full-zammad-environment
   MEMCACHE_SERVERS: zammad-memcached:11211
   POSTGRESQL_DB: zammad_production

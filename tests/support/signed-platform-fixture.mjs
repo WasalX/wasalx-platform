@@ -541,7 +541,9 @@ class IdentityServer {
     const jwk = { ...(await exportJWK(publicKey)), alg: "RS256", kid: "platform-invitation-test", use: "sig" };
     let instance;
     const server = createServer((request, response) => instance.handle(request, response).catch((error) => {
-      response.writeHead(500, { "content-type": "text/plain" }); response.end(String(error));
+      console.error("Identity fixture request failed", error?.name);
+      response.writeHead(500, { "content-type": "text/plain" });
+      response.end("Internal Server Error");
     }));
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
