@@ -1255,9 +1255,14 @@ test("hosted fixture consumers authenticate to private GHCR packages before pull
         assert.equal(login["continue-on-error"], undefined, name);
 
         if (isNightlyRun(script)) {
-          assert.equal(step.env.GHCR_FIXTURE_TOKEN, token, name);
+          const config = "${{ runner.temp }}/nightly-fixture-docker";
+          assert.equal(login.env?.DOCKER_CONFIG, config, name);
+          assert.equal(step.env?.DOCKER_CONFIG, config, name);
+          assert.equal(step.env.GHCR_FIXTURE_TOKEN, undefined, name);
           const rehearsal = await read(nightly);
-          assert.match(rehearsal, /export DOCKER_CONFIG="\$work\/docker"[^]*printf '%s' "\$\{GHCR_FIXTURE_TOKEN:[^"]+\}" \|\s*docker login ghcr\.io --username "\$GITHUB_ACTOR" --password-stdin[^]*phase registry-stage/u, name);
+          assert.match(rehearsal, /fixture nightly-registry --pull\)[^]*export DOCKER_CONFIG="\$work\/docker"[^]*phase registry-stage/u, name);
+          assert.match(rehearsal, /^stage_registry\(\) \{[\s\S]*?docker image inspect "\$registry_image" >\/dev\/null/mu, name);
+          assert.doesNotMatch(rehearsal, /\bdocker\s+login\b/u, name);
         }
       }
     }

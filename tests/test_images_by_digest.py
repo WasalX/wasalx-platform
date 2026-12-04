@@ -1177,7 +1177,13 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                         continue
                 if site in mirror_inputs:
                     variable, fixture = mirror_inputs[site]
-                    if f'{variable}=$(python3 -B scripts/release/installer-mirror-images.py fixture {fixture})' in source:
+                    prefetch = f'{variable}=$(python3 -B scripts/release/installer-mirror-images.py fixture {fixture} --pull)'
+                    before, isolation, after = source.partition('export DOCKER_CONFIG="$work/docker"')
+                    self.assertTrue(isolation, filename)
+                    self.assertIn(prefetch, before, filename)
+                    self.assertNotRegex(after, r"\bdocker[ \t]+login\b", filename)
+                    probe = source.find("verify_registry_egress() {")
+                    if 0 <= probe < match.start() < source.find("\n}", probe):
                         continue
                 violations.append(f"{filename}: {match.group(0).strip()}")
         self.assertEqual(violations, [], "Use the mirror inventory for hosted Docker Hub fixtures")

@@ -159,8 +159,7 @@ stage_registry() {
   local copy=(skopeo copy --preserve-digests --dest-tls-verify=false)
   mirrors=$(python3 -B scripts/release/installer-mirror-images.py references)
   mkdir -p "$work/registry"
-  # Verify that the pinned probe image is reachable before blocking registry egress.
-  docker pull "$registry_image"
+  docker image inspect "$registry_image" >/dev/null
   start_registry false
   {
     jq -er '.images[] | .pullReference' "$work/images-manifest.json"
@@ -257,14 +256,12 @@ resources() {
   } | tee -a "$diagnostics/resources.log"
 }
 
-registry_image=$(python3 -B scripts/release/installer-mirror-images.py fixture nightly-registry)
+# Fetch the private fixture before switching to the customer's anonymous Docker config.
+registry_image=$(python3 -B scripts/release/installer-mirror-images.py fixture nightly-registry --pull)
 export WASALX_INSTALL_EXPECTED_HOSTNAME
 WASALX_INSTALL_EXPECTED_HOSTNAME=$(hostname)
 export DOCKER_CONFIG="$work/docker"
 mkdir -p "$DOCKER_CONFIG"
-printf '%s' "${GHCR_FIXTURE_TOKEN:?Missing GHCR fixture job token}" |
-  docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
-unset GHCR_FIXTURE_TOKEN
 commit=$(git rev-parse HEAD)
 tree=$(git rev-parse 'HEAD^{tree}')
 containers=$(inventory)
