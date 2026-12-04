@@ -789,18 +789,21 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   }
 });
 
-test("the nightly guard only skips for a recent successful full main run", async () => {
+test("the nightly guard only skips for a recent successful full main run", async t => {
   const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
   const { run: script, env: { NIGHTLY_WINDOW_HOURS } } = jobs["nightly-guard"].steps.find(step => step.id === "recent");
   const directory = await mkdtemp(join(tmpdir(), "nightly-guard-"));
   const output = join(directory, "output").replaceAll("\\", "/");
   const calls = join(directory, "calls").replaceAll("\\", "/");
   const summary = join(directory, "summary").replaceAll("\\", "/");
-  const recent = { id: 1, event: "schedule", run_started_at: "2026-01-02T04:00:00Z", conclusion: "success" };
+  const recent = { id: 1, event: "schedule", run_started_at: "2026-01-02T04:00:00Z", status: "completed", conclusion: "success" };
   const admitted = { name: "nightly-guard", conclusion: "success",
     steps: [{ name: "Admit full nightly", conclusion: "success" }] };
   const installed = { name: "nightly-install", status: "completed", conclusion: "success" };
   const fullNightly = [admitted, installed];
+  const newerDispatch = { ...recent, id: 3, event: "workflow_dispatch", run_started_at: "2026-01-02T20:00:00Z" };
+  const failedDispatch = { ...newerDispatch, conclusion: "failure" };
+  const failedInstall = { ...installed, conclusion: "failure" };
   const fixture = String.raw`
 date() { printf '%s\n' "$NOW"; }
 sleep() { [[ "$*" == 1 ]]; }
@@ -812,17 +815,23 @@ timeout() {
       [[ -n "$RUNS" ]] && printf '%s\n' "$RUNS" ;;
     "repos/$GITHUB_REPOSITORY/actions/runs/1/jobs")
       [[ -n "$JOBS" ]] && printf '%s\n' "$JOBS" ;;
+    "repos/$GITHUB_REPOSITORY/actions/runs/3/jobs")
+      [[ -n "$NEWER_JOBS" ]] && printf '%s\n' "$NEWER_JOBS" ;;
     *) return 2 ;;
   esac
 }
 `;
   try {
-    for (const [name, runs, runJobs, decision, requests] of [
+    for (const [name, runs, runJobs, decision, requests, newerJobs] of [
       ["old and current runs", [{ ...recent, run_started_at: "2026-01-02T03:59:59Z" }, { ...recent, id: 2 }], [], "", 1],
       ["failed full nightly", [{ ...recent, conclusion: "failure" }], fullNightly, "", 1],
       ["cancelled full nightly", [{ ...recent, conclusion: "cancelled" }], fullNightly, "", 1],
       ["skipped full nightly", [{ ...recent, conclusion: "skipped" }], fullNightly, "", 1],
       ["in-progress full nightly", [{ ...recent, conclusion: null }], fullNightly, "", 1],
+      ["newer failed full dispatch supersedes an older success", [failedDispatch, recent], fullNightly, "", 2,
+        [admitted, failedInstall]],
+      ["newer failed ordinary dispatch supersedes an older success", [failedDispatch, recent], fullNightly, "", 2,
+        [failedInstall]],
       ["successful scheduled nightly", [recent], fullNightly, "skip", 2],
       ["successful full dispatch", [{ ...recent, event: "workflow_dispatch" }], fullNightly, "skip", 2],
       ["successful pre-guard schedule", [recent], [installed], "skip", 2],
@@ -832,28 +841,31 @@ timeout() {
       ["run list API error", null, [], "warn", 2],
       ["job list API error", [recent], null, "warn", 3],
     ]) {
-      await writeFile(output, "");
-      await writeFile(calls, "");
-      await writeFile(summary, "");
-      const result = runWorkflowScript(fixture + script, {
-        NOW: String(Date.parse("2026-01-02T23:00:00Z") / 1000), GITHUB_REPOSITORY: "example/repo",
-        GITHUB_RUN_ID: "2", GITHUB_OUTPUT: output, CALLS: calls, NIGHTLY_WINDOW_HOURS,
-        GITHUB_STEP_SUMMARY: summary, GITHUB_SERVER_URL: "https://github.com",
-        RUNS: runs ? JSON.stringify({ workflow_runs: runs }) : "",
-        JOBS: runJobs ? JSON.stringify({ jobs: runJobs }) : "",
-      }, directory);
-      assert.equal(result.status, 0, `${name} — ${result.stderr}`);
-      assert.equal((await readFile(output, "utf8")).trim(), decision === "skip" ? "skip=true" : "", name);
-      const runSummary = await readFile(summary, "utf8");
-      if (decision === "skip") {
-        assert.match(runSummary, /^## Nightly skipped.*no install result/imu, name);
-        assert(runSummary.includes("https://github.com/example/repo/actions/runs/1"), name);
-      } else {
-        assert.equal(runSummary, "", name);
-      }
-      assert.equal(result.stdout.includes("::notice::"), decision === "skip", name);
-      assert.equal(result.stdout.includes("::warning::"), decision === "warn", name);
-      assert.equal((await readFile(calls, "utf8")).trim().split("\n").length, requests, name);
+      await t.test(name, async () => {
+        await writeFile(output, "");
+        await writeFile(calls, "");
+        await writeFile(summary, "");
+        const result = runWorkflowScript(fixture + script, {
+          NOW: String(Date.parse("2026-01-02T23:00:00Z") / 1000), GITHUB_REPOSITORY: "example/repo",
+          GITHUB_RUN_ID: "2", GITHUB_OUTPUT: output, CALLS: calls, NIGHTLY_WINDOW_HOURS,
+          GITHUB_STEP_SUMMARY: summary, GITHUB_SERVER_URL: "https://github.com",
+          RUNS: runs ? JSON.stringify({ workflow_runs: runs }) : "",
+          JOBS: runJobs ? JSON.stringify({ jobs: runJobs }) : "",
+          NEWER_JOBS: newerJobs ? JSON.stringify({ jobs: newerJobs }) : "",
+        }, directory);
+        assert.equal(result.status, 0, `${name} — ${result.stderr}`);
+        assert.equal((await readFile(output, "utf8")).trim(), decision === "skip" ? "skip=true" : "", name);
+        const runSummary = await readFile(summary, "utf8");
+        if (decision === "skip") {
+          assert.match(runSummary, /^## Nightly skipped.*no install result/imu, name);
+          assert(runSummary.includes("https://github.com/example/repo/actions/runs/1"), name);
+        } else {
+          assert.equal(runSummary, "", name);
+        }
+        assert.equal(result.stdout.includes("::notice::"), decision === "skip", name);
+        assert.equal(result.stdout.includes("::warning::"), decision === "warn", name);
+        assert.equal((await readFile(calls, "utf8")).trim().split("\n").length, requests, name);
+      });
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
