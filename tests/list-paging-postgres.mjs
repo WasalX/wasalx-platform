@@ -11,6 +11,7 @@ import { SupportAccessService } from "../services/control-api/dist/support-acces
 import { createMetaTemplatePreparationFixture } from "./meta-template-preparation-fixture-postgres.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { verifyAuditTargetLookup, verifyAuditTargetWrites, verifyStoppedDeliveryAudit } from "./audit-targets-postgres.mjs";
+import { verifyReviewSummary } from "./review-summary-postgres.mjs";
 
 const timestamp = "2026-11-25T12:00:00.123456Z";
 const invalidCursor = "invalid-cursor";
@@ -97,6 +98,7 @@ export async function verifyListPaging(options) {
         () => assertTemplateTargets(f, members.targets),
       ],
       ["workspace discovery bound", () => assertWorkspaceDiscoveryBound(f)],
+      ["review summary across pages", () => verifyReviewSummary(f, review)],
     ];
     const failures = [];
     for (const [name, verify] of suites) {
