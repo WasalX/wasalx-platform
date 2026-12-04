@@ -1,3 +1,4 @@
+import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import { createHash } from "node:crypto";
 import {
   BadRequestException,
@@ -287,7 +288,7 @@ export class RuleGovernanceService {
     body: unknown,
   ) {
     const override = this.normalizeClone(body);
-    const requestSha256 = hashJson({ action: "CLONE", sourceId, override });
+    const [requestSha256, legacySha256] = uuidReplayDigests((sourceId) => hashJson({ action: "CLONE", sourceId, override }), sourceId);
     return this.database.withTenant(principal.tenantId, async (client) =>
       this.withOperation(
         client,
@@ -325,6 +326,7 @@ export class RuleGovernanceService {
           });
           return { sourceId: source.set.id, resultId: created.id, result };
         },
+        legacySha256,
       ),
     );
   }
@@ -337,7 +339,12 @@ export class RuleGovernanceService {
     body: unknown,
   ) {
     const input = normalizeActivation(body);
-    const requestSha256 = hashJson({ action: "ACTIVATE", targetId, input });
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (targetId, ruleSetId) => hashJson({
+        action: "ACTIVATE", targetId, input: { ...input, expectedActive: { ...input.expectedActive, ruleSetId } },
+      }),
+      targetId, input.expectedActive.ruleSetId,
+    );
     return this.database.withTenant(principal.tenantId, async (client) =>
       this.withOperation(
         client,
@@ -396,6 +403,7 @@ export class RuleGovernanceService {
           });
           return { sourceId: transition.retired?.id, resultId: targetId, result };
         },
+        legacySha256,
       ),
     );
   }
@@ -408,7 +416,12 @@ export class RuleGovernanceService {
     body: unknown,
   ) {
     const input = normalizeRollback(body);
-    const requestSha256 = hashJson({ action: "ROLLBACK", sourceId, input });
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (sourceId, ruleSetId) => hashJson({
+        action: "ROLLBACK", sourceId, input: { ...input, expectedActive: { ...input.expectedActive, ruleSetId } },
+      }),
+      sourceId, input.expectedActive.ruleSetId,
+    );
     return this.database.withTenant(principal.tenantId, async (client) =>
       this.withOperation(
         client,
@@ -482,6 +495,7 @@ export class RuleGovernanceService {
           });
           return { sourceId: source.set.id, resultId: created.id, result };
         },
+        legacySha256,
       ),
     );
   }
@@ -667,6 +681,7 @@ export class RuleGovernanceService {
       resultId: string;
       result: Record<string, unknown>;
     }>,
+    legacySha256?: string,
   ) {
     await client.query(
       "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
@@ -681,7 +696,7 @@ export class RuleGovernanceService {
       )
     ).rows[0];
     if (replay) {
-      if (replay.action !== action || replay.request_sha256 !== requestSha256) {
+      if (replay.action !== action || (replay.request_sha256 !== requestSha256 && replay.request_sha256 !== legacySha256)) {
         throw new ConflictException("Idempotency key was already used for a different rule operation");
       }
       return { ...replay.result, duplicate: true };
@@ -892,7 +907,7 @@ async function selectActive(
 }
 
 function assertExpectedActive(active: RuleSetRow | null, expected: ExpectedActive) {
-  if ((active?.id ?? null) !== expected.ruleSetId) {
+  if ((active?.id ?? null) !== (expected.ruleSetId?.toLowerCase() ?? null)) {
     throw new ConflictException("Active rule-set changed; refresh before continuing");
   }
   if (active && Number(active.revision) !== expected.revision) {

@@ -586,6 +586,21 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   assert.match(globals, /\.panel-heading :is\(h2,h3\) \{/u, "panel headings share one title size");
 });
 
+test("directional marks mirror in right-to-left, destructive actions are danger buttons and a not-verified note takes the warning tone (issue 1039)", async () => {
+  const [globals, status] = await Promise.all(["app/globals.css", "app/NativeAccountStatus.tsx"].map(read));
+  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".tsx") && !path.includes(".stories."));
+  assert.match(globals, /\[dir="rtl"\] \.mirror-rtl\{transform:scaleX\(-1\)\}/u, "one shared rule mirrors direction-bearing marks");
+  for (const path of files) {
+    const source = await read(path);
+    for (const match of source.matchAll(/[↗↖↘↙→←⇢⇠]/gu)) {
+      const tag = source.slice(source.lastIndexOf("<", match.index), match.index);
+      assert.match(tag, /mirror-rtl/u, `${path}: the ${match[0]} mark sits in a .mirror-rtl element`);
+    }
+    assert.doesNotMatch(source, /className="text-button danger-text"/u, `${path}: a destructive action uses the danger button, not red text`);
+  }
+  assert.match(status, /UNVERIFIED: "warning"/u, "a not-verified ticket account note takes the warning tone");
+});
+
 test("the platform console keeps the primary, full-value, heading and Arabic tracking fixes from issue 1013", async () => {
   const css = await read("app/platform/PlatformConsole.module.css");
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.trim().split(",").map((part) => part.trim()), body }));
