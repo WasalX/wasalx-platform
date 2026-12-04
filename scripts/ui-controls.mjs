@@ -43,7 +43,7 @@ const interactiveRoles = new Set([
   "textbox",
   "treeitem",
 ]);
-const actions = new Set([
+export const controlActions = new Set([
   "check",
   "clear",
   "click",
@@ -65,7 +65,7 @@ const opening = (node) => (ts.isJsxElement(node) ? node.openingElement : node);
 const children = (node) =>
   ts.isJsxElement(node) || ts.isJsxFragment(node) ? node.children : [];
 const attribute = (node, name) =>
-  opening(node).attributes.properties.find(
+  opening(node).attributes.properties.findLast(
     (entry) => ts.isJsxAttribute(entry) && entry.name.getText() === name,
   );
 
@@ -81,6 +81,23 @@ function literal(node) {
 function attr(node, name) {
   const entry = attribute(node, name);
   return entry && (entry.initializer ? literal(entry.initializer) : true);
+}
+
+function readAttributes(node) {
+  const props = opening(node).attributes.properties;
+  const lastSpread = props.findLastIndex(ts.isJsxSpreadAttribute);
+  const attrs = new Map(
+    props
+      .filter(ts.isJsxAttribute)
+      .map((entry) => [entry.name.getText(), attr(node, entry.name.getText())]),
+  );
+  const spreadOverrides = (name) =>
+    props.findLastIndex(
+      (entry) => ts.isJsxAttribute(entry) && entry.name.getText() === name,
+    ) < lastSpread;
+  const uncertainAttr = (name) =>
+    spreadOverrides(name) || (attrs.has(name) && attrs.get(name) === undefined);
+  return { attrs, spreadOverrides, uncertainAttr };
 }
 
 function moduleProgram(files, read) {
@@ -196,32 +213,50 @@ function liveTag(node, checker) {
     return "a";
 }
 
-function controlRole(node, tag) {
+function controlRole(tag, { attrs, uncertainAttr }) {
   if (
     !tag ||
-    attr(node, "hidden") === true ||
-    [true, "true"].includes(attr(node, "aria-hidden"))
+    (attrs.get("hidden") === true && !uncertainAttr("hidden")) ||
+    ([true, "true"].includes(attrs.get("aria-hidden")) &&
+      !uncertainAttr("aria-hidden"))
   )
     return;
-  if (tag === "input" && attr(node, "type") === "hidden") return;
-  const explicit = attr(node, "role");
-  if (interactiveRoles.has(explicit)) return explicit;
-  if (tag === "a" && !attribute(node, "href")) return;
-  if ((tag === "audio" || tag === "video") && !attribute(node, "controls"))
+  if (
+    tag === "input" &&
+    attrs.get("type") === "hidden" &&
+    !uncertainAttr("type")
+  )
     return;
+  const explicit = attrs.get("role");
+  if (interactiveRoles.has(explicit)) return explicit;
+  if (
+    tag === "a" &&
+    typeof attrs.get("href") !== "string" &&
+    !uncertainAttr("href")
+  )
+    return uncertainAttr("role") || attrs.has("onClick")
+      ? "interactive"
+      : undefined;
+  if (
+    (tag === "audio" || tag === "video") &&
+    !attrs.get("controls") &&
+    !uncertainAttr("controls")
+  )
+    return uncertainAttr("role") ? "interactive" : undefined;
   if (tag === "input") {
-    const type = attribute(node, "type") ? attr(node, "type") : "text";
+    const type = attrs.has("type") ? attrs.get("type") : "text";
     return inputRoles.get(type) ?? "input";
   }
   if (tag === "select")
-    return attr(node, "multiple") || Number(attr(node, "size")) > 1
+    return attrs.get("multiple") || Number(attrs.get("size")) > 1
       ? "listbox"
       : "combobox";
   if (nativeRoles.has(tag)) return nativeRoles.get(tag);
   if (
-    attribute(node, "onClick") ||
-    [true, "true", "plaintext-only"].includes(attr(node, "contentEditable")) ||
-    (attribute(node, "tabIndex") && Number(attr(node, "tabIndex")) >= 0)
+    uncertainAttr("role") ||
+    attrs.has("onClick") ||
+    [true, "true", "plaintext-only"].includes(attrs.get("contentEditable")) ||
+    (attrs.has("tabIndex") && Number(attrs.get("tabIndex")) >= 0)
   )
     return "interactive";
 }
@@ -272,24 +307,18 @@ function textValues(node, messages) {
   );
 }
 
-function controlDetails(node, tag, role, labels, messages) {
+function controlDetails(
+  node,
+  tag,
+  role,
+  labels,
+  messages,
+  { attrs, spreadOverrides, uncertainAttr },
+) {
   const file = node.getSourceFile();
   const { line, character } = file.getLineAndCharacterOfPosition(
     node.getStart(),
   );
-  const props = opening(node).attributes.properties;
-  const lastSpread = props.findLastIndex(ts.isJsxSpreadAttribute);
-  const attrs = new Map(
-    props
-      .filter(ts.isJsxAttribute)
-      .map((entry) => [entry.name.getText(), attr(node, entry.name.getText())]),
-  );
-  const spreadOverrides = (name) =>
-    props.findLastIndex(
-      (entry) => ts.isJsxAttribute(entry) && entry.name.getText() === name,
-    ) < lastSpread;
-  const uncertainAttr = (name) =>
-    spreadOverrides(name) || (attrs.has(name) && attrs.get(name) === undefined);
   const describeText = (entry) => {
     if (!entry) return { known: [], unknown: false };
     const values = messages.flatMap((dictionary) =>
@@ -357,34 +386,31 @@ function controlDetails(node, tag, role, labels, messages) {
     unknownLabel,
     unknownRole:
       uncertainAttr("role") ||
+      (tag === "a" && uncertainAttr("href")) ||
       (tag === "input" && uncertainAttr("type")) ||
       (tag === "select" &&
         (uncertainAttr("multiple") || uncertainAttr("size"))),
   };
 }
 
-function sourceLabels(source) {
+function labelIndex(elements) {
   const ids = new Map();
   const forId = new Map();
   let dynamicFor = false;
-  function visit(node) {
-    if (jsx(node)) {
-      const id = attr(node, "id");
-      if (typeof id === "string") ids.set(id, ids.has(id) ? undefined : node);
-      const htmlFor = attr(node, "htmlFor");
-      if (opening(node).tagName.getText() === "label") {
-        if (typeof htmlFor === "string")
-          forId.set(htmlFor, forId.has(htmlFor) ? undefined : node);
-        else if (
-          attribute(node, "htmlFor") ||
-          opening(node).attributes.properties.some(ts.isJsxSpreadAttribute)
-        )
-          dynamicFor = true;
-      }
-    }
-    ts.forEachChild(node, visit);
+  for (const {
+    node,
+    tag,
+    attributes: { attrs, uncertainAttr },
+  } of elements) {
+    const id = attrs.get("id");
+    if (typeof id === "string")
+      ids.set(id, ids.has(id) || uncertainAttr("id") ? undefined : node);
+    if (tag !== "label") continue;
+    const htmlFor = attrs.get("htmlFor");
+    if (uncertainAttr("htmlFor")) dynamicFor = true;
+    else if (typeof htmlFor === "string")
+      forId.set(htmlFor, forId.has(htmlFor) ? undefined : node);
   }
-  visit(source);
   return { ids, for: forId, dynamicFor };
 }
 
@@ -398,8 +424,6 @@ function storyId(part) {
 export function controlInventory({ files, read, pageRoute, messages }) {
   const { program, importedSource } = moduleProgram(files, read);
   const checker = program.getTypeChecker();
-  const labels = new Map();
-  const declared = new Map();
   function unwrap(node) {
     while (
       node &&
@@ -417,25 +441,20 @@ export function controlInventory({ files, read, pageRoute, messages }) {
   }
   function collect(roots) {
     const visited = new Set();
-    const found = new Set();
+    const elements = [];
     function visit(node) {
       if (!node || visited.has(node)) return;
       visited.add(node);
       if (ts.isImportDeclaration(node) || ts.isTypeNode(node)) return;
       if (jsx(node)) {
         const tag = liveTag(node, checker);
-        const role = controlRole(node, tag);
-        if (role) {
-          if (!declared.has(node)) {
-            const source = node.getSourceFile();
-            if (!labels.has(source)) labels.set(source, sourceLabels(source));
-            declared.set(
-              node,
-              controlDetails(node, tag, role, labels.get(source), messages),
-            );
-          }
-          found.add(declared.get(node));
-        }
+        const attributes = readAttributes(node);
+        elements.push({
+          node,
+          tag,
+          attributes,
+          role: controlRole(tag, attributes),
+        });
         for (const declaration of declarations(
           checker.getSymbolAtLocation(opening(node).tagName),
         ))
@@ -475,9 +494,15 @@ export function controlInventory({ files, read, pageRoute, messages }) {
       ts.forEachChild(node, visit);
     }
     for (const root of roots) visit(root);
-    return [...found].sort((a, b) =>
-      a.source.localeCompare(b.source, "en", { numeric: true }),
-    );
+    const labels = labelIndex(elements);
+    return elements
+      .filter(({ role }) => role)
+      .map(({ node, tag, role, attributes }) =>
+        controlDetails(node, tag, role, labels, messages, attributes),
+      )
+      .sort((a, b) =>
+        a.source.localeCompare(b.source, "en", { numeric: true }),
+      );
   }
 
   const layouts = new Map();
@@ -522,19 +547,22 @@ export function controlInventory({ files, read, pageRoute, messages }) {
     }
   }
 
-  const routes = new Map();
+  const routeRoots = new Map();
   for (const { file, route, roots } of pages) {
     const scope = [...roots];
     for (let dir = posix.dirname(file); dir !== "."; dir = posix.dirname(dir))
       scope.push(...(layouts.get(dir) ?? []));
-    routes.set(route, [
-      ...new Set([...(routes.get(route) ?? []), ...collect(scope)]),
-    ]);
+    routeRoots.set(route, [...(routeRoots.get(route) ?? []), ...scope]);
   }
-  return { routes, stories };
+  return {
+    routes: new Map(
+      [...routeRoots].map(([route, roots]) => [route, collect(roots)]),
+    ),
+    stories,
+  };
 }
 
-export function controlLocator(node, bindings, value) {
+export function controlLocator(node, bindings, value, originOf) {
   if (!node) return;
   const alias = bindings.get(node.getText());
   if (alias && typeof alias === "object" && "locator" in alias) return alias;
@@ -546,7 +574,7 @@ export function controlLocator(node, bindings, value) {
   const { name, expression } = node.expression;
   const method = name.text;
   if (["first", "last", "nth"].includes(method))
-    return controlLocator(expression, bindings, value);
+    return controlLocator(expression, bindings, value, originOf);
   if (
     ![
       "getByRole",
@@ -560,28 +588,39 @@ export function controlLocator(node, bindings, value) {
   )
     return;
   const [argument, options] = node.arguments;
+  if (
+    options &&
+    (!ts.isObjectLiteralExpression(options) ||
+      options.properties.some(
+        (entry) =>
+          !ts.isPropertyAssignment(entry) &&
+          !ts.isShorthandPropertyAssignment(entry),
+      ) ||
+      options.properties.some(({ name }) => ts.isComputedPropertyName(name)))
+  )
+    return;
   const option = (key) =>
-    options?.properties?.find((entry) => entry.name?.getText() === key)
-      ?.initializer;
+    options?.properties.findLast((entry) => entry.name.text === key);
+  const optionValue = (entry) =>
+    entry && value(entry.initializer ?? entry.name, bindings);
   const selector = value(argument, bindings);
   if (typeof selector !== "string" && !(selector instanceof RegExp)) return;
-  const nameNode = option("name");
-  const accessibleName = nameNode && value(nameNode, bindings);
+  const nameOption = option("name");
+  const accessibleName = optionValue(nameOption);
   if (
-    nameNode &&
+    nameOption &&
     typeof accessibleName !== "string" &&
     !(accessibleName instanceof RegExp)
   )
     return;
+  const exactOption = option("exact");
+  const exact = optionValue(exactOption);
+  if (exactOption && typeof exact !== "boolean") return;
   const origin =
-    controlLocator(expression, bindings, value)?.origin ?? expression.getText();
-  return {
-    locator: method,
-    origin,
-    selector,
-    accessibleName,
-    exact: value(option("exact"), bindings),
-  };
+    controlLocator(expression, bindings, value, originOf)?.origin ??
+    originOf(expression, bindings);
+  if (!origin) return;
+  return { locator: method, origin, selector, accessibleName, exact };
 }
 
 function matchingName(names, unknown, expected, exact) {
@@ -611,17 +650,16 @@ function selectorMatch(control, locator) {
     );
   switch (locator.locator) {
     case "getByRole": {
-      if (!control.unknownRole && control.role !== selector) return false;
-      const name =
-        accessibleName === undefined
-          ? true
-          : matchingName(
-              control.name,
-              control.unknownName,
-              accessibleName,
-              exact,
-            );
-      return name !== false && control.unknownRole ? undefined : name;
+      if (control.unknownRole) return;
+      if (control.role !== selector) return false;
+      return accessibleName === undefined
+        ? true
+        : matchingName(
+            control.name,
+            control.unknownName,
+            accessibleName,
+            exact,
+          );
     }
     case "getByLabel":
       return matchingName(
@@ -662,7 +700,9 @@ function selectorMatch(control, locator) {
         (uncertainAttr(css.attr)
           ? undefined
           : attrs.has(css.attr) &&
-            (expected === undefined || expected === attrs.get(css.attr)));
+            (expected === undefined
+              ? attrs.get(css.attr) !== false
+              : expected === attrs.get(css.attr)));
       if (id === false || field === false) return false;
       if (id === undefined || field === undefined) return;
       return true;
@@ -672,13 +712,13 @@ function selectorMatch(control, locator) {
   }
 }
 
-export function exercisedControl(call, bindings, value) {
+export function exercisedControl(call, bindings, value, originOf) {
   if (
     !ts.isPropertyAccessExpression(call.expression) ||
-    !actions.has(call.expression.name.text)
+    !controlActions.has(call.expression.name.text)
   )
     return;
-  return controlLocator(call.expression.expression, bindings, value);
+  return controlLocator(call.expression.expression, bindings, value, originOf);
 }
 
 export function matchControl(controls, locator) {
