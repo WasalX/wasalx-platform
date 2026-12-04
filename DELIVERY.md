@@ -127,6 +127,8 @@ The [CI timing sample](.github/ci-timings.json) records PR feedback p95 at 23.4 
 
 ### Red main runbook
 
+The runbook is revert-first: a red main fast guard or scheduled full suite is reverted before any forward fix.
+
 1. Delivery captures the failing job, test and SHA. Bisect from the last green run to the failing SHA, including commits whose Tier 2 runs were superseded.
 2. Open a revert PR for the breaking commit and use the Tier 1 gate. Aim to land the revert within 15 minutes.
 3. File a Bug for the owning lead with the failing test and run link. Verify the affected tier goes green on the reverted main revision, then land the forward fix with regression coverage. No quarantine, known-failure entry or retry of the unchanged failure.
@@ -151,7 +153,7 @@ A newer run supersedes an older run of the same pull request and workflow. Tier 
 
 [CodeQL](.github/workflows/codeql.yml) uses the default query suite on PRs, main pushes, and a weekly schedule. A PR can change its own CodeQL workflow, so changes under [`.github/**`](.github/critical-paths.json) require an exact-head reviewer GO. The [job timing sample](.github/ci-timings.json) records CodeQL's initial budget from the managed scan durations.
 
-The merge queue builds one group at a time and has a 180-minute check response deadline under the [CI/CD deviation](#deviations). The daily Delivery check records elapsed time from merge-group run creation to ci-gate completion. [Runner-work reduction #511](https://github.com/WasalX/wasalx-platform/issues/511)
+Until the merge-queue rule is removed, the merge queue builds one group at a time and has a 180-minute check response deadline under the [CI/CD deviation](#deviations). The daily Delivery check records elapsed time from merge-group run creation to ci-gate completion. [Runner-work reduction #511](https://github.com/WasalX/wasalx-platform/issues/511)
 
 ## Test policy
 
@@ -297,6 +299,7 @@ WasalX Delivery records deviations. A deviation that relaxes a rule protecting s
 | CI/CD: CI privacy check on every push and in the queue | Hosted CI uses generic public patterns. The full deny list and commit identity checks stay in the private pre-push check. | 2026-12-14 |
 | CI/CD and Project definition files: Measure job durations and cap timeouts from p95 | The [timing sample](.github/ci-timings.json) covers every CI job, including the main image publication matrix. Increases add 25 percent to the greater of the measured p95 and the slowest verified success, with the old limit included for a verified cut-off. The p95-based limits cut off normal runs during the period of slow runner pickup. [Runner pickup #952](https://github.com/WasalX/wasalx-platform/issues/952) and [Job limits #1019](https://github.com/WasalX/wasalx-platform/issues/1019). Portal integration records separate successful job durations for both matrix legs and uses the slower leg's measured p95. The review gate bounds each GitHub API read, including one retry with backoff, inside the verifier's existing deadline. The Lint cap covers lockfile cache misses and slow shared dependency setup. The DEV dry-run cap covers registry retries and measured sandbox work. Job caps reserve both artifact download attempts where needed. Zammad build jobs retain a separate cold-build allowance based on the 7.2.3 upgrade. Zammad publication has its own cap based on the measured main-push jobs. | 2026-12-11 |
 | CI/CD: Local pre-commit and pre-push hooks | The private Git hook runs the deny check. Hosted CI runs the [source checks](#source-checks) until the hook runs the applicable fast checks using the same rules and file selection. | 2026-12-14 |
+| Tier 1 PR gate: CodeQL code scanning stays a required branch rule | The `main` ruleset still requires CodeQL code scanning results beside `ci-gate`. In the [three-tier migration #1134](https://github.com/WasalX/wasalx-platform/issues/1134), step 4 moves full CodeQL to the Tier 3 promotion gate and step 6 removes the code scanning rule with the merge queue, which leaves `ci-gate` as the only required PR check. | 2026-12-14 |
 | CI/CD: Runner pickup under 5 s | The pickup interval includes matrix scheduling delays. The working target is 60 seconds. | 2026-12-10 |
 | CI/CD: Job setup under 15 s | Setup for PostgreSQL and platform operator jobs exceeds the target. | 2026-12-10 |
 | CI/CD: PR feedback for `ci.yml` (p50 < 1 min and p95 < 2 min) | Affected image builds, integration, Zammad compatibility and application browser jobs can extend the critical path. An idle-runner replay of 28 E2E-selected PRs estimated a median per-run increase of 4.4 min from PR-only shard ordering. [Tracking issue #511](https://github.com/WasalX/wasalx-platform/issues/511) | 2026-12-10 |
