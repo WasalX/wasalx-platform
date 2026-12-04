@@ -1098,11 +1098,34 @@ jobs:
       - *extract-portal-browser
       - *install-ci-chromium
       - name: Run registered Playwright cases with a seeded signed-in operator
+        id: operator-cases
         env:
           E2E_LOCALE: ${{ matrix.locale }}
           WASALX_E2E_CONTROL_PORT: '14101'
           WASALX_E2E_PORTAL_PORT: '14102'
+          WASALX_E2E_OPERATOR_RESULTS: &operator-results ${{ runner.temp }}/platform-operator-results
         run: node tests/hosted-platform-operator.mjs "$E2E_LOCALE"
+      - name: Sanitize platform operator failure traces
+        if: failure() && steps.operator-cases.outcome == 'failure'
+        env:
+          WASALX_E2E_OPERATOR_RESULTS: *operator-results
+        run: |
+          status=0
+          for trace in "$WASALX_E2E_OPERATOR_RESULTS"/*/trace.zip; do
+            [[ -f "$trace" ]] || continue
+            python3 -I -B tests/helpers/public-browser-trace.py "$trace" "${trace%/*}/sanitized-trace.zip" || status=1
+          done
+          exit "$status"
+      - name: Upload platform operator failure diagnostics
+        if: failure() && steps.operator-cases.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-operator-failure-${{ matrix.locale }}
+          path: |
+            ${{ runner.temp }}/platform-operator-results/*/test-failed-*.png
+            ${{ runner.temp }}/platform-operator-results/*/sanitized-trace.zip
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify every synthetic platform screenshot
         id: journey-captures
         env:
