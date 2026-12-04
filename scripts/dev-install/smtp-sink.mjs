@@ -55,11 +55,15 @@ function checkGreeting() {
   socket.on("data", (chunk) => {
     greeting += chunk.toString("ascii");
     if (greeting.length > 1024) finish(false);
-    else if (greeting.includes("\r\n")) finish(/^220 [^\r\n]*\r\n/u.test(greeting));
+    else if (greeting.includes("\r\n"))
+      finish(/^220 [^\r\n]*\r\n/u.test(greeting));
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
   if (process.argv[2] === "--health") {
     checkGreeting();
   } else {

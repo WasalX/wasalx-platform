@@ -9,7 +9,7 @@ import {createSmtpBoundary} from '../scripts/contracts/smtp-simulation-server.mj
 import {smtpTlsHealth} from '../scripts/contracts/smtp-simulation-health.mjs';
 import {createDevSmtpSink} from '../scripts/dev-install/smtp-sink.mjs';
 const exec=(file,args,options={})=>new Promise((resolve,reject)=>execFile(file,args,options,(error,stdout,stderr)=>error?reject(error):resolve({stdout,stderr})));
-test('trusted SMTP over implicit TLS and STARTTLS, sender-bound AUTH, and actual provider readiness',async()=>{
+test('trusted SMTPS, sender-bound AUTH, rejected trust/credentials, actual provider readiness',async()=>{
  // RFC 8375 names exercise production address validation without a real mailbox.
  const sender=['fixture-sender','example.home.arpa'].join('@'),recipient=['fixture-recipient','example.home.arpa'].join('@');
  const dir=await mkdtemp(join(tmpdir(),'alpha-smtp-tls-')),openssl=process.platform==='win32'?'C:/Program Files/Git/usr/bin/openssl.exe':'openssl';let server;
