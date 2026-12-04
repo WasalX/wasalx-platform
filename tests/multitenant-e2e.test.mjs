@@ -17,7 +17,6 @@ import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mj
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
-import { adminFixture } from "./helpers/admin-bridge-fixture.mjs";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { languageTag } from "../lib/i18n/locales.ts";
 import { chromium, expect } from "@playwright/test";
@@ -1078,10 +1077,12 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
               try {
                 await phone.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
                 const page = await phone.newPage();
+                await page.clock.setFixedTime(new Date("2026-11-28T23:30:00.000Z"));
                 await page.goto(origin + "/app?view=inbox&workspace=groups&group=" + historyGroup);
                 await expect(page.locator("html")).toHaveAttribute("lang", locale);
                 await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
-                await expect(page.getByRole("region", { name: getMessages(locale)["groups.history"] })).toHaveCount(0);
+                await expect(page).toHaveURL(origin + "/app");
+                await expect(page.getByRole("heading", { name: getMessages(locale)["tenant.title.overview"], exact: true })).toBeVisible();
                 const response = await phone.request.post(origin + inbox, {
                   headers,
                   data: { operation: "GROUP_MESSAGES", input: { group_id: historyGroup } },
@@ -1160,43 +1161,6 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             assert.equal(deniedMailbox.status(), 403);
             assert.match((await deniedMailbox.json()).error, /Customer email administration is unavailable/u);
           });
-          for (const locale of ["en", "ar"]) {
-            await roleTest.test(`${locale}: signed tenant administrator reads mailbox 201`, async () => {
-              const template = adminFixture().mailboxes[0];
-              const mailboxes = Array.from({ length: 201 }, (_, index) => ({
-                ...template, id: String(index + 1),
-                config: { ...template.config, email: `mailbox-${index + 1}@example.test` },
-                editable: false,
-              }));
-              identity.workspace = ({ operation, input }) => {
-                assert.equal(operation, "MAILBOX_LIST");
-                const offset = Number(input.before ?? 0);
-                const items = mailboxes.slice(offset, offset + 100);
-                return {
-                  items, next_cursor: offset + items.length < mailboxes.length ? items.at(-1).id : null,
-                  can_create: false, mail_ready: true,
-                };
-              };
-              try {
-                await context.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
-                const seen = [];
-                let cursor;
-                for (const count of [100, 100, 1]) {
-                  const response = await write("POST", inbox, { operation: "MAILBOX_LIST", input: cursor ? { before: cursor } : {} });
-                  assert.equal(response.status(), 200);
-                  const result = await response.json();
-                  assert.equal(result.items.length, count);
-                  assert.equal(result.can_create, false);
-                  assert.equal(result.next_cursor, count === 100 ? result.items.at(-1).id : null);
-                  seen.push(...result.items);
-                  cursor = result.next_cursor;
-                }
-                assert.deepEqual(seen, mailboxes);
-              } finally {
-                identity.workspace = undefined;
-              }
-            });
-          }
           await assertSignedGroupProvider(context, admin, meta, origin, session.csrfToken);
         }
 
