@@ -6,6 +6,7 @@ import { join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles } from "../scripts/hosted-ci.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
@@ -3518,9 +3519,11 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "compose.full.yaml", ".dockerignore", "infra/docker/Dockerfile.zammad", "infra/docker/full/zammad/",
       "public/fonts/",
       "zammad-addon.json", "zammad-package/", "build/zammad/", "release/installer-images.json",
-      ":(glob)scripts/*zammad*", ":(glob)scripts/contracts/*mailbox*", "scripts/release/operator-input.mjs",
+      ":(glob)scripts/*zammad*", ":(glob)scripts/contracts/*mailbox*", "scripts/contracts/meta-simulation-server.mjs",
+      "scripts/release/operator-input.mjs", "scripts/release/simulation-meta-input.mjs",
       "app/AttachmentFilePicker.tsx", "app/Inbox.tsx", "app/TicketInbox.tsx", "app/GroupInbox.tsx", "app/api/inbox/attachment/", "lib/i18n/",
-      "tests/zammad-image-browser-compat.test.mjs", "tests/fixtures/", "tests/helpers/", "tests/support/", ":(glob)tests/**/*.rb",
+      "tests/zammad-image-browser-compat.test.mjs", "tests/meta-routing-fixture.mjs", ":(glob)tests/**/*.rb",
+      ...await zammadFixtureDependencies(),
       "services/control-api/", "services/connector-worker/", "packages/", "lib/domain.ts", "lib/literal-matcher.ts",
       "scripts/build-services.mjs", "tsconfig.json", ":(glob)services/*/tsconfig*.json", ".gitattributes",
       "tests/outbound-media.test.mjs", "tests/simulation-portal-reply-browser.test.mjs",
@@ -3617,6 +3620,32 @@ ${detector.run}`, {
   }
 });
 
+async function zammadFixtureDependencies() {
+  const tracked = new Set(execFileSync("git", ["ls-files", "-z"], {
+    cwd: repository, encoding: "utf8", windowsHide: true,
+  }).split("\0"));
+  const sources = new Set([
+    "tests/zammad-image-browser-compat.test.mjs",
+    "tests/outbound-media.test.mjs",
+    "tests/helpers/operator-input-fixtures.mjs", // The source-checks Node preload.
+    "tests/simulation-portal-reply-browser.test.mjs",
+    "tests/zammad-sidebar-component-harness.test.mjs",
+    "scripts/release/simulation-portal-reply-browser.mjs", // Read as text by its unit test.
+    "scripts/build-services.mjs",
+    ...[...tracked].filter(file => /^scripts\/(?:[^/]*zammad[^/]*|contracts\/[^/]*mailbox[^/]*)\.mjs$/u.test(file)),
+  ]);
+  for (const file of sources) {
+    if (!/\.[cm]?[jt]sx?$/u.test(file)) continue;
+    const { importedFiles } = ts.preProcessFile(await read(file), true, true);
+    for (const { fileName } of importedFiles) {
+      if (!fileName.startsWith(".")) continue;
+      const dependency = posix.join(posix.dirname(file), fileName);
+      if (tracked.has(dependency)) sources.add(dependency);
+    }
+  }
+  return [...sources].filter(file => /^tests\/(?:fixtures|helpers|support)\//u.test(file)).sort();
+}
+
 test("Zammad compatibility selects changes to outbound dependencies and service build inputs", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const { run, env } = jobs.changes.steps.find(step => step.id === "zammad");
@@ -3665,7 +3694,12 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     [".github/actions/ci-buildx/action.yml", true],
     ["scripts/release/prepare-buildx-cache.sh", true],
     ["scripts/release/fetch-verified-asset.sh", true],
-    ["tests/support/ci-fixture-network.mjs", true],
+    ...(await zammadFixtureDependencies()).map(path => [path, true]),
+    ["tests/support/workspace-picker.fixture.mjs", false],
+    ["scripts/contracts/meta-simulation-server.mjs", true],
+    ["scripts/release/simulation-meta-input.mjs", true],
+    ["tests/meta-routing-fixture.mjs", true],
+    ["tests/support/ci-fixture-network.mjs", false],
     [".github/workflows/zammad-compatibility.yml", true],
     [".github/workflows/ci.yml", false],
     ["docs/release.md", false],
