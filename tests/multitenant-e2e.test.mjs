@@ -15,6 +15,7 @@ import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs"
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
+import { assertSignedMailboxPaging } from "./support/slice-six-mailbox.fixture.mjs";
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
@@ -1011,6 +1012,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
         };
 
         if (role === "tenant_owner") {
+          await assertSignedMailboxPaging(roleTest, { browser, context, identity, origin });
           const before = await read(defaults);
           const input = {
             enabled: before.group_workspace_enabled, visibility: before.group_history_default_visibility,
