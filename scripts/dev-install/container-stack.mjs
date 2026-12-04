@@ -279,6 +279,7 @@ function configureDevSmtp(services, repository) {
     ...(mailer.volumes ?? []),
     { ...trustMount, read_only: true },
   ];
+  delete services["alpha-smtp"];
 }
 
 export function render(model, { repository, catalog, smoke }) {
