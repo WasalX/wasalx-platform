@@ -1400,6 +1400,7 @@ test("object-storage mirrors publish only on main and qualify through read-only 
     "scripts/release/image_registry_retry.py",
   ];
   assert.deepEqual(publisher.on, { push: { branches: ["main"], paths: ["compose.yaml", ...inputs] } });
+  assert.deepEqual(publisher.concurrency, { group: "wasalx-mirror-images", queue: "max" });
   assert.deepEqual(publisher.permissions, {});
   assert.deepEqual(Object.keys(publisher.jobs), ["mirror"]);
   assert.deepEqual(mirror.permissions, { contents: "read", packages: "write" });
@@ -1411,7 +1412,9 @@ test("object-storage mirrors publish only on main and qualify through read-only 
   assert.equal(actions.find(step => step.uses.startsWith("actions/checkout@")).with["persist-credentials"], false);
   assert.equal(actions.find(step => step.uses.startsWith("docker/login-action@")).with.password, "${{ github.token }}");
   assert(!JSON.stringify(mirror).includes("secrets."));
-  assert.match(mirror.steps.find(step => step.run).run, /^python3 -B scripts\/release\/installer-mirror-images\.py publish/u);
+  const publish = mirror.steps.find(step => step.run);
+  assert.match(publish.run, /^python3 -B scripts\/release\/installer-mirror-images\.py publish/u);
+  assert.deepEqual(publish.env, { GH_TOKEN: "${{ github.token }}" });
 
   const ci = parse(await read(".github/workflows/ci.yml"));
   const { changes, "ci-gate": gate } = ci.jobs;
