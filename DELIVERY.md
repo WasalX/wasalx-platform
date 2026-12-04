@@ -25,6 +25,8 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 
 ## Checks
 
+- The [quarterly restore workflow](.github/workflows/control-plane-restore.yml) rehearses control-plane PostgreSQL recovery on a disposable runner. The [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md#rehearse-recovery) covers the separate object-backed host rehearsal.
+
 - Each push to main starts the [Tier 2 fast guard](.github/workflows/main-fast.yml). It builds the portal and tests its HTTP rendering and security headers while the service build and TypeScript checks run in parallel. The target is two to four minutes. Image publication and cache seeding run in the existing main CI workflow.
 
 - The main-push Test coverage job publishes two job summaries and artifacts: a [static UI screen map](scripts/ui-coverage.mjs) and Node.js V8 line and branch coverage for the existing unit suite. The UI denominator is tracked app page routes. The map counts attributable Playwright visits by role and viewport, with no control or manual-walk inventory. Unit coverage measures loaded files under `app/` and `services/`, including service JavaScript compiled for the tests. The job is independent of publication and the merge gate. Its initial timeout uses the sum of the two full-unit shard p95s plus the usual margin until the job has its own timing sample.
@@ -124,7 +126,7 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 
 | Environment | Use and data |
 | --- | --- |
-| `dev` | Every green `main` build, unattended, no backup. Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
+| `dev` | Every green `main` build, unattended. Shared test environment. Use only synthetic data and keep it scoped to test tenants. The [backup runbook](docs/runbooks/control-plane-backup-restore.md#configure-the-synthetic-dev-producer) covers the approved synthetic control-plane backup source. |
 | `stg` | Configured for synthetic data only. Not in service. |
 | `prod` | Reserved for live workloads with authorized tenant data. Not in service yet. |
 

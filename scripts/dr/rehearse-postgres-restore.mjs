@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { validateBackupManifest, validateRestoreEvidence } from "./contracts.mjs";
 import { postgresVolumePath, purposeLabel, recoverRestoreDrill, rehearsalLabel, runRestoreDrill } from "./restore-drill.mjs";
 
-const POSTGRES_IMAGE = "postgres:18.6-alpine@sha256:6c538e7206ea40ff740ef27883529390a690b6ead6ba96b44c67a9f7c638e8fd";
+export const POSTGRES_IMAGE = "postgres:18.6-alpine@sha256:6c538e7206ea40ff740ef27883529390a690b6ead6ba96b44c67a9f7c638e8fd";
 const RESTORE_DATABASE = "wasalx_dr_rehearsal";
 export async function rehearsePostgresRestore(options, drill) {
   const manifestPath = await safeRegularFile(options.manifest);

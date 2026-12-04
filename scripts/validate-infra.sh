@@ -288,6 +288,24 @@ expect_production_lint_failure() {
 }
 
 "$HELM" lint infra/helm/wasalx
+dev_backup_values=infra/helm/wasalx/values-dev-backup.yaml
+if "$HELM" template wasalx infra/helm/wasalx --values "$dev_backup_values" > "$TOOLS_DIR/incomplete-dev-backup.log" 2>&1; then
+  printf 'DEV backup rendered without private site values\n' >&2
+  exit 1
+fi
+ruby -ryaml - infra/helm/wasalx/values.yaml "$PRODUCTION_VALUES_FILE" > "$TOOLS_DIR/dev-backup-site.yaml" <<'RUBY'
+defaults, fixture = ARGV.map { |path| YAML.safe_load_file(path, aliases: true).fetch("controlPlaneBackup") }
+s3 = defaults.fetch("s3").merge(fixture.fetch("s3"))
+puts YAML.dump("controlPlaneBackup" => defaults.merge(fixture).merge("s3" => s3).reject { |key, _| key == "enabled" })
+RUBY
+"$HELM" template wasalx infra/helm/wasalx --values "$dev_backup_values" \
+  --values "$TOOLS_DIR/dev-backup-site.yaml" --show-only templates/control-plane-backup.yaml > "$TOOLS_DIR/rendered-dev-backup.yaml"
+ruby -ryaml -e '
+  cron = YAML.load_stream(File.read(ARGV.fetch(0))).find { |item| item&.fetch("kind") == "CronJob" }
+  abort "DEV control-plane backup CronJob missing" unless cron&.dig("metadata", "name") == "wasalx-control-backup"
+  backup = cron.dig("spec", "jobTemplate", "spec", "template", "spec", "containers").fetch(0)
+  abort "DEV CronJob does not run the control-plane backup" unless backup.fetch("args") == ["control-backup"]
+' "$TOOLS_DIR/rendered-dev-backup.yaml"
 if "$HELM" lint infra/helm/wasalx --set environment=production > "$TOOLS_DIR/incomplete-production.log" 2>&1; then
   printf 'production Helm defaults unexpectedly passed the fail-closed schema\n' >&2
   exit 1

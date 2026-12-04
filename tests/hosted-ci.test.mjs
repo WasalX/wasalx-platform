@@ -85,6 +85,22 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
   }
 });
 
+test("control-plane recovery rehearses on quarterly schedules and affected PRs", async () => {
+  const path = ".github/workflows/control-plane-restore.yml";
+  const workflow = parse(await read(path));
+  assert.equal(workflow.on.schedule.length, 1);
+  assert.deepEqual(workflow.on.schedule[0].cron.split(" ").slice(2), ["1", "1,4,7,10", "*"]);
+  assert.deepEqual(workflow.on.pull_request.paths, [
+    path, "scripts/dr/**", "services/control-api/migrations/0001_control_plane.sql",
+  ]);
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  const job = workflow.jobs.rehearse;
+  assert.equal(job["runs-on"], "ubuntu-24.04");
+  assert.equal(job.environment, undefined);
+  assert.equal(job.if, undefined);
+  assert(job.steps.some(step => step.run === "node scripts/dr/rehearse-postgres-restore-ci.mjs"));
+});
+
 function runsFile(text, file, option) {
   return commands(text).some(command => {
     let w = words(command);
