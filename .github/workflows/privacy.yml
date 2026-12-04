@@ -8,7 +8,6 @@ on:
     types: [opened, edited, reopened]
   push:
     branches-ignore:
-      - main
       - 'gh-readonly-queue/**'
 
 concurrency:
@@ -23,7 +22,7 @@ jobs:
   privacy-scan:
     if: github.event_name != 'push' || !github.event.deleted
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && github.workflow == 'ci' && 'wasalx-pr-app-11' || format('privacy-scan-{0}', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && github.workflow == 'ci' && 'wasalx-pr-app-9' || format('privacy-scan-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2

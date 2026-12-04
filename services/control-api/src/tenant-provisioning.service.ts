@@ -1,3 +1,4 @@
+import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import {
   ConflictException,
   Injectable,
@@ -75,9 +76,11 @@ export class TenantProvisioningService {
   async retry(tenantId: string, input: OperatorCall) {
     this.assertOperational();
     try {
+      const [requestSha256, legacyRequestSha256] = uuidReplayDigests(
+        (tenantId) => requestHash({ action: "RETRY", tenantId }), tenantId,
+      );
       const result = await this.repository.retry(tenantId, {
-        ...input,
-        requestSha256: requestHash({ action: "RETRY", tenantId }),
+        ...input, requestSha256, legacyRequestSha256,
       });
       this.worker.kick();
       return result;
@@ -89,9 +92,11 @@ export class TenantProvisioningService {
   async suspend(tenantId: string, reason: string, input: OperatorCall) {
     this.assertOperational();
     try {
+      const [requestSha256, legacyRequestSha256] = uuidReplayDigests(
+        (tenantId) => requestHash({ action: "SUSPEND", tenantId, reason }), tenantId,
+      );
       const result = await this.repository.suspend(tenantId, reason, {
-        ...input,
-        requestSha256: requestHash({ action: "SUSPEND", tenantId, reason }),
+        ...input, requestSha256, legacyRequestSha256,
       });
       this.worker.kick();
       return result;
@@ -103,9 +108,11 @@ export class TenantProvisioningService {
   async resume(tenantId: string, reason: string, input: OperatorCall) {
     this.assertOperational();
     try {
+      const [requestSha256, legacyRequestSha256] = uuidReplayDigests(
+        (tenantId) => requestHash({ action: "RESUME", tenantId, reason }), tenantId,
+      );
       const result = await this.repository.resume(tenantId, reason, {
-        ...input,
-        requestSha256: requestHash({ action: "RESUME", tenantId, reason }),
+        ...input, requestSha256, legacyRequestSha256,
       });
       this.worker.kick();
       return result;

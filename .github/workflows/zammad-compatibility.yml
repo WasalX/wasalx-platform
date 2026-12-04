@@ -2,6 +2,10 @@ name: Zammad compatibility
 
 on:
   workflow_call:
+    inputs:
+      pr-slots:
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -23,7 +27,7 @@ jobs:
       matrix:
         part: [browser, native]
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-{0}', matrix.part) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots)[matrix.part]) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 39
@@ -51,7 +55,14 @@ jobs:
         run: pnpm run zammad:fetch
       - name: Install Chromium system dependencies
         if: matrix.part == 'browser'
-        run: pnpm exec playwright install-deps chromium
+        timeout-minutes: 7
+        run: |
+          sudo tee /etc/apt/apt.conf.d/99playwright-downloads >/dev/null <<'APT'
+          Acquire::http::Timeout "30";
+          Acquire::https::Timeout "30";
+          Acquire::Retries "3";
+          APT
+          pnpm exec playwright install-deps chromium
       - if: matrix.part == 'browser'
         uses: ./.github/actions/ci-chromium
         with:
@@ -91,7 +102,7 @@ jobs:
 
   source-checks:
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad-source' || format('non-pr-zammad-source-checks-{0}', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots).source) || format('non-pr-zammad-source-checks-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
