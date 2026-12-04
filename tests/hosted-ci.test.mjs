@@ -3081,7 +3081,7 @@ test("every main push runs the Tier 2 build, HTTP integration, and typecheck", a
   assert.deepEqual(privacy.on.push, { "branches-ignore": ["gh-readonly-queue/**"] });
 });
 
-test("main pushes gate publication and scheduled maintenance seeds caches and reports coverage", async () => {
+test("main pushes gate publication and report UI coverage while maintenance seeds caches and reports unit coverage", async () => {
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
@@ -3093,9 +3093,15 @@ test("main pushes gate publication and scheduled maintenance seeds caches and re
   const mainMaintenance = mainPush.replace("github.event_name == 'push'",
     "(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))");
   const maintenanceJobs = Object.keys(jobs).filter(id => jobs[id].if === mainMaintenance);
-  assert.deepEqual(maintenanceJobs.sort(), ["seed-caches", "seed-zammad-cache", "test-coverage"]);
+  assert.deepEqual(maintenanceJobs.sort(), ["seed-caches", "seed-zammad-cache"]);
   const coverage = jobs["test-coverage"];
-  assert.equal(coverage.if, mainMaintenance);
+  assert.equal(coverage.if, mainMaintenance.replace("(github.event_name == 'schedule'",
+    "(github.event_name == 'push' || github.event_name == 'schedule'"));
+  const coverageSteps = coverage.steps.slice(3);
+  assert.equal(coverageSteps.length, 7);
+  assert.match(coverageSteps[0].run, /node scripts\/ui-coverage\.mjs/u);
+  assert(coverageSteps.slice(0, 2).every(step => step.if === "github.event_name == 'push'"));
+  assert(coverageSteps.slice(2).every(step => step.if === "github.event_name != 'push'"));
   assert(!jobs["ci-gate"].needs.includes("test-coverage"));
   assert(!jobs.publish.needs?.includes("test-coverage"));
   assert.deepEqual(coverage.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"))
@@ -3122,7 +3128,7 @@ test("main pushes gate publication and scheduled maintenance seeds caches and re
     "pr-installer-portal": "needs.changes.outputs.installer-portal == 'true'",
   };
   for (const [id, job] of Object.entries(jobs)) {
-    if (pushJobs.includes(id) || maintenanceJobs.includes(id) || id === "ci-gate") continue;
+    if (pushJobs.includes(id) || maintenanceJobs.includes(id) || ["ci-gate", "test-coverage"].includes(id)) continue;
     assert.doesNotMatch(job.if, /github\.event_name == '(?:push|schedule)'/u, id);
     if (job.if.includes("github.event_name != 'push'")) {
       assert(job.if.includes("github.event_name != 'schedule'"), id);

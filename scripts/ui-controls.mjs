@@ -1,0 +1,314 @@
+import { posix } from "node:path";
+import ts from "typescript";
+
+const nativeRoles = new Map([
+  ["button", "button"], ["a", "link"], ["textarea", "textbox"],
+  ["summary", "button"], ["audio", "media"], ["video", "media"],
+]);
+const inputRoles = new Map([
+  ["button", "button"], ["checkbox", "checkbox"], ["image", "button"],
+  ["number", "spinbutton"], ["radio", "radio"], ["range", "slider"],
+  ["reset", "button"], ["search", "searchbox"], ["submit", "button"],
+  ["text", "textbox"], ["email", "textbox"], ["tel", "textbox"], ["url", "textbox"],
+]);
+const interactiveRoles = new Set([
+  "button", "checkbox", "combobox", "link", "listbox", "menuitem",
+  "menuitemcheckbox", "menuitemradio", "option", "radio", "searchbox",
+  "slider", "spinbutton", "switch", "tab", "textbox", "treeitem",
+]);
+const actions = new Set([
+  "check", "clear", "click", "dblclick", "fill", "hover", "press",
+  "pressSequentially", "selectOption", "setChecked", "setInputFiles", "tap",
+  "uncheck",
+]);
+
+const normalize = (value) => value.replace(/\s+/gu, " ").trim();
+const jsx = (node) => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node);
+const opening = (node) => ts.isJsxElement(node) ? node.openingElement : node;
+const children = (node) => ts.isJsxElement(node) || ts.isJsxFragment(node) ? node.children : [];
+const attribute = (node, name) => opening(node).attributes.properties.find(
+  (entry) => ts.isJsxAttribute(entry) && entry.name.getText() === name,
+);
+
+function literal(node) {
+  if (!node) return;
+  if (ts.isJsxExpression(node)) return literal(node.expression);
+  if (ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)) return node.text;
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+}
+
+function attr(node, name) {
+  const entry = attribute(node, name);
+  return entry && (entry.initializer ? literal(entry.initializer) : true);
+}
+
+function moduleProgram(files, read) {
+  const sources = new Set(files.filter((file) => /^app\/.*\.[cm]?[jt]sx?$/u.test(file)));
+  const options = { allowJs: true, jsx: ts.JsxEmit.Preserve, noLib: true, types: [] };
+  return ts.createProgram([...sources], options, {
+    ...ts.createCompilerHost(options),
+    getCurrentDirectory: () => "/",
+    getSourceFile: (file, version) => sources.has(file)
+      ? ts.createSourceFile(file, read(file), version, true)
+      : undefined,
+    resolveModuleNames(names, file) {
+      return names.map((name) => {
+        const base = name.startsWith(".") ? posix.join(posix.dirname(file), name)
+          : name.startsWith("@/app/") ? name.slice(2) : "";
+        if (!base) return undefined;
+        const extensions = [".ts", ".tsx", ".js", ".jsx", ".mjs"];
+        const path = [base, ...extensions.flatMap((suffix) => [
+          base + suffix, posix.join(base, "index" + suffix),
+        ])].find((candidate) => sources.has(candidate));
+        return path && { resolvedFileName: path, extension: posix.extname(path) };
+      });
+    },
+  });
+}
+
+function liveTag(node, checker) {
+  const name = opening(node).tagName;
+  const tag = name.getText();
+  if (/^[a-z][a-z\d-]*$/u.test(tag)) return tag;
+  const declaration = checker.getSymbolAtLocation(name)?.declarations?.[0];
+  const importNode = declaration?.parent;
+  if (importNode && ts.isImportDeclaration(importNode)
+    && importNode.moduleSpecifier.text === "next/link") return "a";
+}
+
+function controlRole(node, tag) {
+  if (!tag || attr(node, "hidden") === true || [true, "true"].includes(attr(node, "aria-hidden"))) return;
+  if (tag === "input" && attr(node, "type") === "hidden") return;
+  const explicit = attr(node, "role");
+  if (interactiveRoles.has(explicit)) return explicit;
+  if (tag === "a" && !attribute(node, "href")) return;
+  if ((tag === "audio" || tag === "video") && !attribute(node, "controls")) return;
+  if (tag === "input") {
+    const type = attribute(node, "type") ? attr(node, "type") : "text";
+    return inputRoles.get(type) ?? "input";
+  }
+  if (tag === "select") return attr(node, "multiple") || Number(attr(node, "size")) > 1 ? "listbox" : "combobox";
+  if (nativeRoles.has(tag)) return nativeRoles.get(tag);
+  if (attribute(node, "onClick") || [true, "true", "plaintext-only"].includes(attr(node, "contentEditable"))
+    || (attribute(node, "tabIndex") && Number(attr(node, "tabIndex")) >= 0)) return "interactive";
+}
+
+function textValues(node, messages) {
+  if (!node) return [];
+  if (ts.isJsxExpression(node)) return textValues(node.expression, messages);
+  if (ts.isJsxText(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)) return [node.text];
+  if (ts.isConditionalExpression(node)) return [
+    ...textValues(node.whenTrue, messages), ...textValues(node.whenFalse, messages),
+  ];
+  if (ts.isCallExpression(node)) {
+    const key = literal(node.arguments[0]);
+    if (typeof key === "string") return messages.map((dictionary) => dictionary[key]).filter(Boolean);
+  }
+  if (jsx(node) && attr(node, "aria-hidden") === "true") return [""];
+  if (jsx(node) && ["input", "select", "textarea"].includes(opening(node).tagName.getText())) return [""];
+  if (!children(node).length) return [];
+  return children(node).reduce((prefixes, child) => {
+    const values = textValues(child, messages);
+    return prefixes.flatMap((prefix) => values.map((value) => prefix + value));
+  }, [""]);
+}
+
+function controlDetails(node, tag, role, labels, messages) {
+  const file = node.getSourceFile();
+  const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
+  const id = attr(node, "id");
+  const testId = attr(node, "data-testid");
+  const title = attr(node, "title");
+  const placeholder = attr(node, "placeholder");
+  const textOf = (entry) => [...new Set(messages
+    .flatMap((dictionary) => textValues(entry, [dictionary])).map(normalize).filter(Boolean))];
+  const ariaLabel = textOf(attribute(node, "aria-label")?.initializer);
+  const labelledBy = labels.ids.get(attr(node, "aria-labelledby"));
+  let parent = node.parent;
+  while (parent && !(jsx(parent) && opening(parent).tagName.getText() === "label")) parent = parent.parent;
+  const label = textOf(labelledBy ?? parent ?? labels.for.get(id));
+  const text = textOf(node);
+  const name = label.length && labelledBy ? label : ariaLabel.length ? ariaLabel
+    : label.length ? label : text.length ? text : textOf(attribute(node, "value")?.initializer);
+  return {
+    source: `${file.fileName}:${line + 1}:${character + 1}`,
+    tag, role, id, testId, title, placeholder, name, text, labels: label.concat(ariaLabel),
+    attrs: new Map(opening(node).attributes.properties.flatMap((entry) => {
+      if (!ts.isJsxAttribute(entry)) return [];
+      const name = entry.name.getText();
+      return [[name, attr(node, name)]];
+    })),
+  };
+}
+
+function sourceLabels(source) {
+  const ids = new Map();
+  const forId = new Map();
+  function visit(node) {
+    if (jsx(node)) {
+      const id = attr(node, "id");
+      if (typeof id === "string") ids.set(id, ids.has(id) ? undefined : node);
+      const htmlFor = attr(node, "htmlFor");
+      if (opening(node).tagName.getText() === "label" && typeof htmlFor === "string")
+        forId.set(htmlFor, forId.has(htmlFor) ? undefined : node);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return { ids, for: forId };
+}
+
+function storyId(part) {
+  return part.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/gu, "");
+}
+
+export function controlInventory({ files, read, pageRoute, messages }) {
+  const program = moduleProgram(files, read);
+  const checker = program.getTypeChecker();
+  const labels = new Map();
+  const declared = new Map();
+  function unwrap(node) {
+    while (node && (ts.isSatisfiesExpression(node) || ts.isAsExpression(node)
+      || ts.isParenthesizedExpression(node))) node = node.expression;
+    return node;
+  }
+  function declarations(symbol) {
+    if (symbol && (symbol.flags & ts.SymbolFlags.Alias)) symbol = checker.getAliasedSymbol(symbol);
+    return symbol?.declarations ?? [];
+  }
+  function collect(roots) {
+    const visited = new Set();
+    const found = new Set();
+    function visit(node) {
+      if (!node || visited.has(node)) return;
+      visited.add(node);
+      if (ts.isImportDeclaration(node) || ts.isTypeNode(node)) return;
+      if (jsx(node)) {
+        const tag = liveTag(node, checker);
+        const role = controlRole(node, tag);
+        if (role) {
+          if (!declared.has(node)) {
+            const source = node.getSourceFile();
+            if (!labels.has(source)) labels.set(source, sourceLabels(source));
+            declared.set(node, controlDetails(node, tag, role, labels.get(source), messages));
+          }
+          found.add(declared.get(node));
+        }
+        for (const declaration of declarations(checker.getSymbolAtLocation(opening(node).tagName)))
+          visit(declaration);
+      }
+      if (ts.isCallExpression(node) || ts.isJsxExpression(node)) {
+        const target = node.expression;
+        if (target && (ts.isIdentifier(target) || ts.isPropertyAccessExpression(target))) {
+          for (const declaration of declarations(checker.getSymbolAtLocation(target))) {
+            if (ts.isFunctionDeclaration(declaration) || ts.isVariableDeclaration(declaration)) visit(declaration);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    for (const root of roots) visit(root);
+    return [...found].sort((a, b) => a.source.localeCompare(b.source, "en", { numeric: true }));
+  }
+
+  const layouts = new Map();
+  const pages = [];
+  const stories = new Map();
+  for (const source of program.getSourceFiles()) {
+    const symbol = checker.getSymbolAtLocation(source);
+    if (!symbol) continue;
+    const exports = checker.getExportsOfModule(symbol);
+    const roots = declarations(exports.find(({ name }) => name === "default"));
+    const file = source.fileName;
+    const route = pageRoute(file);
+    if (route) pages.push({ file, route, roots });
+    if (/\/layout\.[jt]sx?$/u.test(file)) layouts.set(posix.dirname(file), roots);
+    if (!/\.stories\.[jt]sx?$/u.test(file)) continue;
+    const meta = unwrap(roots.find(ts.isExportAssignment)?.expression);
+    const title = meta?.properties?.find((entry) => entry.name?.getText() === "title")?.initializer;
+    if (!ts.isStringLiteralLike(title ?? source)) continue;
+    const field = (object, name) => object?.properties?.find((entry) => entry.name?.getText() === name);
+    const component = field(meta, "component")?.initializer;
+    const defaultRoots = field(meta, "render") ? [field(meta, "render")]
+      : component ? declarations(checker.getSymbolAtLocation(component)) : [];
+    for (const entry of exports.filter(({ name }) => name !== "default")) {
+      const [story] = declarations(entry);
+      if (story && ts.isVariableDeclaration(story)) {
+        const render = field(unwrap(story.initializer), "render");
+        const name = entry.name.replace(/([a-z\d])([A-Z])/gu, "$1 $2").replace(/([A-Z])([A-Z][a-z])/gu, "$1 $2");
+        stories.set(storyId(title.text) + "--" + storyId(name), collect(render ? [render] : defaultRoots));
+      }
+    }
+  }
+
+  const routes = new Map();
+  for (const { file, route, roots } of pages) {
+    const scope = [...roots];
+    for (let dir = posix.dirname(file); dir !== "."; dir = posix.dirname(dir)) scope.push(...(layouts.get(dir) ?? []));
+    routes.set(route, [...new Set([...(routes.get(route) ?? []), ...collect(scope)])]);
+  }
+  return { routes, stories };
+}
+
+export function controlLocator(node, bindings, value) {
+  if (!node) return;
+  const alias = bindings.get(node.getText());
+  if (alias && typeof alias === "object" && "locator" in alias) return alias;
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+  const { name, expression } = node.expression;
+  const method = name.text;
+  if (["first", "last", "nth"].includes(method)) return controlLocator(expression, bindings, value);
+  if (!["getByRole", "getByLabel", "getByTestId", "getByPlaceholder", "getByTitle", "getByText", "locator"].includes(method)) return;
+  const [argument, options] = node.arguments;
+  const option = (key) => options?.properties?.find((entry) => entry.name?.getText() === key)?.initializer;
+  const selector = value(argument, bindings);
+  if (typeof selector !== "string" && !(selector instanceof RegExp)) return;
+  const nameNode = option("name");
+  const accessibleName = nameNode && value(nameNode, bindings);
+  if (nameNode && typeof accessibleName !== "string" && !(accessibleName instanceof RegExp)) return;
+  const origin = controlLocator(expression, bindings, value)?.origin ?? expression.getText();
+  return { locator: method, origin, selector, accessibleName, exact: value(option("exact"), bindings) };
+}
+
+function nameMatches(names, expected, exact) {
+  if (expected instanceof RegExp) return names.some((name) => {
+    expected.lastIndex = 0;
+    return expected.test(name);
+  });
+  if (typeof expected !== "string") return false;
+  const text = normalize(expected);
+  return names.some((name) => exact ? text === name : name.toLowerCase().includes(text.toLowerCase()));
+}
+
+function matchesSelector(control, locator) {
+  const { selector, accessibleName, exact } = locator;
+  switch (locator.locator) {
+    case "getByRole": return control.role === selector
+      && (accessibleName === undefined || nameMatches(control.name, accessibleName, exact));
+    case "getByLabel": return nameMatches(control.labels, selector, exact);
+    case "getByText": return exact === true && nameMatches(control.text, selector, true);
+    case "getByTitle": return nameMatches([control.title].filter(Boolean), selector, exact);
+    case "getByPlaceholder": return nameMatches([control.placeholder].filter(Boolean), selector, exact);
+    case "getByTestId": return nameMatches([control.testId].filter(Boolean), selector, true);
+    case "locator": {
+      if (typeof selector !== "string") return false;
+      const css = /^(?<tag>[a-z][\w-]*)?(?:#(?<id>[\w-]+))?(?:\[(?<attr>[\w-]+)(?:=(?:"(?<quoted>[^"]+)"|'(?<single>[^']+)'|(?<bare>[\w-]+)))?\])?$/u.exec(selector)?.groups;
+      if (!css || !(css.tag || css.id || css.attr)) return false;
+      const expected = css.quoted ?? css.single ?? css.bare;
+      return (!css.tag || css.tag === control.tag) && (!css.id || css.id === control.id)
+        && (!css.attr || (control.attrs.has(css.attr) && (expected === undefined || expected === control.attrs.get(css.attr))));
+    }
+    default: return false;
+  }
+}
+
+export function exercisedControl(call, bindings, value) {
+  if (!ts.isPropertyAccessExpression(call.expression) || !actions.has(call.expression.name.text)) return;
+  return controlLocator(call.expression.expression, bindings, value);
+}
+
+export function matchControl(controls, locator) {
+  const matches = controls.filter((control) => matchesSelector(control, locator));
+  return matches.length === 1 ? matches[0] : undefined;
+}

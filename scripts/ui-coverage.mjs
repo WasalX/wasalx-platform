@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { arabicMessages, englishMessages } from "../lib/i18n/messages/index.ts";
+import { controlInventory, controlLocator, exercisedControl, matchControl } from "./ui-controls.mjs";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const parse = (file, text) =>
@@ -25,6 +27,25 @@ function value(node, bindings) {
   node = unwrap(node);
   if (ts.isStringLiteralLike(node)) return node.text;
   if (ts.isNumericLiteral(node)) return Number(node.text.replaceAll("_", ""));
+  if (ts.isRegularExpressionLiteral(node)) {
+    const delimiter = node.text.lastIndexOf("/");
+    return new RegExp(node.text.slice(1, delimiter), node.text.slice(delimiter + 1));
+  }
+  if (ts.isElementAccessExpression(node)) {
+    const target = value(node.expression, bindings);
+    const name = value(node.argumentExpression, bindings);
+    if (target && typeof target === "object" && Object.hasOwn(target, name)) return target[name];
+  }
+  if (ts.isNewExpression(node) && node.expression.getText() === "URLSearchParams") {
+    const options = node.arguments?.[0];
+    if (options && ts.isObjectLiteralExpression(options)) {
+      const entries = options.properties.flatMap((entry) => {
+        const result = value(entry.initializer, bindings);
+        return entry.name && typeof result === "string" ? [[entry.name.text, result]] : [];
+      });
+      return new URLSearchParams(entries).toString();
+    }
+  }
   if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
   if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
   if (ts.isArrayLiteralExpression(node))
@@ -46,7 +67,8 @@ function value(node, bindings) {
       return value(condition ? node.whenTrue : node.whenFalse, bindings);
     const whenTrue = value(node.whenTrue, bindings);
     const whenFalse = value(node.whenFalse, bindings);
-    return pathname(whenTrue) === pathname(whenFalse) ? whenTrue : undefined;
+    const path = pathname(whenTrue);
+    if (whenTrue === whenFalse || (path && path === pathname(whenFalse))) return whenTrue;
   }
   if (
     ts.isPrefixUnaryExpression(node) &&
@@ -83,6 +105,8 @@ function value(node, bindings) {
     if (Array.isArray(list) && member !== undefined)
       return list.includes(member);
   }
+  if (ts.isCallExpression(node) && node.expression.getText() === "getMessages")
+    return bindings.get("@messages")?.[value(node.arguments[0], bindings)];
   return bindings.get(node.getText());
 }
 
@@ -100,19 +124,11 @@ function pathname(url) {
     return path.replace(/\/$/u, "") || "/";
 }
 
-function pageRoutes(files) {
-  return [
-    ...new Set(
-      files.flatMap((file) => {
-        if (!/^app\/(?:.*\/)?page\.[jt]sx?$/u.test(file)) return [];
-        const segments = file.split("/").slice(1, -1);
-        if (segments.some((part) => /^(?:@|_|\(\.)/u.test(part))) return [];
-        return [
-          "/" + segments.filter((part) => !part.startsWith("(")).join("/"),
-        ];
-      }),
-    ),
-  ].sort();
+function pageRoute(file) {
+  if (!/^app\/(?:.*\/)?page\.[jt]sx?$/u.test(file)) return;
+  const segments = file.split("/").slice(1, -1);
+  if (segments.some((part) => /^(?:@|_|\(\.)/u.test(part))) return;
+  return "/" + segments.filter((part) => !part.startsWith("(")).join("/");
 }
 
 function routeMatches(route, path) {
@@ -127,14 +143,34 @@ function routeMatches(route, path) {
   return segments.length === pattern.length;
 }
 
-function collectVisits(sources, file, project, role, record) {
+function navigation(url) {
+  const path = pathname(url);
+  if (path !== "/iframe.html") return path && { path };
+  const story = new URLSearchParams(url.split("?", 2)[1]).get("id");
+  return story && { story };
+}
+
+function bind(bindings, name, value) {
+  if (ts.isIdentifier(name)) {
+    bindings.set(name.text, value ?? bindings.get(name.text));
+  } else if (ts.isArrayBindingPattern(name) && Array.isArray(value)) {
+    for (const [index, entry] of name.elements.entries())
+      if (ts.isBindingElement(entry)) bind(bindings, entry.name, value[index]);
+  }
+}
+
+function collectEvidence(sources, file, project, role, locale, messages, record) {
   const active = new Set();
 
-  function visit(node, bindings, viewport) {
+  const pageName = (name, bindings) => bindings.get("@page:" + name) ?? name;
+  function visit(node, bindings, viewport, pages) {
     if (ts.isBlock(node) || ts.isSourceFile(node)) {
       const scope = new Map(bindings);
       for (const statement of node.statements) {
-        if (ts.isReturnStatement(statement)) return;
+        if (ts.isReturnStatement(statement)) {
+          if (statement.expression) visit(statement.expression, scope, viewport, pages);
+          return;
+        }
         if (
           ts.isIfStatement(statement) &&
           ts.isReturnStatement(statement.thenStatement) &&
@@ -155,18 +191,15 @@ function collectVisits(sources, file, project, role, record) {
               value(property(call.arguments[0], "width"), scope),
             );
         }
-        visit(statement, scope, viewport);
+        visit(statement, scope, viewport, pages);
       }
       return;
     }
     if (ts.isVariableDeclaration(node)) {
-      const result = value(node.initializer, bindings);
-      bindings.set(
-        node.name.getText(),
-        result ?? bindings.get(node.name.getText()),
-      );
+      const result = value(node.initializer, bindings) ?? controlLocator(node.initializer, bindings, value);
+      bind(bindings, node.name, result);
       if (node.initializer && !ts.isArrowFunction(node.initializer))
-        visit(node.initializer, bindings, viewport);
+        visit(node.initializer, bindings, viewport, pages);
       return;
     }
     if (ts.isIfStatement(node)) {
@@ -175,22 +208,30 @@ function collectVisits(sources, file, project, role, record) {
         condition === true
           ? node.thenStatement
           : condition === false && node.elseStatement;
-      if (branch) visit(branch, new Map(bindings), viewport);
+      if (branch) visit(branch, new Map(bindings), viewport, pages);
       return;
     }
     if (ts.isForOfStatement(node)) {
       const items = value(node.expression, bindings);
-      const name = node.initializer.declarations?.[0]?.name.getText();
-      for (const item of Array.isArray(items) ? items : [undefined])
-        visit(node.statement, new Map(bindings).set(name, item), viewport);
+      const name = node.initializer.declarations?.[0]?.name;
+      for (const item of Array.isArray(items) ? items : [undefined]) {
+        const scope = new Map(bindings);
+        if (name) bind(scope, name, item);
+        visit(node.statement, scope, viewport, pages);
+      }
       return;
     }
     if (ts.isFunctionDeclaration(node) || ts.isImportDeclaration(node)) return;
     if (ts.isCallExpression(node)) {
-      if (propertyAccess(node, "goto") && viewport) {
-        const path = pathname(value(node.arguments[0], bindings));
-        if (path) record(viewport, path);
+      if (propertyAccess(node, "goto") || propertyAccess(node, "waitForURL")) {
+        const target = navigation(value(node.arguments[0], bindings));
+        const page = pageName(node.expression.expression.getText(), bindings);
+        pages.set(page, target);
+        if (target && viewport) record(viewport, target);
       }
+      const action = exercisedControl(node, bindings, value);
+      const targetPage = action && pages.get(pageName(action.origin, bindings));
+      if (targetPage && viewport) record(viewport, targetPage, action);
       let target = node.expression;
       if (ts.isConditionalExpression(unwrap(target))) {
         target = unwrap(target);
@@ -204,38 +245,49 @@ function collectVisits(sources, file, project, role, record) {
         const tag = value(property(node.arguments[1], "tag"), bindings);
         const tags = [value(node.arguments[0], bindings), tag].flat().join(" ");
         if (project.exclude.test(tags)) return;
+        const callback = node.arguments.at(-1);
+        if (callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)))
+          visit(callback.body, new Map(bindings), viewport, new Map(pages));
+        return;
       }
       const source = sources.get(node.getSourceFile().fileName);
       const helper = source.helpers.get(name);
       if (helper?.body && !active.has(helper)) {
         const context = new Map(bindings);
-        for (const [index, parameter] of helper.parameters.entries())
-          context.set(
-            parameter.name.getText(),
-            value(node.arguments[index], bindings),
-          );
+        for (const [index, parameter] of helper.parameters.entries()) {
+          const argument = node.arguments[index];
+          const result = value(argument, bindings) ?? controlLocator(argument, bindings, value);
+          bind(context, parameter.name, result);
+          if (argument && ts.isIdentifier(argument) && ts.isIdentifier(parameter.name))
+            context.set("@page:" + parameter.name.text, pageName(argument.text, bindings));
+        }
         active.add(helper);
-        visit(helper.body, context, viewport);
+        visit(helper.body, context, viewport, pages);
         active.delete(helper);
       }
     }
-    ts.forEachChild(node, (child) => visit(child, bindings, viewport));
+    ts.forEachChild(node, (child) => visit(child, bindings, viewport, pages));
   }
 
   const bindings = new Map([
     ["process.env.WASALX_E2E_ROLE", role],
+    ["process.env.WASALX_E2E_LOCALE", locale],
     ["testInfo.project.name", project.name],
+    ["@messages", messages],
+    ["en", messages.en],
+    ["ar", messages.ar],
     ["process.env.WASALX_E2E_PLATFORM_URL", project.platformUrl],
   ]);
   if (project.platformUrl) {
     bindings.set("origin", "");
   }
-  visit(sources.get(file).ast, bindings, project.viewport);
+  visit(sources.get(file).ast, bindings, project.viewport, new Map());
 }
 
-export function uiCoverage({ files, read }) {
-  const screens = pageRoutes(files);
+export function uiCoverage({ files, read, messages = { en: englishMessages, ar: arabicMessages } }) {
+  const screens = [...new Set(files.map(pageRoute).filter(Boolean))].sort();
   assert(screens.length, "No app page routes found");
+  const inventory = controlInventory({ files, read, pageRoute, messages: Object.values(messages) });
   const sources = new Map(
     files
       .filter((file) => /^tests\/(?:e2e|visual)\/.*\.[cm]?[jt]sx?$/u.test(file))
@@ -288,16 +340,13 @@ export function uiCoverage({ files, read }) {
     matches && ts.isConditionalExpression(matches),
     "Expected platform and tenant Playwright test matches",
   );
-  const specs = (node) =>
-    ts.isConditionalExpression(node)
-      ? [...specs(node.whenTrue), ...specs(node.whenFalse)]
-      : value(node, new Map());
-  const fixtureSpecs = specs(matches.whenFalse).map(
-    (name) => "tests/e2e/" + name,
-  );
-  const platformSpecs = specs(matches.whenTrue).map(
-    (name) => "tests/e2e/" + name,
-  );
+  function specs(node, locale) {
+    if (!ts.isConditionalExpression(node)) return value(node, new Map());
+    const branch = value(node.condition, new Map([["language", locale]]));
+    if (branch === undefined) return [...specs(node.whenTrue, locale), ...specs(node.whenFalse, locale)];
+    return specs(branch ? node.whenTrue : node.whenFalse, locale);
+  }
+  const e2eSpecs = (node) => (locale) => specs(node, locale).map((name) => "tests/e2e/" + name);
   const projectsOption = property(options, "projects");
   const projectList = projectsOption?.expression?.expression ?? projectsOption;
   const projects = projectList?.elements.flatMap((entry) => {
@@ -338,7 +387,7 @@ export function uiCoverage({ files, read }) {
   const viewports = new Map(
     projects.map(({ width, viewport }) => [width, viewport]),
   );
-  const groups = roles.map((role) => ({ role, specs: fixtureSpecs, projects }));
+  const groups = roles.map((role) => ({ role, specs: e2eSpecs(matches.whenFalse), projects }));
   const platformFixture = read("tests/hosted-platform-operator.mjs");
   const platformUrl =
     /WASALX_E2E_PLATFORM_URL:\s*\w+\s*\+\s*["']([^"']+)["']/u.exec(
@@ -347,7 +396,7 @@ export function uiCoverage({ files, read }) {
   assert(platformUrl, "No fixed path in the hosted platform fixture URL");
   groups.push({
     role: "platform_operator",
-    specs: platformSpecs,
+    specs: e2eSpecs(matches.whenTrue),
     projects: projects.map((project) => ({ ...project, platformUrl })),
   });
   const visualSpecs = [...sources.keys()].filter((file) =>
@@ -370,45 +419,55 @@ export function uiCoverage({ files, read }) {
   };
   const visualGroups = {
     role: "visual_fixture",
-    specs: visualSpecs,
+    specs: () => visualSpecs,
     projects: [visualProject],
   };
 
   const rows = [...groups, visualGroups].flatMap(
     ({ role, specs, projects: selected }) => {
       const covered = { desktop: new Set(), phone: new Set() };
+      const controls = { desktop: new Set(), phone: new Set() };
       for (const project of selected) {
-        for (const file of new Set(specs)) {
-          assert(sources.has(file), `Missing Playwright spec ${file}`);
-          collectVisits(
-            sources,
-            file,
-            { ...project, viewports },
-            role,
-            (viewport, path) => {
-              const route = screens.includes(path)
-                ? path
-                : screens.find((route) => routeMatches(route, path));
-              if (route) covered[viewport].add(route);
-            },
-          );
+        for (const locale of Object.keys(messages)) {
+          for (const file of new Set(specs(locale))) {
+            assert(sources.has(file), `Missing Playwright spec ${file}`);
+            collectEvidence(
+              sources, file, { ...project, viewports }, role, locale, messages,
+              (viewport, { path, story }, locator) => {
+                if (story) {
+                  if (!locator) return;
+                  const match = matchControl(inventory.stories.get(story) ?? [], locator);
+                  if (match) for (const [screen, entries] of inventory.routes) {
+                    if (entries.includes(match)) controls[viewport].add(screen + " " + match.source);
+                  }
+                  return;
+                }
+                const route = screens.includes(path)
+                  ? path
+                  : screens.find((route) => routeMatches(route, path));
+                if (!route) return;
+                if (!locator) covered[viewport].add(route);
+                else {
+                  const match = matchControl(inventory.routes.get(route) ?? [], locator);
+                  if (match) controls[viewport].add(route + " " + match.source);
+                }
+              },
+            );
+          }
         }
       }
-      if (
-        role === visualGroups.role &&
-        !covered.desktop.size &&
-        !covered.phone.size
-      )
-        return [];
+      if (role === visualGroups.role && !Object.values(covered).some((routes) => routes.size)
+        && !Object.values(controls).some((entries) => entries.size)) return [];
       return Object.entries(covered).map(([viewport, routes]) => ({
         role,
         viewport,
         covered: [...routes].sort(),
         uncovered: screens.filter((screen) => !routes.has(screen)),
+        coveredControls: controls[viewport],
       }));
     },
   );
-  return { screens, rows };
+  return { screens, rows, controls: inventory.routes };
 }
 
 export function uiCoverageReport(root = projectRoot) {
@@ -420,14 +479,14 @@ export function uiCoverageReport(root = projectRoot) {
       encoding: "utf8",
     },
   ).split("\0");
-  const { screens, rows } = uiCoverage({
+  const { screens, rows, controls } = uiCoverage({
     files,
     read: (file) => readFileSync(resolve(root, file), "utf8"),
   });
   return [
     "## UI screen coverage (static)",
     "",
-    "Counts app page routes visited in Playwright test source. Query-string views, Storybook stories, controls and manual walks are outside this map. Rows describe test profiles; all use the full route inventory as denominator.",
+    "Counts app page routes visited in Playwright test source. Query-string views share their page route. Each profile uses the full route inventory.",
     "",
     "| Role | Viewport | Covered/total | Uncovered routes |",
     "| --- | --- | ---: | --- |",
@@ -436,7 +495,41 @@ export function uiCoverageReport(root = projectRoot) {
         `| ${role} | ${viewport} | ${covered.length}/${screens.length} | ${uncovered.map((route) => `\`${route}\``).join(", ") || "—"} |`,
     ),
     "",
+    ...controlReport(screens, rows, controls),
   ].join("\n");
+}
+
+function controlReport(screens, rows, inventory) {
+  const total = [...inventory.values()].reduce((sum, controls) => sum + controls.length, 0);
+  return [
+    "## UI control coverage (static)",
+    "",
+    "Controls are source declarations reachable from an app page or its layouts. Repeated records from one JSX declaration count once per route. The denominator includes conditional controls across roles, viewports and page states.",
+    "",
+    "A Playwright action counts when its locator identifies one control on a known route or Storybook story. Story actions count for the visual fixture profile when the story renders the same app control. Dynamic or ambiguous locators and manual walks supply no automated evidence.",
+    "",
+    "| Role | Viewport | Covered/total | " + screens.map((route) => `\`${route}\``).join(" | ") + " |",
+    "| --- | --- | ---: | " + screens.map(() => "---:").join(" | ") + " |",
+    ...rows.map(({ role, viewport, coveredControls }) => {
+      const cells = screens.map((route) => {
+        const controls = inventory.get(route) ?? [];
+        const covered = controls.filter(({ source }) => coveredControls.has(route + " " + source)).length;
+        return `${covered}/${controls.length}`;
+      });
+      return `| ${role} | ${viewport} | ${coveredControls.size}/${total} | ${cells.join(" | ")} |`;
+    }),
+    "",
+    "### Control inventory by route",
+    "",
+    "| Route | Control | Source | Automated test profiles |",
+    "| --- | --- | --- | --- |",
+    ...[...inventory].flatMap(([route, controls]) => controls.map(({ role, source }) => {
+      const profiles = rows.filter(({ coveredControls }) => coveredControls.has(route + " " + source))
+        .map(({ role, viewport }) => `${role}/${viewport}`);
+      return `| \`${route}\` | ${role} | \`${source}\` | ${profiles.join(", ") || "—"} |`;
+    })),
+    "",
+  ];
 }
 
 if (
