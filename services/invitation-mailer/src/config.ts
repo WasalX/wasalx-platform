@@ -35,10 +35,9 @@ export function loadInvitationMailerConfig(
     "INVITATION_EMAIL_PROVIDER_URL",
     production,
   );
-  const providerCaFile = environment.INVITATION_EMAIL_PROVIDER_CA_FILE;
-  if (providerCaFile !== undefined && (!isAbsolute(providerCaFile) || hasControlCharacter(providerCaFile))) {
-    throw new Error("INVITATION_EMAIL_PROVIDER_CA_FILE must be an absolute file path");
-  }
+  const providerCaFile = environment.INVITATION_EMAIL_PROVIDER_CA_FILE === undefined
+    ? undefined
+    : absoluteFilePath(environment.INVITATION_EMAIL_PROVIDER_CA_FILE, "INVITATION_EMAIL_PROVIDER_CA_FILE");
   const portalUrl = new URL(required(environment.PORTAL_PUBLIC_ORIGIN, "PORTAL_PUBLIC_ORIGIN"));
   if (
     !["http:", "https:"].includes(portalUrl.protocol) ||
@@ -198,6 +197,21 @@ function integer(raw: string | undefined, fallback: number, minimum: number, max
 
 function required(value: string | undefined, name: string) {
   if (!value) throw new Error(`${name} is required`);
+  return value;
+}
+
+function absoluteFilePath(value: string, name: string) {
+  if (
+    !value ||
+    value.length > 4_096 ||
+    !isAbsolute(value) ||
+    hasControlCharacter(value) ||
+    value.endsWith("/") ||
+    value.endsWith("\\") ||
+    value.split(/[\\/]/u).includes("..")
+  ) {
+    throw new Error(`${name} must be an absolute file path`);
+  }
   return value;
 }
 

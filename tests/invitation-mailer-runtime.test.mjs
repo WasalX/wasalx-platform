@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { rootCertificates } from "node:tls";
+import { prepareSmtpTestTls } from "../scripts/contracts/prepare-smtp-test-tls.mjs";
 import { fullEnvironmentCredentialNames, validateFullEnvironment } from "../scripts/release/preflight-full-env.mjs";
 
 import { canonicalEmail, loadInvitationMailerConfig } from "../services/invitation-mailer/dist/config.js";
@@ -99,7 +100,17 @@ test("mailer production configuration requires a live HTTPS or TLS-required SMTP
     INVITATION_EMAIL_PROVIDER_CA_FILE: path,
   });
   assert.equal(withCaFile("/fixture/ca.pem").providerCaFile, "/fixture/ca.pem");
-  for (const invalidPath of ["", "fixture/ca.pem"]) {
+  for (const invalidPath of [
+    "",
+    "fixture/ca.pem",
+    "/fixture/../ca.pem",
+    "/fixture/..",
+    "/fixture/ca.pem/",
+    "/fixture/ca.pem\\",
+    "/fixture/ca.pem\n",
+    "/fixture/ca.pem\0",
+    "/" + "a".repeat(4_096),
+  ]) {
     assert.throws(() => withCaFile(invalidPath), /INVITATION_EMAIL_PROVIDER_CA_FILE must be an absolute file path/u);
   }
   for (const providerUrl of [
@@ -527,6 +538,67 @@ test("SMTP rejects a missing or invalid CA before delivery and reloads it on eac
     assert.equal((await provider.send(input)).messageId, smtpInvitationMessage(input).messageId);
   }
   assert.deepEqual(offeredCertificates, rootCertificates.slice(0, 2));
+});
+
+test("SMTP CA loader rejects non-regular, oversized, non-CA leaf, and trailing-text files", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "invitation-smtp-reject-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await prepareSmtpTestTls(directory, "alpha-smtp");
+  const leafCert = await readFile(join(directory, "server.crt"), "utf8");
+  const validCa = await readFile(join(directory, "ca.crt"), "utf8");
+  const oversized = validCa.repeat(Math.ceil(66_000 / validCa.length));
+  assert.ok(Buffer.byteLength(oversized, "utf8") > 65_536);
+
+  const caFile = join(directory, "candidate-ca.pem");
+  const input = {
+    recipient: ["test-user-0155", "example.home.arpa"].join("@"),
+    sender: ["test-user-1318", "example.home.arpa"].join("@"),
+    templateId: "invite-v1",
+    acceptanceUrl: "https://portal.example.com/invitations/accept#token=opaque",
+    idempotencyKey: "invitation-job-2",
+    deliveryId,
+  };
+  let mailerCalls = 0;
+  const makeProvider = (path) => new SmtpTransactionalEmailProvider(
+    new URL("smtp://example.internal:587"),
+    "secret://platform/email/provider",
+    { resolve: async () => ({ apiKey: "smtp-secret-sentinel" }) },
+    input.sender,
+    {
+      caFile: path,
+      mailerFactory: () => {
+        mailerCalls += 1;
+        return {
+          verify: async () => {},
+          sendMail: async (message) => ({ accepted: [message.to], messageId: message.messageId }),
+          close: () => {},
+        };
+      },
+    },
+  );
+  const unavailable = (error) => error instanceof InvitationDeliveryError &&
+    error.code === "EMAIL_PROVIDER_SMTP_CA_UNAVAILABLE" && error.retryable;
+
+  // Non-regular file (directory)
+  const dirProvider = makeProvider(directory);
+  assert.deepEqual(await dirProvider.ready(), { ready: false, errorClass: "tls_ca_unavailable" });
+  await assert.rejects(() => dirProvider.send(input), unavailable);
+
+  // Oversized, non-CA leaf, and trailing non-PEM text
+  for (const badContent of [oversized, leafCert, `${validCa}\nextra-non-pem-sentinel`]) {
+    await writeFile(caFile, badContent);
+    const provider = makeProvider(caFile);
+    assert.deepEqual(await provider.ready(), { ready: false, errorClass: "tls_ca_unavailable" });
+    await assert.rejects(() => provider.send(input), unavailable);
+  }
+  assert.equal(mailerCalls, 0);
+
+  // Valid CA succeeds
+  await writeFile(caFile, validCa);
+  const okProvider = makeProvider(caFile);
+  assert.deepEqual(await okProvider.ready(), { ready: true });
+  assert.equal((await okProvider.send(input)).messageId, smtpInvitationMessage(input).messageId);
+  assert.equal(mailerCalls, 2);
 });
 
 const smtpReadinessFailures = [

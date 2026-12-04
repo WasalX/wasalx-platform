@@ -5,7 +5,8 @@ import {
   privateDecrypt,
   X509Certificate,
 } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { open } from "node:fs/promises";
 import { getSystemErrorMap } from "node:util";
 import nodemailer from "nodemailer";
 import { canonicalEmail } from "./config.js";
@@ -352,19 +353,37 @@ export async function smtpTransportOptions(endpoint: URL, username: string, pass
   };
 }
 
+const MAX_SMTP_CA_BYTES = 65_536;
+
 async function readSmtpCa(caFile: string) {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    const pem = await readFile(caFile, "utf8");
-    const certificatePattern = /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----/gu;
-    const certificates = pem.match(certificatePattern);
-    if (
-      certificates && !pem.replace(certificatePattern, "").trim() &&
-      certificates.every((certificate) => new X509Certificate(certificate).ca)
-    ) {
-      return pem;
+    handle = await open(caFile, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+    const stats = await handle.stat();
+    if (stats.isFile() && stats.size > 0 && stats.size <= MAX_SMTP_CA_BYTES) {
+      const buffer = Buffer.allocUnsafe(MAX_SMTP_CA_BYTES + 1);
+      let total = 0;
+      while (total < buffer.byteLength) {
+        const { bytesRead } = await handle.read(buffer, total, buffer.byteLength - total, null);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+      }
+      if (total > 0 && total <= MAX_SMTP_CA_BYTES) {
+        const pem = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, total));
+        const certificatePattern = /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----/gu;
+        const certificates = pem.match(certificatePattern);
+        if (
+          certificates && !pem.replace(certificatePattern, "").trim() &&
+          certificates.every((certificate) => new X509Certificate(certificate).ca)
+        ) {
+          return pem;
+        }
+      }
     }
   } catch {
     // File errors can include the mount path and parser errors can include input details.
+  } finally {
+    await handle?.close().catch(() => {});
   }
   throw new InvitationDeliveryError(SMTP_CA_UNAVAILABLE, true, "The SMTP CA file is unavailable or invalid.");
 }
