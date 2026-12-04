@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,42 +14,10 @@ import { parseEnv } from "node:util";
 import { oneShotServiceNames } from "../release/installer-stack.mjs";
 import {
   assertSandbox,
-  profiles,
-  render,
   verifySignIn,
   verifyStack,
 } from "./container-stack.mjs";
-
-const binary = process.env.WASALX_TEST_COMPOSE;
-const compose = (args) =>
-  execFileSync(binary ?? "docker", binary ? args : ["compose", ...args], {
-    encoding: "utf8",
-    timeout: 30_000,
-    maxBuffer: 8 * 1024 * 1024,
-  });
-const model = () =>
-  JSON.parse(
-    compose([
-      "-f",
-      "compose.yaml",
-      "-f",
-      "compose.full.yaml",
-      ...profiles.flatMap((profile) => ["--profile", profile]),
-      "config",
-      "--no-interpolate",
-      "--no-env-resolution",
-      "--format",
-      "json",
-    ]),
-  );
-
-function admitted() {
-  return render(model(), {
-    repository: process.cwd(),
-    catalog: JSON.parse(readFileSync("release/installer-images.json", "utf8")),
-    smoke: readFileSync("scripts/release/docker-smoke-http.mjs", "utf8"),
-  });
-}
+import { admitted, compose, model } from "./test-compose-model.mjs";
 
 test("the full DEV Compose model meets the receiving sandbox rules", () => {
   const result = admitted();
@@ -103,11 +77,68 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
   }
 });
 
+test("published DEV includes an isolated SMTP sink for the invitation mailer", () => {
+  const { model } = admitted();
+  const sink = model.services["alpha-smtp"];
+  assert.ok(sink, "DEV must include alpha-smtp");
+  assert.match(sink.image, /@sha256:[a-f0-9]{64}$/u);
+  assert.equal(sink.ports, undefined);
+  assert.deepEqual(Object.keys(sink.networks), ["invitation-smtp"]);
+  assert.equal(model.networks["invitation-smtp"].internal, true);
+  assert.deepEqual(
+    Object.keys(model.services)
+      .filter((name) =>
+        Object.hasOwn(model.services[name].networks ?? {}, "invitation-smtp"),
+      )
+      .sort(),
+    ["alpha-smtp", "invitation-mailer"],
+  );
+  assert.equal(sink.image, model.services["waha-gows"].image);
+  for (const mount of sink.volumes) {
+    assert.equal(mount.source, "dev-assets");
+    assert.equal(mount.read_only, true);
+  }
+  const mailer = model.services["invitation-mailer"];
+  const trust = model.services["invitation-smtp-trust"];
+  assert.match(
+    mailer.environment.INVITATION_EMAIL_PROVIDER_URL,
+    /^\$\{WASALX_FULL_INVITATION_EMAIL_PROVIDER_URL:\?/u,
+  );
+  assert.equal(
+    mailer.environment.INVITATION_EMAIL_FROM,
+    sink.environment.SMTP_USERNAME,
+  );
+  assert.match(
+    mailer.environment.INVITATION_EMAIL_TEMPLATE_ID,
+    /^\$\{WASALX_FULL_INVITATION_EMAIL_TEMPLATE_ID:\?/u,
+  );
+  assert.equal(
+    mailer.environment.WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST,
+    sink.environment.SMTP_RECIPIENTS,
+  );
+  assert.deepEqual(mailer.depends_on["alpha-smtp"], {
+    condition: "service_healthy",
+  });
+  assert.deepEqual(mailer.depends_on["invitation-smtp-trust"], {
+    condition: "service_completed_successfully",
+  });
+  assert.ok(trust.volumes[0]);
+  const trustMount = mailer.volumes.find(
+    (mount) => mount.source === "invitation-smtp-trust",
+  );
+  assert.deepEqual(trustMount, { ...trust.volumes[0], read_only: true });
+  assert.equal(
+    mailer.environment.NODE_EXTRA_CA_CERTS,
+    trustMount.target + "/ca.pem",
+  );
+});
+
 test("published DEV services declare limits and health checks", () => {
   const { model } = admitted(); // The renderer rejects missing memory limits.
   const oneShots = [
     "dev-assets",
     "full-qualification-seed",
+    "invitation-smtp-trust",
     "keycloak-bootstrap",
     "migrate",
     "minio-bootstrap",
@@ -192,6 +223,103 @@ test("one-shot liveness rejects a missing or dead PID 1", () => {
   }
 });
 
+test("Zammad scheduler health recognizes the Bundler process title", () => {
+  const [mode, command] = model().services["zammad-scheduler"].healthcheck.test;
+  assert.equal(mode, "CMD-SHELL");
+  const fromStdin = command
+    .replaceAll("$$", "$")
+    .replace(" /proc/[0-9]*/cmdline", "");
+  for (const [cmdline, expected] of [
+    ["script/background-worker.rb start\0", 0],
+    ["/opt/zammad/script/background-worker.rb start\0", 0],
+    ["ruby\0script/background-worker.rb\0start\0", 0],
+    ["ruby\0script/background-worker.rb.bak\0start\0", 1],
+    ["script/background-worker.rb start-other\0", 1],
+    ["/bin/bash\0/opt/zammad/bin/docker-entrypoint\0zammad-scheduler\0", 1],
+    [`/bin/sh\0-c\0${command}\0`, 1],
+  ]) {
+    const result = spawnSync("/bin/sh", ["-c", fromStdin], {
+      input: cmdline,
+      timeout: 1000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, JSON.stringify(cmdline));
+    if (expected === 1) {
+      assert.equal(
+        result.stderr.toString(),
+        "Zammad scheduler process not found\n",
+      );
+    }
+  }
+});
+
+test("nightly cleanup records the last failed health probe with redacted output", (t) => {
+  const temp = mkdtempSync(join(tmpdir(), "wasalx-nightly-health-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const work = join(temp, "wasalx-nightly");
+  mkdirSync(work);
+  writeFileSync(join(work, "full.env"), "");
+  writeFileSync(
+    join(temp, "docker"),
+    `#!/bin/sh
+case "$1" in
+  ps)
+    case " $* " in
+      *" --filter health=starting --filter health=unhealthy "*) echo fake-container-id ;;
+    esac ;;
+  inspect) printf '%s\\n' "$HEALTH_FIXTURE" ;;
+  compose) ;;
+  container) exit 1 ;;
+  *) exit 2 ;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  const health = (status, output) => ({
+    Status: status,
+    Log: [
+      { ExitCode: 1, Output: "older output" },
+      { ExitCode: 1, Output: output },
+    ],
+  });
+  const fixture = [
+    [
+      "zammad-scheduler",
+      health("unhealthy", "Zammad scheduler process not found\n"),
+    ],
+    ["portal", health("starting", "private probe output")],
+    ["minio", { Status: "starting", Log: [] }],
+    ["redis", health("healthy", "OK")],
+  ]
+    .map((row) => JSON.stringify(row))
+    .join("\n");
+  execFileSync("bash", ["scripts/release/installer-nightly.sh", "cleanup"], {
+    env: {
+      ...process.env,
+      PATH: `${temp}:${process.env.PATH}`,
+      GITHUB_ACTIONS: "true",
+      RUNNER_ENVIRONMENT: "github-hosted",
+      RUNNER_TEMP: temp,
+      HEALTH_FIXTURE: fixture,
+    },
+    timeout: 5_000,
+  });
+  const report = readFileSync(join(work, "diagnostics", "health.jsonl"), "utf8");
+  assert.deepEqual(report.trim().split("\n").map((line) => JSON.parse(line)), [
+    {
+      service: "zammad-scheduler",
+      health: "unhealthy",
+      lastProbe: { exit: 1, output: "Zammad scheduler process not found" },
+    },
+    {
+      service: "portal",
+      health: "starting",
+      lastProbe: { exit: 1, output: "[redacted]" },
+    },
+    { service: "minio", health: "starting", lastProbe: null },
+  ]);
+});
+
 test("shared Compose files require no DEV-only setting", () => {
   for (const file of ["compose.yaml", "compose.full.yaml"])
     assert.deepEqual(
@@ -207,54 +335,151 @@ const unknownWebhookRoute = {
   error: "Not Found",
 };
 
+function runProbe(args, preload, env = {}) {
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "data:text/javascript," + encodeURIComponent(preload), ...args],
+    { encoding: "utf8", env: { ...process.env, ...env }, timeout: 3000 },
+  );
+  assert.ifError(result.error);
+  return result;
+}
+
 test("the webhook preflight distinguishes the API response from proxy 404s", async (t) => {
   const [, ...args] = model().services["public-webhook-preflight"].command;
-  for (const [name, body, contentType, exitCode] of [
-    ["generic 404 text", "Not Found", "text/plain", 1],
+  for (const [name, status, body, contentType, exitCode, errorClass] of [
+    ["generic 404 text", 404, "synthetic response sentinel", "text/plain", 1],
     [
       "generic 404 JSON",
+      404,
       JSON.stringify({ ...unknownWebhookRoute, message: "Not Found" }),
       "application/json",
       1,
     ],
     [
       "application unknown route",
+      404,
       JSON.stringify(unknownWebhookRoute),
       "application/json",
       0,
     ],
+    ["edge unavailable", 530, "synthetic response sentinel", "text/plain", 1],
+    ["redirect refused", 302, null, "text/plain", 1, "redirect"],
   ]) {
     await t.test(name, () => {
       const preload = `
         globalThis.setTimeout = queueMicrotask;
         globalThis.fetch = async (url, { method, body, redirect }) => {
           if (url.href !== "https://webhook.example.test/webhooks/waha/" + "0".repeat(48) ||
-              method !== "POST" || body !== "{}" || redirect !== "error") {
+              method !== "POST" || body !== "{}" || !["error", "manual"].includes(redirect)) {
             throw new Error("Unexpected synthetic WAHA request");
           }
-          return new Response(${JSON.stringify(body)}, { status: 404, headers: {
+          if (${status} === 302 && redirect === "error") throw new TypeError("unexpected redirect");
+          return new Response(${JSON.stringify(body)}, { status: ${status}, headers: {
             "content-type": ${JSON.stringify(contentType)},
+            location: "https://redirect.example.test/sentinel",
           } });
         };
       `;
-      const result = spawnSync(
-        process.execPath,
-        [
-          "--import",
-          "data:text/javascript," + encodeURIComponent(preload),
-          ...args,
-        ],
-        {
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            PUBLIC_WEBHOOK_BASE_URL: "https://webhook.example.test",
-          },
-          timeout: 3000,
-        },
-      );
-      assert.ifError(result.error);
+      const result = runProbe(args, preload, {
+        PUBLIC_WEBHOOK_BASE_URL: "https://webhook.example.test",
+      });
       assert.equal(result.status, exitCode, result.stderr);
+      const output = result.stdout + result.stderr;
+      const attempts = output.trim().split("\n");
+      assert.equal(attempts.length, exitCode === 0 ? 1 : 6, output);
+      for (const [index, line] of attempts.entries()) {
+        assert.deepEqual(JSON.parse(line), {
+          attempt: index + 1,
+          status,
+          bodyMatched: exitCode === 0,
+          ...(errorClass && { errorClass }),
+        });
+      }
+      assert.doesNotMatch(output, /example\.test|sentinel/u);
+    });
+  }
+});
+
+test("the webhook preflight reports redacted transport failures", () => {
+  const [, ...args] = model().services["public-webhook-preflight"].command;
+  const preload = `
+    globalThis.setTimeout = queueMicrotask;
+    const codes = ["ENOTFOUND", "CERT_HAS_EXPIRED", "ECONNREFUSED",
+      "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "PRIVATE_SENTINEL"];
+    globalThis.fetch = async () => {
+      throw new TypeError("https://webhook.example.test/private-sentinel", {
+        cause: Object.assign(new Error("private-sentinel"), { code: codes.shift() }),
+      });
+    };
+  `;
+  const result = runProbe(args, preload, {
+    PUBLIC_WEBHOOK_BASE_URL: "https://webhook.example.test",
+  });
+  assert.equal(result.status, 1);
+  assert.deepEqual(
+    result.stderr.trim().split("\n").map((line) => JSON.parse(line)),
+    ["dns", "tls", "connect", "timeout", "connect", "transport"].map(
+      (errorClass, index) => ({ attempt: index + 1, errorClass }),
+    ),
+  );
+  assert.equal(result.stdout, "");
+});
+
+test("the invitation mailer health check names failed readiness stages and fixed SMTP classes", async (t) => {
+  const [mode, node, ...args] = model().services["invitation-mailer"].healthcheck.test;
+  assert.equal(mode, "CMD");
+  assert.equal(node, "node");
+  const localArgs = args.map((arg) =>
+    arg === "/app/healthcheck.mjs" ? "services/invitation-mailer/healthcheck.mjs" : arg,
+  );
+  for (const [name, fixture, exitCode, diagnostic] of [
+    ["ready", "new Response('{}')", 0, ""],
+    [
+      "multiple failed stages",
+      `Response.json({ database: true, secretSidecar: false, deliverySecrets: true,
+        providerConnection: false, polling: false, private: "private-sentinel" }, { status: 503 })`,
+      1,
+      "Invitation mailer readiness HTTP 503, failed stages: secretSidecar, providerConnection, polling",
+    ],
+    [
+      "SMTP authentication refused",
+      `Response.json({ database: true, secretSidecar: true, deliverySecrets: true,
+        providerConnection: false, providerConnectionError: "auth_refused", polling: true,
+        message: "private-sentinel" }, { status: 503 })`,
+      1,
+      "Invitation mailer readiness HTTP 503, failed stages: providerConnection, provider error: auth_refused",
+    ],
+    [
+      "untrusted SMTP diagnostic",
+      `Response.json({ providerConnection: false, providerConnectionError: "private-sentinel" }, { status: 503 })`,
+      1,
+      "Invitation mailer readiness HTTP 503, failed stages: providerConnection",
+    ],
+    [
+      "malformed readiness response",
+      `new Response("private-sentinel", { status: 503 })`,
+      1,
+      "Invitation mailer readiness HTTP 503, failed stages: unknown",
+    ],
+    [
+      "unreachable endpoint",
+      `Promise.reject(new Error("private-sentinel"))`,
+      1,
+      "Invitation mailer readiness request failed",
+    ],
+  ]) {
+    await t.test(name, () => {
+      const preload = `
+        globalThis.fetch = async (url) => {
+          if (String(url) !== "http://127.0.0.1:8085/readyz") throw new Error("wrong probe URL");
+          return ${fixture};
+        };
+      `;
+      const result = runProbe(localArgs, preload, { PORT: "8085" });
+      assert.equal(result.status, exitCode);
+      assert.equal(result.stderr.trim(), diagnostic);
+      assert.equal(result.stdout, "");
     });
   }
 });

@@ -2,6 +2,10 @@ name: Zammad compatibility
 
 on:
   workflow_call:
+    inputs:
+      pr-slots:
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -19,10 +23,14 @@ jobs:
     name: Zammad compatibility (${{ matrix.part }})
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         part: [browser, native]
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots)[matrix.part]) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 31
+    timeout-minutes: 39
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,7 +55,14 @@ jobs:
         run: pnpm run zammad:fetch
       - name: Install Chromium system dependencies
         if: matrix.part == 'browser'
-        run: pnpm exec playwright install-deps chromium
+        timeout-minutes: 7
+        run: |
+          sudo tee /etc/apt/apt.conf.d/99playwright-downloads >/dev/null <<'APT'
+          Acquire::http::Timeout "30";
+          Acquire::https::Timeout "30";
+          Acquire::Retries "3";
+          APT
+          pnpm exec playwright install-deps chromium
       - if: matrix.part == 'browser'
         uses: ./.github/actions/ci-chromium
         with:
@@ -86,8 +101,11 @@ jobs:
           retention-days: 7
 
   source-checks:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots).source) || format('non-pr-zammad-source-checks-{0}', github.run_id) }}
+      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
       - *checkout
       - *node
@@ -98,6 +116,8 @@ jobs:
       - *fetch-addon
       - name: Install pinned sidebar harness dependencies
         working-directory: .zammad-addon/tests/zammad-sidebar-component
-        run: pnpm install --frozen-lockfile
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null
+          COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile
       - name: Test the mounted Zammad sidebar
         run: node --test tests/zammad-sidebar-component-harness.test.mjs

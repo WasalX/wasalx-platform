@@ -71,6 +71,7 @@ import { verifyNativeRouting } from "../tests/native-routing-postgres.mjs";
 import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
+import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
 
 const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
@@ -6122,6 +6123,10 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
   // Each suite owns its fixture tenant; collect independent failures before rejecting the wave.
   // Runtime registry inputs remain synthetic, never installed-image or live financial proof.
   for(const [name,verify] of [
+    ["operatorUuidReplay",()=>verifyOperatorUuidReplays(adminUrl,{
+      PROVISIONING_DATABASE_URL:provisioningUrl.toString(),SUPPORT_ACCESS_DATABASE_URL:supportUrl.toString(),
+      PLATFORM_OPERATIONS_DATABASE_URL:platformOperationsUrl.toString(),
+    })],
     ["metaDeletion",()=>verifyMetaDeletionPostgres(adminUrl,appUrl,connectorWorkerConfig,platformOperationsUrl.toString(),cleanupUrl.toString())],
     ["metaPricingObservations",()=>verifyMetaPricingReceipts(adminUrl,connectorWorkerConfig,appUrl)],
     ["metaPublicTariffAcceptance",()=>verifyMetaPublicTariffAcceptance(metaCostOptions)],
