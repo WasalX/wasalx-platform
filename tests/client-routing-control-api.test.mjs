@@ -13,11 +13,14 @@ const definition={schemaVersion:1,name:"Client routing",supportGroupIds:["2"],fa
 ],clients:[{id:"acme",name:"Acme",routeSourceId:"manual",zammadGroupId:"2",matchers:[{kind:"DOMAIN",sourceId:"manual",value:"acme.example"}]}]};
 
 test("routing catalog uses bounded keyset summaries and loads definitions by tenant-scoped ID",async()=>{
-  const rows=[3,2,1].map(version=>({id:`52000000-0000-4000-8000-00000000000${version}`,version,state:"DRAFT",revision:1,snapshot_sha256:"a".repeat(64)}));
+  const rows=[3,2,1].map(version=>({id:`52000000-0000-4000-8000-00000000000${version}`,version,state:"DRAFT",revision:"1",snapshot_sha256:"a".repeat(64)}));
   const calls=[];const service=new BotFlowsService({rows:async(_tenant,sql,values)=>{calls.push({sql,values});return sql.includes("definition")?[{...rows[0],definition}]:rows}});
   const page=await service.routingCatalog(principal,{limit:"2"});assert.equal(page.items.length,2);assert.ok(page.next_cursor);assert.equal("definition" in page.items[0],false);
   await service.routingCatalog(principal,{limit:"2",cursor:page.next_cursor});assert.equal(calls.at(-1).values[3],3);
-  assert.deepEqual((await service.routingDetail(principal,rows[0].id)).definition,definition);
+  assert.deepEqual(page.items.map(row => row.revision), [1, 1]);
+  const detail = await service.routingDetail(principal, rows[0].id);
+  assert.equal(detail.revision, 1);
+  assert.deepEqual(detail.definition, definition);
   await assert.rejects(()=>service.routingCatalog({...principal,tenantId:"20000000-0000-4000-8000-000000000002"},{limit:"2",cursor:page.next_cursor}),/Catalog cursor is invalid/);
 });
 
@@ -169,15 +172,16 @@ test("external routing create and activation require recent MFA before mutation"
 
 test("keeps read-only external routing definitions parseable without exposing secrets",async()=>{
   const external={...definition,sources:[...definition.sources,{id:"notion",name:"Notion",kind:"NOTION",syncMode:"WEBHOOK",secretReference:`secret://tenants/${tenantId}/routing/notion`,endpointUrl:"https://api.notion.com/v1/data_sources/d9824bdc-8445-4327-be8b-5b47500af6ce/query",fieldMapping:{}},{id:"crm",name:"CRM",kind:"HTTP_JSON",syncMode:"WEBHOOK",secretReference:`secret://tenants/${tenantId}/routing/crm`,endpointUrl:"https://crm.example/routes?tenant=northstar",fieldMapping:{}}]};
-  const service=new BotFlowsService({rows:async()=>[{definition:external}]},null,null);
+  const service=new BotFlowsService({rows:async()=>[{id:"52000000-0000-4000-8000-000000000001",revision:"2",definition:external}]},null,null);
   const {items:[row]}=await service.listRouting({...principal,role:"auditor"});
+  assert.equal(row.revision, 2);
   assert.equal(row.definition.sources[1].secretReference,"secret://redacted/routing/configured");
   assert.equal(row.definition.sources[2].endpointUrl,"https://crm.example/routes");
   assert.equal((await service.listRouting(principal)).items[0].definition.sources[2].endpointUrl,"https://crm.example/routes?tenant=northstar");
   assert.equal(JSON.stringify(row).includes(tenantId),false);
 });
 
-test("lists connector health without secrets and exposes enabled webhook routes only to administrators",async()=>{const row={source_id:"notion",kind:"NOTION",sync_mode:"HYBRID",state:"ACTIVE",snapshot_revision:2,secret_reference:`secret://tenants/${tenantId}/routing/notion`};const database={rows:async()=>[row]};const secrets={routingRouteToken:async()=>"r".repeat(43)};const ownerService=new BotFlowsService(database,null,null,secrets,{externalConnectorsEnabled:true});const [owner]=await ownerService.listRoutingSources(principal);assert.equal(owner.secret_reference,undefined);assert.equal(owner.webhook_path,`/webhooks/routing/${"r".repeat(43)}`);const [auditor]=await ownerService.listRoutingSources({...principal,role:"auditor"});assert.equal(auditor.secret_reference,undefined);assert.equal(auditor.webhook_path,null);const disabled=new BotFlowsService(database,null,null,{routingRouteToken:async()=>assert.fail("route token must remain hidden")});const [closed]=await disabled.listRoutingSources(principal);assert.equal(closed.webhook_path,null)});
+test("lists connector health without secrets and exposes enabled webhook routes only to administrators",async()=>{const row={source_id:"notion",kind:"NOTION",sync_mode:"HYBRID",state:"ACTIVE",snapshot_revision:"2",secret_reference:`secret://tenants/${tenantId}/routing/notion`};const database={rows:async()=>[row]};const secrets={routingRouteToken:async()=>"r".repeat(43)};const ownerService=new BotFlowsService(database,null,null,secrets,{externalConnectorsEnabled:true});const [owner]=await ownerService.listRoutingSources(principal);assert.equal(owner.secret_reference,undefined);assert.equal(owner.snapshot_revision,2);assert.equal(owner.webhook_path,`/webhooks/routing/${"r".repeat(43)}`);const [auditor]=await ownerService.listRoutingSources({...principal,role:"auditor"});assert.equal(auditor.secret_reference,undefined);assert.equal(auditor.webhook_path,null);const disabled=new BotFlowsService(database,null,null,{routingRouteToken:async()=>assert.fail("route token must remain hidden")});const [closed]=await disabled.listRoutingSources(principal);assert.equal(closed.webhook_path,null)});
 
 test("lists every data-service health state while exposing only usable bindings to administrators",async()=>{
   const secret=(id)=>`secret://tenants/${tenantId}/routing/integrations/${id}`;
@@ -302,17 +306,59 @@ test("a CONNECTING credential replay repairs the durable stage at the same secre
   assert.equal(result.integrationId,integrationId);assert.equal(result.bindingReference,reference);assert.equal(result.duplicate,true);assert.equal(writes,1);
 });
 
+test("rotates a routing credential using the revision returned by the integration list", async (t) => {
+  const now = Date.parse(admittedAt);
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const operator = { ...principal, authenticatedAt: Math.floor(now / 1000) };
+  const integrationId = "87000000-0000-4000-8000-000000000025";
+  const replacementId = "87000000-0000-4000-8000-000000000026";
+  const reference = `secret://tenants/${tenantId}/routing/integrations/${replacementId}`;
+  const listed = { id: integrationId, provider: "HTTP_JSON", display_name: "Directory", auth_scheme: "HMAC", state: "CONNECTED", revision: "3" };
+  const replacement = { integration_id: replacementId, provider: listed.provider, display_name: listed.display_name, auth_scheme: listed.auth_scheme, secret_reference: reference, revision: "4" };
+  const client = { query: async (sql, values) => {
+    if (sql.includes("SELECT privileged_reauth_minutes")) return { rows: [{ privileged_reauth_minutes: 15 }] };
+    if (sql.includes("begin_client_routing_credential")) {
+      assert.deepEqual(values.slice(4, 6), [integrationId, 3]);
+      return { rows: [{ ...replacement, state: "CONNECTING", duplicate: false }] };
+    }
+    if (sql.startsWith("SELECT state FROM ")) return { rows: [{ state: "CONNECTING" }] };
+    if (sql.includes("complete_client_routing_credential")) return { rows: [{ ...replacement, changed: true }] };
+    if (sql.includes("INSERT INTO audit_events")) return { rows: [] };
+    throw new Error(`Unexpected query: ${sql}`);
+  } };
+  const database = { rows: async () => [listed], withTenant: async (_tenant, operation) => operation(client) };
+  const credential = "replacement-signing-key-value";
+  const stored = [];
+  const secrets = { storeRoutingCredential: async (binding, value) => stored.push({ binding, value }) };
+  const service = new BotFlowsService(database, null, null, undefined, { externalConnectorsEnabled: true }, secrets);
+  const { items: [integration] } = await Response.json(await service.listRoutingIntegrations(operator)).json();
+  const rotated = await service.storeRoutingCredential(operator, "rotate-request", "request", {
+    integrationId: integration.id,
+    expectedRevision: integration.revision,
+    provider: integration.provider,
+    displayName: integration.display_name,
+    authScheme: integration.auth_scheme,
+    credential,
+  });
+  assert.equal(rotated.integrationId, replacementId);
+  assert.equal(rotated.revision, 4);
+  assert.deepEqual(stored, [{ binding: reference, value: { hmacKey: credential } }]);
+});
+
 test("tests a connected credential only through its revision-fenced active routing source",async()=>{
   const integrationId="87000000-0000-4000-8000-000000000021";let wakeups=0;const audits=[];const client={query:async(sql,values=[])=>{
     if(sql.includes("pg_advisory_xact_lock"))return{rows:[]};
     if(sql.includes("FROM bot_flow_operations"))return{rows:[]};
-    if(sql.includes("request_client_routing_source_sync"))return{rows:[{job_id:"89000000-0000-4000-8000-000000000001",snapshot_revision:4,duplicate:false}]};
+    if(sql.includes("request_client_routing_source_sync")){assert.deepEqual(values.slice(0,2),["crm",4]);return{rows:[{job_id:"89000000-0000-4000-8000-000000000001",snapshot_revision:"4",duplicate:false}]}}
     if(sql.includes("INSERT INTO audit_events")){audits.push(values);return{rows:[]}};
     if(sql.includes("INSERT INTO bot_flow_operations"))return{rows:[]};
     throw new Error(`Unexpected query: ${sql}`);
-  }};const database={rows:async()=>[{provider:"HTTP_JSON",state:"CONNECTED",revision:3,source_id:"crm",snapshot_revision:4}],withTenant:async(_tenant,operation)=>operation(client)};
+  }};
+  const row = { id: integrationId, provider: "HTTP_JSON", state: "CONNECTED", revision: "3", source_id: "crm", snapshot_revision: "4" };
+  const database = { rows: async () => [row], withTenant: async (_tenant, operation) => operation(client) };
   const service=new BotFlowsService(database,{wakeRouting:async()=>{wakeups++}},null,undefined,{externalConnectorsEnabled:true});
-  const result=await service.testRoutingCredential(principal,integrationId,"test-request","request",{expectedRevision:3});
+  const { items: [integration] } = await Response.json(await service.listRoutingIntegrations(principal)).json();
+  const result = await service.testRoutingCredential(principal, integration.id, "test-request", "request", { expectedRevision: integration.revision });
   assert.equal(result.integrationId,integrationId);assert.equal(result.sourceId,"crm");assert.equal(result.snapshotRevision,4);assert.equal(wakeups,1);assert.match(JSON.stringify(audits),/client_routing\.sync_requested/u);
   const unbound=new BotFlowsService({rows:async()=>[{provider:"ZOHO",state:"CONNECTED",revision:2,source_id:null,snapshot_revision:null}]},null,null,undefined,{externalConnectorsEnabled:true});
   await assert.rejects(()=>unbound.testRoutingCredential(principal,integrationId,"test-request","request",{expectedRevision:2}),/active routing version/);
@@ -695,7 +741,7 @@ test("portal routing routes are permissioned, idempotent, and no-store",async()=
   assert.match(integrations,/bot:read/);assert.match(integrations,/private, no-store/);
   assert.match(integrationStart,/bot:write/);assert.match(integrationStart,/private, no-store/);
   assert.match(credential,/bot:write/);assert.match(credential,/idempotency-key/);assert.match(credential,/private, no-store/);
-  assert.match(credentialTest,/bot:write/);assert.match(credentialTest,/idempotency-key/);assert.match(credentialTest,/private, no-store/);
+  assert.match(credentialTest,/bot:write/);assert.match(credentialTest,/idempotency-key/);assert.match(credentialTest,/private, no-store/);assert.match(credentialTest,/status:202/);
   assert.match(qualifications,/bot:read/);assert.match(qualifications,/private, no-store/);
   assert.match(qualify,/bot:write/);assert.match(qualify,/idempotency-key/);assert.match(qualify,/private, no-store/);
   assert.match(editor,/externalConnectorsEnabled[\s\S]*<option value="NOTION">/);assert.match(editor,/routing\.errors\.externalDisabled/);assert.match(messages,/Data source connections are not enabled for this workspace/);

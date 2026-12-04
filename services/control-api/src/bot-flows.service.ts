@@ -461,8 +461,8 @@ export class BotFlowsService {
         (SELECT version,id FROM client_routing_versions WHERE tenant_id=$1 AND id=$2::uuid))
       ORDER BY version DESC,id DESC LIMIT $3`,[principal.tenantId,cursor,limit+1]);
     const page = takeListPage(rows, limit, row => row.id);
-    const items = principal.role==="tenant_owner"||principal.role==="tenant_admin" ? page.items
-      : page.items.map(row=>({...row,definition:redactRoutingSecrets(row.definition)}));
+    const canConfigure=principal.role==="tenant_owner"||principal.role==="tenant_admin";
+    const items = page.items.map(row=>({...row,revision:Number(row.revision),definition:canConfigure?row.definition:redactRoutingSecrets(row.definition)}));
     return { items, next_cursor: page.next_cursor };
   }
 
@@ -472,12 +472,15 @@ export class BotFlowsService {
       created_at,activated_at,retired_at FROM client_routing_versions WHERE tenant_id=$1
         AND ($2::integer IS NULL OR version<$2 OR (version=$2 AND id<$3::uuid))
       ORDER BY version DESC,id DESC LIMIT $4`,[principal.tenantId,cursor?Number(cursor.sort):null,cursor?.id??null,limit+1]);
-    return catalogPage(rows,limit,principal.tenantId,"ROUTING",row=>String(row.version),row=>String(row.id));
+    const page = catalogPage(rows,limit,principal.tenantId,"ROUTING",row=>String(row.version),row=>String(row.id));
+    return {...page,items:page.items.map(row=>({...row,revision:Number(row.revision)}))};
   }
 
   async routingDetail(principal:Principal,idValue:string){const id=uuid(idValue,"Client routing version ID");const row=(await this.database.rows<Record<string,unknown>>(principal.tenantId,`SELECT id,version,state,revision,definition,snapshot_sha256,
       created_at,activated_at,retired_at FROM client_routing_versions WHERE tenant_id=$1 AND id=$2`,[principal.tenantId,id]))[0];
-    if(!row)throw new NotFoundException("Client routing version was not found");return principal.role==="tenant_owner"||principal.role==="tenant_admin"?row:{...row,definition:redactRoutingSecrets(row.definition)};
+    if(!row)throw new NotFoundException("Client routing version was not found");
+    const canConfigure=principal.role==="tenant_owner"||principal.role==="tenant_admin";
+    return {...row,revision:Number(row.revision),definition:canConfigure?row.definition:redactRoutingSecrets(row.definition)};
   }
 
   routingCapabilities(){return{externalConnectorsEnabled:this.routingConnectors?.externalConnectorsEnabled===true,notionOAuthEnabled:this.routingConnectors?.notionOAuthEnabled===true}}
@@ -517,7 +520,7 @@ export class BotFlowsService {
       const integration={...row};
       delete integration.secret_reference;
       delete integration.external_account_id;
-      return{...integration,binding_reference:bindingReference};
+      return{...integration,revision:Number(integration.revision),binding_reference:bindingReference};
     });
     return { items, next_cursor: page.next_cursor };
   }
@@ -767,7 +770,13 @@ export class BotFlowsService {
       WHERE item.tenant_id=source.tenant_id AND item.source_state_id=source.id
         AND (item.trigger_kind<>'SCHEDULED' OR item.available_at<=now()) ORDER BY item.created_at DESC LIMIT 1) job ON true
     WHERE source.tenant_id=$1 AND source.state<>'RETIRED' ORDER BY source.source_id`,[principal.tenantId]);const canConfigure=principal.role==="tenant_owner"||principal.role==="tenant_admin";
-    return Promise.all(rows.map(async row=>{let webhook_path:string|null=null;if(canConfigure&&this.routingConnectors?.externalConnectorsEnabled===true&&(row.sync_mode==="WEBHOOK"||row.sync_mode==="HYBRID")&&this.webhookSecrets)try{webhook_path=`/webhooks/routing/${await this.webhookSecrets.routingRouteToken(row.secret_reference,principal.tenantId,row.source_id)}`}catch{webhook_path=null}return Object.fromEntries([...Object.entries(row).filter(([key])=>key!=="secret_reference"),["webhook_path",webhook_path]])}))
+    return Promise.all(rows.map(async ({secret_reference:secretReference,...source})=>{
+      let webhook_path:string|null=null;
+      if(canConfigure&&this.routingConnectors?.externalConnectorsEnabled===true&&(source.sync_mode==="WEBHOOK"||source.sync_mode==="HYBRID")&&this.webhookSecrets)try{
+        webhook_path=`/webhooks/routing/${await this.webhookSecrets.routingRouteToken(secretReference,principal.tenantId,source.source_id)}`;
+      }catch{webhook_path=null}
+      return {...source,snapshot_revision:Number(source.snapshot_revision),webhook_path};
+    }));
   }
 
   async syncRoutingSource(principal:Principal,sourceId:string,idempotencyKey:string,requestId:string,body:unknown){
