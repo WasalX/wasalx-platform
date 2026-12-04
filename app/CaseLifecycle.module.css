@@ -55,7 +55,7 @@
 .toolbar input,
 .toolbar select {
   width: 100%;
-  height: 34px;
+  block-size: var(--wx-control-height);
   border: 1px solid var(--border);
   border-radius: var(--wx-radius-control);
   background: var(--surface);

@@ -34,7 +34,7 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (request.method === "GET" && request.url === "/readyz") {
-    const [database, secretSidecar, deliverySecrets, providerConnection] = await Promise.all([
+    const [database, secretSidecar, deliverySecrets, providerReadiness] = await Promise.all([
       store.ready(),
       secrets.ready(),
       invitationDeliverySecretsReady({
@@ -44,6 +44,7 @@ const server = createServer(async (request, response) => {
       }),
       provider.ready(),
     ]);
+    const { ready: providerConnection, errorClass: providerConnectionError } = providerReadiness;
     const pollHealthy = lastSuccessfulPollAt > 0 &&
       Date.now() - lastSuccessfulPollAt <= Math.max(30_000, config.pollIntervalMs * 5);
     const ready = !stopping && database && secretSidecar && deliverySecrets && providerConnection && pollHealthy;
@@ -63,6 +64,7 @@ const server = createServer(async (request, response) => {
       secretSidecar,
       deliverySecrets,
       providerConnection,
+      providerConnectionError,
       polling: pollHealthy,
     }));
     return;
