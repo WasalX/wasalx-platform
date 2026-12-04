@@ -402,7 +402,7 @@ jobs:
       - name: Test sealed dev host entries
         run: python3 -I -B scripts/dev-install/test_native_host.py
       - name: dev-install-dryrun
-        run: python3 -I -B scripts/dev-install/test_dryrun.py --container
+        run: &test-dev-dryrun python3 -I -B scripts/dev-install/test_dryrun.py --container
 
   typescript-comparison:
     needs: changes
@@ -890,6 +890,30 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  installer-integration:
+    needs: changes
+    if: >-
+      ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' ||
+      needs.changes.result != 'success' || needs.changes.outputs.integration != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - *integration-checkout
+      - *integration-node
+      - name: Test disk proof and lease inputs
+        if: github.event_name != 'pull_request'
+        run: *test-frozen-disk
+      - name: dev-install-dryrun
+        if: github.event_name != 'pull_request'
+        run: *test-dev-dryrun
+      - name: Test container DEV install and recovery
+        if: github.event_name != 'pull_request'
+        run: *test-container-install
+      - name: Test native installer preimage capture
+        run: >-
+          node --experimental-strip-types --import ./tests/helpers/operator-input-fixtures.mjs --test --test-concurrency=1
+          tests/installer-preimage.test.mjs
+
   portal-integration:
     needs: [changes, portal-browser-build]
     if: >-
@@ -906,22 +930,8 @@ jobs:
         suite: [tenant, platform]
     steps:
       - *integration-checkout
-      - name: Test disk proof and lease inputs
-        if: &portal-installer-checks matrix.suite == 'platform' && github.event_name != 'pull_request'
-        run: *test-frozen-disk
-      - name: dev-install-dryrun
-        if: *portal-installer-checks
-        run: python3 -I -B scripts/dev-install/test_dryrun.py --container
       - *integration-node
-      - name: Test container DEV install and recovery
-        if: *portal-installer-checks
-        run: *test-container-install
       - *integration-pnpm
-      - name: Test native installer preimage capture
-        if: matrix.suite == 'platform'
-        run: >-
-          node --experimental-strip-types --import ./tests/helpers/operator-input-fixtures.mjs --test --test-concurrency=1
-          tests/installer-preimage.test.mjs
       - *integration-build
       - &download-portal-browser
         name: Download portal browser artifact
@@ -1291,7 +1301,7 @@ jobs:
 
   ci-gate:
     if: always() && github.event_name != 'push'
-    needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, installer-portal, integration, portal-integration, application-e2e, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility]
+    needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, installer-portal, integration, installer-integration, portal-integration, application-e2e, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
@@ -1316,6 +1326,7 @@ jobs:
           INTEGRATION_NEEDED: ${{ needs.changes.outputs.integration }}
           INTEGRATION: ${{ needs.integration.result }}
           PORTAL_INTEGRATION: ${{ needs.portal-integration.result }}
+          INSTALLER_INTEGRATION: ${{ needs.installer-integration.result }}
           APPLICATION_NEEDED: ${{ needs.changes.outputs.application-e2e }}
           APPLICATION_E2E: ${{ needs.application-e2e.result }}
           PLATFORM_OPERATOR_E2E: ${{ needs.platform-operator-e2e.result }}
@@ -1355,7 +1366,7 @@ jobs:
           if [[ "$EVENT" == workflow_dispatch ]]; then
             test "$CHANGES:$CHECKS:$REVIEW:$IMAGES:$DEV_INSTALL:$INSTALLER_PORTAL" = skipped:skipped:skipped:skipped:skipped:skipped || exit 1
             test "$FULL_UNIT" = success || exit 1
-            test "$INTEGRATION:$PORTAL_INTEGRATION:$INTEGRATION_COVERAGE" = success:success:success || exit 1
+            test "$INTEGRATION:$PORTAL_INTEGRATION:$INSTALLER_INTEGRATION:$INTEGRATION_COVERAGE" = success:success:success:success || exit 1
             test "$INFRA" = skipped || exit 1
             echo "Event $EVENT ran both full unit shards. Infrastructure validation: $INFRA (skipped on manual dispatch)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -1372,8 +1383,8 @@ jobs:
           if [[ "$EVENT" == pull_request ]]; then
             echo 'See PR image results for image build outcomes.' >> "$GITHUB_STEP_SUMMARY"
           fi
-          case "$EVENT:$INTEGRATION_NEEDED:$INTEGRATION:$PORTAL_INTEGRATION:$INTEGRATION_COVERAGE" in
-            pull_request:false:skipped:skipped:skipped|pull_request:*:success:success:success|merge_group:*:success:success:success) ;;
+          case "$EVENT:$INTEGRATION_NEEDED:$INTEGRATION:$PORTAL_INTEGRATION:$INSTALLER_INTEGRATION:$INTEGRATION_COVERAGE" in
+            pull_request:false:skipped:skipped:skipped:skipped|pull_request:*:success:success:success:success|merge_group:*:success:success:success:success) ;;
             *) exit 1 ;;
           esac
           case "$EVENT:$DEV_INSTALL_NEEDED:$DEV_INSTALL" in

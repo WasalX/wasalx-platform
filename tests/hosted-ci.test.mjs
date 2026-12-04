@@ -369,8 +369,23 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     }
     return p95;
   };
-  const checkRunRange = ({ first_run: first, last_run: last, runs }, id) => {
+  const checkRunRange = ({ first_run: first, last_run: last, runs, measured_at: measuredAt, samples }, id) => {
     assert(Number.isSafeInteger(first) && Number.isSafeInteger(last) && first < last, id);
+    if (measuredAt) {
+      assert.match(measuredAt, /^\d{4}-\d{2}-\d{2}$/u, id);
+      assert(measuredAt >= timing.measured_at, id);
+      assert.equal(samples?.length, runs, id);
+      const runIds = new Set();
+      for (const { run, job, seconds } of samples) {
+        assert(Number.isSafeInteger(run) && run >= first && run <= last, id);
+        assert(Number.isSafeInteger(job) && job > 0 && Number.isSafeInteger(seconds) && seconds > 0, id);
+        runIds.add(run);
+      }
+      assert.equal(runIds.size, runs, id);
+      assert.equal(Math.min(...runIds), first, id);
+      assert.equal(Math.max(...runIds), last, id);
+      return;
+    }
     assert(first >= timing.first_run && last <= timing.last_run, id);
     assert(runs <= timing.runs, id);
   };
@@ -1390,7 +1405,7 @@ test("local Docker smoke stages configurator inputs from the working tree", asyn
 test("CI gates integration and infrastructure and isolates the signed portal suites", async () => {
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const { integration, "integration-coverage": coverage, "portal-integration": portal,
-    "ci-gate": gate, "dev-install-dryrun": dryrun } = jobs;
+    "installer-integration": installer, "ci-gate": gate, "dev-install-dryrun": dryrun } = jobs;
   assert(Object.hasOwn(on, "workflow_dispatch"));
   assert(Object.hasOwn(on, "merge_group"));
   assert.deepEqual(on.push.branches, ["main"]);
@@ -1400,7 +1415,6 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
   assert.match(portal.if, /needs\.changes\.outputs\.integration != 'false'/u);
   assert.deepEqual(portal.strategy, { "fail-fast": false, matrix: { suite: ["tenant", "platform"] } });
-  assert.equal(portal["timeout-minutes"], 5);
   assert.equal(portal["continue-on-error"], undefined);
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, { "fail-fast": false, matrix: { shard: [1, 2, 3, 4] } });
@@ -1422,12 +1436,22 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert(jobs.checks.steps.indexOf(devPreflightSteps[0]) < jobs.checks.steps.indexOf(shardStep));
   const dryrunFile = "scripts/dev-install/test_dryrun.py";
   const platformOnly = "matrix.suite == 'platform'";
-  const portalInstaller = portal.steps.find(step => step.name === "dev-install-dryrun");
-  assert(runsFile(portalInstaller?.run ?? "", dryrunFile, "--container"));
+  assert.equal(installer.needs, "changes");
+  assert.equal(installer.if, "${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.integration != 'false') }}");
   for (const name of ["Test disk proof and lease inputs", "dev-install-dryrun", "Test container DEV install and recovery"]) {
-    assert.equal(portal.steps.find(step => step.name === name)?.if, `${platformOnly} && github.event_name != 'pull_request'`);
+    const step = installer.steps.find(step => step.name === name);
+    assert.equal(step?.if, "github.event_name != 'pull_request'");
+    assert.equal(step.run, dryrun.steps.find(entry => entry.name === name)?.run);
+    assert.equal(step["continue-on-error"], undefined);
+    assert(!portal.steps.some(entry => entry.name === name));
   }
-  assert.equal(portal.steps.find(step => runsFile(step.run ?? "", "tests/installer-preimage.test.mjs"))?.if, platformOnly);
+  assert(runsFile(installer.steps.find(step => step.name === "dev-install-dryrun")?.run ?? "", dryrunFile, "--container"));
+  const preimageFile = "tests/installer-preimage.test.mjs";
+  const preimage = installer.steps.find(step => runsFile(step.run ?? "", preimageFile));
+  assert(preimage);
+  assert.equal(preimage.if, undefined);
+  assert.equal(preimage["continue-on-error"], undefined);
+  assert(!portal.steps.some(step => runsFile(step.run ?? "", preimageFile)));
   assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", dryrunFile, "--container")));
   assert.equal(dryrun.needs, "changes");
   assert.equal(dryrun.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false' }}");
@@ -1443,7 +1467,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
     assert.deepEqual(step.env, { WASALX_E2E_CONTROL_PORT: "14101", WASALX_E2E_PORTAL_PORT: "14102" });
     assert.equal(step["continue-on-error"], undefined);
   }
-  for (const job of ["integration", "portal-integration", "integration-coverage"]) assert(gate.needs.includes(job));
+  for (const job of ["integration", "installer-integration", "portal-integration", "integration-coverage"]) assert(gate.needs.includes(job));
   assert(gate.needs.includes("dev-install-dryrun"));
   const [gateStep] = gate.steps;
   assert(gate.needs.includes("workflow-lint"));
@@ -1461,6 +1485,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.equal(gateStep.env.INTEGRATION_NEEDED, "${{ needs.changes.outputs.integration }}");
   assert.equal(gateStep.env.INTEGRATION, "${{ needs.integration.result }}");
   assert.equal(gateStep.env.PORTAL_INTEGRATION, "${{ needs.portal-integration.result }}");
+  assert.equal(gateStep.env.INSTALLER_INTEGRATION, "${{ needs.installer-integration.result }}");
   assert.equal(gateStep.env.APPLICATION_NEEDED, "${{ needs.changes.outputs.application-e2e }}");
   assert.equal(gateStep.env.APPLICATION_E2E, "${{ needs.application-e2e.result }}");
   assert.equal(gateStep.env.PLATFORM_OPERATOR_E2E, "${{ needs.platform-operator-e2e.result }}");
@@ -2346,7 +2371,7 @@ ${lint.run}`, {});
   const summary = join(directory, "summary.md");
   const pr = {
     EVENT: "pull_request", CHANGES: "success", PRIVACY: "success", WORKFLOW_LINT: "success", CHECKS: "success", FULL_UNIT: "skipped", REVIEW: "success", IMAGES_NEEDED: "false", IMAGES: "skipped",
-    INTEGRATION_NEEDED: "true", INTEGRATION: "success", PORTAL_INTEGRATION: "success",
+    INTEGRATION_NEEDED: "true", INTEGRATION: "success", PORTAL_INTEGRATION: "success", INSTALLER_INTEGRATION: "success",
     INTEGRATION_COVERAGE: "success", INFRA_NEEDED: "true", INFRA: "success",
     DEV_INSTALL_NEEDED: "true", DEV_INSTALL: "success", STORYBOOK_NEEDED: "true", STORYBOOK: "success",
     ZAMMAD_NEEDED: "true", ZAMMAD_COMPATIBILITY: "success",
@@ -2354,7 +2379,7 @@ ${lint.run}`, {});
     APPLICATION_NEEDED: "true", APPLICATION_E2E: "success", PLATFORM_OPERATOR_E2E: "success", KEYCLOAK_IDENTITY: "success",
   };
   const unselected = {
-    ...pr, INTEGRATION_NEEDED: "false", INTEGRATION: "skipped", PORTAL_INTEGRATION: "skipped",
+    ...pr, INTEGRATION_NEEDED: "false", INTEGRATION: "skipped", PORTAL_INTEGRATION: "skipped", INSTALLER_INTEGRATION: "skipped",
     INTEGRATION_COVERAGE: "skipped", INFRA_NEEDED: "false", INFRA: "skipped",
     DEV_INSTALL_NEEDED: "false", DEV_INSTALL: "skipped", STORYBOOK_NEEDED: "false", STORYBOOK: "skipped",
     ZAMMAD_NEEDED: "false", ZAMMAD_COMPATIBILITY: "skipped",
@@ -2414,7 +2439,9 @@ ${lint.run}`, {});
     ["PR with installer portal build failing", pr, { INSTALLER_PORTAL: "failure" }, 1],
     ["PR with installer portal build skipped despite selection", pr, { INSTALLER_PORTAL: "skipped" }, 1],
     ["PR with no installer portal selection evidence", unselected, { INSTALLER_PORTAL_NEEDED: "" }, 1],
+    ["PR with skipped installer integration", pr, { INSTALLER_INTEGRATION: "skipped" }, 1],
     ["merge queue", queue, {}, 0],
+    ["merge queue with cancelled installer integration", queue, { INSTALLER_INTEGRATION: "cancelled" }, 1],
     ["merge queue with Storybook skipped", queue, { STORYBOOK: "skipped" }, 1],
     ["merge queue with failed images", queue, { IMAGES: "failure" }, 1],
     ["merge queue with an injected lint failure", queue, { CHECKS: injectedLint.status === 0 ? "success" : "failure" }, 1],
@@ -2437,6 +2464,7 @@ ${lint.run}`, {});
       STORYBOOK_NEEDED: "false", STORYBOOK: "skipped", INFRA_NEEDED: "false", INFRA: "skipped",
     }, 0],
     ["manual dispatch", dispatch, {}, 0],
+    ["manual dispatch with failed installer integration", dispatch, { INSTALLER_INTEGRATION: "failure" }, 1],
     ["manual dispatch with Storybook skipped", dispatch, { STORYBOOK: "skipped" }, 1],
     ["manual dispatch with skipped units", dispatch, { FULL_UNIT: "skipped" }, 1],
     ["manual dispatch with cancelled infrastructure", dispatch, { INFRA: "cancelled" }, 1],
@@ -2904,7 +2932,7 @@ test("PR image results gate affected changes while the merge queue requires the 
 
     const result = runWorkflowScript(gate.steps[0].run, {
       EVENT: "merge_group", CHANGES: "success", PRIVACY: "success", WORKFLOW_LINT: "success", STORYBOOK: "success", APPLICATION_E2E: "success", PLATFORM_OPERATOR_E2E: "success", KEYCLOAK_IDENTITY: "success", CHECKS: "success", FULL_UNIT: "skipped", REVIEW: "skipped",
-      IMAGES_NEEDED: "true", IMAGES: imageResult, INTEGRATION: "success", PORTAL_INTEGRATION: "success",
+      IMAGES_NEEDED: "true", IMAGES: imageResult, INTEGRATION: "success", PORTAL_INTEGRATION: "success", INSTALLER_INTEGRATION: "success",
       INTEGRATION_COVERAGE: "success", DEV_INSTALL: "skipped", INFRA: "success",
       ZAMMAD_COMPATIBILITY: "success",
       INSTALLER_PORTAL_NEEDED: "true", INSTALLER_PORTAL: "success",
@@ -2915,7 +2943,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   const result = runWorkflowScript(gate.steps[0].run, {
     EVENT: "pull_request", CHANGES: "success", PRIVACY: "success", WORKFLOW_LINT: "success", STORYBOOK: "success", APPLICATION_E2E: "success", PLATFORM_OPERATOR_E2E: "success", KEYCLOAK_IDENTITY: "success", CHECKS: "success", FULL_UNIT: "skipped", REVIEW: "success",
     IMAGES_NEEDED: "false", IMAGES: "skipped", INTEGRATION_NEEDED: "false", INTEGRATION: "skipped",
-    PORTAL_INTEGRATION: "skipped", INTEGRATION_COVERAGE: "skipped", DEV_INSTALL_NEEDED: "false", DEV_INSTALL: "skipped",
+    PORTAL_INTEGRATION: "skipped", INSTALLER_INTEGRATION: "skipped", INTEGRATION_COVERAGE: "skipped", DEV_INSTALL_NEEDED: "false", DEV_INSTALL: "skipped",
     INSTALLER_PORTAL_NEEDED: "false", INSTALLER_PORTAL: "skipped",
     INFRA_NEEDED: "false", INFRA: "skipped", GITHUB_STEP_SUMMARY: summary,
     ZAMMAD_COMPATIBILITY: "success",
@@ -3223,7 +3251,7 @@ ${detector.run}`, {
     const result = runWorkflowScript(gateStep.run, {
       EVENT: event, CHANGES: "success", PRIVACY: "success", WORKFLOW_LINT: "success", STORYBOOK: "success", APPLICATION_E2E: "success", PLATFORM_OPERATOR_E2E: "success", KEYCLOAK_IDENTITY: "success", CHECKS: "success", FULL_UNIT: "skipped", REVIEW: pr ? "success" : "skipped",
       IMAGES_NEEDED: pr ? "false" : "true", IMAGES: pr ? "skipped" : "success", INTEGRATION_NEEDED: "false",
-      INTEGRATION: pr ? "skipped" : "success", PORTAL_INTEGRATION: pr ? "skipped" : "success",
+      INTEGRATION: pr ? "skipped" : "success", PORTAL_INTEGRATION: pr ? "skipped" : "success", INSTALLER_INTEGRATION: pr ? "skipped" : "success",
       INTEGRATION_COVERAGE: pr ? "skipped" : "success",
       DEV_INSTALL_NEEDED: "false", DEV_INSTALL: "skipped",
       INSTALLER_PORTAL_NEEDED: pr ? "false" : "true", INSTALLER_PORTAL: pr ? "skipped" : "success",
@@ -3239,7 +3267,7 @@ ${detector.run}`, {
     const result = runWorkflowScript(gateStep.run, {
       EVENT: "pull_request", CHANGES: "success", PRIVACY: "success", WORKFLOW_LINT: "success", STORYBOOK: "success", APPLICATION_E2E: "success", PLATFORM_OPERATOR_E2E: "success", KEYCLOAK_IDENTITY: "success", CHECKS: "success", FULL_UNIT: "skipped", REVIEW: "success",
       IMAGES_NEEDED: "false", IMAGES: "skipped", INTEGRATION_NEEDED: "false",
-      INTEGRATION: "skipped", PORTAL_INTEGRATION: "skipped", INTEGRATION_COVERAGE: "skipped",
+      INTEGRATION: "skipped", PORTAL_INTEGRATION: "skipped", INSTALLER_INTEGRATION: "skipped", INTEGRATION_COVERAGE: "skipped",
       DEV_INSTALL_NEEDED: needed, DEV_INSTALL: jobResult, INFRA_NEEDED: "false", INFRA: "skipped",
       ZAMMAD_COMPATIBILITY: "success",
       INSTALLER_PORTAL_NEEDED: "false", INSTALLER_PORTAL: "skipped",
@@ -3264,7 +3292,7 @@ ${detector.run}`, {
       IMAGES_NEEDED: pr ? "false" : "true", IMAGES: pr ? "skipped" : "success", DEV_INSTALL_NEEDED: "false", DEV_INSTALL: "skipped",
       INSTALLER_PORTAL_NEEDED: pr ? "false" : "true", INSTALLER_PORTAL: pr ? "skipped" : "success",
       INFRA_NEEDED: "true", INFRA: "success", INTEGRATION_NEEDED: needed, GITHUB_STEP_SUMMARY: summary,
-      INTEGRATION: postgres, PORTAL_INTEGRATION: portal, INTEGRATION_COVERAGE: coverage,
+      INTEGRATION: postgres, PORTAL_INTEGRATION: portal, INSTALLER_INTEGRATION: portal, INTEGRATION_COVERAGE: coverage,
       ZAMMAD_COMPATIBILITY: "success",
     });
     assert.equal(result.status, status, [event, needed, postgres, portal, coverage].join("/"));

@@ -13,7 +13,7 @@
   ],
   "unitAllowlist": {
     "tests/installer-preimage.test.mjs": {
-      "runner": "portal-integration",
+      "runner": "installer-integration",
       "reason": "Uses Docker Compose to render and hash native service configurations."
     },
     "tests/multitenant-e2e.test.mjs": {
