@@ -196,9 +196,26 @@ download_nightly_image_manifest() {
   return 1
 }
 
+verify_published_subject() {
+  local subject=$1 commit=$2 diagnostic status=0
+  shift 2
+  diagnostic=$(timeout 30s gh attestation verify "$subject" --repo "$GITHUB_REPOSITORY" "$@" \
+    --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/branch-image.yml" \
+    --source-ref refs/heads/main --source-digest "$commit" 2>&1) || status=$?
+  if [[ -n "$diagnostic" ]]; then printf '%s\n' "$diagnostic" >&2; fi
+  if (( status == 0 )); then return 0; fi
+  if (( status != 1 )) || grep -Eiq \
+    '(HTTP(/[0-9.]+)?|status code)[ :]+(401|403|408|429|5[0-9]{2})|deadline exceeded|timed out|timeout|connection (reset|refused|aborted|closed)|no such host|network (error|is unreachable)|temporary failure|\bEOF\b|broken pipe|server misbehaving|GOAWAY|TLS handshake|rate.limit|authentication required|bad credentials' \
+    <<< "$diagnostic"; then
+    return "$status"
+  fi
+  # EX_DATAERR tells the deploy agent that the evidence failed verification.
+  return 65
+}
+
 # Verify the canonical publication, then bind a complete list to the RC manifest.
 attest_release_manifest() {
-  local manifest=$1 commit=$2 refs ref diagnostic status
+  local manifest=$1 commit=$2 refs ref status
   refs=$(jq -er --arg commit "$commit" '
     select(.commit == $commit and .publicationComplete == true)
     | .images | to_entries[]
@@ -213,20 +230,8 @@ attest_release_manifest() {
     esac
   }
   while IFS= read -r ref; do
-    status=0
-    diagnostic=$(timeout 30s gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
-      --bundle-from-oci --predicate-type https://slsa.dev/provenance/v0.2 \
-      --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/branch-image.yml" \
-      --source-ref refs/heads/main --source-digest "$commit" 2>&1) || status=$?
-    if [[ -n "$diagnostic" ]]; then printf '%s\n' "$diagnostic" >&2; fi
-    if (( status == 0 )); then continue; fi
-    if (( status != 1 )) || grep -Eiq \
-      '(HTTP(/[0-9.]+)?|status code)[ :]+(401|403|408|429|5[0-9]{2})|deadline exceeded|timed out|timeout|connection (reset|refused|aborted|closed)|no such host|network (error|is unreachable)|temporary failure|\bEOF\b|broken pipe|server misbehaving|GOAWAY|TLS handshake|rate.limit|authentication required|bad credentials' \
-      <<< "$diagnostic"; then
-      return "$status"
-    fi
-    # EX_DATAERR tells the deploy agent that the evidence failed verification.
-    return 65
+    verify_published_subject "oci://$ref" "$commit" \
+      --bundle-from-oci --predicate-type https://slsa.dev/provenance/v0.2 || return "$?"
   done <<< "$refs"
   jq '. + {verifiedProvenance: ([.images[].digest] | unique)}' "$manifest"
 }

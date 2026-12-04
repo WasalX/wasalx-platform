@@ -63,12 +63,13 @@ test("portal strips internal ticket IDs and makes ticketless deliveries non-navi
 test("review API returns the same friendly ticket number used by failed deliveries", async () => {
   let capturedSql = "";
   const reviewId = "81000000-0000-4000-8000-000000000001";
+  const nextReviewId = "81000000-0000-4000-8000-000000000002";
   const database = {
     rows: async (tenantId, sql, params) => {
       assert.equal(tenantId, "tenant-1");
       capturedSql = sql;
-      assert.deepEqual(params, [tenantId, null, null, reviewId, 2]);
-      return [{ id: "review-1", zammad_ticket_id: "22", ticket_number: "91022" }, { id: "older" }];
+      assert.deepEqual(params, [tenantId, null, null, reviewId, 2, null]);
+      return [{ id: nextReviewId, state: "OPEN", zammad_ticket_id: "22", ticket_number: "91022" }, { id: "older" }];
     },
   };
   const controller = new QuarantineController(database, {}, {});
@@ -77,7 +78,7 @@ test("review API returns the same friendly ticket number used by failed deliveri
     header: (key, value) => headers.set(key, value),
   });
   assert.equal(rows.length, 1);
-  assert.equal(headers.get("x-next-cursor"), "review-1");
+  assert.equal(headers.get("x-next-cursor"), `review-1.${nextReviewId}`);
   assert.equal(rows[0].ticket_number, "91022");
   assert.match(capturedSql, /direct_conversation\.tenant_id=d\.tenant_id/u);
   assert.match(capturedSql, /correlation\.tenant_id=d\.tenant_id/u);
