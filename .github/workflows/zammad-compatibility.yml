@@ -19,8 +19,12 @@ jobs:
     name: Zammad compatibility (${{ matrix.part }})
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
       matrix:
         part: [browser, native]
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad' || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 39
     steps:
@@ -86,6 +90,9 @@ jobs:
           retention-days: 7
 
   source-checks:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad' || format('non-pr-zammad-source-checks-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

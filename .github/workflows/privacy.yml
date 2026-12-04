@@ -22,6 +22,9 @@ permissions:
 jobs:
   privacy-scan:
     if: github.event_name != 'push' || !github.event.deleted
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && github.workflow == 'ci' && 'wasalx-pr-privacy' || format('privacy-scan-{0}', github.run_id) }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

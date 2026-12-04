@@ -34,6 +34,25 @@ test("runner jobs use GitHub's runner queue", async () => {
     "main-image-aliases.yml:aliases",
     "nightly-install.yml:nightly-guard",
   ]);
+  const prQueues = new Map([
+    ...Object.entries({
+      changes: "changes", checks: "core-checks", "workflow-lint": "validation",
+      "typescript-comparison": "validation", "infra-validate": "validation",
+      "dependency-review": "results", "pr-image-results": "results",
+      "integration-coverage": "results", "ci-gate": "results",
+      "pr-images": "images-", "application-e2e": "application-e2e-",
+      "platform-operator-e2e": "platform-operator-e2e", integration: "postgres",
+      "portal-browser-build": "portal-browser", "portal-integration": "portal-browser",
+      storybook: "storybook", "installer-portal": "installer-portal",
+      "keycloak-identity": "keycloak-identity", "dev-install-dryrun": "dev-install",
+    }).map(([job, family]) => ["ci.yml:" + job, family]),
+    ["zammad-compatibility.yml:compatibility", "zammad"],
+    ["zammad-compatibility.yml:source-checks", "zammad"],
+    ["codeql.yml:analyze", "codeql-"],
+    ["clamav-runtime.yml:clamav-runtime", "clamav"],
+    ["privacy.yml:privacy-scan", "privacy"],
+  ]);
+
 
   for (const file of files) {
     const { jobs } = parse(await read(join(directory, file)));
@@ -45,14 +64,23 @@ test("runner jobs use GitHub's runner queue", async () => {
         assert(job["runs-on"], name + " must be a runner job or a reusable workflow caller");
       }
       if (resourceLocks.has(name)) continue;
+      if (prQueues.has(name)) {
+        assert(job.concurrency.group.includes("wasalx-pr-" + prQueues.get(name)), name);
+        assert.equal(job.concurrency.queue, "max", name);
+        assert.equal(job.concurrency["cancel-in-progress"], undefined, name);
+        assert(prQueues.delete(name));
+        continue;
+      }
       assert.equal(job.concurrency, undefined, name + " must use GitHub's runner queue");
     }
   }
+  assert.deepEqual([...prQueues.keys()], []);
 });
 
 test("CodeQL covers all configured languages within its measured budget", async () => {
   const { jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
-  assert.equal(analyze.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 1 || 5 }}");
+  assert.match(analyze.concurrency.group, /matrix\.language/u);
+  assert.equal(analyze.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 2 || 5 }}");
   assert.deepEqual(analyze.strategy.matrix.language, [
     "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
   ]);
@@ -663,6 +691,7 @@ git() {
 }
 python3() {
   case "$*" in
+    "scripts/release/images-by-digest.py matrix --pull-request") printf '%s\n' "$AFFECTED" ;;
     "scripts/release/images-by-digest.py matrix") printf '%s\n' "$CATALOG" ;;
     "scripts/release/images-by-digest.py matrix --base-sha $BASE") printf '%s\n' "$AFFECTED" ;;
     *) exit 99 ;;
@@ -692,6 +721,20 @@ python3() {
     assert(result.split("\n").includes("images=true"));
     assert(result.split("\n").includes("installer-portal=" + needed));
   }
+  const selected = { include: ["zammad", "portal", "control-api", "secret-sidecar"].map(image => ({ image })) };
+  const pr = await check(matrixStep.run, {
+    EVENT: "pull_request", DIFF_STATUS: "0", AFFECTED: JSON.stringify(selected),
+  });
+  const outputs = Object.fromEntries(pr.trim().split("\n").map(line => [line.split("=")[0], line.slice(line.indexOf("=") + 1)]));
+  const slots = Number(outputs["pr-image-slots"]);
+  assert.equal(slots, 3);
+  assert.deepEqual(JSON.parse(outputs.matrix).include,
+    selected.include.map((row, index) => ({ ...row, slot: index % slots })));
+  const empty = await check(matrixStep.run, {
+    EVENT: "pull_request", DIFF_STATUS: "0", AFFECTED: '{"include":[]}',
+  });
+  assert(empty.split("\n").includes("images=false"));
+
 });
 
 test("TypeScript comparison runs as an advisory job on affected PRs", async t => {
@@ -2427,7 +2470,7 @@ test("CI gate requires each event's jobs and rejects unplanned skips, failures, 
   assert(gate.needs.includes("checks"));
   assert.equal(env.CHECKS, "${{ needs.checks.result }}");
   assert.equal(checks.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
-  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 1 || 5 }}");
+  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 2 || 5 }}");
   assert(checks.strategy.matrix.include.some(row => row.mode === "lint"));
   assert.equal(checks["continue-on-error"], undefined);
   assert.equal(lint.if, "matrix.mode == 'lint'");
@@ -3054,8 +3097,12 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.deepEqual(prImages.needs, images.needs);
   assert.equal(images.if, "${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.outputs.images == 'true' }}");
   assert.equal(prImages.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' }}");
-  assert.equal(images.strategy["max-parallel"], 21);
-  assert.deepEqual(prImages.strategy, { ...images.strategy, "max-parallel": 3 });
+  assert.equal(images.strategy["max-parallel"], 8);
+  assert.deepEqual(prImages.strategy, {
+    ...images.strategy, "max-parallel": "${{ fromJSON(needs.changes.outputs.pr-image-slots) }}",
+  });
+  assert.equal(prImages.concurrency.group, "wasalx-pr-images-${{ matrix.slot }}");
+  assert.equal(jobs.changes.outputs["pr-image-slots"], "${{ steps.matrix.outputs.pr-image-slots }}");
   assert.equal(prImages.steps, images.steps);
   const imageBuilder = images.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   const publisherBuilder = branch.publish.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
@@ -3103,7 +3150,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   }
   assert.equal(jobs.privacy.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
   assert.deepEqual(publish.concurrency, { group: "release-${{ github.sha }}", "cancel-in-progress": false });
-  assert.equal(branch.publish.strategy["max-parallel"], 21);
+  assert.equal(branch.publish.strategy["max-parallel"], 8);
   assert.equal(branch.manifest.needs, "publish");
   assert.equal(branch.manifest.concurrency, undefined);
   assert.equal(branch.aliases, undefined);
