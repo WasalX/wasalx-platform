@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -215,6 +221,103 @@ test("one-shot liveness rejects a missing or dead PID 1", () => {
     assert.ifError(result.error);
     assert.equal(result.status, expected, JSON.stringify(input));
   }
+});
+
+test("Zammad scheduler health recognizes the Bundler process title", () => {
+  const [mode, command] = model().services["zammad-scheduler"].healthcheck.test;
+  assert.equal(mode, "CMD-SHELL");
+  const fromStdin = command
+    .replaceAll("$$", "$")
+    .replace(" /proc/[0-9]*/cmdline", "");
+  for (const [cmdline, expected] of [
+    ["script/background-worker.rb start\0", 0],
+    ["/opt/zammad/script/background-worker.rb start\0", 0],
+    ["ruby\0script/background-worker.rb\0start\0", 0],
+    ["ruby\0script/background-worker.rb.bak\0start\0", 1],
+    ["script/background-worker.rb start-other\0", 1],
+    ["/bin/bash\0/opt/zammad/bin/docker-entrypoint\0zammad-scheduler\0", 1],
+    [`/bin/sh\0-c\0${command}\0`, 1],
+  ]) {
+    const result = spawnSync("/bin/sh", ["-c", fromStdin], {
+      input: cmdline,
+      timeout: 1000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, JSON.stringify(cmdline));
+    if (expected === 1) {
+      assert.equal(
+        result.stderr.toString(),
+        "Zammad scheduler process not found\n",
+      );
+    }
+  }
+});
+
+test("nightly cleanup records the last failed health probe with redacted output", (t) => {
+  const temp = mkdtempSync(join(tmpdir(), "wasalx-nightly-health-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const work = join(temp, "wasalx-nightly");
+  mkdirSync(work);
+  writeFileSync(join(work, "full.env"), "");
+  writeFileSync(
+    join(temp, "docker"),
+    `#!/bin/sh
+case "$1" in
+  ps)
+    case " $* " in
+      *" --filter health=starting --filter health=unhealthy "*) echo fake-container-id ;;
+    esac ;;
+  inspect) printf '%s\\n' "$HEALTH_FIXTURE" ;;
+  compose) ;;
+  container) exit 1 ;;
+  *) exit 2 ;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  const health = (status, output) => ({
+    Status: status,
+    Log: [
+      { ExitCode: 1, Output: "older output" },
+      { ExitCode: 1, Output: output },
+    ],
+  });
+  const fixture = [
+    [
+      "zammad-scheduler",
+      health("unhealthy", "Zammad scheduler process not found\n"),
+    ],
+    ["portal", health("starting", "private probe output")],
+    ["minio", { Status: "starting", Log: [] }],
+    ["redis", health("healthy", "OK")],
+  ]
+    .map((row) => JSON.stringify(row))
+    .join("\n");
+  execFileSync("bash", ["scripts/release/installer-nightly.sh", "cleanup"], {
+    env: {
+      ...process.env,
+      PATH: `${temp}:${process.env.PATH}`,
+      GITHUB_ACTIONS: "true",
+      RUNNER_ENVIRONMENT: "github-hosted",
+      RUNNER_TEMP: temp,
+      HEALTH_FIXTURE: fixture,
+    },
+    timeout: 5_000,
+  });
+  const report = readFileSync(join(work, "diagnostics", "health.jsonl"), "utf8");
+  assert.deepEqual(report.trim().split("\n").map((line) => JSON.parse(line)), [
+    {
+      service: "zammad-scheduler",
+      health: "unhealthy",
+      lastProbe: { exit: 1, output: "Zammad scheduler process not found" },
+    },
+    {
+      service: "portal",
+      health: "starting",
+      lastProbe: { exit: 1, output: "[redacted]" },
+    },
+    { service: "minio", health: "starting", lastProbe: null },
+  ]);
 });
 
 test("shared Compose files require no DEV-only setting", () => {
