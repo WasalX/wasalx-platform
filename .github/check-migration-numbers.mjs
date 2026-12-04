@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 
-const migrationPath = /^(services\/[^/]+\/migrations)\/(\d{4})_[a-z0-9_]+\.sql$/u;
+const migration = /^(services\/[^/]+\/migrations)\/(\d{4})_[a-z0-9_]+\.sql$/u;
 const numberLabel = (number) => String(number).padStart(4, "0");
 
 function gitPaths(args) {
@@ -10,7 +10,7 @@ function gitPaths(args) {
 function migrationsByDirectory(paths) {
   const directories = new Map();
   for (const path of paths) {
-    const match = migrationPath.exec(path);
+    const match = migration.exec(path);
     if (!match) continue;
     const [, directory, prefix] = match;
     const number = Number(prefix);
@@ -23,7 +23,8 @@ function migrationsByDirectory(paths) {
 }
 
 function migrationsInTree(ref) {
-  return migrationsByDirectory(gitPaths(["ls-tree", "-r", "--name-only", "-z", ref, "--", "services"]));
+  const args = ["ls-tree", "-r", "--name-only", "-z", ref, "--", "services"];
+  return migrationsByDirectory(gitPaths(args));
 }
 
 function checkNumbers(candidate, main) {
@@ -31,17 +32,24 @@ function checkNumbers(candidate, main) {
   for (const [directory, numbers] of candidate) {
     const existing = main.get(directory) ?? new Map();
     let expected = Math.max(0, ...existing.keys()) + 1;
-    for (const number of [...numbers.keys()].sort((left, right) => left - right)) {
+    const sorted = [...numbers.keys()].sort((left, right) => left - right);
+    for (const number of sorted) {
+      const label = numberLabel(number);
       const paths = numbers.get(number);
       const seen = [...(existing.get(number) ?? [])];
       for (const path of paths) {
         for (const other of seen) {
-          errors.push(`${path} and ${other} both use migration number ${numberLabel(number)}.`);
+          errors.push(
+            `${path} and ${other} both use migration number ${label}.`,
+          );
         }
         seen.push(path);
       }
       if (number !== expected) {
-        errors.push(`${paths[0]} has migration number ${numberLabel(number)}. Expected ${numberLabel(expected)}.`);
+        const next = numberLabel(expected);
+        errors.push(
+          `${paths[0]} has migration number ${label}. Expected ${next}.`,
+        );
       }
       expected = Math.max(expected, number + 1);
     }
@@ -54,13 +62,30 @@ function checkNumbers(candidate, main) {
 
 const [event, base] = process.argv.slice(2);
 if (event === "pull_request" && base) {
-  const added = migrationsByDirectory(gitPaths([
-    "diff", "--name-only", "-z", "--no-ext-diff", "--no-renames", "--diff-filter=A",
-    base, "HEAD", "--", ":(glob)services/*/migrations/*",
-  ]));
+  const args = [
+    "diff",
+    "--name-only",
+    "-z",
+    "--no-ext-diff",
+    "--no-renames",
+    "--diff-filter=A",
+    base,
+    "HEAD",
+    "--",
+    ":(glob)services/*/migrations/*",
+  ];
+  const added = migrationsByDirectory(gitPaths(args));
   if (added.size > 0) {
     // The PR checkout can predate migrations that have since landed on main.
-    execFileSync("git", ["fetch", "--no-tags", "--depth=1", "origin", "refs/heads/main"], {
+    const fetchArgs = [
+      "fetch",
+      "--no-tags",
+      "--depth=1",
+      "--refmap=",
+      "origin",
+      "refs/heads/main",
+    ];
+    execFileSync("git", fetchArgs, {
       stdio: "inherit",
       timeout: 15_000,
     });
@@ -69,5 +94,5 @@ if (event === "pull_request" && base) {
 } else if (event === "merge_group") {
   checkNumbers(migrationsInTree("HEAD"), new Map());
 } else {
-  throw new Error("Migration number check requires a pull request base or a merge group.");
+  throw new Error("Expected a pull request base or a merge group.");
 }
