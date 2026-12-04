@@ -498,6 +498,25 @@ test("Client routing keeps code fields left-to-right, fields at the field height
   assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
 });
 
+test("List-pane filter fields keep the control height in Arabic (issue 1133)", async () => {
+  // Every list-pane filter bar's single-line field rule; a new filter bar joins this list.
+  const rules = [
+    ["app/Inbox.module.css", ".filters :is(input,select)"],
+    ["app/CaseLifecycle.module.css", ".toolbar input,.toolbar select"],
+    ["app/globals.css", ".search"],
+    ["app/globals.css", ".filter-select select"],
+    ["app/platform/PlatformConsole.module.css", ".toolbar input,.toolbar select"],
+    ["app/MetaCostUsage.module.css", ".filters input,.filters select"],
+  ];
+  for (const [path, selector] of rules) {
+    const css = (await read(path)).replace(/\s*([,{}])\s*/gu, "$1").replace(/\s+/gu, " ");
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    const bodies = [...css.matchAll(new RegExp(`(?:^|\\})${escaped}\\{([^}]*)\\}`, "gu"))].map((match) => match[1]);
+    assert.ok(bodies.length, `${path} has a ${selector} rule`);
+    assert.ok(bodies.some((body) => /(?:^|;) ?block-size: ?var\(--wx-control-height\)/u.test(body)), `${path} ${selector} has a fixed block size equal to the control height, so Arabic line height cannot grow it`);
+  }
+});
+
 test("directional marks mirror in right-to-left, destructive actions are danger buttons and a not-verified note takes the warning tone (issue 1039)", async () => {
   const [globals, status] = await Promise.all(["app/globals.css", "app/NativeAccountStatus.tsx"].map(read));
   const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".tsx") && !path.includes(".stories."));
