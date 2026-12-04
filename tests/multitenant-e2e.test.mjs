@@ -15,6 +15,8 @@ import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs"
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
+import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
+import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
@@ -115,6 +117,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     const workspacesA = await context.request.get(`${portalOrigin}/api/workspaces`);
     assert.equal(workspacesA.status(), 200);
     assert.equal(workspacesA.headers()["cache-control"], "private, no-store");
+    await assertWorkspacePicker(t, resources.browser, context, portalOrigin, tenantA, tenantB);
 
     await page.setViewportSize({width:390,height:844});
     await page.getByRole("button",{name:"Menu"}).click();
@@ -206,6 +209,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
     await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
       (page, action) => waitForApplication(page, resources, action));
+    await assertWorkspacePaging(resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
   } catch (error) {
@@ -1378,6 +1382,108 @@ async function assertConnectionLifecycleRace(admin, context, origin) {
   } finally {
     bothSubmitted.resolve();
     await Promise.all(pages.map(page => page.close()));
+  }
+}
+
+async function assertWorkspacePaging(resources, origin) {
+  const { admin, browser } = resources;
+  const context = await browser.newContext();
+  try {
+    const tenantIds = Array.from({ length: 101 }, () => randomUUID()).sort();
+    const backupOwner = randomUUID();
+    const userId = "30000000-0000-4000-8000-000000000003";
+    await admin.query(
+      `INSERT INTO tenants (id,name,slug,state)
+       SELECT id,'Paging workspace','paging-'||id,'ACTIVE'
+       FROM unnest($1::uuid[]) AS fixture(id)`,
+      [tenantIds],
+    );
+    await admin.query(
+      `INSERT INTO users (id,oidc_subject,email,display_name)
+       VALUES ($1,'paging-backup-owner','paging-owner@example.test','Paging owner')`,
+      [backupOwner],
+    );
+    for (const tenantId of [...tenantIds, tenantA]) {
+      await withFixtureTenant(admin, tenantId, () => admin.query(
+        "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,$3)",
+        tenantId === tenantA
+          ? [tenantId, backupOwner, "tenant_owner"]
+          : [tenantId, userId, "auditor"],
+      ));
+    }
+
+    const page = await context.newPage();
+    await waitForApplication(page, resources, () =>
+      page.goto(`${origin}/auth/login?tenant_id=${tenantA}&return_to=/app`),
+    );
+    await page.close();
+    assert.equal((await portalSession(context, resources.redis, origin)).value.tenantId, tenantA);
+
+    const read = async (cursor, status = 200) => {
+      const url = new URL("/api/workspaces", origin);
+      if (cursor) url.searchParams.set("cursor", cursor);
+      const response = await context.request.get(url.toString());
+      assert.equal(response.status(), status);
+      assert.equal(response.headers()["cache-control"], "private, no-store");
+      const body = await response.text();
+      assert.ok(Buffer.byteLength(body) <= 256 * 1024);
+      return { workspaces: JSON.parse(body).data, next: response.headers()["x-next-cursor"] };
+    };
+
+    const first = await read();
+    assert.deepEqual(first.workspaces.filter((item) => item.current).map(({ id, role }) => ({ id, role })), [
+      { id: tenantA, role: "tenant_owner" },
+    ]);
+    assert.ok(first.next);
+    const rest = await read(first.next);
+    assert.equal(rest.next, undefined);
+    assert.ok(rest.workspaces.every((item) => !item.current));
+    assert.deepEqual(
+      [...first.workspaces, ...rest.workspaces].map((item) => item.id),
+      [tenantA, ...tenantIds, tenantB],
+    );
+
+    const lateTenant = tenantIds.at(-1);
+    await withFixtureTenant(admin, lateTenant, () => admin.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
+      [lateTenant, userId],
+    ));
+    const visible = await read(first.next);
+    assert.deepEqual(
+      visible.workspaces.map((item) => item.id),
+      rest.workspaces.map((item) => item.id).filter((id) => id !== lateTenant),
+    );
+
+    const boundary = first.workspaces.at(-1).id;
+    await withFixtureTenant(admin, boundary, () => admin.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
+      [boundary, userId],
+    ));
+    await read(first.next, 409);
+    const restarted = await read();
+    assert.ok(restarted.next);
+    const restartedRest = await read(restarted.next);
+    assert.deepEqual(
+      [...restarted.workspaces, ...restartedRest.workspaces].map((item) => item.id),
+      [tenantA, ...tenantIds.filter((id) => id !== boundary && id !== lateTenant), tenantB],
+    );
+
+    await withFixtureTenant(admin, tenantA, () => admin.query(
+      "UPDATE tenant_memberships SET role='supervisor' WHERE tenant_id=$1 AND user_id=$2",
+      [tenantA, userId],
+    ));
+    const changed = await read();
+    assert.equal(changed.workspaces.find((item) => item.current)?.role, "supervisor");
+
+    await withFixtureTenant(admin, tenantA, () => admin.query(
+      "UPDATE tenant_memberships SET state='SUSPENDED' WHERE tenant_id=$1 AND user_id=$2",
+      [tenantA, userId],
+    ));
+    await read(undefined, 403);
+    await read(restarted.next, 403);
+    console.log("Signed workspace discovery passed: bounded pages, restart, current role and revocation");
+  } finally {
+    await context.close();
   }
 }
 

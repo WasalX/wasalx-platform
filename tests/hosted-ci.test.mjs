@@ -338,19 +338,20 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
   assert.deepEqual({ missing, stale, invalid }, { missing: [], stale: [], invalid: [] });
 });
 
-test("CI job timeouts are covered by the measured limits", async () => {
+test("CI job timeouts are covered by the measured limits", async (t) => {
   const workflowDir = ".github/workflows";
   const workflow = workflowDir + "/ci.yml";
   const { jobs } = parse(await read(workflow));
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
-  assert.deepEqual(Object.keys(timing.jobs).sort(), Object.keys(jobs).sort());
+  assert.deepEqual(Object.keys(timing.jobs).sort(), Object.keys(jobs).filter(id => id !== "test-coverage").sort());
   const images = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
   const matrixLegs = {
     checks: jobs.checks.strategy.matrix.include.map(({ name }) => name),
     "full-unit": jobs["full-unit"].strategy.matrix.include.map(({ name }) => name),
     integration: jobs.integration.strategy.matrix.shard.map(String),
+    "portal-integration": jobs["portal-integration"].strategy.matrix.suite,
     "application-e2e": suite.flatMap(({ roles, owner_part, shard }) =>
       locale.map(language => [language, roles, owner_part, shard && "shard " + shard + "/3"]
         .filter(Boolean).join(", "))),
@@ -374,12 +375,41 @@ test("CI job timeouts are covered by the measured limits", async () => {
     assert(first >= timing.first_run && last <= timing.last_run, id);
     assert(runs <= timing.runs, id);
   };
+  const preSplitPortalTiming = { runs: 126, first_run: 46132757022, last_run: 46280660875, p95_minutes: 2.6167 };
   const matrixP95 = (record, legs, id) => {
-    assert.deepEqual(Object.keys(record.legs).sort(), [...legs].sort(), id);
+    if (id === "portal-integration" && !Object.hasOwn(record, "legs")) {
+      assert.deepEqual(record, preSplitPortalTiming, "Only the archived unsplit portal timing sample may omit matrix legs");
+      return;
+    }
+    assert.deepEqual(Object.keys(record.legs ?? {}).sort(), [...legs].sort(), id + " requires all measured matrix legs");
+    if (id === "portal-integration") {
+      const jobIds = new Set();
+      for (const leg of legs) {
+        const { samples } = record.legs[leg];
+        assert(Array.isArray(samples), id + "/" + leg + " requires job observations");
+        const runs = new Set();
+        for (const { run, job, seconds } of samples) {
+          assert(Number.isSafeInteger(run) && run >= record.first_run && run <= record.last_run && !runs.has(run),
+            id + "/" + leg + " requires each observed run once");
+          assert(Number.isSafeInteger(job) && job > 0 && !jobIds.has(job) && Number.isSafeInteger(seconds) && seconds > 0,
+            id + "/" + leg + " requires distinct observed job durations");
+          jobIds.add(job);
+          runs.add(run);
+        }
+      }
+    }
     const p95 = Math.max(...legs.map(leg => measuredP95(record.legs[leg], id + "/" + leg)));
     assert.equal(record.p95_minutes, p95, id);
     return p95;
   };
+  await t.test("the portal timeout sample rejects later aggregate-only and incomplete matrix measurements", () => {
+    const id = "portal-integration";
+    const legs = matrixLegs[id];
+    const later = { ...preSplitPortalTiming, last_run: preSplitPortalTiming.last_run + 1 };
+    assert.throws(() => matrixP95(later, legs, id), /Only the archived unsplit portal timing sample/u);
+    assert.throws(() => matrixP95({ ...later, legs: { tenant: {} } }, legs, id), /requires all measured matrix legs/u);
+    assert.throws(() => matrixP95({ ...later, legs: { tenant: {}, platform: {} } }, legs, id), /requires job observations/u);
+  });
   const downloads = timing.artifact_downloads;
   for (const [id, sample] of Object.entries(downloads.steps)) {
     const seconds = Object.values(sample.samples_seconds).flat().sort((a, b) => a - b);
@@ -434,6 +464,12 @@ test("CI job timeouts are covered by the measured limits", async () => {
   assert(observedZammadSeconds.every(seconds => Number.isSafeInteger(seconds) && seconds > 0));
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
   for (const [id, job] of Object.entries(jobs)) {
+    if (id === "test-coverage") {
+      // Until measured, bound the full instrumented suite using both full-unit shards.
+      const estimate = Object.values(timing.jobs["full-unit"].legs).reduce((total, leg) => total + leg.p95_minutes, 0);
+      assert.equal(job["timeout-minutes"], Math.ceil(estimate * 1.25), id);
+      continue;
+    }
     const record = timing.jobs[id];
     checkRunRange(record, id);
     const p95 = measuredP95(record, id);
@@ -653,8 +689,12 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   git("config", "user.email", "fixture@example.invalid");
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const output = join(directory, "selection").replaceAll("\\", "/");
-  for (const [file, needed] of [[null, true], ["README.md", false], ["compiler.ts", true], ["pnpm-lock.yaml", true]]) {
+  for (const [file, needed] of [
+    [null, true], ["README.md", false], ["compiler.ts", true], ["pnpm-lock.yaml", true],
+    [".github/actions/ci-pnpm/bootstrap.sh", true],
+  ]) {
     if (file) {
+      await mkdir(join(directory, posix.dirname(file)), { recursive: true });
       await writeFile(join(directory, file), "fixture\n");
       git("add", "--", file);
       git("commit", "--quiet", "-m", "Change one input");
@@ -1354,7 +1394,7 @@ test("local Docker smoke stages configurator inputs from the working tree", asyn
   assert.equal(await readFile(join(context, "new source"), "utf8"), "untracked");
 });
 
-test("CI gates integration and infrastructure and runs portal integration files serially", async () => {
+test("CI gates integration and infrastructure and isolates the signed portal suites", async () => {
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const { integration, "integration-coverage": coverage, "portal-integration": portal,
     "ci-gate": gate, "dev-install-dryrun": dryrun } = jobs;
@@ -1366,6 +1406,9 @@ test("CI gates integration and infrastructure and runs portal integration files 
   assert.deepEqual(portal.needs, ["changes", "portal-browser-build"]);
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
   assert.match(portal.if, /needs\.changes\.outputs\.integration != 'false'/u);
+  assert.deepEqual(portal.strategy, { "fail-fast": false, matrix: { suite: ["tenant", "platform"] } });
+  assert.equal(portal["timeout-minutes"], 5);
+  assert.equal(portal["continue-on-error"], undefined);
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, { "fail-fast": false, matrix: { shard: [1, 2, 3, 4] } });
   assert.match(integration.services.postgres.options, /--tmpfs /u);
@@ -1385,13 +1428,28 @@ test("CI gates integration and infrastructure and runs portal integration files 
   const shardStep = jobs.checks.steps.find(step => runsFile(step.run ?? "", "scripts/hosted-ci.mjs", "unit"));
   assert(jobs.checks.steps.indexOf(devPreflightSteps[0]) < jobs.checks.steps.indexOf(shardStep));
   const dryrunFile = "scripts/dev-install/test_dryrun.py";
-  assert(portal.steps.some(step => step.if === "github.event_name != 'pull_request'" && runsFile(step.run ?? "", dryrunFile, "--container")));
+  const platformOnly = "matrix.suite == 'platform'";
+  const portalInstaller = portal.steps.find(step => step.name === "dev-install-dryrun");
+  assert(runsFile(portalInstaller?.run ?? "", dryrunFile, "--container"));
+  for (const name of ["Test disk proof and lease inputs", "dev-install-dryrun", "Test container DEV install and recovery"]) {
+    assert.equal(portal.steps.find(step => step.name === name)?.if, `${platformOnly} && github.event_name != 'pull_request'`);
+  }
+  assert.equal(portal.steps.find(step => runsFile(step.run ?? "", "tests/installer-preimage.test.mjs"))?.if, platformOnly);
   assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", dryrunFile, "--container")));
   assert.equal(dryrun.needs, "changes");
   assert.equal(dryrun.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false' }}");
-  const portalIntegration = portal.steps.find(step => step.name === "Test portal and tenant integration");
-  assert.match(portalIntegration?.run, /^node --test --test-concurrency=1 /u);
-  assert.deepEqual(portalIntegration.env, { WASALX_E2E_CONTROL_PORT: "14101", WASALX_E2E_PORTAL_PORT: "14102" });
+  const portalInstall = portal.steps.find(step => step.id === "pnpm");
+  assert.equal(portalInstall?.uses, "./.github/actions/ci-pnpm");
+  assert.equal(portalInstall.if, undefined);
+  const suiteSteps = portal.steps.filter(step => step.run?.startsWith("node --test --test-concurrency=1 "));
+  assert.deepEqual(suiteSteps.map(step => [step.if, ...words(step.run).slice(3)]), [
+    ["matrix.suite == 'tenant'", "tests/multitenant-e2e.test.mjs"],
+    [platformOnly, "tests/platform-invitation-e2e.test.mjs", "tests/portal-security-headers.test.mjs", "tests/rendered-html.test.mjs"],
+  ]);
+  for (const step of suiteSteps) {
+    assert.deepEqual(step.env, { WASALX_E2E_CONTROL_PORT: "14101", WASALX_E2E_PORTAL_PORT: "14102" });
+    assert.equal(step["continue-on-error"], undefined);
+  }
   for (const job of ["integration", "portal-integration", "integration-coverage"]) assert(gate.needs.includes(job));
   assert(gate.needs.includes("dev-install-dryrun"));
   const [gateStep] = gate.steps;
@@ -1989,7 +2047,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
   const skipTest = "self.skipTest('Native Node required')";
-  const pythonChange = (changes, tail = []) => {
+  const pythonChange = (changes, tail = [], blobResponse = {}) => {
     const lines = ["     pass", ...changes];
     const hunk = testHunk(lines, pythonTest);
     const oldCount = lines.length - hunk.additions;
@@ -2005,7 +2063,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         ...hunk, sha: blob, patch: ["@@ -2," + oldCount + " +2," + newCount + " @@", ...lines].join("\n"),
       }],
       override: {
-        [origin + "/git/blobs/" + blob]: { sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64") },
+        [origin + "/git/blobs/" + blob]: {
+          sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64"), ...blobResponse,
+        },
       },
     };
   };
@@ -2101,6 +2161,22 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ...pythonChange(["     if not node:", "         " + skipTest, "+    result = run()"]),
       failure: "comments",
     }],
+    ["unchanged Python early return and expression guards need no review", {
+      ...pythonChange([
+        "     if cached: return", "     " + skipTest + " if not node else None",
+        "     node or " + skipTest, "+    result = run()",
+      ]),
+      failure: "comments",
+    }],
+    ...[false, true].map(queue => [
+      "unchanged Python chained return guards need no review" + (queue ? " in queue" : " on PR"), {
+        ...pythonChange([
+          "     if node:", "         return", "     elif ready:",
+          "+        prepare()", "         return", "     " + skipTest,
+        ]),
+        queue, failure: "comments",
+      },
+    ]),
     ["unchanged Playwright markers and a fail method reference need no review", {
       files: [testHunk([
         " test.fixme(!ready);", " test.fail(knownIssue);", " const annotate = test.fail;", "+assert.ok(result);",
@@ -2108,6 +2184,11 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       failure: "comments",
     }],
     ...[
+      ["Python patch does not match the head blob", pythonChange(["+    result = run()"], [], {
+        content: Buffer.from("def test_fixture(self):\n    pass\n    result = other()\n").toString("base64"),
+      })],
+      ["Python blob has an unexpected encoding", pythonChange(["+    result = run()"], [], { encoding: "utf-8" })],
+      ["Python head blob does not parse", pythonChange(["+    result = ("])],
       ["removed Python assertion", pythonChange(["-    self.assertEqual(result, 1)"])],
       ["Python skipTest added", pythonChange(["+    " + skipTest])],
       ["Python skipTest reason changed", pythonChange([
@@ -2124,6 +2205,23 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ])],
       ...["raise unittest.SkipTest", "raise unittest.SkipTest('Fixture unavailable')"]
         .map(statement => [statement + " added", pythonChange(["+    " + statement])]),
+      ["Python raise of an imported SkipTest added", pythonChange([
+        "+    from unittest import SkipTest", "+    raise SkipTest",
+      ])],
+      ["Python raise of unittest.case.SkipTest added", pythonChange(["+    raise unittest.case.SkipTest"])],
+      ["Python early return before a skip removed", pythonChange([
+        "-    if node: return", "     " + skipTest,
+      ])],
+      ["Python chained return guard changed before a skip", pythonChange([
+        "     if node:", "         return", "-    elif ready:", "+    elif cached:",
+        "         return", "     " + skipTest,
+      ])],
+      ["Python ternary skip guard removed", pythonChange([
+        "-    " + skipTest + " if not node else None", "+    " + skipTest,
+      ])],
+      ["Python short-circuit skip guard removed", pythonChange([
+        "-    node or " + skipTest, "+    " + skipTest,
+      ])],
       ["Python skip guard outside the patch", pythonChange([
         "-    if not node:", "+    if ready:", "         prepare()", "         check()", "         log()",
       ], ["        " + skipTest])],
@@ -2149,11 +2247,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["changed inline skip guard", testPatch(["if (!enabled) test.skip();"], ["if (enabled) test.skip();"])],
       ...[
         "test['fixme']('case', run);",
+        "test[`fixme`]('case', run);",
         'test["fail"]("case", run);',
         "test.fail.only('case', run);",
         "testInfo.fixme();",
         "testInfo.fail();",
         "testInfo.skip();",
+        "testInfo['skip']();",
+        "test.info().skip();",
         "test.info().fail();",
         "const pending = test.fixme;",
         "const expectedFailure = test.fail;",
@@ -2509,11 +2610,17 @@ test("Chromium refuses wrong checksums before extracting cached or downloaded ar
   }
 });
 
-test("main pushes only publish and seed caches", async () => {
+test("main pushes only publish, seed caches and report coverage", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
-  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache"]);
+  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache", "test-coverage"]);
+  const coverage = jobs["test-coverage"];
+  assert.equal(coverage.if, mainPush);
+  assert(!jobs["ci-gate"].needs.includes("test-coverage"));
+  assert(!jobs.publish.needs?.includes("test-coverage"));
+  assert.deepEqual(coverage.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"))
+    .map(step => step.with.name), ["ui-coverage", "unit-coverage"]);
   const toolSeed = jobs["seed-zammad-cache"];
   const infraRestore = toolSeed.steps.find(step => step.id === "infra-tool-cache");
   for (const id of ["checks", "infra-validate"]) {
@@ -2648,7 +2755,25 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   });
   const directory = await mkdtemp(join(tmpdir(), "wasalx-cache-key-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const keyScript = 'corepack() { :; }\npnpm() { echo store; }\nnode() { echo "$NODE_VERSION"; }\n' + keyStep.run;
+  const keyScript = `
+corepack() {
+  printf 'corepack %s\\n' "$*" >> "$BOOTSTRAP_TRACE"
+}
+pnpm() {
+  printf 'pnpm %s\\n' "$*" >> "$BOOTSTRAP_TRACE"
+  if [[ -n "$STORE_FAILURE" ]]; then return "$STORE_FAILURE"; fi
+  echo /fixture-store
+}
+timeout() {
+  printf 'deadline %s %s\\n' "$1" "$2" >> "$BOOTSTRAP_TRACE"
+  shift 2
+  "$@"
+}
+export -f corepack pnpm timeout
+node() { echo "$NODE_VERSION"; }
+` + keyStep.run;
+  const trace = join(directory, "trace").replaceAll("\\", "/");
+  const fixture = { BOOTSTRAP_TRACE: trace, STORE_FAILURE: "" };
   for (const [index, platform, version, hash] of [
     [1, "Linux-X64", "v24.13.1", "hash1"],
     [2, "Linux-ARM64", "v24.13.1", "hash1"],
@@ -2657,11 +2782,40 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   ]) {
     const output = join(directory, String(index)).replaceAll("\\", "/");
     const result = runWorkflowScript(keyScript, {
-      GITHUB_OUTPUT: output, MODULES_HASH: hash, RUNNER_PLATFORM: platform, NODE_VERSION: version,
-    });
+      ...fixture, GITHUB_OUTPUT: output, MODULES_HASH: hash, RUNNER_PLATFORM: platform, NODE_VERSION: version,
+    }, repository);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal((await readFile(output, "utf8")).trim(), "store=store\n" +
+    assert.equal((await readFile(output, "utf8")).trim(), "store=/fixture-store\n" +
       `dependency-key=pnpm-modules-v1-${platform}-${version}-${hash}`);
+  }
+  await writeFile(trace, "");
+  const timedOutOutput = join(directory, "timed-out-output").replaceAll("\\", "/");
+  const timedOut = runWorkflowScript(keyScript, {
+    ...fixture, STORE_FAILURE: "124", GITHUB_OUTPUT: timedOutOutput, MODULES_HASH: "hash1",
+    RUNNER_PLATFORM: "Linux-X64", NODE_VERSION: "v24.13.1",
+  }, repository);
+  assert.equal(timedOut.status, 124, "Bootstrap must preserve the store lookup timeout status");
+  assert.match(timedOut.stderr, /::error::Could not resolve the pnpm store \(exit 124\)/u);
+  assert.deepEqual((await readFile(trace, "utf8")).trim().split(/\r?\n/u), [
+    "deadline --kill-after=2s 5s", "corepack enable",
+    "deadline --kill-after=2s 20s", "corepack install",
+    "deadline --kill-after=2s 10s", "pnpm store path --silent",
+  ]);
+  await assert.rejects(stat(timedOutOutput), { code: "ENOENT" });
+
+  if (process.env.GITHUB_ACTIONS === "true") {
+    await t.test("cold Corepack cache without network fails during manager installation", async () => {
+      const cache = join(directory, "corepack").replaceAll("\\", "/");
+      await mkdir(cache);
+      const output = join(directory, "offline-output").replaceAll("\\", "/");
+      const result = runWorkflowScript(keyStep.run, {
+        COREPACK_HOME: cache, COREPACK_ENABLE_NETWORK: "0", GITHUB_OUTPUT: output,
+        MODULES_HASH: "hash1", RUNNER_PLATFORM: "Linux-X64",
+      }, repository);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /::error::Could not install the pinned manager \(exit 1\)/u);
+      await assert.rejects(stat(output), { code: "ENOENT" });
+    });
   }
 
   const mainOnly = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
@@ -2793,7 +2947,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(imageBuilder.with.cleanup, false);
   assert.equal(images["continue-on-error"], undefined);
   assert.equal(prImages["continue-on-error"], undefined);
-  assert.equal(report.if, "always() && github.event_name == 'pull_request'");
+  assert.equal(report.if, "${{ !cancelled() && github.event_name == 'pull_request' }}");
   assert.equal(report.needs, "pr-images");
   assert.equal(report.steps[0].env.IMAGES, "${{ needs.pr-images.result }}");
   assert.equal(gate.steps[0].env.IMAGES, "${{ github.event_name == 'pull_request' && needs.pr-images.result || needs.images.result }}");
@@ -3175,6 +3329,8 @@ ${detector.run}`, {
     ["pull_request", "true", "success", "success", "success", 0],
     ["pull_request", "true", "skipped", "skipped", "skipped", 1],
     ["pull_request", "", "skipped", "skipped", "skipped", 1],
+    ["pull_request", "true", "success", "failure", "success", 1],
+    ["pull_request", "true", "success", "cancelled", "success", 1],
     ["merge_group", "", "success", "success", "success", 0],
     ["merge_group", "", "failure", "success", "success", 1],
     ["merge_group", "", "success", "skipped", "success", 1],

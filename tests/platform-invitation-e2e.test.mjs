@@ -1,8 +1,10 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect } from "@playwright/test";
+import { assertSignedInvitationBrowserJourneys } from "./support/slice-three-invitation.fixture.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
+import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
 import { Pool } from "pg";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
@@ -423,13 +425,21 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       });
     }
 
+    await assertSignedInvitationBrowserJourneys(t, resources, portalOrigin);
     await assertSignedInvitationRevocation(t, resources, portalOrigin);
+    for (const [locale, width] of [["en", 390], ["ar", 1440], ["ar", 390]]) {
+      await assertSignedInvitationRevocation(t, resources, portalOrigin, { locale, width });
+    }
 
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
+    await assertSignedSupportJourneys(t, resources, portalOrigin);
   });
 });
 
-async function assertSignedInvitationRevocation(t, resources, origin) {
+async function assertSignedInvitationRevocation(t, resources, origin, viewport) {
+  const { locale, width } = viewport ?? { locale: "en", width: 1440 };
+  const subject = viewport ? "revocation-invitee-" + locale + "-" + width : "revocation-invitee";
+  const email = viewport ? subject + "@invitation.test" : "revocation@invitation.test";
   const ownerContext = await resources.browser.newContext();
   try {
     resources.identity.profile = "inviter";
@@ -439,28 +449,29 @@ async function assertSignedInvitationRevocation(t, resources, origin) {
     assert.equal(owner.tenantId, tenantId);
     assert.equal(owner.role, "tenant_owner");
 
-    resources.identity.profile = "revocation-invitee";
+    resources.identity.profile = subject;
     for (const [name, revokeFirst] of [
       ["a signed invitation revoked before redemption creates no identity or membership", true],
       ["signed acceptance racing revocation commits exactly one outcome", false],
     ]) {
-      await t.test(name, async () => {
+      await t.test(viewport ? name + " (" + locale + " " + width + "px)" : name, async () => {
         const token = randomBytes(32).toString("base64url");
         const digest = sha256(token);
         const { rows: [invitation] } = await resources.admin.query(`
           INSERT INTO tenant_invitations
             (tenant_id,email,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256)
-          VALUES ($1,'revocation@invitation.test','agent',$2,now()+interval '1 day',$3,$4,$2)
+          VALUES ($1,$5,'agent',$2,now()+interval '1 day',$3,$4,$2)
           RETURNING id,version
-        `, [tenantId, digest, owner.userId, randomUUID()]);
+        `, [tenantId, digest, owner.userId, randomUUID(), email]);
         const revoke = () => ownerContext.request.post(`${origin}/api/team/invitations/${invitation.id}/revoke`, {
           headers: { origin, "content-type": "application/json", "x-wasalx-csrf": owner.csrfToken },
           data: { expectedVersion: Number(invitation.version) },
         });
-        const inviteeContext = await resources.browser.newContext();
+        const inviteeContext = await resources.browser.newContext({ locale, viewport: { width, height: 900 } });
         const releaseCallback = Promise.withResolvers();
         try {
           const page = await inviteeContext.newPage();
+          await inviteeContext.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
           const inviteUrl = `${origin}/invitations/accept#token=${token}`;
           const result = () => page.waitForURL((url) => url.pathname === "/app" || url.pathname === "/invitations/result");
           let revocation;
@@ -486,24 +497,26 @@ async function assertSignedInvitationRevocation(t, resources, origin) {
           if (accepted) {
             assert.equal(revokeFirst, false);
             const { value: session } = await storedSession(inviteeContext, resources.redis, origin, "wasalx_session", "wasalx:portal:session:");
-            assert.equal(session.subject, "revocation-invitee");
+            if (viewport) assert.equal(session.subject, subject);
+            else assert.equal(session.subject, "revocation-invitee");
             assert.equal(session.tenantId, tenantId);
             assert.equal(session.role, "agent");
           } else {
             await page.waitForURL("**/invitations/result?state=expired_or_used");
-            await expect(page.getByRole("heading", { name: getMessages("en")["invitation.result.expired.title"] })).toBeVisible();
+            if (locale === "ar") await expect(page.getByRole("heading", { name: getMessages("ar")["invitation.result.expired.title"] })).toBeVisible();
+            else await expect(page.getByRole("heading", { name: getMessages("en")["invitation.result.expired.title"] })).toBeVisible();
             assert.equal((await inviteeContext.cookies(origin)).some(({ name }) => name === "wasalx_session"), false);
           }
 
           const { rows } = await resources.admin.query(`
             SELECT state,version::integer,
-              (SELECT count(*)::integer FROM users WHERE oidc_subject='revocation-invitee') AS users,
+              (SELECT count(*)::integer FROM users WHERE oidc_subject=$3) AS users,
               (SELECT count(*)::integer FROM tenant_memberships m JOIN users u ON u.id=m.user_id
-               WHERE m.tenant_id=i.tenant_id AND u.oidc_subject='revocation-invitee') AS memberships,
+               WHERE m.tenant_id=i.tenant_id AND u.oidc_subject=$3) AS memberships,
               ARRAY(SELECT action FROM audit_events WHERE tenant_id=i.tenant_id AND target_id=i.id::text
                     AND action IN ('team.invitation_accepted','team.invitation_revoked') ORDER BY action) AS outcomes
             FROM tenant_invitations i WHERE i.tenant_id=$1 AND i.id=$2
-          `, [tenantId, invitation.id]);
+          `, [tenantId, invitation.id, subject]);
           assert.deepEqual(rows, [{
             state: accepted ? "ACCEPTED" : "REVOKED",
             version: Number(invitation.version) + 1,

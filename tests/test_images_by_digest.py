@@ -14,6 +14,7 @@ import shlex
 import sys
 import tarfile
 import tempfile
+from threading import Event
 import textwrap
 import unittest
 from unittest.mock import patch
@@ -904,6 +905,33 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         self.assertEqual(sleep.call_args_list, [mock.call(10), mock.call(20)])
         self.assertEqual(logs.getvalue().count("Transient registry transport failure"), 2)
 
+    def test_build_progress_is_visible_before_the_command_times_out(self):
+        command = ("docker", "buildx", "build")
+        line = "#7 [build 3/4] RUN compile\n"
+        visible = Event()
+
+        class ProgressLog(io.StringIO):
+            def flush(self):
+                if self.getvalue() == line:
+                    visible.set()
+
+        def timed_out(args, *, check, stdout, stderr, timeout):
+            self.assertEqual(args, command)
+            self.assertTrue(check)
+            self.assertIsNone(stdout)
+            stderr.write(line.encode())
+            stderr.flush()
+            self.assertTrue(visible.wait(5), "progress must flush while the command is still running")
+            raise subprocess.TimeoutExpired(args, timeout)
+
+        with (patch.object(subprocess, "run", side_effect=timed_out),
+              redirect_stderr(ProgressLog()) as logs,
+              self.assertRaises(subprocess.TimeoutExpired) as raised):
+            images.registry_output(*command, timeout=20, delays=(), capture_stdout=False, stream_stderr=True)
+        self.assertEqual(raised.exception.timeout, 20)
+        self.assertEqual(raised.exception.stderr, line.encode())
+        self.assertEqual(logs.getvalue(), line)
+
     def test_registry_retry_shares_its_budget_across_attempts_and_backoff(self):
         command = ("cosign", "sign", "image")
         failure = subprocess.CalledProcessError(
@@ -993,7 +1021,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                                   f"#19 ERROR: {command}"
                                   "  | case \"$output\" in *'checksum mismatch'*) exit 1 ;;\n"
                                   f"ERROR: failed to solve: {command}")
-                        raise subprocess.CalledProcessError(1, args, stderr=stderr.encode())
+                        kwargs["stderr"].write(stderr.encode())
+                        raise subprocess.CalledProcessError(1, args)
                 return subprocess.CompletedProcess(args, 0)
 
             with (self.subTest(cause=cause, recovered=recovered), tempfile.TemporaryDirectory() as directory,
@@ -1125,7 +1154,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 self.assertEqual(logs.getvalue().count(diagnostic.decode()), push_failures)
                 self.assertEqual(logs.getvalue().count("unknown blob\n"), push_failures)
 
-    def test_publication_retries_only_actions_oidc_5xx_for_signing(self):
+    def test_publication_recovers_from_signing_timeout_or_actions_oidc_5xx(self):
         commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64
         inspection = {"configDigest": "sha256:" + "2" * 64, "addonLicenses": {}}
         manifest = json.dumps({"mediaType": "application/vnd.oci.image.manifest.v1+json",
@@ -1136,14 +1165,19 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                    "commit": commit, "tree": tree, "status": "built", "inspection": inspection,
                    "sourceArchiveDigest": "", "addonSource": None, "dockerfileDigest": ""}
         for action, status, failures, recovered in (
-            ("sign", 503, 1, True), ("attest", 500, 1, True), ("sign", 503, 3, False),
-            ("attest", 403, 1, False),
+            ("sign", 503, 1, True), ("attest", 500, 1, True), ("sign", 503, 2, False),
+            ("attest", 403, 1, False), ("sign", None, 1, True), ("attest", None, 2, False),
         ):
             calls = []
+            now = 100
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
 
             def execute(args, **kwargs):
-                if args[0] == "cosign" and args[1] in ("sign", "attest"):
-                    self.assertEqual(kwargs["timeout"], 60)
+                if args[:2] in (("cosign", "sign"), ("cosign", "attest")):
+                    self.assertEqual(kwargs["timeout"], 28)
                 if args[:2] == ("docker", "push"):
                     output = f"digest: {digest}".encode()
                 elif args[:3] == ("docker", "buildx", "imagetools"):
@@ -1151,6 +1185,9 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 elif args[:2] == ("cosign", action):
                     calls.append(args)
                     if len(calls) <= failures:
+                        if status is None:
+                            advance(kwargs["timeout"])
+                            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
                         stderr = (f"error during command execution: retrieving ID token: identity token request to provider "
                                   f'github-actions failed with status {status}: "fixture response body"\n')
                         raise subprocess.CalledProcessError(1, args, stderr=stderr.encode())
@@ -1165,7 +1202,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                   patch.object(images, "coordinates", return_value=(commit, tree)), patch.object(images, "pull"),
                   patch.object(images, "inspect_image", return_value=inspection),
                   patch.object(images, "verify_signatures") as verify, patch.object(subprocess, "run", side_effect=execute),
-                  patch("time.sleep") as sleep, patch("time.monotonic", return_value=100),
+                  patch("time.sleep", side_effect=advance) as sleep,
+                  patch("time.monotonic", side_effect=lambda: now),
                   redirect_stderr(io.StringIO()) as logs):
                 path = Path(directory) / "receipt.json"
                 images.write(path, receipt)
@@ -1174,12 +1212,14 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     verify.assert_called_once()
                     self.assertEqual(json.loads(path.read_text())["status"], "published")
                 else:
-                    with self.assertRaises(subprocess.CalledProcessError):
+                    error = subprocess.TimeoutExpired if status is None else subprocess.CalledProcessError
+                    with self.assertRaises(error):
                         images.publish(path)
                     verify.assert_not_called()
                     self.assertEqual(json.loads(path.read_text())["status"], "built")
                 self.assertEqual(calls, [calls[0]] * (failures + int(recovered)))
-                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in (10, 20)[:len(calls) - 1]])
+                self.assertEqual(sleep.call_args_list, [mock.call(2)] * (len(calls) - 1))
+                self.assertLessEqual(now - 100, 60)
                 self.assertNotIn("fixture response body", logs.getvalue())
 
     def test_mirror_publication_uses_active_and_staged_compose_pins(self):
