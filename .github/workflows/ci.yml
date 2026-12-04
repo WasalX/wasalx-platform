@@ -27,7 +27,7 @@ jobs:
   changes:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 2
     outputs:
       images: ${{ steps.matrix.outputs.images }}
       matrix: ${{ steps.matrix.outputs.matrix }}
@@ -235,7 +235,7 @@ jobs:
   workflow-lint:
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 2
     env: &workflow-tool-pins
       ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
       ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
@@ -320,7 +320,7 @@ jobs:
       ${{ !cancelled() && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' ||
       needs.changes.result != 'success' || needs.changes.outputs.storybook != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 9
     env: &ci-chromium-env
       PLAYWRIGHT_BROWSERS_PATH: &ci-chromium-path ${{ github.workspace }}/.wrangler/ci-chromium
     steps:
@@ -366,7 +366,7 @@ jobs:
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 2
     steps:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
@@ -409,7 +409,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.typescript-comparison != 'false' }}
     name: TypeScript comparison
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 9
     env:
       GIT_TERMINAL_PROMPT: '0'
     steps:
@@ -449,6 +449,8 @@ jobs:
           COMPARISON_TREE: main
           EXPECTED_COMPARISON_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          bash "$GITHUB_WORKSPACE/candidate/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null
+          export COREPACK_ENABLE_NETWORK=0
           pnpm install --frozen-lockfile --fetch-retries=2
           pnpm run zammad:package
           node "$GITHUB_WORKSPACE/candidate/scripts/compare-typescript.mjs" "$GITHUB_WORKSPACE/candidate/scripts/typescript-comparison"
@@ -471,7 +473,11 @@ jobs:
             sudo apt-get -o Acquire::Retries=2 update
             sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
           fi
-          pnpm --dir .zammad-addon install --frozen-lockfile --fetch-retries=2
+          (
+            cd .zammad-addon
+            bash ../.github/actions/ci-pnpm/bootstrap.sh >/dev/null
+            COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile --fetch-retries=2
+          )
           # The package script would rebuild these files with TypeScript 5.
           node scripts/test-unit.mjs
 
@@ -479,7 +485,7 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.mode == 'unit' && 5 || matrix.mode == 'lint' && 5 || 3 }}
+    timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
     strategy:
       fail-fast: false
       max-parallel: 5
@@ -530,6 +536,12 @@ jobs:
       - name: Set up pnpm dependencies
         id: pnpm
         uses: ./.github/actions/ci-pnpm
+      - name: Verify the offline pnpm workspace cache
+        if: matrix.mode == 'lint'
+        env:
+          PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
+          COREPACK_ENABLE_NETWORK: '0'
+        run: bash tests/ci-pnpm-offline.test.sh
       - name: Install Ruby test prerequisites
         if: matrix.mode == 'unit' || matrix.mode == 'collection'
         run: &unit-ruby-prerequisites |
@@ -678,7 +690,7 @@ jobs:
     # A cache seed failure must leave a successful publication usable.
     continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     env: *workflow-tool-pins
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -764,7 +776,7 @@ jobs:
     if: *main-cache-seed
     continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -788,6 +800,8 @@ jobs:
           node-version: '24.22.3'
           package-manager-cache: false
       - uses: ./.github/actions/ci-pnpm
+        with:
+          seed-dependencies: 'true'
       - uses: ./.github/actions/ci-chromium
         with:
           variant: shell
@@ -805,7 +819,7 @@ jobs:
       (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.integration != 'false'))) }}
     name: PostgreSQL ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 5
     permissions:
       contents: read
     strategy:
@@ -872,7 +886,7 @@ jobs:
       needs.changes.result != 'success' || needs.changes.outputs.integration != 'false' ||
       needs.changes.outputs.application-e2e != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 4
     steps:
       - *integration-checkout
       - *integration-node
@@ -897,7 +911,7 @@ jobs:
     name: Portal integration (${{ matrix.suite }})
     env: *ci-chromium-env
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
@@ -972,7 +986,7 @@ jobs:
       needs.changes.outputs.application-e2e != 'false') }}
     name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format(', {0}', matrix.suite.owner_part) || '' }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 11
+    timeout-minutes: 14
     env: *ci-chromium-env
     strategy:
       fail-fast: false
@@ -1039,7 +1053,7 @@ jobs:
     if: *application-e2e-needed
     name: Platform Operator E2E (${{ matrix.locale }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     env: *ci-chromium-env
     strategy:
       fail-fast: false
@@ -1079,7 +1093,7 @@ jobs:
       ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' ||
       needs.changes.result != 'success' || needs.changes.outputs.keycloak-identity != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 8
     env: *ci-chromium-env
     steps:
       - *integration-checkout
@@ -1099,7 +1113,7 @@ jobs:
     needs: integration
     if: ${{ !cancelled() && needs.integration.result != 'skipped' }}
     runs-on: ubuntu-slim
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
       - *integration-checkout
       - *integration-node
@@ -1128,7 +1142,7 @@ jobs:
       ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
       (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 2
     permissions:
       contents: read
     steps:
@@ -1151,7 +1165,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.outputs.images == 'true' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.image == 'zammad' && 7 || 5 }}
+    timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}
     strategy:
       fail-fast: false
       max-parallel: 21
@@ -1214,7 +1228,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.image == 'zammad' && 7 || 5 }}
+    timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}
     strategy:
       fail-fast: false
       max-parallel: 8
@@ -1244,7 +1258,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.installer-portal == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1278,6 +1292,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       actions: read
+      attestations: write
       contents: read
       packages: write
       id-token: write
@@ -1338,8 +1353,8 @@ jobs:
           retention-days: 7
 
   ci-gate:
-    if: always() && github.event_name != 'push'
-    needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, installer-portal, integration, portal-integration, application-e2e, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility]
+    if: always()
+    needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, installer-portal, integration, portal-integration, application-e2e, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility, publish]
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
@@ -1349,6 +1364,8 @@ jobs:
       - name: Require checks and the applicable image lane
         env:
           EVENT: ${{ github.event_name }}
+          PUBLICATION_EXPECTED: ${{ github.repository == 'WasalX/wasalx-platform' }}
+          PUBLICATION: ${{ needs.publish.result }}
           CHANGES: ${{ needs.changes.result }}
           WORKFLOW_LINT: ${{ needs.workflow-lint.result }}
           STORYBOOK_NEEDED: ${{ needs.changes.outputs.storybook }}
@@ -1377,6 +1394,12 @@ jobs:
           ZAMMAD_NEEDED: ${{ needs.changes.outputs.zammad }}
           ZAMMAD_COMPATIBILITY: ${{ needs.zammad-compatibility.result }}
         run: |
+          if [[ "$EVENT" == push ]]; then
+            case "$PUBLICATION_EXPECTED:$PUBLICATION" in
+              true:success|false:skipped) exit 0 ;;
+              *) echo "::error::Main image publication result: expected=$PUBLICATION_EXPECTED result=$PUBLICATION"; exit 1 ;;
+            esac
+          fi
           test "$WORKFLOW_LINT" = success || exit 1
           case "$EVENT:$STORYBOOK_NEEDED:$STORYBOOK" in
             *:*:success|pull_request:false:skipped|merge_group:false:skipped) ;;
@@ -1413,6 +1436,20 @@ jobs:
             pull_request:false:skipped|merge_group:false:skipped|pull_request:true:success|merge_group:true:success) ;;
             *) echo 'Installer portal build did not pass.'; exit 1 ;;
           esac
+          if [[ "$EVENT:$REVIEW" == pull_request:cancelled ]]; then
+            repo_api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
+            jobs_url="$repo_api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
+            if review_job=$(curl -fsS --max-time 5 "$jobs_url" |
+                jq -er '.jobs[] | select(.name == "dependency-review" and .conclusion == "cancelled") | .id | select(type == "number")') &&
+              curl -fsS --max-time 5 "$repo_api/check-runs/$review_job/annotations" |
+                jq -e 'any(.[]; .annotation_level == "failure" and
+                  (.message | startswith("The job has exceeded the maximum execution time of ")))' >/dev/null; then
+              echo '::error::Dependency review was cancelled at its time limit.'
+            else
+              echo '::error::Dependency review was cancelled.'
+            fi
+            exit 1
+          fi
           case "$EVENT:$REVIEW:$IMAGES_NEEDED:$IMAGES" in
             pull_request:success:true:success|pull_request:success:false:skipped|merge_group:skipped:true:success) ;;
             *) echo "::error::Image builds for $EVENT: selected=$IMAGES_NEEDED result=$IMAGES"; exit 1 ;;

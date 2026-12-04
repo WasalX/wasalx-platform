@@ -15,12 +15,16 @@ import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs"
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
+import { assertSignedMailboxPaging } from "./support/slice-six-mailbox.fixture.mjs";
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
+import { getMessages } from "../lib/i18n/messages/index.ts";
+import { languageTag } from "../lib/i18n/locales.ts";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
+import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
@@ -89,7 +93,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       REDIS_URL: redisUrl, WORKER_JOB_JWT_SECRET: "test-worker-secret-value-at-least-32-bytes",
       SECRET_SIDECAR_URL: resources.identity.origin, SECRET_SIDECAR_TOKEN: "test-read-token", SECRET_SIDECAR_WRITE_TOKEN: "test-write-token",
       OIDC_ISSUER: resources.identity.origin, OIDC_AUDIENCE: "wasalx-control-api", OIDC_JWKS_URI: `${resources.identity.origin}/jwks`,
-      CLIENT_ROUTING_EXTERNAL_CONNECTORS_ENABLED: "false", OTEL_SDK_DISABLED: "true",
+      CLIENT_ROUTING_EXTERNAL_CONNECTORS_ENABLED: "true", OTEL_SDK_DISABLED: "true",
     });
     await waitHttp(`${controlOrigin}/health/ready`, "control API", resources.control);
     resources.portal = start("portal", process.execPath, ["node_modules/vinext/dist/cli.js", "start", "--hostname", "127.0.0.1", "-p", String(portalPort)], {
@@ -630,6 +634,7 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
   const familyId = randomUUID();
   const flowId = randomUUID();
   const assignmentId = randomUUID();
+  const deliveryId = randomUUID();
   const conversationId = randomUUID();
   const zammadInstanceId = "32000000-0000-4000-8000-000000000002";
   const definition = {
@@ -657,17 +662,18 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
     `, [conversationId, tenantB, assignmentId, connectionB, flowId]);
   });
 
-  const withRole = async (role, run) => {
+  const withRole = async (role, run, tenantId = tenantB) => {
     assert.equal((await admin.query("UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3",
-      [role, tenantB, actor])).rowCount, 1);
+      [role, tenantId, actor])).rowCount, 1);
     const context = await browser.newContext();
     try {
-      const login = await context.request.get(`${origin}/auth/login?tenant_id=${tenantB}&return_to=/app`);
+      const login = await context.request.get(`${origin}/auth/login?tenant_id=${tenantId}&return_to=/app`);
       assert.equal(login.status(), 200);
       const { value: session } = await portalSession(context, redis, origin);
-      assert.equal(session.tenantId, tenantB);
+      assert.equal(session.tenantId, tenantId);
       assert.equal(session.role, role);
       await run({
+        context,
         get: (path) => context.request.get(`${origin}${path}`, { maxRedirects: 0 }),
         post: (path, data, headers = {}) => context.request.post(`${origin}${path}`, {
           headers: { origin, "content-type": "application/json", "x-wasalx-csrf": session.csrfToken,
@@ -679,6 +685,13 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
       await context.close();
     }
   };
+
+  const rollbackTenant = randomUUID();
+  await withSignedWorkflowTenant(admin, actor, rollbackTenant, "Signed rule rollback", (readTenant) =>
+    assertSignedRollback(t, {
+      withRole: (role, run) => withRole(role, run, rollbackTenant),
+      readTenant, origin, tenantId: rollbackTenant, actor,
+    }));
 
   await t.test("slice 4 signed client-routing activation admits one contender and rejects the stale revision", async () => {
     await withRole("tenant_admin", async ({ get, post }) => {
@@ -713,9 +726,104 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
     });
   });
 
+  await t.test("signed portal adds and rotates an HTTP JSON routing credential with runtime database privileges", async () => {
+    const { rows: [privileges] } = await admin.query(`
+      SELECT pg_has_role('wasalx_runtime','wasalx_app','USAGE') AS app_access,
+        has_any_column_privilege('wasalx_runtime','client_routing_integrations','UPDATE') AS can_update
+    `);
+    assert.deepEqual(privileges, { app_access: true, can_update: false });
+
+    await withRole("tenant_admin", async ({ get, post }) => {
+      const path = "/api/client-routing";
+      const input = { provider: "HTTP_JSON", displayName: "Signed directory", authScheme: "HMAC" };
+      const originalKey = randomUUID();
+      const rotatedKey = randomUUID();
+      const added = await post(`${path}/integrations/credential`, { ...input, credential: originalKey });
+      assert.equal(added.status(), 201, "adding a routing credential");
+      const original = await added.json();
+      const replaced = await post(`${path}/integrations/credential`, {
+        ...input, credential: rotatedKey, integrationId: original.integrationId, expectedRevision: original.revision,
+      });
+      assert.equal(replaced.status(), 201, "rotating a routing credential");
+      const rotated = await replaced.json();
+      assert.notEqual(rotated.integrationId, original.integrationId);
+      assert.ok(identity.routingSecrets.get(original.bindingReference) === originalKey);
+      assert.ok(identity.routingSecrets.get(rotated.bindingReference) === rotatedKey);
+
+      const listed = await get(`${path}/integrations`);
+      assert.equal(listed.status(), 200);
+      const connected = (await listed.json()).find(({ id }) => id === rotated.integrationId);
+      assert.equal(connected?.state, "CONNECTED");
+      assert.equal(Number(connected.revision), rotated.revision);
+      assert.equal(connected.binding_reference, rotated.bindingReference);
+
+      const { rows: audits } = await withConnectionFixtureTenant(admin, client => client.query(`
+        SELECT actor_id,action,target_id,new_value->>'replaces_integration_id' AS replaced_id
+        FROM audit_events
+        WHERE tenant_id=$1 AND target_type='client_routing_integration' AND target_id=ANY($2::text[])
+        ORDER BY action
+      `, [tenantB, [original.integrationId, rotated.integrationId]]));
+      assert.deepEqual(audits, [
+        { actor_id: actor, action: "client_routing.integration_connected", target_id: original.integrationId, replaced_id: null },
+        { actor_id: actor, action: "client_routing.integration_rotated", target_id: rotated.integrationId, replaced_id: original.integrationId },
+      ]);
+
+      const draft = await post(path, {
+        schemaVersion: 1, name: "Signed external routing", supportGroupIds: ["2"],
+        fallback: { zammadGroupId: "2" }, clients: [],
+        sources: [{
+          id: "directory", name: input.displayName, kind: "HTTP_JSON", syncMode: "SCHEDULED",
+          secretReference: rotated.bindingReference, endpointUrl: "https://directory.example.test/clients",
+          scheduleMinutes: 60, fieldMapping: {},
+        }],
+      });
+      assert.equal(draft.status(), 201, "saving routing with the rotated credential");
+      assert.equal((await draft.json()).state, "DRAFT");
+    });
+  });
+
+  await t.test("signed portal activates HTTP JSON routing with runtime database privileges", async () => {
+    await withRole("tenant_admin", async ({ get, post }) => {
+      const path = "/api/client-routing";
+      const integrationId = randomUUID();
+      const secretReference = `secret://tenants/${tenantB}/routing/integrations/${integrationId}`;
+      const definition = {
+        schemaVersion: 1, name: "Signed HTTP JSON activation", supportGroupIds: ["2"],
+        fallback: { zammadGroupId: "2" }, clients: [],
+        sources: [{
+          id: "activation-directory", name: "Activation directory", kind: "HTTP_JSON", syncMode: "SCHEDULED",
+          secretReference, endpointUrl: "https://directory.example.test/clients",
+          scheduleMinutes: 60, fieldMapping: {},
+        }],
+      };
+      // Both credential setup and draft save take the affected locks. Seed them so activation reaches its own lock.
+      const { draft, activeId } = await withConnectionFixtureTenant(admin, async (client) => {
+        await client.query(`
+          INSERT INTO client_routing_integrations
+            (id,tenant_id,provider,display_name,secret_reference,state,created_by,auth_scheme)
+          VALUES ($1,$2,'HTTP_JSON',$3,$4,'CONNECTED',$5,'HMAC')
+        `, [integrationId, tenantB, definition.sources[0].name, secretReference, actor]);
+        const { rows: [draft] } = await client.query(
+          "SELECT id,revision::integer AS revision FROM app.create_client_routing_version($1,$2)", [definition, actor],
+        );
+        const { rows: [active] } = await client.query(
+          "SELECT id FROM client_routing_versions WHERE tenant_id=$1 AND state='ACTIVE'", [tenantB],
+        );
+        return { draft, activeId: active?.id ?? null };
+      });
+      const activation = await post(`${path}/${draft.id}/activate`, {
+        expectedRevision: draft.revision, expectedActiveRoutingVersionId: activeId,
+      });
+      assert.equal(activation.status(), 200, "activating routing with a seeded HTTP JSON binding");
+      const active = await get(`${path}/${draft.id}`);
+      assert.equal(active.status(), 200);
+      const { state, revision } = await active.json();
+      assert.equal(state, "ACTIVE");
+      assert.equal(Number(revision), draft.revision + 1);
+    });
+  });
 
   await t.test("slice 4 signed delivery open redirects the operator to the linked ticket without writing", async () => {
-    const deliveryId = randomUUID();
     await withConnectionFixtureTenant(admin, async (client) => {
       await client.query(`
         UPDATE bot_conversations
@@ -768,8 +876,8 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
     "ticket_event_bindings", "audit_events",
   ]);
   for (const role of ["supervisor", "agent", "auditor"]) {
-    await t.test(`slice 4 signed workflow denials leave no durable effects for ${role}`, async () => {
-      await withRole(role, async ({ post }) => {
+    await t.test(`slice 4 signed workflow denials leave no durable effects for ${role}`, async (roleTest) => {
+      await withRole(role, async ({ context, get, post }) => {
         const before = await readEffects();
         for (const [target, input, headers, permission = "bot:write"] of [
           ...checks, ...(role === "auditor" ? [[command(conversationId), close, {}, "bot:operate"]] : []),
@@ -781,6 +889,12 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
         const metaThread = await post(`${path}/conversations/${conversationId}/meta-thread-control`, {});
         assert.equal(metaThread.status(), 403);
         assert.deepEqual(await readEffects(), before);
+        if (role === "agent") {
+          await assertSignedReviewLinkDenied(roleTest, {
+            context, get, readTenant: (run) => withConnectionFixtureTenant(admin, run),
+            origin, tenantId: tenantB, deliveryId, connectionId: connectionB,
+          });
+        }
       });
     });
   }
@@ -1013,6 +1127,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
         };
 
         if (role === "tenant_owner") {
+          await assertSignedMailboxPaging(roleTest, { browser, context, identity, origin });
           const before = await read(defaults);
           const input = {
             enabled: before.group_workspace_enabled, visibility: before.group_history_default_visibility,
@@ -1045,6 +1160,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           await assertSignedGroupHistory({ admin, context, identity, role, write, groupId: historyGroup, actor, origin });
         }
         if (role === "tenant_owner") {
+          await assertSignedOwnerPhone(roleTest, { browser, context, identity, origin, read, write, defaults });
           return;
         }
 
@@ -1151,6 +1267,108 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
       }
     });
   }
+}
+
+async function assertSignedOwnerPhone(t, { browser, context, identity, origin, read, write, defaults }) {
+  const instant = "2026-11-28T23:30:00.000Z";
+  const openPhone = async (locale, run) => {
+    const phone = await browser.newContext({
+      locale: languageTag(locale), viewport: { width: 390, height: 844 },
+      isMobile: true, hasTouch: true, storageState: await context.storageState(),
+    });
+    try {
+      await phone.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+      const page = await phone.newPage();
+      await page.clock.setFixedTime(new Date(instant));
+      await run(page, getMessages(locale));
+    } finally {
+      await phone.close();
+    }
+  };
+
+  for (const locale of ["en", "ar"]) {
+    await t.test(`${locale} 390px: owner reads the routed inbound email`, () => openPhone(locale, async (page, copy) => {
+      // Mirrors the post-delivery native SHOW/ARTICLES contract from mailbox-admin-native.rb.
+      const team = { id: "2", name: "Synthetic customer support" };
+      const ticket = {
+        id: "42", number: "1042", title: "Synthetic inbox receiving-team proof",
+        customer: "Synthetic customer", team: team.name, team_id: team.id,
+        owner_id: "1", owner: null, updated_at: instant, closed: false, state: "open", channel: "email",
+      };
+      const body = "A request received by the selected team.";
+      const article = {
+        id: "1", body, body_complete: true, body_sha256: createHash("sha256").update(body).digest("hex"),
+        total_characters: body.length, internal: false, author: ticket.customer, sender: "Customer",
+        created_at: instant, attachments: [],
+      };
+      identity.workspace = ({ operation, input }) => {
+        switch (operation) {
+          case "CHECK":
+            return { allowed: true };
+          case "LIST":
+            return { items: !input.ticket_number || input.ticket_number === ticket.number ? [ticket] : [], next_cursor: null };
+          case "SHOW":
+            assert.equal(input.ticket_id, ticket.id);
+            return { ...ticket, teams: [team], owners: [], states: [{ id: "2", name: "open", closed: false }],
+              owner_team_id: team.id, can_update: true, can_reply: false,
+              upload_constraints: { accepted: null, maximum_file_bytes: 1024, maximum_files: 2, maximum_total_bytes: 2048 } };
+          case "ARTICLES":
+            assert.equal(input.ticket_id, ticket.id);
+            return { items: [article], next_cursor: null };
+          case "CREATE_OPTIONS":
+            return { can_create: false, groups: [], owners: [], states: [], customers: [], channels: { note: false, email: false } };
+          default:
+            assert.fail("Unexpected signed read: " + operation);
+        }
+      };
+      try {
+        await page.goto(origin + "/app?view=inbox");
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        const row = page.getByRole("button").filter({ hasText: ticket.title });
+        await expect(row).toContainText(team.name);
+        await expect(row).toContainText(copy["inbox.channel.email"]);
+        await row.click();
+        await expect(page.getByRole("heading", { name: ticket.title, exact: true })).toBeVisible();
+        await expect(page.locator("#inbox-team")).toHaveValue(team.id);
+        await expect(page.getByText(body, { exact: true })).toBeVisible();
+      } finally {
+        identity.workspace = undefined;
+      }
+    }));
+  }
+
+  await t.test("ar 390px: owner sees a signed stale settings write rejected", () => openPhone("ar", async (page, copy) => {
+    const before = await read(defaults);
+    await page.goto(origin + "/app?view=settings");
+    await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    await page.getByRole("tab", { name: copy["tenant.settings.sections.groupHistory"], exact: true }).click();
+    const panel = page.getByRole("tabpanel");
+    const retention = panel.locator("#group-history-default-retention");
+    await expect(retention).toHaveValue(String(before.group_history_default_retention_days));
+    const draftDays = before.group_history_default_retention_days === 44 ? 46 : 44;
+    const savedDays = before.group_history_default_retention_days === 45 ? 47 : 45;
+    await retention.fill(String(draftDays));
+
+    const accepted = await write("PUT", defaults, {
+      enabled: before.group_workspace_enabled, visibility: before.group_history_default_visibility,
+      retentionDays: savedDays, expectedVersion: before.version,
+    });
+    assert.equal(accepted.status(), 200);
+    const save = page.waitForResponse(response =>
+      new URL(response.url()).pathname === defaults && response.request().method() === "PUT");
+    await panel.getByRole("button", { name: copy["tenant.settings.actions.save"], exact: true }).click();
+    const stale = await save;
+    assert.equal(stale.status(), 409);
+    assert.equal(stale.request().postDataJSON().expectedVersion, before.version);
+    assert.match((await stale.json()).error, /settings changed/u);
+    await expect(panel.getByRole("alert")).toContainText(copy["common.errors.conflict"]);
+    await expect(retention).toHaveValue(String(draftDays));
+    await expect(panel.getByText(copy["tenant.settings.groupHistory.saved"], { exact: true })).toHaveCount(0);
+    assert.deepEqual(await read(defaults), {
+      ...before, version: before.version + 1, group_history_default_retention_days: savedDays,
+    });
+  }));
 }
 
 async function assertSignedGroupHistory({ admin, context, identity, role, write, groupId, actor, origin }) {
@@ -1262,10 +1480,26 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
   }
 }
 
-async function withConnectionFixtureTenant(admin, run) {
+async function withSignedWorkflowTenant(admin, actor, tenantId, name, run) {
+  const readTenant = (work) => withConnectionFixtureTenant(admin, work, tenantId);
+  await readTenant(async (client) => {
+    await client.query("INSERT INTO tenants (id,name,slug,state) VALUES ($1,$2,$3,'ACTIVE')",
+      [tenantId, name, "signed-workflow-" + tenantId]);
+    await client.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_admin')",
+      [tenantId, actor]);
+  });
+  try {
+    await run(readTenant);
+  } finally {
+    await readTenant((client) => client.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2", [tenantId, actor]));
+  }
+}
+
+async function withConnectionFixtureTenant(admin, run, tenantId = tenantB) {
   await admin.query("BEGIN");
   try {
-    await admin.query("SELECT set_config('app.tenant_id', $1, true)", [tenantB]);
+    await admin.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     const result = await run(admin);
     await admin.query("COMMIT");
     return result;
@@ -1685,6 +1919,7 @@ function roleEnvironment() {
 
 class IdentityServer {
   codes = new Map();
+  routingSecrets = new Map();
   refreshTokens = new Map();
   refreshRequests = 0;
   refreshBarrier = undefined;
@@ -1724,6 +1959,16 @@ class IdentityServer {
         jwt_secret: "synthetic-zammad-signing-fixture-value",
         token: "synthetic-zammad-catalog-token",
       });
+    }
+
+    if (url.pathname === "/v1/store" && request.method === "POST") {
+      const { reference, value } = JSON.parse(await body(request));
+      if (request.headers.authorization !== "Bearer test-write-token" ||
+          typeof reference !== "string" ||
+          !reference.startsWith(`secret://tenants/${tenantB}/routing/integrations/`) ||
+          typeof value?.hmacKey !== "string") return json(response, 400, {});
+      this.routingSecrets.set(reference, value.hmacKey);
+      return json(response, 200, {});
     }
 
     if (this.workspace && url.pathname === "/api/v1/wasalx/portal-workspace" && request.method === "POST") {

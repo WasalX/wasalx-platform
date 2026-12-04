@@ -21,20 +21,39 @@ FROM archive-tools AS addon-source
 RUN sh /usr/local/bin/fetch-source-archive WasalX/wasalx-zammad-addon e644fbcfb5f84613fd8d33a8cb2cb054e4aad95f \
     7688caa65b888aee1e88729a9f30ffeaa66a0d894fb59a6b1f8ef89caa910ae4 /src
 
+FROM ${ZAMMAD_BASE_IMAGE} AS zammad-base
+
 FROM ${NODE_IMAGE} AS node-toolchain
-RUN npm install --global pnpm@11.25.0 && npm cache clean --force
+ENV COREPACK_HOME=/usr/local/share/corepack
+COPY --from=zammad-base /opt/zammad/package.json /tmp/zammad-package.json
+RUN <<'PNPM'
+set -eu
+package_manager=$(node -e '
+  const pin = require(process.argv[1]).packageManager;
+  if (typeof pin !== "string" || !/^pnpm@[0-9]+\.[0-9]+\.[0-9]+(?:\+sha(?:256\.[0-9a-f]{64}|512\.[0-9a-f]{128}))?$/.test(pin)) {
+    throw new Error("Zammad packageManager must pin a pnpm release");
+  }
+  process.stdout.write(pin);
+' /tmp/zammad-package.json)
+corepack enable
+timeout --kill-after=2s 20s corepack install --global "$package_manager"
+version=${package_manager#pnpm@}
+test "$(COREPACK_ENABLE_NETWORK=0 pnpm --version)" = "${version%%+*}"
+PNPM
 WORKDIR /src
 COPY --from=addon-source /src /src
 COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
 RUN node scripts/build-zammad-package.mjs
 
-FROM ${ZAMMAD_BASE_IMAGE} AS package-source
+FROM zammad-base AS package-source
 ARG WASALX_PACKAGE_VERSION=0.5.100
 ARG WASALX_PACKAGE_SHA256=94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e369275f9ce163f
 USER 0:0
 RUN ruby -rresolv -e 'abort "Zammad base must provide resolv 0.7.2" unless Resolv::VERSION == "0.7.2"'
 COPY --from=node-toolchain /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=node-toolchain /usr/local/bin /usr/local/bin
+COPY --chown=1000:1000 --from=node-toolchain /usr/local/share/corepack /usr/local/share/corepack
+ENV COREPACK_HOME=/usr/local/share/corepack COREPACK_ENABLE_NETWORK=0
 COPY --chown=1000:1000 --from=node-toolchain /src/build/zammad/wasalx-0.5.100.zpm /tmp/wasalx.zpm
 
 COPY --chown=1000:1000 infra/docker/full/zammad/unpack-zpm.mjs /tmp/unpack-zpm.mjs
@@ -71,6 +90,7 @@ RUN rm -rf .pnpm-store
 USER 0:0
 RUN rm -rf \
       /usr/local/lib/node_modules \
+      /usr/local/share/corepack \
       /usr/local/bin/node \
       /usr/local/bin/npm \
       /usr/local/bin/npx \
