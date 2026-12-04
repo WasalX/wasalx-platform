@@ -4,6 +4,7 @@
 .filters { padding: var(--wx-space-4); display: grid; gap: var(--wx-space-3); border-block-end: 1px solid var(--wx-color-border); }
 .workspace label { display: grid; gap: var(--wx-space-2); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); }
 .workspace :is(input, select, textarea) { inline-size: 100%; min-inline-size: 0; min-block-size: var(--wx-control-height); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-control); background: var(--wx-color-surface); color: var(--wx-color-text); font: inherit; padding: var(--wx-space-2) var(--wx-space-3); }
+.filters :is(input, select) { block-size: var(--wx-control-height); padding-block: 0; }
 .workspace :is(input, select, textarea, button):focus-visible { outline: 2px solid var(--wx-color-accent); outline-offset: 2px; }
 .workspace :is(button, input, select, textarea):disabled { opacity: .6; cursor: not-allowed; }
 .tickets, .articles { list-style: none; padding: 0; margin: 0; }
