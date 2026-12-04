@@ -53,6 +53,7 @@ export async function verifyMetaPublicTariffAcceptance(options){
   assert.equal(projection.accepted_tariff_version_id,draft);assert.equal(projection.document_sha256,body.documentSha256);assert.equal(projection.evidence_mode,'SIMULATED');
   const activation=await activate(customer,draft,{expectedDefinitionSha256:offer.definitionSha256,policyVersionId:after.requested_policy_version_id});assert.equal(activation.state,'ACTIVE');
   assert.equal((await customer.controller.requestMetaBillingPolicy(customer.request,customer.connectionId,key,body)).replay,true);assert.deepEqual(await account(customer),after);
+  assert.equal((await customer.controller.requestMetaBillingPolicy(customer.request,customer.connectionId.toUpperCase(),key,body)).replay,true);assert.deepEqual(await account(customer),after); // #1060
   await rejected({...body,expectedRevision:Number(after.authority_revision)},customer.request,409); // New key cannot accept an activated version; complete rollback.
   await assert.rejects(()=>customer.controller.requestMetaBillingPolicy(customer.request,customer.connectionId,key,{...body,expectedRevision:body.expectedRevision+1}),error=>error.getStatus?.()===409);assert.deepEqual(await account(customer),after);
   const other=await customer.controller.metaBillingPolicy(customer.request,customer.connectionId,{tariffMode:'CUSTOMER'});assert.equal(other.tariffOffers.items.some(v=>v.id===draft),false);
@@ -71,6 +72,7 @@ export async function verifyMetaPublicTariffAcceptance(options){
   const original=funded.acceptance;assert.ok(original);const managedBefore=await account(managed),postsBefore=managed.financialPostCount();
   const managedReplay=()=>managed.controller.requestMetaBillingPolicy(managed.request,managed.connectionId,original.key,original.body);
   assert.deepEqual(await managedReplay(),{requestedMode:'MANAGED',state:'HELD',sendReady:false,replay:true});
+  assert.deepEqual(await managed.controller.requestMetaBillingPolicy(managed.request,managed.connectionId.toUpperCase(),original.key,original.body),{requestedMode:'MANAGED',state:'HELD',sendReady:false,replay:true}); // #1060
   assert.deepEqual(await account(managed),managedBefore);assert.equal(managed.financialPostCount(),postsBefore);
   const rejectReplay=async(input=original.body,request=managed.request,status)=>{
    const before=await account(managed);await assert.rejects(()=>managed.controller.requestMetaBillingPolicy(request,managed.connectionId,original.key,input),error=>status===undefined||error.getStatus?.()===status);

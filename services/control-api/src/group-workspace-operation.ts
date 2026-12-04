@@ -137,11 +137,11 @@ export async function visibleGroupWorkspaceDelivery<T extends VisibleDelivery>(c
   return media?{...created,...media}:created;
 }
 
-export async function replayGroupWorkspaceOperation(client:PoolClient,binding:GroupWorkspaceOperationBinding,receipt:Receipt|Unproven|null,requestSha256:string){
+export async function replayGroupWorkspaceOperation(client:PoolClient,binding:GroupWorkspaceOperationBinding,receipt:Receipt|Unproven|null,requestSha256:string,legacyRequestSha256:string){
   if(!receipt)return null;
   if(receipt.disposition==="UNKNOWN")throw new ConflictException({code:"GROUP_OPERATION_SCOPE_UNKNOWN",message:"The original request scope could not be verified"});
   if(receipt.disposition==="CANCELLED")throw new ConflictException({code:"GROUP_OPERATION_CANCELLED",message:"This request was stopped before admission"});
-  if(receipt.request_sha256!==requestSha256)throw new ConflictException("Idempotency key was already used for a different group request");
+  if(receipt.request_sha256!==requestSha256&&receipt.request_sha256!==legacyRequestSha256)throw new ConflictException("Idempotency key was already used for a different group request");
   const row=(await client.query<VisibleDelivery>(`SELECT delivery.id,delivery.state,
       delivery.message_body AS message_text,delivery.agent_display_name AS participant_name,delivery.created_at AS provider_timestamp,
       media.filename AS media_filename,media.mime_type AS media_mime_type,
