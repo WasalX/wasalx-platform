@@ -132,7 +132,9 @@ def load_policy(repo, base):
 def queue_object(parent, field, number):
     value = parent.get(field) if isinstance(parent, dict) else None
     if not isinstance(value, dict):
-        raise ValueError(f"PR #{number} has no {field} object in the merge-queue response")
+        raise ValueError(
+            f"PR #{number} has no {field} object in the merge-queue response"
+        )
     return value
 
 
@@ -146,7 +148,9 @@ def queue_commit_identity(repo, sha):
         if not parents:
             raise ValueError("Expected at least one parent")
     except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f"Could not read the tree and parents of merge-queue commit {sha}") from exc
+        raise ValueError(
+            f"Could not read the tree and parents of merge-queue commit {sha}"
+        ) from exc
     return tree, parents
 
 
@@ -203,12 +207,15 @@ def event_pr(event_name, event, repository, ref, candidate, base):
         head = commit_sha(pr.get("headRefOid"))
         queue_base, queue_head = commit_sha(queue_base), commit_sha(queue_head)
     except ValueError as exc:
-        raise ValueError(f"PR #{number} has a missing or invalid merge-queue SHA") from exc
+        raise ValueError(
+            f"PR #{number} has a missing or invalid merge-queue SHA"
+        ) from exc
     repo = f"repos/{repository}"
     # GitHub can re-create a squash commit for the same tree and parents.
     if queue_base != base or (
         queue_head != candidate
-        and queue_commit_identity(repo, queue_head) != queue_commit_identity(repo, candidate)
+        and queue_commit_identity(repo, queue_head)
+        != queue_commit_identity(repo, candidate)
     ):
         raise ValueError(f"PR #{number} no longer matches the merge-group candidate")
     return number, head, branch
