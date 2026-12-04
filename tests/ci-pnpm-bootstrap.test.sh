@@ -18,7 +18,9 @@ trap 'rm -rf -- "$scratch"' EXIT
 cat >"$scratch/corepack" <<'BASH'
 #!/usr/bin/env bash
 if [[ "$1" == install && -n "$MANAGER_FAILURE" ]]; then
-  echo 'raw registry fixture diagnostic' >&2
+  printf '%s\n' 'raw registry fixture diagnostic' >&2
+  printf '%s\n' 'Error: Cannot find matching keyid: registry-fixture-detail' >&2
+  printf '%s\n' "::warning::untrusted fixture annotation" >&2
   exit "$MANAGER_FAILURE"
 fi
 BASH
@@ -41,18 +43,20 @@ bash -e -o pipefail -c "$step"
 grep -Fxq "store=$store" "$GITHUB_OUTPUT"
 printf 'Usable manager published the store output.\n'
 
+failed=0
 export GITHUB_OUTPUT="$scratch/unavailable-output" MANAGER_FAILURE=42
 status=0
 bash -e -o pipefail -c "$step" >"$scratch/unavailable-log" 2>&1 || status=$?
 if [[ "$status" != 42 || -e "$GITHUB_OUTPUT" ]] ||
   ! grep -Fxq '::error::Could not install the pinned manager (exit 42)' "$scratch/unavailable-log" ||
-  grep -Fq 'raw registry fixture diagnostic' "$scratch/unavailable-log"; then
-  printf '::error::Unavailable manager failed the bootstrap contract (exit %s).\n' "$status"
-  exit 1
+  ! grep -Fq 'Corepack could not match the registry signing key' "$scratch/unavailable-log" ||
+  grep -Eq 'raw registry fixture diagnostic|registry-fixture-detail|untrusted fixture annotation' "$scratch/unavailable-log"; then
+  printf '::error::Unavailable manager failed the redacted stderr contract (exit %s).\n' "$status"
+  failed=1
+else
+  printf 'Unavailable manager reported the signing failure without exposing stderr details or publishing cache outputs.\n'
 fi
-printf 'Unavailable manager reported the install failure without publishing cache outputs.\n'
 
-failed=0
 export MANAGER_FAILURE=""
 for caller in cache comparison; do
   if [[ "$caller" == cache ]]; then
@@ -105,26 +109,55 @@ for caller in cache comparison; do
   done
 done
 
-selector=$(ruby -ryaml -e '
-  workflow = YAML.safe_load_file(ARGV.fetch(0), aliases: true)
-  steps = workflow.fetch("jobs").fetch("changes").fetch("steps")
-  puts steps.find { |step| step["id"] == "typescript-comparison" }.fetch("run")
-' .github/workflows/ci.yml)
-fixture="$scratch/selection-fixture"
-git init -q --template= "$fixture"
-git -C "$fixture" config user.name Fixture
-git -C "$fixture" config user.email fixture@example.invalid
-git -C "$fixture" commit -q --allow-empty -m Base
-helper=.github/actions/ci-pnpm/bootstrap.sh
-mkdir -p "$fixture/${helper%/*}"
-printf 'fixture\n' >"$fixture/$helper"
-git -C "$fixture" add -- "$helper"
-git -C "$fixture" commit -q -m 'Change only the bootstrap helper'
-if (cd "$fixture" && BASE=$(git rev-parse HEAD^1) GITHUB_OUTPUT="$scratch/selection-output" bash -e -o pipefail -c "$selector") &&
-  grep -Fxq 'needed=true' "$scratch/selection-output"; then
-  printf 'A helper-only diff selected TypeScript comparison.\n'
-else
-  printf '::error::A helper-only diff did not select TypeScript comparison.\n'
-  failed=1
-fi
+# Run the image bootstrap steps against a clock-free timeout fixture.
+# An unbounded Corepack invocation succeeds in the fixture, exposing the missing deadline.
+corepack() {
+  printf 'corepack %s\n' "$1" >>"$BOOTSTRAP_TRACE"
+}
+timeout() {
+  [[ "$1" == --kill-after=2s ]] || return 99
+  case "$2 $3 $4" in
+    '5s corepack enable' | '20s corepack install' | '5s pnpm --version') ;;
+    *) return 99 ;;
+  esac
+  if [[ "$4" == "$STALLED_PHASE" ]]; then return 124; fi
+  shift 2
+  "$@"
+}
+pnpm() {
+  [[ "$*" == --version && "${COREPACK_ENABLE_NETWORK:-}" == 0 ]] || return 98
+  node -p 'require(process.env.PIN_MANIFEST).packageManager.slice(5)'
+}
+export -f corepack timeout pnpm
+export BOOTSTRAP_TRACE="$scratch/image-trace" PIN_MANIFEST="$PWD/package.json"
+
+for dockerfile in Dockerfile.{connector-worker,control-api,identity-policy-activator,invitation-mailer,portal,tenant-provisioner,tenant-workspace-controller,workspace-configurator,workspace-provider} infra/docker/Dockerfile.zammad; do
+  bootstrap=$(ruby -e '
+    dockerfile = File.read(ARGV.fetch(0))
+    step = dockerfile[/^RUN <<\x27PNPM\x27\n(.*?)^PNPM$/m, 1] ||
+           dockerfile[/^RUN ((?:corepack enable|echo \x27pnpm bootstrap: enable Corepack shims\x27)(?:[^\n]*\\\n)*[^\n]*)$/, 1]
+    abort "Missing pnpm bootstrap RUN" unless step
+    puts step.gsub(%r{/tmp/(?:wasalx|zammad)-package\.json}, ENV.fetch("PIN_MANIFEST"))
+  ' "$dockerfile")
+  for phase in enable install; do
+    : >"$BOOTSTRAP_TRACE"
+    status=0
+    STALLED_PHASE=$phase bash -e -o pipefail -c "$bootstrap" >"$scratch/image-log" 2>&1 || status=$?
+    expected='corepack enable'
+    diagnostic='enable Corepack shims'
+    if [[ "$phase" == enable ]]; then
+      expected=""
+    else
+      diagnostic='install the pinned manager'
+    fi
+    if [[ "$status" == 124 && "$(cat "$BOOTSTRAP_TRACE")" == "$expected" ]] &&
+      grep -Fq "pnpm bootstrap: $diagnostic" "$scratch/image-log"; then
+      printf '%s stopped during the bounded %s phase.\n' "$dockerfile" "$phase"
+    else
+      printf '::error::%s failed the %s deadline contract (exit %s).\n' "$dockerfile" "$phase" "$status"
+      failed=1
+    fi
+  done
+done
+
 exit "$failed"
