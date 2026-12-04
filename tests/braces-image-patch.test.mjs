@@ -18,7 +18,7 @@ const wrapper = new URL("../scripts/release/verify-braces-image-patch.mjs", impo
 const contract = new URL("../scripts/release/artifact-contract.mjs", import.meta.url);
 const imageReference = `ghcr.io/wasalx/wasalx/control-api@sha256:${"a".repeat(64)}`;
 const platform = "linux/amd64";
-const packageRoot = "/app/node_modules/.pnpm/braces@3.0.3/node_modules/braces";
+const packageRoot = "/app/node_modules/store/hash/node_modules/braces";
 let require = createRequire(import.meta.resolve("@next/eslint-plugin-next"));
 for (const name of ["fast-glob", "micromatch"]) require = createRequire(require.resolve(name));
 const installed = dirname(require.resolve("braces"));
@@ -27,7 +27,7 @@ const run = (file, ...args) => exec(process.execPath, [fileURLToPath(file), ...a
 test("image discovery verifies every copy and deduplicates real package roots", async context => {
   const directory = await mkdtemp(join(tmpdir(), "wasalx-braces-image-"));
   context.after(() => rm(directory, { recursive: true, force: true }));
-  const parent = join(directory, ".pnpm/braces@3.0.3/node_modules");
+  const parent = join(directory, "store/hash/node_modules");
   await mkdir(parent, { recursive: true });
   await symlink(installed, join(parent, "braces"), "junction");
   await symlink(installed, join(directory, "braces"), "junction");
@@ -35,7 +35,7 @@ test("image discovery verifies every copy and deduplicates real package roots", 
   assert.equal(proof.copies.length, 1);
   assert.equal(proof.copies[0].packageJsonPaths.length, 2);
   assert.deepEqual(proof.copies[0].files, bracesRuntimeHashes);
-  const bad = join(directory, ".pnpm/braces@unexpected/node_modules/braces");
+  const bad = join(directory, "nested/dependency/node_modules/braces");
   await cp(installed, bad, { recursive: true });
   await writeFile(join(bad, "lib/parse.js"), "unpatched");
   await assert.rejects(verifyBracesRuntime(bad), /Unverified braces runtime/u);
