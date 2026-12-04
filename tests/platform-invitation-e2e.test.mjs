@@ -6,11 +6,14 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { assertNativeStepUpJourneys, prepareNativeStepUp } from "./support/slice-three-keycloak-step-up.fixture.mjs";
 import test from "node:test";
 import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
+import { assertSignedAuditDownloads } from "./support/signed-audit-downloads.mjs";
 import { Pool } from "pg";
 import { assertSignedOperatorBoundary, assertSignedOperatorEmptyQueue } from "./support/signed-platform-operator-journeys.mjs";
 import { localeMetadata } from "../lib/i18n/locales.ts";
+import { assertSignedOwnerPrivacy } from "./support/signed-owner-privacy.mjs";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
+import { assertSignedUsageCsv } from "./support/signed-meta-usage-csv.mjs";
 import { ConnectionOperationProcessor } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-processor.js";
 import { ConnectionOperationRepository } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js";
 import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture, withTenantTransaction } from "./support/signed-platform-fixture.mjs";
@@ -198,12 +201,14 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
         const token = randomBytes(32).toString("base64url");
         const invitationId = randomUUID();
         resources.identity.profile = `race-invitee-${locale}`;
-        await resources.admin.query(`
-          INSERT INTO tenant_invitations
-            (id,tenant_id,email,display_name,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256)
-          SELECT $1,tenant_id,$2,'Concurrent Invitee','tenant_admin',$3,expires_at,invited_by,$4,$3
-          FROM tenant_invitations WHERE token_hash=$5
-        `, [invitationId, `race-${locale}@invitation.test`, sha256(token), `parallel-invitation-${locale}`, sha256(invitationToken)]);
+        await withTenantTransaction(resources.admin, async (client) => {
+          await client.query(`
+            INSERT INTO tenant_invitations
+              (id,tenant_id,email,display_name,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256)
+            SELECT $1,tenant_id,$2,'Concurrent Invitee','tenant_admin',$3,expires_at,invited_by,$4,$3
+            FROM tenant_invitations WHERE token_hash=$5
+          `, [invitationId, `race-${locale}@invitation.test`, sha256(token), `parallel-invitation-${locale}`, sha256(invitationToken)]);
+        });
         const contexts = await Promise.all([1280, 390].map(async (width) => {
           const candidate = await resources.browser.newContext({ viewport: { width, height: 844 }, locale });
           await candidate.addCookies([{ name: "wasalx_locale", value: locale, url: portalOrigin }]);
@@ -427,14 +432,18 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       });
     }
 
+    // The operator sign-in checks the first tenant. Run it before later journeys seed more tenants.
+    await assertSignedOperatorEmptyQueue(t, { resources, portalOrigin, signIn });
+    await assertSignedOperatorBoundary(t, { resources, portalOrigin, signIn });
+
+    await assertSignedUsageCsv(t, resources, portalOrigin);
+
     await assertSignedInvitationBrowserJourneys(t, resources, portalOrigin);
     await assertSignedInvitationRevocation(t, resources, portalOrigin);
     for (const [locale, width] of [["en", 390], ["ar", 1440], ["ar", 390]]) {
       await assertSignedInvitationRevocation(t, resources, portalOrigin, { locale, width });
     }
-
-    await assertSignedOperatorEmptyQueue(t, { resources, portalOrigin, signIn });
-    await assertSignedOperatorBoundary(t, { resources, portalOrigin, signIn });
+    await assertSignedAuditDownloads(t, resources, portalOrigin);
 
     // Invitation cases observe every fetch while the simulated provider is installed.
     const native = await prepareNativeStepUp({ freePort, nativeTenantRuntime });
@@ -445,6 +454,8 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     }
     process.stdout.write(`${JSON.stringify({ signedJwks: true, platformSessionRotated: true, platformReadAudited: true, highRiskMutation: "blocked", invitationMismatch: "blocked", invitationAccepted: true })}\n`);
     await assertSignedSupportJourneys(t, resources, portalOrigin);
+
+    await assertSignedOwnerPrivacy(t, resources, portalOrigin, connectorWorkerUrl);
   });
 });
 
@@ -469,12 +480,12 @@ async function assertSignedInvitationRevocation(t, resources, origin, viewport) 
       await t.test(viewport ? name + " (" + locale + " " + width + "px)" : name, async () => {
         const token = randomBytes(32).toString("base64url");
         const digest = sha256(token);
-        const { rows: [invitation] } = await resources.admin.query(`
+        const { rows: [invitation] } = await withTenantTransaction(resources.admin, (client) => client.query(`
           INSERT INTO tenant_invitations
             (tenant_id,email,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256)
           VALUES ($1,$5,'agent',$2,now()+interval '1 day',$3,$4,$2)
           RETURNING id,version
-        `, [tenantId, digest, owner.userId, randomUUID(), email]);
+        `, [tenantId, digest, owner.userId, randomUUID(), email]));
         const revoke = () => ownerContext.request.post(`${origin}/api/team/invitations/${invitation.id}/revoke`, {
           headers: { origin, "content-type": "application/json", "x-wasalx-csrf": owner.csrfToken },
           data: { expectedVersion: Number(invitation.version) },

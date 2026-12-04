@@ -47,7 +47,7 @@ function exportQuery(query: URLSearchParams) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
     throw new Error("Audit export limit must be between 1 and 10000");
   }
-  return { from, to, limit };
+  return { from, to, limit, targetId: query.get("targetId") ?? undefined };
 }
 
 function timestamp(value: string, label: string) {
