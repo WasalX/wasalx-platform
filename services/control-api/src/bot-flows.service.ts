@@ -1,3 +1,4 @@
+import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {assertDirectEffectsClear,assertDirectNativeBarrier} from "@wasalx/core/direct-keep-open";
 import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
@@ -111,14 +112,19 @@ export class BotFlowsService {
     const input=object(body,"Ticket event assignment");
     const event=String(input.event);
     if(!ticketEvents.some(value=>value===event))throw new BadRequestException("Ticket event is invalid");
-    const groupId=input.groupId==null?null:uuid(input.groupId,"Group ID");
+    let groupId=input.groupId==null?null:uuid(input.groupId,"Group ID");
     const mode=String(input.mode);
     if(!["CUSTOM","OFF","INHERIT"].includes(mode)||(!groupId&&mode==="INHERIT"))throw new BadRequestException("Assignment mode is invalid");
-    const flowVersionId=mode==="CUSTOM"?uuid(input.flowVersionId,"Workflow version ID"):null;
+    let flowVersionId=mode==="CUSTOM"?uuid(input.flowVersionId,"Workflow version ID"):null;
     if(mode!=="CUSTOM"&&input.flowVersionId!=null)throw new BadRequestException("Only a custom assignment selects a workflow");
     const expectedRevision=boundedNumber(input.expectedRevision,0,Number.MAX_SAFE_INTEGER,"Assignment revision");
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (groupId, flowVersionId) => hash({event,groupId,mode,flowVersionId,expectedRevision}), groupId, flowVersionId,
+    );
+    groupId = groupId?.toLowerCase() ?? null;
+    flowVersionId = flowVersionId?.toLowerCase() ?? null;
     return this.database.withTenant(principal.tenantId,client=>this.withOperation(client,principal,"TICKET_EVENT_BIND",idempotencyKey,
-      hash({event,groupId,mode,flowVersionId,expectedRevision}),requestId,async()=>{
+      requestSha256,requestId,async()=>{
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`ticket-event-config:${principal.tenantId}`]);
         const current=(await client.query<{id:string;revision:string|number}>(`SELECT id,revision FROM ticket_event_bindings
           WHERE tenant_id=$1 AND event=$2 AND whatsapp_group_id IS NOT DISTINCT FROM $3::uuid FOR UPDATE`,
@@ -154,7 +160,7 @@ export class BotFlowsService {
         const result={id:saved.id,event,groupId,mode,flowVersionId,revision:Number(saved.revision)};
         await appendAudit(client,principal,{action:"ticket_event.assigned",targetType:"ticket_event_binding",targetId:saved.id,requestId,newValue:result});
         return result;
-      }));
+      }, legacySha256));
   }
 
   async flowCatalog(principal:Principal,input:{cursor?:unknown;limit?:string}={}){
@@ -455,8 +461,8 @@ export class BotFlowsService {
         (SELECT version,id FROM client_routing_versions WHERE tenant_id=$1 AND id=$2::uuid))
       ORDER BY version DESC,id DESC LIMIT $3`,[principal.tenantId,cursor,limit+1]);
     const page = takeListPage(rows, limit, row => row.id);
-    const items = principal.role==="tenant_owner"||principal.role==="tenant_admin" ? page.items
-      : page.items.map(row=>({...row,definition:redactRoutingSecrets(row.definition)}));
+    const canConfigure=principal.role==="tenant_owner"||principal.role==="tenant_admin";
+    const items = page.items.map(row=>({...row,revision:Number(row.revision),definition:canConfigure?row.definition:redactRoutingSecrets(row.definition)}));
     return { items, next_cursor: page.next_cursor };
   }
 
@@ -466,12 +472,15 @@ export class BotFlowsService {
       created_at,activated_at,retired_at FROM client_routing_versions WHERE tenant_id=$1
         AND ($2::integer IS NULL OR version<$2 OR (version=$2 AND id<$3::uuid))
       ORDER BY version DESC,id DESC LIMIT $4`,[principal.tenantId,cursor?Number(cursor.sort):null,cursor?.id??null,limit+1]);
-    return catalogPage(rows,limit,principal.tenantId,"ROUTING",row=>String(row.version),row=>String(row.id));
+    const page = catalogPage(rows,limit,principal.tenantId,"ROUTING",row=>String(row.version),row=>String(row.id));
+    return {...page,items:page.items.map(row=>({...row,revision:Number(row.revision)}))};
   }
 
   async routingDetail(principal:Principal,idValue:string){const id=uuid(idValue,"Client routing version ID");const row=(await this.database.rows<Record<string,unknown>>(principal.tenantId,`SELECT id,version,state,revision,definition,snapshot_sha256,
       created_at,activated_at,retired_at FROM client_routing_versions WHERE tenant_id=$1 AND id=$2`,[principal.tenantId,id]))[0];
-    if(!row)throw new NotFoundException("Client routing version was not found");return principal.role==="tenant_owner"||principal.role==="tenant_admin"?row:{...row,definition:redactRoutingSecrets(row.definition)};
+    if(!row)throw new NotFoundException("Client routing version was not found");
+    const canConfigure=principal.role==="tenant_owner"||principal.role==="tenant_admin";
+    return {...row,revision:Number(row.revision),definition:canConfigure?row.definition:redactRoutingSecrets(row.definition)};
   }
 
   routingCapabilities(){return{externalConnectorsEnabled:this.routingConnectors?.externalConnectorsEnabled===true,notionOAuthEnabled:this.routingConnectors?.notionOAuthEnabled===true}}
@@ -511,7 +520,7 @@ export class BotFlowsService {
       const integration={...row};
       delete integration.secret_reference;
       delete integration.external_account_id;
-      return{...integration,binding_reference:bindingReference};
+      return{...integration,revision:Number(integration.revision),binding_reference:bindingReference};
     });
     return { items, next_cursor: page.next_cursor };
   }
@@ -521,14 +530,27 @@ export class BotFlowsService {
     if(!this.secretProvisioning)throw new ServiceUnavailableException("Routing credential storage is unavailable");
     const input=routingCredential(body);const keySha256=hash(operationKey(idempotencyKey));
     const credentialSha256=hash(input.credential);
-    const payloadSha256=hash({...input,credential:credentialSha256});
+    const [payloadSha256, legacyPayloadSha256] = uuidReplayDigests(
+      (integrationId) => hash({...input,credential:credentialSha256,integrationId}), input.integrationId,
+    );
     let prepared:{integration_id:string;secret_reference:string;provider:"ZOHO"|"HTTP_JSON";display_name:string;auth_scheme:"BEARER"|"HMAC";state:string;revision:string|number;duplicate:boolean}|undefined;
     try{
       prepared=await this.database.withTenant(principal.tenantId,async client=>{
         await requirePrivilegedAuthentication(client,principal,"adding or replacing a routing connection credential");
+        let receiptDigest = payloadSha256;
+        if (legacyPayloadSha256 !== payloadSha256) {
+          await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+            "routing-credential:" + principal.tenantId + ":" + keySha256,
+          ]);
+          const prior = await client.query(
+            "SELECT 1 FROM client_routing_integrations WHERE tenant_id=$1 AND request_key_sha256=$2 AND request_payload_sha256=$3",
+            [principal.tenantId,keySha256,legacyPayloadSha256],
+          );
+          if (prior.rows.length) receiptDigest = legacyPayloadSha256;
+        }
         return(await client.query<NonNullable<typeof prepared>>(
           "SELECT * FROM app.begin_client_routing_credential($1,$2,$3,$4,$5,$6,$7,$8)",[
-            principal.userId,input.provider,input.displayName,input.authScheme,input.integrationId,input.expectedRevision,keySha256,payloadSha256,
+            principal.userId,input.provider,input.displayName,input.authScheme,input.integrationId,input.expectedRevision,keySha256,receiptDigest,
           ],
         )).rows[0];
       });
@@ -537,7 +559,9 @@ export class BotFlowsService {
       if(prepared.duplicate&&prepared.state!=="CONNECTING")throw new ConflictException("Routing credential provisioning did not complete; use a new request");
       const secret=input.authScheme==="HMAC"?{hmacKey:input.credential}:{accessToken:input.credential,hmacKey:Buffer.from(randomBytes(32)).toString("base64url")};
       const completed=await this.database.withTenant(principal.tenantId,async client=>{
-        const staged=(await client.query<{state:string}>("SELECT state FROM client_routing_integrations WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[principal.tenantId,prepared!.integration_id])).rows[0];
+        const staged=(await client.query<{state:string}>(
+          "SELECT state FROM app.lock_client_routing_credential($1,$2)",[prepared!.integration_id,principal.userId],
+        )).rows[0];
         if(!staged)throw new ConflictException("Routing credential changed; refresh before updating");
         if(staged.state==="CONNECTING")await this.secretProvisioning!.storeRoutingCredential(prepared!.secret_reference,secret);
         else if(staged.state!=="CONNECTED")throw new ConflictException("Routing credential provisioning stage is no longer available");
@@ -596,10 +620,15 @@ export class BotFlowsService {
 
   async qualifyRoutingSource(principal:Principal,versionIdValue:string,sourceId:string,idempotencyKey:string,requestId:string,body:unknown){
     if(this.routingConnectors?.externalConnectorsEnabled!==true)throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment");
-    const versionId=uuid(versionIdValue,"Client routing version ID");if(!/^[a-z][a-z0-9_.-]{0,127}$/u.test(sourceId))throw new BadRequestException("Routing source is invalid");
+    let versionId=uuid(versionIdValue,"Client routing version ID");if(!/^[a-z][a-z0-9_.-]{0,127}$/u.test(sourceId))throw new BadRequestException("Routing source is invalid");
     const input=routingSourceQualification(body);const requestKey=createHash("sha256").update(operationKey(idempotencyKey)).digest("hex");
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (versionId, integrationId) => hash({action:"ROUTING_QUALIFY",versionId,sourceId,input:{...input,integrationId}}),
+      versionId, input.integrationId,
+    );
+    versionId = versionId.toLowerCase();
     const result=await this.database.withTenant(principal.tenantId,client=>this.withOperation(client,principal,"ROUTING_SYNC",idempotencyKey,
-      hash({action:"ROUTING_QUALIFY",versionId,sourceId,input}),requestId,async()=>{
+      requestSha256,requestId,async()=>{
         await requirePrivilegedAuthentication(client,principal,"testing an external routing connection");
         let row:{job_id:string;qualification_id:string;duplicate:boolean}|undefined;
         try{row=(await client.query<NonNullable<typeof row>>("SELECT * FROM app.request_client_routing_source_qualification($1,$2,$3,$4,$5,$6,$7)",[
@@ -609,7 +638,7 @@ export class BotFlowsService {
         const requested={jobId:row.job_id,qualificationId:row.qualification_id,routingVersionId:versionId,sourceId,duplicate:row.duplicate};
         await appendAudit(client,principal,{action:"client_routing.qualification_requested",targetType:"client_routing_source",targetId:sourceId,requestId,newValue:requested});
         return requested;
-      }));
+      }, legacySha256));
     await this.drain.wakeRouting(principal.tenantId);return result;
   }
 
@@ -743,7 +772,13 @@ export class BotFlowsService {
       WHERE item.tenant_id=source.tenant_id AND item.source_state_id=source.id
         AND (item.trigger_kind<>'SCHEDULED' OR item.available_at<=now()) ORDER BY item.created_at DESC LIMIT 1) job ON true
     WHERE source.tenant_id=$1 AND source.state<>'RETIRED' ORDER BY source.source_id`,[principal.tenantId]);const canConfigure=principal.role==="tenant_owner"||principal.role==="tenant_admin";
-    return Promise.all(rows.map(async row=>{let webhook_path:string|null=null;if(canConfigure&&this.routingConnectors?.externalConnectorsEnabled===true&&(row.sync_mode==="WEBHOOK"||row.sync_mode==="HYBRID")&&this.webhookSecrets)try{webhook_path=`/webhooks/routing/${await this.webhookSecrets.routingRouteToken(row.secret_reference,principal.tenantId,row.source_id)}`}catch{webhook_path=null}return Object.fromEntries([...Object.entries(row).filter(([key])=>key!=="secret_reference"),["webhook_path",webhook_path]])}))
+    return Promise.all(rows.map(async ({secret_reference:secretReference,...source})=>{
+      let webhook_path:string|null=null;
+      if(canConfigure&&this.routingConnectors?.externalConnectorsEnabled===true&&(source.sync_mode==="WEBHOOK"||source.sync_mode==="HYBRID")&&this.webhookSecrets)try{
+        webhook_path=`/webhooks/routing/${await this.webhookSecrets.routingRouteToken(secretReference,principal.tenantId,source.source_id)}`;
+      }catch{webhook_path=null}
+      return {...source,snapshot_revision:Number(source.snapshot_revision),webhook_path};
+    }));
   }
 
   async syncRoutingSource(principal:Principal,sourceId:string,idempotencyKey:string,requestId:string,body:unknown){
@@ -771,7 +806,7 @@ export class BotFlowsService {
     return this.database.withTenant(principal.tenantId,client=>this.withOperation(client,principal,"ROUTING_CREATE",idempotencyKey,
       hash({action:"ROUTING_CREATE",definition}),requestId,async()=>{
         if(definition.sources.some(source=>source.kind!=="MANUAL"))await requirePrivilegedAuthentication(client,principal,"configuring an external routing connection");
-        await this.assertRoutingConnectionBindings(client,principal.tenantId,definition);
+        await this.assertRoutingConnectionBindings(client,definition);
         const row=(await client.query<{id:string;version:string|number;state:string;revision:string|number;snapshot_sha256:string}>(
           "SELECT * FROM app.create_client_routing_version($1,$2)",[definition,principal.userId],
         )).rows[0];
@@ -784,16 +819,21 @@ export class BotFlowsService {
   }
 
   async activateRouting(principal:Principal,targetId:string,idempotencyKey:string,requestId:string,body:unknown){
-    const versionId=uuid(targetId,"Client routing version ID");const input=routingActivation(body);
+    const rawVersionId=uuid(targetId,"Client routing version ID");const input=routingActivation(body);
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (versionId, expectedActiveRoutingVersionId) => hash({action:"ROUTING_ACTIVATE",versionId,input:{...input,expectedActiveRoutingVersionId}}),
+      rawVersionId, input.expectedActiveRoutingVersionId,
+    );
+    const versionId = rawVersionId.toLowerCase();
     const version=(await this.database.rows<{definition:unknown}>(principal.tenantId,
       "SELECT definition FROM client_routing_versions WHERE tenant_id=$1 AND id=$2",[principal.tenantId,versionId]))[0];
     if(!version)throw new NotFoundException("Client routing version was not found");
     const definition=clientRouting(version.definition);this.assertExternalRoutingConnectorsEnabled(definition);const catalog=await this.catalogs.get(principal.tenantId,true);
     const blockers=clientRoutingTargetBlockers(definition,catalog);if(blockers.length)throw new BadRequestException(blockers);
     return this.database.withTenant(principal.tenantId,client=>this.withOperation(client,principal,"ROUTING_ACTIVATE",idempotencyKey,
-      hash({action:"ROUTING_ACTIVATE",versionId,input}),requestId,async()=>{
+      requestSha256,requestId,async()=>{
         if(definition.sources.some(source=>source.kind!=="MANUAL"))await requirePrivilegedAuthentication(client,principal,"activating an external routing connection");
-        await this.assertRoutingConnectionBindings(client,principal.tenantId,definition);
+        await this.assertRoutingConnectionBindings(client,definition);
         const webhookHashes=await this.routingWebhookHashes(definition,principal.tenantId);
         let row:{active_version_id:string;retired_version_id:string|null;revision:string|number}|undefined;
         try{row=(await client.query<NonNullable<typeof row>>("SELECT * FROM app.activate_client_routing_version($1,$2,$3,$4)",
@@ -805,19 +845,19 @@ export class BotFlowsService {
         await appendAudit(client,principal,{action:"client_routing.activated",targetType:"client_routing_version",targetId:versionId,requestId,
           previousValue:{active_routing_version_id:row.retired_version_id},newValue:{...result,client_count:definition.clients.length}});
         return result;
-      }));
+      }, legacySha256));
   }
 
   private async routingWebhookHashes(definition:ClientRoutingDefinition,tenantId:string){try{return Object.fromEntries(await Promise.all(definition.sources.filter(source=>source.syncMode==="WEBHOOK"||source.syncMode==="HYBRID").map(async source=>{if(!source.secretReference||!this.webhookSecrets)throw new Error("Webhook secret service is unavailable");const token=await this.webhookSecrets.routingRouteToken(source.secretReference,tenantId,source.id);return[source.id,createHash("sha256").update(token).digest("hex")]})))}catch{throw new ServiceUnavailableException("Routing webhook verification is temporarily unavailable")}}
 
   private assertExternalRoutingConnectorsEnabled(definition:ClientRoutingDefinition){if(this.routingConnectors?.externalConnectorsEnabled===true)return;if(definition.sources.some(source=>source.kind!=="MANUAL"))throw new ServiceUnavailableException("External client-routing connectors are not enabled in this deployment")}
 
-  private async assertRoutingConnectionBindings(client:Pick<PoolClient,"query">,tenantId:string,definition:ClientRoutingDefinition){
+  private async assertRoutingConnectionBindings(client:Pick<PoolClient,"query">,definition:ClientRoutingDefinition){
     const sources=definition.sources.filter(source=>source.kind!=="MANUAL");if(!sources.length)return;
     const references=[...new Set(sources.map(source=>source.secretReference!))];
     const rows=(await client.query<{secret_reference:string;provider:string;state:string}>(
-      "SELECT secret_reference,provider,state FROM client_routing_integrations WHERE tenant_id=$1 AND secret_reference=ANY($2::text[]) FOR SHARE",
-      [tenantId,references],
+      "SELECT secret_reference,provider,state FROM app.lock_client_routing_integration_bindings($1)",
+      [references],
     )).rows;
     const bindings=new Map(rows.map(row=>[row.secret_reference,row]));
     for(const source of sources){const binding=bindings.get(source.secretReference!);if(!binding||binding.state!=="CONNECTED"||binding.provider!==source.kind)throw new BadRequestException(`Choose a connected ${source.kind==="HTTP_JSON"?"HTTPS":source.kind.toLocaleLowerCase("en")} connection for ${source.name}`)}
@@ -833,9 +873,13 @@ export class BotFlowsService {
   }
 
   async commandConversation(principal:Principal,targetId:string,idempotencyKey:string,requestId:string,body:unknown){
-    const conversationId=uuid(targetId,"Bot conversation ID");const input=conversationCommand(body);
+    const rawConversationId=uuid(targetId,"Bot conversation ID");const input=conversationCommand(body);
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (conversationId) => hash({action:"CONVERSATION_COMMAND",conversationId,input}), rawConversationId,
+    );
+    const conversationId = rawConversationId.toLowerCase();
     const result=await this.database.withTenant(principal.tenantId,client=>this.withOperation(client,principal,"CONVERSATION_COMMAND",idempotencyKey,
-      hash({action:"CONVERSATION_COMMAND",conversationId,input}),requestId,async()=>{
+      requestSha256,requestId,async()=>{
         const current=(await client.query<{state:string;fencing_token:string|number;current_node_id:string;start_node:string;handoff_id:string|null;handoff_state:string|null;action_id:string|null;action_state:string|null;assignment_state:string;connection_state:string}>(`SELECT conversation.state,conversation.fencing_token,conversation.current_node_id,
             version.definition->>'start' AS start_node,handoff.id AS handoff_id,handoff.state AS handoff_state,
             action.id AS action_id,action.state AS action_state,
@@ -908,7 +952,7 @@ export class BotFlowsService {
         const response={conversationId,state:row.state,currentNodeId:row.current_node_id,fencingToken:Number(row.fencing_token),command:input.action,wakeRequired:input.action==="RETRY_HANDOFF"||input.action==="RETRY_ACTION"};
         await appendAudit(client,principal,{action:`bot_conversation.${input.action.toLowerCase()}`,targetType:"bot_conversation",targetId:conversationId,requestId,newValue:{state:response.state,fencing_token:response.fencingToken}});
         return response;
-      })) as Record<string,unknown>&{wakeRequired?:boolean};
+      }, legacySha256)) as Record<string,unknown>&{wakeRequired?:boolean};
     if(result.wakeRequired===true)await this.drain.wake(principal.tenantId);
     const response={...result};delete response.wakeRequired;return response;
   }
@@ -1050,7 +1094,8 @@ export class BotFlowsService {
   }
 
   create(principal: Principal, idempotencyKey: string, requestId: string, body: unknown) {
-    const definition = botFlow(body);
+    const rawDefinition = botFlow(body);
+    const definition = canonicalWorkflowMedia(rawDefinition);
     requireCurrentProviderApproval(definition);
     return this.database.withTenant(principal.tenantId, (client) => this.withOperation(
       client, principal, "CREATE", idempotencyKey,
@@ -1067,16 +1112,21 @@ export class BotFlowsService {
         await appendAudit(client, principal, { action: "bot_flow.created", targetType: "bot_flow", targetId: version.id, requestId, newValue: result });
         return result;
       },
+      hash({ action: "CREATE", definition: rawDefinition }),
     ));
   }
 
   clone(principal: Principal, sourceId: string, idempotencyKey: string, requestId: string, body: unknown) {
-    const flowVersionId = uuid(sourceId, "Bot flow version ID");
-    const definition = botFlow(body);
+    const rawFlowVersionId = uuid(sourceId, "Bot flow version ID");
+    const rawDefinition = botFlow(body);
+    const definition = canonicalWorkflowMedia(rawDefinition);
     requireCurrentProviderApproval(definition);
+    const flowVersionId = rawFlowVersionId.toLowerCase();
+    const requestSha256 = hash({ action: "CLONE", flowVersionId, definition });
+    const legacySha256 = hash({ action: "CLONE", flowVersionId: rawFlowVersionId, definition: rawDefinition });
     return this.database.withTenant(principal.tenantId, (client) => this.withOperation(
       client, principal, "CLONE", idempotencyKey,
-      hash({ action: "CLONE", flowVersionId, definition }), requestId,
+      requestSha256, requestId,
       async () => {
         const source = (await client.query<{ family_id: string; definition:unknown }>(
           "SELECT family_id,definition FROM bot_flow_versions WHERE tenant_id=$1 AND id=$2",
@@ -1090,15 +1140,20 @@ export class BotFlowsService {
         await appendAudit(client, principal, { action: "bot_flow.cloned", targetType: "bot_flow", targetId: version.id, requestId, previousValue: { source_flow_version_id: flowVersionId }, newValue: result });
         return result;
       },
+      legacySha256,
     ));
   }
 
   activate(principal: Principal, targetId: string, idempotencyKey: string, requestId: string, body: unknown) {
-    const flowVersionId = uuid(targetId, "Bot flow version ID");
+    const rawFlowVersionId = uuid(targetId, "Bot flow version ID");
     const input = activation(body);
-    const requestSha256=hash({action:"ACTIVATE",flowVersionId,input});
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (flowVersionId, expectedActiveFlowVersionId) => hash({action:"ACTIVATE",flowVersionId,input:{...input,expectedActiveFlowVersionId}}),
+      rawFlowVersionId, input.expectedActiveFlowVersionId,
+    );
+    const flowVersionId = rawFlowVersionId.toLowerCase();
     return(async()=>{
-    const replay=await this.operationReplay(principal,"ACTIVATE",idempotencyKey,requestSha256);if(replay)return replay;
+    const replay=await this.operationReplay(principal,"ACTIVATE",idempotencyKey,requestSha256,legacySha256);if(replay)return replay;
     const prepared=await this.prepareFixedHandoffOwners(principal.tenantId,flowVersionId);
     return this.database.withTenant(principal.tenantId, (client) => this.withOperation(
       client, principal, "ACTIVATE", idempotencyKey,
@@ -1172,15 +1227,24 @@ export class BotFlowsService {
         await appendAudit(client, principal, { action: "bot_flow.activated", targetType: "bot_flow", targetId: flowVersionId, requestId, previousValue: { active_flow_version_id: row.retired_flow_version_id }, newValue: result });
         return result;
       },
+      legacySha256,
     ));
     })();
   }
 
   assign(principal: Principal, idempotencyKey: string, requestId: string, body: unknown) {
     const input = assignment(body);
-    // Old receipts expanded defaults; version new hashes so omission and explicit defaults stay distinct.
-    const legacyRequestSha256=hash({action:"ASSIGN",input:{...input,agentPrefix:input.agentPrefix??"Agent:",agentIdentityPlacement:input.agentIdentityPlacement??"HEADER"}});
-    const requestSha256=hash({action:"ASSIGN",attributionPolicy:"PRESERVE_OMITTED",input});
+    const ids = [input.connectionId, input.familyId] as const;
+    const [requestSha256, legacyUuidSha256] = uuidReplayDigests(
+      (connectionId, familyId) => hash({action:"ASSIGN",attributionPolicy:"PRESERVE_OMITTED",input:{...input,connectionId,familyId}}), ...ids,
+    );
+    // Older receipts expanded omitted attribution defaults.
+    const legacyRequestSha256 = [legacyUuidSha256, ...uuidReplayDigests(
+      (connectionId, familyId) => hash({action:"ASSIGN",input:{...input,connectionId,familyId,
+        agentPrefix:input.agentPrefix??"Agent:",agentIdentityPlacement:input.agentIdentityPlacement??"HEADER"}}), ...ids,
+    )];
+    input.connectionId = input.connectionId.toLowerCase();
+    input.familyId = input.familyId.toLowerCase();
     return(async()=>{
     const replay=await this.operationReplay(principal,"ASSIGN",idempotencyKey,requestSha256,legacyRequestSha256);if(replay)return replay;
     const current=(await this.database.withTenant(principal.tenantId,async client=>(await client.query<{id:string}>("SELECT id FROM bot_flow_versions WHERE tenant_id=$1 AND family_id=$2 AND state='ACTIVE'",[principal.tenantId,input.familyId])).rows[0]));
@@ -1230,11 +1294,14 @@ export class BotFlowsService {
   }
 
   setAssignmentState(principal: Principal, targetId: string, idempotencyKey: string, requestId: string, body: unknown) {
-    const assignmentId=uuid(targetId,"Bot assignment ID");
+    const rawAssignmentId=uuid(targetId,"Bot assignment ID");
     const input=assignmentState(body);
-    const requestSha256=hash({assignmentId,...input});
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (assignmentId) => hash({assignmentId,...input}), rawAssignmentId,
+    );
+    const assignmentId = rawAssignmentId.toLowerCase();
     return(async()=>{
-    const replay=await this.operationReplay(principal,"ASSIGNMENT_STATE",idempotencyKey,requestSha256);if(replay)return replay;
+    const replay=await this.operationReplay(principal,"ASSIGNMENT_STATE",idempotencyKey,requestSha256,legacySha256);if(replay)return replay;
     let preparedVersion:string|undefined;
     if(input.state==="ACTIVE"){
       const current=await this.database.withTenant(principal.tenantId,async client=>(await client.query<{flow_version_id:string}>("SELECT flow_version_id FROM bot_assignments WHERE tenant_id=$1 AND id=$2",[principal.tenantId,assignmentId])).rows[0]);
@@ -1256,15 +1323,19 @@ export class BotFlowsService {
         const result={assignmentId:row.id,state:row.state,revision:Number(row.revision)};
         await appendAudit(client,principal,{action:row.state==="PAUSED"?"bot_assignment.paused":"bot_assignment.resumed",targetType:"bot_assignment",targetId:row.id,requestId,newValue:result});
         return result;
-      });
+      }, legacySha256);
     });
     })();
   }
 
   setAssignmentAttribution(principal:Principal,targetId:string,idempotencyKey:string,requestId:string,body:unknown){
-    const assignmentId=uuid(targetId,"Bot assignment ID");const input=assignmentAttribution(body);
+    const rawAssignmentId=uuid(targetId,"Bot assignment ID");const input=assignmentAttribution(body);
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (assignmentId) => hash({assignmentId,...input}), rawAssignmentId,
+    );
+    const assignmentId = rawAssignmentId.toLowerCase();
     return this.database.withTenant(principal.tenantId,client=>this.withOperation(client,principal,"ASSIGNMENT_ATTRIBUTION",idempotencyKey,
-      hash({assignmentId,...input}),requestId,async()=>{
+      requestSha256,requestId,async()=>{
         const row=(await client.query<{id:string;agent_prefix:string;agent_identity_placement:"HEADER"|"FOOTER"|"OFF";revision:string|number}>(`UPDATE bot_assignments assignment
           SET agent_prefix=$1,agent_identity_placement=$2,revision=assignment.revision+1,updated_by=$3,updated_at=now()
           WHERE assignment.tenant_id=$4 AND assignment.id=$5 AND assignment.revision=$6
@@ -1276,10 +1347,10 @@ export class BotFlowsService {
         const result={assignmentId:row.id,agentPrefix:row.agent_prefix,agentIdentityPlacement:row.agent_identity_placement,revision:Number(row.revision)};
         await appendAudit(client,principal,{action:"bot_assignment.attribution_updated",targetType:"bot_assignment",targetId:row.id,requestId,newValue:{agent_prefix:row.agent_prefix,agent_identity_placement:row.agent_identity_placement,revision:result.revision}});
         return result;
-      }));
+      }, legacySha256));
   }
 
-  private operationReplay(principal:Principal,action:OperationAction,key:string,requestSha256:string,legacyRequestSha256?:string){
+  private operationReplay(principal:Principal,action:OperationAction,key:string,requestSha256:string,legacyRequestSha256?:string | readonly string[]){
     return this.database.withTenant(principal.tenantId,client=>findOperationReceipt(client,principal,action,key,requestSha256,
       "Idempotency key was already used for another bot operation",legacyRequestSha256));
   }
@@ -1301,7 +1372,7 @@ export class BotFlowsService {
     return hash(version.definition);
   }
 
-  private async withOperation(client: PoolClient, principal: Principal, action: OperationAction, idempotencyKey: string, requestSha256: string, requestId: string, operation: () => Promise<Record<string, unknown>>,legacyRequestSha256?:string) {
+  private async withOperation(client: PoolClient, principal: Principal, action: OperationAction, idempotencyKey: string, requestSha256: string, requestId: string, operation: () => Promise<Record<string, unknown>>,legacyRequestSha256?:string | readonly string[]) {
     return withOperationReceipt(client,principal,action,idempotencyKey,requestSha256,requestId,operation,
       "Idempotency key was already used for another bot operation",legacyRequestSha256);
   }
@@ -1338,7 +1409,14 @@ function mediaAssetInput(value:unknown){
   return{filename,mimeType,byteSize,contentSha256};
 }
 
-function mediaAssetIds(definition:WorkflowDefinition){return[...new Set(definition.nodes.flatMap(node=>node.type==="send_media"?[node.assetId]:[]))]}
+function canonicalWorkflowMedia(definition: WorkflowDefinition): WorkflowDefinition {
+  if (isTicketEvent(definition)) return definition;
+  return { ...definition, nodes: definition.nodes.map((node) =>
+    node.type === "send_media" ? { ...node, assetId: node.assetId.toLowerCase() } : node
+  ) };
+}
+
+function mediaAssetIds(definition:WorkflowDefinition){return[...new Set(definition.nodes.flatMap(node=>node.type==="send_media"?[node.assetId.toLowerCase()]:[]))]}
 
 async function pinMediaAssets(client:PoolClient,tenantId:string,flowVersionId:string,definition:WorkflowDefinition){
   const assetIds=mediaAssetIds(definition);if(!assetIds.length)return;

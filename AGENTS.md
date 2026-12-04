@@ -38,7 +38,7 @@ See the [development commands](docs/development.md) for setup, checks, builds, a
 2. Keep Zammad core untouched. Use package-owned code at verified extension points to protect upgrades. Check the [Zammad compatibility workflow](.github/workflows/zammad-compatibility.yml).
 3. Keep personal names, private hosts and paths, credentials, secrets, and real customer or staff data out of public Git history. Use synthetic fixtures and config. Run the private pre-push check and the [privacy workflow](.github/workflows/privacy.yml).
 4. Preserve applied migrations. Add migrations and use expand/contract for destructive changes. CI guards applied migrations.
-5. Critical changes require one independent exact-head review. Test each fix. Follow the [verdict and re-check rules](DELIVERY.md#branching-and-merging) enforced by `ci-gate`.
+5. Require one review for critical changes, none for any other change. The independent reviewer checks the full diff at the exact head and returns every finding at once. Fix every finding and its whole class, and test each fix before pushing again. The same reviewer posts a new verdict on re-check, `NO_GO` if any listed finding remains open. `ci-gate` enforces the verdict.
 6. Never skip, retry or weaken tests to get green. Use a controlled clock and no sleeps. Show the regression failing before the fix and passing after, then verify on `main`. Keep Playwright `retries: 0` and the quarantine list empty.
 
 ## Coding rules
@@ -55,7 +55,7 @@ See the [development commands](docs/development.md) for setup, checks, builds, a
 
 ## Critical paths
 
-[.github/critical-paths.json](.github/critical-paths.json) maps the critical classes to WasalX paths (every root `package.json` change included). See [DELIVERY.md](DELIVERY.md#branching-and-merging) for the review procedure. The classes cover production, secrets and credentials, real people's or customer data (the server is the exposure boundary), making anything public, production hosts and VMs, hosts holding real data, any network, firewall, tailnet or access-control rule that opens outside access, and repo settings and release gates (including removing, skipping or weakening an existing test, which `ci-gate` flags). DEV, CI and test host changes outside the critical classes merge on passing required CI with a ready rollback. An unlisted change in a class still needs review. WasalX records no safety-critical domain rules. Other changes merge on green required CI with no review.
+[.github/critical-paths.json](.github/critical-paths.json) maps critical classes, including every root `package.json` change. Classes cover production and its hosts and VMs, secrets and credentials, real people's or customer data and hosts holding it (the server is the exposure boundary), making anything public, network or access rules opening outside access, and repo settings and release gates, including removing, skipping or weakening tests. Unlisted changes in these classes need review. WasalX has no safety-critical domain rules. Other changes merge on green required CI, with a ready rollback for DEV, CI and test host changes. See [DELIVERY.md](DELIVERY.md#branching-and-merging).
 
 ## Data safety
 
