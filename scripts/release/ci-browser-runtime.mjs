@@ -12,6 +12,7 @@ import { ciExecutionContext, validateManagedIdentity } from "./ci-execution-cont
 export const PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac";
 export const ALLOWED_GATES = new Set(["visual", "browser,browser-en", "multitenant"]);
 const SHA = /^[a-f0-9]{40}$/u;
+const PNPM_VERSION = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).packageManager.split(/[+@]/u)[1];
 const SAFE_JOB = /^[A-Za-z0-9_.-]+$/u;
 const MINIMUM_FREE_BYTES = 12 * 1024 ** 3;
 const PASSTHROUGH = [
@@ -150,7 +151,7 @@ function cpuEvidence(phase, values) {
 
 async function loopbackPreflight() {
   assert.equal(process.version, "v22.23.4", "isolated browser gate requires the qualified Node runtime");
-  assert.equal(checked("pnpm", ["--version"]), "11.16.0", "isolated browser gate requires the packageManager pnpm version");
+  assert.equal(checked("pnpm", ["--version"]), PNPM_VERSION, "isolated browser gate requires the packageManager pnpm version");
   const require = createRequire(join(process.cwd(), "package.json"));
   assert.equal(require("@playwright/test/package.json").version, "1.62.1", "Playwright package version changed");
   const { chromium } = await import("@playwright/test");
@@ -248,7 +249,7 @@ function baseAdmission(env) {
   inside(pnpmRoot, pnpm, "pnpm executable");
   accessSync(process.execPath, constants.X_OK);
   accessSync(pnpm, constants.X_OK);
-  assert.equal(checked(pnpm, ["--version"]), "11.16.0", "quality runner pnpm version changed");
+  assert.equal(checked(pnpm, ["--version"]), PNPM_VERSION, "quality runner pnpm version changed");
   return { workspace, nodeRoot, pnpmRoot, dockerRootDir, daemonNcpu };
 }
 
