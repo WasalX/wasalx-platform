@@ -35,3 +35,10 @@ The `GET /v1/team` response includes separate `members_next_cursor` and
 may read. Pass a cursor as `member_cursor` or `invitation_cursor` to continue
 the corresponding list. A continuation only reads lists with a supplied cursor.
 A null cursor marks the end of that list. The `limit` applies per list.
+
+`GET /v1/reviews` returns up to 100 reviews by default, with open and queued
+reviews first. Pass the opaque `X-Next-Cursor` value and keep the same state
+filter on later requests. The cursor retains the boundary item's original
+priority if it is resolved between requests. Review states remain live, so
+consumers can use review IDs to reconcile an item that moves to the resolved
+section. Clients can restart from the first page to refresh the ordering.

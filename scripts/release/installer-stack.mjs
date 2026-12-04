@@ -219,7 +219,7 @@ export function rehearsalImageSource(project, commit, runGit) {
 // Explicit, nonsecret DEV origin admission. No arbitrary Env, URL path or proxy trust.
 export function devReviewAuthConfiguration(origins) {
   const suffix = process.env.WASALX_DEV_REVIEW_ORIGIN_SUFFIX;
-  assert.ok(typeof suffix === "string" && suffix.trim(), "WASALX_DEV_REVIEW_ORIGIN_SUFFIX is required");
+  assert.match(suffix ?? "", /^\.[a-z0-9.-]+$/u, "WASALX_DEV_REVIEW_ORIGIN_SUFFIX is required and must be a DNS suffix with a leading dot");
   assert.ok(origins && typeof origins === "object" && !Array.isArray(origins), "DEV review origins are required");
   assert.deepEqual(Object.keys(origins).sort(), ["identityOrigin", "portalOrigin"], "Unexpected DEV review origin field");
   const urls = [origins.portalOrigin, origins.identityOrigin].map((value) => {
