@@ -10,6 +10,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { rootCertificates } from "node:tls";
 import { fullEnvironmentCredentialNames, validateFullEnvironment } from "../scripts/release/preflight-full-env.mjs";
 
 import { canonicalEmail, loadInvitationMailerConfig } from "../services/invitation-mailer/dist/config.js";
@@ -430,6 +431,38 @@ test("SMTP readiness coalesces failures and recovers within the rollout deadline
   assert.deepEqual(await provider.ready(), ready);
   assert.equal(verified, 3);
   assert.equal(closed, 3);
+});
+
+test("SMTP readiness recovers when the configured CA file appears after startup", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "invitation-smtp-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const caFile = join(directory, "ca.pem");
+  const ca = rootCertificates[0];
+  let now = 1_000;
+  const provider = new SmtpTransactionalEmailProvider(
+    new URL("smtp://example.home.arpa:587"),
+    "secret://platform/email/provider",
+    { resolve: async () => ({ apiKey: "smtp-secret-sentinel" }) },
+    ["test-user-1318", "example.home.arpa"].join("@"),
+    (options) => ({
+      verify: async () => {
+        if (options.tls.ca !== ca) throw Object.assign(new Error(), { code: "ETLS" });
+      },
+      sendMail: async () => { throw new Error("not used"); },
+      close: () => {},
+    }),
+    () => now,
+    caFile,
+  );
+
+  const unavailable = { ready: false, errorClass: "tls_ca_unavailable" };
+  assert.deepEqual(await provider.ready(), unavailable);
+
+  await writeFile(caFile, ca);
+  now += 59_999;
+  assert.deepEqual(await provider.ready(), unavailable);
+  now += 1;
+  assert.deepEqual(await provider.ready(), { ready: true });
 });
 
 const smtpReadinessFailures = [
