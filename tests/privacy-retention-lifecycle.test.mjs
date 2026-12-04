@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
@@ -934,6 +935,8 @@ function privacySelectionHarness() {
     if (sql.includes("INSERT INTO privacy_requests")) {
       const row = { id: requestId, state: "QUEUED", request_sha256: values[7] }; requests.set(values[6], row); return { rows: [row] };
     }
+    if (sql.includes("FOR KEY SHARE") && (sql.includes("FROM group_bindings") || sql.includes("FROM group_workspace_settings"))) return { rowCount: 1 };
+    if (sql.includes("r.state IN ('FAILED_RETRYABLE','FAILED_TERMINAL','BLOCKED_LEGAL_HOLD')")) return { rows: [{ request_type: "EXPORT" }] };
     if (sql.includes("INSERT INTO privacy_legal_holds")) return { rows: [{ id: requestId, state: "ACTIVE" }] };
     return { rows: [], rowCount: 0 };
   } };
@@ -947,7 +950,7 @@ function privacySelectionHarness() {
   } };
   const database = { withTenant: async (tenant, fn) => { assert.equal(tenant, tenantId); depth++;try{return await fn(client)}finally{depth--;} }, rows: async (_tenant, sql, values) => { statements.push({ sql, values }); return sql.includes("SELECT a.id,a.object_key,a.expires_at")?[{id:requestId,object_key:`tenants/${tenantId}/privacy-exports/${requestId}.json`,expires_at:new Date(Date.now()+300000)}]:[]; } };
   const controller = new PrivacyController(database, { wakePrivacy: async () => { wakes++; if (failWake) throw new Error("Synthetic wake response loss"); } }, {signedDownloadUrl:async()=>{if(downloadHook){const hook=downloadHook;downloadHook=undefined;await hook();}return"https://downloads.example.test/owned";}}, workspace);
-  return { controller, request, statements, authority,
+  return { controller, request, statements, authority, operations,
     onTargetReturn:hook=>{targetReturnHook=hook;},onLock:hook=>{lockHook=hook;},onDownload:hook=>{downloadHook=hook;}, input: { scopeType: "ZAMMAD_TICKET", scopeValue: "20261018123", selection_sha256: "a".repeat(64) },
     onResolve: hook => {resolveHook=hook;}, calls: () => calls, wakes: () => wakes, failWake: value => { failWake = value; }, deny: () => { deny = true; }, hold: () => { held = true; }, mismatch: () => { mismatch = true; } };
 }
@@ -1057,6 +1060,29 @@ test("privacy admitted hold replay precedes expiry-dependent preflight",async()=
  try{Date.now=()=>now+7200000;h.request.principal.authenticatedAt=Math.floor(Date.now()/1000);
   const replay=await h.controller.createHold(h.request,input,"privacy-expired-replay");assert.equal(replay.id,original.id);assert.equal(h.calls(),1);
  }finally{Date.now=originalNow;}
+});
+
+test("privacy holds and retry replay when an internal UUID changes letter case", async () => {
+  const h = privacySelectionHarness();
+  const id = "13000000-0000-4000-8000-0000000000ab";
+  const mixed = id.replace("ab","aB");
+  const different = id.replace(/ab$/u,"aC");
+  const digest = input => createHash("sha256").update(JSON.stringify(Object.fromEntries(Object.entries(input).sort()))).digest("hex");
+  for (const scopeType of ["GROUP_BINDING", "WHATSAPP_GROUP"]) {
+    const input = { scopeType, scopeValue: id, reason: "Preserve selected" };
+    const held = await h.controller.createHold(h.request, input, scopeType);
+    for (const stored of [id, mixed]) {
+      h.operations.get(scopeType).request_sha256 = digest({ ...input, scopeValue: stored, expiresAt: null });
+      assert.deepEqual(await h.controller.createHold(h.request, { ...input, scopeValue: mixed }, scopeType), { ...held, duplicate: true });
+      await assert.rejects(()=>h.controller.createHold(h.request,{ ...input,scopeValue:different },scopeType),/operation key belongs to another privacy intent/u);
+    }
+  }
+  const retry = await h.controller.retryRequest(h.request, id, "privacy-retry", {});
+  for (const stored of [id, mixed]) {
+    h.operations.get("privacy-retry").request_sha256 = digest({ id: stored, confirmation: null });
+    assert.deepEqual(await h.controller.retryRequest(h.request, mixed, "privacy-retry", {}), { ...retry, duplicate: true });
+    await assert.rejects(()=>h.controller.retryRequest(h.request,different,"privacy-retry",{}),/idempotency key was already used for another privacy retry/u);
+  }
 });
 
 test("privacy retry shares tenant-before-operation lock order with create and cancellation",async()=>{

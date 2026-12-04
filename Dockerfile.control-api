@@ -5,10 +5,10 @@ FROM node-base AS dependencies
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 ENV XDG_CACHE_HOME=/pnpm/cache
-RUN corepack enable && corepack prepare pnpm@11.16.0 --activate
 WORKDIR /workspace
 COPY infra/docker/pnpm.npmrc ./.npmrc
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN corepack enable && corepack install
 COPY patches ./patches
 COPY services/control-api/package.json ./services/control-api/package.json
 COPY services/connector-worker/package.json ./services/connector-worker/package.json
@@ -19,7 +19,8 @@ COPY packages/observability/package.json ./packages/observability/package.json
 COPY packages/core/package.json ./packages/core/package.json
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
-    pnpm install --frozen-lockfile --prefer-offline
+    printf '\nallowUnusedPatches: true\n' >> pnpm-workspace.yaml \
+    && pnpm install --frozen-lockfile --prefer-offline
 
 FROM dependencies AS build
 COPY services/control-api ./services/control-api
@@ -31,21 +32,13 @@ COPY tsconfig.json ./tsconfig.json
 RUN pnpm --filter @wasalx/observability build
 RUN pnpm --filter @wasalx/core build
 RUN pnpm --filter @wasalx/control-api build
+COPY scripts/deploy-image-package.sh /tmp/deploy-image-package.sh
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
-    pnpm --prefer-offline --filter @wasalx/control-api deploy --prod --legacy /control-api
+    sh /tmp/deploy-image-package.sh @wasalx/control-api /control-api @wasalx/observability @wasalx/core
 RUN cp -R services/control-api/dist /control-api/dist && cp -R services/control-api/migrations /control-api/migrations && cp -R release /control-api/release
-RUN observability_package="$(find /control-api/node_modules/.pnpm -path '*/node_modules/@wasalx/observability' -type d -print -quit)" \
-    && test -n "$observability_package" \
-    && test -f "$observability_package/dist/node.js" \
-    && test -L /control-api/node_modules/@wasalx/observability \
-    && unlink /control-api/node_modules/@wasalx/observability \
-    && observability_relative="../${observability_package#/control-api/node_modules/}" \
-    && ln -s "$observability_relative" /control-api/node_modules/@wasalx/observability \
-    && cd /control-api \
-    && node -e "Promise.all([import('@wasalx/observability/node'),import('@wasalx/core/domain')])"
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:f451ed0bb366a673c00f8c785c525714aee443096c7e2376b7b98aa0b74c88d7 AS runtime
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:37b0731176b66bf79b928f00b7f0c650d18c633a862ac6b131eef58d2072e709 AS runtime
 RUN apk add --no-cache 'libcrypto3=3.6.5-r1' 'libssl3=3.6.5-r1' 'libstdc++=16.2.0-r1' 'zlib=1.3.1-r51'
 COPY --from=node-base /usr/local/bin/node /usr/bin/node
 RUN node -e "const assert = require('node:assert/strict'); assert.equal(process.version, 'v22.23.5'); assert.equal(process.versions.undici, '6.29.1')"
@@ -55,6 +48,7 @@ ENV NODE_ENV=production
 ENV PORT=3001
 WORKDIR /app
 COPY --from=build --chown=65532:65532 /control-api/ ./
+RUN node -e "Promise.all([import('@wasalx/observability/node'),import('@wasalx/core/domain')])"
 ARG WASALX_CANDIDATE_SHA=unfrozen
 ARG WASALX_CANDIDATE_TREE=unfrozen
 LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \

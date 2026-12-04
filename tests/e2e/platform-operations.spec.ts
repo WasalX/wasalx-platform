@@ -624,6 +624,90 @@ async function verifyConsolePolish(page: Page) {
   expect(bareText, "No bare worker key elsewhere in the list").not.toContain(
     worker,
   );
+  // #1013: the whole key shows, wrapping instead of clipping its start in Arabic.
+  const keyFit = await reference.evaluate((code) => {
+    const line = code.parentElement!;
+    const box = line.getBoundingClientRect();
+    const key = code.getBoundingClientRect();
+    return {
+      wrap: getComputedStyle(code).overflowWrap,
+      overflow: line.scrollWidth - line.clientWidth,
+      inside: key.left >= box.left - 1 && key.right <= box.right + 1,
+    };
+  });
+  expect(keyFit.wrap, "The worker key may wrap anywhere").toBe("anywhere");
+  expect(
+    keyFit.overflow,
+    "The worker key line is not clipped",
+  ).toBeLessThanOrEqual(0);
+  expect(keyFit.inside, "The whole worker key is inside its line").toBe(true);
+
+  // #1013: primary actions use the violet primary, with its hover, as tenant screens do (#772).
+  const primary = page.getByRole("button", {
+    name: t("platform.actions.newWorkspace"),
+    exact: true,
+  });
+  await expect(primary).toHaveCSS(
+    "background-color",
+    await tokenColor(primary, "--wx-color-accent-solid"),
+  );
+  await expect(primary).toHaveCSS(
+    "color",
+    await tokenColor(primary, "--wx-color-on-solid"),
+  );
+  expect(
+    (await computedContrast(primary, "color", "self")).ratio,
+    "Primary button text contrast",
+  ).toBeGreaterThanOrEqual(4.5);
+  await primary.hover();
+  await expect(primary).toHaveCSS(
+    "background-color",
+    await tokenColor(primary, "--wx-color-accent-solid-hover"),
+  );
+  await page.mouse.move(0, 0);
+
+  // #1013: the hero heading uses the page-heading size; Arabic is never tracked.
+  const heading = page.getByRole("heading", {
+    name: t("platform.hero.title"),
+    exact: true,
+  });
+  await expect(heading).toHaveCSS(
+    "font-size",
+    await tokenSize(heading, "--wx-font-size-6"),
+  );
+  const metrics = page.getByRole("region", {
+    name: t("platform.summary.label"),
+  });
+  if (locale === "ar") {
+    await expectNoTracking({
+      heading,
+      metrics: metrics.locator("strong"),
+      "brand badge": page.getByText(t("platform.brand.badge"), { exact: true }),
+    });
+  }
+}
+
+/** Resolves a size token to the computed px string the browser uses at the element. */
+function tokenSize(element: Locator, token: string) {
+  return element.evaluate((node, token) => {
+    const probe = document.createElement("i");
+    probe.style.fontSize = `var(${token})`;
+    node.appendChild(probe);
+    const size = getComputedStyle(probe).fontSize;
+    probe.remove();
+    return size;
+  }, token);
+}
+
+async function expectNoTracking(targets: Record<string, Locator>) {
+  for (const [name, target] of Object.entries(targets)) {
+    expect(await target.count(), `${name} is present`).toBeGreaterThan(0);
+    const spacings = await target.evaluateAll((nodes) =>
+      nodes.map((node) => getComputedStyle(node).letterSpacing),
+    );
+    for (const spacing of spacings)
+      expect(spacing, `${name} has no Arabic letter-spacing`).toBe("normal");
+  }
 }
 
 async function verifyStaleDialogPolish(dialog: Locator, conflict: Locator) {
@@ -833,6 +917,10 @@ async function verifyStaleSuspension(
           { exact: true },
         ),
       });
+      if (locale === "ar")
+        await expectNoTracking({
+          "dialog title": dialog.locator("#platform-dialog-title"),
+        });
       await capture("platform-stale-write");
     }
   }
