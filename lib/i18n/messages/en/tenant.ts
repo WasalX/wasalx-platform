@@ -141,6 +141,8 @@ export const englishTenantMessages = {
   "tenant.workspaceAccess.ownerOnly": "Only a workspace owner can enable account linking.",
   "tenant.workspaceAccess.empty": "No accepted members are waiting for a ticket workspace account.",
   "tenant.workspaceAccess.noCandidates": "No existing ticket workspace account can be linked to this member. Check the account in the ticket workspace, then reload.",
+  "tenant.workspaceAccess.loadMore": "Load more accounts",
+  "tenant.workspaceAccess.loadMoreCandidates": "Load more candidate accounts",
   "tenant.metaTemplates.title": "Message templates",
   "tenant.metaTemplates.notice.superseded": "The earlier close request was superseded. Review the current preparation; it was not closed by that request.",
   "tenant.metaTemplates.finishCancel": "Finish the original close request",

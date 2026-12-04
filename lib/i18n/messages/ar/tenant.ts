@@ -142,6 +142,8 @@ export const arabicTenantMessages = {
   "tenant.workspaceAccess.ownerOnly": "يمكن لمالك مساحة العمل فقط تفعيل ربط الحسابات.",
   "tenant.workspaceAccess.empty": "لا يوجد أعضاء مقبولون بانتظار حساب في مساحة التذاكر.",
   "tenant.workspaceAccess.noCandidates": "لا يوجد حساب حالي في مساحة التذاكر يمكن ربطه بهذا العضو. تحقق من الحساب في مساحة التذاكر ثم أعد التحميل.",
+  "tenant.workspaceAccess.loadMore": "تحميل المزيد من الحسابات",
+  "tenant.workspaceAccess.loadMoreCandidates": "تحميل المزيد من الحسابات المرشّحة",
   "tenant.metaTemplates.notice.superseded": "تجاوز تحديث أحدث طلب الإنهاء السابق. راجع التجهيز الحالي؛ لم يُنهه ذلك الطلب.",
   "tenant.metaTemplates.finishCancel": "إكمال طلب الإنهاء الأصلي",
   "tenant.metaTemplates.closeHelp": "إنهاء التجهيز المحسوم لا يزيل القوالب التي نُسخت بالفعل. لا يمكن إنهاء النسخ الأصلي غير المحسوم أو تكراره.",

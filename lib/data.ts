@@ -546,7 +546,7 @@ export async function getTeamAccess(){
 
 export async function workspaceAccess(input:Record<string,unknown>){
   if(controlPlaneMode)return(await controlPlane()).workspaceAccess(input);
-  if(input.action==="status")return{enabled:false,available:false,members:[]};
+  if(input.action==="status")return{enabled:false,available:false,members:[],next_cursor:null};
   throw Object.assign(new Error("Workspace account synchronization requires the managed service"),{status:503});
 }
 
