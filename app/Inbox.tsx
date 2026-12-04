@@ -59,6 +59,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
   const access = useRef({ scope, generation: 0, denied: false });
   useLayoutEffect(() => { stagedRef.current = staged; assignmentsRef.current = assignments; access.current.scope = scope; }, [staged, assignments, scope]);
   const heading = useRef<HTMLHeadingElement>(null);
+  const pendingHeadingFocus = useRef<{ ticketId: string; from: Element | null } | null>(null);
   const listHeading = useRef<HTMLInputElement>(null);
   const selection = useRef<{ id?: string; number: string | null }>({ number: null });
   const detailFence = useRef(createLatestRequestFence());
@@ -73,6 +74,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
   const selected = rows.find(row => row.number === selectedNumber);
   const selectedId = selected?.id;
   const detail = loadedDetail?.number === selectedNumber ? loadedDetail : null;
+  const detailId = detail?.id;
   const owner = detail ? assignments[detail.id]?.owner ?? null : null;
   const state = detail ? assignments[detail.id]?.state ?? null : null;
   const targetTeam = detail ? assignments[detail.id]?.team ?? detail.team_id : "";
@@ -164,21 +166,31 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     const timer = window.setTimeout(() => {
       setDetail(null); setArticles([]);
       if (!selectedId) { setOpening(false); return; }
+      pendingHeadingFocus.current = { ticketId: selectedId, from: loadFocus };
       setOpening(true);
-      void loadDetail(selectedId, controller.signal).then(() => {
-        window.requestAnimationFrame(() => {
-          if (controller.signal.aborted) return;
-          // The operator may have moved to the composer before the heading focus runs.
-          const focused = document.activeElement;
-          if (focused && focused !== document.body && focused !== loadFocus) return;
-          heading.current?.focus({ preventScroll: true });
-        });
-      }).catch(() => {
-        if (!controller.signal.aborted) setError(t("inbox.failed"));
+      void loadDetail(selectedId, controller.signal).catch(() => {
+        if (!controller.signal.aborted) {
+          pendingHeadingFocus.current = null;
+          setError(t("inbox.failed"));
+        }
       }).finally(() => { if (!controller.signal.aborted) setOpening(false); });
     }, 0);
-    return () => { controller.abort(); window.clearTimeout(timer); fence.invalidate(); };
+    return () => {
+      controller.abort(); window.clearTimeout(timer); fence.invalidate();
+      pendingHeadingFocus.current = null;
+    };
   }, [active, selectedId, loadDetail, t]);
+
+  useLayoutEffect(() => {
+    const pending = pendingHeadingFocus.current;
+    if (!active || opening || !pending || pending.ticketId !== detailId || !heading.current) return;
+    pendingHeadingFocus.current = null;
+    // Keep focus if the operator moved to another control during the load.
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || focused === pending.from) {
+      heading.current.focus({ preventScroll: true });
+    }
+  }, [active, opening, detailId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -222,7 +234,6 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     catch { /* The draft stays in memory when storage is unavailable or full. */ }
   }, [drafts, draftsReady, draftStorageKey, unknown, signingOut]);
 
-  const detailId = detail?.id;
   useEffect(() => {
     if (!active || !detailId || !transfer) return;
     const controller = new AbortController(), id = detailId, team = targetTeam, generation = access.current.generation;

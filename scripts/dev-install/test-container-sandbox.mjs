@@ -103,11 +103,52 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
   }
 });
 
+test("published DEV includes an isolated SMTP sink for the invitation mailer", () => {
+  const { model } = admitted();
+  const sink = model.services["alpha-smtp"];
+  assert.ok(sink, "DEV must include alpha-smtp");
+  assert.match(sink.image, /@sha256:[a-f0-9]{64}$/u);
+  assert.equal(sink.ports, undefined);
+  assert.deepEqual(Object.keys(sink.networks), ["invitation-smtp"]);
+  assert.equal(model.networks["invitation-smtp"].internal, true);
+  assert.deepEqual(
+    Object.keys(model.services)
+      .filter((name) =>
+        Object.hasOwn(model.services[name].networks ?? {}, "invitation-smtp"),
+      )
+      .sort(),
+    ["alpha-smtp", "invitation-mailer"],
+  );
+  assert.equal(sink.image, model.services["waha-gows"].image);
+  for (const mount of sink.volumes) {
+    assert.equal(mount.source, "dev-assets");
+    assert.equal(mount.read_only, true);
+  }
+  const mailer = model.services["invitation-mailer"];
+  const trust = model.services["invitation-smtp-trust"];
+  assert.deepEqual(mailer.depends_on["alpha-smtp"], {
+    condition: "service_healthy",
+  });
+  assert.deepEqual(mailer.depends_on["invitation-smtp-trust"], {
+    condition: "service_completed_successfully",
+  });
+  assert.ok(trust.volumes[0]);
+  const trustMount = mailer.volumes.find(
+    (mount) => mount.source === "invitation-smtp-trust",
+  );
+  assert.deepEqual(trustMount, { ...trust.volumes[0], read_only: true });
+  assert.equal(
+    mailer.environment.NODE_EXTRA_CA_CERTS,
+    trustMount.target + "/ca.pem",
+  );
+});
+
 test("published DEV services declare limits and health checks", () => {
   const { model } = admitted(); // The renderer rejects missing memory limits.
   const oneShots = [
     "dev-assets",
     "full-qualification-seed",
+    "invitation-smtp-trust",
     "keycloak-bootstrap",
     "migrate",
     "minio-bootstrap",
@@ -122,17 +163,73 @@ test("published DEV services declare limits and health checks", () => {
     oneShotServiceNames(model, Object.keys(model.services)),
     oneShots,
   );
-  for (const [name, service] of Object.entries(model.services)) {
-    const cpus = Number(service.cpus);
-    assert.ok(cpus > 0 && cpus <= 2, name + " needs a CPU limit up to 2");
-    if (oneShots.includes(name)) continue;
+  const gaps = {
+    healthcheck: [],
+    cgroup: [],
+    memory: [],
+    cpu: [],
+    nonLoopbackBind: [],
+  };
+  const services = Object.entries(model.services);
+  let loopbackBinds = 0;
+  for (const [name, service] of services) {
     const [mode, command] = service.healthcheck?.test ?? [];
-    assert.ok(
-      !service.healthcheck?.disable &&
-        (mode === "CMD" || mode === "CMD-SHELL") &&
-        command?.trim(),
-      name + " needs an enabled Compose health check",
-    );
+    if (
+      service.healthcheck?.disable ||
+      (mode !== "CMD" && mode !== "CMD-SHELL") ||
+      !command?.trim()
+    )
+      gaps.healthcheck.push(name);
+    if (
+      service.cgroup_parent !==
+      "${WASALX_DEV_CGROUP_PARENT:?Required DEV setting}"
+    )
+      gaps.cgroup.push(name);
+    if (!Number.isSafeInteger(service.mem_limit) || service.mem_limit <= 0)
+      gaps.memory.push(name);
+    const cpus = Number(service.cpus);
+    if (!(cpus > 0 && cpus <= 2)) gaps.cpu.push(name);
+    const ports = service.ports ?? [];
+    if (ports.some((port) => port.host_ip !== "127.0.0.1"))
+      gaps.nonLoopbackBind.push(name);
+    loopbackBinds += ports.filter((port) => port.host_ip === "127.0.0.1").length;
+  }
+  console.log(
+    "DEV sandbox services:",
+    services.length,
+    JSON.stringify(
+      Object.fromEntries(
+        Object.entries(gaps).map(([kind, names]) => [kind, names.length]),
+      ),
+    ),
+    "loopback binds:",
+    loopbackBinds,
+  );
+  assert.ok(services.length > 0);
+  assert.deepEqual(gaps.healthcheck, [], "missing enabled health checks");
+  assert.deepEqual(gaps.cgroup, [], "missing configured cgroup parents");
+  assert.deepEqual(gaps.memory, [], "missing memory limits");
+  assert.deepEqual(gaps.cpu, [], "missing CPU limits up to 2");
+  assert.deepEqual(gaps.nonLoopbackBind, [], "non-loopback port binds");
+});
+
+test("one-shot liveness rejects a missing or dead PID 1", () => {
+  const { model } = admitted();
+  const [mode, command] = model.services["dev-assets"].healthcheck.test;
+  assert.equal(mode, "CMD-SHELL");
+  const fromStdin = command.replaceAll("$$", "$").replace(" </proc/1/stat", "");
+  for (const [input, expected] of [
+    ["", 1],
+    ["1 (task (main)) S 0\n", 0],
+    ["1 (task (main)) Z 0\n", 1],
+    ["1 (task (main)) X 0\n", 1],
+  ]) {
+    const result = spawnSync("/bin/sh", ["-c", fromStdin], {
+      input,
+      timeout: 1000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, JSON.stringify(input));
   }
 });
 
@@ -151,54 +248,137 @@ const unknownWebhookRoute = {
   error: "Not Found",
 };
 
+function runProbe(args, preload, env = {}) {
+  const result = spawnSync(
+    process.execPath,
+    ["--import", "data:text/javascript," + encodeURIComponent(preload), ...args],
+    { encoding: "utf8", env: { ...process.env, ...env }, timeout: 3000 },
+  );
+  assert.ifError(result.error);
+  return result;
+}
+
 test("the webhook preflight distinguishes the API response from proxy 404s", async (t) => {
   const [, ...args] = model().services["public-webhook-preflight"].command;
-  for (const [name, body, contentType, exitCode] of [
-    ["generic 404 text", "Not Found", "text/plain", 1],
+  for (const [name, status, body, contentType, exitCode, errorClass] of [
+    ["generic 404 text", 404, "synthetic response sentinel", "text/plain", 1],
     [
       "generic 404 JSON",
+      404,
       JSON.stringify({ ...unknownWebhookRoute, message: "Not Found" }),
       "application/json",
       1,
     ],
     [
       "application unknown route",
+      404,
       JSON.stringify(unknownWebhookRoute),
       "application/json",
       0,
     ],
+    ["edge unavailable", 530, "synthetic response sentinel", "text/plain", 1],
+    ["redirect refused", 302, null, "text/plain", 1, "redirect"],
   ]) {
     await t.test(name, () => {
       const preload = `
         globalThis.setTimeout = queueMicrotask;
         globalThis.fetch = async (url, { method, body, redirect }) => {
           if (url.href !== "https://webhook.example.test/webhooks/waha/" + "0".repeat(48) ||
-              method !== "POST" || body !== "{}" || redirect !== "error") {
+              method !== "POST" || body !== "{}" || !["error", "manual"].includes(redirect)) {
             throw new Error("Unexpected synthetic WAHA request");
           }
-          return new Response(${JSON.stringify(body)}, { status: 404, headers: {
+          if (${status} === 302 && redirect === "error") throw new TypeError("unexpected redirect");
+          return new Response(${JSON.stringify(body)}, { status: ${status}, headers: {
             "content-type": ${JSON.stringify(contentType)},
+            location: "https://redirect.example.test/sentinel",
           } });
         };
       `;
-      const result = spawnSync(
-        process.execPath,
-        [
-          "--import",
-          "data:text/javascript," + encodeURIComponent(preload),
-          ...args,
-        ],
-        {
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            PUBLIC_WEBHOOK_BASE_URL: "https://webhook.example.test",
-          },
-          timeout: 3000,
-        },
-      );
-      assert.ifError(result.error);
+      const result = runProbe(args, preload, {
+        PUBLIC_WEBHOOK_BASE_URL: "https://webhook.example.test",
+      });
       assert.equal(result.status, exitCode, result.stderr);
+      const output = result.stdout + result.stderr;
+      const attempts = output.trim().split("\n");
+      assert.equal(attempts.length, exitCode === 0 ? 1 : 6, output);
+      for (const [index, line] of attempts.entries()) {
+        assert.deepEqual(JSON.parse(line), {
+          attempt: index + 1,
+          status,
+          bodyMatched: exitCode === 0,
+          ...(errorClass && { errorClass }),
+        });
+      }
+      assert.doesNotMatch(output, /example\.test|sentinel/u);
+    });
+  }
+});
+
+test("the webhook preflight reports redacted transport failures", () => {
+  const [, ...args] = model().services["public-webhook-preflight"].command;
+  const preload = `
+    globalThis.setTimeout = queueMicrotask;
+    const codes = ["ENOTFOUND", "CERT_HAS_EXPIRED", "ECONNREFUSED",
+      "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "PRIVATE_SENTINEL"];
+    globalThis.fetch = async () => {
+      throw new TypeError("https://webhook.example.test/private-sentinel", {
+        cause: Object.assign(new Error("private-sentinel"), { code: codes.shift() }),
+      });
+    };
+  `;
+  const result = runProbe(args, preload, {
+    PUBLIC_WEBHOOK_BASE_URL: "https://webhook.example.test",
+  });
+  assert.equal(result.status, 1);
+  assert.deepEqual(
+    result.stderr.trim().split("\n").map((line) => JSON.parse(line)),
+    ["dns", "tls", "connect", "timeout", "connect", "transport"].map(
+      (errorClass, index) => ({ attempt: index + 1, errorClass }),
+    ),
+  );
+  assert.equal(result.stdout, "");
+});
+
+test("the invitation mailer health check names only failed readiness stages", async (t) => {
+  const [mode, node, ...args] = model().services["invitation-mailer"].healthcheck.test;
+  assert.equal(mode, "CMD");
+  assert.equal(node, "node");
+  const localArgs = args.map((arg) =>
+    arg === "/app/healthcheck.mjs" ? "services/invitation-mailer/healthcheck.mjs" : arg,
+  );
+  for (const [name, fixture, exitCode, diagnostic] of [
+    ["ready", "new Response('{}')", 0, ""],
+    [
+      "multiple failed stages",
+      `Response.json({ database: true, secretSidecar: false, deliverySecrets: true,
+        providerConnection: false, polling: false, private: "private-sentinel" }, { status: 503 })`,
+      1,
+      "Invitation mailer readiness HTTP 503, failed stages: secretSidecar, providerConnection, polling",
+    ],
+    [
+      "malformed readiness response",
+      `new Response("private-sentinel", { status: 503 })`,
+      1,
+      "Invitation mailer readiness HTTP 503, failed stages: unknown",
+    ],
+    [
+      "unreachable endpoint",
+      `Promise.reject(new Error("private-sentinel"))`,
+      1,
+      "Invitation mailer readiness request failed",
+    ],
+  ]) {
+    await t.test(name, () => {
+      const preload = `
+        globalThis.fetch = async (url) => {
+          if (String(url) !== "http://127.0.0.1:8085/readyz") throw new Error("wrong probe URL");
+          return ${fixture};
+        };
+      `;
+      const result = runProbe(localArgs, preload, { PORT: "8085" });
+      assert.equal(result.status, exitCode);
+      assert.equal(result.stderr.trim(), diagnostic);
+      assert.equal(result.stdout, "");
     });
   }
 });
@@ -262,13 +442,20 @@ test("Compose 2.40.3 waits for tunnel health before webhook preflight and verifi
       "public-webhook-preflight": {
         image: seed.image,
         command: preflight.command,
+        healthcheck: preflight.healthcheck,
         environment: { PUBLIC_WEBHOOK_BASE_URL: "http://dev-tunnel:8080" },
         depends_on: { "dev-tunnel": preflight.depends_on["dev-tunnel"] },
       },
       proof: {
         image: seed.image,
         entrypoint: ["node", "-e"],
-        command: [probe + "; setInterval(()=>{}, 1000);"],
+        command: [
+          "require('node:child_process').execFileSync('/bin/sh', ['-ec', " +
+            JSON.stringify(seed.healthcheck.test[1]) +
+            "]); " +
+            probe +
+            "; setInterval(()=>{}, 1000);",
+        ],
         healthcheck: { test: ["CMD", "node", "-e", probe], interval: "1s" },
         volumes: [mount],
         depends_on: {
