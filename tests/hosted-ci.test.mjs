@@ -1761,9 +1761,10 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.deepEqual(selected, application.strategy.matrix.suite.map(row => JSON.stringify(row)).sort());
   assert.deepEqual(application.strategy.matrix.locale, ["en", "ar"]);
   assert.deepEqual(application.strategy.matrix.suite, [
-    { roles: "tenant_owner", owner_part: "desktop" }, { roles: "tenant_owner", owner_part: "mobile-tablet" },
-    ...[1, 2, 3].map(shard => ({ roles: "tenant_admin,supervisor", shard })),
-    { roles: "agent,auditor" },
+    { roles: "tenant_owner", owner_part: "desktop", shard: "" },
+    { roles: "tenant_owner", owner_part: "mobile-tablet", shard: "" },
+    ...[1, 2, 3].map(shard => ({ roles: "tenant_admin,supervisor", owner_part: "", shard })),
+    { roles: "agent,auditor", owner_part: "", shard: "" },
   ]);
   assert(build.steps.some(step => step.run === "pnpm run build"));
   const run = application.steps.find(step => runsFile(step.run ?? "", "scripts/run-application-e2e.mjs"));

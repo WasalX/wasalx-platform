@@ -882,7 +882,7 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-postgres' || format('non-pr-postgres-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: &installer-portal-timeout 5
+    timeout-minutes: 5
     permissions:
       contents: read
     strategy:
@@ -1069,20 +1069,27 @@ jobs:
           - &app-desktop
             roles: tenant_owner
             owner_part: desktop
+            shard: ''
           - &app-mobile
             roles: tenant_owner
             owner_part: mobile-tablet
+            shard: ''
           - &app-admin-1
             roles: 'tenant_admin,supervisor'
+            owner_part: ''
             shard: 1
           - &app-admin-2
             roles: 'tenant_admin,supervisor'
+            owner_part: ''
             shard: 2
           - &app-admin-3
             roles: 'tenant_admin,supervisor'
+            owner_part: ''
             shard: 3
           - &app-agent
             roles: 'agent,auditor'
+            owner_part: ''
+            shard: ''
         locale: [en, ar]
     steps: &application-steps
       - *integration-checkout
@@ -1420,7 +1427,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.outputs.installer-portal == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: *installer-portal-timeout
+    timeout-minutes: &installer-portal-timeout 5
     steps: &installer-portal-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
