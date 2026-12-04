@@ -1,8 +1,10 @@
 # WasalX releases
 
-A release candidate (RC) is a `vX.Y.Z-rc.N` tag used to qualify a commit from
-`main`. A stable release is a `vX.Y.Z` tag on that commit once it meets all six
-criteria below.
+Follow the [release scope and cut rules](../DELIVERY.md#releases) and the
+[release branch rule for urgent fixes](../DELIVERY.md#hotfixes). A release
+candidate (RC) is a `vX.Y.Z-rc.N` tag on the selected `main` commit. For a fix
+allowed after the cut, qualify a new RC on `main`. A stable release is a
+`vX.Y.Z` tag on the qualified RC commit once it meets all six criteria below.
 
 1. **Published by CI.** The successful `main` push builds and inspects the
    21 catalog images from the queue-qualified commit, signs them with keyless

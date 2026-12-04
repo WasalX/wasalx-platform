@@ -11,7 +11,7 @@ function passwordBlock(password){
   block.writeUInt16BE(block.write(password,2,'utf8'));
   return block;
 }
-export function createSmtpBoundary({journal, faults=[], tls:tlsConfig, authFile, allowedRecipients=[], allowedSenders, onAccepted}) {
+export function createSmtpBoundary({journal, faults=[], tls:tlsConfig, authFile, allowedRecipients=[], allowedSenders, onAccepted, starttls=false}) {
   assert.equal(Boolean(tlsConfig),Boolean(authFile),'TLS and AUTH must be enabled together');
   const auth=authFile?JSON.parse(fs.readFileSync(authFile,'utf8')):null;
   if(auth){assert.match(auth.username,/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/u);assert.equal(typeof auth.password,'string');assert(auth.password.length>=8&&auth.password.length<=passwordLengthLimit);if(process.platform!=='win32')assert.equal(fs.statSync(authFile).mode&0o077,0);}
@@ -24,17 +24,21 @@ export function createSmtpBoundary({journal, faults=[], tls:tlsConfig, authFile,
   assert(onAccepted===undefined||typeof onAccepted==='function');
   const allowed=recipient=>allowedRecipients.length>0?allowedRecipients.includes(recipient):!auth&&/^[^\s<>@]+@alpha\.invalid$/u.test(recipient);
   const secureOptions=tlsConfig?{key:fs.readFileSync(tlsConfig.keyFile),cert:fs.readFileSync(tlsConfig.certFile),minVersion:'TLSv1.2'}:null;
-  const fd=fs.openSync(journal,'a+',0o600); if(process.platform!=='win32')assert.equal(fs.fstatSync(fd).mode&0o077,0);
-  const rows=fs.readFileSync(journal,'utf8').split('\n').filter(Boolean).map(JSON.parse);
+  assert(!starttls||secureOptions,'STARTTLS requires TLS configuration');
+  assert(journal!==null||faults.length===0,'Faults require a journal');
+  const context=starttls?tls.createSecureContext(secureOptions):null;
+  const fd=journal===null?null:fs.openSync(journal,'a+',0o600);
+  if(fd!==null&&process.platform!=='win32')assert.equal(fs.fstatSync(fd).mode&0o077,0);
+  const rows=fd===null?[]:fs.readFileSync(journal,'utf8').split('\n').filter(Boolean).map(JSON.parse);
   const used=new Set(rows.filter(x=>x.faultId).map(x=>x.faultId));
   for(const f of faults){assert.match(f.id,/^[\w-]+$/u);assert(allowed(f.recipient));assert.ok(['reject','disconnect-before','disconnect-after'].includes(f.kind));}
   assert.equal(new Set(faults.map(x=>x.id)).size,faults.length);
-  const append=row=>{fs.writeSync(fd,JSON.stringify({...row,at:new Date().toISOString()})+'\n');fs.fsyncSync(fd);};
-  const handleConnection=socket=>{
+  const append=row=>{if(fd===null)return;fs.writeSync(fd,JSON.stringify({...row,at:new Date().toISOString()})+'\n');fs.fsyncSync(fd);};
+  const handleConnection=(socket,greet=true)=>{
     let buffer=Buffer.alloc(0),data=false,parts=[],size=0,from=null,recipients=[],authenticated=!auth,authPending=false;
     const reply=x=>socket.write(x+'\r\n'); const reset=()=>{data=false;parts=[];size=0;from=null;recipients=[];};
-    socket.setTimeout(15000,()=>socket.destroy());socket.on('error',()=>{});reply('220 alpha.invalid isolated SMTP');
-    socket.on('data',chunk=>{buffer=Buffer.concat([buffer,chunk]);if(buffer.length>2*1024*1024){socket.destroy();return;}
+    socket.setTimeout(15000,()=>socket.destroy());socket.on('error',()=>{});if(greet)reply('220 alpha.invalid isolated SMTP');
+    const onData=chunk=>{buffer=Buffer.concat([buffer,chunk]);if(buffer.length>2*1024*1024){socket.destroy();return;}
       let end;while((end=buffer.indexOf('\r\n'))>=0){const bytes=buffer.subarray(0,end);buffer=buffer.subarray(end+2);const line=bytes.toString('ascii');
         const authenticate=value=>{let fields;try{assert.match(value,/^[a-zA-Z0-9+/]*={0,2}$/u);fields=Buffer.from(value,'base64').toString('utf8').split('\0');}catch{reply('535 5.7.8 Authentication rejected');return;}
           const ok=fields.length===3&&(!fields[0]||fields[0]===auth.username)&&fields[1]===auth.username
@@ -62,7 +66,24 @@ export function createSmtpBoundary({journal, faults=[], tls:tlsConfig, authFile,
           if(fault?.kind==='disconnect-after'){socket.destroy();return;}
           reply('250 2.0.0 Accepted');continue;
         }
-        if(/^(EHLO|HELO) /iu.test(line)){reply('250-alpha.invalid');if(auth)reply('250-AUTH PLAIN');reply('250 SIZE 1048576');}
+        if(/^(EHLO|HELO) /iu.test(line)){
+          reply('250-alpha.invalid');
+          if(context&&!socket.encrypted)reply('250-STARTTLS');
+          if(auth&&socket.encrypted)reply('250-AUTH PLAIN');
+          reply('250 SIZE 1048576');
+        }
+        else if(/^STARTTLS$/iu.test(line)&&context&&!socket.encrypted){
+          // Never interpret bytes buffered by the plaintext parser as TLS.
+          if(buffer.length){socket.destroy();return;}
+          socket.pause();
+          socket.removeListener('data',onData);
+          socket.setTimeout(0);
+          reply('220 2.0.0 Begin TLS');
+          const secure=new tls.TLSSocket(socket,{isServer:true,secureContext:context});
+          handleConnection(secure,false);
+          secure.resume();
+          return;
+        }
         else if(/^MAIL FROM:/iu.test(line)){if(!authenticated){reply('530 Authentication required');continue;}const m=line.match(/^MAIL FROM:<([^<>\s]*)>(?: SIZE=\d+)?$/iu);if(!m){reply('501 Syntax');continue;}if(auth&&!senders.includes(m[1])){reply('553 Sender does not match authenticated account');continue;}reset();from=m[1];reply('250 OK');}
         else if(/^RCPT TO:/iu.test(line)){const m=line.match(/^RCPT TO:<([^<>\s]+)>$/iu);if(from===null){reply('503 MAIL required');continue;}if(!m||!allowed(m[1])){reply('550 Relay prohibited');continue;}recipients.push(m[1]);reply('250 OK');}
         else if(line.toUpperCase()==='DATA'){if(!recipients.length){reply('503 RCPT required');continue;}data=true;reply('354 End with dot');}
@@ -70,11 +91,13 @@ export function createSmtpBoundary({journal, faults=[], tls:tlsConfig, authFile,
         else if(line.toUpperCase()==='QUIT'){reply('221 Bye');socket.end();return;}
         else if(line.toUpperCase()==='NOOP')reply('250 OK');else reply('502 Unsupported');
       }
-    });
+    };
+    socket.on('data',onData);
   };
-  const server=secureOptions?tls.createServer(secureOptions,handleConnection):net.createServer(handleConnection);
+  const server=secureOptions&&!starttls?tls.createServer(secureOptions,handleConnection):net.createServer(handleConnection);
   server.on('tlsClientError',()=>{});
-  server.on('close',()=>fs.closeSync(fd));return server;
+  if(fd!==null)server.on('close',()=>fs.closeSync(fd));
+  return server;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const config=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));assert.equal(config.isolated,true);

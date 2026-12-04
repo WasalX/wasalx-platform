@@ -793,6 +793,7 @@ def build(image, output, cache="off"):
         context = Path(directory) / "source"
         context.mkdir()
         archive_path = Path(directory) / "source.tar"
+        print(f"[{image}] Prepare the exact source snapshot", file=sys.stderr, flush=True)
         subprocess.run(
             [
                 "git",
@@ -844,6 +845,7 @@ def build(image, output, cache="off"):
             else {}
         )
         dockerfile_digest = sha256((context / row["dockerfile"]).read_bytes())
+        print(f"[{image}] Build the image", file=sys.stderr, flush=True)
         # Publication exports a cache but never imports one. No host context or secret/SSH mounts.
         registry_output(
             "docker",
@@ -878,9 +880,11 @@ def build(image, output, cache="off"):
             "io.wasalx.source.tree=" + tree,
             str(context),
             capture_stdout=False,
+            stream_stderr=True,
             budget=420 if cache == "write" and image == "production-prometheus" else None,
             retry_go_proxy=cache == "write",
         )
+        print(f"[{image}] Inspect the image", file=sys.stderr, flush=True)
         inspection = inspect_image(reference, row, commit, tree, directory, licenses)
         if image == "foundation-postgres":
             version = run(
@@ -1155,9 +1159,8 @@ def publish(receipt_path):
     }
     predicate_path = str(receipt_path) + ".predicate.json"
     write(predicate_path, predicate)
-    registry_output(
-        "cosign", "sign", "--yes", reference, budget=60, retry_actions_oidc=True
-    )
+    signing_limits = dict(timeout=28, budget=60, delays=(2,), retry_actions_oidc=True)
+    registry_output("cosign", "sign", "--yes", reference, **signing_limits)
     registry_output(
         "cosign",
         "attest",
@@ -1167,8 +1170,7 @@ def publish(receipt_path):
         "--predicate",
         predicate_path,
         reference,
-        budget=60,
-        retry_actions_oidc=True,
+        **signing_limits,
     )
     verify_signatures(reference, retry_missing_bundle=True)
     pull(reference)
