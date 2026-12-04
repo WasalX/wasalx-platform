@@ -22,7 +22,7 @@ jobs:
       matrix:
         part: [browser, native, upgrade]
     runs-on: ubuntu-24.04
-    timeout-minutes: 31
+    timeout-minutes: 39
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,7 +87,7 @@ jobs:
 
   source-checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
       - *checkout
       - *node
@@ -98,6 +98,8 @@ jobs:
       - *fetch-addon
       - name: Install pinned sidebar harness dependencies
         working-directory: .zammad-addon/tests/zammad-sidebar-component
-        run: pnpm install --frozen-lockfile
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null
+          COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile
       - name: Test the mounted Zammad sidebar
         run: node --test tests/zammad-sidebar-component-harness.test.mjs

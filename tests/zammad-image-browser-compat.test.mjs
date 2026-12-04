@@ -1545,13 +1545,19 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await betaDisclaimer.waitFor({ state: "visible", timeout: 5_000 }).catch(() => undefined);
       if (await betaDisclaimer.isVisible()) await betaDisclaimer.getByRole("button", { name: "Confirm" }).click();
     };
-    const setNativeLocale = async (login, locale) => {
+    const nativeLocaleFixture = (login, locale) => {
       assert.ok([bootstrapEmail, agentEmail].includes(login));
       assert.ok(["en-us", "ar"].includes(locale));
+      return `
+        Locale.find_by!(locale: '${locale}', active: true)
+        locale_user=User.find_by!(login: '${login}'); locale_user.preferences['locale']='${locale}'; locale_user.save!
+      `;
+    };
+    const setNativeLocale = async (login, locale) => {
       const result = JSON.parse((await runStep("Set the browser fixture locale", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
-        require 'json'; Locale.find_by!(locale: '${locale}', active: true)
-        user=User.find_by!(login: '${login}'); user.preferences['locale']='${locale}'; user.save!
-        puts JSON.generate(locale:user.reload.preferences['locale'])
+        require 'json'
+        ${nativeLocaleFixture(login, locale)}
+        puts JSON.generate(locale:locale_user.reload.preferences['locale'])
       `)).split("\n").find(line => line.startsWith("{")) ?? "");
       assert.equal(result.locale, locale);
     };
@@ -1574,11 +1580,12 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const adminStorageState = await adminSession.storageState();
     await adminSession.close();
     const proveNativeQueueGrant = async (scenario) => {
-      await setNativeLocale(bootstrapEmail, scenario.locale);
       // Isolated native UI fixture, with machine roles and blank immutable email.
       // Start without grants and add the queue through the real Users form.
       const machineUiSeed = JSON.parse((await runStep("Create the legacy user UI fixture", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
-        require 'json'; owner=User.find_by!(login: '${bootstrapEmail}'); UserInfo.current_user_id=owner.id
+        require 'json'
+        ${nativeLocaleFixture(bootstrapEmail, scenario.locale)}
+        owner=locale_user; UserInfo.current_user_id=owner.id
         roles=%w[wasalx_service wasalx_privacy].map do |name|
           role=Role.find_or_create_by!(name: "UI proof #{name}") { |r| r.active=true; r.default_at_signup=false; r.created_by_id=owner.id; r.updated_by_id=owner.id }
           role.permissions=[Permission.find_by!(name: name)]; role
@@ -1587,8 +1594,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         machine=User.create!(login: "tenant-automation-ui-#{SecureRandom.hex(12)}", email: '', firstname: 'Tenant', lastname: 'Automation UI proof', active: true,
           roles: [Role.find_by!(name: 'Agent'), *roles], created_by_id: owner.id, updated_by_id: owner.id)
         raise 'UI fixture inherited queue access' unless machine.group_ids_access_map.empty?
-        puts JSON.generate(id:machine.id,login:machine.login,group_id:group.id,role_ids:machine.role_ids.sort)
+        puts JSON.generate(id:machine.id,login:machine.login,group_id:group.id,role_ids:machine.role_ids.sort,
+          locale:owner.reload.preferences['locale'])
       `)).split("\n").find(line => line.startsWith("{")) ?? "");
+      assert.equal(machineUiSeed.locale, scenario.locale);
       const adminContext = await browser.newContext({ viewport: scenario.viewport, timezoneId: "Asia/Riyadh",
         isMobile: scenario.mobile, hasTouch: scenario.mobile, storageState: adminStorageState });
       const adminPage = await adminContext.newPage();

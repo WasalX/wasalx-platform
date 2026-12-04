@@ -199,6 +199,8 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   releasePendingLatest();
   await expect(section().getByRole("heading", { name: t("tenant.metaSignup.title"), exact: true })).toBeVisible();
   await expect(section().getByText(t("tenant.metaSignup.addAccess.status.COMPLETED"), { exact: true })).toHaveCount(0);
+  // Finish loading the shared SDK before the request clock also advances its load timer.
+  await expect(section().getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true })).toBeEnabled();
   delayLatest = true;
   await page.getByRole("radio", { name: t("tenant.metaSignup.addAccess.purpose.ADD_ACCESS"), exact: true }).check();
   await expect.poll(() => Boolean(pendingLatest.release)).toBe(true);
