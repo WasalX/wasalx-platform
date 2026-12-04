@@ -62,11 +62,8 @@ jobs:
       - name: Preload the pinned mailbox fixture image
         run: |
           # The fixture uses pull_policy: never and cannot rely on BuildKit's cache.
-          mailbox_image=$(node --input-type=module -e "
-            import { MAILBOX_FIXTURE_NODE_IMAGE } from './scripts/contracts/prepare-mailbox-tls-fixture.mjs';
-            console.log(MAILBOX_FIXTURE_NODE_IMAGE);
-          ")
-          docker pull "$mailbox_image"
+          mailbox_image=$(python3 -B scripts/release/installer-mirror-images.py fixture zammad-mailbox --pull)
+          echo "WASALX_CI_MAILBOX_IMAGE=$mailbox_image" >> "$GITHUB_ENV"
       - uses: ./.github/actions/zammad-compat-image
       - name: Run the Zammad compatibility part
         env:

@@ -1169,7 +1169,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 continue
             source = (ROOT / path).read_text(encoding="utf-8").replace("\\\n", " ")
             for match in pull.finditer(source):
-                arguments = re.split(r"\s+[<>]|\)", match.group(1), maxsplit=1)[0].strip()
+                arguments = re.split(r"\s+\d*[<>]|\)", match.group(1), maxsplit=1)[0].strip()
                 site = filename, arguments
                 if site in registry_pins:
                     variable, registry = registry_pins[site]

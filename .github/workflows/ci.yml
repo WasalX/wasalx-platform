@@ -828,7 +828,7 @@ jobs:
         shard: [1, 2, 3, 4]
     services:
       postgres:
-        image: &integration-postgres-image postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
+        image: postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: wasalx-ci-admin
@@ -954,15 +954,10 @@ jobs:
         run: tar -xzf portal-browser.tar.gz
       - *install-ci-chromium
       - name: Prepare browser fixtures
-        env:
-          POSTGRES_IMAGE: *integration-postgres-image
         run: |
-          docker pull "$POSTGRES_IMAGE"
-          for attempt in 1 2 3; do
-            if docker pull redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483; then break; fi
-            test "$attempt" != 3
-            sleep "$attempt"
-          done
+          postgres=$(python3 -B scripts/release/installer-mirror-images.py fixture portal-postgres --pull)
+          redis=$(python3 -B scripts/release/installer-mirror-images.py fixture portal-redis --pull)
+          printf 'WASALX_CI_POSTGRES_IMAGE=%s\nWASALX_CI_REDIS_IMAGE=%s\n' "$postgres" "$redis" >> "$GITHUB_ENV"
       - name: Test signed tenant sessions
         if: matrix.suite == 'tenant'
         env: &portal-test-ports

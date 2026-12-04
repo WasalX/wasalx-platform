@@ -878,7 +878,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     });
     const predecessorPackagePath = join(directory, predecessorArtifact.path.split("/").at(-1));
     const rollbackPackagePath = join(directory, rollbackArtifact.path.split("/").at(-1));
-    const mailboxFixture = await prepareMailboxFixture(directory);
+    const mailboxFixture = await prepareMailboxFixture(directory, { image: process.env.WASALX_CI_MAILBOX_IMAGE });
     const composeDocument = parseYaml(compose(port, fixtureAddress.port, fixtureEndpointAddress.gateway, predecessorPackagePath, rollbackPackagePath), { merge: true });
     const platformDbPort = runnerContainer ? 5432 : await availablePort();
     if (!runnerContainer) composeDocument.services["zammad-postgresql"].ports = [`127.0.0.1:${platformDbPort}:5432`];
