@@ -19,15 +19,28 @@ const bash = process.platform === "win32"
 
 test("CI and Zammad fixture image pins match Compose", async () => {
   const { services } = parseYaml(await read("compose.yaml"));
-  const { services: full } = parseYaml(await read("compose.full.yaml"), { merge: true, logLevel: "error" });
+  const fullCompose = parseYaml(await read("compose.full.yaml"), { merge: true, logLevel: "error" });
+  const full = fullCompose.services;
   const integration = [services.postgres.image, services.redis.image];
+  const workflow = await read(".github/workflows/ci.yml");
+  const portal = parseYaml(workflow).jobs["portal-integration"];
+  const prepare: { run?: string } | undefined = portal.steps.find(
+    (step: { name?: string }) => step.name === "Prepare browser fixtures",
+  );
+  assert.equal(typeof prepare?.run, "string", "portal integration must preload its pinned fixtures");
+  for (const service of ["postgres", "redis"]) {
+    const fixture = "portal-" + service;
+    const preload = service + "=$(python3 -B scripts/release/installer-mirror-images.py fixture " + fixture + " --pull)";
+    assert.ok(prepare?.run?.split("\n").includes(preload), "portal integration must pull " + fixture);
+    assert.equal(fullCompose["x-ci-fixture-mirrors"][fixture]["base-service"], service, fixture);
+  }
   const zammad = [
     full["zammad-postgresql"].image,
     full["zammad-redis"].image,
     full["zammad-memcached"].image,
   ];
   const expected = {
-    ".github/workflows/ci.yml": integration,
+    ".github/workflows/ci.yml": [services.postgres.image],
     "scripts/release/ci-postgres-runtime.sh": [services.postgres.image],
     "tests/ci-postgres-runtime.py": [services.postgres.image],
     "tests/multitenant-e2e.test.mjs": integration,
@@ -38,7 +51,8 @@ test("CI and Zammad fixture image pins match Compose", async () => {
   };
   const imageRef = /(?:^|[\s="'|\x60])((?:postgres|redis|memcached|node):\d[\w.-]*(?:@sha256:[a-f0-9]+)?)(?=[\s"',;|\x60]|$)/gmu;
   for (const [path, images] of Object.entries(expected)) {
-    const pins = Array.from((await read(path)).matchAll(imageRef), ([, pin]) => pin);
+    const source = path === ".github/workflows/ci.yml" ? workflow : await read(path);
+    const pins = Array.from(source.matchAll(imageRef), ([, pin]) => pin);
     assert.deepEqual(pins.sort(), [...images].sort(), path);
   }
 });
