@@ -1,0 +1,70 @@
+name: Keycloak JDK timing evidence
+
+on:
+  push:
+    branches: [evidence/keycloak-identity-jdk]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+jobs:
+  keycloak-identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        sample: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.wrangler/ci-chromium
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - name: Set up pnpm dependencies
+        id: pnpm
+        uses: ./.github/actions/ci-pnpm
+      - name: Install Playwright Chromium
+        uses: ./.github/actions/ci-chromium
+        with:
+          browsers-path: ${{ github.workspace }}/.wrangler/ci-chromium
+      - name: Build the pinned Keycloak image and run the isolated identity cases
+        env:
+          KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          docker build --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
+            --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
+            --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
+          node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
+
+
+  unavailable-jdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the missing JDK digest fails during base resolution
+        run: |
+          builder=$(awk '$1 == "FROM" && $4 == "mail-fence" { print $2 }' Dockerfile.foundation-keycloak)
+          [[ "$builder" == *@sha256:* ]]
+          unavailable="${builder%@*}@sha256:$(printf '%064d' 0)"
+          if output=$(printf 'FROM %s\n' "$unavailable" | docker build --progress=plain - 2>&1); then
+            printf '%s\n' 'Build accepted an unavailable JDK digest.' >&2
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          grep -F "$unavailable" <<< "$output" | grep -F 'not found'
