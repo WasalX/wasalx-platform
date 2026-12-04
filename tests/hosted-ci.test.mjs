@@ -180,6 +180,10 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       assert.deepEqual(concurrency, { group, "cancel-in-progress": false, queue: "max" }, file);
       continue;
     }
+    if (file === "mirror-images.yml") {
+      assert.deepEqual(concurrency, { group: "wasalx-mirror-images", queue: "max" }, file);
+      continue;
+    }
     const workflow = file.replace(/\.ya?ml$/u, "");
     assert.deepEqual(concurrency, {
       group: "wasalx-run-" + workflow + "-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
@@ -1400,7 +1404,6 @@ test("object-storage mirrors publish only on main and qualify through read-only 
     "scripts/release/image_registry_retry.py",
   ];
   assert.deepEqual(publisher.on, { push: { branches: ["main"], paths: ["compose.yaml", ...inputs] } });
-  assert.deepEqual(publisher.concurrency, { group: "wasalx-mirror-images", queue: "max" });
   assert.deepEqual(publisher.permissions, {});
   assert.deepEqual(Object.keys(publisher.jobs), ["mirror"]);
   assert.deepEqual(mirror.permissions, { contents: "read", packages: "write" });
