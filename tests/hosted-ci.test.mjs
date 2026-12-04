@@ -33,12 +33,16 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   const locks = new Set(["ci.yml:publish", "main-image-aliases.yml:aliases", "nightly-install.yml:nightly-guard"]);
   const app = ci["pr-application-e2e"].strategy;
   assert.deepEqual(Object.keys(app.matrix), ["suite", "locale"]);
-  const appSlots = size => Array.from({ length: size }, (_, i) => "app-" + i);
-  const index = "format('wasalx-pr-app-{0}', strategy.job-index)";
+  const coreOrder = [0, 4, 2, 5, 1];
+  const appOrder = [0, 1, 2, 3, 4, 5, 9, 7, 8, 6];
+  assert.equal(coreOrder.length, ci.checks.strategy.matrix.include.length);
+  assert.equal(appOrder.length, app.matrix.suite.length * app.matrix.locale.length);
+  const appSlots = order => order.map(slot => "app-" + slot);
+  const index = "format('wasalx-pr-app-{0}', fromJSON('" + JSON.stringify(coreOrder) + "')[strategy.job-index])";
   const queues = new Map(Object.entries({
-    "ci.yml:checks": [appSlots(ci.checks.strategy.matrix.include.length), "core-checks", index],
+    "ci.yml:checks": [appSlots(coreOrder), "core-checks", index],
     "ci.yml:pr-application-e2e": [
-      appSlots(app.matrix.suite.length * app.matrix.locale.length), null, "wasalx-pr-app-${{ strategy.job-index }}",
+      appSlots(appOrder), null, "wasalx-pr-app-${{ fromJSON('" + JSON.stringify(appOrder) + "')[strategy.job-index] }}",
     ],
     "ci.yml:pr-application-tail": [
       ci["pr-application-tail"].strategy.matrix.locale.map(locale => locale === "en" ? "app-8" : "app-9"),
@@ -50,7 +54,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "ci.yml:portal-browser-build": [["control"], "portal-browser-build"],
     "ci.yml:portal-integration": [["portal-browser"], "portal-integration", null, 2],
     "ci.yml:platform-operator-e2e": [["platform-operator-e2e"], "platform-operator-e2e", null, 2],
-    "ci.yml:workflow-lint": [["app-5"], "workflow-lint"],
+    "ci.yml:workflow-lint": [["app-3"], "workflow-lint"],
     "ci.yml:storybook": [["app-6"], "storybook"],
     "ci.yml:keycloak-identity": [["app-7"], "keycloak-identity"],
     "ci.yml:pr-installer-portal": [["app-7"]],
@@ -461,8 +465,9 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     "pr-application-tail": "application-e2e",
     "pr-installer-portal": "installer-portal",
   };
-  assert.deepEqual(Object.keys(timing.jobs).sort(),
-    Object.keys(jobs).filter(id => id !== "test-coverage" && !Object.hasOwn(sharedTiming, id)).sort());
+  const measuredJobId = id => Object.hasOwn(sharedTiming, id) ? sharedTiming[id] : id;
+  const requiredTimings = new Set(Object.keys(jobs).filter(id => id !== "test-coverage").map(measuredJobId));
+  assert.deepEqual(Object.keys(timing.jobs).sort(), [...requiredTimings].sort());
   for (const [id, measured] of Object.entries(sharedTiming)) {
     assert.equal(jobs[id]["timeout-minutes"], jobs[measured]["timeout-minutes"], id);
     assert.equal(jobs[id].steps, jobs[measured].steps, id);
@@ -576,7 +581,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
         assert.equal(retry["continue-on-error"], undefined, label);
         downloadMinutes += 2 * timeout;
       }
-      const timingLabel = path === workflow && Object.hasOwn(sharedTiming, id) ? file + "/" + sharedTiming[id] : label;
+      const timingLabel = path === workflow ? file + "/" + measuredJobId(id) : label;
       const work = downloads.job_work[timingLabel];
       assert.equal(Boolean(work), downloadMinutes > 0, label);
       if (work) {
@@ -594,13 +599,14 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const observedZammadSeconds = zammadUpgradeJobs.map(({ seconds }) => seconds);
   assert(observedZammadSeconds.every(seconds => Number.isSafeInteger(seconds) && seconds > 0));
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
-  for (const [id, job] of Object.entries(jobs)) {
-    if (id === "test-coverage") {
+  for (const [jobId, job] of Object.entries(jobs)) {
+    if (jobId === "test-coverage") {
       // Until measured, bound the full instrumented suite using both full-unit shards.
       const estimate = Object.values(timing.jobs["full-unit"].legs).reduce((total, leg) => total + leg.p95_minutes, 0);
-      assert.equal(job["timeout-minutes"], Math.ceil(estimate * 1.25), id);
+      assert.equal(job["timeout-minutes"], Math.ceil(estimate * 1.25), jobId);
       continue;
     }
+    const id = measuredJobId(jobId);
     const record = timing.jobs[id];
     checkRunRange(record, id);
     const p95 = measuredP95(record, id);
@@ -1611,7 +1617,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   }
   assert.equal(portal.steps.find(step => runsFile(step.run ?? "", "tests/installer-preimage.test.mjs"))?.if, platformOnly);
   assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", dryrunFile, "--container")));
-  assert.equal(dryrun.needs, "changes");
+  assert.deepEqual(dryrun.needs, ["changes", "infra-validate"]);
   assert.equal(dryrun.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false' }}");
   const portalInstall = portal.steps.find(step => step.id === "pnpm");
   assert.equal(portalInstall?.uses, "./.github/actions/ci-pnpm");

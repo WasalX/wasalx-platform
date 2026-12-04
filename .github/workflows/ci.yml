@@ -264,7 +264,7 @@ jobs:
   workflow-lint:
     if: github.event_name != 'push' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-5' || format('non-pr-workflow-lint-{0}', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-3' || format('non-pr-workflow-lint-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -530,7 +530,7 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     name: ${{ matrix.name }}
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-app-{0}', strategy.job-index) || format('non-pr-core-checks-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-app-{0}', fromJSON('[0,4,2,5,1]')[strategy.job-index]) || format('non-pr-core-checks-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
@@ -1051,17 +1051,23 @@ jobs:
       max-parallel: 12
       matrix:
         suite:
-          - &app-desktop roles: tenant_owner
+          - &app-desktop
+            roles: tenant_owner
             owner_part: desktop
-          - &app-mobile roles: tenant_owner
+          - &app-mobile
+            roles: tenant_owner
             owner_part: mobile-tablet
-          - &app-admin-1 roles: 'tenant_admin,supervisor'
+          - &app-admin-1
+            roles: 'tenant_admin,supervisor'
             shard: 1
-          - &app-admin-2 roles: 'tenant_admin,supervisor'
+          - &app-admin-2
+            roles: 'tenant_admin,supervisor'
             shard: 2
-          - &app-admin-3 roles: 'tenant_admin,supervisor'
+          - &app-admin-3
+            roles: 'tenant_admin,supervisor'
             shard: 3
-          - &app-agent roles: 'agent,auditor'
+          - &app-agent
+            roles: 'agent,auditor'
         locale: [en, ar]
     steps: &application-steps
       - *integration-checkout
@@ -1115,7 +1121,8 @@ jobs:
       needs.changes.outputs.application-e2e != 'false') }}
     name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format(', {0}', matrix.suite.owner_part) || '' }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
     concurrency:
-      group: wasalx-pr-app-${{ strategy.job-index }}
+      # Pair the longer administrator shard with the lighter slot.
+      group: wasalx-pr-app-${{ fromJSON('[0,1,2,3,4,5,9,7,8,6]')[strategy.job-index] }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: *application-timeout
