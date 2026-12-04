@@ -528,10 +528,46 @@
       }
     },
     "portal-integration": {
-      "runs": 126,
-      "first_run": 46132757022,
-      "last_run": 46280660875,
-      "p95_minutes": 2.6167
+      "runs": 7,
+      "first_run": 47309065548,
+      "last_run": 47314540437,
+      "window_start": "2026-12-04T09:42:00Z",
+      "window_end": "2026-12-04T10:34:00Z",
+      "p95_minutes": 4.3333,
+      "timeout_evidence": {
+        "runs": 7,
+        "p95_seconds": 260,
+        "max_success": {"run": 47309067730, "job": 144960518088, "seconds": 260},
+        "old_limit_minutes": 5
+      },
+      "legs": {
+        "tenant": {
+          "runs": 7,
+          "p95_minutes": 3.3667,
+          "samples": [
+            {"run": 47309065548, "job": 144959930176, "seconds": 185},
+            {"run": 47309067730, "job": 144960518042, "seconds": 181},
+            {"run": 47309118399, "job": 144965375681, "seconds": 170},
+            {"run": 47312296091, "job": 144972081264, "seconds": 202},
+            {"run": 47313618640, "job": 144976603205, "seconds": 183},
+            {"run": 47314537386, "job": 144978905845, "seconds": 194},
+            {"run": 47314540437, "job": 144979212851, "seconds": 173}
+          ]
+        },
+        "platform": {
+          "runs": 7,
+          "p95_minutes": 4.3333,
+          "samples": [
+            {"run": 47309065548, "job": 144959929987, "seconds": 179},
+            {"run": 47309067730, "job": 144960518088, "seconds": 260},
+            {"run": 47309118399, "job": 144965375680, "seconds": 217},
+            {"run": 47312296091, "job": 144972081318, "seconds": 251},
+            {"run": 47313618640, "job": 144976603002, "seconds": 256},
+            {"run": 47314537386, "job": 144978905797, "seconds": 258},
+            {"run": 47314540437, "job": 144979212838, "seconds": 204}
+          ]
+        }
+      }
     },
     "application-e2e": {
       "runs": 180,
