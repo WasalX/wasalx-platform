@@ -63,7 +63,7 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 - The PR and merge-group Unit shards also apply that margin to the cold-install estimate in the timing sample. A changed lockfile can miss the dependency cache and require a full install before the shard starts.
 - The installer portal job retains a four-minute cold-archive floor. The cold archive estimate is 167 seconds, combining 133 seconds to the Vinext build banner in the timed-out merge-group run and a 34-second p95 from that banner to completion in five successful cold merge-group builds on the same Vite version. The usual 25 percent margin rounds up to four minutes. [CI timing sample](.github/ci-timings.json) · [Timed-out job](https://github.com/WasalX/wasalx-platform/actions/runs/46732854609/job/142948886319)
 - Artifact downloads in every workflow use the measured step p95 plus 25 percent, rounded up to at least one minute. A failed download gets one retry with the same limit. A second failure fails the job. The job cap also covers both attempts plus the measured p95 of the rest of the job. The [CI timing sample](.github/ci-timings.json) records the measurements.
-- The [workflow lint job](.github/workflows/ci.yml) restores the main-push cache for the pinned actionlint and ShellCheck archives and Pyflakes wheel. It verifies SHA-256 on hits and downloads, then checks all three tool versions. Lint and infrastructure validation restore the main-push cache for pinned infrastructure tools and verify their SHA-256 before use. Image checks and Zammad compatibility also restore and verify the pinned Buildx binary before creating their builders. These versioned asset downloads run on cache misses with bounded network retries and backoff. Workflow lint and infrastructure validation bound tool preparation within their job limits. Workflow lint uses the pinned actionlint fork for GitHub's `concurrency.queue` syntax while [upstream support](https://github.com/rhysd/actionlint/issues/657) is pending. On each qualification run, a negative fixture verifies that actionlint reports both a ShellCheck finding in an embedded shell `run` step and a Pyflakes finding in an embedded Python `run` step. The job then requires zero findings across all workflows. ShellCheck covers supported shell `run` steps and Pyflakes covers `run` steps with the Python shell. Scripts invoked by a step and Python inside shell heredocs are outside this coverage. `ci-gate` requires the job to pass.
+- The [workflow lint job](.github/workflows/ci.yml) restores the scheduled main cache for the pinned actionlint and ShellCheck archives and Pyflakes wheel. It verifies SHA-256 on hits and downloads, then checks all three tool versions. Lint and infrastructure validation restore the scheduled main cache for pinned infrastructure tools and verify their SHA-256 before use. Image checks and Zammad compatibility also restore and verify the pinned Buildx binary before creating their builders. These versioned asset downloads run on cache misses with bounded network retries and backoff. Workflow lint and infrastructure validation bound tool preparation within their job limits. Workflow lint uses the pinned actionlint fork for GitHub's `concurrency.queue` syntax while [upstream support](https://github.com/rhysd/actionlint/issues/657) is pending. On each qualification run, a negative fixture verifies that actionlint reports both a ShellCheck finding in an embedded shell `run` step and a Pyflakes finding in an embedded Python `run` step. The job then requires zero findings across all workflows. ShellCheck covers supported shell `run` steps and Pyflakes covers `run` steps with the Python shell. Scripts invoked by a step and Python inside shell heredocs are outside this coverage. `ci-gate` requires the job to pass.
 
 ### CI/CD tiers
 
@@ -86,14 +86,18 @@ Each row gives a job's destination in the [three-tier migration](https://github.
 | CI | `portal-browser-build` | 3 | Builds the portal artifact used by browser jobs. |
 | CI | `portal-integration` | 3 | Exercises the built portal, signed sessions and platform flows. |
 | CI | `application-e2e` | 3 | Covers operator journeys across Chromium roles and locales. |
+| CI | `pr-application-e2e` | 3 | Runs the PR subset of `application-e2e`. |
+| CI | `pr-application-tail` | 3 | Runs the remaining PR legs of `application-e2e`. |
 | CI | `platform-operator-e2e` | 3 | Covers platform operator journeys in both locales. |
 | CI | `keycloak-identity` | 3 | Exercises Keycloak sign-in, recovery and MFA in a browser. |
 | CI | `integration-coverage` | 3 | Verifies all PostgreSQL scenarios ran across the shards. |
 | CI | `infra-validate` | 1 | Validates affected Compose, Helm and OpenTofu configuration. |
 | CI | `images` | 3 | Builds the full image matrix and rehearses Foundation upgrades. |
 | CI | `pr-images` | 1 | Checks the affected image build before admission. |
+| CI | `pr-images-second` | 1 | Checks the second half of the affected image builds before admission. |
 | CI | `pr-image-results` | 1 | Reports the result of affected PR image builds. |
 | CI | `installer-portal` | 3 | Exercises the portal build from the installer archive. |
+| CI | `pr-installer-portal` | 3 | Runs the PR copy of `installer-portal`. |
 | CI | `publish` | 2 | Publishes candidate image digests for main. |
 | CI | `zammad-compatibility` | 3 | Qualifies the pinned Zammad image and add-on together. |
 | CI | `test-coverage` | 2 | Reports source and UI coverage from main. |
