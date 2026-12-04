@@ -24,24 +24,60 @@ const smtpNetwork = "invitation-smtp";
 function smtpMaterial(cwd) {
   const openssl = (...args) => {
     const result = spawnSync("openssl", args, { cwd, timeout: 10_000 });
-    assert.ok(result.status === 0, mailerFailure + " (TLS fixture setup failed)");
+    assert.ok(
+      result.status === 0,
+      mailerFailure + " (TLS fixture setup failed)",
+    );
   };
   openssl(
-    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-    "-subj", "/CN=WasalX preflight CA", "-addext", "basicConstraints=critical,CA:TRUE",
-    "-keyout", "ca.key", "-out", "ca.pem",
+    "req",
+    "-x509",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-days",
+    "1",
+    "-subj",
+    "/CN=WasalX preflight CA",
+    "-addext",
+    "basicConstraints=critical,CA:TRUE",
+    "-keyout",
+    "ca.key",
+    "-out",
+    "ca.pem",
   );
   openssl(
-    "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=alpha-smtp",
-    "-keyout", "server.key", "-out", "server.csr",
+    "req",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-subj",
+    "/CN=alpha-smtp",
+    "-keyout",
+    "server.key",
+    "-out",
+    "server.csr",
   );
   writeFileSync(
     join(cwd, "server.ext"),
     "subjectAltName=DNS:alpha-smtp\nextendedKeyUsage=serverAuth\n",
   );
   openssl(
-    "x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
-    "-CAcreateserial", "-days", "1", "-extfile", "server.ext", "-out", "server.pem",
+    "x509",
+    "-req",
+    "-in",
+    "server.csr",
+    "-CA",
+    "ca.pem",
+    "-CAkey",
+    "ca.key",
+    "-CAcreateserial",
+    "-days",
+    "1",
+    "-extfile",
+    "server.ext",
+    "-out",
+    "server.pem",
   );
   const pem = (file) => readFileSync(join(cwd, file), "utf8");
   return {
@@ -182,7 +218,10 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
           },
           {
             type: "bind",
-            source: join(repository, "services/invitation-mailer/healthcheck.mjs"),
+            source: join(
+              repository,
+              "services/invitation-mailer/healthcheck.mjs",
+            ),
             target: "/app/healthcheck.mjs",
             read_only: true,
           },
@@ -214,6 +253,26 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
   };
   // Use the pinned Node image already needed by the asset seed to run the DEV sink.
   fixture.services["alpha-smtp"] = { ...fixture.services["alpha-smtp"], image };
+  const readinessProbe = (expected) =>
+    "fetch('http://127.0.0.1:' + process.env.PORT + '/readyz').then(async (r) => {" +
+    "const ready = await r.json();" +
+    "if (r.status !== " +
+    (expected ? 200 : 503) +
+    " || ready.providerConnection !== " +
+    expected +
+    " || !ready.database || !ready.secretSidecar || !ready.deliverySecrets || !ready.polling) process.exitCode = 1; })";
+  const healthyMailer = fixture.services["invitation-mailer"];
+  fixture.services["invitation-mailer-denied"] = {
+    ...healthyMailer,
+    environment: {
+      ...healthyMailer.environment,
+      FIXTURE_SMTP_CREDENTIAL: "synthetic-incorrect-smtp-password",
+    },
+    healthcheck: {
+      ...healthyMailer.healthcheck,
+      test: ["CMD", "node", "-e", readinessProbe(false)],
+    },
+  };
   for (const service of Object.values(fixture.services))
     delete service.cgroup_parent;
 
@@ -250,40 +309,86 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
     );
 
   try {
-    await t.test("invitation mailer /readyz verifies trusted STARTTLS and AUTH", () => {
-      assert.ok(
-        compose(["up", "-d", "--wait", "--wait-timeout", "30", "invitation-mailer"]).status === 0,
-        mailerFailure,
-      );
-      const probe =
-        "fetch('http://127.0.0.1:' + process.env.PORT + '/readyz').then(async (r) => {" +
-        "if (r.status !== 200 || (await r.json()).providerConnection !== true) process.exitCode = 1; })";
-      assert.ok(
-        compose(["exec", "-T", "invitation-mailer", "node", "-e", probe]).status === 0,
-        mailerFailure,
-      );
-    });
+    await t.test(
+      "invitation mailer /readyz verifies trusted STARTTLS and AUTH",
+      () => {
+        assert.ok(
+          compose([
+            "up",
+            "-d",
+            "--wait",
+            "--wait-timeout",
+            "30",
+            "invitation-mailer",
+          ]).status === 0,
+          mailerFailure,
+        );
+        assert.ok(
+          compose([
+            "exec",
+            "-T",
+            "invitation-mailer",
+            "node",
+            "-e",
+            readinessProbe(true),
+          ]).status === 0,
+          mailerFailure,
+        );
+        assert.ok(
+          compose([
+            "up",
+            "-d",
+            "--wait",
+            "--wait-timeout",
+            "20",
+            "invitation-mailer-denied",
+          ]).status === 0,
+          "invitation-mailer readiness (providerConnection): WASALX_FULL_INVITATION_EMAIL_PROVIDER_API_KEY (expected AUTH refusal)",
+        );
+      },
+    );
 
-    await t.test("public webhook preflight requires the JSON 404 and refuses HTTP 403", () => {
-      assert.ok(
-        compose(["up", "-d", "--wait", "--wait-timeout", "15", "webhook-route"]).status === 0,
-        webhookFailure + " (stand-in failed to start)",
-      );
-      const run = (overrides) =>
-        compose(["run", "--rm", "-T", "--no-deps", "public-webhook-preflight"], overrides);
-      const allowed = run();
-      const forbidden = run({ PUBLIC_WEBHOOK_BASE_URL: "http://webhook-route:8081" });
-      const allowedMatched = /"status":404,"bodyMatched":true/u.test(allowed.stdout);
-      const allowedBlocked = /"status":403,"bodyMatched":false/u.test(allowed.stderr);
-      assert.ok(
-        allowed.status === 0 && allowedMatched,
-        webhookFailure + (allowedBlocked ? " (received HTTP 403)" : " (expected JSON 404)"),
-      );
-      assert.ok(
-        forbidden.status === 1 && /"status":403,"bodyMatched":false/u.test(forbidden.stderr),
-        webhookFailure + " (expected HTTP 403 refusal)",
-      );
-    });
+    await t.test(
+      "public webhook preflight requires the JSON 404 and refuses HTTP 403",
+      () => {
+        assert.ok(
+          compose([
+            "up",
+            "-d",
+            "--wait",
+            "--wait-timeout",
+            "15",
+            "webhook-route",
+          ]).status === 0,
+          webhookFailure + " (stand-in failed to start)",
+        );
+        const run = (overrides) =>
+          compose(
+            ["run", "--rm", "-T", "--no-deps", "public-webhook-preflight"],
+            overrides,
+          );
+        const allowed = run();
+        const forbidden = run({
+          PUBLIC_WEBHOOK_BASE_URL: "http://webhook-route:8081",
+        });
+        const allowedMatched = /"status":404,"bodyMatched":true/u.test(
+          allowed.stdout,
+        );
+        const allowedBlocked = /"status":403,"bodyMatched":false/u.test(
+          allowed.stderr,
+        );
+        assert.ok(
+          allowed.status === 0 && allowedMatched,
+          webhookFailure +
+            (allowedBlocked ? " (received HTTP 403)" : " (expected JSON 404)"),
+        );
+        assert.ok(
+          forbidden.status === 1 &&
+            /"status":403,"bodyMatched":false/u.test(forbidden.stderr),
+          webhookFailure + " (expected HTTP 403 refusal)",
+        );
+      },
+    );
   } finally {
     assert.ok(
       compose(["down", "--volumes", "--remove-orphans"]).status === 0,
