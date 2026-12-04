@@ -1,0 +1,47 @@
+name: Routing qualification revision evidence
+
+on:
+  push:
+    branches: [evidence/routing-qualification-revision]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+jobs:
+  routing-qualification-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: baseline
+            ref: e523ba26496c71ab00e89cd86bcd16cb7cb91301
+          - name: candidate
+            ref: ${{ github.sha }}
+    name: Routing qualifications (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-pnpm
+        id: pnpm
+      - uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+          force-build: 'true'
+      - name: Run the routing control API unit tests
+        run: node --test tests/client-routing-control-api.test.mjs
