@@ -259,6 +259,66 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
       { encoding: "utf8", env: { ...env, ...overrides }, timeout: 90_000 },
     );
 
+  const up = (service, waitSeconds, message) => {
+    const result = compose([
+      "up",
+      "-d",
+      "--wait",
+      "--wait-timeout",
+      waitSeconds,
+      service,
+    ]);
+    if (result.status === 0) return;
+
+    const snapshot = compose(["ps", "--all", "--format", "json"]);
+    let rows = [];
+    try {
+      const output = snapshot.stdout?.trim() ?? "";
+      rows = output.startsWith("[")
+        ? JSON.parse(output)
+        : output
+            .split(/\r?\n/u)
+            .filter(Boolean)
+            .map((line) => JSON.parse(line));
+    } catch {
+      // Retain the original startup assertion if Compose cannot report state.
+    }
+    const states = rows
+      .filter((row) => Object.hasOwn(fixture.services, row.Service))
+      .map(({ Service, State, Health, ExitCode }) => ({
+        service: Service,
+        state:
+          /^(created|running|restarting|removing|paused|exited|dead)$/u.test(
+            State,
+          )
+            ? State
+            : "unknown",
+        health: /^(starting|healthy|unhealthy)$/u.test(Health)
+          ? Health
+          : "none",
+        exitCode: Number.isInteger(ExitCode) ? ExitCode : null,
+      }));
+
+    // Print fixed diagnostic tokens only. Compose output and container logs can include settings.
+    const knownReasons = [
+      "DEV_SMTP_CA_INVALID",
+      "DEV_SMTP_CONFIGURATION_INVALID",
+      "DEV_SMTP_LISTEN_FAILED",
+      "INVITATION_TOKEN_PRIVATE_KEY_REFERENCES_JSON",
+      "INVITATION_EMAIL_PROVIDER_SECRET_REFERENCE",
+      "ERR_MODULE_NOT_FOUND",
+      "ERR_INVALID_URL",
+      "does not provide an export named",
+      "failed to mount",
+      "no such file or directory",
+      "permission denied",
+    ];
+    const logs = compose(["logs", "--no-color", "--tail", "20"]);
+    const details = [result.stderr, logs.stdout, logs.stderr].join("\n");
+    const reasons = knownReasons.filter((reason) => details.includes(reason));
+    assert.fail(message + " " + JSON.stringify({ services: states, reasons }));
+  };
+
   t.after(() => {
     const cleaned =
       !existsSync(file) ||
@@ -279,15 +339,9 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
   await t.test(
     "invitation mailer /readyz verifies trusted STARTTLS and AUTH",
     () => {
-      assert.ok(
-        compose([
-          "up",
-          "-d",
-          "--wait",
-          "--wait-timeout",
-          "30",
-          "invitation-mailer",
-        ]).status === 0,
+      up(
+        "invitation-mailer",
+        "30",
         mailerFailure(providerUrl, "mailer did not reach STARTTLS readiness"),
       );
       assert.ok(
@@ -304,15 +358,9 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
           "expected HTTP 200 and a ready SMTP connection",
         ),
       );
-      assert.ok(
-        compose([
-          "up",
-          "-d",
-          "--wait",
-          "--wait-timeout",
-          "20",
-          "invitation-mailer-denied",
-        ]).status === 0,
+      up(
+        "invitation-mailer-denied",
+        "20",
         mailerFailure(smtpPassword, "expected AUTH refusal"),
       );
     },
@@ -321,11 +369,7 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
   await t.test(
     "public webhook preflight requires the JSON 404 and refuses HTTP 403",
     () => {
-      assert.ok(
-        compose(["up", "-d", "--wait", "--wait-timeout", "15", "webhook-route"])
-          .status === 0,
-        webhookFailure + " (stand-in failed to start)",
-      );
+      up("webhook-route", "15", webhookFailure + " (stand-in failed to start)");
       const run = (overrides) =>
         compose(
           ["run", "--rm", "-T", "--no-deps", "public-webhook-preflight"],
