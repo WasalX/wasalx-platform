@@ -78,7 +78,7 @@ A newer run supersedes an older run of the same pull request and workflow. Push,
 
 [CodeQL](.github/workflows/codeql.yml) uses the default query suite on PRs, main pushes, and a weekly schedule. A PR can change its own CodeQL workflow, so changes under [`.github/**`](.github/critical-paths.json) require an exact-head reviewer GO. The [job timing sample](.github/ci-timings.json) records CodeQL's initial budget from the managed scan durations.
 
-The merge queue builds one group at a time and has a 60-minute check response deadline. The daily Delivery check records elapsed time from merge-group run creation to ci-gate completion. [Runner-work reduction #511](https://github.com/WasalX/wasalx-platform/issues/511)
+The merge queue builds up to two groups at once with the ALLGREEN strategy: each entry's own group must pass `ci-gate`, including its critical-path review verdict, before it merges, and a failed entry rebuilds the groups stacked on it. Do not switch to HEADGREEN, because the verdict step checks only the entry named in the group's ref. The check response deadline is 180 minutes. The daily Delivery check records elapsed time from merge-group run creation to ci-gate completion. [Runner-work reduction #511](https://github.com/WasalX/wasalx-platform/issues/511) · [Runner capacity #952](https://github.com/WasalX/wasalx-platform/issues/952)
 
 ## Test policy
 
