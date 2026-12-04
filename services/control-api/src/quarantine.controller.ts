@@ -45,10 +45,12 @@ export class QuarantineController{
   ) {
     const filter=state?.toUpperCase();
     if(filter&&!REVIEW_STATES.has(filter))throw new BadRequestException("Review state is invalid");
-    const legacyCursor = cursor && UUID.test(cursor) === false && Number.isFinite(new Date(cursor).getTime()) ? cursor : null;
-    const id = listCursor(legacyCursor ? undefined : cursor);
+    const boundary = typeof cursor === "string" ? /^review-([01])\.(.+)$/u.exec(cursor) : null;
+    const legacyCursor = !boundary && typeof cursor === "string" && !UUID.test(cursor) && Number.isFinite(new Date(cursor).getTime()) ? cursor : null;
+    const id = listCursor(boundary?.[2] ?? (legacyCursor ? undefined : cursor));
+    const unresolved = boundary ? boundary[1] === "1" : null;
     const limit = listLimit(limitValue ?? "100");
-    const rows = await this.database.rows<{ id: string }>(request.principal.tenantId,`SELECT q.id,q.source_kind,q.reason_code,q.state,q.safe_summary,q.safe_metadata,q.version,
+    const rows = await this.database.rows<{ id: string; state: string }>(request.principal.tenantId,`SELECT q.id,q.source_kind,q.reason_code,q.state,q.safe_summary,q.safe_metadata,q.version,
       q.group_action_execution_id,q.delivery_id,
       q.created_at,q.updated_at,q.resolved_at,c.name AS connection_name,c.provider,
       g.display_name AS group_name,d.zammad_ticket_id,
@@ -78,11 +80,14 @@ export class QuarantineController{
       WHERE q.tenant_id=$1 AND ($2::text IS NULL OR q.state=$2)
         AND ($3::timestamptz IS NULL OR q.created_at<$3)
         AND ($4::uuid IS NULL OR (q.state IN ('OPEN','REPROCESS_QUEUED'),q.created_at,q.id) < (
-          SELECT state IN ('OPEN','REPROCESS_QUEUED'),created_at,id FROM quarantine_records WHERE tenant_id=$1 AND id=$4
+          SELECT COALESCE($6::boolean,state IN ('OPEN','REPROCESS_QUEUED')),created_at,id
+          FROM quarantine_records WHERE tenant_id=$1 AND id=$4
         ))
       ORDER BY (q.state IN ('OPEN','REPROCESS_QUEUED')) DESC,q.created_at DESC,q.id DESC
-      LIMIT $5`,[request.principal.tenantId,filter??null,legacyCursor,id,limit + 1]);
-    return withListCursor(reply, takeListPage(rows, limit, row => row.id));
+      LIMIT $5`,[request.principal.tenantId,filter??null,legacyCursor,id,limit + 1,unresolved]);
+    return withListCursor(reply, takeListPage(rows, limit, row =>
+      `review-${Number(row.state === "OPEN" || row.state === "REPROCESS_QUEUED")}.${row.id}`,
+    ));
   }
 
   @Get(":id")

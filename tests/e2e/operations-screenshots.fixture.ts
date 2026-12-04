@@ -14,6 +14,42 @@ async function expectInlineBadgeDots(page: Page) {
   expect(dropped).toBe(0);
 }
 
+const routingSingleLineFields =
+  ".routing-editor select:visible, .routing-editor input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]):visible";
+
+// Read the painted text of each filled single-line field from the original full-page PNG, inside the border and clear of a native arrow.
+async function routingFieldInk(page: Page, png: Buffer) {
+  return page.locator(routingSingleLineFields).evaluateAll(async (elements, encoded) => {
+    const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    const fields = elements.flatMap(element => {
+      const value =
+        element instanceof HTMLSelectElement ? element.selectedOptions[0]?.label
+        : element instanceof HTMLInputElement ? element.value
+        : undefined;
+      if (!value) return [];
+      const box = element.getBoundingClientRect();
+      const rtl = getComputedStyle(element).direction === "rtl";
+      const x = Math.ceil(box.left + scrollX) + (rtl ? 24 : 8);
+      const y = Math.ceil(box.top + scrollY) + 2;
+      canvas.width = Math.floor(box.right + scrollX) - (rtl ? 8 : 24) - x;
+      canvas.height = Math.floor(box.bottom + scrollY) - 2 - y;
+      ctx.drawImage(image, x, y, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+      const pixels = new Uint32Array(ctx.getImageData(0, 0, canvas.width, canvas.height).data.buffer);
+      let inkRows = 0;
+      for (let offset = 0; offset < pixels.length; offset += canvas.width) {
+        const row = pixels.subarray(offset, offset + canvas.width);
+        if (row.some(pixel => pixel !== row[0])) inkRows++;
+      }
+      return [{ value, height: box.height, inkRows }];
+    });
+    image.close();
+    return fields;
+  }, png.toString("base64"));
+}
+
 export function registerOperationsScreenshots(locale: "en" | "ar") {
   const messages = getMessages(locale);
   const deliveryRow = (page: Page) =>
@@ -189,36 +225,71 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
               });
             expect(clippedExcerpts).toBe(0);
             // Filter tabs (label and count) and relative times stay on one line and inside their own box.
-            const wrapped = await page
+            const layout = await page
               .locator(".tabs button, .delivery-table time")
-              .evaluateAll((elements) =>
-                elements
-                  .filter((element) => {
+              .evaluateAll(async (elements) => {
+                const rectangle = ({ x, y, width, height }: DOMRect) => ({
+                  x,
+                  y,
+                  width,
+                  height,
+                });
+                const measure = () =>
+                  elements.map((element) => {
                     const range = document.createRange();
                     range.selectNodeContents(element);
-                    const rects = [...range.getClientRects()].filter(
-                      (rect) => rect.width > 0,
-                    );
-                    const tops = rects.map((rect) => rect.top);
-                    const lineHeight = Math.min(
-                      ...rects.map((rect) => rect.height),
-                    );
-                    if (Math.max(...tops) - Math.min(...tops) > lineHeight / 2)
-                      return true;
-                    if (element.tagName === "BUTTON")
-                      return element.scrollWidth > element.clientWidth;
-                    const cell = element.closest("td")!;
-                    const style = getComputedStyle(cell);
-                    return (
-                      element.getBoundingClientRect().width >
-                      cell.clientWidth -
-                        parseFloat(style.paddingLeft) -
-                        parseFloat(style.paddingRight) +
-                        1
-                    );
-                  })
-                  .map((element) => (element as HTMLElement).innerText),
-              );
+                    const box = rectangle(element.getBoundingClientRect());
+                    const isButton = element.tagName === "BUTTON";
+                    const container = isButton
+                      ? element
+                      : element.closest("td")!;
+                    const style = getComputedStyle(container);
+                    return {
+                      text: (element as HTMLElement).innerText,
+                      box,
+                      textRects: [...range.getClientRects()]
+                        .filter((rect) => rect.width > 0)
+                        .map(rectangle),
+                      containerBox: rectangle(container.getBoundingClientRect()),
+                      measuredWidth: isButton ? element.scrollWidth : box.width,
+                      maxWidth: isButton
+                        ? element.clientWidth
+                        : container.clientWidth -
+                          parseFloat(style.paddingLeft) -
+                          parseFloat(style.paddingRight) +
+                          1,
+                    };
+                  });
+                await document.fonts.ready;
+                let previous: string | undefined;
+                for (;;) {
+                  await new Promise<void>((resolve) =>
+                    requestAnimationFrame(() => resolve()),
+                  );
+                  const current = measure();
+                  const snapshot = JSON.stringify(current);
+                  if (document.fonts.status === "loading") {
+                    previous = undefined;
+                    continue;
+                  }
+                  if (snapshot === previous) return current;
+                  previous = snapshot;
+                }
+              });
+            const wrapped = layout.flatMap((measurement) => {
+              const { textRects, measuredWidth, maxWidth } = measurement;
+              const tops = textRects.map((rect) => rect.y);
+              const lineHeight = Math.min(...textRects.map((rect) => rect.height));
+              if (Math.max(...tops) - Math.min(...tops) > lineHeight / 2) {
+                return [{ reason: "text spans multiple lines", ...measurement }];
+              }
+              if (measuredWidth > maxWidth) {
+                return [
+                  { reason: "text exceeds available width", ...measurement },
+                ];
+              }
+              return [];
+            });
             expect(wrapped).toEqual([]);
           }
           const fullPage = state !== "detail";
@@ -230,7 +301,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
               .poll(() => page.evaluate(() => window.scrollY))
               .toBe(0);
           }
-          await page.screenshot({
+          return page.screenshot({
             path: journeyCapturePath(
               `${screen.area}-${state}`,
               testInfo.project.name,
@@ -307,7 +378,47 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
             page.getByText(messages["bot.notice.recovered"], { exact: true }),
           ).toHaveCount(0);
         }
-        await capture(screen.state, screen.detailReady(page));
+        const detailCapture = await capture(screen.state, screen.detailReady(page));
+        if (screen.area === "client-routing") {
+          const clients = page.getByRole("group", { name: messages["routing.editor.clients"], exact: true });
+          // A label wrapping a select also holds the option text, so name the select by its role.
+          const editorSelect = (key: "routing.editor.ownershipSource" | "routing.editor.supportOwner" | "routing.editor.type") =>
+            clients.getByRole("combobox", { name: messages[key], exact: true }).first();
+          const source = editorSelect("routing.editor.ownershipSource");
+          await expect(source).toBeVisible();
+          await expect(editorSelect("routing.editor.supportOwner")).toBeVisible();
+          await expect(editorSelect("routing.editor.type")).toBeVisible();
+          const actual = await routingFieldInk(page, detailCapture);
+          expect(actual.length).toBeGreaterThan(0);
+          // DESIGN.md: 34 to 38 px fields on a fine pointer; a 44 px touch minimum on a coarse pointer.
+          const coarse = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
+          // Give the same fields ample room, keeping the font, value, width and theme.
+          const roomy = await page.addStyleTag({ content: `${routingSingleLineFields.replaceAll(":visible", "")} { block-size: 5em; }` });
+          try {
+            const reference = await routingFieldInk(page, await page.screenshot({ fullPage: true, scale: "css" }));
+            expect(actual.map(field => field.value)).toEqual(reference.map(field => field.value));
+            for (const [index, field] of actual.entries()) {
+              if (coarse) expect(field.height, field.value).toBeGreaterThanOrEqual(44);
+              else {
+                expect(field.height, field.value).toBeGreaterThanOrEqual(34);
+                expect(field.height, field.value).toBeLessThanOrEqual(38);
+              }
+              expect(reference[index].height, field.value).toBeGreaterThan(field.height);
+              const fullInk = reference[index].inkRows;
+              expect(fullInk, field.value).toBeGreaterThan(0);
+              // Fractional positioning can move an antialiased edge by one pixel.
+              expect(field.inkRows, field.value).toBeGreaterThanOrEqual(fullInk - 1);
+            }
+          } finally {
+            await roomy.evaluate(style => { style.parentNode?.removeChild(style); });
+          }
+          const options = await source.locator("option").evaluateAll(items => items.map(option => (option as HTMLOptionElement).value));
+          expect(options.length).toBeGreaterThan(1);
+          await source.press("Home");
+          await expect(source).toHaveValue(options[0]);
+          await source.press("End");
+          await expect(source).toHaveValue(options[options.length - 1]);
+        }
         if (screen.area === "message-delivery") {
           await expectInlineBadgeDots(page);
           // Count and scope chips share the status badge's text size and shape.

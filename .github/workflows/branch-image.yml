@@ -15,10 +15,6 @@ concurrency:
 
 jobs:
   queue:
-    concurrency:
-      group: wasalx-slot-02
-      cancel-in-progress: false
-      queue: max
     name: Verify merge-queue qualification
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     runs-on: ubuntu-24.04
@@ -52,14 +48,10 @@ jobs:
           printf 'Queue ci-gate passed for %s in run %s (attempt %s).\n' "$GITHUB_SHA" "$run" "$attempt" >> "$GITHUB_STEP_SUMMARY"
 
   publish:
-    concurrency:
-      group: wasalx-slot-${{ fromJSON('["02","03","04","05","06","07","08","09","02","03","04","05","06","07","08","09","02","03","04","05","06"]')[strategy.job-index] || '06' }}
-      cancel-in-progress: false
-      queue: max
     needs: queue
     name: Publish ${{ matrix.image }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
-    timeout-minutes: ${{ matrix.image == 'connector-worker' && 6 || matrix.image == 'zammad' && 14 || 9 }}
+    timeout-minutes: ${{ matrix.image == 'connector-worker' && 8 || matrix.image == 'zammad' && 18 || 12 }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -164,10 +156,6 @@ jobs:
           overwrite: true
 
   manifest:
-    concurrency:
-      group: wasalx-slot-03
-      cancel-in-progress: false
-      queue: max
     name: Image digest manifest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     needs: publish
@@ -175,6 +163,10 @@ jobs:
     outputs:
       complete: ${{ steps.complete.outputs.complete }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - name: Require GitHub-hosted execution
         env:
@@ -204,7 +196,31 @@ jobs:
           node-version: '24.13.1'
           package-manager-cache: false
       - name: Render and admit the DEV candidate model
-        run: node scripts/dev-install/container-stack.mjs publish images-manifest.json > dev-compose.json
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          jq -e --arg commit "$GITHUB_SHA" --arg tree "$(git rev-parse 'HEAD^{tree}')" \
+            '.commit == $commit and .tree == $tree' images-manifest.json >/dev/null
+          node scripts/dev-install/container-stack.mjs publish images-manifest.json > dev-compose.json
+      - name: Attest the complete DEV Compose model
+        id: attest-compose
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dev-compose.json
+      - name: Verify the DEV Compose bundle before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION_BUNDLE: ${{ steps.attest-compose.outputs.bundle-path }}
+        run: |
+          cp -- "$ATTESTATION_BUNDLE" dev-compose.sigstore.json
+          source scripts/release/image-manifest.sh
+          verify_published_subject dev-compose.json "$GITHUB_SHA" \
+            --bundle dev-compose.sigstore.json --deny-self-hosted-runners
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-compose-attestation
+          path: dev-compose.sigstore.json
+          if-no-files-found: error
+          overwrite: true
       - name: Bind manifest bytes to this publishing attempt
         run: |
           checksum=$(sha256sum images-manifest.json)

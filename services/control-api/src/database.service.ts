@@ -47,7 +47,19 @@ export class DatabaseService implements OnModuleDestroy {
   }
   async resolveClientRoutingWebhookRoute(routeHash:string){const result=await this.pool.query<ClientRoutingWebhookRoute>("SELECT * FROM app.resolve_client_routing_webhook_route($1)",[routeHash]);return result.rows[0]??null}
   async enqueueClientRoutingWebhook(route:ClientRoutingWebhookRoute,eventSha256:string){return this.withTenant(route.tenant_id,async client=>(await client.query<{job_id:string;duplicate:boolean}>("SELECT * FROM app.enqueue_client_routing_webhook_sync($1,$2)",[route.source_state_id,eventSha256])).rows[0]!) }
-  async resolveOidcMemberships(subject:string){const result=await this.pool.query<OidcMembership>("SELECT * FROM app.resolve_oidc_memberships($1)",[subject]);return result.rows}
+  async resolveOidcMemberships(
+    subject: string,
+    after: string | null,
+    afterNameSha256: string | null,
+    requestedTenant: string | null,
+    currentTenant: string | null,
+  ) {
+    const result = await this.pool.query<OidcMembership>(
+      "SELECT * FROM app.resolve_oidc_memberships($1, $2, $3, $4, $5)",
+      [subject, after, afterNameSha256, requestedTenant, currentTenant],
+    );
+    return result.rows;
+  }
   async acceptWebhookEvent(route:WebhookRoute,input:{providerEventId:string;eventType:string;payload:unknown;payloadSha256:string;routeKey:string;providerSessionKey:string;providerEngine:string;metaRoutingEvidence?:MetaRoutingEvidence;metaTestRecipientLink?:MetaTestRecipientLink;marketingPreference?:ReturnType<typeof parseMetaMarketingPreferences>[number]&{accountId:string}},verifiedAppId?:string){return this.withTenant(route.tenant_id,async client=>{
     const appId=verifiedAppId??process.env.META_APP_ID;
     const tenant=(await client.query<{active:boolean}>("SELECT app.lock_current_active_tenant_for_event_admission() AS active")).rows[0];
@@ -168,6 +180,23 @@ export class DatabaseService implements OnModuleDestroy {
 export type WebhookRoute={tenant_id:string;connection_id:string;provider:"WAHA"|"META";hmac_secret_reference:string};
 export type MetaRoutingRoute=WebhookRoute&{provider_session_id:string;phone_number_id:string;account_id:string|null};
 export type ClientRoutingWebhookRoute={tenant_id:string;source_state_id:string;source_id:string;kind:"NOTION"|"ZOHO"|"HTTP_JSON";secret_reference:string};
-export type OidcMembership={user_id:string;email:string;display_name:string;tenant_id:string;tenant_name:string;tenant_slug:string;tenant_state:string;membership_role:"tenant_owner"|"tenant_admin"|"supervisor"|"agent"|"auditor"};
+type OidcAccount = {
+  user_id: string;
+  email: string;
+  display_name: string;
+  boundary_valid: boolean;
+};
+export type OidcMembership = OidcAccount & (
+  | { tenant_id: null }
+  | {
+      tenant_id: string;
+      tenant_name: string;
+      tenant_slug: string;
+      tenant_state: string;
+      membership_role: "tenant_owner" | "tenant_admin" | "supervisor" | "agent" | "auditor";
+      mfa_required_roles: string[] | null;
+      session_timeout_minutes: number | null;
+    }
+);
 export type MetaLifecycleEventType="meta.account.lifecycle.block"|"meta.account.lifecycle.recovery"|"meta.account.lifecycle.observation";
 export type MetaLifecycleRoute={tenant_id:string;connection_id:string;provider:"META";hmac_secret_reference:string;route_state:"ACTIVE"|"PAUSED"|"REVOKED";provider_session_id:string;session_ownership_state:"ACTIVE"|"RETIRED";phone_number_id:string;waba_id:string;display_phone_number:string|null;app_id:string};
