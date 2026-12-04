@@ -20,7 +20,15 @@ def public_events(data):
             "sdkLanguage",
             "contextId",
         ),
-        "before": ("callId", "startTime", "class", "method", "pageId", "stepId", "parentId"),
+        "before": (
+            "callId",
+            "startTime",
+            "class",
+            "method",
+            "pageId",
+            "stepId",
+            "parentId",
+        ),
         "after": ("callId", "endTime"),
     }
     events = []
