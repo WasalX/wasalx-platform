@@ -16,7 +16,7 @@ These results are simulated-provider evidence. For a change, verify the affected
 
 The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platform/page.tsx) have separate sessions. Access-only entries describe the permission or read-only state the test checks.
 
-Audit, Meta usage, and Meta statement CSV downloads begin with one UTF-8 byte-order mark so spreadsheet apps can recognize Arabic text as UTF-8.
+Audit, Meta usage, and Meta statement CSV downloads begin with one UTF-8 byte-order mark so spreadsheet apps can recognize Arabic text as UTF-8. This includes Meta usage exports from the platform console.
 
 | Role | Inbox and groups | Connections | Client routing | Rules and workflows | Case handoff and deliveries | Team, support and privacy | Audit | Platform operations |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |

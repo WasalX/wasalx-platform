@@ -8,6 +8,7 @@ export async function getNativeRoutingSync(){return call<NativeRoutingSyncStatus
 export async function requestNativeRoutingSync(command:NativeRoutingSyncCommand,key:string){return call<NativeRoutingSyncStatus>(await currentPortalSession(),"/v1/zammad/routing-sync",{method:"POST",headers:{"idempotency-key":key},body:JSON.stringify(command)});}
 import { traceCarrierHeaders, withSpan } from "@wasalx/observability";
 import { readBoundedBody, readBoundedJson } from "./bounded-json.ts";
+import { decodeCsv } from "./csv.ts";
 import {
   BOT_CONVERSATION_PAGE_SIZE,
   type BotConversationEventPage,
@@ -855,11 +856,6 @@ export async function decideSupportAccess(
     `/v1/support-access/${encodeURIComponent(id)}/${action}`,
     { method: "POST", body: JSON.stringify(input) },
   );
-}
-
-function decodeCsv(bytes: ArrayBuffer | Uint8Array, fatal = false) {
-  // Keep the API's leading BOM as part of the downloaded CSV.
-  return new TextDecoder("utf-8", { ignoreBOM: true, fatal }).decode(bytes);
 }
 
 export async function exportAuditCsv(input: {
