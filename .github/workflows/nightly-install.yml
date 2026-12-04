@@ -63,7 +63,7 @@ jobs:
             runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-install.yml/runs?branch=main&per_page=100" |
               jq -r --arg current "$GITHUB_RUN_ID" --argjson now "$now" --argjson hours "$NIGHTLY_WINDOW_HOURS" '
                 .workflow_runs[]
-                | select((.id | tostring) != $current and .conclusion != "cancelled")
+                | select((.id | tostring) != $current and .conclusion == "success")
                 | select(.event == "schedule" or .event == "workflow_dispatch")
                 | select(.run_started_at != null)
                 | (.run_started_at | fromdateiso8601) as $started
@@ -72,19 +72,18 @@ jobs:
               ') || return 2
             [[ -n "$runs" ]] || return 1
             while IFS=$'\t' read -r run_id event; do
-              # The admission step distinguishes full runs from clean skips and ordinary dispatches.
-              # During rollout, a scheduled run can already have started without the guard.
+              # Require a successful rehearsal, and distinguish full dispatches from ordinary ones.
               admitted=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" |
                 jq -r --arg event "$event" '
-                  any(.jobs[];
-                    (.name == "nightly-guard" and .conclusion == "success" and
-                      any(.steps[]; .name == "Admit full nightly" and .conclusion == "success")) or
-                    ($event == "schedule" and .name == "nightly-install" and
-                      (.status == "in_progress" or (.status == "completed" and
-                        .conclusion != "skipped" and .conclusion != "cancelled"))))
+                  any(.jobs[]; .name == "nightly-install" and .conclusion == "success") and
+                  ($event == "schedule" or any(.jobs[];
+                    .name == "nightly-guard" and .conclusion == "success" and
+                    any(.steps[]; .name == "Admit full nightly" and .conclusion == "success")))
                 ') || return 2
               if [[ "$admitted" == true ]]; then
-                echo "::notice::Skipping nightly. Run $run_id started within the last $NIGHTLY_WINDOW_HOURS hours."
+                printf '## Nightly skipped (no install result)\n\nA [successful full nightly](%s/%s/actions/runs/%s) started within the last %s hours.\n' \
+                  "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run_id" "$NIGHTLY_WINDOW_HOURS" >> "$GITHUB_STEP_SUMMARY" || return 2
+                echo "::notice::Nightly skipped (no install result). Successful full run: $run_id."
                 return 0
               fi
             done <<< "$runs"

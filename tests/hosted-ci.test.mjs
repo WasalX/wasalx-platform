@@ -846,7 +846,7 @@ timeout() {
       assert.equal((await readFile(output, "utf8")).trim(), decision === "skip" ? "skip=true" : "", name);
       const runSummary = await readFile(summary, "utf8");
       if (decision === "skip") {
-        assert.match(runSummary, /^## Nightly skipped.*no install result/im, name);
+        assert.match(runSummary, /^## Nightly skipped.*no install result/imu, name);
         assert(runSummary.includes("https://github.com/example/repo/actions/runs/1"), name);
       } else {
         assert.equal(runSummary, "", name);
