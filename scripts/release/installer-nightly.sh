@@ -30,6 +30,30 @@ inventory() {
     --format '{{.Label "com.docker.compose.service"}} {{.ID}}' | LC_ALL=C sort
 }
 
+record_health_failures() {
+  local ids
+  ids=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$project" \
+    --filter health=starting --filter health=unhealthy) || return
+  [[ -n "$ids" ]] || return 0
+  local -a containers
+  mapfile -t containers <<< "$ids"
+  # Inspect only health data. Free-form probe output can contain secrets.
+  docker inspect --type container --format \
+    '[{{json (index .Config.Labels "com.docker.compose.service")}},{{json .State.Health}}]' "${containers[@]}" |
+    jq -c '
+      . as [$service, $health]
+      | select($service | test("^[a-z0-9][a-z0-9_-]{0,62}$"))
+      | select($health.Status == "starting" or $health.Status == "unhealthy")
+      | {
+          service: $service, health: $health.Status,
+          lastProbe: ($health.Log[-1] | if . == null then null else {
+            exit: .ExitCode,
+            output: (if .Output == "Zammad scheduler process not found\n" then "Zammad scheduler process not found"
+                     elif .Output == "" then "" else "[redacted]" end)
+          } end)
+        }'
+}
+
 if [[ "${1:-}" == cleanup ]]; then
   [[ -f "$full_env" ]] || exit 0
   status=0
@@ -38,6 +62,8 @@ if [[ "${1:-}" == cleanup ]]; then
     status=$?
     failure "$status" 'docker ps' 'cannot record rehearsal containers before teardown'
   }
+  record_health_failures > "$diagnostics/health.jsonl" 2> "$work/health.stderr" ||
+    failure "$?" 'docker inspect' 'cannot record redacted rehearsal health before teardown'
   timeout 3m "${compose[@]}" down --volumes --remove-orphans > "$work/teardown.raw" 2>&1 || {
     status=$?
     failure "$status" 'docker compose down --volumes --remove-orphans' 'disposable stack teardown failed'
