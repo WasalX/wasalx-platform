@@ -73,8 +73,11 @@ main SHA. RC tag runs require the publication for the commit the tag resolves to
 
 A failed pull verification or rehearsal logs the failing command, exit code,
 and a redacted reason. The diagnostics artifact keeps phase timings and
-installer control messages. Raw registry responses, credentials, and Compose
-output stay out of the artifact.
+installer control messages. Before teardown, it also records services still
+starting or unhealthy and the exit code of their last health probe, when
+available. It retains fixed probe messages and redacts free-form output.
+Raw registry responses, credentials, and Compose output stay out of the
+artifact.
 The rehearsal verifies that Docker can pull the pinned registry image before
 blocking egress, then requires a TCP rejection when Docker pulls the same
 digest again. The blocked-egress receipt records that rejection. The census

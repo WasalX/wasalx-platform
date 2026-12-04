@@ -260,7 +260,18 @@ function configureDevSmtp(services, repository) {
     })),
   };
   const mailer = services["invitation-mailer"];
-  mailer.environment.NODE_EXTRA_CA_CERTS = smtpCa;
+  Object.assign(mailer.environment, {
+    NODE_EXTRA_CA_CERTS: smtpCa,
+    INVITATION_EMAIL_PROVIDER_URL: requiredEnvironment(
+      "WASALX_FULL_INVITATION_EMAIL_PROVIDER_URL",
+    ),
+    INVITATION_EMAIL_FROM: services["alpha-smtp"].environment.SMTP_USERNAME,
+    INVITATION_EMAIL_TEMPLATE_ID: requiredEnvironment(
+      "WASALX_FULL_INVITATION_EMAIL_TEMPLATE_ID",
+    ),
+    WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST:
+      services["alpha-smtp"].environment.SMTP_RECIPIENTS,
+  });
   mailer.networks[smtpNetwork] = null;
   mailer.depends_on["alpha-smtp"] = { condition: "service_healthy" };
   mailer.depends_on[smtpTrust] = { condition: "service_completed_successfully" };

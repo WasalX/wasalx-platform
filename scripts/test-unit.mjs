@@ -39,6 +39,7 @@ const unitInventory = ["tests/operator-input.test.mjs","tests/no-agent-instructi
   "tests/ci-browser-runtime.test.mjs",
   "tests/ci-phase-admission.test.mjs",
   "tests/client-routing-availability.test.ts",
+  "tests/csv-export-portal.test.mjs",
   "tests/dev-install-probe.test.mjs",
   "tests/direct-dispatch-fence.test.mjs",
   "tests/group-designation-cleanup.test.mjs",
