@@ -118,9 +118,11 @@ Compose wrapper seeds those bytes in a project-owned named volume. Services
 mount only their read-only, content-addressed subpaths.
 
 Each published service has a memory and CPU cap. The project cgroup provides
-the aggregate limit. Long-running services declare Compose health checks, and
-one-shot prerequisites must exit successfully. The container sandbox CI test
-checks the limits and the named one-shot exemptions in the rendered model.
+the aggregate limit. Every service has a Compose health check. One-shot jobs
+check that their main process is alive while they run. Compose 2.40.3 uses
+`service_completed_successfully` during `up -d --wait` to accept their clean
+exit. The container sandbox CI test checks the rendered model and exercises
+this startup path with that Compose version.
 
 The pull agent checks the publication attempt, source identity, manifest and
 Compose checksums. The driver prepares the exact model and writes
