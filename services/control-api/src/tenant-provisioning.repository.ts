@@ -10,6 +10,7 @@ import type {
 type OperatorCall = {
   idempotencyKey: string;
   requestSha256: string;
+  legacyRequestSha256?: string;
   operator: PlatformOperatorPrincipal;
   requestId: string;
 };
@@ -146,13 +147,14 @@ export class TenantProvisioningRepository
 
   async retry(tenantId: string, input: OperatorCall) {
     const result = await this.requiredPool().query<{ result: Record<string, unknown> }>(
-      "SELECT app.operator_retry_tenant_provisioning($1,$2,$3,$4,$5) AS result",
+      "SELECT app.operator_retry_tenant_provisioning($1,$2,app.provisioning_request_digest('RETRY',$1,$2,$3,$6,$4),$4,$5) AS result",
       [
         tenantId,
         input.idempotencyKey,
         input.requestSha256,
         input.operator.subject,
         input.requestId,
+        input.legacyRequestSha256 ?? null,
       ],
     );
     return requiredResult(result.rows[0]?.result);
@@ -160,7 +162,7 @@ export class TenantProvisioningRepository
 
   async suspend(tenantId: string, reason: string, input: OperatorCall) {
     const result = await this.requiredPool().query<{ result: Record<string, unknown> }>(
-      "SELECT app.operator_suspend_tenant($1,$2,$3,$4,$5,$6) AS result",
+      "SELECT app.operator_suspend_tenant($1,$2,app.provisioning_request_digest('SUSPEND',$1,$2,$3,$7,$4),$4,$5,$6) AS result",
       [
         tenantId,
         input.idempotencyKey,
@@ -168,6 +170,7 @@ export class TenantProvisioningRepository
         input.operator.subject,
         reason,
         input.requestId,
+        input.legacyRequestSha256 ?? null,
       ],
     );
     return requiredResult(result.rows[0]?.result);
@@ -175,7 +178,7 @@ export class TenantProvisioningRepository
 
   async resume(tenantId: string, reason: string, input: OperatorCall) {
     const result = await this.requiredPool().query<{ result: Record<string, unknown> }>(
-      "SELECT app.operator_resume_tenant($1,$2,$3,$4,$5,$6) AS result",
+      "SELECT app.operator_resume_tenant($1,$2,app.provisioning_request_digest('RESUME',$1,$2,$3,$7,$4),$4,$5,$6) AS result",
       [
         tenantId,
         input.idempotencyKey,
@@ -183,6 +186,7 @@ export class TenantProvisioningRepository
         input.operator.subject,
         reason,
         input.requestId,
+        input.legacyRequestSha256 ?? null,
       ],
     );
     return requiredResult(result.rows[0]?.result);

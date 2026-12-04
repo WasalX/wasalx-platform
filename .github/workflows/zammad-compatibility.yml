@@ -47,7 +47,14 @@ jobs:
         run: pnpm run zammad:fetch
       - name: Install Chromium system dependencies
         if: matrix.part == 'browser'
-        run: pnpm exec playwright install-deps chromium
+        timeout-minutes: 7
+        run: |
+          sudo tee /etc/apt/apt.conf.d/99playwright-downloads >/dev/null <<'APT'
+          Acquire::http::Timeout "30";
+          Acquire::https::Timeout "30";
+          Acquire::Retries "3";
+          APT
+          pnpm exec playwright install-deps chromium
       - if: matrix.part == 'browser'
         uses: ./.github/actions/ci-chromium
         with:
@@ -98,6 +105,8 @@ jobs:
       - *fetch-addon
       - name: Install pinned sidebar harness dependencies
         working-directory: .zammad-addon/tests/zammad-sidebar-component
-        run: pnpm install --frozen-lockfile
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null
+          COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile
       - name: Test the mounted Zammad sidebar
         run: node --test tests/zammad-sidebar-component-harness.test.mjs
