@@ -61,7 +61,7 @@ const webhookStandIn = `
     request.on("data", (chunk) => { payload += chunk; });
     request.on("end", () => {
       if (payload !== "{}") return response.writeHead(400).end();
-      response.writeHead(404, { "content-type": "application/json" })
+      response.writeHead(403, { "content-type": "application/json" })
         .end(JSON.stringify({ statusCode: 404, message: "Webhook route was not found", error: "Not Found" }));
     });
   }).listen(8080);
