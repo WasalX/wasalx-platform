@@ -812,11 +812,14 @@ test("the latest ended installer decides whether to skip the nightly", async t =
   const rerun = { ...inProgress, run_attempt: 2 };
   const api = "repos/example/repo/actions/";
   const runsPath = api + "workflows/nightly-install.yml/runs?branch=main&per_page=100";
+  const boundedRunsPath = api + "workflows/nightly-install.yml/runs?branch=main&created=%3E%3D2025-12-03T04:00:00Z&per_page=100";
   const pages = (field, entries) => entries.length
     ? entries.map(entry => ({ total_count: entries.length, [field]: [entry] }))
     : [{ total_count: 0, [field]: [] }];
   const fixture = String.raw`
-date() { printf '%s\n' "$NOW"; }
+date() {
+  if [[ "$*" == '-u +%s' ]]; then printf '%s\n' "$NOW"; else command date "$@"; fi
+}
 timeout() {
   [[ "$1 $2 $3 $4 $5 $6" == '--kill-after=1s 5s gh api --paginate --slurp' ]] || return 2
   printf '%s\n' "$7" >> "$CALLS"
@@ -826,7 +829,7 @@ timeout() {
 }
 `;
   try {
-    for (const [name, runs, runJobs, skip, requests, warn = false] of [
+    for (const [name, runs, runJobs, skip, requests, warn = false, options = {}] of [
       ["old and current runs outside the decision", [
         { ...schedule, run_started_at: "2026-01-02T03:59:59Z", updated_at: "2026-01-02T03:59:59Z" },
         { ...schedule, id: 2 },
@@ -836,7 +839,10 @@ timeout() {
       ], { 1: [older] }, 1, 2],
       ["expired installer with a recently finished sibling", [schedule],
         { 1: [installer("success", "2026-01-02T03:59:59Z")] }, null, 2],
-      ["successful scheduled nightly", [schedule], { 1: [older] }, 1, 2],
+      ["history request covers the installer window and 30-day rerun limit",
+        [schedule], { 1: [older] }, 1, 2, false, { bounded: true }],
+      ["a scheduled rerun always runs the full suite", [schedule, { ...rerun, id: 2 }],
+        { 1: [older], 2: [installer("failure"), { ...running, run_attempt: 2 }] }, null, 0, false, { attempt: 2 }],
       ["successful full dispatch", [dispatch], { 3: [admitted, installer("success")] }, 3, 2],
       ["no ended installer", [inProgress], { 3: [running] }, null, 2],
       ["in-progress run with a failed installer supersedes an older success", [inProgress, schedule],
@@ -849,8 +855,8 @@ timeout() {
         [{ ...rerun, status: "completed", conclusion: "success" }, schedule],
         { 1: [older], 3: [admitted, installer("failure"),
           { ...installer("success", "2026-01-02T21:30:00Z", 305), run_attempt: 2 }] }, 3, 3],
-      ["newer successful installer can belong to an in-progress full nightly", [inProgress, schedule],
-        { 1: [older], 3: [admitted, installer("success")] }, 3, 3],
+      ["a successful installer in an in-progress full nightly still requires the suite", [inProgress, schedule],
+        { 1: [older], 3: [admitted, installer("success")] }, null, 3],
       ["failed full dispatch supersedes a success", [failed, schedule],
         { 1: [older], 3: [admitted, installer("failure")] }, null, 3],
       ["failed ordinary dispatch supersedes a success", [failed, schedule],
@@ -863,10 +869,10 @@ timeout() {
         { 1: [older], 3: [installer("timed_out")] }, null, 3],
       ["other completed installer conclusion forces a run", [{ ...dispatch, conclusion: "neutral" }, schedule],
         { 1: [older], 3: [installer("neutral")] }, null, 3],
-      ["installer success is decisive when a full nightly sibling job fails", [failed],
-        { 3: [admitted, installer("success")] }, 3, 2],
-      ["installer success is decisive when a full nightly sibling job is cancelled", [cancelled],
-        { 3: [admitted, installer("success")] }, 3, 2],
+      ["a failed full nightly sibling job prevents a deferral", [failed],
+        { 3: [admitted, installer("success")] }, null, 2],
+      ["a cancelled full nightly sibling job prevents a deferral", [cancelled],
+        { 3: [admitted, installer("success")] }, null, 2],
       ["an ordinary success still requires the full suite", [dispatch, schedule],
         { 1: [older], 3: [installer("success")] }, null, 3],
       ["a skipped installer as the newest result forces the suite", [cancelled, schedule],
@@ -878,6 +884,16 @@ timeout() {
         { 1: [installer("failure", "2026-01-02T21:30:00Z", 101)], 3: [admitted, installer("success")] }, null, 3],
       ["a failure tied for latest completion forces the suite", [schedule, dispatch],
         { 1: [installer("success", "2026-01-02T21:00:00Z", 501)], 3: [installer("failure")] }, null, 3],
+      ["a completed failure ahead of the runner clock supersedes an older success", [schedule, failed],
+        { 1: [older], 3: [installer("failure", "2026-01-02T23:00:01Z")] }, null, 3],
+      ["bounded history with fewer runs than reported requires the suite", [schedule], {}, null, 1, true,
+        { bounded: true, runPages: [{ total_count: 2, workflow_runs: [schedule] }] }],
+      ["incomplete history reported by a later page requires the suite", [schedule], { 1: [older] }, null, 1, true,
+        { runPages: [{ total_count: 2, workflow_runs: [schedule] },
+          { total_count: 3, workflow_runs: [{ ...schedule, id: 2 }] }] }],
+      ["a duplicate run on two bounded pages keeps the decision", [schedule], { 1: [older] }, 1, 2, false,
+        { bounded: true, runPages: [{ total_count: 1, workflow_runs: [schedule] },
+          { total_count: 1, workflow_runs: [schedule] }] }],
       ["run list API error", null, {}, null, 1, true],
       ["job list API error after a qualifying result", [schedule, dispatch], { 1: [older], 3: null }, null, 3, true],
     ]) {
@@ -885,13 +901,15 @@ timeout() {
         await writeFile(output, "");
         await writeFile(calls, "");
         await writeFile(summary, "");
-        const responses = { [runsPath]: runs && pages("workflow_runs", runs) };
+        const runPages = options.runPages ?? (runs && pages("workflow_runs", runs));
+        const responses = { [runsPath]: runPages, [boundedRunsPath]: runPages };
         for (const [id, results] of Object.entries(runJobs)) {
           responses[api + "runs/" + id + "/jobs?filter=all&per_page=100"] = results && pages("jobs", results);
         }
         const result = runWorkflowScript(fixture + script, {
           NOW: String(Date.parse("2026-01-02T23:00:00Z") / 1000), GITHUB_REPOSITORY: "example/repo",
-          GITHUB_RUN_ID: "2", GITHUB_OUTPUT: output, CALLS: calls, NIGHTLY_WINDOW_HOURS,
+          GITHUB_RUN_ID: "2", GITHUB_RUN_ATTEMPT: String(options.attempt ?? 1),
+          GITHUB_OUTPUT: output, CALLS: calls, NIGHTLY_WINDOW_HOURS,
           GITHUB_STEP_SUMMARY: summary, GITHUB_SERVER_URL: "https://github.com", RESPONSES: JSON.stringify(responses),
         }, directory);
         assert.equal(result.status, 0, name + " — " + result.stderr);
@@ -905,7 +923,10 @@ timeout() {
         }
         assert.equal(result.stdout.includes("::notice::"), Boolean(skip), name);
         assert.equal(result.stdout.includes("::warning::"), warn, name);
-        assert.equal((await readFile(calls, "utf8")).trim().split("\n").length, requests, name);
+        const requestLog = (await readFile(calls, "utf8")).trim();
+        const requested = requestLog ? requestLog.split("\n") : [];
+        assert.equal(requested.length, requests, name);
+        if (options.bounded) assert.equal(requested[0], boundedRunsPath, name);
       });
     }
   } finally {
