@@ -103,6 +103,24 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
   }
 });
 
+test("published DEV includes an isolated SMTP sink for the invitation mailer", () => {
+  const { model } = admitted();
+  const sink = model.services["alpha-smtp"];
+  assert.ok(sink, "DEV must include alpha-smtp");
+  assert.match(sink.image, /@sha256:[a-f0-9]{64}$/u);
+  assert.equal(sink.ports, undefined);
+  assert.deepEqual(Object.keys(sink.networks), ["invitation-smtp"]);
+  assert.equal(model.networks["invitation-smtp"].internal, true);
+  assert.deepEqual(
+    Object.keys(model.services)
+      .filter((name) =>
+        Object.hasOwn(model.services[name].networks ?? {}, "invitation-smtp"),
+      )
+      .sort(),
+    ["alpha-smtp", "invitation-mailer"],
+  );
+});
+
 test("published DEV services declare limits and health checks", () => {
   const { model } = admitted(); // The renderer rejects missing memory limits.
   const oneShots = [
