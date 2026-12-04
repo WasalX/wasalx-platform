@@ -228,6 +228,16 @@
         "p50_minutes": 16.0,
         "p95_minutes": 23.4
       },
+      "pull_requests_last_24h": {
+        "window_start": "2026-12-03T15:25:06Z",
+        "window_end": "2026-12-04T15:25:06Z",
+        "basis": "Run creation to ci-gate completion for successful first-attempt pull request runs completed in the window",
+        "completed_gates": 47,
+        "p50_seconds": 1597,
+        "p95_seconds": 10050,
+        "first_run": 47132624689,
+        "last_run": 47357601263
+      },
       "pull_requests_with_images_integration_and_zammad": {
         "p50_minutes": 20.0,
         "p95_minutes": 23.7
@@ -243,6 +253,44 @@
       "last_pull_request_run": 46188837714,
       "pull_request_tail_example_run": 46179559616,
       "last_merge_group_run": 46186144841
+    }
+  },
+  "main_fast": {
+    "measured_at": "2026-12-04",
+    "workflow": ".github/workflows/main-fast.yml",
+    "runs": 6,
+    "first_run": 47348105809,
+    "last_run": 47361029157,
+    "window_start": "2026-12-04T13:52:00Z",
+    "window_end": "2026-12-04T15:25:06Z",
+    "p95_basis": "Nearest-rank p95 of successful attempt-one jobs from main pushes, measured from job start to completion.",
+    "jobs": {
+      "build-integration": {
+        "runs": 6,
+        "p95_minutes": 0.7333,
+        "max_success": {"run": 47359927564, "job": 145134426129, "seconds": 44},
+        "samples": [
+          {"run": 47348105809, "job": 145093030033, "seconds": 34},
+          {"run": 47349789020, "job": 145098884082, "seconds": 39},
+          {"run": 47352734414, "job": 145109153867, "seconds": 39},
+          {"run": 47355377267, "job": 145118367243, "seconds": 33},
+          {"run": 47359927564, "job": 145134426129, "seconds": 44},
+          {"run": 47361029157, "job": 145138263820, "seconds": 42}
+        ]
+      },
+      "typecheck": {
+        "runs": 6,
+        "p95_minutes": 1.2167,
+        "max_success": {"run": 47361029157, "job": 145138264534, "seconds": 73},
+        "samples": [
+          {"run": 47348105809, "job": 145093029481, "seconds": 58},
+          {"run": 47349789020, "job": 145098884445, "seconds": 72},
+          {"run": 47352734414, "job": 145109154541, "seconds": 52},
+          {"run": 47355377267, "job": 145118366874, "seconds": 50},
+          {"run": 47359927564, "job": 145134425683, "seconds": 63},
+          {"run": 47361029157, "job": 145138264534, "seconds": 73}
+        ]
+      }
     }
   },
   "codeql": {
