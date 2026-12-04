@@ -6,6 +6,7 @@ import { join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles } from "../scripts/hosted-ci.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
@@ -935,56 +936,146 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   }
 });
 
-test("the nightly guard only skips for a recent admitted main run", async () => {
+test("the latest ended installer decides whether to skip the nightly", async t => {
   const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
   const { run: script, env: { NIGHTLY_WINDOW_HOURS } } = jobs["nightly-guard"].steps.find(step => step.id === "recent");
   const directory = await mkdtemp(join(tmpdir(), "nightly-guard-"));
   const output = join(directory, "output").replaceAll("\\", "/");
   const calls = join(directory, "calls").replaceAll("\\", "/");
-  const recent = { id: 1, event: "schedule", run_started_at: "2026-01-02T04:00:00Z", conclusion: null };
-  const admitted = { name: "nightly-guard", conclusion: "success",
+  const summary = join(directory, "summary").replaceAll("\\", "/");
+  const schedule = { id: 1, event: "schedule", run_started_at: "2026-01-02T04:00:00Z",
+    updated_at: "2026-01-02T05:00:00Z", status: "completed", conclusion: "success" };
+  const dispatch = { ...schedule, id: 3, event: "workflow_dispatch", run_started_at: "2026-01-02T20:00:00Z",
+    updated_at: "2026-01-02T22:00:00Z" };
+  const failed = { ...dispatch, conclusion: "failure" };
+  const inProgress = { ...dispatch, status: "in_progress", conclusion: null };
+  const cancelled = { ...dispatch, conclusion: "cancelled" };
+  const admitted = { id: 302, name: "nightly-guard", conclusion: "success", run_attempt: 1,
     steps: [{ name: "Admit full nightly", conclusion: "success" }] };
+  const installer = (conclusion, completed_at = "2026-01-02T21:00:00Z", id = 303) =>
+    ({ id, name: "nightly-install", status: "completed", conclusion, completed_at, run_attempt: 1 });
+  const older = installer("success", "2026-01-02T05:00:00Z", 101);
+  const running = { ...installer(null, null, 304), status: "in_progress" };
+  const rerun = { ...inProgress, run_attempt: 2 };
+  const api = "repos/example/repo/actions/";
+  const runsPath = api + "workflows/nightly-install.yml/runs?branch=main&per_page=100";
+  const boundedRunsPath = api + "workflows/nightly-install.yml/runs?branch=main&created=%3E%3D2025-12-03T04:00:00Z&per_page=100";
+  const pages = (field, entries) => entries.length
+    ? entries.map(entry => ({ total_count: entries.length, [field]: [entry] }))
+    : [{ total_count: 0, [field]: [] }];
   const fixture = String.raw`
-date() { printf '%s\n' "$NOW"; }
-sleep() { [[ "$*" == 1 ]]; }
+date() {
+  if [[ "$*" == '-u +%s' ]]; then printf '%s\n' "$NOW"; else command date "$@"; fi
+}
 timeout() {
-  [[ "$1 $2 $3 $4" == '--kill-after=1s 5s gh api' ]] || return 2
-  printf '%s\n' "$5" >> "$CALLS"
-  case "$5" in
-    "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-install.yml/runs?branch=main&per_page=100")
-      [[ -n "$RUNS" ]] && printf '%s\n' "$RUNS" ;;
-    "repos/$GITHUB_REPOSITORY/actions/runs/1/jobs")
-      [[ -n "$JOBS" ]] && printf '%s\n' "$JOBS" ;;
-    *) return 2 ;;
-  esac
+  [[ "$1 $2 $3 $4 $5 $6" == '--kill-after=1s 5s gh api --paginate --slurp' ]] || return 2
+  printf '%s\n' "$7" >> "$CALLS"
+  local response
+  response=$(jq -c --arg path "$7" '.[$path]' <<< "$RESPONSES") || return
+  [[ "$response" != null ]] && printf '%s\n' "$response"
 }
 `;
   try {
-    for (const [name, runs, runJobs, decision, requests] of [
-      ["old and current runs", [{ ...recent, run_started_at: "2026-01-02T03:59:59Z" }, { ...recent, id: 2 }], [], "", 1],
-      ["admitted scheduled run", [recent], [admitted], "skip", 2],
-      ["failed nightly", [{ ...recent, conclusion: "failure" }], [admitted], "skip", 2],
-      ["admitted full dispatch", [{ ...recent, event: "workflow_dispatch" }], [admitted], "skip", 2],
-      ["already-started pre-rollout schedule", [recent], [{ name: "nightly-install", status: "in_progress" }], "skip", 2],
-      ["cancelled run", [{ ...recent, conclusion: "cancelled" }], [admitted], "", 1],
-      ["clean skip", [recent], [{ ...admitted, steps: [{ name: "Admit full nightly", conclusion: "skipped" }] }], "", 2],
-      ["ordinary dispatch", [{ ...recent, event: "workflow_dispatch" }], [{ name: "nightly-install", status: "in_progress" }], "", 2],
-      ["run list API error", null, [], "warn", 2],
-      ["job list API error", [recent], null, "warn", 3],
+    for (const [name, runs, runJobs, skip, requests, warn = false, options = {}] of [
+      ["old and current runs outside the decision", [
+        { ...schedule, run_started_at: "2026-01-02T03:59:59Z", updated_at: "2026-01-02T03:59:59Z" },
+        { ...schedule, id: 2 },
+      ], {}, null, 1],
+      ["ended installer from a run started before the window", [
+        { ...schedule, run_started_at: "2026-01-02T03:59:59Z" },
+      ], { 1: [older] }, 1, 2],
+      ["expired installer with a recently finished sibling", [schedule],
+        { 1: [installer("success", "2026-01-02T03:59:59Z")] }, null, 2],
+      ["history request covers the installer window and 30-day rerun limit",
+        [schedule], { 1: [older] }, 1, 2, false, { bounded: true }],
+      ["a scheduled rerun always runs the full suite", [schedule, { ...rerun, id: 2, event: "schedule" }],
+        { 1: [older], 2: [installer("failure"), { ...running, run_attempt: 2 }] }, null, 0, false, { attempt: 2 }],
+      ["successful full dispatch", [dispatch], { 3: [admitted, installer("success")] }, 3, 2],
+      ["no ended installer", [inProgress], { 3: [running] }, null, 2],
+      ["in-progress run with a failed installer supersedes an older success", [inProgress, schedule],
+        { 1: [older], 3: [admitted, installer("failure")] }, null, 3],
+      ["in-progress installer is considered and leaves an older success eligible", [inProgress, schedule],
+        { 1: [older], 3: [admitted, running] }, 1, 3],
+      ["earlier attempt failure is visible while a re-run is in progress", [rerun, schedule],
+        { 1: [older], 3: [{ ...running, run_attempt: 2 }, admitted, installer("failure")] }, null, 3],
+      ["newer successful installer supersedes a failed earlier attempt",
+        [{ ...rerun, status: "completed", conclusion: "success" }, schedule],
+        { 1: [older], 3: [admitted, installer("failure"),
+          { ...installer("success", "2026-01-02T21:30:00Z", 305), run_attempt: 2 }] }, 3, 3],
+      ["a successful installer in an in-progress full nightly still requires the suite", [inProgress, schedule],
+        { 1: [older], 3: [admitted, installer("success")] }, null, 3],
+      ["failed full dispatch supersedes a success", [failed, schedule],
+        { 1: [older], 3: [admitted, installer("failure")] }, null, 3],
+      ["failed ordinary dispatch supersedes a success", [failed, schedule],
+        { 1: [older], 3: [installer("failure")] }, null, 3],
+      ["cancelled workflow with a failed installer supersedes a success", [cancelled, schedule],
+        { 1: [older], 3: [admitted, installer("failure")] }, null, 3],
+      ["cancelled installer at its time limit supersedes a success", [cancelled, schedule],
+        { 1: [older], 3: [admitted, installer("cancelled")] }, null, 3],
+      ["timed-out installer supersedes a success", [cancelled, schedule],
+        { 1: [older], 3: [installer("timed_out")] }, null, 3],
+      ["other completed installer conclusion forces a run", [{ ...dispatch, conclusion: "neutral" }, schedule],
+        { 1: [older], 3: [installer("neutral")] }, null, 3],
+      ["a failed full nightly sibling job prevents a deferral", [failed],
+        { 3: [admitted, installer("success")] }, null, 2],
+      ["a cancelled full nightly sibling job prevents a deferral", [cancelled],
+        { 3: [admitted, installer("success")] }, null, 2],
+      ["an ordinary success still requires the full suite", [dispatch, schedule],
+        { 1: [older], 3: [installer("success")] }, null, 3],
+      ["a skipped installer as the newest result forces the suite", [cancelled, schedule],
+        { 1: [older], 3: [installer("skipped")] }, null, 3],
+      ["an absent installer leaves an older success eligible", [cancelled, schedule],
+        { 1: [older], 3: [admitted] }, 1, 3],
+      ["absence of any installer result requires a run", [cancelled], { 3: [] }, null, 2],
+      ["completion order overrides run start order", [schedule, dispatch],
+        { 1: [installer("failure", "2026-01-02T21:30:00Z", 101)], 3: [admitted, installer("success")] }, null, 3],
+      ["a failure tied for latest completion forces the suite", [schedule, dispatch],
+        { 1: [installer("success", "2026-01-02T21:00:00Z", 501)], 3: [installer("failure")] }, null, 3],
+      ["a completed failure ahead of the runner clock supersedes an older success",
+        [schedule, { ...failed, updated_at: "2026-01-02T23:00:02Z" }],
+        { 1: [older], 3: [installer("failure", "2026-01-02T23:00:01Z")] }, null, 3],
+      ["bounded history with fewer runs than reported requires the suite", [schedule], {}, null, 1, true,
+        { bounded: true, runPages: [{ total_count: 2, workflow_runs: [schedule] }] }],
+      ["incomplete history reported by a later page requires the suite", [schedule], { 1: [older] }, null, 1, true,
+        { runPages: [{ total_count: 2, workflow_runs: [schedule] },
+          { total_count: 3, workflow_runs: [{ ...schedule, id: 2 }] }] }],
+      ["a duplicate run on two bounded pages keeps the decision", [schedule], { 1: [older] }, 1, 2, false,
+        { bounded: true, runPages: [{ total_count: 1, workflow_runs: [schedule] },
+          { total_count: 1, workflow_runs: [schedule] }] }],
+      ["run list API error", null, {}, null, 1, true],
+      ["job list API error after a qualifying result", [schedule, dispatch], { 1: [older], 3: null }, null, 3, true],
     ]) {
-      await writeFile(output, "");
-      await writeFile(calls, "");
-      const result = runWorkflowScript(fixture + script, {
-        NOW: String(Date.parse("2026-01-02T23:00:00Z") / 1000), GITHUB_REPOSITORY: "example/repo",
-        GITHUB_RUN_ID: "2", GITHUB_OUTPUT: output, CALLS: calls, NIGHTLY_WINDOW_HOURS,
-        RUNS: runs ? JSON.stringify({ workflow_runs: runs }) : "",
-        JOBS: runJobs ? JSON.stringify({ jobs: runJobs }) : "",
-      }, directory);
-      assert.equal(result.status, 0, `${name} — ${result.stderr}`);
-      assert.equal((await readFile(output, "utf8")).trim(), decision === "skip" ? "skip=true" : "", name);
-      assert.equal(result.stdout.includes("::notice::"), decision === "skip", name);
-      assert.equal(result.stdout.includes("::warning::"), decision === "warn", name);
-      assert.equal((await readFile(calls, "utf8")).trim().split("\n").length, requests, name);
+      await t.test(name, async () => {
+        await writeFile(output, "");
+        await writeFile(calls, "");
+        await writeFile(summary, "");
+        const runPages = options.runPages ?? (runs && pages("workflow_runs", runs));
+        const responses = { [runsPath]: runPages, [boundedRunsPath]: runPages };
+        for (const [id, results] of Object.entries(runJobs)) {
+          responses[api + "runs/" + id + "/jobs?filter=all&per_page=100"] = results && pages("jobs", results);
+        }
+        const result = runWorkflowScript(fixture + script, {
+          NOW: String(Date.parse("2026-01-02T23:00:00Z") / 1000), GITHUB_REPOSITORY: "example/repo",
+          GITHUB_RUN_ID: "2", GITHUB_RUN_ATTEMPT: String(options.attempt ?? 1),
+          GITHUB_OUTPUT: output, CALLS: calls, NIGHTLY_WINDOW_HOURS,
+          GITHUB_STEP_SUMMARY: summary, GITHUB_SERVER_URL: "https://github.com", RESPONSES: JSON.stringify(responses),
+        }, directory);
+        assert.equal(result.status, 0, name + " — " + result.stderr);
+        assert.equal((await readFile(output, "utf8")).trim(), skip ? "skip=true" : "", name);
+        const runSummary = await readFile(summary, "utf8");
+        if (skip) {
+          assert.match(runSummary, /^## Nightly skipped.*no install result/imu, name);
+          assert(runSummary.includes("https://github.com/example/repo/actions/runs/" + skip), name);
+        } else {
+          assert.equal(runSummary, "", name);
+        }
+        assert.equal(result.stdout.includes("::notice::"), Boolean(skip), name);
+        assert.equal(result.stdout.includes("::warning::"), warn, name);
+        const requestLog = (await readFile(calls, "utf8")).trim();
+        const requested = requestLog ? requestLog.split("\n") : [];
+        assert.equal(requested.length, requests, name);
+        if (options.bounded) assert.equal(requested[0], boundedRunsPath, name);
+      });
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -3682,9 +3773,11 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "compose.full.yaml", ".dockerignore", "infra/docker/Dockerfile.zammad", "infra/docker/full/zammad/",
       "public/fonts/",
       "zammad-addon.json", "zammad-package/", "build/zammad/", "release/installer-images.json",
-      ":(glob)scripts/*zammad*", ":(glob)scripts/contracts/*mailbox*", "scripts/release/operator-input.mjs",
+      ":(glob)scripts/*zammad*", ":(glob)scripts/contracts/*mailbox*", "scripts/contracts/meta-simulation-server.mjs",
+      "scripts/release/operator-input.mjs", "scripts/release/simulation-meta-input.mjs",
       "app/AttachmentFilePicker.tsx", "app/Inbox.tsx", "app/TicketInbox.tsx", "app/GroupInbox.tsx", "app/api/inbox/attachment/", "lib/i18n/",
-      "tests/zammad-image-browser-compat.test.mjs", "tests/fixtures/", "tests/helpers/", "tests/support/", ":(glob)tests/**/*.rb",
+      "tests/zammad-image-browser-compat.test.mjs", "tests/meta-routing-fixture.mjs", ":(glob)tests/**/*.rb",
+      ...await zammadFixtureDependencies(),
       "services/control-api/", "services/connector-worker/", "packages/", "lib/domain.ts", "lib/literal-matcher.ts",
       "scripts/build-services.mjs", "tsconfig.json", ":(glob)services/*/tsconfig*.json", ".gitattributes",
       "tests/outbound-media.test.mjs", "tests/simulation-portal-reply-browser.test.mjs",
@@ -3781,6 +3874,32 @@ ${detector.run}`, {
   }
 });
 
+async function zammadFixtureDependencies() {
+  const tracked = new Set(execFileSync("git", ["ls-files", "-z"], {
+    cwd: repository, encoding: "utf8", windowsHide: true,
+  }).split("\0"));
+  const sources = new Set([
+    "tests/zammad-image-browser-compat.test.mjs",
+    "tests/outbound-media.test.mjs",
+    "tests/helpers/operator-input-fixtures.mjs", // The source-checks Node preload.
+    "tests/simulation-portal-reply-browser.test.mjs",
+    "tests/zammad-sidebar-component-harness.test.mjs",
+    "scripts/release/simulation-portal-reply-browser.mjs", // Read as text by its unit test.
+    "scripts/build-services.mjs",
+    ...[...tracked].filter(file => /^scripts\/(?:[^/]*zammad[^/]*|contracts\/[^/]*mailbox[^/]*)\.mjs$/u.test(file)),
+  ]);
+  for (const file of sources) {
+    if (!/\.[cm]?[jt]sx?$/u.test(file)) continue;
+    const { importedFiles } = ts.preProcessFile(await read(file), true, true);
+    for (const { fileName } of importedFiles) {
+      if (!fileName.startsWith(".")) continue;
+      const dependency = posix.join(posix.dirname(file), fileName);
+      if (tracked.has(dependency)) sources.add(dependency);
+    }
+  }
+  return [...sources].filter(file => /^tests\/(?:fixtures|helpers|support)\//u.test(file)).sort();
+}
+
 test("Zammad compatibility selects changes to outbound dependencies and service build inputs", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const { run, env } = jobs.changes.steps.find(step => step.id === "zammad");
@@ -3829,7 +3948,12 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     [".github/actions/ci-buildx/action.yml", true],
     ["scripts/release/prepare-buildx-cache.sh", true],
     ["scripts/release/fetch-verified-asset.sh", true],
-    ["tests/support/ci-fixture-network.mjs", true],
+    ...(await zammadFixtureDependencies()).map(path => [path, true]),
+    ["tests/support/workspace-picker.fixture.mjs", false],
+    ["scripts/contracts/meta-simulation-server.mjs", true],
+    ["scripts/release/simulation-meta-input.mjs", true],
+    ["tests/meta-routing-fixture.mjs", true],
+    ["tests/support/ci-fixture-network.mjs", false],
     [".github/workflows/zammad-compatibility.yml", true],
     [".github/workflows/ci.yml", false],
     ["docs/release.md", false],
