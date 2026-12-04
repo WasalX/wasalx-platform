@@ -60,6 +60,10 @@ export async function withSignedPlatformFixture(run) {
     const wahaOperatorUrl = `postgresql://wasalx_waha_operator_runtime:operator-test@127.0.0.1:${postgresPort}/wasalx`;
     const connectorWorkerUrl = `postgresql://wasalx_connector_worker_runtime:connector-worker-test@127.0.0.1:${postgresPort}/wasalx`;
     const redisUrl = `redis://127.0.0.1:${redisPort}`;
+    resources.costDatabase = {
+      adminUrl, appUrl, platformOperationsUrl: platformUrl,
+      workerConfig: { connectionString: connectorWorkerUrl, options: "-c role=wasalx_connector_worker" },
+    };
     await waitFor(async () => {
       const client = new Client({ connectionString: adminUrl });
       try { await client.connect(); await client.query("SELECT 1"); return true; }
@@ -368,8 +372,9 @@ export async function withTenantTransaction(client, run) {
   await client.query("BEGIN");
   try {
     await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
-    await run(client);
+    const result = await run(client);
     await client.query("COMMIT");
+    return result;
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -491,9 +496,8 @@ export async function storedSession(context, redis, origin, cookieName, prefix, 
   return { id: cookie.value, value: JSON.parse(raw) };
 }
 
-async function seed(client) {
-  await client.query("BEGIN");
-  try {
+async function seed(admin) {
+  await withTenantTransaction(admin, async (client) => {
     await client.query("INSERT INTO tenants (id,name,slug,state) VALUES ($1,$2,'invitation-proof','ACTIVE')", [tenantId, tenantName]);
     await client.query("INSERT INTO users (id,oidc_subject,email,display_name) VALUES ('30000000-0000-4000-8000-000000000003','inviter-subject','owner@invitation.test','Invitation Owner')");
     await client.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,'30000000-0000-4000-8000-000000000003','tenant_owner')", [tenantId]);
@@ -509,11 +513,7 @@ async function seed(client) {
         ('32000000-0000-4000-8000-000000000002',$1,'invitee@invitation.test','Valid Invitee','agent',$2,now()+interval '1 day','30000000-0000-4000-8000-000000000003','platform-invitation-e2e',$3),
         ('32000000-0000-4000-8000-000000000004',$1,'expired@invitation.test','Expired Invitee','agent',$4,now()-interval '1 hour','30000000-0000-4000-8000-000000000003','platform-invitation-expired',$5)
     `, [tenantId, sha256(invitationToken), "e".repeat(64), sha256(expiredInvitationToken), "f".repeat(64)]);
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  }
+  });
 }
 
 function roleEnvironment() {
