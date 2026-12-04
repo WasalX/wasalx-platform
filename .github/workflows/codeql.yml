@@ -17,6 +17,9 @@ concurrency:
 
 jobs:
   analyze:
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-codeql-{0}', contains(fromJSON('["actions","javascript-typescript","ruby"]'), matrix.language) && 'a' || 'b') || format('non-pr-codeql-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions:
@@ -24,6 +27,7 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 5 }}
       matrix:
         language: [actions, java-kotlin, javascript-typescript, python, ruby]
     steps:

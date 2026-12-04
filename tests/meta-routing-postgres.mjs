@@ -72,9 +72,11 @@ export async function verifyMetaRoutingEffects(f){
    const previous=await configuration.configuration(request,connectionId);
    const key=randomUUID();
    const declaration={expectedSessionId:sessionId,expectedVersion:previous.configurationVersion,fallback:'HOLD'};
-   const result=await configuration.declare(request,connectionId,key,declaration);
-   const replay=await configuration.declare(request,connectionId.toUpperCase(),key,{...declaration,expectedSessionId:sessionId.toUpperCase()});
+   const result=await configuration.declare(request,connectionId.toUpperCase(),key,declaration);
+   const replay=await configuration.declare(request,connectionId,key,{...declaration,expectedSessionId:sessionId.toUpperCase()});
    assert.deepEqual(replay,result);
+   assert.deepEqual((await c.query("SELECT target_id FROM audit_events WHERE tenant_id=$1 AND action='meta.routing.declared' AND request_id=$2",[tenantId,request.id])).rows,
+    [{target_id:connectionId}],"Meta routing declaration stores the canonical connection ID");
    // A receipt saved before #1060 hashed the submitted mixed-case spelling; the same key and spelling still replays.
    const upper=connectionId.toUpperCase(),upperSession=sessionId.toUpperCase();
    const legacyHash=routingHash({connectionId:upper,userId,input:{expectedVersion:declaration.expectedVersion,expectedSessionId:upperSession,fallback:'HOLD'}});
