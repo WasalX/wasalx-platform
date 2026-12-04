@@ -112,9 +112,11 @@ export function registerConnectionRecoveryJourneys(
     );
     expect(submitted).toEqual(["Step-up CRM"]);
     await expect(page.getByLabel(t("routing.integrations.connectionName"))).toHaveValue("Step-up CRM");
-    await page.getByRole("button", { name: t("automation.common.cancel"), exact: true }).click();
-    const services = page.getByRole("region", { name: t("routing.integrations.title"), exact: true });
-    await expect(services.getByText(t("routing.integrations.emptyTitle"), { exact: true })).toBeVisible();
+    const saved = await page.evaluate(async () => {
+      const response = await fetch("/api/client-routing/integrations", { cache: "no-store" });
+      return { status: response.status, integrations: await response.json() };
+    });
+    expect(saved).toEqual({ status: 200, integrations: [] });
   });
 
   test("owner onboarding is keyboard-contained and recovers an idempotent failed request", async ({
