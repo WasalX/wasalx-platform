@@ -789,110 +789,122 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   }
 });
 
-test("the nightly guard only skips for a recent successful full main run", async t => {
+test("the latest ended installer decides whether to skip the nightly", async t => {
   const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
   const { run: script, env: { NIGHTLY_WINDOW_HOURS } } = jobs["nightly-guard"].steps.find(step => step.id === "recent");
   const directory = await mkdtemp(join(tmpdir(), "nightly-guard-"));
   const output = join(directory, "output").replaceAll("\\", "/");
   const calls = join(directory, "calls").replaceAll("\\", "/");
   const summary = join(directory, "summary").replaceAll("\\", "/");
-  const recent = { id: 1, event: "schedule", run_started_at: "2026-01-02T04:00:00Z", status: "completed", conclusion: "success" };
-  const admitted = { name: "nightly-guard", conclusion: "success",
+  const schedule = { id: 1, event: "schedule", run_started_at: "2026-01-02T04:00:00Z",
+    updated_at: "2026-01-02T05:00:00Z", status: "completed", conclusion: "success" };
+  const dispatch = { ...schedule, id: 3, event: "workflow_dispatch", run_started_at: "2026-01-02T20:00:00Z",
+    updated_at: "2026-01-02T22:00:00Z" };
+  const failed = { ...dispatch, conclusion: "failure" };
+  const inProgress = { ...dispatch, status: "in_progress", conclusion: null };
+  const cancelled = { ...dispatch, conclusion: "cancelled" };
+  const admitted = { id: 302, name: "nightly-guard", conclusion: "success", run_attempt: 1,
     steps: [{ name: "Admit full nightly", conclusion: "success" }] };
-  const installed = { name: "nightly-install", status: "completed", conclusion: "success" };
-  const fullNightly = [admitted, installed];
-  const newerDispatch = { ...recent, id: 3, event: "workflow_dispatch", run_started_at: "2026-01-02T20:00:00Z" };
-  const failedDispatch = { ...newerDispatch, conclusion: "failure" };
-  const cancelledDispatch = { ...newerDispatch, conclusion: "cancelled" };
-  const failedInstall = { ...installed, conclusion: "failure" };
-  const inProgress = { ...newerDispatch, status: "in_progress", conclusion: null };
+  const installer = (conclusion, completed_at = "2026-01-02T21:00:00Z", id = 303) =>
+    ({ id, name: "nightly-install", status: "completed", conclusion, completed_at, run_attempt: 1 });
+  const older = installer("success", "2026-01-02T05:00:00Z", 101);
+  const running = { ...installer(null, null, 304), status: "in_progress" };
   const rerun = { ...inProgress, run_attempt: 2 };
-  const runningInstall = { ...installed, status: "in_progress", conclusion: null, completed_at: null };
+  const api = "repos/example/repo/actions/";
+  const runsPath = api + "workflows/nightly-install.yml/runs?branch=main&per_page=100";
+  const pages = (field, entries) => entries.length
+    ? entries.map(entry => ({ total_count: entries.length, [field]: [entry] }))
+    : [{ total_count: 0, [field]: [] }];
   const fixture = String.raw`
 date() { printf '%s\n' "$NOW"; }
-sleep() { [[ "$*" == 1 ]]; }
 timeout() {
-  [[ "$1 $2 $3 $4" == '--kill-after=1s 5s gh api' ]] || return 2
-  printf '%s\n' "$5" >> "$CALLS"
-  case "$5" in
-    "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-install.yml/runs?branch=main&per_page=100")
-      [[ -n "$RUNS" ]] && printf '%s\n' "$RUNS" ;;
-    "repos/$GITHUB_REPOSITORY/actions/runs/1/jobs")
-      [[ -n "$JOBS" ]] && printf '%s\n' "$JOBS" ;;
-    "repos/$GITHUB_REPOSITORY/actions/runs/3/jobs")
-      [[ -n "$NEWER_JOBS" ]] && printf '%s\n' "$NEWER_JOBS" ;;
-    *) return 2 ;;
-  esac
+  [[ "$1 $2 $3 $4 $5 $6" == '--kill-after=1s 5s gh api --paginate --slurp' ]] || return 2
+  printf '%s\n' "$7" >> "$CALLS"
+  local response
+  response=$(jq -c --arg path "$7" '.[$path]' <<< "$RESPONSES") || return
+  [[ "$response" != null ]] && printf '%s\n' "$response"
 }
 `;
   try {
-    for (const [name, runs, runJobs, decision, requests, newerJobs] of [
-      ["old and current runs", [{ ...recent, run_started_at: "2026-01-02T03:59:59Z" }, { ...recent, id: 2 }], [], "", 1],
-      ["failed full nightly", [{ ...recent, conclusion: "failure" }], fullNightly, "", 2],
-      ["cancelled full nightly", [{ ...recent, conclusion: "cancelled" }], fullNightly, "", 2],
-      ["skipped full nightly", [{ ...recent, conclusion: "skipped" }],
-        [{ ...installed, conclusion: "skipped" }], "", 2],
-      ["in-progress run with a failed installer supersedes an older success",
-        [inProgress, recent], fullNightly, "", 3, [admitted, failedInstall]],
-      ["in-progress installer is considered and leaves an older success eligible",
-        [inProgress, recent], fullNightly, "skip", 3, [admitted, runningInstall]],
-      ["earlier attempt failure is visible while a re-run is in progress",
-        [rerun, recent], fullNightly, "", 3, [admitted, { ...failedInstall, run_attempt: 1 },
-          { ...runningInstall, run_attempt: 2 }]],
-      ["newer failed full dispatch supersedes an older success", [failedDispatch, recent], fullNightly, "", 2,
-        [admitted, failedInstall]],
-      ["newer dispatch cancelled after installer failure supersedes an older success",
-        [cancelledDispatch, recent], fullNightly, "", 2, [admitted, failedInstall]],
-      ["newer dispatch whose installer was cancelled at its time limit supersedes an older success",
-        [cancelledDispatch, recent], fullNightly, "", 2, [admitted, { ...installed, conclusion: "cancelled" }]],
-      ["newer failed ordinary dispatch supersedes an older success", [failedDispatch, recent], fullNightly, "", 2,
-        [failedInstall]],
-      ["newer failed full dispatch with successful rehearsal supersedes an older success",
-        [failedDispatch, recent], fullNightly, "", 2, fullNightly],
-      ["newer failure is considered first even if the run list is out of order",
-        [recent, failedDispatch], fullNightly, "", 2, [failedInstall]],
-      ["newer successful ordinary dispatch leaves an older success eligible",
-        [newerDispatch, recent], fullNightly, "skip", 3, [installed]],
-      ["newer skipped execution leaves an older success eligible",
-        [newerDispatch, recent], fullNightly, "skip", 3, [{ ...installed, conclusion: "skipped" }]],
-      ["newer cancelled run with missing installer leaves an older success eligible",
-        [cancelledDispatch, recent], fullNightly, "skip", 3, [admitted]],
-      ["newer cancelled run with skipped installer leaves an older success eligible",
-        [cancelledDispatch, recent], fullNightly, "skip", 3, [{ ...installed, conclusion: "skipped" }]],
-      ["newer timed-out installer supersedes an older success",
-        [cancelledDispatch, recent], fullNightly, "", 2, [{ ...installed, conclusion: "timed_out" }]],
-      ["successful scheduled nightly", [recent], fullNightly, "skip", 2],
-      ["successful full dispatch", [{ ...recent, event: "workflow_dispatch" }], fullNightly, "skip", 2],
-      ["successful pre-guard schedule", [recent], [installed], "skip", 2],
-      ["successful run with skipped execution", [recent],
-        [admitted, { ...installed, conclusion: "skipped" }], "", 2],
-      ["ordinary dispatch", [{ ...recent, event: "workflow_dispatch" }], [installed], "", 2],
-      ["run list API error", null, [], "warn", 2],
-      ["job list API error", [recent], null, "warn", 3],
+    for (const [name, runs, runJobs, skip, requests, warn = false] of [
+      ["old and current runs outside the decision", [
+        { ...schedule, run_started_at: "2026-01-02T03:59:59Z", updated_at: "2026-01-02T03:59:59Z" },
+        { ...schedule, id: 2 },
+      ], {}, null, 1],
+      ["ended installer from a run started before the window", [
+        { ...schedule, run_started_at: "2026-01-02T03:59:59Z" },
+      ], { 1: [older] }, 1, 2],
+      ["expired installer with a recently finished sibling", [schedule],
+        { 1: [installer("success", "2026-01-02T03:59:59Z")] }, null, 2],
+      ["successful scheduled nightly", [schedule], { 1: [older] }, 1, 2],
+      ["successful full dispatch", [dispatch], { 3: [admitted, installer("success")] }, 3, 2],
+      ["no ended installer", [inProgress], { 3: [running] }, null, 2],
+      ["in-progress run with a failed installer supersedes an older success", [inProgress, schedule],
+        { 1: [older], 3: [admitted, installer("failure")] }, null, 3],
+      ["in-progress installer is considered and leaves an older success eligible", [inProgress, schedule],
+        { 1: [older], 3: [admitted, running] }, 1, 3],
+      ["earlier attempt failure is visible while a re-run is in progress", [rerun, schedule],
+        { 1: [older], 3: [{ ...running, run_attempt: 2 }, admitted, installer("failure")] }, null, 3],
+      ["newer successful installer supersedes a failed earlier attempt",
+        [{ ...rerun, status: "completed", conclusion: "success" }, schedule],
+        { 1: [older], 3: [admitted, installer("failure"),
+          { ...installer("success", "2026-01-02T21:30:00Z", 305), run_attempt: 2 }] }, 3, 3],
+      ["newer successful installer can belong to an in-progress full nightly", [inProgress, schedule],
+        { 1: [older], 3: [admitted, installer("success")] }, 3, 3],
+      ["failed full dispatch supersedes a success", [failed, schedule],
+        { 1: [older], 3: [admitted, installer("failure")] }, null, 3],
+      ["failed ordinary dispatch supersedes a success", [failed, schedule],
+        { 1: [older], 3: [installer("failure")] }, null, 3],
+      ["cancelled workflow with a failed installer supersedes a success", [cancelled, schedule],
+        { 1: [older], 3: [admitted, installer("failure")] }, null, 3],
+      ["cancelled installer at its time limit supersedes a success", [cancelled, schedule],
+        { 1: [older], 3: [admitted, installer("cancelled")] }, null, 3],
+      ["timed-out installer supersedes a success", [cancelled, schedule],
+        { 1: [older], 3: [installer("timed_out")] }, null, 3],
+      ["other completed installer conclusion forces a run", [{ ...dispatch, conclusion: "neutral" }, schedule],
+        { 1: [older], 3: [installer("neutral")] }, null, 3],
+      ["installer success is decisive when a full nightly sibling job fails", [failed],
+        { 3: [admitted, installer("success")] }, 3, 2],
+      ["installer success is decisive when a full nightly sibling job is cancelled", [cancelled],
+        { 3: [admitted, installer("success")] }, 3, 2],
+      ["an ordinary success still requires the full suite", [dispatch, schedule],
+        { 1: [older], 3: [installer("success")] }, null, 3],
+      ["a skipped installer as the newest result forces the suite", [cancelled, schedule],
+        { 1: [older], 3: [installer("skipped")] }, null, 3],
+      ["an absent installer leaves an older success eligible", [cancelled, schedule],
+        { 1: [older], 3: [admitted] }, 1, 3],
+      ["absence of any installer result requires a run", [cancelled], { 3: [] }, null, 2],
+      ["completion order overrides run start order", [schedule, dispatch],
+        { 1: [installer("failure", "2026-01-02T21:30:00Z", 101)], 3: [admitted, installer("success")] }, null, 3],
+      ["a failure tied for latest completion forces the suite", [schedule, dispatch],
+        { 1: [installer("success", "2026-01-02T21:00:00Z", 501)], 3: [installer("failure")] }, null, 3],
+      ["run list API error", null, {}, null, 1, true],
+      ["job list API error after a qualifying result", [schedule, dispatch], { 1: [older], 3: null }, null, 3, true],
     ]) {
       await t.test(name, async () => {
         await writeFile(output, "");
         await writeFile(calls, "");
         await writeFile(summary, "");
+        const responses = { [runsPath]: runs && pages("workflow_runs", runs) };
+        for (const [id, results] of Object.entries(runJobs)) {
+          responses[api + "runs/" + id + "/jobs?filter=all&per_page=100"] = results && pages("jobs", results);
+        }
         const result = runWorkflowScript(fixture + script, {
           NOW: String(Date.parse("2026-01-02T23:00:00Z") / 1000), GITHUB_REPOSITORY: "example/repo",
           GITHUB_RUN_ID: "2", GITHUB_OUTPUT: output, CALLS: calls, NIGHTLY_WINDOW_HOURS,
-          GITHUB_STEP_SUMMARY: summary, GITHUB_SERVER_URL: "https://github.com",
-          RUNS: runs ? JSON.stringify({ workflow_runs: runs }) : "",
-          JOBS: runJobs ? JSON.stringify({ jobs: runJobs }) : "",
-          NEWER_JOBS: newerJobs ? JSON.stringify({ jobs: newerJobs }) : "",
+          GITHUB_STEP_SUMMARY: summary, GITHUB_SERVER_URL: "https://github.com", RESPONSES: JSON.stringify(responses),
         }, directory);
-        assert.equal(result.status, 0, `${name} — ${result.stderr}`);
-        assert.equal((await readFile(output, "utf8")).trim(), decision === "skip" ? "skip=true" : "", name);
+        assert.equal(result.status, 0, name + " — " + result.stderr);
+        assert.equal((await readFile(output, "utf8")).trim(), skip ? "skip=true" : "", name);
         const runSummary = await readFile(summary, "utf8");
-        if (decision === "skip") {
+        if (skip) {
           assert.match(runSummary, /^## Nightly skipped.*no install result/imu, name);
-          assert(runSummary.includes("https://github.com/example/repo/actions/runs/1"), name);
+          assert(runSummary.includes("https://github.com/example/repo/actions/runs/" + skip), name);
         } else {
           assert.equal(runSummary, "", name);
         }
-        assert.equal(result.stdout.includes("::notice::"), decision === "skip", name);
-        assert.equal(result.stdout.includes("::warning::"), decision === "warn", name);
+        assert.equal(result.stdout.includes("::notice::"), Boolean(skip), name);
+        assert.equal(result.stdout.includes("::warning::"), warn, name);
         assert.equal((await readFile(calls, "utf8")).trim().split("\n").length, requests, name);
       });
     }

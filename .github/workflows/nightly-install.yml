@@ -50,52 +50,52 @@ jobs:
           NIGHTLY_WINDOW_HOURS: '19'
         run: |
           api() {
-            local response
-            if ! response=$(timeout --kill-after=1s 5s gh api "$1"); then
-              sleep 1
-              response=$(timeout --kill-after=1s 5s gh api "$1") || return
-            fi
-            printf '%s\n' "$response"
+            timeout --kill-after=1s 5s gh api --paginate --slurp "$1" |
+              jq -ce --arg field "$2" '
+                .[0].total_count as $count
+                | [.[] | .[$field][]] | unique_by(.id)
+                | if length == $count then . else error("Incomplete nightly history") end
+              '
           }
           recent_nightly() {
-            local now runs run_id event conclusion decision
+            local now cutoff runs run_id event jobs winner
+            local results=()
             now=$(date -u +%s) || return 2
-            runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-install.yml/runs?branch=main&per_page=100" |
-              jq -r --arg current "$GITHUB_RUN_ID" --argjson now "$now" --argjson hours "$NIGHTLY_WINDOW_HOURS" '
-                [.workflow_runs[]
-                 | select((.id | tostring) != $current and .status == "completed")
-                 | select(.event == "schedule" or .event == "workflow_dispatch")
-                 | select(.run_started_at != null)
-                 | (.run_started_at | fromdateiso8601) as $started
-                 | select($started >= ($now - $hours * 60 * 60) and $started <= $now)]
-                | sort_by(.run_started_at, .id) | reverse | .[]
-                | [.id, .event, .conclusion] | @tsv
+            cutoff=$((now - NIGHTLY_WINDOW_HOURS * 3600))
+            runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly-install.yml/runs?branch=main&per_page=100" workflow_runs |
+              jq -r --arg current "$GITHUB_RUN_ID" --argjson cutoff "$cutoff" '
+                .[]
+                | select((.id | tostring) != $current)
+                | select(.event == "schedule" or .event == "workflow_dispatch")
+                # A finished run last updated before the window cannot have an installer result in it.
+                | select(.status != "completed" or (.updated_at | fromdateiso8601) >= $cutoff)
+                | [.id, .event] | @tsv
               ') || return 2
             [[ -n "$runs" ]] || return 1
-            while IFS=$'\t' read -r run_id event conclusion; do
-              decision=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" |
-                jq -r --arg event "$event" --arg conclusion "$conclusion" '
-                  ([.jobs[] | select(.name == "nightly-install") | .conclusion] | .[0]) as $install
-                  | if $install == null or $install == "skipped" then "ignore"
-                    elif $conclusion != "success" or $install != "success" then "run"
-                    elif $event == "schedule" or any(.jobs[];
-                      .name == "nightly-guard" and .conclusion == "success" and
-                      any(.steps[]; .name == "Admit full nightly" and .conclusion == "success")) then "skip"
-                    else "ignore"
-                    end
+            while IFS=$'\t' read -r run_id event; do
+              jobs=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=all&per_page=100" jobs |
+                jq -c --arg event "$event" --argjson run "$run_id" '
+                  # A full dispatch keeps its admission when only its installer is re-run.
+                  ($event == "schedule" or any(.[];
+                    .name == "nightly-guard" and .conclusion == "success" and
+                    any(.steps[]?; .name == "Admit full nightly" and .conclusion == "success"))) as $full
+                  | [.[] | select(.name == "nightly-install" and .status == "completed")
+                     | {run: $run, job: .id, ended: (.completed_at | fromdateiso8601),
+                        eligible: ($full and .conclusion == "success")}]
                 ') || return 2
-              # A failure with an executed rehearsal supersedes older successes.
-              if [[ "$decision" == run ]]; then
-                return 1
-              fi
-              if [[ "$decision" == skip ]]; then
-                printf '## Nightly skipped (no install result)\n\nA [successful full nightly](%s/%s/actions/runs/%s) started within the last %s hours.\n' \
-                  "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run_id" "$NIGHTLY_WINDOW_HOURS" >> "$GITHUB_STEP_SUMMARY" || return 2
-                echo "::notice::Nightly skipped (no install result). Successful full run: $run_id."
-                return 0
-              fi
+              results+=("$jobs")
             done <<< "$runs"
-            return 1
+            now=$(date -u +%s) || return 2
+            cutoff=$((now - NIGHTLY_WINDOW_HOURS * 3600))
+            winner=$(printf '%s\n' "${results[@]}" |
+              jq -sr --argjson cutoff "$cutoff" --argjson now "$now" '
+                add | map(select(.ended >= $cutoff and .ended <= $now))
+                | max_by(.ended, (.eligible | not), .job) | select(.eligible) | .run
+              ') || return 2
+            [[ -n "$winner" ]] || return 1
+            printf '## Nightly skipped (no install result)\n\nThe latest completed installer succeeded in a [full nightly run](%s/%s/actions/runs/%s).\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$winner" >> "$GITHUB_STEP_SUMMARY" || return 2
+            echo "::notice::Nightly skipped (no install result). Successful installer run: $winner."
           }
           status=0
           recent_nightly || status=$?
