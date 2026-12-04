@@ -109,7 +109,8 @@ nowhere else. The tunnel's remote routes target `portal:3000`,
 connector readiness and requires the control API's unknown-route response
 before WAHA starts. Its logs record the HTTP status and whether the response
 matched, or a fixed transport error class, for each attempt. Invitation-mailer
-health output names failed readiness checks. Capture both before rollback
+health output names failed readiness checks and includes a fixed, redacted SMTP
+failure class when provider verification fails. Capture both before rollback
 removes the containers.
 
 ### Published Compose model

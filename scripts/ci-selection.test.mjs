@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { planSelection } from "./ci-selection.mjs";
+
+function git(cwd, ...args) {
+  return execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      ...args,
+    ],
+    { cwd, encoding: "utf8", windowsHide: true },
+  ).trim();
+}
+
+function write(path, contents) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, contents);
+}
+
+function select(cwd, base, file, contents) {
+  const path = join(cwd, file);
+  const previous = existsSync(path) ? readFileSync(path, "utf8") : undefined;
+  write(path, contents ?? previous + "\n");
+  try {
+    git(cwd, "add", "--", file);
+    const tree = git(cwd, "write-tree");
+    const commit = ["commit-tree", tree, "-p", base, "-m", "Selection fixture"];
+    const feature = git(cwd, ...commit);
+    const merge = git(cwd, ...commit, "-p", feature);
+    git(cwd, "update-ref", "HEAD", merge);
+    return planSelection("pull_request", base, cwd);
+  } finally {
+    if (previous === undefined) rmSync(path);
+    else writeFileSync(path, previous);
+    git(cwd, "read-tree", base);
+  }
+}
+
+function selectedLanes(plan) {
+  assert.equal(plan.full, false, plan.reason);
+  return Object.keys(plan.lanes).filter((lane) => plan.lanes[lane]);
+}
+
+test("selection follows dependencies and falls back to the full suite", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ci-selection-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const pkg = "services/example/src/query.ts";
+  const route = "app/api/new-route/route.ts";
+  const served = "services/runtime/src/served.ts";
+  const fixtures = {
+    [pkg]: "export const query = 1;",
+    [route]: "export const GET = () => Response.json(true);",
+    [served]: "export const served = true;",
+    "services/runtime/package.json": '{"name":"@wasalx/runtime"}',
+    "tests/hosted-platform-operator.mjs": 'import "./support/portal.mjs";',
+    "tests/support/portal.mjs": 'import "../helpers/start-service.mjs";',
+    "tests/helpers/start-service.mjs":
+      'const entry = "services/runtime/dist/cli.js"; spawn(process.execPath, [entry]);',
+    "app/page.tsx": "export default function Page() {}",
+    "services/example/package.json": '{"name":"@wasalx/example"}',
+    "scripts/test-postgres-integration.mjs":
+      'import "../tests/query.fixture.mjs";',
+    "scripts/validate-infra.sh": 'printf "%s" "/api/new-route" "/app" "/"',
+    "tests/query.fixture.mjs": 'import "@wasalx/example";',
+    "playwright.application.config.ts":
+      'export default { testDir: "./tests/e2e" };',
+    "tests/e2e/new-route.spec.ts":
+      'import "./fixtures.mjs"; page.goto("/"); const patterns = ["", "//", "/.", "/..", "*", "**", "**/app", "/${view}"];',
+    "tests/e2e/fixtures.mjs": 'export const route = "/api/new-route";',
+    "docs/guide.md": "# A guide",
+    "lib/unmapped.ts": "export const unrelated = 1;",
+    ".github/settings.yml": "setting: true",
+    ".github/workflows/ci.yml": "name: CI",
+    ".github/actions/ci-pnpm/action.yml": "name: Set up pnpm",
+    "package.json": "{}",
+    "pnpm-lock.yaml": "lockfileVersion: 9",
+    "playwright.other.config.ts": "export default {};",
+  };
+  for (const [file, contents] of Object.entries(fixtures))
+    write(join(cwd, file), contents);
+  git(cwd, "init", "--quiet");
+  git(cwd, "add", ".");
+  git(cwd, "commit", "--quiet", "-m", "Base");
+  const base = git(cwd, "rev-parse", "HEAD");
+  const change = (file, contents) => select(cwd, base, file, contents);
+
+  const docs = change("docs/guide.md");
+  assert.deepEqual(selectedLanes(docs), []);
+  assert.equal(docs.checks, false);
+  const addedDocs = change("docs/agents.md", "# Agents");
+  assert.equal(
+    addedDocs.full,
+    true,
+    "an added docs file must run the path-name guards",
+  );
+  assert.deepEqual(selectedLanes(change(pkg)), ["integration"]);
+  assert.deepEqual(selectedLanes(change(served)), ["application-e2e"]);
+  assert.deepEqual(selectedLanes(change(route)), ["application-e2e"]);
+  assert.deepEqual(selectedLanes(change("app/page.tsx")), ["application-e2e"]);
+  const action = ".github/actions/ci-pnpm/action.yml";
+  assert.deepEqual(change(action), {
+    full: true,
+    checks: true,
+    lanes: {},
+    reason: `shared or structural input changed (${action})`,
+  });
+  for (const file of [
+    ".github/settings.yml",
+    ".github/workflows/ci.yml",
+    "package.json",
+    "pnpm-lock.yaml",
+    "playwright.other.config.ts",
+    "lib/unmapped.ts",
+  ]) {
+    assert.equal(change(file).full, true, file);
+  }
+  assert.equal(
+    change("app/api/added/route.ts", "export const GET = () => new Response();")
+      .full,
+    true,
+  );
+  assert.equal(planSelection("pull_request", "", cwd).full, true);
+  assert.equal(planSelection("pull_request", "0".repeat(40), cwd).full, true);
+  assert.equal(planSelection("merge_group", base, cwd).full, true);
+  assert.equal(planSelection("push", base, cwd).full, true);
+});
+
+test("single-file changes in the PR tree reach only affected lanes", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ci-selection-tree-"));
+  const cwd = join(directory, "tree");
+  const repository = git(process.cwd(), "rev-parse", "--show-toplevel");
+  git(repository, "worktree", "add", "--quiet", "--detach", cwd);
+  t.after(() => {
+    git(repository, "worktree", "remove", "--force", cwd);
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const base = git(cwd, "rev-parse", "HEAD");
+  const application = (lanes) =>
+    assert(lanes.includes("application-e2e"), lanes.join(", "));
+  const onlyApplication = (lanes) =>
+    assert.deepEqual(lanes, ["application-e2e"]);
+  const integration = (lanes) =>
+    assert(lanes.includes("integration"), lanes.join(", "));
+  const cases = [
+    ["tests/e2e/team-actions.fixture.ts", onlyApplication],
+    [
+      "app/api/team/route.ts",
+      (lanes) => {
+        application(lanes);
+        assert.deepEqual(lanes, ["integration", "application-e2e"]);
+      },
+    ],
+    ["app/platform/page.tsx", integration],
+    ["app/api/connections/[id]/disconnect/route.ts", integration],
+    ["public/favicon.svg", integration],
+    ["tests/multitenant-e2e.test.mjs", integration],
+    ["app/platform/PlatformConsole.tsx", application],
+    ["app/page.tsx", application],
+    ["app/not-found.tsx", application],
+    [
+      "services/control-api/src/audit.ts",
+      (lanes) => {
+        application(lanes);
+        integration(lanes);
+      },
+    ],
+    ["docs/control-api-pagination.md", (lanes) => assert.deepEqual(lanes, [])],
+    [
+      "services/workspace-provider/src/repository.ts",
+      (lanes) => {
+        assert(
+          lanes.includes("integration") && lanes.length <= 3,
+          lanes.join(", "),
+        );
+      },
+    ],
+  ];
+  for (const [file, check] of cases) {
+    await t.test(file, (subtest) => {
+      const plan = select(cwd, base, file);
+      const lanes = selectedLanes(plan);
+      subtest.diagnostic(`${file}: ${lanes.join(", ") || "no lanes"}`);
+      check(lanes);
+    });
+  }
+});
