@@ -207,7 +207,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       OIDC_REDIRECT_URI: "https://portal.wasalx.test/auth/callback",
     });
     await context.close();
-    await assertSliceOneRoutes(t, resources, portalOrigin);
+    await assertSliceOneRoutes(resources, portalOrigin);
     await assertSignedTeamRoutes(t, resources, portalOrigin);
     await assertSignedTeamBrowserJourneys(t, resources, portalOrigin, tenantA, "30000000-0000-4000-8000-000000000003");
     await assertSliceFourWorkflowWrites(t, resources, portalOrigin);
@@ -301,7 +301,7 @@ async function portalSession(context, redis, origin) {
   return { id: cookie.value, value: JSON.parse(raw) };
 }
 
-async function assertSliceOneRoutes(t, { admin, browser, redis }, origin) {
+async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
   const caseId = randomUUID(), olderId = randomUUID();
   const groupId = randomUUID(), familyId = randomUUID(), ruleId = randomUUID(), bindingId = randomUUID();
   const ownerId = "30000000-0000-4000-8000-000000000003";
@@ -371,11 +371,10 @@ async function assertSliceOneRoutes(t, { admin, browser, redis }, origin) {
           assert.equal(stale.status(), 409);
           if (locale === "en") {
             await assertConnectionLifecycleRace(admin, context, origin);
-            await seedPagedConnections(admin);
+            await assertConnectionPagination(admin, context, origin);
+          } else {
+            await readPagedConnection(context, origin, locale);
           }
-          await t.test(`${locale}: Connections reads and opens a record beyond the 200-row control API page`, () =>
-            assertConnectionPagination(context, origin, locale),
-          );
           continue;
         }
 
@@ -1535,7 +1534,7 @@ async function tenantWriteEvidence(admin, tables) {
   return evidence;
 }
 
-async function seedPagedConnections(admin) {
+async function assertConnectionPagination(admin, context, origin) {
   await withConnectionFixtureTenant(admin, client => client.query(`
     INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference,created_at)
     SELECT ('23000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid, $1,
@@ -1543,9 +1542,10 @@ async function seedPagedConnections(admin) {
            statement_timestamp()-interval '1 day'
       FROM generate_series(1,201) AS sequence(n)
   `, [tenantB]));
+  await readPagedConnection(context, origin, "en");
 }
 
-async function assertConnectionPagination(context, origin, locale) {
+async function readPagedConnection(context, origin, locale) {
   const copy = getMessages(locale);
   const finalConnectionId = "23000000-0000-4000-8000-000000000001";
   const finalConnectionName = "Paged connection 1";
