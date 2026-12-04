@@ -337,19 +337,32 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
   assert.deepEqual({ missing, stale, invalid }, { missing: [], stale: [], invalid: [] });
 });
 
-test("CI job timeouts are covered by the measured limits", async () => {
+function timeoutFromRunEvidence(record) {
+  const sample = record?.timeout_evidence;
+  if (!sample) return 0;
+  const { runs, p95_seconds: p95, max_success: max, old_limit_minutes: oldLimit, cutoff } = sample;
+  const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
+  assert([runs, p95, max.run, max.job, max.seconds, oldLimit].every(positiveInteger));
+  assert(p95 <= max.seconds);
+  if (cutoff) assert([cutoff.run, cutoff.job].every(positiveInteger));
+  else assert(max.seconds > oldLimit * 48, "A successful run must exceed 80 percent of the old limit");
+  return Math.ceil(Math.max(p95, max.seconds, cutoff ? oldLimit * 60 : 0) * 1.25 / 60);
+}
+
+test("CI job timeouts are covered by the measured limits", async (t) => {
   const workflowDir = ".github/workflows";
   const workflow = workflowDir + "/ci.yml";
   const { jobs } = parse(await read(workflow));
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
-  assert.deepEqual(Object.keys(timing.jobs).sort(), Object.keys(jobs).sort());
+  assert.deepEqual(Object.keys(timing.jobs).sort(), Object.keys(jobs).filter(id => id !== "test-coverage").sort());
   const images = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
   const matrixLegs = {
     checks: jobs.checks.strategy.matrix.include.map(({ name }) => name),
     "full-unit": jobs["full-unit"].strategy.matrix.include.map(({ name }) => name),
     integration: jobs.integration.strategy.matrix.shard.map(String),
+    "portal-integration": jobs["portal-integration"].strategy.matrix.suite,
     "application-e2e": suite.flatMap(({ roles, owner_part, shard }) =>
       locale.map(language => [language, roles, owner_part, shard && "shard " + shard + "/3"]
         .filter(Boolean).join(", "))),
@@ -373,12 +386,41 @@ test("CI job timeouts are covered by the measured limits", async () => {
     assert(first >= timing.first_run && last <= timing.last_run, id);
     assert(runs <= timing.runs, id);
   };
+  const preSplitPortalTiming = { runs: 126, first_run: 46132757022, last_run: 46280660875, p95_minutes: 2.6167 };
   const matrixP95 = (record, legs, id) => {
-    assert.deepEqual(Object.keys(record.legs).sort(), [...legs].sort(), id);
+    if (id === "portal-integration" && !Object.hasOwn(record, "legs")) {
+      assert.deepEqual(record, preSplitPortalTiming, "Only the archived unsplit portal timing sample may omit matrix legs");
+      return;
+    }
+    assert.deepEqual(Object.keys(record.legs ?? {}).sort(), [...legs].sort(), id + " requires all measured matrix legs");
+    if (id === "portal-integration") {
+      const jobIds = new Set();
+      for (const leg of legs) {
+        const { samples } = record.legs[leg];
+        assert(Array.isArray(samples), id + "/" + leg + " requires job observations");
+        const runs = new Set();
+        for (const { run, job, seconds } of samples) {
+          assert(Number.isSafeInteger(run) && run >= record.first_run && run <= record.last_run && !runs.has(run),
+            id + "/" + leg + " requires each observed run once");
+          assert(Number.isSafeInteger(job) && job > 0 && !jobIds.has(job) && Number.isSafeInteger(seconds) && seconds > 0,
+            id + "/" + leg + " requires distinct observed job durations");
+          jobIds.add(job);
+          runs.add(run);
+        }
+      }
+    }
     const p95 = Math.max(...legs.map(leg => measuredP95(record.legs[leg], id + "/" + leg)));
     assert.equal(record.p95_minutes, p95, id);
     return p95;
   };
+  await t.test("the portal timeout sample rejects later aggregate-only and incomplete matrix measurements", () => {
+    const id = "portal-integration";
+    const legs = matrixLegs[id];
+    const later = { ...preSplitPortalTiming, last_run: preSplitPortalTiming.last_run + 1 };
+    assert.throws(() => matrixP95(later, legs, id), /Only the archived unsplit portal timing sample/u);
+    assert.throws(() => matrixP95({ ...later, legs: { tenant: {} } }, legs, id), /requires all measured matrix legs/u);
+    assert.throws(() => matrixP95({ ...later, legs: { tenant: {}, platform: {} } }, legs, id), /requires job observations/u);
+  });
   const downloads = timing.artifact_downloads;
   for (const [id, sample] of Object.entries(downloads.steps)) {
     const seconds = Object.values(sample.samples_seconds).flat().sort((a, b) => a - b);
@@ -433,6 +475,12 @@ test("CI job timeouts are covered by the measured limits", async () => {
   assert(observedZammadSeconds.every(seconds => Number.isSafeInteger(seconds) && seconds > 0));
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
   for (const [id, job] of Object.entries(jobs)) {
+    if (id === "test-coverage") {
+      // Until measured, bound the full instrumented suite using both full-unit shards.
+      const estimate = Object.values(timing.jobs["full-unit"].legs).reduce((total, leg) => total + leg.p95_minutes, 0);
+      assert.equal(job["timeout-minutes"], Math.ceil(estimate * 1.25), id);
+      continue;
+    }
     const record = timing.jobs[id];
     checkRunRange(record, id);
     const p95 = measuredP95(record, id);
@@ -440,13 +488,16 @@ test("CI job timeouts are covered by the measured limits", async () => {
       assert.equal(job.uses, "./" + record.workflow, id);
       const { jobs: called } = parse(await read(record.workflow));
       if (id === "privacy") {
-        assert.equal(called["privacy-scan"]["timeout-minutes"], Math.ceil(p95 * 1.25), id);
+        const privacyLimit = Math.max(Math.ceil(p95 * 1.25), timeoutFromRunEvidence(record));
+        assert.equal(called["privacy-scan"]["timeout-minutes"], privacyLimit, id);
       } else if (id === "zammad-compatibility") {
         matrixP95(record, called.compatibility.strategy.matrix.part, id);
-        assert.equal(called.compatibility["timeout-minutes"], Math.ceil(p95 * 1.25), id);
+        const compatibilityLimit = Math.max(Math.ceil(p95 * 1.25), ...Object.values(record.legs).map(timeoutFromRunEvidence));
+        assert.equal(called.compatibility["timeout-minutes"], compatibilityLimit, id);
         checkRunRange(record.source_checks, id + "/source-checks");
         const sourceP95 = measuredP95(record.source_checks, id + "/source-checks");
-        assert.equal(called["source-checks"]["timeout-minutes"], Math.ceil(sourceP95 * 1.25), id);
+        const sourceLimit = Math.max(Math.ceil(sourceP95 * 1.25), timeoutFromRunEvidence(record.source_checks));
+        assert.equal(called["source-checks"]["timeout-minutes"], sourceLimit, id);
       } else {
         assert.equal(id, "publish", "Bind each reusable CI job to its called timeout");
       }
@@ -461,20 +512,26 @@ test("CI job timeouts are covered by the measured limits", async () => {
       : p95;
     const timeout = Math.ceil(defaultP95 * 1.25);
     const retryBudget = retryBudgets.get("ci.yml/" + id) ?? 0;
-    // The review step can make two shell API calls and ten bounded Python calls.
+    // The review step can make two shell API calls and twelve bounded Python calls.
     const reviewBudget = id === "ci-gate" ? 5 : 0;
-    const limit = Math.max(timeout, retryBudget, reviewBudget);
+    const floor = Math.max(timeout, retryBudget, reviewBudget);
+    // PR and merge-queue image jobs share the same caps and census job names.
+    const evidenceLegs = id === "pr-images" ? timing.jobs.images.legs : record.legs ?? {};
+    const defaultLegs = Object.entries(evidenceLegs)
+      .filter(([leg]) => id === "checks" ? leg === "Collection" || leg === "Typecheck" : !separateZammad || leg !== "zammad");
+    const limit = Math.max(floor, timeoutFromRunEvidence(record), ...defaultLegs.map(([, sample]) => timeoutFromRunEvidence(sample)));
     if (id === "checks") {
       const { setup_seconds, estimated_shard_seconds } = record.unit_cold_install;
       assert([setup_seconds, estimated_shard_seconds].every(seconds => Number.isSafeInteger(seconds) && seconds > 0), id);
       const coldUnitSeconds = setup_seconds + estimated_shard_seconds;
-      const unitLimit = Math.max(limit, Math.ceil((coldUnitSeconds / 60) * 1.25));
+      const unitLimit = Math.max(floor, Math.ceil((coldUnitSeconds / 60) * 1.25),
+        timeoutFromRunEvidence(evidenceLegs["Unit 1/2"]), timeoutFromRunEvidence(evidenceLegs["Unit 2/2"]));
       const coldLint = record.lint_cold_install;
       measuredP95(coldLint, "checks/Lint cold install");
       const lintTails = coldLint.samples.map(sample => sample.seconds - sample.pnpm_setup_seconds).sort((a, b) => a - b);
       assert(lintTails.every(seconds => Number.isSafeInteger(seconds) && seconds > 0), "Lint setup and tail must be timed");
       const coldLintSeconds = lintTails[Math.ceil(lintTails.length * 0.95) - 1] + record.unit_cold_install.pnpm_setup_seconds;
-      const lintLimit = Math.max(limit, Math.ceil((coldLintSeconds / 60) * 1.25));
+      const lintLimit = Math.max(floor, Math.ceil((coldLintSeconds / 60) * 1.25), timeoutFromRunEvidence(evidenceLegs.Lint));
       assert.equal(job["timeout-minutes"], "${{ matrix.mode == 'unit' && " + unitLimit +
         " || matrix.mode == 'lint' && " + lintLimit + " || " + limit + " }}",
         `Unit and Lint caps must cover the ${coldUnitSeconds}s and ${coldLintSeconds}s cold-install estimates with margin`);
@@ -505,9 +562,12 @@ test("CI job timeouts are covered by the measured limits", async () => {
       continue;
     }
     // The base-upgrade sample preserves the cold-build allowance.
+    const coldZammadLimit = separateZammad
+      ? Math.max(zammadTimeout, Math.ceil(record.legs.zammad.p95_minutes * 1.25), timeoutFromRunEvidence(evidenceLegs.zammad))
+      : 0;
     const expectedLimit = separateZammad
       ? "${{ matrix.image == 'zammad' && " +
-        Math.max(zammadTimeout, Math.ceil(record.legs.zammad.p95_minutes * 1.25)) + " || " + limit + " }}"
+        coldZammadLimit + " || " + limit + " }}"
       : limit;
     assert.equal(job["timeout-minutes"], expectedLimit, id);
   }
@@ -520,12 +580,15 @@ test("CI job timeouts are covered by the measured limits", async () => {
     .filter(([image]) => image !== "zammad")
     .map(([image, sample]) => measuredP95(sample, "publish/" + image)));
   const image = "connector-worker";
-  const connectorTimeout = Math.ceil(publish.image_legs[image].p95_minutes * 1.25);
-  const matrixTimeout = Math.ceil(defaultPublishP95 * 1.25);
+  const connectorTimeout = Math.max(Math.ceil(publish.image_legs[image].p95_minutes * 1.25),
+    timeoutFromRunEvidence(publish.image_legs[image]));
+  const matrixTimeout = Math.max(Math.ceil(defaultPublishP95 * 1.25), ...Object.entries(publish.image_legs)
+    .filter(([leg]) => leg !== image && leg !== "zammad").map(([, sample]) => timeoutFromRunEvidence(sample)));
   const zammadP95 = measuredP95(publish.image_legs.zammad, "publish/zammad");
   const priorZammadP95 = measuredP95(publish.image_legs.zammad.recent_main_pushes, "publish/zammad previous sample");
   assert.equal(publish.p95_minutes, Math.max(defaultPublishP95, zammadP95));
-  const zammadPublishTimeout = Math.ceil(Math.max(zammadP95, priorZammadP95) * 1.25);
+  const zammadPublishTimeout = Math.max(Math.ceil(Math.max(zammadP95, priorZammadP95) * 1.25),
+    timeoutFromRunEvidence(publish.image_legs.zammad));
   assert.equal(
     release["timeout-minutes"],
     "${{ matrix.image == '" + image + "' && " + connectorTimeout +
@@ -642,6 +705,10 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   const unit = job.steps.find(step => step.name === "Run the unit suite on TypeScript 7 output");
   assert.equal(unit.if, "${{ !cancelled() && steps.compare.outputs.emit == 'different' }}");
   assert.equal(unit["working-directory"], "candidate");
+  const baseline = job.steps.find(step => step.name === "Compare the main baseline");
+  assert.equal(baseline["working-directory"], "baseline");
+  assert.match(baseline.run, /^bash "\$GITHUB_WORKSPACE\/candidate\/\.github\/actions\/ci-pnpm\/bootstrap\.sh" >\/dev\/null\nexport COREPACK_ENABLE_NETWORK=0\npnpm install --frozen-lockfile --fetch-retries=2$/mu);
+  assert.match(unit.run, /^\(\n {2}cd \.zammad-addon\n {2}bash \.\.\/\.github\/actions\/ci-pnpm\/bootstrap\.sh >\/dev\/null\n {2}COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile --fetch-retries=2\n\)$/mu);
   assert(unit.run.includes("node scripts/test-unit.mjs"));
 
   const directory = await mkdtemp(join(tmpdir(), "typescript-selection-"));
@@ -652,8 +719,12 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   git("config", "user.email", "fixture@example.invalid");
   git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const output = join(directory, "selection").replaceAll("\\", "/");
-  for (const [file, needed] of [[null, true], ["README.md", false], ["compiler.ts", true], ["pnpm-lock.yaml", true]]) {
+  for (const [file, needed] of [
+    [null, true], ["README.md", false], ["compiler.ts", true], ["pnpm-lock.yaml", true],
+    [".github/actions/ci-pnpm/bootstrap.sh", true],
+  ]) {
     if (file) {
+      await mkdir(join(directory, posix.dirname(file)), { recursive: true });
       await writeFile(join(directory, file), "fixture\n");
       git("add", "--", file);
       git("commit", "--quiet", "-m", "Change one input");
@@ -1353,7 +1424,7 @@ test("local Docker smoke stages configurator inputs from the working tree", asyn
   assert.equal(await readFile(join(context, "new source"), "utf8"), "untracked");
 });
 
-test("CI gates integration and infrastructure and runs portal integration files serially", async () => {
+test("CI gates integration and infrastructure and isolates the signed portal suites", async () => {
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const { integration, "integration-coverage": coverage, "portal-integration": portal,
     "ci-gate": gate, "dev-install-dryrun": dryrun } = jobs;
@@ -1365,6 +1436,9 @@ test("CI gates integration and infrastructure and runs portal integration files 
   assert.deepEqual(portal.needs, ["changes", "portal-browser-build"]);
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
   assert.match(portal.if, /needs\.changes\.outputs\.integration != 'false'/u);
+  assert.deepEqual(portal.strategy, { "fail-fast": false, matrix: { suite: ["tenant", "platform"] } });
+  assert.equal(portal["timeout-minutes"], 5);
+  assert.equal(portal["continue-on-error"], undefined);
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, { "fail-fast": false, matrix: { shard: [1, 2, 3, 4] } });
   assert.match(integration.services.postgres.options, /--tmpfs /u);
@@ -1384,13 +1458,28 @@ test("CI gates integration and infrastructure and runs portal integration files 
   const shardStep = jobs.checks.steps.find(step => runsFile(step.run ?? "", "scripts/hosted-ci.mjs", "unit"));
   assert(jobs.checks.steps.indexOf(devPreflightSteps[0]) < jobs.checks.steps.indexOf(shardStep));
   const dryrunFile = "scripts/dev-install/test_dryrun.py";
-  assert(portal.steps.some(step => step.if === "github.event_name != 'pull_request'" && runsFile(step.run ?? "", dryrunFile, "--container")));
+  const platformOnly = "matrix.suite == 'platform'";
+  const portalInstaller = portal.steps.find(step => step.name === "dev-install-dryrun");
+  assert(runsFile(portalInstaller?.run ?? "", dryrunFile, "--container"));
+  for (const name of ["Test disk proof and lease inputs", "dev-install-dryrun", "Test container DEV install and recovery"]) {
+    assert.equal(portal.steps.find(step => step.name === name)?.if, `${platformOnly} && github.event_name != 'pull_request'`);
+  }
+  assert.equal(portal.steps.find(step => runsFile(step.run ?? "", "tests/installer-preimage.test.mjs"))?.if, platformOnly);
   assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", dryrunFile, "--container")));
   assert.equal(dryrun.needs, "changes");
   assert.equal(dryrun.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.dev-install != 'false' }}");
-  const portalIntegration = portal.steps.find(step => step.name === "Test portal and tenant integration");
-  assert.match(portalIntegration?.run, /^node --test --test-concurrency=1 /u);
-  assert.deepEqual(portalIntegration.env, { WASALX_E2E_CONTROL_PORT: "14101", WASALX_E2E_PORTAL_PORT: "14102" });
+  const portalInstall = portal.steps.find(step => step.id === "pnpm");
+  assert.equal(portalInstall?.uses, "./.github/actions/ci-pnpm");
+  assert.equal(portalInstall.if, undefined);
+  const suiteSteps = portal.steps.filter(step => step.run?.startsWith("node --test --test-concurrency=1 "));
+  assert.deepEqual(suiteSteps.map(step => [step.if, ...words(step.run).slice(3)]), [
+    ["matrix.suite == 'tenant'", "tests/multitenant-e2e.test.mjs"],
+    [platformOnly, "tests/platform-invitation-e2e.test.mjs", "tests/portal-security-headers.test.mjs", "tests/rendered-html.test.mjs"],
+  ]);
+  for (const step of suiteSteps) {
+    assert.deepEqual(step.env, { WASALX_E2E_CONTROL_PORT: "14101", WASALX_E2E_PORTAL_PORT: "14102" });
+    assert.equal(step["continue-on-error"], undefined);
+  }
   for (const job of ["integration", "portal-integration", "integration-coverage"]) assert(gate.needs.includes(job));
   assert(gate.needs.includes("dev-install-dryrun"));
   const [gateStep] = gate.steps;
@@ -1511,10 +1600,17 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert(application.steps.indexOf(extract) < application.steps.indexOf(run));
   assert.equal(extract.if, undefined);
   assert.equal(extract["continue-on-error"], undefined);
-  const artifact = build.steps.find(step => step.uses?.startsWith("actions/upload-artifact@")).with.name;
-  for (const job of [portal, application]) {
-    assert.deepEqual(job.env, build.env);
-    assert.equal(job.steps.find(step => step.uses?.startsWith("actions/download-artifact@")).with.name, artifact);
+  const upload = build.steps.find(step => step.uses?.startsWith("actions/upload-artifact@"));
+  const chromium = jobs.storybook.steps.find(step => step.uses === "./.github/actions/ci-chromium");
+  assert.equal(upload.with.path, "portal-browser.tar.gz");
+  assert(build.steps.some(step => step.run === "tar -czf portal-browser.tar.gz dist packages/observability/dist"));
+  assert(!build.steps.some(step => step.uses === chromium.uses));
+  for (const job of [portal, application, operator]) {
+    assert.deepEqual(job.env, jobs.storybook.env);
+    assert.equal(job.steps.find(step => step.uses?.startsWith("actions/download-artifact@")).with.name, upload.with.name);
+    const restore = job.steps.findIndex(step => step.run === extract.run);
+    assert(restore >= 0, "Every portal consumer restores the build");
+    assert.deepEqual(job.steps[restore + 1], chromium);
   }
 
   const directory = await mkdtemp(join(tmpdir(), "application-selection-"));
@@ -1886,8 +1982,8 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
 
   await writeFile(join(directory, "sleep"), '#!/usr/bin/env bash\n[[ "$*" == 1 ]]\n', { mode: 0o755 });
 
-  const [base, head, reviewed, candidate, headTree, reviewedTree, blob, otherBlob] =
-    Array.from("abcdef01", char => char.repeat(40));
+  const [base, head, reviewed, candidate, headTree, reviewedTree, blob, otherBlob, queuedCandidate] =
+    Array.from("abcdef012", char => char.repeat(40));
   const repo = "example/fixture";
   const origin = "repos/" + repo;
   const policyPath = ".github/critical-paths.json";
@@ -1908,6 +2004,8 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const noGo = verdict("VERDICT: NO_GO " + reviewed);
   const file = (sha, mode = "100644") => ({ path: filename, type: "blob", mode, sha });
   const tree = (sha, entries) => ({ sha, tree: entries, truncated: false });
+  const queuedCommit = (sha, treeSha, parent = base) => ({ sha, tree: { sha: treeSha }, parents: [{ sha: parent }] });
+  const candidateEndpoint = origin + "/git/commits/" + candidate;
 
   const run = async ({
     files = [changed], comments = [[go]], current = [file(blob)], earlier = current,
@@ -1932,12 +2030,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       [commentsEndpoint]: comments,
       [origin + "/git/commits/" + head]: { sha: head, tree: { sha: headTree } },
       [origin + "/git/commits/" + reviewed]: { sha: reviewed, tree: { sha: reviewedTree } },
+      [candidateEndpoint]: queuedCommit(candidate, reviewedTree),
+      [origin + "/git/commits/" + queuedCandidate]: queuedCommit(queuedCandidate, headTree),
       [origin + "/git/trees/" + headTree + "?recursive=1"]: tree(headTree, current),
       [origin + "/git/trees/" + reviewedTree + "?recursive=1"]: tree(reviewedTree, earlier),
       "graphql:number=205": {
         data: { repository: { pullRequest: {
           headRefOid: head,
-          mergeQueueEntry: { baseCommit: { oid: base }, headCommit: { oid: staleEntry ? head : candidate } },
+          mergeQueueEntry: { baseCommit: { oid: base }, headCommit: { oid: staleEntry ? queuedCandidate : candidate } },
         } } },
       },
       ...override,
@@ -1988,7 +2088,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
   const skipTest = "self.skipTest('Native Node required')";
-  const pythonChange = (changes, tail = []) => {
+  const pythonChange = (changes, tail = [], blobResponse = {}) => {
     const lines = ["     pass", ...changes];
     const hunk = testHunk(lines, pythonTest);
     const oldCount = lines.length - hunk.additions;
@@ -2004,7 +2104,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         ...hunk, sha: blob, patch: ["@@ -2," + oldCount + " +2," + newCount + " @@", ...lines].join("\n"),
       }],
       override: {
-        [origin + "/git/blobs/" + blob]: { sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64") },
+        [origin + "/git/blobs/" + blob]: {
+          sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64"), ...blobResponse,
+        },
       },
     };
   };
@@ -2057,6 +2159,34 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["docs-only queue entry ignores earlier entries", { queue: true, files: [docs], failure: "comments" }],
     ["unresolvable queue ref", { queue: true, badRef: true, expected: /Merge-group ref/u }],
     ["stale queue entry", { queue: true, staleEntry: true, expected: /merge-group candidate/u }],
+    ["re-created queue commit with the same tree and parents", {
+      queue: true, staleEntry: true, override: { [candidateEndpoint]: queuedCommit(candidate, headTree) },
+    }],
+    ["re-created queue commit with different parents", {
+      queue: true, staleEntry: true, override: { [candidateEndpoint]: queuedCommit(candidate, headTree, reviewed) },
+      expected: /merge-group candidate/u,
+    }],
+    ["re-created queue commit without its tree", {
+      queue: true, staleEntry: true, override: { [candidateEndpoint]: { ...queuedCommit(candidate, headTree), tree: null } },
+      expected: /Could not read the tree and parents of merge-queue commit/u,
+    }],
+    ...[
+      ["data", { data: null }],
+      ["repository", { data: { repository: null } }],
+      ["pullRequest", { data: { repository: { pullRequest: null } } }],
+      ...[
+        ["mergeQueueEntry", null],
+        ["baseCommit", { baseCommit: null, headCommit: { oid: candidate } }],
+        ["headCommit", { baseCommit: { oid: base }, headCommit: null }],
+      ].map(([field, mergeQueueEntry]) => [
+        field, { data: { repository: { pullRequest: { headRefOid: head, mergeQueueEntry } } } },
+      ]),
+    ].map(([field, response]) => [
+      "queue response missing " + field, {
+        queue: true, override: { "graphql:number=205": response },
+        expected: new RegExp("PR #205 has no " + field + " object in the merge-queue response", "u"),
+      },
+    ]),
     ["queue accepts a stale REST base when the queue entry matches", { queue: true, liveBase: reviewed }],
     ["incomplete base installation fails closed", { override: { [baseDirectory]: installed.slice(0, 1) }, expected: 1 }],
     ["adding an assertion does not require review", {
@@ -2100,6 +2230,22 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ...pythonChange(["     if not node:", "         " + skipTest, "+    result = run()"]),
       failure: "comments",
     }],
+    ["unchanged Python early return and expression guards need no review", {
+      ...pythonChange([
+        "     if cached: return", "     " + skipTest + " if not node else None",
+        "     node or " + skipTest, "+    result = run()",
+      ]),
+      failure: "comments",
+    }],
+    ...[false, true].map(queue => [
+      "unchanged Python chained return guards need no review" + (queue ? " in queue" : " on PR"), {
+        ...pythonChange([
+          "     if node:", "         return", "     elif ready:",
+          "+        prepare()", "         return", "     " + skipTest,
+        ]),
+        queue, failure: "comments",
+      },
+    ]),
     ["unchanged Playwright markers and a fail method reference need no review", {
       files: [testHunk([
         " test.fixme(!ready);", " test.fail(knownIssue);", " const annotate = test.fail;", "+assert.ok(result);",
@@ -2107,6 +2253,11 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       failure: "comments",
     }],
     ...[
+      ["Python patch does not match the head blob", pythonChange(["+    result = run()"], [], {
+        content: Buffer.from("def test_fixture(self):\n    pass\n    result = other()\n").toString("base64"),
+      })],
+      ["Python blob has an unexpected encoding", pythonChange(["+    result = run()"], [], { encoding: "utf-8" })],
+      ["Python head blob does not parse", pythonChange(["+    result = ("])],
       ["removed Python assertion", pythonChange(["-    self.assertEqual(result, 1)"])],
       ["Python skipTest added", pythonChange(["+    " + skipTest])],
       ["Python skipTest reason changed", pythonChange([
@@ -2123,6 +2274,23 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ])],
       ...["raise unittest.SkipTest", "raise unittest.SkipTest('Fixture unavailable')"]
         .map(statement => [statement + " added", pythonChange(["+    " + statement])]),
+      ["Python raise of an imported SkipTest added", pythonChange([
+        "+    from unittest import SkipTest", "+    raise SkipTest",
+      ])],
+      ["Python raise of unittest.case.SkipTest added", pythonChange(["+    raise unittest.case.SkipTest"])],
+      ["Python early return before a skip removed", pythonChange([
+        "-    if node: return", "     " + skipTest,
+      ])],
+      ["Python chained return guard changed before a skip", pythonChange([
+        "     if node:", "         return", "-    elif ready:", "+    elif cached:",
+        "         return", "     " + skipTest,
+      ])],
+      ["Python ternary skip guard removed", pythonChange([
+        "-    " + skipTest + " if not node else None", "+    " + skipTest,
+      ])],
+      ["Python short-circuit skip guard removed", pythonChange([
+        "-    node or " + skipTest, "+    " + skipTest,
+      ])],
       ["Python skip guard outside the patch", pythonChange([
         "-    if not node:", "+    if ready:", "         prepare()", "         check()", "         log()",
       ], ["        " + skipTest])],
@@ -2148,11 +2316,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["changed inline skip guard", testPatch(["if (!enabled) test.skip();"], ["if (enabled) test.skip();"])],
       ...[
         "test['fixme']('case', run);",
+        "test[`fixme`]('case', run);",
         'test["fail"]("case", run);',
         "test.fail.only('case', run);",
         "testInfo.fixme();",
         "testInfo.fail();",
         "testInfo.skip();",
+        "testInfo['skip']();",
+        "test.info().skip();",
         "test.info().fail();",
         "const pending = test.fixme;",
         "const expectedFailure = test.fail;",
@@ -2394,6 +2565,34 @@ ${lint.run}`, {});
     assert.equal(execution.status, expected, `${lane}: ${execution.stderr}`);
   }
   assert.match(await readFile(summary, "utf8"), /Event workflow_dispatch ran both full unit shards/u);
+
+  await t.test("ci-gate identifies a dependency review cancelled at its time limit", () => {
+    const metadata = `
+curl() {
+  case "$*" in
+    *'https://example.invalid/repos/Example/platform/actions/runs/123/attempts/2/jobs?per_page=100')
+      echo '{"jobs":[{"id":456,"name":"dependency-review","conclusion":"cancelled"}]}' ;;
+    *'https://example.invalid/repos/Example/platform/check-runs/456/annotations')
+      echo "$REVIEW_ANNOTATIONS" ;;
+    *) return 1 ;;
+  esac
+}
+`;
+    const annotation = { annotation_level: "failure", message: "The job has exceeded the maximum execution time of 1m0s" };
+    for (const [annotations, message] of [
+      [[annotation], "::error::Dependency review was cancelled at its time limit."],
+      [[{ ...annotation, message: "The operation was canceled." }], "::error::Dependency review was cancelled."],
+    ]) {
+      const execution = runWorkflowScript(metadata + run, {
+        ...unselected, REVIEW: "cancelled", GITHUB_STEP_SUMMARY: summary,
+        GITHUB_API_URL: "https://example.invalid", GITHUB_REPOSITORY: "Example/platform",
+        GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2", REVIEW_ANNOTATIONS: JSON.stringify(annotations),
+      });
+      assert.ifError(execution.error);
+      assert.equal(execution.status, 1, execution.stderr);
+      assert.equal(execution.stdout.trim(), message);
+    }
+  });
 });
 
 test("browser jobs share the pinned Chromium archive installer and only main seeds the caches", async () => {
@@ -2401,7 +2600,7 @@ test("browser jobs share the pinned Chromium archive installer and only main see
   const path = "${{ github.workspace }}/.wrangler/ci-chromium";
   const action = "./.github/actions/ci-chromium";
   const onMiss = "steps.chromium-cache.outputs.cache-hit != 'true'";
-  for (const id of ["storybook", "portal-browser-build", "keycloak-identity"]) {
+  for (const id of ["storybook", "portal-integration", "application-e2e", "platform-operator-e2e", "keycloak-identity"]) {
     const job = jobs[id];
     const install = job.steps.find(step => step.uses === action);
     assert.equal(install.if, undefined, id);
@@ -2508,11 +2707,17 @@ test("Chromium refuses wrong checksums before extracting cached or downloaded ar
   }
 });
 
-test("main pushes only publish and seed caches", async () => {
+test("main pushes only publish, seed caches and report coverage", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
-  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache"]);
+  assert.deepEqual(pushJobs.sort(), ["publish", "seed-caches", "seed-zammad-cache", "test-coverage"]);
+  const coverage = jobs["test-coverage"];
+  assert.equal(coverage.if, mainPush);
+  assert(!jobs["ci-gate"].needs.includes("test-coverage"));
+  assert(!jobs.publish.needs?.includes("test-coverage"));
+  assert.deepEqual(coverage.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"))
+    .map(step => step.with.name), ["ui-coverage", "unit-coverage"]);
   const toolSeed = jobs["seed-zammad-cache"];
   const infraRestore = toolSeed.steps.find(step => step.id === "infra-tool-cache");
   for (const id of ["checks", "infra-validate"]) {
@@ -2618,6 +2823,13 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   assert(store?.if.includes("steps.modules.outputs.cache-hit != 'true'"));
   assert.equal(modules.with.key, "${{ steps.pnpm.outputs.dependency-key }}");
   assert(!Object.hasOwn(modules.with, "restore-keys"), "Workspace modules require an exact dependency key");
+  const cacheDir = "${{ runner.temp }}/ci-pnpm";
+  assert(modules.with.path.split("\n").includes(`${cacheDir}/lockfile-verified.jsonl`));
+  const proof = jobs.checks.steps.find(step => step.name === "Verify the offline pnpm workspace cache");
+  assert.equal(proof.if, "matrix.mode == 'lint'");
+  assert.equal(proof.run, "bash tests/ci-pnpm-offline.test.sh");
+  assert.deepEqual(proof.env, { PNPM_CACHE_DIR: cacheDir, COREPACK_ENABLE_NETWORK: "0" });
+  assert(jobs.checks.steps.indexOf(proof) > jobs.checks.steps.findIndex(step => step.id === "pnpm"));
 
   const keyStep = action.runs.steps.find(step => step.id === "pnpm");
   assert.deepEqual(keyStep.env, {
@@ -2626,7 +2838,25 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   });
   const directory = await mkdtemp(join(tmpdir(), "wasalx-cache-key-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const keyScript = 'corepack() { :; }\npnpm() { echo store; }\nnode() { echo "$NODE_VERSION"; }\n' + keyStep.run;
+  const keyScript = `
+corepack() {
+  printf 'corepack %s\\n' "$*" >> "$BOOTSTRAP_TRACE"
+}
+pnpm() {
+  printf 'pnpm %s\\n' "$*" >> "$BOOTSTRAP_TRACE"
+  if [[ -n "$STORE_FAILURE" ]]; then return "$STORE_FAILURE"; fi
+  echo /fixture-store
+}
+timeout() {
+  printf 'deadline %s %s\\n' "$1" "$2" >> "$BOOTSTRAP_TRACE"
+  shift 2
+  "$@"
+}
+export -f corepack pnpm timeout
+node() { echo "$NODE_VERSION"; }
+` + keyStep.run;
+  const trace = join(directory, "trace").replaceAll("\\", "/");
+  const fixture = { BOOTSTRAP_TRACE: trace, STORE_FAILURE: "" };
   for (const [index, platform, version, hash] of [
     [1, "Linux-X64", "v24.13.1", "hash1"],
     [2, "Linux-ARM64", "v24.13.1", "hash1"],
@@ -2635,16 +2865,46 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   ]) {
     const output = join(directory, String(index)).replaceAll("\\", "/");
     const result = runWorkflowScript(keyScript, {
-      GITHUB_OUTPUT: output, MODULES_HASH: hash, RUNNER_PLATFORM: platform, NODE_VERSION: version,
-    });
+      ...fixture, GITHUB_OUTPUT: output, MODULES_HASH: hash, RUNNER_PLATFORM: platform, NODE_VERSION: version,
+    }, repository);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal((await readFile(output, "utf8")).trim(), "store=store\n" +
+    assert.equal((await readFile(output, "utf8")).trim(), "store=/fixture-store\n" +
       `dependency-key=pnpm-modules-v1-${platform}-${version}-${hash}`);
+  }
+  await writeFile(trace, "");
+  const timedOutOutput = join(directory, "timed-out-output").replaceAll("\\", "/");
+  const timedOut = runWorkflowScript(keyScript, {
+    ...fixture, STORE_FAILURE: "124", GITHUB_OUTPUT: timedOutOutput, MODULES_HASH: "hash1",
+    RUNNER_PLATFORM: "Linux-X64", NODE_VERSION: "v24.13.1",
+  }, repository);
+  assert.equal(timedOut.status, 124, "Bootstrap must preserve the store lookup timeout status");
+  assert.match(timedOut.stderr, /::error::Could not resolve the pnpm store \(exit 124\)/u);
+  assert.deepEqual((await readFile(trace, "utf8")).trim().split(/\r?\n/u), [
+    "deadline --kill-after=2s 5s", "corepack enable",
+    "deadline --kill-after=2s 20s", "corepack install",
+    "deadline --kill-after=2s 10s", "pnpm store path --silent",
+  ]);
+  await assert.rejects(stat(timedOutOutput), { code: "ENOENT" });
+
+  if (process.env.GITHUB_ACTIONS === "true") {
+    await t.test("cold Corepack cache without network fails during manager installation", async () => {
+      const cache = join(directory, "corepack").replaceAll("\\", "/");
+      await mkdir(cache);
+      const output = join(directory, "offline-output").replaceAll("\\", "/");
+      const result = runWorkflowScript(keyStep.run, {
+        COREPACK_HOME: cache, COREPACK_ENABLE_NETWORK: "0", GITHUB_OUTPUT: output,
+        MODULES_HASH: "hash1", RUNNER_PLATFORM: "Linux-X64",
+      }, repository);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /::error::Could not install the pinned manager \(exit 1\)/u);
+      await assert.rejects(stat(output), { code: "ENOENT" });
+    });
   }
 
   const mainOnly = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
   const saveSteps = action.runs.steps.filter(step => step.uses?.startsWith("actions/cache/save@"));
   assert.equal(saveSteps.length, 3);
+  assert.equal(saveSteps.find(step => step.with.key === modules.with.key)?.with.path, modules.with.path);
   for (const step of saveSteps) {
     assert(step.if.includes(mainOnly));
     assert(step.if.includes("github.repository == 'WasalX/wasalx-platform'"));
@@ -2668,18 +2928,53 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
     "always() && inputs.task == 'build'");
 
   const commands = name => 'pnpm() { printf "%s\\n" "$*"; }\n' + action.runs.steps.find(step => step.name === name).run;
-  const install = 'rm() { echo "cleanup $*"; }\n' + commands("Install workspace dependencies");
-  for (const [hit, lines] of [
-    ["true", ["install --frozen-lockfile --offline"]],
-    ["false", ["cleanup -rf -- node_modules services/*/node_modules packages/*/node_modules",
-      "install --frozen-lockfile --fetch-retries=2"]],
-    ["", ["cleanup -rf -- node_modules services/*/node_modules packages/*/node_modules",
-      "install --frozen-lockfile --fetch-retries=2"]],
+  const installStep = action.runs.steps.find(step => step.name === "Install workspace dependencies");
+  assert.equal(installStep.env.PNPM_CACHE_DIR, cacheDir);
+  const metadata = join(directory, "metadata cache").replaceAll("\\", "/");
+  await mkdir(metadata);
+  const record = join(metadata, "lockfile-verified.jsonl").replaceAll("\\", "/");
+  const install = `set -f
+rm() {
+  printf '%s\\n' "cleanup $*"
+  if [[ "$1" == -f ]]; then command rm "$@"; fi
+}
+pnpm() {
+  printf '%s\\n' "$*"
+  if [[ "$MODULES_HIT" != true ]]; then
+    test ! -e "$PNPM_CACHE_DIR/lockfile-verified.jsonl"
+    if [[ "$WRITE_RECORD" == true ]]; then
+      printf 'fresh\\n' >"$PNPM_CACHE_DIR/lockfile-verified.jsonl"
+    fi
+  fi
+}
+` + installStep.run;
+  const offline = `install --frozen-lockfile --offline --cache-dir ${metadata}`;
+  const cold = [
+    "cleanup -rf -- node_modules services/*/node_modules packages/*/node_modules",
+    `cleanup -f -- ${record}`,
+    `install --frozen-lockfile --fetch-retries=2 --cache-dir ${metadata}`,
+  ];
+  for (const [hit, lines, expected] of [
+    ["true", [offline], "restored\n"],
+    ["false", cold, "fresh\n"],
+    ["", cold, "fresh\n"],
   ]) {
-    const result = runWorkflowScript("set -f\n" + install, { MODULES_HIT: hit });
+    await writeFile(record, "restored\n");
+    const result = runWorkflowScript(install, { MODULES_HIT: hit, PNPM_CACHE_DIR: metadata, WRITE_RECORD: "true" });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(result.stdout.trim().split(/\r?\n/u), lines);
+    assert.equal(await readFile(record, "utf8"), expected);
   }
+
+  const missing = "::error::Missing pnpm lockfile verification record for the workspace dependency cache.";
+  const unverified = runWorkflowScript(install, { MODULES_HIT: "false", PNPM_CACHE_DIR: metadata, WRITE_RECORD: "false" });
+  assert.equal(unverified.status, 1, unverified.stderr);
+  assert.deepEqual(unverified.stdout.trim().split(/\r?\n/u), [...cold, missing]);
+  await assert.rejects(stat(record), { code: "ENOENT" });
+
+  const incomplete = runWorkflowScript(install, { MODULES_HIT: "true", PNPM_CACHE_DIR: metadata, WRITE_RECORD: "false" });
+  assert.equal(incomplete.status, 1, incomplete.stderr);
+  assert.equal(incomplete.stdout.trim(), missing);
   for (const [force, exact, matched, suffix] of [
     ["true", "", "", " --force"],
     ["false", "true", "main-key", " --build"],
@@ -2692,6 +2987,44 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), `run build:services${suffix}`);
   }
+});
+
+test("pnpm fails offline when lockfile policy metadata is missing", async t => {
+  const fixture = await mkdtemp(join(tmpdir(), "wasalx-pnpm-offline-"));
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+  const { packageManager } = JSON.parse(await read("package.json"));
+  const dependency = "wasalx-offline-fixture";
+  await writeFile(join(fixture, "package.json"), JSON.stringify({
+    private: true, packageManager, dependencies: { [dependency]: "1.0.0" },
+  }));
+  await writeFile(join(fixture, "pnpm-workspace.yaml"), "minimumReleaseAge: 1440\n");
+  await writeFile(join(fixture, "pnpm-lock.yaml"), `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+  .:
+    dependencies:
+      ${dependency}:
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+  ${dependency}@1.0.0:
+    resolution: {integrity: sha512-${createHash("sha512").digest("base64")}}
+
+snapshots:
+  ${dependency}@1.0.0: {}
+`);
+  const result = runWorkflowScript(
+    "pnpm install --frozen-lockfile --offline --lockfile-only --registry=http://127.0.0.1:1 --cache-dir=./cache --store-dir=./store --fetch-retries=0",
+    { COREPACK_ENABLE_NETWORK: "0" }, fixture,
+  );
+  const output = result.stdout + result.stderr;
+  assert.equal(result.status, 1, output);
+  assert.match(output, /ERR_PNPM_NO_OFFLINE_META/u);
 });
 
 test("signing, promotion and nightly workflows use the same Cosign pin", async () => {
@@ -2771,7 +3104,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(imageBuilder.with.cleanup, false);
   assert.equal(images["continue-on-error"], undefined);
   assert.equal(prImages["continue-on-error"], undefined);
-  assert.equal(report.if, "always() && github.event_name == 'pull_request'");
+  assert.equal(report.if, "${{ !cancelled() && github.event_name == 'pull_request' }}");
   assert.equal(report.needs, "pr-images");
   assert.equal(report.steps[0].env.IMAGES, "${{ needs.pr-images.result }}");
   assert.equal(gate.steps[0].env.IMAGES, "${{ github.event_name == 'pull_request' && needs.pr-images.result || needs.images.result }}");
@@ -2969,8 +3302,18 @@ test("main alias updates report independently and use the exact successful CI at
 
   const { manifest } = parse(await read(".github/workflows/branch-image.yml")).jobs;
   const report = manifest.steps.find(step => step.id === "complete").run;
+  const attest = manifest.steps.find(step => step.id === "attest-compose");
+  const verify = manifest.steps.find(step => step.name === "Verify the DEV Compose bundle before publication");
   const bind = manifest.steps.find(step => step.name === "Bind manifest bytes to this publishing attempt");
-  const upload = manifest.steps.find(step => step.uses?.startsWith("actions/upload-artifact@"));
+  const upload = manifest.steps.find(step => step.with?.name === "images-manifest");
+  const proof = manifest.steps.find(step => step.with?.name === "dev-compose-attestation");
+  assert.deepEqual(attest.with, { "subject-path": "dev-compose.json" });
+  assert.equal(verify.env.ATTESTATION_BUNDLE, "${{ steps.attest-compose.outputs.bundle-path }}");
+  assert.match(verify.run, /verify_published_subject dev-compose\.json "\$GITHUB_SHA"/u);
+  assert(manifest.steps.indexOf(attest) < manifest.steps.indexOf(verify));
+  assert.equal(proof.with.path, "dev-compose.sigstore.json");
+  assert(manifest.steps.indexOf(verify) < manifest.steps.indexOf(proof));
+  assert(manifest.steps.indexOf(proof) < manifest.steps.indexOf(upload));
   assert.equal(upload.with.name, "images-manifest");
   assert.deepEqual(upload.with.path.trim().split("\n"), ["images-manifest.json", "images-manifest-attempt.json", "dev-compose.json"]);
   assert(manifest.steps.indexOf(bind) < manifest.steps.indexOf(upload));
@@ -3152,6 +3495,8 @@ ${detector.run}`, {
     ["pull_request", "true", "success", "success", "success", 0],
     ["pull_request", "true", "skipped", "skipped", "skipped", 1],
     ["pull_request", "", "skipped", "skipped", "skipped", 1],
+    ["pull_request", "true", "success", "failure", "success", 1],
+    ["pull_request", "true", "success", "cancelled", "success", 1],
     ["merge_group", "", "success", "success", "success", 0],
     ["merge_group", "", "failure", "success", "success", 1],
     ["merge_group", "", "success", "skipped", "success", 1],
@@ -3250,7 +3595,7 @@ test("Zammad sidebar harness guard rejects skip and error-suppression directives
   assert.throws(() => assertRequiredZammadStep({ "continue-on-error": true }), /propagate failures/u);
 });
 
-test("Zammad compatibility gates CI and reuses the same job on the nightly schedule", async () => {
+test("Zammad compatibility gates CI and reuses the same job on the nightly schedule", async t => {
   const workflow = ".github/workflows/zammad-compatibility.yml";
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const nightly = parse(await read(".github/workflows/nightly-install.yml"));
@@ -3292,15 +3637,54 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   const steps = source.steps;
   const fetch = steps.findIndex(step => /^pnpm run zammad:fetch$/mu.test(step.run ?? ""));
   const install = steps.findIndex(step => step["working-directory"] === ".zammad-addon/tests/zammad-sidebar-component"
-    && step.run === "pnpm install --frozen-lockfile");
+    && step.run === 'bash "$GITHUB_WORKSPACE/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null\n'
+      + "COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile\n");
   const harness = steps.findIndex(step => runsFile(step.run ?? "", "tests/zammad-sidebar-component-harness.test.mjs"));
   assert(fetch >= 0 && fetch < install && install < harness);
+  assertRequiredZammadStep(steps[install]);
   assertRequiredZammadStep(steps[harness]);
   const manifest = JSON.parse(await read("infra/docker/full/zammad/typecheck-upstream.json"));
   const dockerfile = (await read("infra/docker/Dockerfile.zammad")).replaceAll("\r\n", "\n");
   assert.match(manifest.revision, /^[a-f0-9]{40}$/u);
   assert(dockerfile.includes("FROM scratch AS typecheck-source\nADD https://github.com/zammad/zammad.git#"
     + manifest.revision + ":app/frontend /app/frontend/"));
+  assert.match(dockerfile, /^FROM \$\{ZAMMAD_BASE_IMAGE\} AS zammad-base$/mu);
+  assert.match(dockerfile, /^COPY --from=zammad-base \/opt\/zammad\/package\.json \/tmp\/zammad-package\.json$/mu);
+  assert.match(dockerfile, /^COPY --chown=1000:1000 --from=node-toolchain \/usr\/local\/share\/corepack \/usr\/local\/share\/corepack$/mu);
+  assert.match(dockerfile, /^ENV COREPACK_HOME=\/usr\/local\/share\/corepack COREPACK_ENABLE_NETWORK=0$/mu);
+  const bootstrap = dockerfile.match(/^RUN <<'PNPM'\n([\s\S]*?)\nPNPM$/mu)?.[1];
+  assert(bootstrap?.includes("/tmp/zammad-package.json"));
+  const script = `
+corepack() { printf '%s\\n' "$*"; }
+timeout() {
+  test "$1 $2" = '--kill-after=2s 20s'
+  shift 2
+  "$@"
+}
+pnpm() {
+  test "$COREPACK_ENABLE_NETWORK" = 0
+  printf '%s\\n' "$PNPM_VERSION"
+}
+` + bootstrap.replace("/tmp/zammad-package.json", '"$PIN_MANIFEST"');
+  const directory = await mkdtemp(join(tmpdir(), "zammad-toolchain-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const pinManifest = join(directory, "package.json").replaceAll("\\", "/");
+  const version = "11.21.0";
+  for (const packageManager of [undefined, "yarn@1.0.0", "pnpm@latest", "pnpm@11.21.0+sha512.00"]) {
+    await writeFile(pinManifest, JSON.stringify({ packageManager }));
+    const rejected = runWorkflowScript(script, { PIN_MANIFEST: pinManifest, PNPM_VERSION: version });
+    assert.equal(rejected.status, 1, rejected.stderr);
+    assert.equal(rejected.stdout, "", "Reject the upstream pin before invoking Corepack");
+    assert.match(rejected.stderr, /Zammad packageManager must pin a pnpm release/u);
+  }
+  const packageManager = `pnpm@${version}+sha512.${"a".repeat(128)}`;
+  await writeFile(pinManifest, JSON.stringify({ packageManager }));
+  for (const [reported, status] of [["11.21.1", 1], [version, 0]]) {
+    const result = runWorkflowScript(script, { PIN_MANIFEST: pinManifest, PNPM_VERSION: reported });
+    assert.equal(result.status, status, result.stderr);
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/u), ["enable", `install --global ${packageManager}`]);
+  }
+  assert.match(dockerfile, /^FROM zammad-base AS package-source$/mu);
   const typecheck = dockerfile.split(/^RUN /mu).find(run => run.includes("pnpm lint:ts"));
   assert(dockerfile.includes("COPY --chown=1000:1000 --from=typecheck-source / /tmp/typecheck-upstream/"));
   assert.match(typecheck, /prepare-zammad-typecheck\.mjs restore \/opt\/zammad \/tmp\/typecheck-upstream\.json \/tmp\/typecheck-upstream [\s\S]+rm -rf \/tmp\/typecheck-upstream[\s\S]+pnpm lint:ts[\s\S]+prepare-zammad-typecheck\.mjs remove/u);

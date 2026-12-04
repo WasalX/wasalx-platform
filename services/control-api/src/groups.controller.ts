@@ -8,6 +8,7 @@ import type { AuthenticatedRequest } from "./types.js";
 import { ZammadRoutingCatalogService } from "./zammad-routing-catalog.service.js";
 import { requireOperationKey, withOperationReceipt } from "./idempotent-operation.js";
 import { loadEffectiveTicketEvent } from "@wasalx/core/ticket-event-runtime";
+import { uuidReplayDigests } from "./uuid-replay-digests.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PRIORITIES = new Set(["low", "normal", "high"]);
@@ -219,7 +220,9 @@ export class GroupsController {
     if (typeof body.enabled !== "boolean") throw new BadRequestException("enabled is required");
     const key=requireOperationKey(idempotencyKey);
     const expectedRevision=positiveRevision(body.expectedRevision);
-    const requestSha256=operationHash({groupId:id,enabled:body.enabled,expectedRevision});
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (groupId) => operationHash({groupId,enabled:body.enabled,expectedRevision}), id,
+    );
     return this.database.withTenant(request.principal.tenantId, async (client) => withOperationReceipt(
       client,request.principal,"GROUP_BINDING_TOGGLE",key,requestSha256,String(request.id),async()=>{
       const target=(await client.query(
@@ -266,7 +269,7 @@ export class GroupsController {
         newValue: { state, revision: Number(result.revision) },
       });
       return {...result,revision:Number(result.revision)};
-    },"Idempotency key was already used for another group state change")).catch(mapGroupDesignationConflict);
+    },"Idempotency key was already used for another group state change", legacySha256)).catch(mapGroupDesignationConflict);
   }
 
   @Put(":id/binding")
@@ -275,7 +278,9 @@ export class GroupsController {
     assertUuid(id, "Group ID");
     const input = validateBinding(body, id);
     const key=requireOperationKey(idempotencyKey);
-    const requestSha256=operationHash({groupId:id,...input});
+    const [requestSha256, legacySha256] = uuidReplayDigests(
+      (groupId, ruleSetId) => operationHash({groupId,...input,ruleSetId}), id, input.ruleSetId,
+    );
     return this.database.withTenant(request.principal.tenantId, async (client) => withOperationReceipt(
       client,request.principal,"GROUP_BINDING_SAVE",key,requestSha256,String(request.id),async()=>{
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`ticket-event-config:${request.principal.tenantId}`]);
@@ -442,7 +447,7 @@ export class GroupsController {
         },
       });
       return {...result,revision:Number(result.revision)};
-    },"Idempotency key was already used for another group configuration")).catch(mapGroupDesignationConflict);
+    },"Idempotency key was already used for another group configuration", legacySha256)).catch(mapGroupDesignationConflict);
   }
 
   private async recordRevision(client:PoolClient,request:AuthenticatedRequest,bindingId:string,revision:number){
