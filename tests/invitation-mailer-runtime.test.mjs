@@ -26,6 +26,7 @@ import {
 } from "../services/invitation-mailer/dist/provider.js";
 import { InvitationMailerProcessor, nextAttempt } from "../services/invitation-mailer/dist/processor.js";
 import { invitationExpiry } from "../services/invitation-mailer/dist/repository.js";
+import { MailerSecretError } from "../services/invitation-mailer/dist/secrets.js";
 
 const tenantId = "11111111-1111-4111-8111-111111111111";
 const workerId = "22222222-2222-4222-8222-222222222222";
@@ -319,8 +320,8 @@ test("SMTP provider verifies credentials, requires exact acceptance, and fails a
     ["test-user-1318","example.home.arpa"].join("@"),
     factory,
   );
-  assert.equal(await provider.ready(), true);
-  assert.equal(await provider.ready(), true);
+  assert.deepEqual(await provider.ready(), { ready: true });
+  assert.deepEqual(await provider.ready(), { ready: true });
   assert.equal(verified, 1);
   const receipt = await provider.send({
     recipient: ["test-user-0155","example.home.arpa"].join("@"),
@@ -398,35 +399,87 @@ test("SMTP readiness coalesces failures and recovers within the rollout deadline
     () => now,
   );
 
-  assert.deepEqual(await Promise.all([provider.ready(), provider.ready(), provider.ready()]), [false, false, false]);
+  const unavailable = { ready: false, errorClass: "unknown" };
+  const ready = { ready: true };
+  assert.deepEqual(await Promise.all([provider.ready(), provider.ready(), provider.ready()]), [unavailable, unavailable, unavailable]);
   assert.equal(verified, 1);
   assert.equal(closed, 1);
 
   now += 59_999;
-  assert.equal(await provider.ready(), false);
+  assert.deepEqual(await provider.ready(), unavailable);
   assert.equal(verified, 1);
   assert.equal(closed, 1);
 
   now += 1;
-  assert.deepEqual(await Promise.all([provider.ready(), provider.ready()]), [false, false]);
+  assert.deepEqual(await Promise.all([provider.ready(), provider.ready()]), [unavailable, unavailable]);
   assert.equal(verified, 2);
   assert.equal(closed, 2);
 
   now += 59_999;
-  assert.equal(await provider.ready(), false);
+  assert.deepEqual(await provider.ready(), unavailable);
   assert.equal(verified, 2);
   assert.equal(closed, 2);
 
   now += 1;
   failVerification = false;
-  assert.deepEqual(await Promise.all([provider.ready(), provider.ready(), provider.ready()]), [true, true, true]);
+  assert.deepEqual(await Promise.all([provider.ready(), provider.ready(), provider.ready()]), [ready, ready, ready]);
   assert.equal(verified, 3);
   assert.equal(closed, 3);
 
   now += 59_999;
-  assert.equal(await provider.ready(), true);
+  assert.deepEqual(await provider.ready(), ready);
   assert.equal(verified, 3);
   assert.equal(closed, 3);
+});
+
+const smtpReadinessFailures = [
+  ["dns", { code: "EDNS" }],
+  ["timeout", { code: "ETIMEDOUT" }],
+  ["connection_refused", { code: "ESOCKET", errno: "ECONNREFUSED" }],
+  ["tls", { code: "ESOCKET", cause: { code: "CERT_HAS_EXPIRED" } }],
+  ["auth_refused", { code: "EAUTH", responseCode: 535 }],
+  ["protocol", { code: "EPROTOCOL" }],
+  ["secret_unavailable", {}, new MailerSecretError("SECRET_RESOLVER_UNAVAILABLE", true)],
+  ["secret_unavailable", {}, { apiKey: "" }],
+  ["unknown", { code: "private-sentinel" }],
+];
+
+test("SMTP readiness reports only fixed classes on verification and cached failure", async (t) => {
+  for (const [errorClass, fields, secret] of smtpReadinessFailures) {
+    const name = errorClass === "secret_unavailable"
+      ? (secret instanceof MailerSecretError ? "secret resolver failure" : "invalid provider credential")
+      : errorClass;
+    await t.test(name, async () => {
+      let now = 1_000;
+      let resolves = 0;
+      const provider = new SmtpTransactionalEmailProvider(
+        new URL("smtp://example.home.arpa:587"),
+        "secret://platform/email/provider",
+        {
+          ready: async () => true,
+          resolve: async () => {
+            resolves += 1;
+            if (secret instanceof MailerSecretError) throw secret;
+            return secret ?? { apiKey: "smtp-secret-sentinel" };
+          },
+        },
+        ["test-user-1318", "example.home.arpa"].join("@"),
+        () => ({
+          verify: async () => { throw Object.assign(new Error("private-sentinel"), fields); },
+          sendMail: async () => { throw new Error("not used"); },
+          close: () => {},
+        }),
+        () => now,
+      );
+      const fresh = await provider.ready();
+      now += 59_999;
+      const cached = await provider.ready();
+
+      assert.equal(resolves, 1);
+      const expected = { ready: false, errorClass };
+      assert.deepEqual({ fresh, cached }, { fresh: expected, cached: expected });
+    });
+  }
 });
 
 test("repository normalizes PostgreSQL invitation expiry dates", () => {
