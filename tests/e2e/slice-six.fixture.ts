@@ -92,15 +92,20 @@ export function registerSliceSixJourneys(
         const option = dialog.getByRole("option").filter({ hasText: calendar.name });
         await expect(option).toContainText(calendar.timezone);
         await option.click();
-        const saved = page.waitForResponse((response) =>
-          new URL(response.url()).pathname === bindingPath &&
-          response.request().method() === "PUT"
-        );
-        await dialog.getByRole("button", {
-          name: t("tenant.group.configuration.footer.save"),
+        const save = dialog.getByRole("button", {
+          name: t(binding.binding_state === "ACTIVE"
+            ? "tenant.group.configuration.footer.saveActivate"
+            : "tenant.group.configuration.footer.save"),
           exact: true,
-        }).click();
-        const response = await saved;
+        });
+        await expect(save).toBeEnabled();
+        const [response] = await Promise.all([
+          page.waitForResponse((result) =>
+            new URL(result.url()).pathname === bindingPath &&
+            result.request().method() === "PUT"
+          ),
+          save.click(),
+        ]);
         expect(response.ok()).toBeTruthy();
         try {
           const readback = await request.get(bindingPath);
