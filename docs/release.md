@@ -1,8 +1,10 @@
 # WasalX releases
 
-A release candidate (RC) is a `vX.Y.Z-rc.N` tag used to qualify a commit from
-`main`. A stable release is a `vX.Y.Z` tag on that commit once it meets all six
-criteria below.
+Follow the [release scope and cut rules](../DELIVERY.md#releases) and the
+[release branch rule for urgent fixes](../DELIVERY.md#hotfixes). A release
+candidate (RC) is a `vX.Y.Z-rc.N` tag on the selected `main` commit. For a fix
+allowed after the cut, qualify a new RC on `main`. A stable release is a
+`vX.Y.Z` tag on the qualified RC commit once it meets all six criteria below.
 
 1. **Published by CI.** The successful `main` push builds and inspects the
    21 catalog images from the queue-qualified commit, signs them with keyless
@@ -71,8 +73,11 @@ main SHA. RC tag runs require the publication for the commit the tag resolves to
 
 A failed pull verification or rehearsal logs the failing command, exit code,
 and a redacted reason. The diagnostics artifact keeps phase timings and
-installer control messages. Raw registry responses, credentials, and Compose
-output stay out of the artifact.
+installer control messages. Before teardown, it also records services still
+starting or unhealthy and the exit code of their last health probe, when
+available. It retains fixed probe messages and redacts free-form output.
+Raw registry responses, credentials, and Compose output stay out of the
+artifact.
 The rehearsal verifies that Docker can pull the pinned registry image before
 blocking egress, then requires a TCP rejection when Docker pulls the same
 digest again. The blocked-egress receipt records that rejection. The census

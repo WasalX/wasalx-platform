@@ -419,6 +419,35 @@ test("signed Business app chunks use only inert admission; malformed mixed envel
   }
 });
 
+test("the DEV webhook probe receives the control API's unknown-route response", async (t) => {
+  class ProbeModule {}
+  Module({
+    controllers: [WebhookIngressController],
+    providers: [
+      { provide: DatabaseService, useValue: { resolveWahaWebhookRoute: async () => null } },
+      { provide: WebhookSecretService, useValue: {} },
+      { provide: TenantDrainService, useValue: {} },
+      { provide: RoutingConnectorsConfig, useValue: {} },
+      { provide: SecretProvisioningService, useValue: {} },
+    ],
+  })(ProbeModule);
+  const app = await NestFactory.create(ProbeModule, new FastifyAdapter(), { logger: false, rawBody: true });
+  t.after(() => app.close());
+  await app.init();
+  const response = await app.inject({
+    method: "POST",
+    url: `/webhooks/waha/${"0".repeat(48)}`,
+    headers: { "content-type": "application/json" },
+    payload: "{}",
+  });
+  assert.equal(response.statusCode, 404);
+  assert.deepEqual(response.json(), {
+    statusCode: 404,
+    message: "Webhook route was not found",
+    error: "Not Found",
+  });
+});
+
 test("Meta HTTP ingress accepts signed 3 MB notifications with 200 and keeps rejection fences",async(t)=>{
   const previous=process.env.META_APP_SECRET_REFERENCE;
   const previousAppId=process.env.META_APP_ID;

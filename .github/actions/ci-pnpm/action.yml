@@ -27,13 +27,7 @@ runs:
         MODULES_HASH: ${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '**/package.json', 'patches/**', '.npmrc') }}
         RUNNER_PLATFORM: ${{ runner.os }}-${{ runner.arch }}
       run: |
-        corepack enable
-        for attempt in 1 2 3; do
-          if corepack install; then break; fi
-          test "$attempt" != 3
-          sleep "$attempt"
-        done
-        store=$(pnpm store path --silent)
+        store=$(bash .github/actions/ci-pnpm/bootstrap.sh)
         node_version=$(node --version)
         test -n "$MODULES_HASH"
         printf 'store=%s\ndependency-key=pnpm-modules-v1-%s-%s-%s\n' \
@@ -49,6 +43,7 @@ runs:
           node_modules
           services/*/node_modules
           packages/*/node_modules
+          ${{ runner.temp }}/ci-pnpm/lockfile-verified.jsonl
         key: ${{ steps.pnpm.outputs.dependency-key }}
 
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -66,13 +61,24 @@ runs:
       shell: bash
       env:
         MODULES_HIT: ${{ steps.modules.outputs.cache-hit }}
+        PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
       run: |
+        record="$PNPM_CACHE_DIR/lockfile-verified.jsonl"
+        require_record() {
+          if [[ ! -s "$record" ]]; then
+            echo "::error::Missing pnpm lockfile verification record for the workspace dependency cache."
+            exit 1
+          fi
+        }
         if [[ "$MODULES_HIT" == true ]]; then
-          time pnpm install --frozen-lockfile --offline
+          require_record
+          time pnpm install --frozen-lockfile --offline --cache-dir "$PNPM_CACHE_DIR"
         else
-          # A failed restore can leave an incomplete workspace install behind.
+          # An incomplete restore must not supply modules or a verification record.
           rm -rf -- node_modules services/*/node_modules packages/*/node_modules
-          pnpm install --frozen-lockfile --fetch-retries=2
+          rm -f -- "$record"
+          pnpm install --frozen-lockfile --fetch-retries=2 --cache-dir "$PNPM_CACHE_DIR"
+          require_record
         fi
 
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -95,6 +101,7 @@ runs:
           node_modules
           services/*/node_modules
           packages/*/node_modules
+          ${{ runner.temp }}/ci-pnpm/lockfile-verified.jsonl
         key: ${{ steps.pnpm.outputs.dependency-key }}
 
     - name: Report dependency cache hits

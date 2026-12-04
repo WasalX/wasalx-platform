@@ -5,6 +5,7 @@ import type { PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
 type OperatorCall = {
   idempotencyKey: string;
   requestSha256: string;
+  legacyRequestSha256?: string;
   operator: PlatformOperatorPrincipal;
   requestId: string;
 };
@@ -36,7 +37,7 @@ export class SupportAccessRepository implements OnModuleDestroy {
     input: OperatorCall,
   ) {
     const result = await this.requiredPool().query<{ result: unknown }>(
-      "SELECT app.operator_request_support_access($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",
+      "SELECT app.operator_request_support_access($1,$2,app.support_request_digest('REQUEST',$1,$2,$3,$10,$4),$4,$5,$6,$7,$8,$9) AS result",
       [
         tenantId,
         input.idempotencyKey,
@@ -47,6 +48,7 @@ export class SupportAccessRepository implements OnModuleDestroy {
         reason,
         durationSeconds,
         input.requestId,
+        input.legacyRequestSha256 ?? null,
       ],
     );
     return requiredRecord(result.rows[0]?.result);
@@ -70,13 +72,14 @@ export class SupportAccessRepository implements OnModuleDestroy {
 
   async cancel(id: string, input: OperatorCall) {
     const result = await this.requiredPool().query<{ result: unknown }>(
-      "SELECT app.operator_cancel_support_access($1,$2,$3,$4,$5) AS result",
+      "SELECT app.operator_cancel_support_access($1,$2,app.support_request_digest('CANCEL',$1,$2,$3,$6,$4),$4,$5) AS result",
       [
         id,
         input.idempotencyKey,
         input.requestSha256,
         input.operator.subject,
         input.requestId,
+        input.legacyRequestSha256 ?? null,
       ],
     );
     return requiredRecord(result.rows[0]?.result);
