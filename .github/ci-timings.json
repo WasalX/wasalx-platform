@@ -232,10 +232,10 @@
         "window_start": "2026-12-03T15:25:06Z",
         "window_end": "2026-12-04T15:25:06Z",
         "basis": "Run creation to ci-gate completion for successful first-attempt pull request runs completed in the window",
-        "completed_gates": 43,
-        "gate_p50_s": 1512,
-        "gate_p95_s": 6935,
-        "first_run": 47151437146,
+        "completed_gates": 47,
+        "p50_seconds": 1597,
+        "p95_seconds": 10050,
+        "first_run": 47132624689,
         "last_run": 47357601263
       },
       "pull_requests_with_images_integration_and_zammad": {
