@@ -29,7 +29,7 @@ test("Zammad compatibility lets Docker assign loopback ports", async () => {
 
 test("native expected denials reject timeout, signal and unknown process failures", async () => {
   const source = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
-  const start = source.indexOf("async function rejectedDocker("), end = source.indexOf("\nasync function availablePort()", start);
+  const start = source.indexOf("async function rejectedDocker("), end = source.indexOf("\nfunction fixtureEndpoint()", start);
   assert.ok(start >= 0 && end > start);
   const rejected = runInNewContext(source.slice(start, end) + ";rejectedDocker");
   const denied = Object.assign(new Error("rollback blocked"), { status: 1 });
