@@ -8,7 +8,7 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 
 ## Branching and merging
 
-- Split or finish a PR if it is still a draft 12 hours after its last commit.
+- Open every PR ready for review and enable auto-merge in the same step, critical PRs included: `ci-gate` holds the merge until the exact-head GO. A PR that changes workflow files opens ready and follows the manual exact-head GO rule below before auto-merge. Use a draft only for an evidence-only PR that must not merge, and split or finish any other draft within 2 hours of its last commit.
 - Open PRs from short-lived branches against trunk `main`. Merge, split, or close each PR within two days of its first push. Delete merged branches and branches with no PR after seven days without a push.
 - Workers push their own branches and open PRs under the project's agent identity. Start the PR watch in the same step as the push and act on each result in the turn it wakes. When a worker ends before the PR merges, the lead who started the worker takes over and starts the watch. Enable auto-merge when the rules below allow it.
 - Critical changes get one independent full-diff review. All other changes merge on required CI without review. The reviewer reports all findings together. Fix every finding and every other instance of the same defect in the affected scope before pushing again.
