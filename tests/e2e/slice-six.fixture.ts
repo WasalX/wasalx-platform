@@ -4,6 +4,7 @@ import { localeMetadata } from "../../lib/i18n/locales";
 import { getMessages, type MessageKey } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
+import { isWithinBusinessHours } from "../../packages/core/src/business-hours";
 
 const profilePath = "/api/settings";
 const defaultsPath = "/api/group-workspace/settings";
@@ -52,6 +53,89 @@ export function registerSliceSixJourneys(
   }
 
   if (role === "tenant_admin") {
+    test.describe("Group business hours", () => {
+      test("saved New York calendar opens at local Sunday midnight @desktop-only", async ({
+        page,
+        request,
+      }) => {
+        const initial = await request.get(bindingPath);
+        expect(initial.ok()).toBeTruthy();
+        const binding = await initial.json();
+        const calendar = {
+          id: "33",
+          name: "New York midnight support",
+          active: true,
+          timezone: "America/New_York",
+        };
+        await page.route("**/api/zammad/routing-catalogs", async (route) => {
+          const upstream = await route.fetch();
+          const catalog = await upstream.json();
+          await route.fulfill({
+            response: upstream,
+            json: { ...catalog, calendars: [...catalog.calendars, calendar] },
+          });
+        });
+
+        const beforeMidnight = new Date("2026-11-29T04:59:59.999Z");
+        await page.clock.setFixedTime(beforeMidnight);
+        await open(page, "groups");
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        await page.getByRole("button", {
+          name: t("tenant.group.configureNamed", {
+            name: binding.display_name || binding.provider_display_name,
+          }),
+          exact: true,
+        }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.locator("#group-business-hours").selectOption("ZAMMAD_CALENDAR");
+        await dialog.locator("#group-business-hours-calendar").fill(calendar.name);
+        const option = dialog.getByRole("option").filter({ hasText: calendar.name });
+        await expect(option).toContainText(calendar.timezone);
+        await option.click();
+        const saved = page.waitForResponse((response) =>
+          new URL(response.url()).pathname === bindingPath &&
+          response.request().method() === "PUT"
+        );
+        await dialog.getByRole("button", {
+          name: t("tenant.group.configuration.footer.save"),
+          exact: true,
+        }).click();
+        const response = await saved;
+        expect(response.ok()).toBeTruthy();
+        try {
+          const readback = await request.get(bindingPath);
+          expect(readback.ok()).toBeTruthy();
+          const policy = await readback.json();
+          expect(policy).toMatchObject({
+            business_hours_mode: "ZAMMAD_CALENDAR",
+            business_hours_calendar_id: calendar.id,
+          });
+          const hours = {
+            timeZone: calendar.timezone,
+            workingHours: { sun: [["00:00", "00:15"]] as const },
+            holidays: new Set<string>(),
+          };
+          const currentInstant = async () => new Date(await page.evaluate(() => Date.now()));
+          expect(isWithinBusinessHours(hours, await currentInstant())).toBe(false);
+          await page.clock.setFixedTime(new Date("2026-11-29T05:00:00.000Z"));
+          expect(isWithinBusinessHours(hours, await currentInstant())).toBe(true);
+        } finally {
+          const restore = await request.put(bindingPath, {
+            headers: { "idempotency-key": crypto.randomUUID() },
+            data: {
+              ...response.request().postDataJSON(),
+              businessHoursMode: binding.business_hours_mode,
+              businessHoursCalendarId: binding.business_hours_calendar_id,
+              afterHoursZammadGroupId: binding.after_hours_zammad_group_id ?? null,
+              afterHoursAcknowledgementTemplate: binding.after_hours_acknowledgement_template ?? null,
+              expectedRevision: (await response.json()).revision ?? 0,
+            },
+          });
+          expect(restore.ok()).toBeTruthy();
+        }
+      });
+    });
+
     test("auth errors keep the correct sign-in links and a failed language change can be retried", async ({
       page,
       request,
