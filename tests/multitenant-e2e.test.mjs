@@ -18,6 +18,8 @@ import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixt
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
+import { getMessages } from "../lib/i18n/messages/index.ts";
+import { languageTag } from "../lib/i18n/locales.ts";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
@@ -1156,6 +1158,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           await assertSignedGroupHistory({ admin, context, identity, role, write, groupId: historyGroup, actor, origin });
         }
         if (role === "tenant_owner") {
+          await assertSignedOwnerPhone(roleTest, { browser, context, identity, origin, read, write, defaults });
           return;
         }
 
@@ -1262,6 +1265,108 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
       }
     });
   }
+}
+
+async function assertSignedOwnerPhone(t, { browser, context, identity, origin, read, write, defaults }) {
+  const instant = "2026-11-28T23:30:00.000Z";
+  const openPhone = async (locale, run) => {
+    const phone = await browser.newContext({
+      locale: languageTag(locale), viewport: { width: 390, height: 844 },
+      isMobile: true, hasTouch: true, storageState: await context.storageState(),
+    });
+    try {
+      await phone.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+      const page = await phone.newPage();
+      await page.clock.setFixedTime(new Date(instant));
+      await run(page, getMessages(locale));
+    } finally {
+      await phone.close();
+    }
+  };
+
+  for (const locale of ["en", "ar"]) {
+    await t.test(`${locale} 390px: owner reads the routed inbound email`, () => openPhone(locale, async (page, copy) => {
+      // Mirrors the post-delivery native SHOW/ARTICLES contract from mailbox-admin-native.rb.
+      const team = { id: "2", name: "Synthetic customer support" };
+      const ticket = {
+        id: "42", number: "1042", title: "Synthetic inbox receiving-team proof",
+        customer: "Synthetic customer", team: team.name, team_id: team.id,
+        owner_id: "1", owner: null, updated_at: instant, closed: false, state: "open", channel: "email",
+      };
+      const body = "A request received by the selected team.";
+      const article = {
+        id: "1", body, body_complete: true, body_sha256: createHash("sha256").update(body).digest("hex"),
+        total_characters: body.length, internal: false, author: ticket.customer, sender: "Customer",
+        created_at: instant, attachments: [],
+      };
+      identity.workspace = ({ operation, input }) => {
+        switch (operation) {
+          case "CHECK":
+            return { allowed: true };
+          case "LIST":
+            return { items: !input.ticket_number || input.ticket_number === ticket.number ? [ticket] : [], next_cursor: null };
+          case "SHOW":
+            assert.equal(input.ticket_id, ticket.id);
+            return { ...ticket, teams: [team], owners: [], states: [{ id: "2", name: "open", closed: false }],
+              owner_team_id: team.id, can_update: true, can_reply: false,
+              upload_constraints: { accepted: null, maximum_file_bytes: 1024, maximum_files: 2, maximum_total_bytes: 2048 } };
+          case "ARTICLES":
+            assert.equal(input.ticket_id, ticket.id);
+            return { items: [article], next_cursor: null };
+          case "CREATE_OPTIONS":
+            return { can_create: false, groups: [], owners: [], states: [], customers: [], channels: { note: false, email: false } };
+          default:
+            assert.fail("Unexpected signed read: " + operation);
+        }
+      };
+      try {
+        await page.goto(origin + "/app?view=inbox");
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        const row = page.getByRole("button").filter({ hasText: ticket.title });
+        await expect(row).toContainText(team.name);
+        await expect(row).toContainText(copy["inbox.channel.email"]);
+        await row.click();
+        await expect(page.getByRole("heading", { name: ticket.title, exact: true })).toBeVisible();
+        await expect(page.locator("#inbox-team")).toHaveValue(team.id);
+        await expect(page.getByText(body, { exact: true })).toBeVisible();
+      } finally {
+        identity.workspace = undefined;
+      }
+    }));
+  }
+
+  await t.test("ar 390px: owner sees a signed stale settings write rejected", () => openPhone("ar", async (page, copy) => {
+    const before = await read(defaults);
+    await page.goto(origin + "/app?view=settings");
+    await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    await page.getByRole("tab", { name: copy["tenant.settings.sections.groupHistory"], exact: true }).click();
+    const panel = page.getByRole("tabpanel");
+    const retention = panel.locator("#group-history-default-retention");
+    await expect(retention).toHaveValue(String(before.group_history_default_retention_days));
+    const draftDays = before.group_history_default_retention_days === 44 ? 46 : 44;
+    const savedDays = before.group_history_default_retention_days === 45 ? 47 : 45;
+    await retention.fill(String(draftDays));
+
+    const accepted = await write("PUT", defaults, {
+      enabled: before.group_workspace_enabled, visibility: before.group_history_default_visibility,
+      retentionDays: savedDays, expectedVersion: before.version,
+    });
+    assert.equal(accepted.status(), 200);
+    const save = page.waitForResponse(response =>
+      new URL(response.url()).pathname === defaults && response.request().method() === "PUT");
+    await panel.getByRole("button", { name: copy["tenant.settings.actions.save"], exact: true }).click();
+    const stale = await save;
+    assert.equal(stale.status(), 409);
+    assert.equal(stale.request().postDataJSON().expectedVersion, before.version);
+    assert.match((await stale.json()).error, /settings changed/u);
+    await expect(panel.getByRole("alert")).toContainText(copy["common.errors.conflict"]);
+    await expect(retention).toHaveValue(String(draftDays));
+    await expect(panel.getByText(copy["tenant.settings.groupHistory.saved"], { exact: true })).toHaveCount(0);
+    assert.deepEqual(await read(defaults), {
+      ...before, version: before.version + 1, group_history_default_retention_days: savedDays,
+    });
+  }));
 }
 
 async function assertSignedGroupHistory({ admin, context, identity, role, write, groupId, actor, origin }) {
