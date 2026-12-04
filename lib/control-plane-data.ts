@@ -857,6 +857,11 @@ export async function decideSupportAccess(
   );
 }
 
+function decodeCsv(bytes: ArrayBuffer | Uint8Array, fatal = false) {
+  // Keep the API's leading BOM as part of the downloaded CSV.
+  return new TextDecoder("utf-8", { ignoreBOM: true, fatal }).decode(bytes);
+}
+
 export async function exportAuditCsv(input: {
   from: string;
   to: string;
@@ -884,7 +889,7 @@ export async function exportAuditCsv(input: {
   if (!response.ok) {
     throw new ControlPlaneError("Audit export failed", response.status);
   }
-  const body = await response.text();
+  const body = decodeCsv(await response.arrayBuffer());
   return {
     body,
     filename: auditFilename(response.headers.get("content-disposition"), input),
@@ -915,8 +920,7 @@ export async function exportMetaCostCsv(query: string, statements=false) {
   if(!response.ok)throw new ControlPlaneError("Cost export could not be completed; try a shorter period",response.status);
   if(!(response.headers.get("content-type")??"").startsWith("text/csv"))throw new Error("Cost export is unavailable");
   // The API rejects incomplete or over-10 MiB exports before returning bytes.
-  const body=new TextDecoder("utf-8",{fatal:true}).decode(await readBoundedBody(response,10*1024*1024,15_000));
-  return body;
+  return decodeCsv(await readBoundedBody(response,10*1024*1024,15_000), true);
 }
 
 export async function inviteTeamMember(input: Record<string, unknown>, idempotencyKey: string) {
