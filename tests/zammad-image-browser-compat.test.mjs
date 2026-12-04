@@ -29,6 +29,7 @@ const fixturePort = Number(process.env.WASALX_ZAMMAD_FIXTURE_PORT ?? 0);
 if (!Number.isSafeInteger(fixturePort) || fixturePort < 0 || fixturePort > 65_535) throw new Error("WASALX_ZAMMAD_FIXTURE_PORT is invalid");
 const runnerContainer = process.env.WASALX_ZAMMAD_RUNNER_CONTAINER;
 if (runnerContainer && !/^[a-z0-9][a-z0-9_.-]{1,127}$/iu.test(runnerContainer)) throw new Error("WASALX_ZAMMAD_RUNNER_CONTAINER is invalid");
+const zammadNetworkAuthority = "zammad-nginx:8080";
 
 const groupId = "12000000-0000-4000-8000-000000000001";
 const existingMessageId = "13000000-0000-4000-8000-000000000001";
@@ -189,15 +190,6 @@ async function rejectedDocker(command) {
   throw new Error("Docker command unexpectedly succeeded");
 }
 
-async function availablePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
-  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  return address.port;
-}
-
 function fixtureEndpoint() {
   if (runnerContainer || process.platform !== "linux") {
     return { listenHost: "0.0.0.0", gateway: "host-gateway" };
@@ -214,7 +206,7 @@ function fixtureEndpoint() {
   return { listenHost: "0.0.0.0", gateway };
 }
 
-function compose(port, fixturePort, fixtureGateway, predecessorPackagePath, rollbackPackagePath) {
+function compose(fixturePort, fixtureGateway, predecessorPackagePath, rollbackPackagePath) {
   const fixtureHost = runnerContainer ? "wasalx-fixture" : "host.docker.internal";
   return `
 x-environment: &environment
@@ -228,7 +220,7 @@ x-environment: &environment
   REDIS_URL: redis://zammad-redis:6379
   ELASTICSEARCH_ENABLED: "false"
   ZAMMAD_HTTP_TYPE: http
-  ZAMMAD_FQDN: ${runnerContainer ? "zammad-nginx:8080" : `127.0.0.1:${port}`}
+  ZAMMAD_FQDN: ${zammadNetworkAuthority}
   NGINX_PORT: "8080"
   TZ: UTC
   WASALX_CONTROL_URL: http://${fixtureHost}:${fixturePort}
@@ -345,7 +337,7 @@ services:
     ${composeCap(resourceCaps["zammad-nginx"]) }
     command: [zammad-nginx]
     environment: *ready-environment
-    ports: ["127.0.0.1:${port}:8080"]
+    ports: ["127.0.0.1::8080"]
     volumes:
       - zammad-storage:/opt/zammad/storage
       - zammad-backup:/var/tmp/zammad
@@ -678,7 +670,6 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       } catch { /* A diagnostic must never replace the journey result. */ }
     }
   };
-  const port = await availablePort();
   const fixtureEndpointAddress = fixtureEndpoint();
   let browser;
   let fixture;
@@ -881,9 +872,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const predecessorPackagePath = join(directory, predecessorArtifact.path.split("/").at(-1));
     const rollbackPackagePath = join(directory, rollbackArtifact.path.split("/").at(-1));
     const mailboxFixture = await prepareMailboxFixture(directory, { image: mailboxImage });
-    const composeDocument = parseYaml(compose(port, fixtureAddress.port, fixtureEndpointAddress.gateway, predecessorPackagePath, rollbackPackagePath), { merge: true });
-    const platformDbPort = runnerContainer ? 5432 : await availablePort();
-    if (!runnerContainer) composeDocument.services["zammad-postgresql"].ports = [`127.0.0.1:${platformDbPort}:5432`];
+    const composeDocument = parseYaml(compose(fixtureAddress.port, fixtureEndpointAddress.gateway, predecessorPackagePath, rollbackPackagePath), { merge: true });
+    if (!runnerContainer) composeDocument.services["zammad-postgresql"].ports = ["127.0.0.1::5432"];
     composeDocument.services["mailbox-tls-fixture"] = mailboxFixture.service;
     composeDocument.networks = { default: {}, ...composeDocument.networks, ...mailboxFixture.networks };
     const nativeService = composeDocument.services["zammad-package"];
@@ -897,6 +887,12 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
     const runStep = (step, timeout, ...args) =>
       withStepDiagnostics(step, timeout, secrets, () => runCompose(directory, project, args, timeout));
+    const publishedAddress = async (service, targetPort) => {
+      const address = await runStep(`Read the ${service} published port`, 20_000, "port", service, String(targetPort));
+      const port = Number(/^127\.0\.0\.1:(\d{1,5})$/u.exec(address)?.[1]);
+      assert.ok(port >= 1 && port <= 65_535, `Missing loopback port for ${service}:${targetPort}`);
+      return address;
+    };
     const runRuntimeStep = (step, timeout, ...args) =>
       withStepDiagnostics(step, timeout, secrets, () => runRuntimeContainer(directory, project, args, timeout));
     const installPackage = (step, ...args) => runRuntimeStep(step, 120_000, ...args, "wasalx-package-install");
@@ -1181,6 +1177,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       throw error;
     }
 
+    const zammadAuthority = runnerContainer ? zammadNetworkAuthority : await publishedAddress("zammad-nginx", 8080);
+    const zammadOrigin = `http://${zammadAuthority}`;
     const membershipIntegration = (await readFile(join(process.cwd(), "tests/zammad-membership-integration.rb"))).toString("base64");
     const membershipIntegrationProof = await runStep("Verify Rails membership integration", 120_000, "exec", "-T", "zammad-railsserver", ...railsIntegrationRunner,
       `require 'base64'; eval(Base64.decode64('${membershipIntegration}'), TOPLEVEL_BINDING, 'membership-integration.rb')`);
@@ -1212,6 +1210,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const seed = await runStep("Seed the browser fixture", 120_000, "exec", "-T", "zammad-railsserver", ...railsIntegrationRunner, `
       require 'json'
       require 'digest'
+      # Bootstrap runs before Nginx has a host port. Use the runner's authority for the HTTP checks.
+      raise 'Bootstrap did not set the in-network Zammad authority' unless Setting.get('fqdn') == '${zammadNetworkAuthority}'
+      Setting.set('fqdn', '${zammadAuthority}') unless '${zammadAuthority}' == '${zammadNetworkAuthority}'
       original_fqdn = Setting.get('fqdn')
       begin
         { '127.0.0.1:8081' => '127.0.0.1', 'mail.example.com' => 'mail.example.com', '[::1]:8081' => '[IPv6:::1]' }.each do |authority, expected|
@@ -1457,7 +1458,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.equal(seeded.staged_present, true);
     assert.equal(seeded.stale_present, false);
     assert.equal(seeded.cleanup_scheduler_active, true);
-    assert.equal(seeded.fqdn, runnerContainer ? "zammad-nginx:8080" : `127.0.0.1:${port}`);
+    assert.equal(seeded.fqdn, zammadAuthority);
     assert.equal(seeded.http_type, "http");
     assert.deepEqual(seeded.client_routing_round_trip, {
       wasalx_client_routing_version_id: "52000000-0000-4000-8000-000000000001",
@@ -1502,7 +1503,6 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.equal(seeded.outside_routing_jobs, 0);
     assert.ok(seeded.service_permissions.includes("admin.system"));
     assert.ok(!seeded.service_permissions.includes("admin"));
-    const zammadOrigin = runnerContainer ? "http://zammad-nginx:8080" : `http://127.0.0.1:${port}`;
     const stagedUrl = `${zammadOrigin}/api/v1/wasalx/group_workspace/uploads/${stagedUploadId}/${seeded.staged_store_id}`;
     const serviceHeaders = { Authorization: `Token token=${serviceToken}` };
     const restrictedResponse = await fetch(stagedUrl, { headers: { Authorization: `Token token=${restrictedToken}` } });
@@ -2281,9 +2281,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const templateArticle = 'Direct template request';
     await runStep("Create the ticket template fixture database", 60_000,
       "exec", "-T", "zammad-postgresql", "createdb", "-U", "zammad", "wasalx_ticket_templates");
-    const platformDbHost = runnerContainer ? "zammad-postgresql" : "127.0.0.1";
+    const platformDbAuthority = runnerContainer ? "zammad-postgresql:5432" : await publishedAddress("zammad-postgresql", 5432);
     templateRuntime = await startTicketTemplateFixture(t, {
-      adminUrl: `postgresql://zammad:zammad-compat-db@${platformDbHost}:${platformDbPort}/wasalx_ticket_templates`,
+      adminUrl: `postgresql://zammad:zammad-compat-db@${platformDbAuthority}/wasalx_ticket_templates`,
       directory, tenantId, instanceId, connectionId, recipient: templateRecipient, zammadOrigin, serviceToken, signingSecret,
     });
     templateWindowExpiry = templateRuntime.expiresAt.toISOString();

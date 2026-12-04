@@ -82,6 +82,14 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await seed(resources.admin);
 
     resources.identity = await IdentityServer.start();
+    await t.test("identity fixture returns a generic error when its handler fails", async (t) => {
+      t.mock.method(resources.identity, "handle", async () => {
+        throw new Error("Synthetic identity fixture failure");
+      });
+      const response = await fetch(`${resources.identity.origin}/health`);
+      assert.equal(response.status, 500);
+      assert.equal(await response.text(), "Internal Server Error");
+    });
     resources.meta = await startSliceSixMetaProvider();
     const controlPort = process.env.WASALX_E2E_CONTROL_PORT ?? await freePort();
     const portalPort = process.env.WASALX_E2E_PORTAL_PORT ?? await freePort();
@@ -373,6 +381,8 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
           if (locale === "en") {
             await assertConnectionLifecycleRace(admin, context, origin);
             await assertConnectionPagination(admin, context, origin);
+          } else {
+            await readPagedConnection(context, origin, locale);
           }
           continue;
         }
@@ -1541,16 +1551,37 @@ async function assertConnectionPagination(admin, context, origin) {
            statement_timestamp()-interval '1 day'
       FROM generate_series(1,201) AS sequence(n)
   `, [tenantB]));
+  await readPagedConnection(context, origin, "en");
+}
+
+async function readPagedConnection(context, origin, locale) {
+  const copy = getMessages(locale);
+  const finalConnectionId = "23000000-0000-4000-8000-000000000001";
+  const finalConnectionName = "Paged connection 1";
   const page = await context.newPage();
   try {
     await page.goto(`${origin}/app?view=connections`);
-    const catalog = page.getByRole("region", { name: "Messaging connections" }).getByRole("table");
-    await catalog.getByText("Paged connection 1", { exact: true }).waitFor();
+    await expect(page.locator("html")).toHaveAttribute("lang", locale);
+    const catalog = page.getByRole("region", { name: copy["tenant.connections.messagingTitle"], exact: true }).getByRole("table");
+    await catalog.getByText(finalConnectionName, { exact: true }).waitFor();
     const names = await catalog.locator("tbody td:first-child b > bdi").allTextContents();
     assert.deepEqual(names, [
       "BETA-ONLY-CONNECTION",
       ...Array.from({ length: 201 }, (_, index) => `Paged connection ${201 - index}`),
     ]);
+
+    const row = catalog.getByRole("row").filter({ has: page.getByText(finalConnectionName, { exact: true }) });
+    await row.getByRole("button", {
+      name: copy["tenant.connections.viewNamed"].replace("{name}", finalConnectionName),
+      exact: true,
+    }).click();
+    await page.waitForURL(`**/app?view=connections&connection=${finalConnectionId}`);
+    const dialog = page.getByRole("dialog", { name: copy["tenant.connection.detailsLabel"], exact: true });
+    await expect(dialog.getByRole("heading", { name: finalConnectionName, exact: true })).toBeVisible();
+    const readback = await context.request.get(`${origin}/api/connections/${finalConnectionId}`);
+    assert.equal(readback.status(), 200);
+    const { id, name, state } = await readback.json();
+    assert.deepEqual({ id, name, state }, { id: finalConnectionId, name: finalConnectionName, state: "PAUSED" });
   } finally {
     await page.close();
   }
@@ -1941,7 +1972,9 @@ class IdentityServer {
     const jwk = { ...(await exportJWK(publicKey)), alg: "RS256", kid: "multitenant-test", use: "sig" };
     let instance;
     const server = createServer((request, response) => instance.handle(request, response).catch((error) => {
-      response.writeHead(500, { "content-type": "text/plain" }); response.end(String(error));
+      console.error("Identity fixture request failed", error?.name);
+      response.writeHead(500, { "content-type": "text/plain" });
+      response.end("Internal Server Error");
     }));
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
