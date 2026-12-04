@@ -11,6 +11,7 @@ import { collectFile, collectionFiles, inventory, isTestFile, shardFiles } from 
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
+import { MAILBOX_FIXTURE_NODE_IMAGE } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
 import { reportTimingsWithQuarantine, validateQuarantine } from "../scripts/hosted-ci-timing-reporter.mjs";
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
 import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
@@ -1133,6 +1134,11 @@ gh() {
     }
     assert.deepEqual((await readFile(join(directory, "lookups"), "utf8")).trim().split(/\r?\n/u), lookups);
   }
+});
+
+test("the mailbox mirror and local TLS fixture use the same upstream Node pin", async () => {
+  const full = parse(await read("compose.full.yaml"), { logLevel: "silent" });
+  assert.equal(full["x-ci-fixture-mirrors"]["zammad-mailbox"].source, "docker.io/library/" + MAILBOX_FIXTURE_NODE_IMAGE);
 });
 
 test("object-storage mirrors publish only on main and qualify through read-only CI", async () => {
