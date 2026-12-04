@@ -37,6 +37,13 @@ if kind=='timeout':
     if args[:2]==['--kill-after=2s','25m']:
         (root/'payload-timeout').write_text(json.dumps(args))
         if mode.startswith('timeout-'): args[1]='0.5s'
+    if mode=='cancel-expired-cleanup' and args[:1]==['--signal=KILL']:
+        with (root/'calls').open('a') as log: log.write(json.dumps([kind,*args])+'\\n')
+        if args[3:4]==['inspect']: (root/'cleanup-uptime').write_text('101.750 0\\n')
+        if args[3:4]==['rm']:
+            # GNU timeout reports 128 + SIGKILL when the budget expires.
+            sys.exit(128 + signal.SIGKILL)
+        os.execvp(args[2], args[2:])
     os.execv(os.environ['REAL_TIMEOUT'], [os.environ['REAL_TIMEOUT'],*args])
 with (root/'calls').open('a') as log: log.write(json.dumps([kind,*args])+'\\n')
 if kind=='python3':
@@ -100,9 +107,6 @@ elif args[0]=='rm':
         gate=int(os.environ['CLEANUP_GATE_FD'])
         os.write(gate, b'R')
         if os.read(gate, 1)!=b'G': sys.exit(1)
-    if mode=='cancel-slow-cleanup':
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        time.sleep(30)
     if mode in ('cleanup','timeout-cleanup'): sys.exit(1)
     (root/'container').unlink()
 elif args[0]=='ps':
@@ -143,6 +147,20 @@ class PostgresLifecycle(unittest.TestCase):
             # Exercise the actual exec Bash step PID, not a self-signalling child.
             test_bash = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "/usr/bin/bash"
             env["WASALX_TEST_BASH"] = test_bash
+            if mode == "cancel-expired-cleanup":
+                (root / "cleanup-uptime").write_text("100.000 0\n")
+                # Supply fixture uptime to Bash's clock reader.
+                bash_env = root / "bash-env"
+                bash_env.write_text(
+                    'read() {\n'
+                    '  if [[ "$*" == "-r uptime _" ]]; then\n'
+                    '    builtin read "$@" < "$FIXTURE/cleanup-uptime"\n'
+                    '  else\n'
+                    '    builtin read "$@"\n'
+                    '  fi\n'
+                    '}\n'
+                )
+                env["BASH_ENV"] = str(bash_env)
             runtime = ROOT / "scripts/release/ci-postgres-runtime.sh"
             command = [test_bash, "--noprofile", "--norc", "-c", 'exec "$WASALX_TEST_BASH" "$@"', "wasalx-postgres-test",
                        str(runtime), "node", "fixture-release-evidence.mjs",
@@ -193,7 +211,6 @@ class PostgresLifecycle(unittest.TestCase):
                     self.assertRegex(pid_line, r"\A[1-9][0-9]*\n\Z", f"{mode}: readiness must contain one complete PID line")
                     child_pid = int(pid_line)
                     os.kill(child_pid, 0)
-                    started = time.monotonic()
                     os.kill(process.pid, external_signal)
                     release = None
                     if gate is not None:
@@ -206,7 +223,6 @@ class PostgresLifecycle(unittest.TestCase):
                             f"{mode}: SIG{signal_name} runtime exit watchdog expired "
                             f"after {watchdog_seconds:g}s"
                         )
-                    cancel_seconds = time.monotonic() - started
                     if release is not None:
                         release.result()
                 finally:
@@ -231,7 +247,6 @@ class PostgresLifecycle(unittest.TestCase):
                     process.stdout.close()
                     process.stderr.close()
                 result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
-                result.cancel_seconds = cancel_seconds
                 result.child_remaining = child_remaining
             self.assertEqual((root / "foreign-container").read_text(), "another-job")
             self.assertEqual(list(root.glob("wasalx-ci-postgres.*")), [], "owned scratch must settle")
@@ -340,8 +355,16 @@ class PostgresLifecycle(unittest.TestCase):
         self.assertIn(["docker", "rm", "--force", ID], calls)
 
     def test_external_cancel_cleanup_deadline_is_bounded_and_unknown_fails(self):
-        result, calls = self.run_fixture("cancel-slow-cleanup", external_signal=signal.SIGTERM)
-        self.assertLess(result.cancel_seconds, 2.5)
+        result, calls = self.run_fixture("cancel-expired-cleanup", external_signal=signal.SIGTERM)
+        cleanup_calls = [call for call in calls if call[0] == "timeout"]
+        self.assertEqual(
+            [call[:5] for call in cleanup_calls],
+            [
+                ["timeout", "--signal=KILL", "2.000s", "docker", "inspect"],
+                ["timeout", "--signal=KILL", "0.250s", "docker", "rm"],
+            ],
+        )
+        self.assertEqual(cleanup_calls[1][5:], ["--force", ID])
         self.assertEqual(result.returncode, 1)
         self.assertIn("cleanup unverified", result.stderr)
         self.assertTrue(result.container_remaining)
