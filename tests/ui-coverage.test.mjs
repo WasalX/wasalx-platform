@@ -84,9 +84,22 @@ test("UI control inventory follows pages, layouts and shared components and coun
     }`,
     "app/(tenant)/items/[id]/page.tsx": `
       import { Editor as ItemEditor } from "@/app/components";
-      export default function Item() { return <ItemEditor />; }
+      import { lazy } from "react";
+      const Review = lazy(async () => ({ default: (await import("@/app/components/Review")).Review }));
+      const Publish = lazy(() => import("@/app/components/Review").then(module => ({ default: module.Publish })));
+      const History = lazy(async () => {
+        const { History: loaded } = await import("@/app/components/Review");
+        return { default: loaded };
+      });
+      export default function Item() { return <><ItemEditor /><Review /><Publish /><History /></>; }
     `,
     "app/components/index.ts": `export { Editor } from "./Editor";`,
+    "app/components/Review.tsx": `
+      export function Review() { return <button>Review</button>; }
+      export function Publish() { return <button>Publish</button>; }
+      export function History() { return <button>Show history</button>; }
+      export function UnusedReview() { return <button>Unused review</button>; }
+    `,
     "app/components/Editor.tsx": `
       import Link from "next/link";
       export function Editor() {
@@ -144,6 +157,7 @@ test("UI control inventory follows pages, layouts and shared components and coun
         test.skip(role !== "owner");
         await page.goto("/items/sample?view=edit");
         await edit(page);
+        await page.getByRole("button", { name: "Review", exact: true }).click();
         await page.locator("input[name='itemTitle']").fill("sample");
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await page.getByRole("button", { name: "Duplicate", exact: true }).first().click();
@@ -189,14 +203,14 @@ test("UI control inventory follows pages, layouts and shared components and coun
 
   const item = "/items/[id]";
   const entries = controls.get(item);
-  assert.equal(entries.length, 11);
+  assert.equal(entries.length, 14);
   assert.deepEqual(entries.map(({ tag }) => tag).sort(), [
-    "a", "a", "button", "button", "button", "button", "div",
-    "input", "select", "summary", "textarea",
+    "a", "a", "button", "button", "button", "button", "button", "button",
+    "button", "div", "input", "select", "summary", "textarea",
   ]);
   assert.equal(controls.get("/").length, 2);
   assert.equal(controls.get("/platform").length, 2);
-  assert(!entries.some(({ name }) => name.includes("Unused") || name.includes("Hidden button")));
+  assert(!entries.some(({ name }) => name.includes("Unused") || name.includes("Unused review") || name.includes("Hidden button")));
 
   const controlNames = (role, viewport) => {
     const { coveredControls } = rows.find((row) => row.role === role && row.viewport === viewport);
@@ -205,7 +219,7 @@ test("UI control inventory follows pages, layouts and shared components and coun
       .map(({ name }) => `${route} ${name[0]}`)).sort();
   };
   assert.deepEqual(controlNames("owner", "desktop"), [
-    item + " Operations", item + " Routing mode", item + " Save", item + " Title", "/platform Save",
+    item + " Operations", item + " Review", item + " Routing mode", item + " Save", item + " Title", "/platform Save",
   ]);
   assert.deepEqual(controlNames("owner", "phone"), [item + " Save"]);
   assert.deepEqual(controlNames("agent", "desktop"), []);

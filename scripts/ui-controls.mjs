@@ -61,7 +61,7 @@ function moduleProgram(files, read) {
     paths: config?.compilerOptions?.paths,
   };
   const readFile = (file) => sources.has(file) ? read(file.slice(1)) : undefined;
-  return ts.createProgram([...sources], options, {
+  const host = {
     ...ts.createCompilerHost(options),
     getCurrentDirectory: () => "/",
     getSourceFile: (file, version) => sources.has(file)
@@ -71,7 +71,38 @@ function moduleProgram(files, read) {
     fileExists: (file) => sources.has(file),
     realpath: (file) => file,
     readFile,
-  });
+  };
+  const program = ts.createProgram([...sources], options, host);
+  const cache = ts.createModuleResolutionCache("/", host.getCanonicalFileName, options);
+  function importedSource(call) {
+    const specifier = call.arguments[0];
+    if (!specifier || !ts.isStringLiteralLike(specifier)) return;
+    const { resolvedModule } = ts.resolveModuleName(specifier.text, call.getSourceFile().fileName, options, host, cache);
+    if (resolvedModule) return program.getSourceFile(resolvedModule.resolvedFileName);
+  }
+  return { program, importedSource };
+}
+
+function selectedExports(importCall) {
+  let target = importCall;
+  while (ts.isAwaitExpression(target.parent) || ts.isParenthesizedExpression(target.parent)) target = target.parent;
+  const parent = target.parent;
+  if (ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)) {
+    return parent.name.elements.map(({ propertyName, name }) => (propertyName ?? name).getText());
+  }
+  if (!ts.isPropertyAccessExpression(parent)) return ["default"];
+  if (parent.name.text !== "then") return [parent.name.text];
+  const callback = parent.parent.arguments?.[0];
+  const parameter = callback?.parameters?.[0]?.name;
+  if (!parameter || !callback.body) return [];
+  const exports = new Set();
+  function visit(node) {
+    if (ts.isPropertyAccessExpression(node) && node.expression.getText() === parameter.getText())
+      exports.add(node.name.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(callback.body);
+  return [...exports];
 }
 
 function liveTag(node, checker) {
@@ -171,7 +202,7 @@ function storyId(part) {
 }
 
 export function controlInventory({ files, read, pageRoute, messages }) {
-  const program = moduleProgram(files, read);
+  const { program, importedSource } = moduleProgram(files, read);
   const checker = program.getTypeChecker();
   const labels = new Map();
   const declared = new Map();
@@ -204,6 +235,16 @@ export function controlInventory({ files, read, pageRoute, messages }) {
         }
         for (const declaration of declarations(checker.getSymbolAtLocation(opening(node).tagName)))
           visit(declaration);
+      }
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const source = importedSource(node);
+        const symbol = source && checker.getSymbolAtLocation(source);
+        if (symbol) {
+          const names = selectedExports(node);
+          for (const entry of checker.getExportsOfModule(symbol)) {
+            if (names.includes(entry.name)) for (const declaration of declarations(entry)) visit(declaration);
+          }
+        }
       }
       if (ts.isCallExpression(node) || ts.isJsxExpression(node)) {
         const target = node.expression;
