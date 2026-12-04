@@ -2502,6 +2502,34 @@ ${lint.run}`, {});
     assert.equal(execution.status, expected, `${lane}: ${execution.stderr}`);
   }
   assert.match(await readFile(summary, "utf8"), /Event workflow_dispatch ran both full unit shards/u);
+
+  await t.test("ci-gate identifies a dependency review cancelled at its time limit", () => {
+    const metadata = `
+curl() {
+  case "$*" in
+    *'https://example.invalid/repos/Example/platform/actions/runs/123/attempts/2/jobs?per_page=100')
+      echo '{"jobs":[{"id":456,"name":"dependency-review","conclusion":"cancelled"}]}' ;;
+    *'https://example.invalid/repos/Example/platform/check-runs/456/annotations')
+      echo "$REVIEW_ANNOTATIONS" ;;
+    *) return 1 ;;
+  esac
+}
+`;
+    const annotation = { annotation_level: "failure", message: "The job has exceeded the maximum execution time of 1m0s" };
+    for (const [annotations, message] of [
+      [[annotation], "::error::Dependency review was cancelled at its time limit."],
+      [[{ ...annotation, message: "The operation was canceled." }], "::error::Dependency review was cancelled."],
+    ]) {
+      const execution = runWorkflowScript(metadata + run, {
+        ...unselected, REVIEW: "cancelled", GITHUB_STEP_SUMMARY: summary,
+        GITHUB_API_URL: "https://example.invalid", GITHUB_REPOSITORY: "Example/platform",
+        GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2", REVIEW_ANNOTATIONS: JSON.stringify(annotations),
+      });
+      assert.ifError(execution.error);
+      assert.equal(execution.status, 1, execution.stderr);
+      assert.equal(execution.stdout.trim(), message);
+    }
+  });
 });
 
 test("browser jobs share the pinned Chromium archive installer and only main seeds the caches", async () => {
