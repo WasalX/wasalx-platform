@@ -81,6 +81,14 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await seed(resources.admin);
 
     resources.identity = await IdentityServer.start();
+    await t.test("identity fixture returns a generic error when its handler fails", async (t) => {
+      t.mock.method(resources.identity, "handle", async () => {
+        throw new Error("Synthetic identity fixture failure");
+      });
+      const response = await fetch(`${resources.identity.origin}/health`);
+      assert.equal(response.status, 500);
+      assert.equal(await response.text(), "Internal Server Error");
+    });
     resources.meta = await startSliceSixMetaProvider();
     const controlPort = process.env.WASALX_E2E_CONTROL_PORT ?? await freePort();
     const portalPort = process.env.WASALX_E2E_PORTAL_PORT ?? await freePort();
@@ -1940,7 +1948,9 @@ class IdentityServer {
     const jwk = { ...(await exportJWK(publicKey)), alg: "RS256", kid: "multitenant-test", use: "sig" };
     let instance;
     const server = createServer((request, response) => instance.handle(request, response).catch((error) => {
-      response.writeHead(500, { "content-type": "text/plain" }); response.end(String(error));
+      console.error("Identity fixture request failed", error?.name);
+      response.writeHead(500, { "content-type": "text/plain" });
+      response.end("Internal Server Error");
     }));
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
