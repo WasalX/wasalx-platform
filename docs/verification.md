@@ -12,6 +12,8 @@ The runner builds and starts the portal with synthetic fixtures and drives the f
 
 These results are simulated-provider evidence. For a change, verify the affected journey and its outcome in the running app. For a fix, record the failing case before the change and the passing case after it, then rerun it on `main` after merge.
 
+For control API actions with canonical UUID fingerprints, keep the same idempotency key when retrying with a different spelling of the same UUID. A legacy receipt that used a mixed-case fingerprint can still be recovered using its original spelling.
+
 ## Operator journeys
 
 The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platform/page.tsx) have separate sessions. Access-only entries describe the permission or read-only state the test checks.
@@ -26,5 +28,7 @@ The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platfo
 | Platform operator | not covered | not covered | not covered | not covered | not covered | [Recover support access conflicts](../tests/e2e/platform-operations.spec.ts#L359), [review Meta deletion](../tests/e2e/meta-deletion-operator.spec.ts#L45) | not covered | [Create a workspace](../tests/e2e/platform-operations.spec.ts#L141), [drain and reactivate a worker](../tests/e2e/platform-operations.spec.ts#L252), [recover a tenant suspension conflict](../tests/e2e/platform-operations.spec.ts#L828) |
 
 Storybook exercises inbox replies and group messages through a generic synthetic operator in `synthetic inbox operators complete browser journeys` and `synthetic groups operators complete browser journeys`. The signed-in platform checks run in the platform operator CI job. [Storybook spec](../tests/visual/inbox-synthetic.spec.ts#L10) · [CI jobs](../DELIVERY.md#checks)
+
+The synthetic Inbox journey verifies that a recovered conversation receives heading focus when its detail appears and that a slow conversation load preserves focus the operator moved to another control. The journey runs in English and Arabic. [Inbox browser journey](../tests/inbox-browser.mjs)
 
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
