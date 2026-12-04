@@ -1273,17 +1273,20 @@ async function assertSignedGroupHistory({ admin, browser, context, identity, rol
         try {
           await phone.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
           const page = await phone.newPage();
+          page.setDefaultTimeout(8_000);
           const instant = "2026-11-28T23:30:00.000Z";
           await page.clock.setFixedTime(new Date(instant));
           const inboxUrl = origin + "/app?view=inbox&workspace=groups";
-          await page.goto(inboxUrl);
-          await expect(page.locator("html")).toHaveAttribute("lang", locale);
-          const scope = page.getByLabel(copy["groups.scope"], { exact: true });
-          const ungranted = page.waitForResponse(response =>
+          const groupList = scope => page.waitForResponse(response =>
             new URL(response.url()).pathname === "/api/inbox" &&
             response.request().postDataJSON()?.operation === "GROUP_LIST" &&
-            response.request().postDataJSON()?.input?.scope === "ALL");
-          await scope.selectOption("ALL");
+            response.request().postDataJSON()?.input?.scope === scope);
+          const assignedList = groupList("MY");
+          await page.goto(inboxUrl);
+          await expect(page.locator("html")).toHaveAttribute("lang", locale);
+          assert.equal((await assignedList).status(), 200);
+          const ungranted = groupList("ALL");
+          await page.locator("#wx-group-scope").selectOption("ALL");
           const zero = await ungranted;
           assert.equal(zero.status(), 200);
           assert.deepEqual((await zero.json()).items.map(({ id, access_scope }) => [id, access_scope]),
