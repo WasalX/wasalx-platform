@@ -926,7 +926,12 @@ services:
     cpus: 2.0
     command: [zammad-scheduler]
     healthcheck:
-      test: [CMD-SHELL, "grep -azEq '(^|/)background-worker\\.rb$$' /proc/[0-9]*/cmdline"]
+      # Bundler may put the script and its argument in one process title.
+      test:
+        - CMD-SHELL
+        - >-
+          grep -azEqs '(^|/)background-worker\.rb( start)?$$' /proc/[0-9]*/cmdline
+          || { echo 'Zammad scheduler process not found' >&2; exit 1; }
       interval: 30s
       timeout: 5s
       start_period: 120s

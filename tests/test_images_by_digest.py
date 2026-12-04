@@ -304,7 +304,7 @@ jobs:
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(images, "catalog", return_value=[row]), \
                 patch.object(images, "coordinates", return_value=("a" * 40, "b" * 40)), \
-                patch.object(images, "run", side_effect=["1794938086", "postgres (PostgreSQL) 19.0"]), \
+                patch.object(images, "run", side_effect=["1794938086", "postgres (PostgreSQL) 19.0"]) as commands, \
                 patch.object(images.subprocess, "run", side_effect=archive_source), \
                 patch.object(images, "registry_output"), \
                 patch.object(images, "inspect_image", return_value={}):
@@ -312,6 +312,10 @@ jobs:
             with self.assertRaisesRegex(ValueError, "foundation-postgres must run PostgreSQL 18"):
                 images.build(row["image"], receipt)
             self.assertFalse(receipt.exists())
+            commands.assert_called_with(
+                "docker", "run", "--rm", "--network", "none", "--pull", "never",
+                "ghcr.io/wasalx/foundation-postgres:" + "a" * 40, "--version",
+            )
 
     def test_zammad_redis_build_requires_the_compose_major_minor(self):
         row = {"image": "zammad-redis", "dockerfile": "Dockerfile.zammad-redis"}
@@ -324,8 +328,10 @@ jobs:
             if args[:2] == ("git", "log"):
                 return subprocess.CompletedProcess(args, 0, stdout="1794938086")
             if args[:2] == ("docker", "run"):
-                self.assertEqual(args[-1], "--version")
-                self.assertEqual(args[args.index("--entrypoint") + 1], "redis-server")
+                self.assertEqual(args, (
+                    "docker", "run", "--rm", "--network", "none", "--pull", "never",
+                    "--entrypoint", "redis-server", "ghcr.io/wasalx/zammad-redis:" + "a" * 40, "--version",
+                ))
                 return subprocess.CompletedProcess(args, 0, stdout=version)
             with tarfile.open(args[5].removeprefix("--output="), "w") as archive:
                 archive.add(ROOT / row["dockerfile"], arcname=row["dockerfile"])
@@ -337,6 +343,7 @@ jobs:
             ("Redis server v=8.19.1 sha=00000000:0", True),
             ("Redis server v=8.20.0 sha=00000000:0", False),
             ("Redis server v=9.0.0 sha=00000000:0", False),
+            ("Redis server version unavailable", False),
         ]:
             with self.subTest(version=version), tempfile.TemporaryDirectory() as directory, \
                     patch.object(images, "catalog", return_value=[row]), \
