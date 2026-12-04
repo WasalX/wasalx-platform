@@ -120,8 +120,11 @@ Each row gives a job's destination in the [three-tier migration](https://github.
 | [Release](.github/workflows/release.yml) | `stg` | 3 | Verifies candidate provenance for staging promotion. |
 | Release | `stable-preflight` | 3 | Resolves and verifies the release candidate for stable promotion. |
 | Release | `prod` | 3 | Applies the approved stable promotion gate. |
-| [Zammad compatibility](.github/workflows/zammad-compatibility.yml) | `compatibility` | 3 | Runs the browser and Rails upgrade and restore matrix. |
+| [Zammad compatibility](.github/workflows/zammad-compatibility.yml) | `compatibility` | 3 | Runs the browser and native Rails shards. |
 | Zammad compatibility | `source-checks` | 3 | Runs the image contracts and pinned add-on sidebar harness. |
+| Zammad compatibility | `database-upgrade` | 3 | Rehearses the database upgrade and pre-upgrade restore with the previous published image, after the source checks. |
+| [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal and tests its HTTP rendering and security headers on each main push. |
+| Main fast guard | `typecheck` | 2 | Builds the services and runs the TypeScript checks on each main push. |
 
 The [CI timing sample](.github/ci-timings.json) records PR feedback p95 at 23.4 minutes, above the two-minute target.
 
