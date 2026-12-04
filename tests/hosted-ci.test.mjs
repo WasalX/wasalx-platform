@@ -3471,9 +3471,11 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "compose.full.yaml", ".dockerignore", "infra/docker/Dockerfile.zammad", "infra/docker/full/zammad/",
       "public/fonts/",
       "zammad-addon.json", "zammad-package/", "build/zammad/", "release/installer-images.json",
-      ":(glob)scripts/*zammad*", ":(glob)scripts/contracts/*mailbox*", "scripts/release/operator-input.mjs",
+      ":(glob)scripts/*zammad*", ":(glob)scripts/contracts/*mailbox*", "scripts/contracts/meta-simulation-server.mjs",
+      "scripts/release/operator-input.mjs", "scripts/release/simulation-meta-input.mjs",
       "app/AttachmentFilePicker.tsx", "app/Inbox.tsx", "app/TicketInbox.tsx", "app/GroupInbox.tsx", "app/api/inbox/attachment/", "lib/i18n/",
-      "tests/zammad-image-browser-compat.test.mjs", "tests/fixtures/", "tests/helpers/", "tests/support/", ":(glob)tests/**/*.rb",
+      "tests/zammad-image-browser-compat.test.mjs", "tests/meta-routing-fixture.mjs", ":(glob)tests/**/*.rb",
+      ...await zammadFixtureDependencies(),
       "services/control-api/", "services/connector-worker/", "packages/", "lib/domain.ts", "lib/literal-matcher.ts",
       "scripts/build-services.mjs", "tsconfig.json", ":(glob)services/*/tsconfig*.json", ".gitattributes",
       "tests/outbound-media.test.mjs", "tests/simulation-portal-reply-browser.test.mjs",
@@ -3585,11 +3587,12 @@ async function zammadFixtureDependencies() {
     ...[...tracked].filter(file => /^scripts\/(?:[^/]*zammad[^/]*|contracts\/[^/]*mailbox[^/]*)\.mjs$/u.test(file)),
   ]);
   for (const file of sources) {
+    if (!/\.[cm]?[jt]sx?$/u.test(file)) continue;
     const { importedFiles } = ts.preProcessFile(await read(file), true, true);
     for (const { fileName } of importedFiles) {
       if (!fileName.startsWith(".")) continue;
       const dependency = posix.join(posix.dirname(file), fileName);
-      if (tracked.has(dependency) && /\.[cm]?[jt]sx?$/u.test(dependency)) sources.add(dependency);
+      if (tracked.has(dependency)) sources.add(dependency);
     }
   }
   return [...sources].filter(file => /^tests\/(?:fixtures|helpers|support)\//u.test(file)).sort();
@@ -3645,7 +3648,10 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     ["scripts/release/fetch-verified-asset.sh", true],
     ...(await zammadFixtureDependencies()).map(path => [path, true]),
     ["tests/support/workspace-picker.fixture.mjs", false],
-    ["tests/support/ci-fixture-network.mjs", true],
+    ["scripts/contracts/meta-simulation-server.mjs", true],
+    ["scripts/release/simulation-meta-input.mjs", true],
+    ["tests/meta-routing-fixture.mjs", true],
+    ["tests/support/ci-fixture-network.mjs", false],
     [".github/workflows/zammad-compatibility.yml", true],
     [".github/workflows/ci.yml", false],
     ["docs/release.md", false],
