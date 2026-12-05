@@ -59,6 +59,24 @@ const defaultCapabilities =
   );
 const safeSecurityOption = /^no-new-privileges(?:(?::|=)true)?$/u;
 
+function setComposeEnvironment(service, entries) {
+  const environment = (service.environment ??= {});
+  if (!Array.isArray(environment)) {
+    Object.assign(environment, entries);
+    return;
+  }
+
+  const pending = new Set(Object.keys(entries));
+  for (const [index, entry] of environment.entries()) {
+    const [key] = entry.split("=", 1);
+    if (Object.hasOwn(entries, key)) {
+      environment[index] = `${key}=${entries[key]}`;
+      pending.delete(key);
+    }
+  }
+  for (const key of pending) environment.push(`${key}=${entries[key]}`);
+}
+
 export function assertSandbox(model) {
   assert.ok(Object.keys(model.services).length, "Compose services are missing");
   assert.ok(
@@ -75,6 +93,20 @@ export function assertSandbox(model) {
   }
   const mountedVolumes = new Set();
   for (const [name, service] of Object.entries(model.services)) {
+    // JSON drops named properties attached to arrays.
+    for (const [field, value] of Object.entries(service)) {
+      if (!Array.isArray(value)) continue;
+      assert.ok(
+        Reflect.ownKeys(value).every(
+          (key) =>
+            key === "length" ||
+            (typeof key === "string" &&
+              /^(0|[1-9]\d*)$/u.test(key) &&
+              Number(key) < value.length),
+        ),
+        name + "." + field + " has a non-index array property",
+      );
+    }
     assert.match(service.image ?? "", digest, name + " needs a digest");
     assert.ok(
       Number.isSafeInteger(service.mem_limit) && service.mem_limit > 0,
@@ -268,7 +300,7 @@ function configureDevSmtp(services, repository) {
     })),
   };
   const mailer = services["invitation-mailer"];
-  Object.assign(mailer.environment, {
+  setComposeEnvironment(mailer, {
     INVITATION_EMAIL_PROVIDER_CA_FILE: smtpCa,
     INVITATION_EMAIL_PROVIDER_URL: requiredEnvironment(
       "WASALX_FULL_INVITATION_EMAIL_PROVIDER_URL",
@@ -359,9 +391,9 @@ export function render(model, { repository, catalog, smoke }) {
     condition: "service_healthy",
   };
   // Required only in the DEV model, so other stacks render without a token.
-  services["dev-tunnel"].environment = {
+  setComposeEnvironment(services["dev-tunnel"], {
     TUNNEL_TOKEN: requiredEnvironment("WASALX_DEV_TUNNEL_TOKEN"),
-  };
+  });
   services.portal.ports = published("PORTAL_PORT", 3000);
   services.keycloak.ports = published("IDENTITY_PORT", 8080);
   for (const [service, , , port] of databases)
@@ -370,10 +402,10 @@ export function render(model, { repository, catalog, smoke }) {
   assert.equal(bootstrap.network_mode, "service:keycloak");
   delete bootstrap.network_mode;
   bootstrap.networks = { "identity-runtime": null };
-  bootstrap.environment.KEYCLOAK_BASE_URL = requiredEnvironment(
-    "WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL",
-  );
-  bootstrap.environment.WASALX_KEYCLOAK_BOOTSTRAP_MODE = "preserve-existing";
+  setComposeEnvironment(bootstrap, {
+    KEYCLOAK_BASE_URL: requiredEnvironment("WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL"),
+    WASALX_KEYCLOAK_BOOTSTRAP_MODE: "preserve-existing",
+  });
   for (const name of ["portal", "control-api"]) {
     services[name].healthcheck.test = [
       "CMD",
@@ -564,7 +596,7 @@ async function plan({ offer, work }) {
       ),
     ),
   );
-  Object.assign(model.services.migrate.environment, {
+  setComposeEnvironment(model.services.migrate, {
     WASALX_DEV_MIGRATION_ATTEMPT: offer.id,
     WASALX_DEV_MIGRATION_DIGEST: publication.migrationDigest,
   });
