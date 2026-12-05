@@ -809,6 +809,25 @@ test("tenant readiness waits for shell hydration and the primary view commit", a
     /<Suspense fallback=\{<WorkspaceLoading \/>\}>\s*\{children\}\s*<WorkspaceViewReady view=\{view\} \/>\s*<\/Suspense>/u,
     "the readiness marker must commit with the primary view",
   );
+  assert.match(
+    source,
+    /\[shellHydrated, setShellHydrated\] = useState\(false\);\s*useEffect\(\(\) => \{[\s\S]*?setShellHydrated\(true\)/u,
+    "the shell publishes readiness after the first client commit",
+  );
+  const marker = source.match(
+    /function WorkspaceViewReady\([^\n]+\{\n([\s\S]*?)\n\}/u,
+  );
+  assert.ok(marker, "the primary view owns its readiness lifecycle");
+  assert.match(
+    marker[1],
+    /useLayoutEffect\(\(\) => \{\s*const main = document\.getElementById\("main-content"\);[\s\S]*?main\.dataset\.workspaceViewReady = view;\s*return \(\) => \{[\s\S]*?delete main\.dataset\.workspaceViewReady;/u,
+    "the main landmark becomes ready on view commit and clears on cleanup",
+  );
+  assert.match(
+    marker[1],
+    /return null;/u,
+    "the readiness marker leaves the settings and mailbox grids adjacent",
+  );
 });
 
 test("shared shell stays truthful, bounded, and operable on mobile", async () => {

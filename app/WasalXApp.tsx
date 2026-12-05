@@ -10,7 +10,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import type { ChatGPTUser } from "./chatgpt-auth";
 import { LocaleSwitcher } from "./LocaleSwitcher";
@@ -307,21 +306,20 @@ function NotificationCenter({
   );
 }
 
-const subscribeToHydration = () => () => {};
-const hydratedInBrowser = () => true;
-const hydratingOnServer = () => false;
-
-function useHydrated() {
-  return useSyncExternalStore(
-    subscribeToHydration,
-    hydratedInBrowser,
-    hydratingOnServer,
-  );
-}
-
 function WorkspaceViewReady({ view }: { view: string }) {
-  const hydrated = useHydrated();
-  return <span hidden data-workspace-view-ready={hydrated ? view : undefined} />;
+  useLayoutEffect(() => {
+    const main = document.getElementById("main-content");
+    if (!main) return;
+
+    main.dataset.workspaceViewReady = view;
+    return () => {
+      // Suspense cleans up layout effects when the primary view is hidden.
+      if (main.dataset.workspaceViewReady === view) {
+        delete main.dataset.workspaceViewReady;
+      }
+    };
+  }, [view]);
+  return null;
 }
 
 function WorkspaceView({ view, children }: { view: string; children: ReactNode }) {
@@ -373,7 +371,16 @@ function TenantWasalXApp({
   inboxScope: string;
 }) {
   const { t, locale, direction } = useI18n();
-  const shellHydrated = useHydrated();
+  const [shellHydrated, setShellHydrated] = useState(false);
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setShellHydrated(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const runtime = String(initialData.tenant.runtime ?? "D1").toUpperCase();
   const isPrivateDemo = runtime === "D1";
   const canConfigure = !isPrivateDemo && can(role, "connection:write");

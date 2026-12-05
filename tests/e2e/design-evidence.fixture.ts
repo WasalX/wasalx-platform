@@ -98,6 +98,12 @@ export async function captureTenantDesign(
         const mailbox = page.locator(
           'section[aria-labelledby="mailboxes-heading"]',
         );
+        await expect(
+          page
+            .locator("#main-content .content > .settings-grid + .settings-grid")
+            .filter({ has: mailbox }),
+          "the mailbox grid follows the settings grid as an adjacent sibling",
+        ).toHaveCount(1);
         const [profile, card, note, prefix, slug] = await Promise.all(
           [
             ready.settings,
