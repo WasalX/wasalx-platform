@@ -14,9 +14,15 @@ image digest. DEV admission uses the successful publish run and complete
 `images-manifest` for the exact commit.
 
 The manifest job lists receipts from its own workflow run, downloads each by
-immutable artifact ID with the GitHub CLI, and checks its archive SHA-256 and
-expected filename before making the complete set available to assembly. A
-failed transfer or verification stops the step within its existing timeout.
+immutable artifact ID with the GitHub CLI, and verifies the archive SHA-256
+and the single expected regular JSON member before making the complete set
+available to assembly. The downloader bounds the archive and decompressed
+member sizes. Transient list and download failures get bounded retries with
+backoff under one shared deadline inside the workflow step. CLI diagnostics
+stay out of the logs because they can contain signed storage URLs. If the
+deadline expires or any receipt fails verification, the step fails and
+assembly receives no partial set.
+[Receipt downloader](../../scripts/release/images-by-digest.py) · [Workflow step](../../.github/workflows/branch-image.yml)
 
 The hosted publisher renders `dev-compose.json` from the same source tree and
 verifies its signed provenance bundle before uploading it as `dev-compose-attestation`.

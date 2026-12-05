@@ -1,22 +1,24 @@
 """Public-source image builds and inspected, signed digest receipts (linux/amd64)."""
 
 import argparse
-import hashlib
-import json
-import io
 from fnmatch import fnmatchcase
+import hashlib
+import io
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+from time import monotonic, sleep
 import urllib.request
 import zipfile
 
-from image_registry_retry import last_diagnostic, registry_output
+from image_registry_retry import TRANSIENT, last_diagnostic, registry_output
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +30,12 @@ CI_WORKFLOW = ".github/workflows/ci.yml"
 PR_BASE = "HEAD^1"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SHA = re.compile(r"[0-9a-f]{40}")
+RECEIPT_MAX_BYTES = 1024 * 1024
+# Leave time for process cleanup and error reporting under the workflow's one-minute cap.
+RECEIPT_DOWNLOAD_SECONDS = 55
+RECEIPT_REQUEST_SECONDS = 10
+RECEIPT_RETRY_DELAYS = (0.5, 1)
+GH_HTTP_ERROR = re.compile(r"^gh: (?:[^\n]* \()?HTTP ([45][0-9]{2})\)?$", re.MULTILINE)
 ADDON_STAGED = (
     "zammad-package/",
     "build/zammad/",
@@ -1177,21 +1185,66 @@ def publish(receipt_path):
     write(receipt_path, receipt)
 
 
+def receipt_api_output(args, *, subject, deadline):
+    deadline_error = f"Receipt download deadline exhausted while fetching {subject}"
+    for attempt, delay in enumerate((*RECEIPT_RETRY_DELAYS, None), start=1):
+        remaining = deadline - monotonic()
+        require(remaining > 0, deadline_error)
+        try:
+            output = subprocess.check_output(
+                ["gh", "api", *args],
+                stderr=subprocess.PIPE,
+                timeout=min(RECEIPT_REQUEST_SECONDS, remaining),
+            )
+        except subprocess.TimeoutExpired:
+            reason, transient = "request timed out", True
+        except subprocess.CalledProcessError as error:
+            # GitHub CLI diagnostics can contain signed storage URLs. Only report a safe reason.
+            diagnostic = (error.stderr or b"").decode("utf-8", errors="replace")
+            status_match = GH_HTTP_ERROR.search(diagnostic)
+            if status_match:
+                status = int(status_match[1])
+                reason = f"HTTP {status}"
+                transient = status in (408, 429) or status >= 500
+            else:
+                last_line = last_diagnostic(error.stderr)
+                reason = "GitHub CLI request failed"
+                transient = bool(TRANSIENT.search(last_line)) or last_line.endswith(
+                    (": EOF", "unexpected EOF")
+                )
+            transient = transient and error.returncode > 0
+        except OSError:
+            raise ValueError(
+                f"Download failed for {subject}: could not start GitHub CLI"
+            ) from None
+        else:
+            require(monotonic() < deadline, deadline_error)
+            return output
+
+        require(monotonic() < deadline, deadline_error)
+        if not transient or delay is None:
+            raise ValueError(
+                f"Download failed for {subject} after {attempt} attempt(s): {reason}"
+            )
+        require(monotonic() + delay < deadline, deadline_error)
+        print(
+            f"Download attempt {attempt} for {subject} failed ({reason}). Retrying in {delay}s.",
+            file=sys.stderr,
+        )
+        sleep(delay)
+
+
 def download_published_receipts(records, run_id):
     require(re.fullmatch(r"[1-9][0-9]*", run_id), "Invalid GitHub workflow run ID")
+    deadline = monotonic() + RECEIPT_DOWNLOAD_SECONDS
     prefix = "image-published-"
     expected = {prefix + row["image"]: row["image"] + ".json" for row in catalog()}
     api = f"repos/{REPOSITORY}/actions"
     pages = json.loads(
-        subprocess.check_output(
-            [
-                "gh",
-                "api",
-                "--paginate",
-                "--slurp",
-                f"{api}/runs/{run_id}/artifacts?per_page=100",
-            ],
-            timeout=10,
+        receipt_api_output(
+            ["--paginate", "--slurp", f"{api}/runs/{run_id}/artifacts?per_page=100"],
+            subject=f"artifact list for workflow run {run_id}",
+            deadline=deadline,
         )
     )
     artifacts = [
@@ -1225,17 +1278,19 @@ def download_published_receipts(records, run_id):
                 and DIGEST.fullmatch(digest),
                 f"Unavailable or invalid metadata for receipt {name}",
             )
-            try:
-                archive = subprocess.check_output(
-                    ["gh", "api", f"{api}/artifacts/{artifact_id}/zip"],
-                    stderr=subprocess.DEVNULL,
-                    timeout=10,
-                )
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-                # Avoid logging storage redirects, which may contain credentials.
-                raise ValueError(
-                    f"Download failed for receipt {name} (artifact {artifact_id}): {type(error).__name__}"
-                ) from None
+            size = artifact.get("size_in_bytes")
+            require(
+                type(size) is int and 0 < size <= RECEIPT_MAX_BYTES,
+                f"Invalid archive size metadata for receipt {name}",
+            )
+            archive = receipt_api_output(
+                [f"{api}/artifacts/{artifact_id}/zip"],
+                subject=f"receipt {name} (artifact {artifact_id})",
+                deadline=deadline,
+            )
+            require(
+                len(archive) <= RECEIPT_MAX_BYTES, f"Archive too large for receipt {name}"
+            )
             require(
                 sha256(archive) == digest, f"Archive digest mismatch for receipt {name}"
             )
@@ -1245,7 +1300,28 @@ def download_published_receipts(records, run_id):
                     bundle.namelist() == [member],
                     f"Unexpected archive members for receipt {name}",
                 )
-                (staged / member).write_bytes(bundle.read(member))
+                info = bundle.getinfo(member)
+                require(
+                    stat.S_IFMT(info.external_attr >> 16) in (0, stat.S_IFREG)
+                    and not (info.external_attr & 0x10),  # DOS directory flag
+                    f"Non-regular archive member for receipt {name}",
+                )
+                # The artifact uploader uses deflate or stored entries. Other codecs
+                # can inflate beyond the requested read size inside ZipExtFile.
+                require(
+                    info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED),
+                    f"Unsupported archive compression for receipt {name}",
+                )
+                size_error = f"Decompressed member too large for receipt {name}"
+                require(info.file_size <= RECEIPT_MAX_BYTES, size_error)
+                with bundle.open(info) as stream:
+                    contents = stream.read(RECEIPT_MAX_BYTES + 1)
+                require(len(contents) <= RECEIPT_MAX_BYTES, size_error)
+                (staged / member).write_bytes(contents)
+        require(
+            monotonic() < deadline,
+            f"Receipt download deadline exhausted in workflow run {run_id}",
+        )
         staged.rename(destination)
     print(
         f"Downloaded and verified {len(artifacts)} image receipts from workflow run {run_id}"
