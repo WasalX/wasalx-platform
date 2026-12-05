@@ -25,6 +25,7 @@ import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixtur
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
+import { registerSliceFourTabletJourneys } from "./slice-four-tablet.fixture";
 import { registerWorkflowOutputJourneys } from "./workflow-output.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
@@ -2078,3 +2079,7 @@ registerConnectionAccessJourneys("en", role, (page, path) => expectNetworkFailur
 registerSliceOneInboxJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
 registerSliceThreeAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
 registerSliceOneAdminAndAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
+
+registerSliceFourTabletJourneys("en", role, open, (page, path) =>
+  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+);
