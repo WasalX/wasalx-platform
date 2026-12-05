@@ -96,20 +96,26 @@ function attr(node, name) {
   return entry && (entry.initializer ? literal(entry.initializer) : true);
 }
 
-function roleValues(node) {
+function literalAlternatives(node) {
   node = unwrap(node);
   if (!node) return [];
   if (ts.isConditionalExpression(node))
-    return [...roleValues(node.whenTrue), ...roleValues(node.whenFalse)];
+    return [
+      ...literalAlternatives(node.whenTrue),
+      ...literalAlternatives(node.whenFalse),
+    ];
   if (ts.isBinaryExpression(node)) {
     const operator = node.operatorToken.kind;
     if (operator === ts.SyntaxKind.AmpersandAmpersandToken)
-      return [null, ...roleValues(node.right)];
+      return [null, ...literalAlternatives(node.right)];
     if (
       operator === ts.SyntaxKind.BarBarToken ||
       operator === ts.SyntaxKind.QuestionQuestionToken
     )
-      return [...roleValues(node.left), ...roleValues(node.right)];
+      return [
+        ...literalAlternatives(node.left),
+        ...literalAlternatives(node.right),
+      ];
   }
   if (
     node.kind === ts.SyntaxKind.NullKeyword ||
@@ -119,7 +125,7 @@ function roleValues(node) {
   return [literal(node)];
 }
 
-function readAttributes(node) {
+function readAttributes(node, spreadMaySet = () => true) {
   const props = opening(node).attributes.properties;
   const lastSpread = props.findLastIndex(ts.isJsxSpreadAttribute);
   const attrs = new Map(
@@ -127,16 +133,51 @@ function readAttributes(node) {
       .filter(ts.isJsxAttribute)
       .map((entry) => [entry.name.getText(), attr(node, entry.name.getText())]),
   );
-  const spreadOverrides = (name) =>
-    props.findLastIndex(
+  const spreadOverrides = (name) => {
+    const explicit = props.findLastIndex(
       (entry) => ts.isJsxAttribute(entry) && entry.name.getText() === name,
-    ) < lastSpread;
+    );
+    return (
+      explicit < lastSpread &&
+      props
+        .slice(explicit + 1)
+        .some(
+          (entry) =>
+            ts.isJsxSpreadAttribute(entry) && spreadMaySet(entry, name),
+        )
+    );
+  };
   const uncertainAttr = (name) =>
     spreadOverrides(name) || (attrs.has(name) && attrs.get(name) === undefined);
   const roles = spreadOverrides("role")
     ? new Set([undefined])
-    : new Set(roleValues(attribute(node, "role")?.initializer));
+    : new Set(literalAlternatives(attribute(node, "role")?.initializer));
   return { attrs, spreadOverrides, uncertainAttr, roles };
+}
+
+function forwardedAttributes(declaration) {
+  const [parameter] = declaration.parameters;
+  const statements = declaration.body?.statements;
+  const statement = statements?.length === 1 && statements[0];
+  const element =
+    statement &&
+    ts.isReturnStatement(statement) &&
+    unwrap(statement.expression);
+  if (
+    !element ||
+    !parameter ||
+    !ts.isIdentifier(parameter.name) ||
+    !jsx(element)
+  )
+    return;
+  const [first] = opening(element).attributes.properties;
+  if (
+    first &&
+    ts.isJsxSpreadAttribute(first) &&
+    ts.isIdentifier(first.expression) &&
+    first.expression.text === parameter.name.text
+  )
+    return first;
 }
 
 function moduleProgram(files, read) {
@@ -300,6 +341,8 @@ function possibleRole(tag, { roles, uncertainAttr }) {
   );
 }
 
+const unknownTextPart = "\0";
+
 function textValues(node, messages) {
   if (!node) return [undefined];
   if (ts.isJsxExpression(node)) return textValues(node.expression, messages);
@@ -315,9 +358,18 @@ function textValues(node, messages) {
       ...textValues(node.whenFalse, messages),
     ];
   if (ts.isCallExpression(node)) {
-    const key = literal(node.arguments[0]);
-    if (typeof key === "string")
-      return messages.map((dictionary) => dictionary[key]);
+    const keys = literalAlternatives(node.arguments[0]);
+    if (keys.length)
+      return keys.flatMap((key) =>
+        typeof key === "string"
+          ? messages.map((dictionary) => {
+              const text = dictionary[key];
+              return node.arguments.length > 1
+                ? text?.replace(/\{\w+\}/gu, unknownTextPart)
+                : text;
+            })
+          : [undefined],
+      );
   }
   if (jsx(node)) {
     const attributes = readAttributes(node);
@@ -365,22 +417,22 @@ function controlDetails(
     node.getStart(),
   );
   const describeText = (entry) => {
-    if (!entry) return { known: [], unknown: false };
+    if (!entry) return { known: [], prefixes: [], unknown: false };
     const values = messages.flatMap((dictionary) =>
       textValues(entry, [dictionary]),
     );
+    const names = [
+      ...new Set(values.filter((value) => value !== undefined).map(normalize)),
+    ].filter(Boolean);
     return {
-      known: [
-        ...new Set(
-          values
-            .filter((value) => value !== undefined)
-            .map(normalize)
-            .filter(Boolean),
-        ),
-      ],
+      known: names.filter((name) => !name.includes(unknownTextPart)),
+      prefixes: names
+        .filter((name) => name.includes(unknownTextPart))
+        .map((name) => name.split(unknownTextPart)[0].trimEnd()),
       unknown: values.includes(undefined),
     };
   };
+  const hasText = ({ known, prefixes }) => known.length || prefixes.length;
   const ariaLabel = describeText(attribute(node, "aria-label")?.initializer);
   const labelledBy = labels.ids.get(attrs.get("aria-labelledby"));
   let parent = node.parent;
@@ -394,18 +446,20 @@ function controlDetails(
   const text = describeText(node);
   const value = describeText(attribute(node, "value")?.initializer);
   const name =
-    label.known.length && labelledBy
+    hasText(label) && labelledBy
       ? label
-      : ariaLabel.known.length
+      : hasText(ariaLabel)
         ? ariaLabel
-        : label.known.length
+        : hasText(label)
           ? label
-          : text.known.length
+          : hasText(text)
             ? text
             : value;
   const unknownLabel =
     ariaLabel.unknown ||
     label.unknown ||
+    ariaLabel.prefixes.length > 0 ||
+    label.prefixes.length > 0 ||
     spreadOverrides("aria-label") ||
     (uncertainAttr("aria-label") && !ariaLabel.known.length) ||
     uncertainAttr("aria-labelledby") ||
@@ -420,14 +474,15 @@ function controlDetails(
     attrs,
     uncertainAttr,
     name: name.known,
+    namePrefixes: name.prefixes,
     text: text.known,
     labels: label.known.concat(ariaLabel.known),
     unknownName:
-      !name.known.length ||
+      !hasText(name) ||
       name.unknown ||
       unknownLabel ||
       (!label.known.length && !ariaLabel.known.length && text.unknown),
-    unknownText: text.unknown,
+    unknownText: text.unknown || text.prefixes.length > 0,
     unknownLabel,
     unknownRole:
       !role ||
@@ -479,22 +534,31 @@ export function controlInventory({ files, read, pageRoute, messages }) {
   function collect(roots) {
     const visited = new Set();
     const elements = [];
-    function visit(node) {
+    const forwarded = new Map();
+    const forwarders = new Map();
+    const jsxNames = new Set();
+    function visit(node, caller) {
+      if (node && ts.isFunctionDeclaration(node)) {
+        if (!forwarders.has(node))
+          forwarders.set(node, forwardedAttributes(node));
+        const spread = forwarders.get(node);
+        if (spread) {
+          if (!forwarded.has(spread)) forwarded.set(spread, new Set());
+          forwarded.get(spread).add(caller);
+        }
+      }
       if (!node || visited.has(node)) return;
       visited.add(node);
       if (ts.isImportDeclaration(node) || ts.isTypeNode(node)) return;
       if (jsx(node)) {
         const tag = liveTag(node, checker);
-        const attributes = readAttributes(node);
-        elements.push({
-          node,
-          tag,
-          attributes,
-        });
+        elements.push({ node, tag });
+        jsxNames.add(opening(node).tagName);
+        if (ts.isJsxElement(node)) jsxNames.add(node.closingElement.tagName);
         for (const declaration of declarations(
           checker.getSymbolAtLocation(opening(node).tagName),
         ))
-          visit(declaration);
+          visit(declaration, opening(node));
       }
       if (
         ts.isCallExpression(node) &&
@@ -530,8 +594,44 @@ export function controlInventory({ files, read, pageRoute, messages }) {
       ts.forEachChild(node, visit);
     }
     for (const root of roots) visit(root);
-    const labels = labelIndex(elements);
-    return elements
+    if (forwarded.size)
+      for (const node of visited) {
+        if (!ts.isIdentifier(node)) continue;
+        const reference =
+          ts.isPropertyAccessExpression(node.parent) &&
+          node.parent.name === node
+            ? node.parent
+            : node;
+        if (jsxNames.has(reference)) continue;
+        for (const declaration of declarations(
+          checker.getSymbolAtLocation(node),
+        )) {
+          if (node === declaration.name) continue;
+          forwarded.get(forwarders.get(declaration))?.add(undefined);
+        }
+      }
+    // Prove an attribute absent only when every reachable caller omits it.
+    const spreadMaySet = (spread, name) => {
+      const callers = forwarded.get(spread);
+      return (
+        !callers ||
+        [...callers].some(
+          (caller) =>
+            !caller ||
+            caller.attributes.properties.some(
+              (entry) =>
+                ts.isJsxSpreadAttribute(entry) || entry.name.getText() === name,
+            ),
+        )
+      );
+    };
+    const attributed = elements.map(({ node, tag }) => ({
+      node,
+      tag,
+      attributes: readAttributes(node, spreadMaySet),
+    }));
+    const labels = labelIndex(attributed);
+    return attributed
       .flatMap(({ node, tag, attributes }) => {
         if (!tag || hidden(attributes, tag)) return [];
         const role = controlRole(tag, attributes);
@@ -557,7 +657,29 @@ export function controlInventory({ files, read, pageRoute, messages }) {
     if (/\/layout\.[jt]sx?$/u.test(file))
       layouts.set(posix.dirname(file), roots);
     if (!/\.stories\.[jt]sx?$/u.test(file)) continue;
-    const meta = unwrap(roots.find(ts.isExportAssignment)?.expression);
+    let meta = unwrap(roots.find(ts.isExportAssignment)?.expression);
+    if (meta && ts.isIdentifier(meta)) {
+      const symbol = checker.getSymbolAtLocation(meta);
+      const [binding] = declarations(symbol);
+      const hasRuntimeUse = (node) => {
+        if (node === meta || node === binding?.name || ts.isTypeNode(node))
+          return false;
+        return (
+          (ts.isIdentifier(node) &&
+            checker.getSymbolAtLocation(node) === symbol) ||
+          ts.forEachChild(node, hasRuntimeUse)
+        );
+      };
+      if (
+        symbol &&
+        binding &&
+        ts.isVariableDeclaration(binding) &&
+        binding.getSourceFile() === source &&
+        binding.parent.flags & ts.NodeFlags.Const &&
+        !hasRuntimeUse(source)
+      )
+        meta = unwrap(binding.initializer);
+    }
     const title = meta?.properties?.find(
       (entry) => entry.name?.getText() === "title",
     )?.initializer;
@@ -705,6 +827,17 @@ function selectorMatch(control, locator) {
       if (control.unknownRole) return;
       if (control.role !== selector) return false;
       if (uncertainAttr("hidden") || uncertainAttr("aria-hidden")) return;
+      if (
+        accessibleName !== undefined &&
+        // Interpolation can rule out a disjoint exact name, never prove a match.
+        control.namePrefixes.some(
+          (prefix) =>
+            exact !== true ||
+            typeof accessibleName !== "string" ||
+            normalize(accessibleName).startsWith(prefix),
+        )
+      )
+        return;
       return accessibleName === undefined
         ? true
         : matchingName(

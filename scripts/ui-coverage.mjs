@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
+import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 import { arabicMessages, englishMessages } from "../lib/i18n/messages/index.ts";
 import {
   controlActions,
@@ -39,6 +41,8 @@ const isRecord = (value) =>
 const isFunction = (node) =>
   node && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
 const unknownContainers = new WeakSet();
+const messagesFunction = Object.freeze({});
+const navigationResponse = Object.freeze({});
 
 function invalidateContainer(value) {
   if (isRecord(value) || Array.isArray(value)) unknownContainers.add(value);
@@ -184,7 +188,10 @@ function value(node, bindings) {
     if (Array.isArray(list) && member !== undefined)
       return list.includes(member);
   }
-  if (ts.isCallExpression(node) && node.expression.getText() === "getMessages")
+  if (
+    ts.isCallExpression(node) &&
+    value(node.expression, bindings) === messagesFunction
+  )
     return bindings.get("@messages")?.[value(node.arguments[0], bindings)];
   return knownValue(bindings.get(node.getText()));
 }
@@ -407,6 +414,30 @@ function awaited(node) {
   return expression.parent && ts.isAwaitExpression(expression.parent);
 }
 
+function readsBrowserLanguage(args) {
+  const [callback] = args;
+  if (
+    args.length !== 1 ||
+    !ts.isArrowFunction(callback) ||
+    callback.parameters.length
+  )
+    return false;
+  const body = unwrap(callback.body);
+  if (body.getText() === "navigator.language") return true;
+  if (
+    !ts.isElementAccessExpression(body) ||
+    !ts.isNumericLiteral(body.argumentExpression)
+  )
+    return false;
+  const split = body.expression;
+  return (
+    ts.isCallExpression(split) &&
+    split.expression.getText() === "navigator.language.split" &&
+    split.arguments.length === 1 &&
+    ts.isStringLiteralLike(split.arguments[0])
+  );
+}
+
 const parallelCalls = new Set([
   "Promise.all",
   "Promise.allSettled",
@@ -552,13 +583,23 @@ function collectEvidence(
     ["process.env.WASALX_E2E_ROLE", role],
     ["process.env.WASALX_E2E_LOCALE", locale],
     ["@messages", messages],
-    ["supportedLocales", Object.keys(messages)],
-    ["en", messages.en],
-    ["ar", messages.ar],
     [
       "process.env.WASALX_E2E_PLATFORM_URL",
       project.platformUrl && platformOrigin + project.platformUrl,
     ],
+  ]);
+  const i18nImports = new Map([
+    ["lib/i18n/locales", { supportedLocales: Object.keys(messages) }],
+    [
+      "lib/i18n/messages",
+      {
+        getMessages: messagesFunction,
+        englishMessages: messages.en,
+        arabicMessages: messages.ar,
+      },
+    ],
+    ["lib/i18n/messages/en/tenant", { englishTenantMessages }],
+    ["lib/i18n/messages/ar/tenant", { arabicTenantMessages }],
   ]);
 
   function originOf(node, scope) {
@@ -577,6 +618,13 @@ function collectEvidence(
       awaited(expression)
     )
       return Symbol("Playwright page");
+    if (
+      ts.isCallExpression(expression) &&
+      propertyAccess(expression, "goto") &&
+      typeof value(expression.expression.expression, scope) === "symbol" &&
+      awaited(expression)
+    )
+      return navigationResponse;
     const result = value(expression, scope);
     return result === undefined
       ? controlLocator(expression, scope, value, originOf)
@@ -605,13 +653,21 @@ function collectEvidence(
       if (namedBindings && ts.isNamespaceImport(namedBindings))
         scope.bindings.set(namedBindings.name.text, undefined);
       if (namedBindings && ts.isNamedImports(namedBindings))
-        for (const entry of namedBindings.elements)
+        for (const entry of namedBindings.elements) {
+          const specifier = statement.moduleSpecifier.text;
+          const imported = (entry.propertyName ?? entry.name).text;
+          const importedModule = posix
+            .join(posix.dirname(path), specifier)
+            .replace(/(?:\/index)?\.ts$|\/index$/u, "");
           scope.bindings.set(
             entry.name.text,
-            statement.moduleSpecifier.text === "@playwright/test"
-              ? playwrightBindings.get((entry.propertyName ?? entry.name).text)
-              : undefined,
+            specifier === "@playwright/test"
+              ? playwrightBindings.get(imported)
+              : specifier.startsWith(".")
+                ? i18nImports.get(importedModule)?.[imported]
+                : undefined,
           );
+        }
     }
     for (const [name, helper] of sources.get(path).helpers)
       scope.bindings.set(name, helper);
@@ -751,12 +807,23 @@ function collectEvidence(
         else unresolvedSpread = true;
       } else argumentsAtCall.push(expressionValue(arg, scope));
     }
+    if (
+      method === "evaluate" &&
+      typeof value(receiver, scope) === "symbol" &&
+      readsBrowserLanguage(node.arguments)
+    )
+      return;
     for (const arg of argumentsAtCall) {
       const declaration = functionValue(arg);
       if (declaration && !callHelper(arg, declaration, undefined, state, false))
         state.pages.clear();
     }
     const receiverValue = value(receiver, scope);
+    if (
+      receiverValue === navigationResponse &&
+      ["ok", "status"].includes(method)
+    )
+      return;
     const page = typeof receiverValue === "symbol" ? receiverValue : undefined;
     if (method === "newPage" && pageContext(receiver, scope)) return;
     if (method === "setViewportSize" && page) {

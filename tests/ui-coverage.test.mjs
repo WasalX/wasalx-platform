@@ -185,7 +185,8 @@ test("UI control inventory follows pages, layouts and shared components and coun
     "app/platform/page.tsx": `export default function Platform() { return <button>Save</button>; }`,
     "app/components/Editor.stories.tsx": `
       import { Editor } from "./Editor";
-      export default { title: "Product/Editor Example", component: Editor };
+      const meta = { title: "Product/Editor Example", component: Editor };
+      export default meta;
       export const DefaultState = {};
     `,
     "playwright.application.config.ts": `
@@ -252,7 +253,9 @@ test("UI control inventory follows pages, layouts and shared components and coun
         test("shared editor", async ({ page }) => {
           if (viewport === "phone") await page.setViewportSize({ width: 390 });
           const story = "/iframe.html?" + new URLSearchParams({ id: "product-editor-example--default-state" });
-          await page.goto(story);
+          const response = await page.goto(story);
+          expect(response?.ok()).toBe(true);
+          expect(await page.evaluate(() => navigator.language.split("-")[0])).toBe("en");
           await page.getByTestId("notes").fill("sample");
           await page.waitForURL(story);
           if (viewport === "desktop") await page.getByRole("switch", { name: "Enable routing" }).click();
@@ -327,6 +330,7 @@ function coverageForFixture(
   spec,
   page = "<button>Review</button>",
   files = {},
+  messages,
 ) {
   const source = {
     "app/page.tsx": `export default function Page() { return <>${page}</>; }`,
@@ -347,6 +351,7 @@ function coverageForFixture(
   const { controls, rows } = uiCoverage({
     files: Object.keys(source),
     read: (file) => source[file],
+    messages,
   });
   const row = rows.find(
     ({ role, viewport }) => role === "owner" && viewport === "desktop",
@@ -358,6 +363,63 @@ function reviewFixture(spec, page, files) {
   const { controls, row } = coverageForFixture(spec, page, files);
   return { routes: row.covered, names: coveredNames(controls, row, false) };
 }
+
+test("forwarded JSX props block a selector only when a caller can set that attribute", async (t) => {
+  for (const [label, use, expected] of [
+    ["other attributes only", '<Region title="Details" />', ["Review"]],
+    ["matching ID", '<Region id="review" />', []],
+    ["unresolved spread", "<Region {...unknown} />", []],
+    ["indirect use", "<Region />{render(Region)}", []],
+  ]) {
+    await t.test(label, () => {
+      const result = reviewFixture(
+        `test("review", async ({ page }) => {
+          await page.goto("/");
+          await page.locator("#review").click();
+        });`,
+        undefined,
+        {
+          "app/page.tsx": `
+            import { Region } from "./Region";
+            export default function Page() { return <><button id="review">Review</button>${use}</>; }
+          `,
+          "app/Region.tsx":
+            'export function Region(props) { return <div {...props} role="region" tabIndex={0} />; }',
+        },
+      );
+      assert.deepEqual(result.names, expected);
+    });
+  }
+});
+
+test("translated names resolve conditional keys and retain ambiguous interpolation", async (t) => {
+  for (const [label, name, expected] of [
+    ["disjoint exact name", "Inspect", ["Inspect"]],
+    ["exact name can match interpolation", "Review draft", []],
+  ]) {
+    await t.test(label, () => {
+      const { controls, row } = coverageForFixture(
+        `test("review", async ({ page }) => {
+          await page.goto("/");
+          await page.getByRole("button", { name: "${name}", exact: true }).click();
+        });`,
+        `
+          <button>{t(draft ? "inspect" : "reviewDraft")}</button>
+          <button>{t("reviewItem", { name: unknown })}</button>
+        `,
+        {},
+        {
+          en: {
+            inspect: "Inspect",
+            reviewDraft: "Review draft",
+            reviewItem: "Review {name}",
+          },
+        },
+      );
+      assert.deepEqual(coveredNames(controls, row, false), expected);
+    });
+  }
+});
 
 test("unknown control names, labels and attributes prevent unique Playwright matches", async (t) => {
   const cases = [
@@ -656,6 +718,10 @@ test("unresolved navigation and asynchronous siblings do not supply route eviden
     [
       "evaluate handle",
       'await page.evaluateHandle(() => location.assign("/platform"));',
+    ],
+    [
+      "evaluate can navigate while inspecting browser language",
+      'await page.evaluate(() => { location.assign("/platform"); return navigator.language; });',
     ],
     ["form submission", 'await page.locator("form").submit();'],
     [
