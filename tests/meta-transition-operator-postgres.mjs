@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {pollFor} from './support/poll-for.mjs';
 import {createMetaTransitionExecutionFixture} from './meta-account-transition-execution-fixture-postgres.mjs';
 import {createMetaTransitionObserverHarness} from './meta-account-transition-observer-fixture-postgres.mjs';
+import {verifyMetaTransitionListPaging} from './meta-transition-list-paging-postgres.mjs';
 const sql='SELECT app.operator_meta_transition_command($1,$2,$3,$4,$5,$6,$7,$8) AS value';
 const operator='synthetic-mfa-operator';
 const view=(f,id,key=null)=>f.sqlValue(f.platform,'SELECT app.operator_meta_transition_review($1,$2,$3,$4) AS value',[f.tenantId,id,operator,key]);
@@ -62,5 +63,5 @@ export async function verifyMetaTransitionOperatorReviews(options){
    results.push({requestedMode,originalKeyOrders:2,localApprovalNoProviderEffect:true});
   }finally{await f.close();}
  }
- return{mode:'SIMULATED',results,liveEvidence:false};
+ return{mode:'SIMULATED',results,listPaging:await verifyMetaTransitionListPaging(options),liveEvidence:false};
 }
