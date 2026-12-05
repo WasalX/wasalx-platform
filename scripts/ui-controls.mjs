@@ -69,9 +69,22 @@ const attribute = (node, name) =>
     (entry) => ts.isJsxAttribute(entry) && entry.name.getText() === name,
   );
 
+function unwrap(node) {
+  while (
+    node &&
+    (ts.isJsxExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isParenthesizedExpression(node) ||
+      ts.isNonNullExpression(node))
+  )
+    node = node.expression;
+  return node;
+}
+
 function literal(node) {
+  node = unwrap(node);
   if (!node) return;
-  if (ts.isJsxExpression(node)) return literal(node.expression);
   if (ts.isStringLiteralLike(node) || ts.isNumericLiteral(node))
     return node.text;
   if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
@@ -81,6 +94,29 @@ function literal(node) {
 function attr(node, name) {
   const entry = attribute(node, name);
   return entry && (entry.initializer ? literal(entry.initializer) : true);
+}
+
+function roleValues(node) {
+  node = unwrap(node);
+  if (!node) return [];
+  if (ts.isConditionalExpression(node))
+    return [...roleValues(node.whenTrue), ...roleValues(node.whenFalse)];
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken)
+      return [null, ...roleValues(node.right)];
+    if (
+      operator === ts.SyntaxKind.BarBarToken ||
+      operator === ts.SyntaxKind.QuestionQuestionToken
+    )
+      return [...roleValues(node.left), ...roleValues(node.right)];
+  }
+  if (
+    node.kind === ts.SyntaxKind.NullKeyword ||
+    (ts.isIdentifier(node) && node.text === "undefined")
+  )
+    return [null];
+  return [literal(node)];
 }
 
 function readAttributes(node) {
@@ -97,7 +133,10 @@ function readAttributes(node) {
     ) < lastSpread;
   const uncertainAttr = (name) =>
     spreadOverrides(name) || (attrs.has(name) && attrs.get(name) === undefined);
-  return { attrs, spreadOverrides, uncertainAttr };
+  const roles = spreadOverrides("role")
+    ? new Set([undefined])
+    : new Set(roleValues(attribute(node, "role")?.initializer));
+  return { attrs, spreadOverrides, uncertainAttr, roles };
 }
 
 function moduleProgram(files, read) {
@@ -213,36 +252,28 @@ function liveTag(node, checker) {
     return "a";
 }
 
-function controlRole(tag, { attrs, uncertainAttr }) {
-  if (
-    !tag ||
-    (attrs.get("hidden") === true && !uncertainAttr("hidden")) ||
+function hidden({ attrs, uncertainAttr }, tag) {
+  return (
+    (Boolean(attrs.get("hidden")) && !uncertainAttr("hidden")) ||
     ([true, "true"].includes(attrs.get("aria-hidden")) &&
-      !uncertainAttr("aria-hidden"))
-  )
-    return;
-  if (
-    tag === "input" &&
-    attrs.get("type") === "hidden" &&
-    !uncertainAttr("type")
-  )
-    return;
-  const explicit = attrs.get("role");
+      !uncertainAttr("aria-hidden")) ||
+    (tag === "input" &&
+      attrs.get("type") === "hidden" &&
+      !uncertainAttr("type"))
+  );
+}
+
+function controlRole(tag, { attrs, uncertainAttr, roles }) {
+  const explicit = roles.size === 1 ? [...roles][0] : undefined;
   if (interactiveRoles.has(explicit)) return explicit;
-  if (
-    tag === "a" &&
-    typeof attrs.get("href") !== "string" &&
-    !uncertainAttr("href")
-  )
-    return uncertainAttr("role") || attrs.has("onClick")
-      ? "interactive"
-      : undefined;
+  if (tag === "a" && !attrs.has("href"))
+    return attrs.has("onClick") ? "interactive" : undefined;
   if (
     (tag === "audio" || tag === "video") &&
     !attrs.get("controls") &&
-    !uncertainAttr("controls")
+    (!attrs.has("controls") || !uncertainAttr("controls"))
   )
-    return uncertainAttr("role") ? "interactive" : undefined;
+    return;
   if (tag === "input") {
     const type = attrs.has("type") ? attrs.get("type") : "text";
     return inputRoles.get(type) ?? "input";
@@ -253,12 +284,20 @@ function controlRole(tag, { attrs, uncertainAttr }) {
       : "combobox";
   if (nativeRoles.has(tag)) return nativeRoles.get(tag);
   if (
-    uncertainAttr("role") ||
     attrs.has("onClick") ||
     [true, "true", "plaintext-only"].includes(attrs.get("contentEditable")) ||
     (attrs.has("tabIndex") && Number(attrs.get("tabIndex")) >= 0)
   )
     return "interactive";
+}
+
+function possibleRole(tag, { roles, uncertainAttr }) {
+  return (
+    roles.has(undefined) ||
+    [...roles].some((role) => interactiveRoles.has(role)) ||
+    (tag === "a" && uncertainAttr("href")) ||
+    ((tag === "audio" || tag === "video") && uncertainAttr("controls"))
+  );
 }
 
 function textValues(node, messages) {
@@ -280,13 +319,19 @@ function textValues(node, messages) {
     if (typeof key === "string")
       return messages.map((dictionary) => dictionary[key]);
   }
-  if (jsx(node) && [true, "true"].includes(attr(node, "aria-hidden")))
-    return [""];
-  if (
-    jsx(node) &&
-    ["input", "select", "textarea"].includes(opening(node).tagName.getText())
-  )
-    return [""];
+  if (jsx(node)) {
+    const attributes = readAttributes(node);
+    if (hidden(attributes)) return [""];
+    if (
+      ["input", "select", "textarea"].includes(opening(node).tagName.getText())
+    )
+      return [""];
+    if (
+      attributes.uncertainAttr("aria-hidden") ||
+      attributes.uncertainAttr("hidden")
+    )
+      return [undefined];
+  }
   if (!children(node).length) return [undefined];
   return children(node).reduce(
     (prefixes, child) => {
@@ -313,7 +358,7 @@ function controlDetails(
   role,
   labels,
   messages,
-  { attrs, spreadOverrides, uncertainAttr },
+  { attrs, spreadOverrides, uncertainAttr, roles },
 ) {
   const file = node.getSourceFile();
   const { line, character } = file.getLineAndCharacterOfPosition(
@@ -385,7 +430,9 @@ function controlDetails(
     unknownText: text.unknown,
     unknownLabel,
     unknownRole:
-      uncertainAttr("role") ||
+      !role ||
+      roles.has(undefined) ||
+      roles.size > 1 ||
       (tag === "a" && uncertainAttr("href")) ||
       (tag === "input" && uncertainAttr("type")) ||
       (tag === "select" &&
@@ -424,16 +471,6 @@ function storyId(part) {
 export function controlInventory({ files, read, pageRoute, messages }) {
   const { program, importedSource } = moduleProgram(files, read);
   const checker = program.getTypeChecker();
-  function unwrap(node) {
-    while (
-      node &&
-      (ts.isSatisfiesExpression(node) ||
-        ts.isAsExpression(node) ||
-        ts.isParenthesizedExpression(node))
-    )
-      node = node.expression;
-    return node;
-  }
   function declarations(symbol) {
     if (symbol && symbol.flags & ts.SymbolFlags.Alias)
       symbol = checker.getAliasedSymbol(symbol);
@@ -453,7 +490,6 @@ export function controlInventory({ files, read, pageRoute, messages }) {
           node,
           tag,
           attributes,
-          role: controlRole(tag, attributes),
         });
         for (const declaration of declarations(
           checker.getSymbolAtLocation(opening(node).tagName),
@@ -496,10 +532,12 @@ export function controlInventory({ files, read, pageRoute, messages }) {
     for (const root of roots) visit(root);
     const labels = labelIndex(elements);
     return elements
-      .filter(({ role }) => role)
-      .map(({ node, tag, role, attributes }) =>
-        controlDetails(node, tag, role, labels, messages, attributes),
-      )
+      .flatMap(({ node, tag, attributes }) => {
+        if (!tag || hidden(attributes, tag)) return [];
+        const role = controlRole(tag, attributes);
+        if (!role && !possibleRole(tag, attributes)) return [];
+        return [controlDetails(node, tag, role, labels, messages, attributes)];
+      })
       .sort((a, b) =>
         a.source.localeCompare(b.source, "en", { numeric: true }),
       );
@@ -603,6 +641,20 @@ export function controlLocator(node, bindings, value, originOf) {
     options?.properties.findLast((entry) => entry.name.text === key);
   const optionValue = (entry) =>
     entry && value(entry.initializer ?? entry.name, bindings);
+  if (
+    method === "getByRole" &&
+    options?.properties.some(
+      ({ name }) => !["name", "exact", "includeHidden"].includes(name.text),
+    )
+  )
+    return;
+  const includeHidden = option("includeHidden");
+  if (
+    method === "getByRole" &&
+    includeHidden &&
+    optionValue(includeHidden) !== false
+  )
+    return;
   const selector = value(argument, bindings);
   if (typeof selector !== "string" && !(selector instanceof RegExp)) return;
   const nameOption = option("name");
@@ -652,6 +704,7 @@ function selectorMatch(control, locator) {
     case "getByRole": {
       if (control.unknownRole) return;
       if (control.role !== selector) return false;
+      if (uncertainAttr("hidden") || uncertainAttr("aria-hidden")) return;
       return accessibleName === undefined
         ? true
         : matchingName(
@@ -728,5 +781,5 @@ export function matchControl(controls, locator) {
     if (result === undefined || (result && match)) return;
     if (result) match = control;
   }
-  return match;
+  return match?.role ? match : undefined;
 }

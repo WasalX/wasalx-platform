@@ -282,7 +282,11 @@ test("UI control inventory follows pages, layouts and shared components and coun
   assert.deepEqual(controlNames("visual_fixture", "phone"), [item + " Notes"]);
 });
 
-function reviewFixture(spec, page = "<button>Review</button>", files = {}) {
+function coverageForFixture(
+  spec,
+  page = "<button>Review</button>",
+  files = {},
+) {
   const source = {
     "app/page.tsx": `export default function Page() { return <>${page}</>; }`,
     "app/platform/page.tsx":
@@ -306,6 +310,11 @@ function reviewFixture(spec, page = "<button>Review</button>", files = {}) {
   const row = rows.find(
     ({ role, viewport }) => role === "owner" && viewport === "desktop",
   );
+  return { controls, row };
+}
+
+function reviewFixture(spec, page, files) {
+  const { controls, row } = coverageForFixture(spec, page, files);
   return { routes: row.covered, names: coveredNames(controls, row, false) };
 }
 
@@ -728,4 +737,327 @@ test("dynamic labels in a reachable component can target controls in another fil
     },
   );
   assert.deepEqual(result.names, []);
+});
+
+test("only known interactive declarations enter the inventory", async (t) => {
+  const controls = '<button>Review</button><a href="/">Home</a>';
+  const passive = `<div role={a ? "alert" : b ? "status" : undefined}>Other</div>
+    <aside role={(open ? "dialog" : null)}>Other</aside>`;
+  const cases = [
+    [
+      "conditional passive roles",
+      passive,
+      'getByRole("button", { name: "Review" })',
+      ["Review"],
+    ],
+    [
+      "unknown role",
+      "<div role={dynamicRole}>Other</div>",
+      'getByRole("button", { name: "Review" })',
+      [],
+    ],
+    [
+      "unknown anchor props",
+      "<a {...props}>Other</a>",
+      'getByRole("link", { name: "Home" })',
+      [],
+    ],
+    [
+      "unknown role with JSX props",
+      "<div {...props}>Other</div>",
+      'getByRole("button")',
+      [],
+    ],
+    [
+      "unknown dialog props",
+      "<dialog {...props} />",
+      'getByRole("button")',
+      [],
+    ],
+  ];
+  for (const [name, extra, locator, covered] of cases) {
+    await t.test(name, () => {
+      const result = coverageForFixture(
+        `test("review", async ({ page }) => {
+          await page.goto("/");
+          await page.${locator}.click();
+        });`,
+        controls + extra,
+      );
+      assert.deepEqual(
+        result.controls.get("/").map(({ tag }) => tag),
+        ["button", "a"],
+      );
+      assert.deepEqual(
+        coveredNames(result.controls, result.row, false),
+        covered,
+      );
+    });
+  }
+});
+
+test("module initialization and uncertain calls invalidate stale bindings", async (t) => {
+  for (const [name, initialization, routes = []] of [
+    ["top-level assignment", "target = unknown;"],
+    ["top-level conditional assignment", 'if (unknown) target = "/";'],
+    ["top-level loop assignment", 'while (unknown) target = "/";'],
+    ["known top-level assignment", 'target = "/";', ["/"]],
+  ]) {
+    await t.test(name, () => {
+      const result = reviewFixture(
+        `import { open } from "./open.fixture";
+          test("open", async ({ page }) => { await open(page); });`,
+        undefined,
+        {
+          "tests/e2e/open.fixture.ts": `
+          let target = "/platform";
+          ${initialization}
+          export async function open(page) { await page.goto(target); }
+        `,
+        },
+      );
+      assert.deepEqual(result.routes, routes);
+    });
+  }
+  for (const [name, outer, body, routes = []] of [
+    [
+      "rest parameter is not a scalar",
+      "async function open(page, ...path) { await page.goto(path); }",
+      'await open(page, "/platform");',
+    ],
+    [
+      "rest parameter preserves the argument list",
+      "async function open(page, ...paths) { await page.goto(paths[1]); }",
+      'await open(page, "/platform", "/");',
+      ["/"],
+    ],
+    [
+      "named callback updates module binding",
+      'let path = "/platform"; function mutate() { path = unknown; }',
+      "unknownItems.forEach(mutate); await page.goto(path);",
+    ],
+    [
+      "variable callback updates captured binding",
+      "",
+      'let path = "/platform"; const mutate = () => { path = unknown; }; unknownItems.forEach(mutate); await page.goto(path);',
+    ],
+    [
+      "unknown logical or assignment",
+      "",
+      'let gate = unknown; gate ||= await page.goto("/platform");',
+    ],
+    [
+      "unknown logical and assignment",
+      "",
+      'let gate = unknown; gate &&= await page.goto("/platform");',
+    ],
+    [
+      "unknown nullish assignment",
+      "",
+      'let gate = unknown; gate ??= await page.goto("/platform");',
+    ],
+    [
+      "short-circuited assignment",
+      "",
+      'let gate = true; gate ||= await page.goto("/platform");',
+    ],
+    [
+      "known logical assignment",
+      "",
+      'let path = null; path ??= "/"; await page.goto(path);',
+      ["/"],
+    ],
+    [
+      "conditional var declaration",
+      "",
+      'var path = "/platform"; if (unknown) { var path = "/"; } await page.goto(path);',
+    ],
+    [
+      "function var shadows module binding",
+      'const path = "/platform";',
+      'await page.goto(path); if (unknown) { var path = "/"; }',
+    ],
+    [
+      "known block var assignment",
+      "",
+      'var path = "/platform"; if (true) { var path = "/"; } await page.goto(path);',
+      ["/"],
+    ],
+    [
+      "array mutator",
+      "",
+      'const paths = ["/"]; paths.pop(); for (const path of paths) await page.goto(path);',
+    ],
+    [
+      "container alias and unrecognized method",
+      "",
+      'const config = { path: "/platform" }; const alias = config; alias[method](); await page.goto(config.path);',
+    ],
+    [
+      "object method may mutate a captured binding",
+      "",
+      'let path = "/platform"; const helper = { open() { path = unknown; } }; helper.open(); await page.goto(path);',
+    ],
+    [
+      "unresolved spread cannot bind later positional arguments",
+      "async function open(page, previous, path) { await page.goto(path); }",
+      'await open(page, ...unknown, "/platform");',
+    ],
+    [
+      "array read-only method",
+      "",
+      'const paths = ["/"]; paths.includes("/"); await page.goto(paths[0]);',
+      ["/"],
+    ],
+  ]) {
+    await t.test(name, () => {
+      const result = reviewFixture(
+        `${outer}\n test("binding", async ({ page }) => { ${body} });`,
+      );
+      assert.deepEqual(result.routes, routes);
+    });
+  }
+});
+
+test("unmodeled navigation and exception paths prevent stale route credit", async (t) => {
+  const review = 'await page.getByRole("button", { name: "Review" }).click();';
+  for (const [name, statements] of [
+    [
+      "nested member call",
+      'const obj = { sub: { open: async () => { await page.goto("/platform"); } } }; await obj.sub.open();',
+    ],
+    [
+      "element access call",
+      'const helpers = { open: async () => { await page.goto("/platform"); } }; await helpers["open"]();',
+    ],
+    [
+      "immediately invoked function",
+      'await (async () => { await page.goto("/platform"); })();',
+    ],
+    [
+      "named callback",
+      'const nav = async () => { await page.goto("/platform"); }; unknownItems.forEach(nav);',
+    ],
+    ["unbound call", "unknownHelper();"],
+    ["conditional unbound call", "if (unknown) unknownHelper();"],
+    [
+      "lookalike Playwright configuration call",
+      "const test = helper; test.use();",
+    ],
+    [
+      "unmodeled method named like a read-only locator method",
+      "obj.sub.count();",
+    ],
+    [
+      "try may navigate before catch",
+      'try { await page.goto("/platform"); } catch {}',
+    ],
+    ["catch can navigate", "try { maybeThrow(); } catch { unknownHelper(); }"],
+  ]) {
+    await t.test(name, () => {
+      const result = reviewFixture(`test("navigate", async ({ page }) => {
+        await page.goto("/");
+        ${statements}
+        ${review}
+      });`);
+      assert.deepEqual(result, { routes: ["/"], names: [] });
+    });
+  }
+  await t.test(
+    "known assertions and logging retain the established route",
+    () => {
+      const result = reviewFixture(`test("navigate", async ({ page }) => {
+      await page.goto("/");
+      expect(true).toBe(true);
+      console.log("verified");
+      ${review}
+    });`);
+      assert.deepEqual(result, { routes: ["/"], names: ["Review"] });
+    },
+  );
+  for (const [name, body, routes = []] of [
+    [
+      "catch cannot borrow the try route",
+      'try { await page.goto("/platform"); } catch { await page.getByRole("button", { name: "Finish" }).click(); }',
+    ],
+    [
+      "finally cannot borrow the successful try route after a throw",
+      `try { await page.goto("/"); maybeThrow(); } finally { ${review} }`,
+      ["/"],
+    ],
+    [
+      "try may throw before binding assignment",
+      'let path = "/platform"; try { maybeThrow(); path = "/"; } catch {} await page.goto(path);',
+    ],
+    [
+      "catch parameter shadows outer binding",
+      'const path = "/platform"; try { maybeThrow(); } catch (path) { await page.goto(path); }',
+    ],
+    [
+      "catch binding mutation is conditional",
+      'let path = "/platform"; try { maybeThrow(); } catch { path = "/"; } finally { await page.goto(path); }',
+    ],
+    [
+      "known URL recovers after try and catch",
+      'try { maybeThrow(); } catch {} await page.goto("/");',
+      ["/"],
+    ],
+  ]) {
+    await t.test(name, () => {
+      assert.deepEqual(
+        reviewFixture(`test("exception", async ({ page }) => { ${body} });`),
+        { routes, names: [] },
+      );
+    });
+  }
+});
+
+test("hidden name contributions and unmodeled role options prevent credit", async (t) => {
+  const visible = "<button>Review</button>";
+  const duplicate = visible + "<button hidden>Review</button>";
+  for (const [name, page, options, names = []] of [
+    [
+      "dynamic aria-hidden descendant",
+      visible +
+        "<button>Review<span aria-hidden={unknown}> draft</span></button>",
+      "",
+    ],
+    [
+      "dynamic hidden descendant",
+      visible + "<button>Review<span hidden={unknown}> draft</span></button>",
+      "",
+    ],
+    [
+      "spread can hide descendant",
+      visible + "<button>Review<span {...props}> draft</span></button>",
+      "",
+    ],
+    [
+      "explicitly hidden descendant",
+      "<button>Review<span hidden> draft</span></button>",
+      "",
+      ["Review"],
+    ],
+    ["include hidden", duplicate, ", includeHidden: true"],
+    ["unknown include hidden", duplicate, ", includeHidden: unknown"],
+    [
+      "exclude hidden explicitly",
+      duplicate,
+      ", includeHidden: false",
+      ["Review"],
+    ],
+    ["unknown role state", visible, ", pressed: unknown"],
+    ["unmodeled role state", visible, ", pressed: true"],
+  ]) {
+    await t.test(name, () => {
+      const result = reviewFixture(
+        `test("review", async ({ page }) => {
+        await page.goto("/");
+        await page.getByRole("button", { name: "Review", exact: true${options} }).click();
+      });`,
+        page,
+      );
+      assert.deepEqual(result.names, names);
+    });
+  }
 });

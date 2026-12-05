@@ -40,6 +40,10 @@ const isFunction = (node) =>
   node && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
 const unknownContainers = new WeakSet();
 
+function invalidateContainer(value) {
+  if (isRecord(value) || Array.isArray(value)) unknownContainers.add(value);
+}
+
 function knownValue(result) {
   return result && typeof result === "object" && unknownContainers.has(result)
     ? undefined
@@ -49,6 +53,7 @@ function knownValue(result) {
 function value(node, bindings) {
   if (!node) return;
   node = unwrap(node);
+  if (isFunction(node)) return { callback: node, closure: bindings };
   if (ts.isStringLiteralLike(node)) return node.text;
   if (ts.isNumericLiteral(node)) return Number(node.text.replaceAll("_", ""));
   if (ts.isRegularExpressionLiteral(node)) {
@@ -94,10 +99,12 @@ function value(node, bindings) {
       if (ts.isShorthandPropertyAssignment(entry))
         object[entry.name.text] = value(entry.name, bindings);
       else if (
-        ts.isPropertyAssignment(entry) &&
+        (ts.isPropertyAssignment(entry) || ts.isMethodDeclaration(entry)) &&
         !ts.isComputedPropertyName(entry.name)
       )
-        object[entry.name.text] = value(entry.initializer, bindings);
+        object[entry.name.text] = ts.isMethodDeclaration(entry)
+          ? { callback: entry, closure: bindings }
+          : value(entry.initializer, bindings);
       else return;
     }
     return object;
@@ -228,8 +235,9 @@ function navigation(url) {
 class Scope {
   bindings = new Map();
 
-  constructor(parent) {
+  constructor(parent, functionBoundary = false) {
     this.parent = parent;
+    this.varScope = functionBoundary ? this : parent?.varScope;
   }
 
   get(name) {
@@ -256,7 +264,10 @@ function writeBinding(scope, target, result, declare = false) {
       : undefined;
   const write = (target, value) => writeBinding(scope, target, value, declare);
   if (ts.isIdentifier(target)) {
-    if (declare) scope.bindings.set(target.text, result);
+    if (declare === "hoist") {
+      if (!scope.bindings.has(target.text))
+        scope.bindings.set(target.text, undefined);
+    } else if (declare) scope.bindings.set(target.text, result);
     else scope.assign(target.text, result);
   } else if (ts.isBindingElement(target)) {
     write(target.name, target.dotDotDotToken ? undefined : result);
@@ -297,11 +308,26 @@ function writeBinding(scope, target, result, declare = false) {
     (ts.isPropertyAccessExpression(target) ||
       ts.isElementAccessExpression(target))
   ) {
-    const object = value(target.expression, scope);
     // Aliases share the same object and can no longer rely on its original contents.
-    if (isRecord(object) || Array.isArray(object))
-      unknownContainers.add(object);
+    invalidateContainer(value(target.expression, scope));
   }
+}
+
+const isVar = (node) =>
+  ts.isVariableDeclarationList(node) &&
+  !(node.flags & ts.NodeFlags.BlockScoped);
+
+function hoistVars(root, scope) {
+  function visit(node) {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+    if (isVar(node)) {
+      for (const { name } of node.declarations)
+        writeBinding(scope, name, undefined, "hoist");
+      return;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(root);
 }
 
 const navigationMethods = new Set([
@@ -388,6 +414,124 @@ const parallelCalls = new Set([
   "Promise.race",
 ]);
 const fixtureCalls = new Set(["test", "test.beforeEach", "test.describe"]);
+const readOnlyArrayMethods = new Set([
+  "at",
+  "concat",
+  "includes",
+  "indexOf",
+  "join",
+  "lastIndexOf",
+  "slice",
+]);
+const assertionMethods = new Set([
+  "toBe",
+  "toBeAttached",
+  "toBeChecked",
+  "toBeCloseTo",
+  "toBeDefined",
+  "toBeDisabled",
+  "toBeEditable",
+  "toBeEnabled",
+  "toBeFocused",
+  "toBeGreaterThan",
+  "toBeGreaterThanOrEqual",
+  "toBeHidden",
+  "toBeInViewport",
+  "toBeLessThan",
+  "toBeLessThanOrEqual",
+  "toBeNull",
+  "toBeTruthy",
+  "toBeUndefined",
+  "toBeVisible",
+  "toContain",
+  "toContainEqual",
+  "toContainText",
+  "toEqual",
+  "toHaveAccessibleDescription",
+  "toHaveAccessibleName",
+  "toHaveAttribute",
+  "toHaveCSS",
+  "toHaveClass",
+  "toHaveCount",
+  "toHaveJSProperty",
+  "toHaveLength",
+  "toHaveProperty",
+  "toHaveScreenshot",
+  "toHaveText",
+  "toHaveTitle",
+  "toHaveURL",
+  "toHaveValue",
+  "toMatch",
+  "toMatchObject",
+]);
+const expectFactories = new Set(["expect", "expect.soft", "expect.poll"]);
+const expectUtilities = new Set([
+  ...expectFactories,
+  "expect.any",
+  "expect.anything",
+  "expect.arrayContaining",
+  "expect.objectContaining",
+  "expect.stringContaining",
+  "expect.stringMatching",
+]);
+const neutralBuiltins = new Set([
+  "Boolean",
+  "Number",
+  "String",
+  "console.debug",
+  "console.error",
+  "console.info",
+  "console.log",
+  "console.warn",
+]);
+const neutralTestCalls = new Set(["test.use", "test.setTimeout"]);
+const playwrightBindings = new Map([
+  ["expect", {}],
+  ["test", {}],
+]);
+
+function isPlaywrightBinding(scope, name) {
+  return !scope.has(name) || scope.get(name) === playwrightBindings.get(name);
+}
+
+function assertionReceiver(node, scope) {
+  while (
+    node &&
+    ts.isPropertyAccessExpression(node) &&
+    ["not", "rejects", "resolves"].includes(node.name.text)
+  )
+    node = node.expression;
+  return (
+    node &&
+    ts.isCallExpression(node) &&
+    isPlaywrightBinding(scope, "expect") &&
+    expectFactories.has(node.expression.getText())
+  );
+}
+
+const logicalAssignments = new Map([
+  [
+    ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+    ts.SyntaxKind.AmpersandAmpersandToken,
+  ],
+  [ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.BarBarToken],
+  [
+    ts.SyntaxKind.QuestionQuestionEqualsToken,
+    ts.SyntaxKind.QuestionQuestionToken,
+  ],
+]);
+
+function evaluateRight(operator, left) {
+  if (left === undefined) return;
+  switch (operator) {
+    case ts.SyntaxKind.AmpersandAmpersandToken:
+      return Boolean(left);
+    case ts.SyntaxKind.BarBarToken:
+      return !left;
+    case ts.SyntaxKind.QuestionQuestionToken:
+      return left === null;
+  }
+}
 
 function collectEvidence(
   sources,
@@ -426,23 +570,32 @@ function collectEvidence(
   function expressionValue(node, scope) {
     const expression = unwrap(node);
     if (!expression) return;
-    if (isFunction(expression)) return { callback: expression, closure: scope };
     if (
       ts.isCallExpression(expression) &&
       propertyAccess(expression, "newPage") &&
+      pageContext(expression.expression.expression, scope) &&
       awaited(expression)
     )
       return Symbol("Playwright page");
+    const result = value(expression, scope);
+    return result === undefined
+      ? controlLocator(expression, scope, value, originOf)
+      : result;
+  }
+
+  function pageContext(node, scope) {
     return (
-      value(expression, scope) ??
-      controlLocator(expression, scope, value, originOf)
+      node &&
+      ts.isCallExpression(node) &&
+      propertyAccess(node, "context") &&
+      typeof value(node.expression.expression, scope) === "symbol"
     );
   }
 
   function moduleScope(sourceFile) {
     const path = sourceFile.fileName;
     if (modules.has(path)) return modules.get(path);
-    const scope = new Scope(environment);
+    const scope = new Scope(environment, true);
     modules.set(path, scope);
     for (const statement of sourceFile.statements) {
       if (!ts.isImportDeclaration(statement) || !statement.importClause)
@@ -453,56 +606,60 @@ function collectEvidence(
         scope.bindings.set(namedBindings.name.text, undefined);
       if (namedBindings && ts.isNamedImports(namedBindings))
         for (const entry of namedBindings.elements)
-          scope.bindings.set(entry.name.text, undefined);
+          scope.bindings.set(
+            entry.name.text,
+            statement.moduleSpecifier.text === "@playwright/test"
+              ? playwrightBindings.get((entry.propertyName ?? entry.name).text)
+              : undefined,
+          );
     }
     for (const [name, helper] of sources.get(path).helpers)
       scope.bindings.set(name, helper);
-    if (path !== file) {
-      for (const statement of sourceFile.statements) {
-        if (!ts.isVariableStatement(statement)) continue;
-        for (const declaration of statement.declarationList.declarations)
-          writeBinding(
-            scope,
-            declaration.name,
-            expressionValue(declaration.initializer, scope),
-            true,
-          );
-      }
-    }
+    hoistVars(sourceFile, scope);
+    if (path !== file)
+      visit(sourceFile, scope, { viewport: undefined, pages: new Map() });
     return scope;
   }
 
-  function referencedPages(node, scope, pages = new Set()) {
-    function add(value) {
-      if (typeof value === "symbol") pages.add(value);
-      else if (typeof value?.origin === "symbol") pages.add(value.origin);
-      else if (Array.isArray(value) || isRecord(value))
-        Object.values(value).forEach(add);
-    }
-    if (!node || isFunction(node)) return pages;
-    add(value(node, scope));
-    ts.forEachChild(node, (child) => {
-      referencedPages(child, scope, pages);
-    });
-    return pages;
-  }
-
-  function forget(state, pages) {
-    if (!pages.size) state.pages.clear();
-    else for (const page of pages) state.pages.delete(page);
-  }
-
   function callback(node, args, scope, state, proven) {
-    const frame = new Scope(scope);
+    const frame = new Scope(scope, true);
     for (const [index, parameter] of node.parameters.entries())
-      writeBinding(frame, parameter.name, args[index], true);
+      writeBinding(
+        frame,
+        parameter.name,
+        parameter.dotDotDotToken ? args?.slice(index) : args?.[index],
+        true,
+      );
+    hoistVars(node.body, frame);
     visit(node.body, frame, state, proven);
+  }
+
+  function functionValue(helper) {
+    const declaration =
+      helper?.kind === ts.SyntaxKind.FunctionDeclaration
+        ? helper
+        : helper?.callback;
+    if (declaration?.body) return declaration;
+  }
+
+  function callHelper(helper, declaration, args, state, proven) {
+    if (active.has(declaration)) return false;
+    active.add(declaration);
+    callback(
+      declaration,
+      args,
+      helper.closure ?? moduleScope(declaration.getSourceFile()),
+      state,
+      proven,
+    );
+    active.delete(declaration);
+    return true;
   }
 
   function statements(nodes, scope, state, proven) {
     // A block-local declaration shadows its outer name even before initialization.
     for (const node of nodes) {
-      if (ts.isVariableStatement(node)) {
+      if (ts.isVariableStatement(node) && !isVar(node.declarationList)) {
         for (const declaration of node.declarationList.declarations)
           writeBinding(scope, declaration.name, undefined, true);
       } else if (
@@ -530,6 +687,7 @@ function collectEvidence(
         call &&
         ts.isCallExpression(call) &&
         call.expression.getText() === "test.skip" &&
+        isPlaywrightBinding(scope, "test") &&
         (!call.arguments.length || value(call.arguments[0], scope) !== false)
       )
         return;
@@ -541,18 +699,23 @@ function collectEvidence(
     let target = unwrap(node.expression);
     if (ts.isConditionalExpression(target)) {
       const condition = value(target.condition, scope);
-      if (condition === undefined) {
-        visit(target, scope, state, false);
-        forget(state, referencedPages(node, scope));
-        return;
-      }
-      target = condition ? target.whenTrue : target.whenFalse;
+      if (condition !== undefined)
+        target = unwrap(condition ? target.whenTrue : target.whenFalse);
     }
     const name = target.getText();
-    if (/^test(?:\.describe)?\.(?:skip|fixme|fail)$/u.test(name)) return;
-    if (fixtureCalls.has(name)) {
-      const testCallback = node.arguments.at(-1);
-      if (!isFunction(testCallback)) return;
+    const playwrightTest = isPlaywrightBinding(scope, "test");
+    if (
+      playwrightTest &&
+      /^test(?:\.describe)?\.(?:skip|fixme|fail)$/u.test(name)
+    )
+      return;
+    if (playwrightTest && fixtureCalls.has(name)) {
+      const testHelper = expressionValue(node.arguments.at(-1), scope);
+      const testCallback = functionValue(testHelper);
+      if (!testCallback) {
+        state.pages.clear();
+        return;
+      }
       const tag = value(property(node.arguments[1], "tag"), scope);
       const tags = [value(node.arguments[0], scope), tag].flat().join(" ");
       if (name === "test" && project.exclude.test(tags)) return;
@@ -561,61 +724,69 @@ function collectEvidence(
           ? state
           : { ...state, pages: new Map(state.pages) };
       const args = name === "test.describe" ? [] : [fixtures, testInfo];
-      callback(testCallback, args, scope, nested, proven);
+      callHelper(testHelper, testCallback, args, nested, proven);
       return;
     }
-    if (parallelCalls.has(name)) {
+    if (parallelCalls.has(name) && !scope.has("Promise")) {
       // Concurrent arguments can complete in any order.
       for (const arg of node.arguments) visit(arg, scope, state, false);
       return;
     }
 
+    const member =
+      ts.isPropertyAccessExpression(target) ||
+      ts.isElementAccessExpression(target);
     const method = ts.isPropertyAccessExpression(target)
       ? target.name.text
       : undefined;
-    const receiver = method ? target.expression : undefined;
-    visit(receiver, scope, state, proven);
+    const receiver = member ? target.expression : undefined;
+    visit(target, scope, state, proven);
+    const argumentsAtCall = [];
+    let unresolvedSpread = false;
     for (const arg of node.arguments) {
-      if (isFunction(unwrap(arg)))
-        callback(unwrap(arg), [], scope, state, false);
-      else visit(arg, scope, state, proven);
+      visit(arg, scope, state, proven);
+      if (ts.isSpreadElement(arg)) {
+        const items = value(arg.expression, scope);
+        if (Array.isArray(items)) argumentsAtCall.push(...items);
+        else unresolvedSpread = true;
+      } else argumentsAtCall.push(expressionValue(arg, scope));
     }
-    const page = originOf(receiver, scope);
-    if (
-      method === "newPage" &&
-      ts.isCallExpression(receiver) &&
-      propertyAccess(receiver, "context") &&
-      originOf(receiver.expression.expression, scope)
-    )
-      return;
-    if (method === "setViewportSize") {
-      state.viewport =
-        proven && page
-          ? project.viewports.get(
-              value(property(node.arguments[0], "width"), scope),
-            )
-          : undefined;
+    for (const arg of argumentsAtCall) {
+      const declaration = functionValue(arg);
+      if (declaration && !callHelper(arg, declaration, undefined, state, false))
+        state.pages.clear();
+    }
+    const receiverValue = value(receiver, scope);
+    const page = typeof receiverValue === "symbol" ? receiverValue : undefined;
+    if (method === "newPage" && pageContext(receiver, scope)) return;
+    if (method === "setViewportSize" && page) {
+      state.viewport = proven
+        ? project.viewports.get(
+            value(property(node.arguments[0], "width"), scope),
+          )
+        : undefined;
       return;
     }
-    if (method === "goto" || method === "waitForURL") {
+    if (page && (method === "goto" || method === "waitForURL")) {
       const url = value(node.arguments[0], scope);
       const destination =
         method === "waitForURL" && /[{}*]/u.test(url)
           ? undefined
           : navigation(url);
-      if (page && proven && awaited(node) && destination) {
+      if (proven && awaited(node) && destination) {
         state.pages.set(page, destination);
         if (state.viewport) record(state.viewport, destination);
-      } else forget(state, referencedPages(receiver, scope));
+      } else state.pages.delete(page);
       return;
     }
     if (
       method === "toHaveURL" &&
       ts.isCallExpression(receiver) &&
-      receiver.expression.getText() === "expect"
+      receiver.expression.getText() === "expect" &&
+      isPlaywrightBinding(scope, "expect")
     ) {
-      const assertedPage = originOf(receiver.arguments[0], scope);
-      if (proven && assertedPage && awaited(node))
+      const assertedPage = value(receiver.arguments[0], scope);
+      if (proven && typeof assertedPage === "symbol" && awaited(node))
         state.pages.set(
           assertedPage,
           navigation(value(node.arguments[0], scope)),
@@ -627,51 +798,49 @@ function collectEvidence(
     const destination = action && state.pages.get(action.origin);
     if (destination && state.viewport)
       record(state.viewport, destination, action);
-    if (navigationMethods.has(method)) {
-      forget(state, referencedPages(receiver, scope));
+    const locatorPage =
+      originOf(receiver, scope) ??
+      controlLocator(receiver, scope, value, originOf)?.origin;
+    if (locatorPage && navigationMethods.has(method)) {
+      state.pages.delete(locatorPage);
       return;
     }
-    const locatorPage =
-      page ?? controlLocator(receiver, scope, value, originOf)?.origin;
     if (
       action ||
       (locatorPage && routeNeutralMethods.has(method)) ||
-      name === "expect" ||
-      name.startsWith("test.")
+      (isPlaywrightBinding(scope, "expect") && expectUtilities.has(name)) ||
+      (assertionMethods.has(method) && assertionReceiver(receiver, scope)) ||
+      (neutralBuiltins.has(name) && !scope.has(name.split(".")[0])) ||
+      (playwrightTest && neutralTestCalls.has(name))
     )
       return;
 
+    if (Array.isArray(receiverValue) && readOnlyArrayMethods.has(method))
+      return;
     const helper = value(target, scope);
-    const declaration =
-      helper?.kind === ts.SyntaxKind.FunctionDeclaration
-        ? helper
-        : helper?.callback;
-    if (declaration?.body && !active.has(declaration)) {
-      const closure =
-        helper.closure ?? moduleScope(declaration.getSourceFile());
+    invalidateContainer(receiverValue);
+    const declaration = functionValue(helper);
+    if (declaration) {
       const async = declaration.modifiers?.some(
         (modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword,
       );
-      active.add(declaration);
-      callback(
-        declaration,
-        node.arguments.map((arg) => expressionValue(arg, scope)),
-        closure,
-        state,
-        proven && !helper.closure && (!async || awaited(node)),
-      );
-      active.delete(declaration);
-      if (!helper.closure) return;
+      const tracked =
+        !unresolvedSpread && !helper.closure && (!async || awaited(node));
+      if (
+        callHelper(
+          helper,
+          declaration,
+          unresolvedSpread ? undefined : argumentsAtCall,
+          state,
+          proven && tracked,
+        ) &&
+        tracked
+      )
+        return;
     }
-    // An unresolved helper can navigate a passed page or locator. A local callable
-    // with an unresolved body can also close over a page without an argument.
-    const pages = referencedPages(node, scope);
-    if (
-      pages.size ||
-      (ts.isIdentifier(target) && scope.has(name)) ||
-      (receiver && ts.isIdentifier(receiver) && scope.has(receiver.text))
-    )
-      forget(state, pages);
+    // An unmodeled call can navigate even when it takes no page argument.
+    argumentsAtCall.forEach(invalidateContainer);
+    state.pages.clear();
   }
 
   function visit(node, scope, state, proven = true) {
@@ -693,9 +862,11 @@ function collectEvidence(
       return;
     }
     if (ts.isVariableDeclaration(node)) {
+      const varDeclaration = isVar(node.parent);
+      if (varDeclaration && !node.initializer) return;
       visit(node.initializer, scope, state, proven);
       writeBinding(
-        scope,
+        varDeclaration ? scope.varScope : scope,
         node.name,
         proven ? expressionValue(node.initializer, scope) : undefined,
         true,
@@ -708,9 +879,17 @@ function collectEvidence(
         operator >= ts.SyntaxKind.FirstAssignment &&
         operator <= ts.SyntaxKind.LastAssignment
       ) {
-        visit(node.right, scope, state, proven);
+        visit(node.left, scope, state, proven);
+        const logical = logicalAssignments.get(operator);
+        const right = logical
+          ? evaluateRight(logical, value(node.left, scope))
+          : true;
+        if (right === false) return;
+        visit(node.right, scope, state, proven && right === true);
         let result =
-          proven && operator === ts.SyntaxKind.EqualsToken
+          proven &&
+          right === true &&
+          (logical || operator === ts.SyntaxKind.EqualsToken)
             ? expressionValue(node.right, scope)
             : undefined;
         if (proven && operator === ts.SyntaxKind.PlusEqualsToken) {
@@ -730,16 +909,9 @@ function collectEvidence(
         ].includes(operator)
       ) {
         visit(node.left, scope, state, proven);
-        const left = value(node.left, scope);
-        if (left === undefined) visit(node.right, scope, state, false);
-        else if (
-          operator === ts.SyntaxKind.AmpersandAmpersandToken
-            ? left
-            : operator === ts.SyntaxKind.BarBarToken
-              ? !left
-              : left === null
-        )
-          visit(node.right, scope, state, proven);
+        const right = evaluateRight(operator, value(node.left, scope));
+        if (right !== false)
+          visit(node.right, scope, state, proven && right === true);
         return;
       }
     }
@@ -782,7 +954,12 @@ function collectEvidence(
         : node.initializer;
       for (const item of items ?? [undefined]) {
         const frame = new Scope(scope);
-        writeBinding(frame, target, proven ? item : undefined, declaration);
+        writeBinding(
+          isVar(node.initializer) ? scope.varScope : frame,
+          target,
+          proven ? item : undefined,
+          declaration,
+        );
         visit(node.statement, frame, state, proven && items !== undefined);
       }
       return;
@@ -804,6 +981,24 @@ function collectEvidence(
           visit(clause.expression, frame, state, false);
         statements(clause.statements, frame, state, false);
       }
+      return;
+    }
+    if (ts.isTryStatement(node)) {
+      const { tryBlock, catchClause, finallyBlock } = node;
+      visit(tryBlock, scope, state, proven && !catchClause);
+      if (catchClause) {
+        const frame = new Scope(scope);
+        if (catchClause.variableDeclaration)
+          writeBinding(
+            frame,
+            catchClause.variableDeclaration.name,
+            undefined,
+            true,
+          );
+        visit(catchClause.block, frame, state, false);
+      }
+      // A finally block also runs when the try or catch exits partway through.
+      visit(finallyBlock, scope, state, Boolean(catchClause && proven));
       return;
     }
     if (ts.isCallExpression(node)) {
@@ -833,6 +1028,12 @@ export function uiCoverage({
     pageRoute,
     messages: Object.values(messages),
   });
+  const publishedControls = new Map(
+    [...inventory.routes].map(([route, candidates]) => [
+      route,
+      candidates.filter(({ role }) => role),
+    ]),
+  );
   const sources = new Map(
     files
       .filter((file) => /^tests\/(?:e2e|visual)\/.*\.[cm]?[jt]sx?$/u.test(file))
@@ -1000,7 +1201,7 @@ export function uiCoverage({
                     locator,
                   );
                   if (match)
-                    for (const [screen, entries] of inventory.routes) {
+                    for (const [screen, entries] of publishedControls) {
                       if (entries.some(({ source }) => source === match.source))
                         controls[viewport].add(screen + " " + match.source);
                     }
@@ -1038,7 +1239,7 @@ export function uiCoverage({
       }));
     },
   );
-  return { screens, rows, controls: inventory.routes };
+  return { screens, rows, controls: publishedControls };
 }
 
 export function uiCoverageReport(root = projectRoot) {
