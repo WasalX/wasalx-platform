@@ -4671,6 +4671,77 @@ test("CI accepts new service migrations and refuses changes to base migrations",
   assert.equal(run(base).status, 1);
 });
 
+test("CI checks service migration numbers against current main and the combined tree", async t => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const step = jobs.changes.steps.find(row => row.name === "Require contiguous service migration numbers");
+  assert.equal(step.env.EVENT, "${{ github.event_name }}");
+  assert.equal(step.env.BASE, "${{ steps.selector-base.outputs.sha }}");
+  assert.equal(step.if, undefined);
+  const directory = await mkdtemp(join(tmpdir(), "migration-numbers-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: directory, encoding: "utf8", windowsHide: true });
+  const commit = (message) => {
+    git("add", "-A");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", message);
+  };
+  const migration = name => `services/example/migrations/${name}.sql`;
+  const add = async path => {
+    await mkdir(join(directory, posix.dirname(path)), { recursive: true });
+    await writeFile(join(directory, path), "SELECT 1;\n");
+  };
+  const guard = ".github/check-migration-numbers.mjs";
+  git("init", "-q", "-b", "main");
+  git("remote", "add", "origin", ".");
+  await mkdir(join(directory, ".github"));
+  await writeFile(join(directory, guard), await read(guard));
+  await add(migration("0001_initial"));
+  commit("original main");
+  const base = git("rev-parse", "HEAD").trim();
+  git("switch", "-qc", "proposal");
+  const proposed = [migration("0002_proposed"), migration("0003_followup")];
+  for (const path of proposed) await add(path);
+  await add("services/worker/migrations/0001_initial.sql");
+  commit("add proposed migrations");
+  const run = EVENT => runWorkflowScript(step.run, { EVENT, BASE: base }, directory);
+  const initial = run("pull_request");
+  assert.equal(initial.status, 0, initial.stderr);
+
+  git("switch", "-q", "main");
+  const landed = [migration("0002_landed"), migration("0003_landed")];
+  for (const path of landed) await add(path);
+  commit("advance main");
+  git("switch", "-q", "proposal");
+  const collision = run("pull_request");
+  assert.equal(collision.status, 1);
+  for (const [index, path] of proposed.entries()) {
+    assert(collision.stderr.includes(`${path} and ${landed[index]} both use migration number`));
+  }
+
+  git("mv", proposed[0], migration("0005_proposed"));
+  git("mv", proposed[1], migration("0006_followup"));
+  commit("leave a gap");
+  const gap = run("pull_request");
+  assert.equal(gap.status, 1);
+  assert.match(gap.stderr, /0005_proposed\.sql has migration number 0005\. Expected 0004\./u);
+  git("mv", migration("0005_proposed"), migration("0004_proposed"));
+  git("mv", migration("0006_followup"), migration("0005_followup"));
+  commit("close the gap");
+  const distinct = run("pull_request");
+  assert.equal(distinct.status, 0, distinct.stderr);
+
+  git("checkout", "main", "--", ...landed);
+  commit("combine the migrations");
+  const combined = run("merge_group");
+  assert.equal(combined.status, 0, combined.stderr);
+  await add(migration("0005_duplicate"));
+  await add(migration("0007_gap"));
+  commit("combine conflicting migrations");
+  const invalidGroup = run("merge_group");
+  assert.equal(invalidGroup.status, 1);
+  assert(invalidGroup.stderr.includes(`${migration("0005_followup")} and ${migration("0005_duplicate")} both use migration number 0005`));
+  assert.match(invalidGroup.stderr, /0007_gap\.sql has migration number 0007\. Expected 0006\./u);
+});
+
 test("shards cover each file once regardless of inventory order or duplicates", () => {
   const files = ["d", "a", "b", "c", "a"];
   const shards = [1, 2, 3].map(shard => shardFiles(files, shard, 3));

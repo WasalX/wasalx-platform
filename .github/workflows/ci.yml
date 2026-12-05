@@ -262,6 +262,11 @@ jobs:
             printf '%s\n' "$changed"
             exit 1
           fi
+      - name: Require contiguous service migration numbers
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: node .github/check-migration-numbers.mjs "$EVENT" "$BASE"
       - name: Verify active installer object-storage mirrors
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
