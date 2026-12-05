@@ -2065,7 +2065,7 @@ function MetaOfficialGroups({
                 </select>
               </label>
               <label className="meta-description-field">
-                {t("tenant.connection.officialGroups.description")} <small>{t("tenant.connection.optional")}</small>
+                <span>{t("tenant.connection.officialGroups.description")} <small>{t("tenant.connection.optional")}</small></span>
                 <textarea
                   dir="auto"
                   value={description}
