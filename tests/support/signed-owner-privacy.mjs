@@ -1,0 +1,504 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { expect } from "@playwright/test";
+import { Pool } from "pg";
+import { getMessages } from "../../lib/i18n/messages/index.ts";
+import { PrivacyProcessor } from "../../services/connector-worker/dist/services/connector-worker/src/privacy-processor.js";
+import {
+  PrivacyRepository,
+  PrivacyRepositoryError,
+} from "../../services/connector-worker/dist/services/connector-worker/src/privacy-repository.js";
+import { withFixtureTenant } from "../meta-routing-fixture.mjs";
+import {
+  exportStorageBucket,
+  exportStorageOrigin,
+  sha256,
+  storedSession,
+  tenantId,
+  withTenantTransaction,
+} from "./signed-platform-fixture.mjs";
+
+const rawEnvelope = "fixture-only-raw-inbound-envelope";
+const foreignBody = "Fixture message from a different workspace";
+const requestsPath = "/api/privacy/requests";
+
+async function seedConnection(client, tenant, id) {
+  await client.query(
+    "INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference) VALUES ($1,$2,'Privacy fixture','WAHA','GOWS','WORKING','secret://fixture/privacy')",
+    [id, tenant],
+  );
+}
+
+async function seedMessage(
+  client,
+  tenant,
+  connection,
+  participant,
+  messageText,
+) {
+  const id = randomUUID();
+  const envelope = { fixture: rawEnvelope };
+  await client.query(
+    "INSERT INTO event_inbox (id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status) " +
+      "VALUES ($1,$2,$3,'WAHA',$4,'message.any',$5,$6,'PROCESSED')",
+    [id, tenant, connection, id, envelope, sha256(JSON.stringify(envelope))],
+  );
+  await client.query(
+    "INSERT INTO normalized_messages (id,tenant_id,event_inbox_id,connection_id,external_message_id,external_group_id,external_participant_id,message_text,provider_timestamp,processing_status) " +
+      "VALUES ($1,$2,$1,$3,$4,'120363000000206@g.us',$5,$6,now(),'COMPLETE')",
+    [id, tenant, connection, id, participant, messageText],
+  );
+  return id;
+}
+
+function privacyButton(scope, copy, key) {
+  return scope.getByRole("button", {
+    name: copy["tenant.privacy.action." + key],
+    exact: true,
+  });
+}
+
+async function submitParticipantRequest(page, copy, kind, participant) {
+  const exporting = kind === "EXPORT";
+  await privacyButton(
+    page,
+    copy,
+    exporting ? "requestExport" : "requestDeletion",
+  ).click();
+  const dialog = page.getByRole("dialog", {
+    name: copy[
+      exporting
+        ? "tenant.privacy.requestDialog.exportTitle"
+        : "tenant.privacy.requestDialog.deleteTitle"
+    ],
+  });
+  await dialog.getByRole("combobox").selectOption("PARTICIPANT");
+  await dialog.locator("#privacy-request-target").fill(participant);
+  if (!exporting) {
+    await dialog
+      .getByRole("textbox", {
+        name: copy["tenant.privacy.requestDialog.confirmationAria"].replace(
+          "{phrase}",
+          "DELETE",
+        ),
+      })
+      .fill("DELETE");
+  }
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (value) =>
+        new URL(value.url()).pathname === requestsPath &&
+        value.request().method() === "POST",
+    ),
+    privacyButton(
+      dialog,
+      copy,
+      exporting ? "requestExport" : "permanentDelete",
+    ).click(),
+  ]);
+  assert.equal(response.status(), 202);
+  const request = await response.json();
+  assert.equal(request.state, "QUEUED");
+  await expect(dialog).toHaveCount(0);
+  return request.id;
+}
+
+export async function assertSignedOwnerPrivacy(
+  t,
+  { admin, browser, identity, redis },
+  origin,
+  connectorWorkerUrl,
+) {
+  const connection = randomUUID();
+  const foreignTenant = randomUUID();
+  const foreignConnection = randomUUID();
+  await withTenantTransaction(admin, async (client) => {
+    await seedConnection(client, tenantId, connection);
+    await client.query(
+      "UPDATE retention_policies SET next_sweep_at=now()+interval '1 day' WHERE tenant_id=$1",
+      [tenantId],
+    );
+    await client.query(
+      "INSERT INTO tenants (id,name,slug,state) VALUES ($1,'Foreign privacy fixture','foreign-privacy-fixture','ACTIVE')",
+      [foreignTenant],
+    );
+  });
+  await withFixtureTenant(admin, foreignTenant, () =>
+    seedConnection(admin, foreignTenant, foreignConnection),
+  );
+
+  const worker = new Pool({
+    connectionString: connectorWorkerUrl,
+    options: "-c role=wasalx_connector_worker",
+  });
+  try {
+    for (const [locale, exportParticipant, deleteParticipant] of [
+      ["en", "12025550110@c.us", "12025550111@c.us"],
+      ["ar", "12025550112@c.us", "12025550113@c.us"],
+    ]) {
+      const visibleBody = "Fixture export content " + locale;
+      const deleteBody = "Fixture deletion content " + locale;
+      const { exportId, deleteId } = await withFixtureTenant(
+        admin,
+        tenantId,
+        async () => ({
+          exportId: await seedMessage(
+            admin,
+            tenantId,
+            connection,
+            exportParticipant,
+            visibleBody,
+          ),
+          deleteId: await seedMessage(
+            admin,
+            tenantId,
+            connection,
+            deleteParticipant,
+            deleteBody,
+          ),
+        }),
+      );
+      const foreignExportId = await withFixtureTenant(
+        admin,
+        foreignTenant,
+        () =>
+          seedMessage(
+            admin,
+            foreignTenant,
+            foreignConnection,
+            exportParticipant,
+            foreignBody,
+          ),
+      );
+      const foreignDeleteId = await withFixtureTenant(
+        admin,
+        foreignTenant,
+        () =>
+          seedMessage(
+            admin,
+            foreignTenant,
+            foreignConnection,
+            deleteParticipant,
+            foreignBody,
+          ),
+      );
+
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+      });
+      try {
+        identity.profile = "inviter";
+        await context.addCookies([
+          { name: "wasalx_locale", value: locale, url: origin },
+        ]);
+        const login = await context.request.get(
+          origin + "/auth/login?tenant_id=" + tenantId + "&return_to=/app",
+        );
+        assert.equal(login.status(), 200);
+        const { value: session } = await storedSession(
+          context,
+          redis,
+          origin,
+          "wasalx_session",
+          "wasalx:portal:session:",
+        );
+        assert.equal(session.tenantId, tenantId);
+        assert.equal(session.role, "tenant_owner");
+
+        const copy = getMessages(locale);
+        const newPrivacyPage = async () => {
+          const page = await context.newPage();
+          await page.goto(origin + "/app?view=settings");
+          await expect(page.locator("html")).toHaveAttribute(
+            "dir",
+            locale === "ar" ? "rtl" : "ltr",
+          );
+          await page
+            .getByRole("tab", {
+              name: copy["tenant.settings.sections.privacy"],
+              exact: true,
+            })
+            .click();
+          assert.equal(await page.evaluate(() => window.innerWidth), 390);
+          return page;
+        };
+        const requestState = async (id) =>
+          (
+            await admin.query(
+              "SELECT r.state, j.state AS job_state, j.stage, j.summary, j.id AS job_id " +
+                "FROM privacy_requests r JOIN privacy_jobs j ON j.tenant_id=r.tenant_id AND j.request_id=r.id WHERE r.tenant_id=$1 AND r.id=$2",
+              [tenantId, id],
+            )
+          ).rows[0];
+        const objects = new Map();
+        let rejectWrite = true;
+        const processor = new PrivacyProcessor(
+          new PrivacyRepository(worker),
+          {
+            resolve: async () => ({ token: "synthetic-unneeded-native-token" }),
+          },
+          {
+            put: async (key, bytes, metadata) => {
+              if (rejectWrite)
+                throw new PrivacyRepositoryError(
+                  "PRIVACY_STORAGE_FAILURE",
+                  "Synthetic upload interrupted",
+                  true,
+                );
+              assert.equal(metadata.tenant_id, tenantId);
+              assert.equal(metadata.sha256, sha256(bytes));
+              objects.set(key, Buffer.from(bytes));
+            },
+            delete: async (key) => {
+              objects.delete(key);
+            },
+          },
+        );
+
+        await t.test(
+          "signed phone owner retries, inspects and downloads the scoped export (" +
+            locale +
+            ")",
+          async () => {
+            const page = await newPrivacyPage();
+            try {
+              const id = await submitParticipantRequest(
+                page,
+                copy,
+                "EXPORT",
+                exportParticipant,
+              );
+              assert.equal(
+                (await processor.drainTenant(tenantId)).failedRetryable,
+                1,
+              );
+              assert.equal(
+                (await requestState(id)).job_state,
+                "FAILED_RETRYABLE",
+              );
+              let refreshed = await newPrivacyPage();
+              const row = () =>
+                refreshed
+                  .getByRole("row")
+                  .filter({ hasText: exportParticipant });
+              await privacyButton(row(), copy, "retry").click();
+              const retry = refreshed.getByRole("dialog", {
+                name: copy["tenant.privacy.retry.exportTitle"],
+                exact: true,
+              });
+              const [response] = await Promise.all([
+                refreshed.waitForResponse(
+                  (value) =>
+                    new URL(value.url()).pathname ===
+                    requestsPath + "/" + id + "/retry",
+                ),
+                privacyButton(retry, copy, "retryRequest").click(),
+              ]);
+              assert.equal(response.status(), 202);
+              assert.deepEqual(await response.json(), {
+                id,
+                state: "QUEUED",
+                duplicate: false,
+              });
+              await expect(retry).toHaveCount(0);
+              assert.equal((await requestState(id)).job_state, "QUEUED");
+
+              rejectWrite = false;
+              assert.equal(
+                (await processor.drainTenant(tenantId)).succeeded,
+                1,
+              );
+              const finished = await requestState(id);
+              assert.equal(finished.state, "SUCCEEDED");
+              assert.equal(finished.job_state, "SUCCEEDED");
+              assert.equal(finished.stage, "DONE");
+              await refreshed.close();
+              refreshed = await newPrivacyPage();
+              try {
+                await privacyButton(row(), copy, "inspect").click();
+                const detail = refreshed.getByRole("dialog", {
+                  name: copy["tenant.privacy.detail.title"],
+                  exact: true,
+                });
+                await expect(
+                  detail.getByText(exportParticipant, { exact: true }),
+                ).toBeVisible();
+                await expect(
+                  detail.getByText(copy["tenant.status.completed"], {
+                    exact: true,
+                  }),
+                ).toBeVisible();
+                await privacyButton(detail, copy, "close").click();
+
+                const [urlResponse] = await Promise.all([
+                  refreshed.waitForResponse(
+                    (value) =>
+                      new URL(value.url()).pathname ===
+                      requestsPath + "/" + id + "/download",
+                  ),
+                  privacyButton(row(), copy, "download").click(),
+                ]);
+                assert.equal(urlResponse.status(), 200);
+                const signed = await urlResponse.json();
+                const url = new URL(signed.url);
+                assert.equal(url.origin, exportStorageOrigin);
+                assert.equal(signed.expiresIn, 300);
+                const [[key, stored]] = objects;
+                assert.equal(
+                  url.pathname,
+                  "/" + exportStorageBucket + "/" + key,
+                );
+                assert.match(
+                  url.searchParams.get("X-Amz-Signature"),
+                  /^[a-f0-9]{64}$/u,
+                );
+                await context.route(signed.url, (route) =>
+                  route.fulfill({
+                    headers: {
+                      "content-type": "application/json",
+                      "content-disposition":
+                        'attachment; filename="wasalx-privacy-export.json"',
+                    },
+                    body: stored,
+                  }),
+                );
+                const [download] = await Promise.all([
+                  refreshed.waitForEvent("download"),
+                  refreshed
+                    .getByRole("link", {
+                      name: copy["tenant.privacy.action.openExport"],
+                      exact: true,
+                    })
+                    .click(),
+                ]);
+                const bytes = await readFile(await download.path());
+                assert.equal(
+                  download.suggestedFilename(),
+                  "wasalx-privacy-export.json",
+                );
+                assert.deepEqual(bytes, stored);
+                const artifact = JSON.parse(bytes);
+                assert.equal(artifact.tenantId, tenantId);
+                assert.equal(artifact.requestId, id);
+                assert.deepEqual(artifact.scope, {
+                  type: "PARTICIPANT",
+                  value: exportParticipant,
+                });
+                assert.deepEqual(
+                  artifact.local.messages.map((message) => [
+                    message.id,
+                    message.message_text,
+                  ]),
+                  [[exportId, visibleBody]],
+                );
+                assert.deepEqual(artifact.zammad.tickets, []);
+                for (const excluded of [
+                  foreignTenant,
+                  foreignExportId,
+                  foreignBody,
+                  deleteId,
+                  deleteBody,
+                  rawEnvelope,
+                ]) {
+                  assert(
+                    !bytes.includes(excluded),
+                    "Unselected or raw content appeared in the export",
+                  );
+                }
+                const audit = await admin.query(
+                  "SELECT action FROM audit_events WHERE tenant_id=$1 AND target_id=$2",
+                  [tenantId, id],
+                );
+                assert.deepEqual(audit.rows.map((row) => row.action).sort(), [
+                  "privacy.export_downloaded",
+                  "privacy.export_requested",
+                  "privacy.request_retry_requested",
+                ]);
+              } finally {
+                await refreshed.close();
+              }
+            } finally {
+              await page.close();
+            }
+          },
+        );
+
+        await t.test(
+          "signed phone owner deletion finishes and removes only the selected records (" +
+            locale +
+            ")",
+          async () => {
+            const page = await newPrivacyPage();
+            try {
+              const messageIds = async () =>
+                (
+                  await admin.query(
+                    "SELECT id FROM normalized_messages WHERE id=ANY($1::uuid[]) ORDER BY id",
+                    [[deleteId, foreignDeleteId, exportId]],
+                  )
+                ).rows.map((row) => row.id);
+              assert.deepEqual(
+                await messageIds(),
+                [deleteId, foreignDeleteId, exportId].sort(),
+              );
+              const id = await submitParticipantRequest(
+                page,
+                copy,
+                "DELETE",
+                deleteParticipant,
+              );
+              assert.equal((await requestState(id)).job_state, "QUEUED");
+              assert.equal(
+                (await processor.drainTenant(tenantId)).succeeded,
+                1,
+              );
+              const result = await requestState(id);
+              assert.equal(result.state, "SUCCEEDED");
+              assert.equal(result.job_state, "SUCCEEDED");
+              assert.equal(result.stage, "DONE");
+              assert.equal(result.summary.normalizedMessages, 1);
+              assert.deepEqual(
+                await messageIds(),
+                [foreignDeleteId, exportId].sort(),
+              );
+              const events = await admin.query(
+                "SELECT status,payload FROM event_inbox WHERE tenant_id=$1 AND id=$2",
+                [tenantId, deleteId],
+              );
+              assert.deepEqual(events.rows, [
+                { status: "REDACTED", payload: {} },
+              ]);
+              const audit = await admin.query(
+                "SELECT action FROM audit_events WHERE tenant_id=$1 AND target_id=$2",
+                [tenantId, result.job_id],
+              );
+              assert.deepEqual(audit.rows, [
+                { action: "privacy.job_succeeded" },
+              ]);
+              const refreshed = await newPrivacyPage();
+              try {
+                const row = refreshed
+                  .getByRole("row")
+                  .filter({ hasText: deleteParticipant });
+                await expect(
+                  row.getByText(copy["tenant.status.completed"], {
+                    exact: true,
+                  }),
+                ).toBeVisible();
+              } finally {
+                await refreshed.close();
+              }
+            } finally {
+              await page.close();
+            }
+          },
+        );
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await worker.end();
+  }
+}

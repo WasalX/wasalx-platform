@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { fixtureNetwork, fixtureNetworkArgs } from "./ci-fixture-network.mjs";
 import { waitForChildExit } from "./bounded-command.mjs";
 import { pollFor } from "./poll-for.mjs";
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { access } from "node:fs/promises";
@@ -20,6 +20,8 @@ const postgresImage = "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc3
 const redisImage = "redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483";
 export const tenantId = "10000000-0000-4000-8000-000000000001";
 export const tenantName = "Invitation Proof Workspace";
+export const exportStorageOrigin = "https://privacy-exports.example.test";
+export const exportStorageBucket = "fixture-privacy-exports";
 export const invitationToken = Buffer.alloc(32, 7).toString("base64url");
 export const expiredInvitationToken = Buffer.alloc(32, 8).toString("base64url");
 
@@ -54,9 +56,14 @@ export async function withSignedPlatformFixture(run) {
     const adminUrl = `postgresql://wasalx:wasalx-local-admin@127.0.0.1:${postgresPort}/wasalx`;
     const appUrl = `postgresql://wasalx_runtime:wasalx-local-app@127.0.0.1:${postgresPort}/wasalx`;
     const platformUrl = `postgresql://wasalx_platform_operations_runtime:platform-test@127.0.0.1:${postgresPort}/wasalx`;
+    const supportUrl = `postgresql://wasalx_support_runtime:support-test@127.0.0.1:${postgresPort}/wasalx`;
     const wahaOperatorUrl = `postgresql://wasalx_waha_operator_runtime:operator-test@127.0.0.1:${postgresPort}/wasalx`;
     const connectorWorkerUrl = `postgresql://wasalx_connector_worker_runtime:connector-worker-test@127.0.0.1:${postgresPort}/wasalx`;
     const redisUrl = `redis://127.0.0.1:${redisPort}`;
+    resources.costDatabase = {
+      adminUrl, appUrl, platformOperationsUrl: platformUrl,
+      workerConfig: { connectionString: connectorWorkerUrl, options: "-c role=wasalx_connector_worker" },
+    };
     await waitFor(async () => {
       const client = new Client({ connectionString: adminUrl });
       try { await client.connect(); await client.query("SELECT 1"); return true; }
@@ -71,14 +78,17 @@ export async function withSignedPlatformFixture(run) {
     assert.equal((await resources.admin.query("SELECT current_setting('fsync') || '|' || current_setting('synchronous_commit') || '|' || current_setting('full_page_writes') AS settings")).rows[0].settings, "off|off|off", "Disposable PostgreSQL durability settings must be effective");
     await seed(resources.admin);
 
+    const { publicKey: invitationKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     resources.identity = await IdentityServer.start();
     const controlPort = process.env.WASALX_E2E_CONTROL_PORT ?? await freePort();
     const portalPort = process.env.WASALX_E2E_PORTAL_PORT ?? await freePort();
     const controlOrigin = `http://127.0.0.1:${controlPort}`;
     const portalOrigin = `http://127.0.0.1:${portalPort}`;
-    resources.control = start("control-api", process.execPath, ["services/control-api/dist/cli.js", "serve"], {
+    const controlEnv = {
       NODE_ENV: "development", PORT: String(controlPort), DATABASE_URL: appUrl, DATABASE_POOL_SIZE: "4",
+      INVITATION_TOKEN_ENCRYPTION_PUBLIC_KEY: invitationKey.export({ type: "spki", format: "der" }).toString("base64"),
       PLATFORM_OPERATIONS_DATABASE_URL: platformUrl, PLATFORM_OPERATIONS_DATABASE_POOL_SIZE: "2",
+      SUPPORT_ACCESS_DATABASE_URL: supportUrl,
       WAHA_OPERATOR_DATABASE_URL: wahaOperatorUrl, SECRET_CLEANUP_DATABASE_URL: appUrl, META_GRAPH_VERSION: "v24.0",
       REDIS_URL: redisUrl, WORKER_JOB_JWT_SECRET: "test-worker-secret-value-at-least-32-bytes",
       SECRET_SIDECAR_URL: resources.identity.origin, SECRET_SIDECAR_TOKEN: "test-read-token", SECRET_SIDECAR_WRITE_TOKEN: "test-write-token",
@@ -86,9 +96,13 @@ export async function withSignedPlatformFixture(run) {
       PLATFORM_OPERATOR_OIDC_ISSUER: resources.identity.origin, PLATFORM_OPERATOR_OIDC_AUDIENCE: "wasalx-platform-api",
       PLATFORM_OPERATOR_OIDC_JWKS_URI: `${resources.identity.origin}/jwks`, ALLOW_INSECURE_PLATFORM_OPERATOR_OIDC: "true",
       CLIENT_ROUTING_EXTERNAL_CONNECTORS_ENABLED: "false", OTEL_SDK_DISABLED: "true",
-    });
+      PRIVACY_EXPORT_S3_ENDPOINT: exportStorageOrigin, PRIVACY_EXPORT_S3_REGION: "us-east-1",
+      PRIVACY_EXPORT_S3_BUCKET: exportStorageBucket, PRIVACY_EXPORT_S3_ACCESS_KEY_ID: "fixture-privacy",
+      PRIVACY_EXPORT_S3_SECRET_ACCESS_KEY: "synthetic-privacy-export-signing-key",
+    };
+    resources.control = start("control-api", process.execPath, ["services/control-api/dist/cli.js", "serve"], controlEnv);
     await waitHttp(`${controlOrigin}/health/ready`, "control API", resources.control);
-    resources.portal = start("portal", process.execPath, ["node_modules/vinext/dist/cli.js", "start", "--hostname", "127.0.0.1", "-p", String(portalPort)], {
+    const portalEnv = {
       NODE_ENV: "production", WASALX_ENVIRONMENT: "local-full", PORTAL_DATA_BACKEND: "control-plane", CONTROL_API_URL: controlOrigin,
       PORTAL_SESSION_REDIS_URL: redisUrl, PORTAL_SESSION_SECRET: "test-portal-session-secret-at-least-32-bytes",
       PLATFORM_PORTAL_SESSION_REDIS_URL: redisUrl, PLATFORM_PORTAL_SESSION_SECRET: "test-platform-session-secret-at-least-32-bytes",
@@ -106,12 +120,46 @@ export async function withSignedPlatformFixture(run) {
       PLATFORM_OPERATOR_OIDC_REDIRECT_URI: `${portalOrigin}/platform/auth/callback`, ALLOW_INSECURE_PLATFORM_OPERATOR_OIDC: "true",
       OTEL_SDK_DISABLED: "true", WRANGLER_LOG_PATH: `/tmp/wasalx-platform-${suffix}.log`,
       MINIFLARE_REGISTRY_PATH: `/tmp/wasalx-platform-${suffix}-registry`,
-    });
+    };
+    const startPortal = (port, env) => start("portal", process.execPath,
+      ["node_modules/vinext/dist/cli.js", "start", "--hostname", "127.0.0.1", "-p", String(port)], env);
+    resources.portal = startPortal(portalPort, portalEnv);
     await waitHttp(`${portalOrigin}/api/health`, "portal", resources.portal);
     resources.redis = new Redis(redisUrl);
     const browserExecutable = await browserPath();
     resources.browser = await chromium.launch({ executablePath: browserExecutable, headless: true });
-    await run({ resources, portalOrigin, browserExecutable, connectorWorkerUrl, signIn: (context, page) => signInPlatform(resources, portalOrigin, context, page) });
+    const nativeTenantRuntime = async (issuer, port) => {
+      const apiPort = await freePort();
+      const api = "http://127.0.0.1:" + apiPort;
+      const origin = "http://127.0.0.1:" + port;
+      const protocol = issuer + "/protocol/openid-connect";
+      const identityEnv = {
+        OIDC_ISSUER: issuer, OIDC_JWKS_URI: protocol + "/certs",
+        OIDC_PRIVILEGED_ACR_VALUES: "urn:wasalx:loa:2",
+      };
+      const control = start("Keycloak control API", process.execPath, ["services/control-api/dist/cli.js", "serve"], {
+        ...controlEnv, ...identityEnv, PORT: String(apiPort),
+      });
+      let portal;
+      try {
+        await waitHttp(api + "/health/ready", "Keycloak control API", control);
+        portal = startPortal(port, {
+          ...portalEnv, ...identityEnv, CONTROL_API_URL: api, PORTAL_PUBLIC_ORIGIN: origin,
+          OIDC_AUTHORIZATION_ENDPOINT: protocol + "/auth", OIDC_TOKEN_ENDPOINT: protocol + "/token",
+          OIDC_END_SESSION_ENDPOINT: protocol + "/logout", OIDC_REDIRECT_URI: origin + "/auth/callback",
+          MINIFLARE_REGISTRY_PATH: "/tmp/wasalx-keycloak-portal-" + suffix,
+          WRANGLER_LOG_PATH: "/tmp/wasalx-keycloak-portal-" + suffix + ".log",
+        });
+        await waitHttp(origin + "/api/health", "Keycloak portal", portal);
+        return async () => { await stop(portal); await stop(control); };
+      } catch (error) {
+        await stop(portal);
+        await stop(control);
+        throw error;
+      }
+    };
+    await run({ resources, portalOrigin, browserExecutable, connectorWorkerUrl, freePort, nativeTenantRuntime,
+      signIn: (context, page) => signInPlatform(resources, portalOrigin, context, page) });
 
   } finally {
     await resources.browser?.close().catch(() => undefined);
@@ -324,8 +372,9 @@ export async function withTenantTransaction(client, run) {
   await client.query("BEGIN");
   try {
     await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
-    await run(client);
+    const result = await run(client);
     await client.query("COMMIT");
+    return result;
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -437,17 +486,18 @@ async function signInPlatform(resources, portalOrigin, context, page) {
   return firstPlatform;
 }
 
-export async function storedSession(context, redis, origin, cookieName, prefix) {
+export async function storedSession(context, redis, origin, cookieName, prefix, phase) {
+  phase?.("read-browser-session-cookie");
   const cookie = (await context.cookies(origin)).find(({ name }) => name === cookieName);
   assert.ok(cookie?.value);
+  phase?.("read-redis-session-row");
   const raw = await redis.get(`${prefix}${cookie.value}`);
   assert.ok(raw);
   return { id: cookie.value, value: JSON.parse(raw) };
 }
 
-async function seed(client) {
-  await client.query("BEGIN");
-  try {
+async function seed(admin) {
+  await withTenantTransaction(admin, async (client) => {
     await client.query("INSERT INTO tenants (id,name,slug,state) VALUES ($1,$2,'invitation-proof','ACTIVE')", [tenantId, tenantName]);
     await client.query("INSERT INTO users (id,oidc_subject,email,display_name) VALUES ('30000000-0000-4000-8000-000000000003','inviter-subject','owner@invitation.test','Invitation Owner')");
     await client.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,'30000000-0000-4000-8000-000000000003','tenant_owner')", [tenantId]);
@@ -463,11 +513,7 @@ async function seed(client) {
         ('32000000-0000-4000-8000-000000000002',$1,'invitee@invitation.test','Valid Invitee','agent',$2,now()+interval '1 day','30000000-0000-4000-8000-000000000003','platform-invitation-e2e',$3),
         ('32000000-0000-4000-8000-000000000004',$1,'expired@invitation.test','Expired Invitee','agent',$4,now()-interval '1 hour','30000000-0000-4000-8000-000000000003','platform-invitation-expired',$5)
     `, [tenantId, sha256(invitationToken), "e".repeat(64), sha256(expiredInvitationToken), "f".repeat(64)]);
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  }
+  });
 }
 
 function roleEnvironment() {
@@ -495,7 +541,9 @@ class IdentityServer {
     const jwk = { ...(await exportJWK(publicKey)), alg: "RS256", kid: "platform-invitation-test", use: "sig" };
     let instance;
     const server = createServer((request, response) => instance.handle(request, response).catch((error) => {
-      response.writeHead(500, { "content-type": "text/plain" }); response.end(String(error));
+      console.error("Identity fixture request failed", error?.name);
+      response.writeHead(500, { "content-type": "text/plain" });
+      response.end("Internal Server Error");
     }));
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -589,6 +637,9 @@ class IdentityServer {
 }
 
 function identityFor(profile) {
+  if (/^slice-three-invite-(supervisor|auditor)-(en|ar)-(1440|390)$/u.test(profile)) {
+    return { subject: profile, email: profile + "@example.test", name: "Synthetic Invitee" };
+  }
   if (/^slice-five-(tenant_admin|supervisor|agent|auditor)$/u.test(profile)) {
     const role = profile.slice("slice-five-".length);
     return { subject: profile, email: role + "@invitation.test", name: "Fixture " + role };
@@ -596,6 +647,7 @@ function identityFor(profile) {
   if (profile === "privacy-paging-admin") return { subject: profile, email: "privacy-paging@invitation.test", name: "Privacy Paging Admin" };
   if (profile === "inviter") return { subject: "inviter-subject", email: "owner@invitation.test", name: "Invitation Owner" };
   if (profile === "revocation-invitee") return { subject: "revocation-invitee", email: "revocation@invitation.test", name: "Revocation Invitee" };
+  if (/^revocation-invitee-(en|ar)-(1440|390)$/u.test(profile)) return { subject: profile, email: profile + "@invitation.test", name: "Revocation Invitee" };
   if (profile === "platform") return { subject: "platform-operator-subject", email: "operator@platform.test", name: "Platform Operator" };
   if (profile === "valid-invitee") return { subject: "valid-invitee-subject", email: "invitee@invitation.test", name: "Valid Invitee" };
   if (profile === "expired-invitee") return { subject: "expired-invitee-subject", email: "expired@invitation.test", name: "Expired Invitee" };

@@ -421,7 +421,7 @@ test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565",
   const [app, settings, mailbox] = await Promise.all(["app/WasalXApp.tsx", "app/TenantSettings.tsx", "app/MailboxSettings.tsx"].map(read));
   assert.doesNotMatch(app, /\uff0b/u, "the fullwidth plus has no glyph in the app fonts");
   assert.match(app, /<MarketingIcon name="plus" \/>\s*<span className="connect-number-action-label">/u);
-  assert.match(app, /<b dir="auto">\{user\.displayName\}<\/b>/u, "the truncating name element takes its own direction");
+  assert.match(app, /<b dir="auto" title=\{user\.displayName\}>\{user\.displayName\}<\/b>/u, "the truncating name element takes its own direction and keeps the full name as its title");
   assert.match(settings, /<div className="input-prefix" dir="ltr">/u, "the slug URL reads left to right in Arabic too");
   for (const key of ["setupRequired", "templateReview", "loading", "empty"]) {
     assert.match(mailbox, new RegExp(String.raw`<p className="workspace-access-state"[^>]*>\{t\("mailboxes\.${key}"\)\}`, "u"), `mailboxes.${key} sits in the padded muted body`);
@@ -468,7 +468,8 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
   assert.doesNotMatch(phone, /\.breadcrumb>[^{]*\{[^}]*display:none/u, "the workspace name stays in the button's accessible name (WCAG 2.5.3)");
   assert.match(phone, /\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*border-bottom:2px solid transparent;[^}]*white-space:nowrap/u, "the phone Settings menu is a one-line tab strip");
   assert.doesNotMatch(globals, /\.settings-nav[^{]*\{display:grid/u, "no Settings menu grid on phones");
-  assert.match(globals, /\.profile b \{[^}]*-webkit-line-clamp:2;[^}]*white-space:normal; \}/u, "on desktop the signed-in name wraps and shows in full");
+  assert.match(globals, /\.workspace-switcher b,\.profile b,\.system-health b \{[^}]*overflow:hidden; text-overflow:ellipsis; white-space:nowrap; \}/u, "the signed-in name is one line ending in an ellipsis (issue 1014)");
+  assert.doesNotMatch(globals, /\.profile b \{[^}]*(?:line-clamp|white-space:normal|overflow-wrap:anywhere)/u, "no rule wraps the signed-in name mid-name (issue 1014)");
   assert.match(globals, /\.sidebar nav em \{[^}]*min-inline-size:calc\(var\(--wx-font-size-1\) \+ 2 \* var\(--wx-space-1\)\);[^}]*line-height:1;/u, "the Connections count is at least as wide as it is tall");
   assert.match(globals, /\.input-prefix\{display:flex;align-items:center;/u);
   assert.match(globals, /\.settings-fields \.input-prefix input\{height:34px;border:0\}/u, "the slug input has no border inside its group");
@@ -495,4 +496,155 @@ test("Client routing keeps code fields left-to-right, fields at the field height
   }
   assert.match(globals, /\.routing-editor-grid label>small\{[^}]*font-size:var\(--wx-font-size-1\)/u, "field notes use the 12 px minimum");
   assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
+});
+
+test("drawers share the 16 px inset and tenant copy never names the internal safe-field idea (issue 1040)", async () => {
+  const [globals, english, arabic] = await Promise.all(["app/globals.css", "lib/i18n/messages/en/tenant.ts", "lib/i18n/messages/ar/tenant.ts"].map(read));
+  assert.match(globals, /\.group-drawer-head\{flex:0 0 auto;padding:var\(--wx-space-4\);/u, "every drawer header uses the body's 16 px inset");
+  assert.match(globals, /\.group-drawer-loading\{[^}]*padding:var\(--wx-space-4\);/u, "a loading drawer body uses the same inset");
+  assert.match(globals, /\.support-metadata-preview>span\{[^}]*padding:var\(--wx-space-3\) var\(--wx-space-4\);/u, "evidence cells sit on the 16 px inset of their section heading");
+  assert.doesNotMatch(english, /:\s*"[^"]*\bsafe (?:issue|summary|evidence|request metadata|review metadata)\b/iu, "English tenant copy says what the operator sees, not the internal safe field");
+  assert.doesNotMatch(arabic, /المشكلة الآمنة|ملخص آمن|الأدلة الآمنة|الوصفية الآمنة|المراجعة الآمنة/u, "Arabic tenant copy says what the operator sees, not the internal safe field");
+});
+
+test("dialogs stay within 520 px, form fields keep the control height and settings fieldsets draw no border (issue 1037)", async () => {
+  const globals = await read("app/globals.css");
+  const appFiles = (await readdir(new URL("app/", root), { recursive: true })).map((path) => `app/${path.replaceAll("\\", "/")}`);
+  const cssRules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.split(",").map((part) => part.trim()), body }));
+  const sheets = new Map(await Promise.all(appFiles.filter((path) => path.endsWith(".css")).map(async (path) => [path, cssRules(await read(path))])));
+  const globalSheets = [...sheets.keys()].filter((path) => !path.endsWith(".module.css"));
+  // End of a JSX opening tag, skipping `>` inside quotes and {expressions} such as `=>`.
+  const tagEnd = (source, start) => {
+    let depth = 0, quote = "";
+    for (let index = start; index < source.length; index++) {
+      const char = source[index];
+      if (quote) { if (char === quote) quote = ""; } else if (`"'\``.includes(char)) quote = char;
+      else if (char === "{") depth++; else if (char === "}") depth--; else if (char === ">" && !depth) return index + 1;
+    }
+    return source.length;
+  };
+  // Every dialog surface: the class names on each <ModalDialog>, <dialog> or role="dialog"/"alertdialog" element, on its first child element, and on every "modal" className, in every app folder; CSS module names resolve to their own stylesheet.
+  const dialogs = new Map();
+  for (const path of appFiles.filter((file) => file.endsWith(".tsx"))) {
+    const source = await read(path);
+    const modules = new Map([...source.matchAll(/import (\w+) from "(\.[^"]+\.module\.css)"/gu)].map(([, name, file]) => [name, new URL(file, new URL(path, root)).href.slice(root.href.length)]));
+    const starts = new Set([...source.matchAll(/<(?:ModalDialog|dialog)\b/gu)].map((match) => match.index));
+    for (const match of source.matchAll(/role="(?:alert)?dialog"/gu)) starts.add(source.lastIndexOf("<", match.index));
+    const tags = [...source.matchAll(/className=\{?["`]modal[\s"`]/gu)].map((match) => source.slice(match.index, tagEnd(source, match.index)));
+    for (const start of starts) {
+      const end = tagEnd(source, start), child = source.slice(end).match(/^\s*(?:\{[^<]*?)?(<\w[\s\S]*)/u)?.[1];
+      tags.push(source.slice(start, end), child ? child.slice(0, tagEnd(child, 0)) : "");
+    }
+    for (const tag of tags) {
+      for (const [, plain, template, expression] of tag.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\}|\{([^`{}]*)\})/gu)) {
+        // Static class text, every string literal in the expression (so `${open ? "a" : ""}` and `open && "a"` count) and every CSS module reference.
+        const code = expression ?? [...(template ?? "").matchAll(/\$\{([^}]*)\}/gu)].map(([, inner]) => inner).join(" ");
+        const literals = [...code.matchAll(/"([^"]*)"|'([^']*)'/gu)].map(([, double, single]) => double ?? single);
+        const references = [...code.replace(/"[^"]*"|'[^']*'/gu, " ").matchAll(/\b\w+\.\w+\b/gu)].map(([reference]) => reference);
+        const tokens = [...[plain ?? (template ?? "").replace(/\$\{[^}]*\}/gu, " "), ...literals].join(" ").split(/\s+/u).filter(Boolean), ...references];
+        for (const token of tokens) {
+          const [sheet, name] = token.includes(".") ? token.split(".") : [undefined, token];
+          const files = sheet ? [modules.get(sheet)] : globalSheets;
+          assert.ok(files.every(Boolean), `${path}: ${token} names an imported CSS module`);
+          dialogs.set(`${files.length === 1 ? files[0] : "global"}:${name}`, { name, files });
+        }
+      }
+    }
+  }
+  // The named wide exceptions in DESIGN.md (Dialog): the two-pane rule history editor and the privacy record-detail reader.
+  for (const name of ["rule-governance-dialog", "privacy-detail-dialog"]) assert.ok(dialogs.delete(`global:${name}`), `.${name} is no longer a dialog; update DESIGN.md and this list together`);
+  // Backdrops are full-screen layers, and drawers are side sheets with their own width rule (DESIGN.md, Drawer), not Dialogs.
+  for (const [key, { name }] of dialogs) if (/(?:drawer|backdrop)$/iu.test(name)) dialogs.delete(key);
+  for (const key of ["global:team-dialog", "global:privacy-dialog", "global:privacy-confirm-dialog", "global:wx-ticket-create", "global:wx-group-modal", "app/platform/PlatformConsole.module.css:dialog", "app/CaseLifecycle.module.css:dialog"]) assert.ok(dialogs.has(key), `${key} is checked`);
+  for (const { name, files } of dialogs.values()) {
+    for (const file of files) {
+      // Rules whose subject (last compound selector) carries the class, such as `.x`, `.modal.x` or `.x[open]`.
+      for (const { body } of sheets.get(file).filter((rule) => rule.selectors.some((selector) => new RegExp(`\\.${name}(?![\\w-])`, "u").test(selector.split(/[\s>+~]+/u).at(-1))))) {
+        for (const [, property, declared] of body.matchAll(/(?:^|;)\s*((?:min-|max-)?(?:width|inline-size))\s*:([^;]*)/gu)) {
+          const value = declared.replace(/!important/u, "").trim();
+          // The largest px, rem or em length anywhere in the value, at any depth inside min(), max(), clamp() and calc(), bounds the dialog.
+          const lengths = [...value.matchAll(/(?<![\w.-])(\d*\.?\d+)(px|rem|em)\b/gu)].map(([, number, unit]) => Number(number) * (unit === "px" ? 1 : 16));
+          // Fail closed: after the lengths, percentages, min(), calc(), clamp() and operators, only auto, fit-content or none may remain; max(), vw, ch, var() and anything else fails.
+          assert.ok(/^(?:auto|fit-content|none)?$/u.test(value.replace(/(?<![\w.-])\d*\.?\d+(?:px|rem|em|%)?|\b(?:min|calc|clamp)\(|[()+\-*/,\s]/gu, "")), `.${name} in ${file} has ${property}: ${value}, a width the 520 px Dialog check cannot read`);
+          const px = Math.max(0, ...lengths);
+          assert.ok(px <= 520, `.${name} in ${file} has ${property}: ${value} (${px} px), past the 520 px Dialog width`);
+        }
+      }
+    }
+  }
+  const fields = "input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select";
+  assert.ok(globals.includes(`:where(.modal,.wx-ticket-create,.wx-group-modal,.settings-form,.meta-group-form,.meta-credential-grid,.privacy-policy-fields) :where(${fields}){block-size:var(--wx-control-height)}`), "dialog, settings and privacy policy fields share one fixed-height rule, so Arabic line height cannot grow them");
+  assert.ok(sheets.get("app/platform/PlatformConsole.module.css").some((rule) => rule.selectors.join(",") === `.dialog .formGrid :is(${fields})` && /block-size: var\(--wx-control-height\)/u.test(rule.body)), "platform console dialog fields keep the control height, so Arabic line height cannot grow them");
+  const costRules = cssRules(await read("app/MetaCostUsage.module.css"));
+  for (const selector of [".filters select", ".fieldset select"]) {
+    assert.ok(costRules.some((rule) => rule.selectors.includes(selector) && /block-size:var\(--wx-control-height\)/u.test(rule.body)), `Meta cost ${selector} keeps the control height, so Arabic line height cannot grow it`);
+  }
+  const fieldset = globals.match(/\.settings-form > fieldset \{([^}]*)\}/u)?.[1] ?? "";
+  assert.match(fieldset, /border: 0;/u, "settings fieldsets draw no browser border for the legend to cut into");
+  // Card groups (bot editor cards, .provider-options, .rule-command-config, .settings-role-grid) keep their border and are not listed.
+  for (const [file, selector] of [["app/globals.css", ".meta-template-preparation fieldset"], ["app/MetaCostUsage.module.css", ".fieldset"], ["app/platform/PlatformConsole.module.css", ".routingFields"], ["app/platform/PlatformConsole.module.css", ".routingFields fieldset"], ["app/NativeRoutingSync.module.css", ".policy"], ["app/GroupInbox.css", ".wx-group fieldset"]]) {
+    const bodies = cssRules(await read(file)).filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body);
+    assert.ok(bodies.length, `${file} styles ${selector}`);
+    for (const body of bodies) assert.doesNotMatch(body, /border:\s*1px/u, `${selector} in ${file} draws no border; its legend is a title above the fields`);
+    assert.ok(bodies.some((body) => /border:\s*0/u.test(body)), `${selector} in ${file} removes the browser fieldset border`);
+  }
+  const settingsFields = globals.match(/\.settings-form > fieldset > label > :is\(input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\), select, textarea\) \{([^}]*)\}/u)?.[1] ?? "";
+  assert.match(settingsFields, /padding: var\(--wx-space-2\) var\(--wx-space-3\);/u, "settings fields leave room for text inside the control height");
+  const teams = await read("app/SupportTeams.tsx");
+  assert.match(teams, /className=\{`panel-heading \$\{styles\.accessHeading\}`\}><div><h3 id="team-grants-heading">/u, "Member access uses the panel heading pattern");
+  assert.match(globals, /\.panel-heading :is\(h2,h3\) \{/u, "panel headings share one title size");
+});
+
+test("List-pane filter fields keep the control height in Arabic (issue 1133)", async () => {
+  // Every list-pane filter bar's single-line field rule; a new filter bar joins this list.
+  const rules = [
+    ["app/Inbox.module.css", ".filters :is(input,select)"],
+    ["app/CaseLifecycle.module.css", ".toolbar input,.toolbar select"],
+    ["app/globals.css", ".search"],
+    ["app/globals.css", ".filter-select select"],
+    ["app/platform/PlatformConsole.module.css", ".toolbar input,.toolbar select"],
+    ["app/MetaCostUsage.module.css", ".filters input,.filters select"],
+  ];
+  for (const [path, selector] of rules) {
+    const css = (await read(path)).replace(/\s*([,{}])\s*/gu, "$1").replace(/\s+/gu, " ");
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    const bodies = [...css.matchAll(new RegExp(`(?:^|\\})${escaped}\\{([^}]*)\\}`, "gu"))].map((match) => match[1]);
+    assert.ok(bodies.length, `${path} has a ${selector} rule`);
+    assert.ok(bodies.some((body) => /(?:^|;) ?block-size: ?var\(--wx-control-height\)/u.test(body)), `${path} ${selector} has a fixed block size equal to the control height, so Arabic line height cannot grow it`);
+  }
+});
+
+test("directional marks mirror in right-to-left, destructive actions are danger buttons and a not-verified note takes the warning tone (issue 1039)", async () => {
+  const [globals, status] = await Promise.all(["app/globals.css", "app/NativeAccountStatus.tsx"].map(read));
+  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".tsx") && !path.includes(".stories."));
+  assert.match(globals, /\[dir="rtl"\] \.mirror-rtl\{transform:scaleX\(-1\)\}/u, "one shared rule mirrors direction-bearing marks");
+  for (const path of files) {
+    const source = await read(path);
+    for (const match of source.matchAll(/[↗↖↘↙→←⇢⇠]/gu)) {
+      const tag = source.slice(source.lastIndexOf("<", match.index), match.index);
+      assert.match(tag, /mirror-rtl/u, `${path}: the ${match[0]} mark sits in a .mirror-rtl element`);
+    }
+    assert.doesNotMatch(source, /className="text-button danger-text"/u, `${path}: a destructive action uses the danger button, not red text`);
+  }
+  assert.match(status, /UNVERIFIED: "warning"/u, "a not-verified ticket account note takes the warning tone");
+});
+
+test("the platform console keeps the primary, full-value, heading and Arabic tracking fixes from issue 1013", async () => {
+  const css = await read("app/platform/PlatformConsole.module.css");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.trim().split(",").map((part) => part.trim()), body }));
+  const rule = (selector) => rules.filter((entry) => entry.selectors.includes(selector)).map((entry) => entry.body).join(";");
+  assert.match(rule(".primaryButton"), /border-color: var\(--wx-color-accent-solid\); background: var\(--wx-color-accent-solid\); color: var\(--wx-color-on-solid\);/u, "primary actions use the violet primary");
+  assert.match(rule(".primaryButton:hover"), /border-color: var\(--wx-color-accent-solid-hover\); background: var\(--wx-color-accent-solid-hover\);/u, "primary actions use the violet hover");
+  assert.doesNotMatch(css, /background: var\(--wx-color-text\)/u, "no action uses the old text-colour fill");
+  assert.doesNotMatch(css, /text-overflow: ellipsis/u, "no value is clipped; long values wrap");
+  for (const selector of [".workerKey", ".scopeCard b", ".workerList small"]) assert.match(rule(selector), /overflow-wrap: anywhere/u, `${selector} wraps so the whole value shows`);
+  assert.match(rule(".hero h1"), /font-size: var\(--wx-font-size-6\)/u, "the hero heading uses the page-heading size");
+  assert.ok(rules.filter((entry) => entry.selectors.some((selector) => /\bh[1-3]$/u.test(selector))).every((entry) => !/font-size: var\(--wx-font-size-[7-9]\)/u.test(entry.body)), "no heading exceeds the page-heading size");
+  const reset = css.match(/\[lang="ar"\] :is\(([^)]*)\) \{ letter-spacing: normal; \}/u);
+  assert.ok(reset, "Arabic has one letter-spacing reset");
+  const resetSelectors = reset[1].split(",");
+  for (const { selectors, body } of rules) {
+    if (!/letter-spacing: (?!normal)/u.test(body)) continue;
+    for (const selector of selectors) assert.ok(resetSelectors.includes(selector), `${selector} is tracked, so Arabic resets it`);
+  }
 });

@@ -52,9 +52,9 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   async approveMetaSimulatedArrangement(input:unknown,operator:PlatformOperatorPrincipal,requestId:string){
     return this.jsonFunction("SELECT app.operator_approve_meta_simulated_arrangement($1,$2,$3) result",[input,operator.subject,requestId]);
   }
-  async metaTransitionReviewList(tenantId:string,operator:PlatformOperatorPrincipal,requestId:string){
+  async metaTransitionReviewList(tenantId:string,cursor:string|null,operator:PlatformOperatorPrincipal,requestId:string){
     void operator;void requestId;
-    return this.jsonFunction("SELECT app.operator_meta_transition_list($1) AS result",[tenantId]);
+    return this.jsonFunction("SELECT app.operator_meta_transition_list($1,$2) AS result",[tenantId,cursor]);
   }
   async metaTransitionReview(tenantId:string,id:string,key:string|null,operator:PlatformOperatorPrincipal,requestId:string){
     void requestId;
@@ -155,11 +155,12 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     expectedVersion?: number;
     idempotencyKey: string;
     requestSha256: string;
+    legacyRequestSha256?: string;
     operator: PlatformOperatorPrincipal;
     requestId: string;
   }) {
     return this.jsonFunction(
-      "SELECT app.operator_set_tenant_meter_quota($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result",
+      "SELECT app.operator_set_tenant_meter_quota($1,$2,$3,$4,$5,$6,$7,app.platform_request_digest($1,NULL,$7,$8,$11,$9),$9,$10) AS result",
       [
         input.tenantId,
         input.meter,
@@ -171,6 +172,7 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
         input.requestSha256,
         input.operator.subject,
         input.requestId,
+        input.legacyRequestSha256 ?? null,
       ],
     );
   }
@@ -207,9 +209,9 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   async metaRoutingReview(input:{tenantId:string;connectionId:string;operator:PlatformOperatorPrincipal;requestId:string}){
     return await this.jsonFunction("SELECT app.operator_meta_routing_review($1,$2,$3,$4) AS result",[input.tenantId,input.connectionId,input.operator.subject,input.requestId]) as MetaRoutingOperatorDto;
   }
-  async recordMetaRoutingReview(input:{tenantId:string;connectionId:string;body:unknown;appId:string;runtime:unknown;key:string;hash:string;operator:PlatformOperatorPrincipal;requestId:string}){
-    return await this.jsonFunction("SELECT app.operator_record_meta_routing_review($1,$2,$3::jsonb,$4,$5::jsonb,$6,$7,$8,$9) AS result",
-      [input.tenantId,input.connectionId,JSON.stringify(input.body),input.appId,JSON.stringify(input.runtime),input.key,input.hash,input.operator.subject,input.requestId]) as MetaRoutingReviewResult;
+  async recordMetaRoutingReview(input:{tenantId:string;connectionId:string;body:unknown;appId:string;runtime:unknown;key:string;hash:string;legacyHash?:string;operator:PlatformOperatorPrincipal;requestId:string}){
+    return await this.jsonFunction("SELECT app.operator_record_meta_routing_review($1,$2,$3::jsonb,$4,$5::jsonb,$6,app.platform_request_digest($1,$2,$6,$7,$10,$8),$8,$9) AS result",
+      [input.tenantId,input.connectionId,JSON.stringify(input.body),input.appId,JSON.stringify(input.runtime),input.key,input.hash,input.operator.subject,input.requestId,input.legacyHash??null]) as MetaRoutingReviewResult;
   }
 
   metaCostAction(input: { action: string; tenantId: string; objectId: string | null; body: unknown; idempotencyKey: string; operator: PlatformOperatorPrincipal; requestId: string }) {

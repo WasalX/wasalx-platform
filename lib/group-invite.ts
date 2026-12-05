@@ -12,7 +12,7 @@ export async function groupInviteCapability(
     signal,
   });
   if (response.status !== 200) return false;
-  const body = (await response.json()) as {
+  const body = (await response.json().catch(() => null)) as {
     supported?: unknown;
     eligible?: unknown;
   } | null;
@@ -32,6 +32,7 @@ export async function requestGroupInvite(
     ...(reset && {
       method: "POST",
       headers: { ...reset.headers, "Idempotency-Key": reset.key },
+      body: "{}",
     }),
   });
   if (response.status !== 200)

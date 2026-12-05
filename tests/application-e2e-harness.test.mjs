@@ -240,7 +240,12 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
   }
   assert.match(axeHelper, /new AxeBuilder\(\{ page \}\)[\s\S]*\.analyze\(\)/u);
   assert.match(config, /output[\s\S]*playwright[\s\S]*application/u);
-  assert.match(config, /trace:\s*"retain-on-failure"/u);
+  assert.match(config, new RegExp(
+    String.raw`trace:\s*platformUrl && process\.env\.WASALX_E2E_OPERATOR_FAILURE_DIR\s*\?\s*` +
+    String.raw`\{ mode: "retain-on-failure", attachments: false, screenshots: false, snapshots: false, sources: false \}\s*` +
+    String.raw`:\s*"retain-on-failure"`,
+    "u",
+  ));
   assert.doesNotMatch(runner, /\bnpx\b/u);
   assert.match(spec, /Shift\+Tab/u);
   assert.match(spec, /Meta\+K/u);

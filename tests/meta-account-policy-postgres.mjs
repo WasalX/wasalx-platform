@@ -7,7 +7,7 @@ import {resolve} from 'node:path';
 import {Client,Pool} from 'pg';
 import {migrate} from '../services/control-api/dist/migrate.js';
 import {ConnectionsController} from '../services/control-api/dist/connections.controller.js';
-import {assertMetaTransitionWriter,requestMetaTransitionPreview} from '../services/control-api/dist/meta-account-transition.js';
+import {assertMetaTransitionWriter,refreshMetaTransitionPreview,requestMetaTransitionPreview} from '../services/control-api/dist/meta-account-transition.js';
 import {ConnectionOperationRepository} from '../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js';
 import {OutboxRepository} from '../services/connector-worker/dist/services/connector-worker/src/repository.js';
 import {PrivacyRepository} from '../services/connector-worker/dist/services/connector-worker/src/privacy-repository.js';
@@ -23,7 +23,7 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
  const admin=new Client({connectionString:adminUrl});await admin.connect();const worker=new Pool(workerConfig),app=new Pool({connectionString:appUrl});
  const operations=new ConnectionOperationRepository(worker),outbox=new OutboxRepository(worker);
  const privacy=new PrivacyRepository(worker);
- const tenant=randomUUID(),other=randomUUID(),user=randomUUID(),connection=randomUUID(),session=randomUUID(),group=randomUUID();
+ const tenant=randomUUID(),other=randomUUID(),user=randomUUID(),connection="31000000-0000-4000-8000-0000000000ab",session=randomUUID(),group=randomUUID();
  const phone='840000000001',account='840000000002',appId='12025550130',token='synthetic-account-token',secret=`secret://${tenant}/connections/${connection}/meta`;
  const proof={schemaVersion:1,claim:'PHONE_ACCOUNT_RELATION_VERIFIED',tenantId:tenant,connectionId:connection,providerSessionId:session,phoneNumberId:phone,wabaId:account,secretReference:secret,
   credentialFingerprint:createHash('sha256').update(token).digest('hex'),operationId:randomUUID(),fencingToken:1,graphVersion:'v24.0',verifiedAt:new Date().toISOString(),responseSha256:'a'.repeat(64),
@@ -63,6 +63,9 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
   let original=await state();const body={mode:'CUSTOMER',expectedRevision:0};
   const admitted=await Promise.all([controller.requestMetaBillingPolicy(request,connection,'account-same',body),controller.requestMetaBillingPolicy(request,connection,'account-same',body)]);
   assert.equal(admitted[0].id,admitted[1].id);assert.equal(admitted.filter(v=>v.duplicate).length,1);
+  const mixedReplay = await controller.requestMetaBillingPolicy(request, connection.replace("ab", "aB"), 'account-same', body);
+  assert.equal(mixedReplay.id, admitted[0].id);
+  assert.equal(mixedReplay.duplicate, true);
   await assert.rejects(()=>controller.requestMetaBillingPolicy(request,connection,'account-same',{...body,expectedRevision:1}),/another request/);
   assert.deepEqual(await state(),original,'Declaring responsibility changes no connection lifecycle');
   assert.equal(await tx(worker,tenant,async client=>(await client.query('SELECT app.meta_billing_delivery_current($1) AS ready',[legacy.job.id])).rows[0].ready),false,'Old queued legacy attribution cannot adopt new account policy');
@@ -158,7 +161,7 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
   }finally{await admin.query('ROLLBACK');}
   // The second phone learns the shared revision through its own current proof,
   // then a credential-only refresh of A must not invalidate B's birth/admission.
-  const connectionB=randomUUID(),sessionB=randomUUID(),groupB=randomUUID(),phoneB='840000000004',secretB=`secret://${tenant}/connections/${connectionB}/meta`;
+  const connectionB=randomUUID().slice(0,-2)+"ab",sessionB=randomUUID(),groupB=randomUUID(),phoneB='840000000004',secretB=`secret://${tenant}/connections/${connectionB}/meta`;
   const proofB={...proof,connectionId:connectionB,providerSessionId:sessionB,phoneNumberId:phoneB,secretReference:secretB,operationId:randomUUID()};
   await admin.query("INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference) VALUES($1,$2,'Second account phone','META','CLOUD_API','WORKING',$3)",[connectionB,tenant,secretB]);
   await withFixtureTenant(admin,tenant,()=>admin.query(`INSERT INTO provider_sessions(id,tenant_id,connection_id,opaque_session_id,state,session_storage_reference,ownership_state,provider_state_data)
@@ -170,8 +173,21 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
   assert.deepEqual((await tx(app,tenant,client=>client.query('SELECT provider_session_id,revision FROM meta_connection_account_bindings WHERE tenant_id=$1 AND connection_id=$2',[tenant,connection]))).rows,originalBinding);
   const viewB=await controller.metaBillingPolicy(request,connectionB);assert.equal(viewB.enrolled,false);assert.equal(viewB.revision,safe.revision);
   await assert.rejects(()=>controller.requestMetaBillingPolicy(request,connectionB,'account-b-stale',{mode:'CUSTOMER',expectedRevision:0}),/changed/);
-  await controller.requestMetaBillingPolicy(request,connectionB,'account-b',{mode:'CUSTOMER',expectedRevision:viewB.revision});const enrolledB=await claim();
+  const bodyB={mode:'CUSTOMER',expectedRevision:viewB.revision}, mixedB=connectionB.replace(/ab$/u,"aB");
+  const legacyDigest=createHash("sha256").update(JSON.stringify({connectionId:mixedB,...bodyB})).digest("hex");
+  const seedLegacyPolicy=new ConnectionsController({withTenant:(t,fn)=>tx(app,t,c=>fn({
+    query:(sql,values)=>c.query(sql,sql.includes("INSERT INTO meta_billing_policy_versions")
+      ? values.map((value,index)=>index===4?legacyDigest:value):values),
+  }))},{},{wakeConnection:async()=>{}});
+  const originalB=await seedLegacyPolicy.requestMetaBillingPolicy(request,connectionB,'account-b',bodyB);
+  const storedB=await tx(app,tenant,c=>c.query("SELECT request_sha256 FROM meta_billing_policy_versions WHERE tenant_id=$1 AND idempotency_key=$2",[tenant,'account-b']));
+  assert.equal(storedB.rows[0]?.request_sha256,legacyDigest);
+  assert.deepEqual(await controller.requestMetaBillingPolicy(request,mixedB,'account-b',bodyB),{...originalB,duplicate:true});
+  const enrolledB=await claim();
   await operations.completeMetaBillingDiagnostic(enrolledB.job,enrolledB.lease,appId,observed.diagnostic,observed.funding);
+  const receiptConflict={status:409,message:"Idempotency key was used for another request."};
+  await assert.rejects(()=>controller.requestMetaBillingPolicy(request,mixedB,'account-same',body),receiptConflict);
+  await assert.rejects(()=>controller.requestMetaBillingPolicy(request,connection.replace(/ab$/u,"aB"),'account-b',bodyB),receiptConflict);
   safe=await controller.metaBillingPolicy(request,connection);const sharedRevision=safe.revision;
   const queueB=async()=>{const id=randomUUID(),lease=randomUUID();await tx(worker,tenant,client=>client.query(`INSERT INTO delivery_outbox(id,tenant_id,connection_id,group_workspace_group_id,delivery_origin,message_body,content_type,idempotency_key,state,attempts,lease_id,lease_expires_at)
     VALUES($1,$2,$3,$4,'GROUP_WORKSPACE','Second phone','text/plain',$5,'CLAIMED',1,$6,clock_timestamp()+interval '120 seconds')`,[id,tenant,connectionB,groupB,`account-${id}`,lease]));
@@ -643,13 +659,34 @@ async function verifyAbsentRequesterMembership({admin,app,tx,tenant,connection,a
    await assertMetaTransitionWriter(c,actor);
    const context=(await c.query('SELECT app.meta_account_transition_context($1,$2,$3) value',[connection,actorId,appId])).rows[0].value;
    assert.ok(context);
-   const created=await requestMetaTransitionPreview(c,actor,key,{requestedMode:'CUSTOMER',targetCurrency:'SAR',expectedAccountRevision:context.accountRevision,expectedBindingRevision:context.bindingRevision});
+   const body={requestedMode:'CUSTOMER',targetCurrency:'SAR',expectedAccountRevision:context.accountRevision,expectedBindingRevision:context.bindingRevision};
+   const created=await requestMetaTransitionPreview(c,actor,key,body);
+   const alternate={...actor,connectionId:connection.toUpperCase()};
+   assert.deepEqual(await requestMetaTransitionPreview(c,alternate,key,body),{id:created.id,operationId:created.operationId,duplicate:true});
+   await c.query("UPDATE connection_operations SET state='FAILED_TERMINAL',completed_at=now() WHERE id=$1",[created.operationId]);
+   const refreshed=await refreshMetaTransitionPreview(c,actor,created.id,key+"-refresh",{expectedRevision:1});
+   assert.deepEqual(await refreshMetaTransitionPreview(c,alternate,created.id.toUpperCase(),key+"-refresh",{expectedRevision:1}),{id:created.id,operationId:refreshed.operationId,duplicate:true});
    const before=(await c.query('SELECT to_jsonb(p) value FROM public.meta_account_transitions p WHERE tenant_id=$1 AND id=$2',[tenant,created.id])).rows[0].value;
    assert.equal(before.requested_by,actorId);
    assert.equal((await c.query("SELECT has_function_privilege(current_user,'app.meta_managed_privacy_authorized(uuid)','EXECUTE') allowed")).rows[0].allowed,false);
    assert.equal((await c.query('DELETE FROM public.tenant_memberships WHERE tenant_id=$1 AND user_id=$2',[tenant,actorId])).rowCount,1);
    const after=(await c.query('SELECT to_jsonb(p) value FROM public.meta_account_transitions p WHERE tenant_id=$1 AND id=$2',[tenant,created.id])).rows[0].value;
    assert.deepEqual(after,{...before,requested_by:null},'Actual app membership removal clears only the original requester, without private-helper execution');
+   await c.query('ROLLBACK TO SAVEPOINT requester_membership');
+
+   // Insert the pre-canonicalization receipt without rewriting immutable intent.
+   const mixedActor={...actor,connectionId:connection.replace('ab','aB')};
+   const legacyDigest=createHash('sha256').update(JSON.stringify({connectionId:mixedActor.connectionId,...body})).digest('hex');
+   await c.query(`INSERT INTO connection_operations(id,tenant_id,connection_id,operation_type,idempotency_key,payload,requested_by_type,requested_by_id,request_id,max_attempts)
+    VALUES($1,$2,$3,'PREVIEW_META_ACCOUNT_TRANSITION',$4,$5,'USER',$6,$4,1)`,
+    [created.operationId,tenant,connection,key,created.operation.payload,actorId]);
+   await c.query(`INSERT INTO meta_account_transitions(id,tenant_id,source_account_id,initiating_connection_id,initiating_binding_id,requested_by,
+    requested_mode,target_currency,request_sha256,idempotency_key,initial_account_revision,initial_binding_revision,current_observation_operation_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+    [created.id,tenant,context.accountId,connection,context.bindingId,actorId,
+     body.requestedMode,body.targetCurrency,legacyDigest,key,body.expectedAccountRevision,body.expectedBindingRevision,created.operationId]);
+   assert.deepEqual(await requestMetaTransitionPreview(c,mixedActor,key,body),
+    {id:created.id,operationId:created.operationId,duplicate:true},'Meta transition preview replays a legacy mixed-case receipt');
    await c.query('ROLLBACK TO SAVEPOINT requester_membership');await c.query('RELEASE SAVEPOINT requester_membership');
   });
  }finally{

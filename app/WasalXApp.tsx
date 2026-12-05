@@ -1,5 +1,6 @@
 "use client";
 import {
+  type KeyboardEvent as ReactKeyboardEvent,
   lazy,
   Suspense,
   useCallback,
@@ -17,12 +18,14 @@ import type { TriggerRule } from "../lib/domain";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { formatDuration, formatInitials, formatNumber } from "../lib/i18n/format.ts";
-import { fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
+import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
+import { readBoundedJson } from "../lib/bounded-json.ts";
+import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
 import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, shouldPauseAutomaticRefresh, unmatchedReviewItems } from "../lib/operator-ui.ts";
 import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { ListPagingControl, useListPaging } from "./list-paging";
-import { listAccessDenied } from "../lib/list-page.ts";
+import { listAccessDenied, listPagePath } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
 import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
@@ -89,6 +92,25 @@ type WorkspaceOption = {
   role: string;
   current: boolean;
 };
+
+async function readWorkspacePage(response: Response) {
+  const result = await readBoundedJson<{ data?: WorkspaceOption[] }>(response);
+  if (!Array.isArray(result?.data) || !result.data.every(row =>
+    row && typeof row.id === "string" && row.id.length > 0 && typeof row.name === "string" &&
+    typeof row.current === "boolean" && isTenantRole(row.role)
+  )) throw new Error("workspace_list_unavailable");
+  return { rows: result.data, cursor: response.headers.get(LIST_CURSOR_HEADER) || null };
+}
+
+function closeWorkspacePicker(event: ReactKeyboardEvent<HTMLElement>) {
+  if (event.key !== "Escape") return;
+  const details = event.currentTarget.closest("details");
+  if (!details?.open) return;
+  event.preventDefault();
+  event.stopPropagation();
+  details.open = false;
+  details.querySelector("summary")?.focus();
+}
 
 const connectionNeedsAttention = (row: RecordRow) =>
   ["CONNECTING", "ACTION_REQUIRED", "FAILED", "DEGRADED"].includes(connectionDisplayState(row))
@@ -290,10 +312,13 @@ export function WasalXApp(props: {
 }) {
   const { t, locale, direction } = useI18n();
   const tenantRole = isTenantRole(props.user.role) ? props.user.role : null;
+  // A rotated session must remount the verified shell, even for the same tenant and role.
+  const sessionScope = useMemo(() => `${props.initialData.tenant.id}:${props.user.userId}:${tenantRole}:${props.user.csrfToken ? "private" : "preview"}:${crypto.randomUUID()}`,
+    [props.initialData.tenant.id, props.user.userId, props.user.csrfToken, tenantRole]);
   useEffect(() => {
     if (!tenantRole) document.title = `${t("tenant.boundary.error.heading")} · WasalX`;
   }, [t, tenantRole]);
-  if (tenantRole) return <TenantWasalXApp key={`${String(props.initialData.tenant.id)}:${tenantRole}`} {...props} role={tenantRole} />;
+  if (tenantRole) return <TenantWasalXApp key={sessionScope} {...props} role={tenantRole} inboxScope={sessionScope} />;
   return (
     <main className="portal-session-expired theme-dark" lang={locale} dir={direction}>
       <section role="alert" aria-labelledby="tenant-role-unavailable-title">
@@ -311,11 +336,13 @@ function TenantWasalXApp({
   initialView = "overview",
   user,
   role,
+  inboxScope,
 }: {
   initialData: DashboardData;
   initialView?: string;
   user: ChatGPTUser;
   role: TenantRole;
+  inboxScope: string;
 }) {
   const { t, locale, direction } = useI18n();
   const runtime = String(initialData.tenant.runtime ?? "D1").toUpperCase();
@@ -358,6 +385,7 @@ function TenantWasalXApp({
   const mutations = useRef(new Map<string, { fingerprint: string; key: string; pending: boolean; completed: boolean }>());
   const [pendingMutations, setPendingMutations] = useState<ReadonlySet<string>>(new Set());
   const [signingOut, setSigningOut] = useState(false);
+  const leavingConfirmed = useRef(false);
   const toastTimer = useRef<number | null>(null);
   const [connectionModal, setConnectionModal] = useState(false);
   const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(
@@ -372,12 +400,30 @@ function TenantWasalXApp({
   const [targetGroupMessageId, setTargetGroupMessageId] = useState<string | null>(null);
   const [inboxMode, setInboxMode] = useState<"tickets" | "groups">("tickets");
   const inboxRecoveryScope = String(initialData.tenant.id) + ":" + user.userId;
-  const inboxScope = useMemo(() => `${initialData.tenant.id}:${user.userId}:${role}:${user.csrfToken ? "private" : "preview"}:${crypto.randomUUID()}`,
-    [initialData.tenant.id, user.userId, user.csrfToken, role]);
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [workspaceLoadState,setWorkspaceLoadState]=useState<"loading"|"ready"|"failed">(runtime==="CONTROL_PLANE"?"loading":"ready");
   const [shellValidationState,setShellValidationState]=useState<"checking"|"ready"|"failed">(runtime==="CONTROL_PLANE"?"checking":"ready");
   const workspaceLoadFence=useRef(createLatestRequestFence());
+  const [workspacePage, setWorkspacePage] = useState<{ request: number; cursor: string | null } | null>(null);
+  const [moreState, setMoreState] = useState<"idle" | "checking" | "loading" | "loaded" | "empty" | "failed">("idle");
+  const moreMessage = ({
+    idle: null,
+    checking: null,
+    loading: "common.status.loading",
+    loaded: "tenant.workspace.moreLoaded",
+    empty: "tenant.workspace.noneAdded",
+    failed: "tenant.workspace.moreFailed",
+  } as const)[moreState];
+  const moreRequest = useRef<AbortController | null>(null);
+  const consumedCursors = useRef(new Set<string>());
+  const pickerOptions = useRef<HTMLDivElement>(null);
+  const pickerFocus = useRef<{ previous: Element; firstNew?: number } | null>(null);
+  const cancelWorkspacePage = useCallback(() => {
+    moreRequest.current?.abort();
+    moreRequest.current = null;
+    consumedCursors.current.clear();
+    pickerFocus.current = null;
+  }, []);
   const openReviewsLoadFence=useRef(createLatestRequestFence());
   const dashboardLoadFence=useRef(createLatestRequestFence());
   const [expiredSessionReturnTo, setExpiredSessionReturnTo] = useState<string | null>(null);
@@ -423,6 +469,10 @@ function TenantWasalXApp({
   const accessCheck=useRef<Promise<boolean>|null>(null);
   useLayoutEffect(() => {
     const expire = (event: Event) => {
+      workspaceLoadFence.current.invalidate();
+      cancelWorkspacePage();
+      accessCheck.current = null;
+      shellVerified.current = false;
       const returnTo = (event as CustomEvent<{ returnTo?: string }>).detail?.returnTo;
       setExpiredSessionReturnTo(returnTo?.startsWith("/") ? returnTo : "/app");
     };
@@ -440,7 +490,7 @@ function TenantWasalXApp({
       window.removeEventListener(SESSION_EXPIRED_EVENT, expire);
       restoreFetch();
     };
-  }, [initialData.tenant.id,role,runtime]);
+  }, [initialData.tenant.id,role,runtime,cancelWorkspacePage]);
   useEffect(() => {
     try {
       if (window.sessionStorage.getItem(LOCALE_FOCUS_KEY) !== "true") return;
@@ -461,6 +511,8 @@ function TenantWasalXApp({
   const loadWorkspaces = useCallback(async (signal?: AbortSignal) => {
     if (runtime !== "CONTROL_PLANE") return true;
     const request=workspaceLoadFence.current.begin();
+    cancelWorkspacePage();
+    setMoreState("checking");
     const isCurrent=()=>!signal?.aborted&&workspaceLoadFence.current.isCurrent(request);
     if(isCurrent()){
       setWorkspaceLoadState(current=>current==="ready"?current:"loading");
@@ -471,12 +523,16 @@ function TenantWasalXApp({
       const response = await fetchAccessCheck(attempt => fetch("/api/workspaces", { cache: "no-store", signal: attempt }), signal);
       if (response.status === 401 || response.status === 403) throw new Error("workspace_access_changed");
       if (!response.ok) throw new Error("workspace_list_unavailable");
-      const result = (await response.json()) as { data?: WorkspaceOption[] };
-      const next = Array.isArray(result.data) ? result.data : [];
-      const current = next.find((workspace) => workspace.current);
-      if (!current) throw new Error("workspace_access_changed");
-      if ((initialData.tenant.id && current.id !== String(initialData.tenant.id)) || current.role !== role) throw new Error("workspace_changed");
+      const { rows: next, cursor } = await readWorkspacePage(response);
+      const marked = next.filter(workspace => workspace.current);
+      const current = marked[0];
+      if (marked.length !== 1 || !current || next.some(row => !row.current && row.id === current.id)) throw new Error("workspace_access_changed");
+      if (current.id !== String(initialData.tenant.id) || current.role !== role) throw new Error("workspace_changed");
       if(!isCurrent())return false;
+      if (new Set(next.map(row => row.id)).size !== next.length) throw new Error("workspace_list_unavailable");
+      if (document.activeElement && pickerOptions.current?.contains(document.activeElement)) pickerFocus.current = { previous: document.activeElement };
+      setWorkspacePage({ request, cursor });
+      setMoreState("idle");
       setWorkspaces(next);setWorkspaceLoadState("ready");setShellValidationState("ready");return true;
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -506,7 +562,7 @@ function TenantWasalXApp({
       if(isCurrent()){setWorkspaceLoadState("failed");setShellValidationState("failed")}
       return false;
     }
-  }, [initialData.tenant.id, role, runtime]);
+  }, [initialData.tenant.id, role, runtime, cancelWorkspacePage]);
   const verifyWorkspaces=useCallback((signal?:AbortSignal)=>trackAccessCheck(loadWorkspaces(signal),accessCheck,shellVerified,signal),[loadWorkspaces]);
   // The initial check is published at layout time, before any view's mount effects, so their requests wait for it instead of being refused; the load itself starts a microtask later.
   useLayoutEffect(() => {
@@ -514,15 +570,83 @@ function TenantWasalXApp({
     const fence=workspaceLoadFence.current;
     const load=new Promise<boolean>(resolve=>queueMicrotask(()=>resolve(!controller.signal.aborted&&loadWorkspaces(controller.signal))));
     void trackAccessCheck(load,accessCheck,shellVerified,controller.signal);
-    return () => {controller.abort();fence.invalidate()};
-  }, [loadWorkspaces]);
+    return () => {controller.abort();fence.invalidate();cancelWorkspacePage()};
+  }, [loadWorkspaces, cancelWorkspacePage]);
   const maskShell=useCallback(()=>{
     if(runtime!=="CONTROL_PLANE")return;
     workspaceLoadFence.current.invalidate();
+    cancelWorkspacePage();
     accessCheck.current=null;shellVerified.current=false;
     applicationRootRef.current?.setAttribute("data-shell-validation","checking");
     setShellValidationState("checking");
-  },[runtime]);
+  },[runtime,cancelWorkspacePage]);
+  useLayoutEffect(() => {
+    if (shellValidationState !== "ready") return;
+    const focus = pickerFocus.current;
+    pickerFocus.current = null;
+    const list = pickerOptions.current;
+    const details = list?.closest("details[open]");
+    if (!focus || (document.activeElement !== focus.previous && document.activeElement !== document.body)) return;
+    if (!list || !details) {
+      if (!focus.previous.isConnected) {
+        const switcher = applicationRootRef.current?.querySelector<HTMLElement>(".workspace-switcher");
+        (switcher?.querySelector("summary") ?? switcher)?.focus();
+      }
+      return;
+    }
+    if (focus.firstNew !== undefined) list.querySelectorAll("button")[focus.firstNew]?.focus();
+    else if (!focus.previous.isConnected) details.querySelector("summary")?.focus();
+  }, [workspaces, shellValidationState]);
+
+  const loadMoreWorkspaces = async (button: HTMLButtonElement) => {
+    if (!workspacePage?.cursor || !workspaceLoadFence.current.isCurrent(workspacePage.request) || moreRequest.current ||
+      consumedCursors.current.has(workspacePage.cursor) || !shellVerified.current || accessCheck.current || leavingConfirmed.current) return;
+    const { cursor, request } = workspacePage;
+    const controller = new AbortController();
+    moreRequest.current = controller;
+    setMoreState("loading");
+    try {
+      const response = await fetch(listPagePath("/api/workspaces", { cursor }), { cache: "no-store", signal: accessCheckSignal(controller.signal) });
+      if (controller.signal.aborted) return;
+      if (response.status === 401 || response.status === 403) {
+        window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { detail: { returnTo: window.location.pathname + window.location.search + window.location.hash } }));
+        return;
+      }
+      if (response.status === 409) {
+        const restoreFocus = document.activeElement === button;
+        maskShell();
+        setWorkspacePage(null);
+        setWorkspaces(rows => rows.filter(row => row.current));
+        void verifyWorkspaces();
+        if (restoreFocus) pickerFocus.current = { previous: button };
+        return;
+      }
+      if (!response.ok) throw new Error("workspace_list_unavailable");
+      const page = await readWorkspacePage(response);
+      if (controller.signal.aborted) return;
+      if (page.rows.some(row => row.current && (row.id !== String(initialData.tenant.id) || row.role !== role))) {
+        maskShell();
+        void verifyWorkspaces();
+        return;
+      }
+      if (page.cursor === cursor || (page.cursor && consumedCursors.current.has(page.cursor))) throw new Error("workspace_list_unavailable");
+      const ids = new Set(workspaces.map(row => row.id));
+      const added = page.rows.filter(row => {
+        if (ids.has(row.id)) return false;
+        ids.add(row.id);
+        return true;
+      });
+      if (document.activeElement === button) pickerFocus.current = { previous: button, firstNew: added.length ? workspaces.length : undefined };
+      consumedCursors.current.add(cursor);
+      setWorkspacePage({ request, cursor: page.cursor });
+      setWorkspaces([...workspaces, ...added]);
+      setMoreState(added.length ? "loaded" : "empty");
+    } catch {
+      if (!controller.signal.aborted) setMoreState("failed");
+    } finally {
+      if (moreRequest.current === controller) moreRequest.current = null;
+    }
+  };
   // The failed cover hides the inert shell, so keyboard focus moves to its Retry; silent re-checks never reach this state.
   useEffect(()=>{if(shellValidationState==="failed")shellRetryRef.current?.focus({preventScroll:true})},[shellValidationState]);
   useEffect(()=>{
@@ -541,7 +665,7 @@ function TenantWasalXApp({
       if (cover || !accessCheck.current) verify(cover);
     };
     const visibility=()=>document.visibilityState==="visible"?back():leave();
-    const restore=(event:PageTransitionEvent)=>{if(event.persisted)verify(true)};
+    const restore=(event:PageTransitionEvent)=>{if(event.persisted){leavingConfirmed.current=false;verify(true)}};
     document.addEventListener("visibilitychange",visibility);
     window.addEventListener("blur",leave);
     window.addEventListener("focus",back);
@@ -711,7 +835,6 @@ function TenantWasalXApp({
     if (!response.ok) throw Object.assign(new Error(t("teamsAdmin.failed")), { status: response.status, code: result.code });
     return result as T;
   }, [mutationHeaders, t]);
-  const leavingConfirmed = useRef(false);
   // Unsaved settings drafts mark themselves data-unsaved; warn before a reload, tab close or language switch discards them.
   // Capture runs before the screens' own guards, so a confirmed sign-out stops them and asks only once.
   useEffect(() => {
@@ -723,8 +846,10 @@ function TenantWasalXApp({
     return () => window.removeEventListener("beforeunload", warn, { capture: true });
   }, []);
   const signOut = async () => {
-    if (signingOut || !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
+    if (leavingConfirmed.current || !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
     leavingConfirmed.current = true;
+    cancelWorkspacePage();
+    setMoreState("idle");
     // A kept Inbox reply is customer-facing text; it must not outlive the session on a shared machine.
     try { window.sessionStorage.removeItem(inboxDraftStorageKey(inboxRecoveryScope)); } catch { /* Closing the tab still discards session storage. */ }
     setSigningOut(true);
@@ -824,7 +949,11 @@ function TenantWasalXApp({
     return next;
   });
   const switchWorkspace = (tenantId: string) => {
-    if (!tenantId || workspaces.find((workspace) => workspace.id === tenantId)?.current) return;
+    if (!workspacePage || !workspaceLoadFence.current.isCurrent(workspacePage.request) || !shellVerified.current ||
+      accessCheck.current || leavingConfirmed.current || !workspaces.some(workspace => workspace.id === tenantId && !workspace.current)) return;
+    if (!confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
+    leavingConfirmed.current = true;
+    maskShell();
     const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     window.location.assign(`/auth/login?tenant_id=${encodeURIComponent(tenantId)}&return_to=${encodeURIComponent(returnTo)}`);
   };
@@ -906,7 +1035,7 @@ function TenantWasalXApp({
               <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3h6l-1 5 3 3v2H7v-2l3-3-1-5M12 13v8" /></svg>
             </button>
           </div>
-          <div className="workspace-switcher" role="group" aria-label={t("tenant.workspace.currentIsolated")} title={String(liveData.tenant.name)}>
+          <div className="workspace-switcher" role="group" tabIndex={-1} aria-label={t("tenant.workspace.currentIsolated")} title={String(liveData.tenant.name)}>
             <span className="workspace-avatar" aria-hidden="true">{workspaceInitials}</span>
             <span className="workspace-identity">
               <b>{String(liveData.tenant.name)}</b>
@@ -914,13 +1043,28 @@ function TenantWasalXApp({
             </span>
             {workspaceLoadState==="failed"?(
               <span className="workspace-load-error" role="alert"><small>{t("tenant.workspace.loadFailed")}</small><button type="button" className="text-button" onClick={()=>void verifyWorkspaces()}>{t("common.actions.retry")}</button></span>
-            ):workspaces.length > 1 ? (
+            ):workspaces.length > 1 || workspacePage?.cursor || moreState === "empty" ? (
               <details className="workspace-select">
-                <summary aria-label={t("tenant.workspace.switch")} title={t("tenant.workspace.switch")} onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();event.currentTarget.closest("details")?.removeAttribute("open");event.currentTarget.focus()}}}>
+                <summary aria-label={t("tenant.workspace.switch")} title={t("tenant.workspace.switch")} onKeyDown={closeWorkspacePicker}>
                   <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m6 8 4 4 4-4"/></svg>
                 </summary>
-                <div className="workspace-options">
-                  {workspaces.map((workspace) => <button key={workspace.id} type="button" aria-label={workspace.name} aria-current={workspace.current?"true":undefined} disabled={workspace.current} onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();const details=event.currentTarget.closest("details");details?.removeAttribute("open");details?.querySelector<HTMLElement>("summary")?.focus()}}} onClick={event=>{event.currentTarget.closest("details")?.removeAttribute("open");switchWorkspace(workspace.id)}}><span className="workspace-option-avatar" aria-hidden="true">{initialsFor(workspace.name)}</span><b><bdi dir="auto">{workspace.name}</bdi></b>{workspace.current?<span className="workspace-option-check" aria-hidden="true">✓</span>:null}</button>)}
+                <div className="workspace-options" ref={pickerOptions}>
+                  {workspaces.map((workspace) => (
+                    <button key={workspace.id} type="button" aria-label={workspace.name} aria-current={workspace.current?"true":undefined}
+                      disabled={workspace.current} aria-disabled={workspace.current || moreState === "checking" || signingOut}
+                      onKeyDown={closeWorkspacePicker} onClick={() => switchWorkspace(workspace.id)}>
+                      <span className="workspace-option-avatar" aria-hidden="true">{initialsFor(workspace.name)}</span>
+                      <b><bdi dir="auto">{workspace.name}</bdi></b>
+                      {workspace.current ? <span className="workspace-option-check" aria-hidden="true">✓</span> : null}
+                    </button>
+                  ))}
+                  {workspacePage?.cursor ? (
+                    <button type="button" aria-disabled={moreState === "loading" || moreState === "checking" || signingOut}
+                      onKeyDown={closeWorkspacePicker} onClick={event => void loadMoreWorkspaces(event.currentTarget)}>
+                      {t("tenant.workspace.loadMore")}
+                    </button>
+                  ) : null}
+                  <small role="status">{moreMessage ? t(moreMessage) : ""}</small>
                 </div>
               </details>
             ) : workspaceLoadState==="ready"?<span className="tag">{t("tenant.workspace.isolated")}</span>:null}
@@ -970,7 +1114,7 @@ function TenantWasalXApp({
             <div className="profile" role="group" aria-label={t("tenant.profile.signedIn")}>
               <span className="avatar">{userInitials}</span>
               <span>
-                <b dir="auto">{user.displayName}</b>
+                <b dir="auto" title={user.displayName}>{user.displayName}</b>
                 <small>{t(`tenant.role.${role}`)}</small>
               </span>
               <button className="profile-logout text-button" type="button" aria-label={t("tenant.profile.signOut")} title={t("tenant.profile.signOut")} disabled={signingOut} onClick={() => void signOut()}><svg className="profile-logout-mark" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9" /></svg><span className="profile-logout-label">{t("tenant.profile.signOut")}</span></button>

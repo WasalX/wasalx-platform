@@ -134,6 +134,7 @@ export function registerConnectionAccessJourneys(
       "tenant.connection.authorization.qr.show",
       "tenant.connection.authorization.pairing.useInstead",
       "tenant.connection.authorization.pairing.request",
+      "tenant.connection.authorization.qr.refresh",
     ] as const) {
       await expect(
         detail.getByRole("button", { name: t(key), exact: true }),
@@ -185,6 +186,22 @@ export function registerConnectionAccessJourneys(
     const after = await page.request.get(detailPath);
     expect(after.status()).toBe(200);
     expect(await after.json()).toEqual(before);
+
+    const services = page.getByRole("region", {
+      name: t("routing.integrations.title"),
+      exact: true,
+    });
+    await detail.getByRole("button", { name: t("tenant.connection.closeDetails"), exact: true }).click();
+    await expect(services.getByText(t("automation.common.readOnly"), { exact: true })).toBeVisible();
+    await expect(services.getByRole("button", { name: t("routing.integrations.addZoho"), exact: true })).toHaveCount(0);
+    await expect(services.getByRole("link", { name: t("routing.integrations.reauthenticate"), exact: true })).toHaveCount(0);
+    const credentialPath = "/api/client-routing/integrations/credential";
+    const deniedCredential = await page.request.post(credentialPath, {
+      headers: { "idempotency-key": "synthetic-read-only-data-service" },
+      data: { provider: "ZOHO", displayName: "Read-only CRM", credential: "synthetic-fixture-value" },
+    });
+    expect(deniedCredential.status()).toBe(403);
+    expect(await deniedCredential.json()).toEqual({ error: `Role ${role} lacks bot:write` });
   });
 
   test("read-only roles can review Meta Groups eligibility without write controls", async ({

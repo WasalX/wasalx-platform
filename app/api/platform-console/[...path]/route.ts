@@ -4,6 +4,7 @@ import {
 } from "../../../../lib/platform-request-auth";
 import { allowedPlatformProxyRoute } from "../../../../lib/platform-proxy-routes";
 import { BoundedBodyError, readBoundedBody } from "../../../../lib/bounded-json";
+import { decodeCsv } from "../../../../lib/csv.ts";
 
 import { platformOperatorRecoveryScope } from "../../../../lib/platform-operator-recovery-scope.ts";
 import { platformOidcConfiguration } from "../../../../lib/platform-oidc.ts";
@@ -50,7 +51,9 @@ async function proxy(request: Request, context: RouteContext) {
       const scope = await platformOperatorRecoveryScope(platformOidcConfiguration().issuer, session.subject);
       if (request.headers.get("x-wasalx-platform-recovery-scope") !== scope) return Response.json({ error: "Platform operator context changed" }, { status: 403, headers: { "cache-control": "no-store" } });
       const keys = [...incomingUrl.searchParams.keys()];
-      if (keys.length && (request.method !== "GET" || !normalizedPath.endsWith("/review") || keys.length !== 1 || keys[0] !== "requestKey" || !uuid.test(incomingUrl.searchParams.get("requestKey") ?? ""))) return Response.json({ error: "Invalid review query" }, { status: 400 });
+      // The plan list takes one page cursor; a plan review takes one original request key. Nothing else passes.
+      const allowedKey = normalizedPath.endsWith("/review") ? "requestKey" : normalizedPath.endsWith("/account-transitions") ? "cursor" : null;
+      if (keys.length && (request.method !== "GET" || !allowedKey || keys.length !== 1 || keys[0] !== allowedKey || !uuid.test(incomingUrl.searchParams.get(allowedKey) ?? ""))) return Response.json({ error: "Invalid review query" }, { status: 400, headers: { "cache-control": "no-store" } });
     }
     target.search = incomingUrl.search;
     let body: string | undefined;
@@ -60,14 +63,14 @@ async function proxy(request: Request, context: RouteContext) {
       try { body = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
       catch { return Response.json({ error: "Request text is invalid" }, { status: 400, headers: { "cache-control": "no-store" } }); }
       if (transitionReview) {
-        if (!uuid.test(request.headers.get("idempotency-key") ?? "")) return Response.json({ error: "Review request key is required" }, { status: 400 });
+        if (!uuid.test(request.headers.get("idempotency-key") ?? "")) return Response.json({ error: "Review request key is required" }, { status: 400, headers: { "cache-control": "no-store" } });
         let input: unknown;
         try { input = JSON.parse(body); }
-        catch { return Response.json({ error: "Invalid review body" }, { status: 400 }); }
+        catch { return Response.json({ error: "Invalid review body" }, { status: 400, headers: { "cache-control": "no-store" } }); }
         const segments = normalizedPath.split("/");
         const action = (segments.at(-1) === "resolve" ? segments.at(-2)! : segments.at(-1)!).toUpperCase() as MetaTransitionOperatorAction;
         const parsed = parseMetaTransitionOperatorRequest(action, input);
-        if (!parsed) return Response.json({ error: "Invalid review body" }, { status: 400 });
+        if (!parsed) return Response.json({ error: "Invalid review body" }, { status: 400, headers: { "cache-control": "no-store" } });
         body = JSON.stringify(parsed);
       }
     }
@@ -85,13 +88,29 @@ async function proxy(request: Request, context: RouteContext) {
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
-    const responseBody = /^meta-costs\/tenants\/[0-9a-f-]{36}\/statements(?:\/|$)/iu.test(normalizedPath)
-      ? new TextDecoder("utf-8", { fatal: true }).decode(await readBoundedBody(response, 10_485_760, 15_000))
-      : await response.text();
+    const contentType =
+      response.headers.get("content-type") ?? "application/json";
+    const isCsv =
+      contentType.split(";", 1)[0]?.trim().toLowerCase() === "text/csv";
+    const isStatementResponse =
+      /^meta-costs\/tenants\/[0-9a-f-]{36}\/statements(?:\/|$)/iu.test(
+        normalizedPath,
+      );
+    let responseBody: string;
+    if (isCsv || isStatementResponse) {
+      const bytes = isStatementResponse
+        ? await readBoundedBody(response, 10_485_760, 15_000)
+        : await response.arrayBuffer();
+      responseBody = isCsv
+        ? decodeCsv(bytes, isStatementResponse)
+        : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } else {
+      responseBody = await response.text();
+    }
     return new Response(responseBody || null, {
       status: response.status,
       headers: {
-        "content-type": response.headers.get("content-type") ?? "application/json",
+        "content-type": contentType,
         "cache-control": "no-store",
       },
     });

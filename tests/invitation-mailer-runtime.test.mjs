@@ -10,6 +10,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { rootCertificates } from "node:tls";
+import { prepareSmtpTestTls } from "../scripts/contracts/prepare-smtp-test-tls.mjs";
 import { fullEnvironmentCredentialNames, validateFullEnvironment } from "../scripts/release/preflight-full-env.mjs";
 
 import { canonicalEmail, loadInvitationMailerConfig } from "../services/invitation-mailer/dist/config.js";
@@ -26,6 +28,7 @@ import {
 } from "../services/invitation-mailer/dist/provider.js";
 import { InvitationMailerProcessor, nextAttempt } from "../services/invitation-mailer/dist/processor.js";
 import { invitationExpiry } from "../services/invitation-mailer/dist/repository.js";
+import { MailerSecretError } from "../services/invitation-mailer/dist/secrets.js";
 
 const tenantId = "11111111-1111-4111-8111-111111111111";
 const workerId = "22222222-2222-4222-8222-222222222222";
@@ -90,6 +93,26 @@ test("mailer production configuration requires a live HTTPS or TLS-required SMTP
     INVITATION_EMAIL_PROVIDER_URL: "smtp://example.home.arpa:587",
   });
   assert.equal(smtp.providerUrl.protocol, "smtp:");
+  assert.equal(smtp.providerCaFile, undefined);
+  const withCaFile = (path) => loadInvitationMailerConfig({
+    ...base,
+    INVITATION_EMAIL_PROVIDER_URL: "smtp://example.internal:587",
+    INVITATION_EMAIL_PROVIDER_CA_FILE: path,
+  });
+  assert.equal(withCaFile("/fixture/ca.pem").providerCaFile, "/fixture/ca.pem");
+  for (const invalidPath of [
+    "",
+    "fixture/ca.pem",
+    "/fixture/../ca.pem",
+    "/fixture/..",
+    "/fixture/ca.pem/",
+    "/fixture/ca.pem\\",
+    "/fixture/ca.pem\n",
+    "/fixture/ca.pem\0",
+    "/" + "a".repeat(4_096),
+  ]) {
+    assert.throws(() => withCaFile(invalidPath), /INVITATION_EMAIL_PROVIDER_CA_FILE must be an absolute file path/u);
+  }
   for (const providerUrl of [
     "https://transactional-email.invalid/v1/send",
     "https://fixture:placeholder@api.example.test/mail",
@@ -244,9 +267,9 @@ test("transactional provider requires a real provider receipt and sends an idemp
   );
 });
 
-test("SMTP invitation delivery requires STARTTLS and produces a stable receipt identity", () => {
+test("SMTP invitation delivery requires STARTTLS and produces a stable receipt identity", async () => {
   const endpoint = new URL("smtp://example.home.arpa:587");
-  const options = smtpTransportOptions(endpoint, ["test-user-1318","example.home.arpa"].join("@"), " whitespace-bearing-password ");
+  const options = await smtpTransportOptions(endpoint, ["test-user-1318","example.home.arpa"].join("@"), " whitespace-bearing-password ");
   assert.deepEqual(options.auth, {
     user: ["test-user-1318","example.home.arpa"].join("@"),
     pass: " whitespace-bearing-password ",
@@ -254,9 +277,11 @@ test("SMTP invitation delivery requires STARTTLS and produces a stable receipt i
   assert.equal(options.secure, false);
   assert.equal(options.requireTLS, true);
   assert.equal(options.tls.rejectUnauthorized, true);
+  assert.equal(options.tls.minVersion, "TLSv1.2");
+  assert.equal(Object.hasOwn(options.tls, "ca"), false);
   assert.equal(options.disableFileAccess, true);
   assert.equal(options.disableUrlAccess, true);
-  const implicitTls = smtpTransportOptions(new URL("smtps://example.home.arpa:465"), ["test-user-1318","example.home.arpa"].join("@"), "password");
+  const implicitTls = await smtpTransportOptions(new URL("smtps://example.internal:465"), ["test-user-1318","example.home.arpa"].join("@"), "password");
   assert.equal(implicitTls.secure, true);
   assert.equal(implicitTls.requireTLS, false);
   const input = {
@@ -317,10 +342,10 @@ test("SMTP provider verifies credentials, requires exact acceptance, and fails a
     "secret://platform/email/provider",
     { ready: async () => true, resolve: async () => ({ apiKey: "smtp-secret-sentinel", smtpUsername: ["test-user-0020","example.home.arpa"].join("@") }) },
     ["test-user-1318","example.home.arpa"].join("@"),
-    factory,
+    { mailerFactory: factory },
   );
-  assert.equal(await provider.ready(), true);
-  assert.equal(await provider.ready(), true);
+  assert.deepEqual(await provider.ready(), { ready: true });
+  assert.deepEqual(await provider.ready(), { ready: true });
   assert.equal(verified, 1);
   const receipt = await provider.send({
     recipient: ["test-user-0155","example.home.arpa"].join("@"),
@@ -359,10 +384,12 @@ test("SMTP provider verifies credentials, requires exact acceptance, and fails a
     "secret://platform/email/provider",
     { ready: async () => true, resolve: async () => ({ apiKey: "smtp-secret-sentinel" }) },
     ["test-user-1318","example.home.arpa"].join("@"),
-    () => ({
-      verify: async () => {}, close: () => {},
-      sendMail: async () => { throw { command: "CONN", code: "ETIMEDOUT" }; },
-    }),
+    {
+      mailerFactory: () => ({
+        verify: async () => {}, close: () => {},
+        sendMail: async () => { throw { command: "CONN", code: "ETIMEDOUT" }; },
+      }),
+    },
   );
   await assert.rejects(
     () => ambiguous.send({
@@ -387,46 +414,243 @@ test("SMTP readiness coalesces failures and recovers within the rollout deadline
     "secret://platform/email/provider",
     { ready: async () => true, resolve: async () => ({ apiKey: "smtp-secret-sentinel" }) },
     ["test-user-1318","example.home.arpa"].join("@"),
-    () => ({
-      verify: async () => {
-        verified += 1;
-        if (failVerification) throw new Error("provider unavailable");
-      },
-      sendMail: async () => { throw new Error("not used"); },
-      close: () => { closed += 1; },
-    }),
-    () => now,
+    {
+      mailerFactory: () => ({
+        verify: async () => {
+          verified += 1;
+          if (failVerification) throw new Error("provider unavailable");
+        },
+        sendMail: async () => { throw new Error("not used"); },
+        close: () => { closed += 1; },
+      }),
+      now: () => now,
+    },
   );
 
-  assert.deepEqual(await Promise.all([provider.ready(), provider.ready(), provider.ready()]), [false, false, false]);
+  const unavailable = { ready: false, errorClass: "unknown" };
+  const ready = { ready: true };
+  assert.deepEqual(await Promise.all([provider.ready(), provider.ready(), provider.ready()]), [unavailable, unavailable, unavailable]);
   assert.equal(verified, 1);
   assert.equal(closed, 1);
 
   now += 59_999;
-  assert.equal(await provider.ready(), false);
+  assert.deepEqual(await provider.ready(), unavailable);
   assert.equal(verified, 1);
   assert.equal(closed, 1);
 
   now += 1;
-  assert.deepEqual(await Promise.all([provider.ready(), provider.ready()]), [false, false]);
+  assert.deepEqual(await Promise.all([provider.ready(), provider.ready()]), [unavailable, unavailable]);
   assert.equal(verified, 2);
   assert.equal(closed, 2);
 
   now += 59_999;
-  assert.equal(await provider.ready(), false);
+  assert.deepEqual(await provider.ready(), unavailable);
   assert.equal(verified, 2);
   assert.equal(closed, 2);
 
   now += 1;
   failVerification = false;
-  assert.deepEqual(await Promise.all([provider.ready(), provider.ready(), provider.ready()]), [true, true, true]);
+  assert.deepEqual(await Promise.all([provider.ready(), provider.ready(), provider.ready()]), [ready, ready, ready]);
   assert.equal(verified, 3);
   assert.equal(closed, 3);
 
   now += 59_999;
-  assert.equal(await provider.ready(), true);
+  assert.deepEqual(await provider.ready(), ready);
   assert.equal(verified, 3);
   assert.equal(closed, 3);
+});
+
+test("SMTP readiness recovers when the configured CA file appears after startup", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "invitation-smtp-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const caFile = join(directory, "ca.pem");
+  const ca = rootCertificates[0];
+  let now = 1_000;
+  const provider = new SmtpTransactionalEmailProvider(
+    new URL("smtp://example.internal:587"),
+    "secret://platform/email/provider",
+    { resolve: async () => ({ apiKey: "smtp-secret-sentinel" }) },
+    ["test-user-1318", "example.home.arpa"].join("@"),
+    {
+      caFile,
+      mailerFactory: (options) => ({
+        verify: async () => {
+          if (options.tls.ca !== ca) throw Object.assign(new Error(), { code: "ETLS" });
+        },
+        sendMail: async () => { throw new Error("not used"); },
+        close: () => {},
+      }),
+      now: () => now,
+    },
+  );
+
+  const unavailable = { ready: false, errorClass: "tls_ca_unavailable" };
+  assert.deepEqual(await provider.ready(), unavailable);
+
+  await writeFile(caFile, ca);
+  now += 59_999;
+  assert.deepEqual(await provider.ready(), unavailable);
+  now += 1;
+  assert.deepEqual(await provider.ready(), { ready: true });
+});
+
+test("SMTP rejects a missing or invalid CA before delivery and reloads it on each send", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "invitation-smtp-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const caFile = join(directory, "ca.pem");
+  const input = {
+    recipient: ["test-user-0155", "example.home.arpa"].join("@"),
+    sender: ["test-user-1318", "example.home.arpa"].join("@"),
+    templateId: "invite-v1",
+    acceptanceUrl: "https://portal.example.com/invitations/accept#token=opaque",
+    idempotencyKey: "invitation-job-1",
+    deliveryId,
+  };
+  const offeredCertificates = [];
+  const provider = new SmtpTransactionalEmailProvider(
+    new URL("smtp://example.internal:587"),
+    "secret://platform/email/provider",
+    { resolve: async () => ({ apiKey: "smtp-secret-sentinel" }) },
+    input.sender,
+    {
+      caFile,
+      mailerFactory: (options) => {
+        offeredCertificates.push(options.tls.ca);
+        return {
+          verify: async () => {},
+          sendMail: async (message) => ({ accepted: [message.to], messageId: message.messageId }),
+          close: () => {},
+        };
+      },
+    },
+  );
+  const unavailable = (error) => error instanceof InvitationDeliveryError &&
+    error.code === "EMAIL_PROVIDER_SMTP_CA_UNAVAILABLE" && error.retryable &&
+    !error.safeMessage.includes(caFile) && !error.safeMessage.includes("invalid-certificate-sentinel");
+  await assert.rejects(() => provider.send(input), unavailable);
+  await writeFile(caFile, "invalid-certificate-sentinel");
+  assert.deepEqual(await provider.ready(), { ready: false, errorClass: "tls_ca_unavailable" });
+  await assert.rejects(() => provider.send(input), unavailable);
+  assert.deepEqual(offeredCertificates, []);
+
+  for (const ca of rootCertificates.slice(0, 2)) {
+    await writeFile(caFile, ca);
+    assert.equal((await provider.send(input)).messageId, smtpInvitationMessage(input).messageId);
+  }
+  assert.deepEqual(offeredCertificates, rootCertificates.slice(0, 2));
+});
+
+test("SMTP CA loader rejects non-regular, oversized, non-CA leaf, and trailing-text files", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "invitation-smtp-reject-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await prepareSmtpTestTls(directory, "alpha-smtp");
+  const leafCert = await readFile(join(directory, "server.crt"), "utf8");
+  const validCa = await readFile(join(directory, "ca.crt"), "utf8");
+  const oversized = validCa.repeat(Math.ceil(66_000 / validCa.length));
+  assert.ok(Buffer.byteLength(oversized, "utf8") > 65_536);
+
+  const caFile = join(directory, "candidate-ca.pem");
+  const input = {
+    recipient: ["test-user-0155", "example.home.arpa"].join("@"),
+    sender: ["test-user-1318", "example.home.arpa"].join("@"),
+    templateId: "invite-v1",
+    acceptanceUrl: "https://portal.example.com/invitations/accept#token=opaque",
+    idempotencyKey: "invitation-job-2",
+    deliveryId,
+  };
+  let mailerCalls = 0;
+  const makeProvider = (path) => new SmtpTransactionalEmailProvider(
+    new URL("smtp://example.internal:587"),
+    "secret://platform/email/provider",
+    { resolve: async () => ({ apiKey: "smtp-secret-sentinel" }) },
+    input.sender,
+    {
+      caFile: path,
+      mailerFactory: () => {
+        mailerCalls += 1;
+        return {
+          verify: async () => {},
+          sendMail: async (message) => ({ accepted: [message.to], messageId: message.messageId }),
+          close: () => {},
+        };
+      },
+    },
+  );
+  const unavailable = (error) => error instanceof InvitationDeliveryError &&
+    error.code === "EMAIL_PROVIDER_SMTP_CA_UNAVAILABLE" && error.retryable;
+
+  // Non-regular file (directory)
+  const dirProvider = makeProvider(directory);
+  assert.deepEqual(await dirProvider.ready(), { ready: false, errorClass: "tls_ca_unavailable" });
+  await assert.rejects(() => dirProvider.send(input), unavailable);
+
+  // Oversized, non-CA leaf, and trailing non-PEM text
+  for (const badContent of [oversized, leafCert, `${validCa}\nextra-non-pem-sentinel`]) {
+    await writeFile(caFile, badContent);
+    const provider = makeProvider(caFile);
+    assert.deepEqual(await provider.ready(), { ready: false, errorClass: "tls_ca_unavailable" });
+    await assert.rejects(() => provider.send(input), unavailable);
+  }
+  assert.equal(mailerCalls, 0);
+
+  // Valid CA succeeds
+  await writeFile(caFile, validCa);
+  const okProvider = makeProvider(caFile);
+  assert.deepEqual(await okProvider.ready(), { ready: true });
+  assert.equal((await okProvider.send(input)).messageId, smtpInvitationMessage(input).messageId);
+  assert.equal(mailerCalls, 2);
+});
+
+const smtpReadinessFailures = [
+  ["dns", { code: "EDNS" }],
+  ["timeout", { code: "ETIMEDOUT" }],
+  ["connection_refused", { code: "ESOCKET", errno: "ECONNREFUSED" }],
+  ["tls", { code: "ESOCKET", cause: { code: "CERT_HAS_EXPIRED" } }],
+  ["auth_refused", { code: "EAUTH", responseCode: 535 }],
+  ["protocol", { code: "EPROTOCOL" }],
+  ["secret_unavailable", {}, new MailerSecretError("SECRET_RESOLVER_UNAVAILABLE", true)],
+  ["secret_unavailable", {}, { apiKey: "" }],
+  ["unknown", { code: "private-sentinel" }],
+];
+
+test("SMTP readiness reports only fixed classes on verification and cached failure", async (t) => {
+  for (const [errorClass, fields, secret] of smtpReadinessFailures) {
+    const name = errorClass === "secret_unavailable"
+      ? (secret instanceof MailerSecretError ? "secret resolver failure" : "invalid provider credential")
+      : errorClass;
+    await t.test(name, async () => {
+      let now = 1_000;
+      let resolves = 0;
+      const provider = new SmtpTransactionalEmailProvider(
+        new URL("smtp://example.internal:587"),
+        "secret://platform/email/provider",
+        {
+          ready: async () => true,
+          resolve: async () => {
+            resolves += 1;
+            if (secret instanceof MailerSecretError) throw secret;
+            return secret ?? { apiKey: "smtp-secret-sentinel" };
+          },
+        },
+        ["test-user-1318", "example.home.arpa"].join("@"),
+        {
+          mailerFactory: () => ({
+            verify: async () => { throw Object.assign(new Error("private-sentinel"), fields); },
+            sendMail: async () => { throw new Error("not used"); },
+            close: () => {},
+          }),
+          now: () => now,
+        },
+      );
+      const fresh = await provider.ready();
+      now += 59_999;
+      const cached = await provider.ready();
+
+      assert.equal(resolves, 1);
+      const expected = { ready: false, errorClass };
+      assert.deepEqual({ fresh, cached }, { fresh: expected, cached: expected });
+    });
+  }
 });
 
 test("repository normalizes PostgreSQL invitation expiry dates", () => {

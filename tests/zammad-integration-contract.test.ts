@@ -20,9 +20,16 @@ test("the WasalX compiler delegates package frontend validation to Zammad", asyn
   );
 });
 
+test("Zammad compatibility lets Docker assign loopback ports", async () => {
+  const source = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
+  assert.ok(!source.includes("availablePort("), "Keep port allocation and binding in Docker");
+  assert.ok(source.includes('ports: ["127.0.0.1::8080"]'), "Nginx must publish an ephemeral loopback port");
+  assert.ok(source.includes('ports = ["127.0.0.1::5432"]'), "PostgreSQL must publish an ephemeral loopback port");
+});
+
 test("native expected denials reject timeout, signal and unknown process failures", async () => {
   const source = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
-  const start = source.indexOf("async function rejectedDocker("), end = source.indexOf("\nasync function availablePort()", start);
+  const start = source.indexOf("async function rejectedDocker("), end = source.indexOf("\nfunction fixtureEndpoint()", start);
   assert.ok(start >= 0 && end > start);
   const rejected = runInNewContext(source.slice(start, end) + ";rejectedDocker");
   const denied = Object.assign(new Error("rollback blocked"), { status: 1 });
@@ -259,7 +266,11 @@ test("the exact-image gate proves rollback and every compiled Zammad extension s
   const gate = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
   assert.match(gate, /await installPackage\("Install the browser fixture's predecessor add-on", "zammad-package-predecessor"\);/u);
   assert.match(gate, /await installPackage\("Install WasalX 0\.5\.90", \.\.\.runtimeArgs\(previousService, upgradeDatabase\)\);/u);
-  assert.match(gate, /if \(compatibilityPart !== "browser"\) \{\s*await rehearseZammadDatabaseUpgrade\(runStep, runRuntimeStep, installPackage\);\s*\}/u);
+  assert.match(
+    gate,
+    /if \(compatibilityPart === "all" \|\| compatibilityPart === "upgrade"\) \{\s*await rehearseZammadDatabaseUpgrade\(runStep, runRuntimeStep, installPackage\);\s*if \(compatibilityPart === "upgrade"\) return;\s*\}\s*await runRuntimeStep\("Initialize the browser fixture schema",/u,
+    "The upgrade shard must finish the rehearsal before returning, and all-mode must continue to the browser fixture",
+  );
   assert.match(gate, /if \(compatibilityPart === "native"\) \{\s*await runNativeChecks\([^\n]+\);\s*return;\s*\}[\s\S]*?chromium\.launch/u);
   assert.match(gate, /const installPackage = \(step, \.\.\.args\) => runRuntimeStep\(step, 120_000, \.\.\.args, "wasalx-package-install"\);/u);
   assert.doesNotMatch(gate, /(?:docker|runStep)\([^\n]*"run", "--rm"/u);

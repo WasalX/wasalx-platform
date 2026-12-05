@@ -26,6 +26,7 @@ import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
+import { registerWorkflowOutputJourneys } from "./workflow-output.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
@@ -173,6 +174,9 @@ registerRoutingBotActionJourneys("ar", role, open, (page, path, status) =>
     url: new URL(path, page.url()).href,
     status,
   }),
+);
+registerWorkflowOutputJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
 registerSliceFourJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),

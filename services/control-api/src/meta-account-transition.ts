@@ -35,11 +35,14 @@ async function queue(client:PoolClient,actor:Actor,key:string,id:string,revision
     [actor.tenantId,actor.connectionId,key,requestPayload,actor.userId,actor.requestId])).rows[0];}
 
 export async function requestMetaTransitionPreview(client:PoolClient,actor:Actor,key:string,body:unknown){
-  const request=parse(parseMetaTransitionPreviewRequest,body),ctx=await context(client,actor);
+  const request=parse(parseMetaTransitionPreviewRequest,body);
+  const legacySha=safeHash({connectionId:actor.connectionId,...request});
+  actor={...actor,connectionId:actor.connectionId.toLowerCase()};
+  const ctx=await context(client,actor);
   const requestSha=safeHash({connectionId:actor.connectionId,...request});
   const replay=(await client.query<{id:string;request_sha256:string;current_observation_operation_id:string}>(
     'SELECT id,request_sha256,current_observation_operation_id FROM meta_account_transitions WHERE tenant_id=$1 AND idempotency_key=$2',[actor.tenantId,key])).rows[0];
-  if(replay){if(replay.request_sha256!==requestSha)throw new ConflictException('This request key belongs to another preview.');
+  if(replay){if(replay.request_sha256!==requestSha&&replay.request_sha256!==legacySha)throw new ConflictException('This request key belongs to another preview.');
     return{id:replay.id,operationId:replay.current_observation_operation_id,duplicate:true};}
   if(request.expectedAccountRevision!==ctx.accountRevision||request.expectedBindingRevision!==ctx.bindingRevision)throw conflict();
   if((await client.query('SELECT 1 FROM meta_account_transitions WHERE tenant_id=$1 AND source_account_id=$2 AND state<>\'CANCELLED\' AND execution_state<>\'RECONCILED_PAUSED\'',[actor.tenantId,ctx.accountId])).rowCount)
@@ -53,12 +56,14 @@ export async function requestMetaTransitionPreview(client:PoolClient,actor:Actor
 }
 
 export async function refreshMetaTransitionPreview(client:PoolClient,actor:Actor,id:string,key:string,body:unknown){
+  actor={...actor,connectionId:actor.connectionId.toLowerCase()};
+  id=id.toLowerCase();
   const {expectedRevision}=parse(parseMetaTransitionPreviewAction,body),ctx=await context(client,actor);
   const plan=(await client.query<Plan>(`SELECT * FROM meta_account_transitions WHERE tenant_id=$1 AND id=$2 AND source_account_id=$3 AND transition_kind='CURRENCY' FOR UPDATE`,[actor.tenantId,id,ctx.accountId])).rows[0];
   if(!plan)throw new NotFoundException('Preview not found.');
   const replay=(await client.query<{id:string;connection_id:string;operation_type:string;requested_by_id:string;payload:Record<string,unknown>}>('SELECT id,connection_id,operation_type,requested_by_id,payload FROM connection_operations WHERE tenant_id=$1 AND idempotency_key=$2',[actor.tenantId,key])).rows[0];
   if(replay){const p=replay.payload.metaAccountTransition as {id?:unknown;requestRevision?:unknown}|undefined;
-    if(p?.id!==id||p.requestRevision!==expectedRevision||replay.connection_id!==actor.connectionId
+    if(typeof p?.id!=='string'||p.id.toLowerCase()!==plan.id||p.requestRevision!==expectedRevision||replay.connection_id!==actor.connectionId
       ||replay.requested_by_id!==actor.userId||replay.operation_type!=='PREVIEW_META_ACCOUNT_TRANSITION')throw new ConflictException('This request key belongs to another action.');
     return{id,operationId:replay.id,duplicate:true};}
   if(plan.execution_state!=='UNPREPARED'||plan.state==='CANCELLED'||Number(plan.revision)!==expectedRevision)throw conflict();

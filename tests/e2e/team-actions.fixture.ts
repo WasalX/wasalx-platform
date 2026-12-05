@@ -20,6 +20,13 @@ import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
 
 const now = "2026-11-28T12:00:00.000Z";
+
+// An info mark beside wrapping text stays a circle; a flex row must not squash it.
+async function expectRoundMark(mark: Locator) {
+  await expect(mark).toBeVisible();
+  const box = (await mark.boundingBox())!;
+  expect(box.width).toBeCloseTo(box.height, 0);
+}
 const member = {
   id: "32000000-0000-4000-8000-000000000061",
   user_id: "32000000-0000-4000-8000-000000000062",
@@ -317,6 +324,7 @@ export function registerTeamActionJourneys(
           const box = await target.boundingBox();
           expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
         }
+        await expectRoundMark(page.locator(".support-origin-note > span"));
       }
       await capture("support-access", "support");
       await review.click();
@@ -327,6 +335,9 @@ export function registerTeamActionJourneys(
       await expect(
         reviewDialog.getByText(t("tenant.support.drawer.readOnly"), { exact: true }),
       ).toBeVisible();
+      if (testInfo.project.name === "mobile-390") {
+        await expectRoundMark(reviewDialog.locator(".group-config-readonly > span"));
+      }
       // Every fact row is full and no cell at the inline end keeps a divider (#920).
       const facts = await reviewDialog.locator(".support-request-facts").evaluate((list) => {
         const box = list.getBoundingClientRect();
@@ -342,6 +353,23 @@ export function registerTeamActionJourneys(
         expect(cell.full || facts.filter((other) => other.top === cell.top).length > 1).toBe(true);
         if (cell.atEnd) expect(cell.endBorder).toBe("0px");
       }
+      // Issue 1040: header, body, section headings and evidence cells share the 16 px inset, in operator language.
+      const insets = await reviewDialog.locator(".operational-drawer").evaluate((panel) => {
+        const start = (element: Element) => getComputedStyle(element).paddingInlineStart;
+        return [
+          ".group-drawer-head",
+          ".operational-drawer-body",
+          ".connection-detail-section-head",
+          ".support-request-facts > div",
+          ".support-metadata-preview > span",
+        ].map((selector) => [selector, Array.from(panel.querySelectorAll(selector), start)] as const);
+      });
+      for (const [selector, values] of insets) {
+        expect(values.length, selector).toBeGreaterThan(0);
+        expect(values, selector).toEqual(values.map(() => "16px"));
+      }
+      await expect(reviewDialog.getByText(t("tenant.support.drawer.deliveryHealthBody"), { exact: true })).toBeVisible();
+      expect(t("tenant.support.drawer.deliveryHealthBody")).not.toMatch(/\bsafe\b|آمن/u);
       await capture("support-access-review", "support");
 
       await open(page, "team");
@@ -384,6 +412,44 @@ export function registerTeamActionJourneys(
       );
       await expect(selected).toBeInViewport();
       await expect(teamName).toBeInViewport();
+      // Issue 1037: single-line fields keep the control height (the 44 px touch target on coarse pointers) in both scripts.
+      const controlHeight = await page.evaluate(() => (matchMedia("(any-pointer: coarse)").matches ? 44 : 36));
+      const expectControlHeights = async (scope: Locator) => {
+        const heights = await scope
+          .locator('input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select')
+          .evaluateAll((fields) => fields.map((field) => Math.round(field.getBoundingClientRect().height)));
+        expect(heights.length).toBeGreaterThan(0);
+        expect(heights).toEqual(heights.map(() => controlHeight));
+      };
+      await expectControlHeights(supportTeams.locator("form.settings-form"));
+      // Member access is a panel heading at the panel title and body sizes, and no fieldset draws the browser border.
+      const typeOf = (target: Locator) =>
+        target.evaluate((element) => {
+          const style = getComputedStyle(element);
+          return [style.fontSize, style.fontWeight, style.lineHeight];
+        });
+      const accessHeading = supportTeams.getByRole("heading", { name: t("teamsAdmin.access"), exact: true });
+      await expect(accessHeading.locator("xpath=../..")).toHaveClass(/(^|\s)panel-heading(\s|$)/u);
+      expect(await typeOf(accessHeading)).toEqual(
+        await typeOf(supportTeams.getByRole("heading", { name: t("teamsAdmin.title"), exact: true })),
+      );
+      expect(await typeOf(supportTeams.getByText(t("teamsAdmin.inherited"), { exact: true }))).toEqual(
+        await typeOf(supportTeams.getByText(t("teamsAdmin.body"), { exact: true })),
+      );
+      const fieldsetBorders = await supportTeams
+        .locator("fieldset")
+        .evaluateAll((sets) => sets.map((set) => getComputedStyle(set).borderTopWidth));
+      expect(fieldsetBorders.length).toBeGreaterThan(1);
+      expect(fieldsetBorders).toEqual(fieldsetBorders.map(() => "0px"));
+      // The Invitations and Support teams panels keep the 16 px section gap.
+      const invitationsBox = await page
+        .locator("section.panel")
+        .filter({ has: page.getByRole("heading", { name: t("tenant.team.invitations.title"), exact: true }) })
+        .boundingBox();
+      const supportTeamsBox = await supportTeams.boundingBox();
+      expect(
+        Math.round((supportTeamsBox?.y ?? 0) - ((invitationsBox?.y ?? 0) + (invitationsBox?.height ?? 0))),
+      ).toBe(16);
       await capture("support-teams");
       const supportTeamsScroll = await page.evaluate(() => window.scrollY);
 
@@ -425,6 +491,46 @@ export function registerTeamActionJourneys(
           expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
         }
       }
+      // Issue 1039: an unverified member's badge and note share the warning tone.
+      const tones = await memberRow(page).locator("td").nth(2).evaluate((cell) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--warning)";
+        cell.appendChild(probe);
+        const warning = getComputedStyle(probe).color;
+        probe.remove();
+        const badge = cell.querySelector(".status");
+        const note = cell.querySelector("[data-native-observation]");
+        return {
+          warning,
+          state: note?.getAttribute("data-native-observation"),
+          badge: badge ? getComputedStyle(badge).color : null,
+          note: note ? getComputedStyle(note).color : null,
+        };
+      });
+      expect(tones.state).toBe("UNVERIFIED");
+      expect([tones.badge, tones.note]).toEqual([tones.warning, tones.warning]);
+      // Revoke is a danger button as tall as Resend, with a 24 px target (44 px on coarse pointers).
+      const invitationActions = invitationRow(page, invitation.email);
+      const buttonLook = (button: Locator) =>
+        button.evaluate((element) => {
+          const probe = document.createElement("span");
+          probe.style.color = "var(--danger)";
+          element.appendChild(probe);
+          const danger = getComputedStyle(probe).color;
+          probe.remove();
+          const style = getComputedStyle(element);
+          const box = element.getBoundingClientRect();
+          return { danger, color: style.color, border: style.borderTopStyle, height: Math.round(box.height), width: Math.round(box.width) };
+        });
+      const revokeLook = await buttonLook(invitationActions.getByRole("button", { name: t("tenant.team.actions.revoke"), exact: true }));
+      const resendLook = await buttonLook(invitationActions.getByRole("button", { name: t("tenant.team.actions.resend"), exact: true }));
+      expect([revokeLook.color, revokeLook.border, revokeLook.height]).toEqual([revokeLook.danger, "solid", resendLook.height]);
+      const coarsePointer = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
+      expect(Math.min(revokeLook.width, revokeLook.height)).toBeGreaterThanOrEqual(coarsePointer ? 44 : 24);
+      // The outbound mark mirrors in right-to-left.
+      expect(await invitationActions.locator(".team-invite-icon").evaluate((mark) => getComputedStyle(mark).transform)).toBe(
+        locale === "ar" ? "matrix(-1, 0, 0, 1, 0, 0)" : "none",
+      );
       await capture("team-access-members");
       await page
         .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
@@ -437,6 +543,27 @@ export function registerTeamActionJourneys(
         exact: true,
       });
       await expect(email).toBeFocused();
+      // Issue 1037: the dialog stays within the 520 px Dialog width, its fields keep the control height,
+      // and "Display name (optional)" reads as one label on one line.
+      const inviteSurface = invite.locator(".modal");
+      expect((await inviteSurface.boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(520);
+      await expectControlHeights(inviteSurface);
+      expect(t("tenant.team.optional")).toMatch(/^\(.+\)$/u);
+      await expect(
+        invite.getByRole("textbox", {
+          name: `${t("tenant.team.invite.name")} ${t("tenant.team.optional")}`,
+          exact: true,
+        }),
+      ).toBeVisible();
+      const hintOffset = await invite.locator('label[for="invite-name"]').evaluate((label) => {
+        // Measure from the label's first line (its first node), not its padded box.
+        const hint = label.querySelector("small")?.getBoundingClientRect();
+        const firstLine = document.createRange();
+        if (label.firstChild) firstLine.selectNode(label.firstChild);
+        return hint && label.firstChild ? { offset: hint.top - firstLine.getBoundingClientRect().top, height: hint.height } : null;
+      });
+      expect(hintOffset).not.toBeNull();
+      expect(hintOffset?.offset ?? Infinity).toBeLessThan(hintOffset?.height ?? 0);
       await capture("team-access-invite");
       await email.fill(rejectedEmail);
       await invite.getByRole("button", {
@@ -444,7 +571,8 @@ export function registerTeamActionJourneys(
         exact: true,
       }).click();
       const alert = invite.getByRole("alert");
-      await expect(alert).toContainText(t("tenant.team.invite.email"));
+      // Issue 1037: the copy names the field in running text.
+      await expect(alert).toContainText(t("tenant.team.errors.email"));
       await expect(email).toHaveAttribute("aria-invalid", "true");
       await expect(email).toHaveAttribute("aria-describedby", "invite-member-error");
       await expectDangerField(email);
@@ -565,9 +693,7 @@ export function registerTeamActionJourneys(
         await role.selectOption("unknown_role");
       }
       await send.click();
-      await expect(dialog.getByRole("alert")).toContainText(
-        field === "email" ? t("tenant.team.invite.email") : t("tenant.team.invite.role"),
-      );
+      await expect(dialog.getByRole("alert")).toContainText(t(`tenant.team.errors.${field}`));
       const rejected = field === "email" ? email : role;
       await expect(rejected).toHaveAttribute("aria-invalid", "true");
       await expect(rejected).toHaveAttribute(

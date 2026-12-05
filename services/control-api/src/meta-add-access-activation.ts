@@ -10,7 +10,7 @@ import {appendAudit} from './audit.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const reasons=new Set<MetaAddAccessActivationReason>(META_ADD_ACCESS_ACTIVATION_REASONS);
 type Context={applicable:boolean;reason:MetaAddAccessActivationReason;contextVersion?:string;admission?:Record<string,unknown>;credentialProof?:unknown};
-export function metaActivationId(id:string){if(!uuid.test(id))throw new BadRequestException('Connection is invalid');return id;}
+export function metaActivationId(id:string){if(!uuid.test(id))throw new BadRequestException('Connection is invalid');return id.toLowerCase();}
 async function context(client:PoolClient,connectionId:string):Promise<Context>{
   const value=(await client.query<{value:Context}>('SELECT app.meta_add_access_activation_context($1,$2,$3::jsonb) AS value',
     [connectionId,process.env.META_APP_ID??'',JSON.stringify(metaRoutingRuntime(process.env))])).rows[0]?.value;
@@ -29,7 +29,7 @@ async function context(client:PoolClient,connectionId:string):Promise<Context>{
   return value;
 }
 export async function metaActivationView(client:PoolClient,connectionId:string):Promise<MetaAddAccessActivationView>{
-  metaActivationId(connectionId);const current=await context(client,connectionId);
+  connectionId=metaActivationId(connectionId);const current=await context(client,connectionId);
   const operation=(await client.query<{id:string;state:string;locally_activated:boolean}>(`SELECT id,state,
     COALESCE(state='SUCCEEDED' AND result->'metaAddAccessActivated'='true'::jsonb,false) AS locally_activated
     FROM connection_operations WHERE tenant_id=app.current_tenant_id() AND connection_id=$1 AND payload ? 'metaAddAccessActivation'
@@ -40,7 +40,7 @@ export async function metaActivationView(client:PoolClient,connectionId:string):
     providerConfigurationReadback:false,conversationPermission:'SEPARATE_REQUIRED'};
 }
 export async function queueMetaActivation(client:PoolClient,request:AuthenticatedRequest,connectionId:string,key:unknown,body:unknown){
-  metaActivationId(connectionId);
+  connectionId=metaActivationId(connectionId);
   if(!process.env.PORTAL_PUBLIC_ORIGIN||request.headers.origin!==process.env.PORTAL_PUBLIC_ORIGIN)throw new ForbiddenException('Request origin is invalid');
   if(typeof key!=='string'||!key||key.length>255||key.trim()!==key||/\p{Cc}/u.test(key))throw new BadRequestException('Idempotency key is invalid');
   let input;try{input=parseMetaAddAccessActivationRequest(body);}catch{throw new BadRequestException('Activation request is invalid');}

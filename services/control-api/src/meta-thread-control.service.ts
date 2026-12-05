@@ -30,12 +30,19 @@ function input(value:unknown):ActionInput{
   expectedRoutingEpoch:v.expectedRoutingEpoch!,expectedConfigurationVersion:v.expectedConfigurationVersion!,expectedReviewVersion:v.expectedReviewVersion!};
 }
 
+function threadRequestDigests(actorId:string,conversationId:string,command:ActionInput):[string,...string[]]{
+ const canonicalId=conversationId.toLowerCase();
+ const digest=(conversationId:string)=>routingHash({actorId,conversationId,command});
+ return canonicalId===conversationId?[digest(canonicalId)]:[digest(canonicalId),digest(conversationId)];
+}
+
 @Injectable()
 export class MetaThreadControlService {
  constructor(private readonly database:DatabaseService,private readonly credentials:MetaCredentialService,private readonly clients:MetaGroupsClientFactory){}
 
  async inspect(request:AuthenticatedRequest,conversationId:string,key?:unknown):Promise<MetaThreadRoutingDto>{
-  routingId(conversationId);const selectedKey=key===undefined?undefined:routingKey(key);
+  const originalId=routingId(conversationId);conversationId=originalId.toLowerCase();
+  const selectedKey=key===undefined?undefined:routingKey(key);
   return this.database.withTenant(request.principal.tenantId,async client=>{
    const context=await this.context(client,request.principal.tenantId,conversationId);
    await this.expire(client,request.principal.tenantId,context.connection_id);
@@ -50,7 +57,7 @@ export class MetaThreadControlService {
     if(original){
      if(original.connection_id!==context.connection_id||original.conversation_id!==conversationId||original.actor_id!==request.principal.userId)throw new ConflictException('Thread control correlation is unavailable');
      const command:MetaThreadControlCommand={action:original.action,...(original.target_role===null?{}:{targetRole:original.target_role}),expectedRoutingEpoch:Number(original.routing_epoch),expectedConfigurationVersion:Number(original.configuration_version),expectedReviewVersion:Number(original.review_version)};
-     if(original.request_sha256!==routingHash({actorId:request.principal.userId,conversationId,command}))throw new ConflictException('Thread control correlation is unavailable');
+     if(!threadRequestDigests(request.principal.userId,originalId,command).includes(original.request_sha256))throw new ConflictException('Thread control correlation is unavailable');
      correlation={state:'MATCHED',action:view(original),command};
     }
    }
@@ -72,14 +79,16 @@ export class MetaThreadControlService {
   routingOrigin(request);
   if(!can(request.principal.role,'connection:write')||!can(request.principal.role,'bot:operate'))throw new ForbiddenException('Thread control requires connection and conversation authority');
   routingId(conversationId);const command=input(body),idempotencyKey=routingKey(key);
-  const hash=routingHash({actorId:request.principal.userId,conversationId,command});
+  const digests=threadRequestDigests(request.principal.userId,conversationId,command);
+  const hash=digests[0];
+  conversationId=conversationId.toLowerCase();
   const reservation=await this.database.withTenant(request.principal.tenantId,async client=>{
    await requirePrivilegedAuthentication(client,request.principal,'transferring Meta thread control');
    await routingWriterCurrent(client,request);
    const context=await this.context(client,request.principal.tenantId,conversationId);
    await this.expire(client,request.principal.tenantId,context.connection_id);
    const existing=(await client.query<Action>('SELECT * FROM meta_thread_control_actions WHERE tenant_id=$1 AND idempotency_key=$2',[request.principal.tenantId,idempotencyKey])).rows[0];
-   if(existing){if(existing.request_sha256!==hash||existing.conversation_id!==conversationId||existing.actor_id!==request.principal.userId)throw new ConflictException('Idempotency key was reused');return{action:existing,replay:true,context}}
+   if(existing){if(!digests.includes(existing.request_sha256)||existing.conversation_id!==conversationId||existing.actor_id!==request.principal.userId)throw new ConflictException('Idempotency key was reused');return{action:existing,replay:true,context}}
    const aliases=(await client.query<{kind:'PHONE'|'BSUID';value:string}>(`SELECT kind,value FROM meta_direct_identity_aliases WHERE tenant_id=$1 AND connection_id=$2
     AND participant_identity_id=$3 AND provider_session_id=$4 AND phone_number_id=$5 AND waba_id=$6 AND state='ACTIVE' ORDER BY CASE kind WHEN 'BSUID' THEN 0 ELSE 1 END FOR SHARE`,
     [request.principal.tenantId,context.connection_id,context.participant_identity_id,context.provider_session_id,context.phone_number_id,context.account_id])).rows;

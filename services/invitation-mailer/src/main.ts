@@ -18,7 +18,13 @@ const config = loadInvitationMailerConfig();
 const store = new PostgresInvitationMailerStore(config.databaseUrl, config.tenantId);
 const secrets = new SidecarMailerSecretResolver(config.secretSidecarUrl, config.secretSidecarToken);
 const provider = ["smtp:", "smtps:"].includes(config.providerUrl.protocol)
-  ? new SmtpTransactionalEmailProvider(config.providerUrl, config.providerSecretReference, secrets, config.sender)
+  ? new SmtpTransactionalEmailProvider(
+    config.providerUrl,
+    config.providerSecretReference,
+    secrets,
+    config.sender,
+    { caFile: config.providerCaFile },
+  )
   : new HttpsTransactionalEmailProvider(config.providerUrl, config.providerSecretReference, secrets);
 const processor = new InvitationMailerProcessor(config, store, secrets, provider);
 
@@ -34,7 +40,7 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (request.method === "GET" && request.url === "/readyz") {
-    const [database, secretSidecar, deliverySecrets, providerConnection] = await Promise.all([
+    const [database, secretSidecar, deliverySecrets, providerReadiness] = await Promise.all([
       store.ready(),
       secrets.ready(),
       invitationDeliverySecretsReady({
@@ -44,6 +50,7 @@ const server = createServer(async (request, response) => {
       }),
       provider.ready(),
     ]);
+    const { ready: providerConnection, errorClass: providerConnectionError } = providerReadiness;
     const pollHealthy = lastSuccessfulPollAt > 0 &&
       Date.now() - lastSuccessfulPollAt <= Math.max(30_000, config.pollIntervalMs * 5);
     const ready = !stopping && database && secretSidecar && deliverySecrets && providerConnection && pollHealthy;
@@ -63,6 +70,7 @@ const server = createServer(async (request, response) => {
       secretSidecar,
       deliverySecrets,
       providerConnection,
+      providerConnectionError,
       polling: pollHealthy,
     }));
     return;

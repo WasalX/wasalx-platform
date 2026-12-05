@@ -5,10 +5,15 @@ FROM node-base AS dependencies
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 ENV XDG_CACHE_HOME=/pnpm/cache
-RUN corepack enable && corepack prepare pnpm@11.16.0 --activate
+ENV COREPACK_HOME=/usr/local/share/corepack
 WORKDIR /workspace
 COPY infra/docker/pnpm.npmrc ./.npmrc
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN echo 'pnpm bootstrap: enable Corepack shims' \
+    && timeout --kill-after=2s 5s corepack enable \
+    && echo 'pnpm bootstrap: install the pinned manager' \
+    && timeout --kill-after=2s 20s corepack install
+ENV COREPACK_ENABLE_NETWORK=0
 COPY patches ./patches
 COPY services/control-api/package.json ./services/control-api/package.json
 COPY services/connector-worker/package.json ./services/connector-worker/package.json
@@ -19,7 +24,8 @@ COPY packages/observability/package.json ./packages/observability/package.json
 COPY packages/core/package.json ./packages/core/package.json
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
-    pnpm install --frozen-lockfile --prefer-offline
+    printf '\nallowUnusedPatches: true\n' >> pnpm-workspace.yaml \
+    && pnpm install --frozen-lockfile --prefer-offline
 
 FROM dependencies AS observability-build
 COPY packages/observability ./packages/observability
@@ -27,18 +33,10 @@ COPY tsconfig.json ./tsconfig.json
 RUN pnpm --filter @wasalx/observability build
 
 FROM observability-build AS deployed
+COPY scripts/deploy-image-package.sh /tmp/deploy-image-package.sh
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
-    pnpm --prefer-offline --filter wasalx-control-plane deploy --prod --legacy /portal
-RUN observability_package="$(find /portal/node_modules/.pnpm -path '*/node_modules/@wasalx/observability' -type d -print -quit)" \
-    && test -n "$observability_package" \
-    && test -f "$observability_package/dist/node.js" \
-    && test -L /portal/node_modules/@wasalx/observability \
-    && unlink /portal/node_modules/@wasalx/observability \
-    && observability_relative="../${observability_package#/portal/node_modules/}" \
-    && ln -s "$observability_relative" /portal/node_modules/@wasalx/observability \
-    && cd /portal \
-    && node -e "import('@wasalx/observability/node')"
+    sh /tmp/deploy-image-package.sh wasalx-control-plane /portal @wasalx/observability
 
 FROM observability-build AS build
 ENV ROLLDOWN_WORKER_THREADS=1
@@ -51,10 +49,14 @@ COPY public ./public
 COPY worker ./worker
 COPY hosting.json ./hosting.json
 COPY cloudflare-env.d.ts next-env.d.ts next.config.ts vite.config.ts ./
+COPY scripts/verify-braces-patch.mjs ./scripts/verify-braces-patch.mjs
+COPY tests/bundled-editor-security.test.mjs ./tests/bundled-editor-security.test.mjs
+RUN node --input-type=module -e "import { verifyBracesPatch } from './scripts/verify-braces-patch.mjs'; await verifyBracesPatch()" \
+    && node --test tests/bundled-editor-security.test.mjs
 ARG PUBLIC_CONTACT_EMAIL=
 RUN pnpm build
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:f451ed0bb366a673c00f8c785c525714aee443096c7e2376b7b98aa0b74c88d7 AS runtime
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:37b0731176b66bf79b928f00b7f0c650d18c633a862ac6b131eef58d2072e709 AS runtime
 RUN apk add --no-cache 'libcrypto3=3.6.5-r1' 'libssl3=3.6.5-r1' 'libstdc++=16.2.0-r1' 'zlib=1.3.1-r51'
 COPY --from=node-base /usr/local/bin/node /usr/bin/node
 RUN node -e "const assert = require('node:assert/strict'); assert.equal(process.version, 'v22.23.5'); assert.equal(process.versions.undici, '6.29.1')"
@@ -66,6 +68,7 @@ ENV WRANGLER_LOG_PATH=/tmp/wrangler.log
 WORKDIR /app
 COPY --from=deployed --chown=65532:65532 /portal/ ./
 COPY --from=build --chown=65532:65532 /workspace/dist ./dist
+RUN node -e "import('@wasalx/observability/node')"
 ARG WASALX_CANDIDATE_SHA=unfrozen
 ARG WASALX_CANDIDATE_TREE=unfrozen
 LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \

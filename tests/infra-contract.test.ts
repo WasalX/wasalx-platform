@@ -893,14 +893,19 @@ exit ${status}
 });
 
 test("workspace configurator uses the root lockfile and repository-pinned pnpm", async () => {
-  const root = JSON.parse(await read("package.json"));
   const configurator = JSON.parse(await read("services/workspace-configurator/package.json"));
-  assert.equal(configurator.packageManager, root.packageManager);
-  const version = root.packageManager.split("@")[1];
+  assert.equal(configurator.packageManager, undefined);
   const dockerfile = await read("Dockerfile.workspace-configurator");
-  assert.ok(dockerfile.includes(`test "$(pnpm --version)" = "${version}"`));
+  assert.match(dockerfile, /^ENV COREPACK_HOME=\/usr\/local\/share\/corepack$/mu);
+  assert.match(dockerfile, /^COPY package\.json \/tmp\/wasalx-package\.json$/mu);
+  assert.match(dockerfile, /require\("\/tmp\/wasalx-package\.json"\)\.packageManager/u);
+  assert.match(dockerfile, /timeout --kill-after=2s 20s corepack install --global "\$package_manager"/u);
+  assert.match(dockerfile, /installed_version="\$\(COREPACK_ENABLE_NETWORK=0 timeout --kill-after=2s 5s pnpm --version\)"/u);
+  assert.match(dockerfile, /version=\$\{package_manager#pnpm@\}/u);
+  assert.match(dockerfile, /test "\$installed_version" = "\$\{version%%\+\*\}"/u);
   assert.match(dockerfile, /^COPY pnpm-lock\.yaml pnpm-workspace\.yaml \.\/$/mu);
-  assert.doesNotMatch(dockerfile, /^COPY (?:\S+ )*package\.json /mu);
+  assert.ok(dockerfile.includes("printf '\\nallowUnusedPatches: true\\n' >> /workspace/pnpm-workspace.yaml"));
+  assert.doesNotMatch(dockerfile, /^COPY (?:\S+ )*package\.json (?:\.\/|\/workspace(?:\/package\.json|\/)?)[ \t]*$/mu);
   assert.match(
     dockerfile,
     /pnpm install --frozen-lockfile --prefer-offline --filter @wasalx\/workspace-configurator\.\.\./u,
@@ -1345,6 +1350,40 @@ test("Dockerfiles pin the Node base image at most once", async () => {
   }
 });
 
+test("image deployment bundles external workspace links with their runtime dependencies", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "wasalx-image-deploy-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const script = await read("scripts/deploy-image-package.sh");
+  const result = spawnSync(bash, ["--noprofile", "--norc", "-c", `
+set -eu
+destination="$(pwd -P)/image"
+external="$(pwd -P)/workspace/observability"
+modules="$destination/node_modules/@wasalx"
+pnpm() {
+  test "$1 $2 $4 $5 $6" = "--prefer-offline --filter deploy --prod --legacy"
+  printf '%s\\n' "$3"
+  case "$3" in
+    @wasalx/control-api)
+      mkdir -p "$external" "$modules/core"
+      ln -s "$external" "$modules/observability"
+      ;;
+    @wasalx/observability)
+      test "$7" = "$modules/observability"
+      mkdir -p "$7/node_modules"
+      ;;
+    *) return 1 ;;
+  esac
+}
+set -- @wasalx/control-api "$destination" @wasalx/observability @wasalx/core
+${script}
+test ! -L "$modules/observability"
+test -d "$modules/observability/node_modules"
+test -d "$modules/core"
+`], { cwd: directory, encoding: "utf8", timeout: 10_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/u), ["@wasalx/control-api", "@wasalx/observability"]);
+});
+
 test("Docker dependency stages coalesce safely and keep pnpm trust checks enabled", async () => {
   assert.doesNotMatch(await read("Dockerfile.connector-worker"), /^#\s*syntax=/m);
   const backendDockerfiles = [
@@ -1355,8 +1394,8 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
     "Dockerfile.tenant-provisioner",
     "Dockerfile.tenant-workspace-controller",
   ];
-  const dockerfiles = await Promise.all(backendDockerfiles.map(read));
-  const dependencyStages = dockerfiles.map((dockerfile) =>
+  const dockerfiles = await Promise.all(backendDockerfiles.map(async (name) => [name, await read(name)] as const));
+  const dependencyStages = dockerfiles.map(([, dockerfile]) =>
     dockerfile.slice(dockerfile.indexOf("FROM "), dockerfile.indexOf("FROM dependencies AS build")),
   );
 
@@ -1365,7 +1404,12 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
 
   for (const dependencyStage of dependencyStages) {
     assert.equal(dependencyStage, dependencyStages[0]);
+    assert.match(dependencyStage, /^ENV COREPACK_HOME=\/usr\/local\/share\/corepack$/mu);
+    assert.match(dependencyStage, /^COPY package\.json .*\nRUN echo 'pnpm bootstrap: enable Corepack shims'/mu);
+    assert.match(dependencyStage, /timeout --kill-after=2s 5s corepack enable/u);
+    assert.match(dependencyStage, /timeout --kill-after=2s 20s corepack install\nENV COREPACK_ENABLE_NETWORK=0/u);
     assert.match(dependencyStage, /pnpm install --frozen-lockfile --prefer-offline/);
+    assert.ok(dependencyStage.includes("printf '\\nallowUnusedPatches: true\\n' >> pnpm-workspace.yaml"));
     assert.match(dependencyStage, /sharing=locked/);
     assert.match(
       dependencyStage,
@@ -1379,20 +1423,31 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
     assert.doesNotMatch(dependencyStage, /--no-verify-store-integrity|--ignore-scripts/);
   }
 
-  for (const dockerfile of [await read("Dockerfile.portal"), ...dockerfiles]) {
-    assert.match(
-      dockerfile,
-      /pnpm --prefer-offline --filter .* deploy --prod --legacy/,
-    );
+  const deploy = await read("scripts/deploy-image-package.sh");
+  assert.match(deploy, /pnpm --prefer-offline --filter "\$project" deploy --prod --legacy "\$destination"/u);
+  assert.match(deploy, /pnpm --prefer-offline --filter "\$package" deploy --prod --legacy "\$target"/u);
+  assert.match(deploy, /realpath -e "\$target"/u);
+  assert.doesNotMatch(deploy, /\.pnpm|--ignore-scripts|--no-verify-store-integrity|minimum-release-age=0/u);
+  const coreExports = new Map([
+    ["Dockerfile.control-api", "domain"],
+    ["Dockerfile.tenant-provisioner", "display-time-zone"],
+    ["Dockerfile.tenant-workspace-controller", "display-time-zone"],
+  ]);
+  for (const [name, dockerfile] of [["Dockerfile.portal", portalStage] as const, ...dockerfiles]) {
+    assert.match(dockerfile, /COPY scripts\/deploy-image-package\.sh \/tmp\/deploy-image-package\.sh/u);
+    assert.match(dockerfile, /sh \/tmp\/deploy-image-package\.sh \S+ \/\S+ @wasalx\/observability/u);
     assert.match(dockerfile, /ENV XDG_CACHE_HOME=\/pnpm\/cache/);
+    assert.doesNotMatch(dockerfile, /\/node_modules\/\.pnpm/u);
     assert.match(
       dockerfile,
-      /find \/[^\s]+\/node_modules\/\.pnpm -path '\*\/node_modules\/@wasalx\/observability'/,
+      /WORKDIR \/app\n(?:COPY [^\n]+\n)+RUN node -e "[^"]*import\('@wasalx\/observability\/node'\)/u,
     );
-    assert.match(
-      dockerfile,
-      /node -e "[^"]*import\('@wasalx\/observability\/node'\)/,
-    );
+    const coreExport = coreExports.get(name);
+    if (coreExport) {
+      assert.ok(dockerfile.includes("COPY packages/core ./packages/core"), name);
+      assert.match(dockerfile, /@wasalx\/observability @wasalx\/core\n/u);
+      assert.ok(dockerfile.includes(`import('@wasalx/core/${coreExport}')`), name);
+    }
     assert.doesNotMatch(
       dockerfile,
       /cp -R packages\/observability\/dist packages\/observability\/package\.json/,
@@ -1424,6 +1479,12 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
   const workspace = await read("pnpm-workspace.yaml");
   assert.match(workspace, /allowBuilds:/);
   assert.match(workspace, /^ {2}'vinext>image-size': 2\.0\.3$/m);
+  assert.doesNotMatch(workspace, /^allowUnusedPatches:/mu);
+  const provider = await read("Dockerfile.workspace-provider");
+  assert.match(provider, /^ENV COREPACK_HOME=\/usr\/local\/share\/corepack$/mu);
+  assert.match(provider, /timeout --kill-after=2s 5s corepack enable/u);
+  assert.match(provider, /timeout --kill-after=2s 20s corepack install\nENV COREPACK_ENABLE_NETWORK=0/u);
+  assert.ok(provider.includes("printf '\\nallowUnusedPatches: true\\n' >> pnpm-workspace.yaml"));
 });
 
 test("Docker smoke may reuse only a complete, explicitly verified local image set", async () => {
