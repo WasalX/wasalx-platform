@@ -507,6 +507,94 @@ test("drawers share the 16 px inset and tenant copy never names the internal saf
   assert.doesNotMatch(arabic, /المشكلة الآمنة|ملخص آمن|الأدلة الآمنة|الوصفية الآمنة|المراجعة الآمنة/u, "Arabic tenant copy says what the operator sees, not the internal safe field");
 });
 
+test("dialogs stay within 520 px, form fields keep the control height and settings fieldsets draw no border (issue 1037)", async () => {
+  const globals = await read("app/globals.css");
+  const appFiles = (await readdir(new URL("app/", root), { recursive: true })).map((path) => `app/${path.replaceAll("\\", "/")}`);
+  const cssRules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.split(",").map((part) => part.trim()), body }));
+  const sheets = new Map(await Promise.all(appFiles.filter((path) => path.endsWith(".css")).map(async (path) => [path, cssRules(await read(path))])));
+  const globalSheets = [...sheets.keys()].filter((path) => !path.endsWith(".module.css"));
+  // End of a JSX opening tag, skipping `>` inside quotes and {expressions} such as `=>`.
+  const tagEnd = (source, start) => {
+    let depth = 0, quote = "";
+    for (let index = start; index < source.length; index++) {
+      const char = source[index];
+      if (quote) { if (char === quote) quote = ""; } else if (`"'\``.includes(char)) quote = char;
+      else if (char === "{") depth++; else if (char === "}") depth--; else if (char === ">" && !depth) return index + 1;
+    }
+    return source.length;
+  };
+  // Every dialog surface: the class names on each <ModalDialog>, <dialog> or role="dialog"/"alertdialog" element, on its first child element, and on every "modal" className, in every app folder; CSS module names resolve to their own stylesheet.
+  const dialogs = new Map();
+  for (const path of appFiles.filter((file) => file.endsWith(".tsx"))) {
+    const source = await read(path);
+    const modules = new Map([...source.matchAll(/import (\w+) from "(\.[^"]+\.module\.css)"/gu)].map(([, name, file]) => [name, new URL(file, new URL(path, root)).href.slice(root.href.length)]));
+    const starts = new Set([...source.matchAll(/<(?:ModalDialog|dialog)\b/gu)].map((match) => match.index));
+    for (const match of source.matchAll(/role="(?:alert)?dialog"/gu)) starts.add(source.lastIndexOf("<", match.index));
+    const tags = [...source.matchAll(/className=\{?["`]modal[\s"`]/gu)].map((match) => source.slice(match.index, tagEnd(source, match.index)));
+    for (const start of starts) {
+      const end = tagEnd(source, start), child = source.slice(end).match(/^\s*(?:\{[^<]*?)?(<\w[\s\S]*)/u)?.[1];
+      tags.push(source.slice(start, end), child ? child.slice(0, tagEnd(child, 0)) : "");
+    }
+    for (const tag of tags) {
+      for (const [, plain, template, expression] of tag.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\}|\{([^`{}]*)\})/gu)) {
+        // Static class text, every string literal in the expression (so `${open ? "a" : ""}` and `open && "a"` count) and every CSS module reference.
+        const code = expression ?? [...(template ?? "").matchAll(/\$\{([^}]*)\}/gu)].map(([, inner]) => inner).join(" ");
+        const literals = [...code.matchAll(/"([^"]*)"|'([^']*)'/gu)].map(([, double, single]) => double ?? single);
+        const references = [...code.replace(/"[^"]*"|'[^']*'/gu, " ").matchAll(/\b\w+\.\w+\b/gu)].map(([reference]) => reference);
+        const tokens = [...[plain ?? (template ?? "").replace(/\$\{[^}]*\}/gu, " "), ...literals].join(" ").split(/\s+/u).filter(Boolean), ...references];
+        for (const token of tokens) {
+          const [sheet, name] = token.includes(".") ? token.split(".") : [undefined, token];
+          const files = sheet ? [modules.get(sheet)] : globalSheets;
+          assert.ok(files.every(Boolean), `${path}: ${token} names an imported CSS module`);
+          dialogs.set(`${files.length === 1 ? files[0] : "global"}:${name}`, { name, files });
+        }
+      }
+    }
+  }
+  // The named wide exceptions in DESIGN.md (Dialog): the two-pane rule history editor and the privacy record-detail reader.
+  for (const name of ["rule-governance-dialog", "privacy-detail-dialog"]) assert.ok(dialogs.delete(`global:${name}`), `.${name} is no longer a dialog; update DESIGN.md and this list together`);
+  // Backdrops are full-screen layers, and drawers are side sheets with their own width rule (DESIGN.md, Drawer), not Dialogs.
+  for (const [key, { name }] of dialogs) if (/(?:drawer|backdrop)$/iu.test(name)) dialogs.delete(key);
+  for (const key of ["global:team-dialog", "global:privacy-dialog", "global:privacy-confirm-dialog", "global:wx-ticket-create", "global:wx-group-modal", "app/platform/PlatformConsole.module.css:dialog", "app/CaseLifecycle.module.css:dialog"]) assert.ok(dialogs.has(key), `${key} is checked`);
+  for (const { name, files } of dialogs.values()) {
+    for (const file of files) {
+      // Rules whose subject (last compound selector) carries the class, such as `.x`, `.modal.x` or `.x[open]`.
+      for (const { body } of sheets.get(file).filter((rule) => rule.selectors.some((selector) => new RegExp(`\\.${name}(?![\\w-])`, "u").test(selector.split(/[\s>+~]+/u).at(-1))))) {
+        for (const [, property, declared] of body.matchAll(/(?:^|;)\s*((?:min-|max-)?(?:width|inline-size))\s*:([^;]*)/gu)) {
+          const value = declared.replace(/!important/u, "").trim();
+          // The largest px, rem or em length anywhere in the value, at any depth inside min(), max(), clamp() and calc(), bounds the dialog.
+          const lengths = [...value.matchAll(/(?<![\w.-])(\d*\.?\d+)(px|rem|em)\b/gu)].map(([, number, unit]) => Number(number) * (unit === "px" ? 1 : 16));
+          // Fail closed: after the lengths, percentages, min(), calc(), clamp() and operators, only auto, fit-content or none may remain; max(), vw, ch, var() and anything else fails.
+          assert.ok(/^(?:auto|fit-content|none)?$/u.test(value.replace(/(?<![\w.-])\d*\.?\d+(?:px|rem|em|%)?|\b(?:min|calc|clamp)\(|[()+\-*/,\s]/gu, "")), `.${name} in ${file} has ${property}: ${value}, a width the 520 px Dialog check cannot read`);
+          const px = Math.max(0, ...lengths);
+          assert.ok(px <= 520, `.${name} in ${file} has ${property}: ${value} (${px} px), past the 520 px Dialog width`);
+        }
+      }
+    }
+  }
+  const fields = "input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select";
+  assert.ok(globals.includes(`:where(.modal,.wx-ticket-create,.wx-group-modal,.settings-form,.meta-group-form,.meta-credential-grid,.privacy-policy-fields) :where(${fields}){block-size:var(--wx-control-height)}`), "dialog, settings and privacy policy fields share one fixed-height rule, so Arabic line height cannot grow them");
+  assert.ok(sheets.get("app/platform/PlatformConsole.module.css").some((rule) => rule.selectors.join(",") === `.dialog .formGrid :is(${fields})` && /block-size: var\(--wx-control-height\)/u.test(rule.body)), "platform console dialog fields keep the control height, so Arabic line height cannot grow them");
+  const costRules = cssRules(await read("app/MetaCostUsage.module.css"));
+  for (const selector of [".filters select", ".fieldset select"]) {
+    assert.ok(costRules.some((rule) => rule.selectors.includes(selector) && /block-size:var\(--wx-control-height\)/u.test(rule.body)), `Meta cost ${selector} keeps the control height, so Arabic line height cannot grow it`);
+  }
+  const fieldset = globals.match(/\.settings-form > fieldset \{([^}]*)\}/u)?.[1] ?? "";
+  assert.match(fieldset, /border: 0;/u, "settings fieldsets draw no browser border for the legend to cut into");
+  // Card groups (bot editor cards, .provider-options, .rule-command-config, .settings-role-grid) keep their border and are not listed.
+  for (const [file, selector] of [["app/globals.css", ".meta-template-preparation fieldset"], ["app/MetaCostUsage.module.css", ".fieldset"], ["app/platform/PlatformConsole.module.css", ".routingFields"], ["app/platform/PlatformConsole.module.css", ".routingFields fieldset"], ["app/NativeRoutingSync.module.css", ".policy"], ["app/GroupInbox.css", ".wx-group fieldset"]]) {
+    const bodies = cssRules(await read(file)).filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body);
+    assert.ok(bodies.length, `${file} styles ${selector}`);
+    for (const body of bodies) assert.doesNotMatch(body, /border:\s*1px/u, `${selector} in ${file} draws no border; its legend is a title above the fields`);
+    assert.ok(bodies.some((body) => /border:\s*0/u.test(body)), `${selector} in ${file} removes the browser fieldset border`);
+  }
+  const settingsFields = globals.match(/\.settings-form > fieldset > label > :is\(input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\), select, textarea\) \{([^}]*)\}/u)?.[1] ?? "";
+  assert.match(settingsFields, /padding: var\(--wx-space-2\) var\(--wx-space-3\);/u, "settings fields leave room for text inside the control height");
+  const teams = await read("app/SupportTeams.tsx");
+  assert.match(teams, /className=\{`panel-heading \$\{styles\.accessHeading\}`\}><div><h3 id="team-grants-heading">/u, "Member access uses the panel heading pattern");
+  assert.match(globals, /\.panel-heading :is\(h2,h3\) \{/u, "panel headings share one title size");
+});
+
 test("List-pane filter fields keep the control height in Arabic (issue 1133)", async () => {
   // Every list-pane filter bar's single-line field rule; a new filter bar joins this list.
   const rules = [

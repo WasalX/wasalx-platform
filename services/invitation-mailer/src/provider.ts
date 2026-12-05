@@ -3,7 +3,10 @@ import {
   createHash,
   createPrivateKey,
   privateDecrypt,
+  X509Certificate,
 } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
+import { open } from "node:fs/promises";
 import { getSystemErrorMap } from "node:util";
 import nodemailer from "nodemailer";
 import { canonicalEmail } from "./config.js";
@@ -72,6 +75,7 @@ type SmtpReadinessErrorClass =
   | "timeout"
   | "connection_refused"
   | "tls"
+  | "tls_ca_unavailable"
   | "auth_refused"
   | "protocol"
   | "secret_unavailable"
@@ -179,15 +183,17 @@ type SmtpMailer = {
   sendMail(message: ReturnType<typeof smtpInvitationMessage>): Promise<SmtpDeliveryResult>;
   close(): void;
 };
-type SmtpMailerFactory = (options: ReturnType<typeof smtpTransportOptions>) => SmtpMailer;
+type SmtpMailerFactory = (options: Awaited<ReturnType<typeof smtpTransportOptions>>) => SmtpMailer;
 const createSmtpMailer: SmtpMailerFactory = options => nodemailer.createTransport(options);
 const SMTP_READY_CACHE_MS = 60_000;
+const SMTP_CA_UNAVAILABLE = "EMAIL_PROVIDER_SMTP_CA_UNAVAILABLE";
 
 export class SmtpTransactionalEmailProvider implements TransactionalEmailProvider {
   private readonly endpoint: URL;
   private readonly secretReference: string;
   private readonly secrets: MailerSecretResolver;
   private readonly sender: string;
+  private readonly caFile: string | undefined;
   private readonly mailerFactory: SmtpMailerFactory;
   private readonly now: () => number;
   private verificationCache: { expiresAt: number; result: ProviderReadiness } | undefined;
@@ -197,13 +203,17 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
     secretReference: string,
     secrets: MailerSecretResolver,
     sender: string,
-    mailerFactory: SmtpMailerFactory = createSmtpMailer,
-    now: () => number = Date.now,
+    { caFile, mailerFactory = createSmtpMailer, now = Date.now }: {
+      caFile?: string;
+      mailerFactory?: SmtpMailerFactory;
+      now?: () => number;
+    } = {},
   ) {
     this.endpoint = endpoint;
     this.secretReference = secretReference;
     this.secrets = secrets;
     this.sender = sender;
+    this.caFile = caFile;
     this.mailerFactory = mailerFactory;
     this.now = now;
   }
@@ -214,7 +224,7 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
       throw new InvitationDeliveryError("EMAIL_PROVIDER_SENDER_INVALID", false, "The SMTP sender is invalid.");
     }
     const { username, password } = await this.credentials();
-    const transporter = this.mailerFactory(smtpTransportOptions(this.endpoint, username, password));
+    const transporter = this.mailerFactory(await smtpTransportOptions(this.endpoint, username, password, this.caFile));
     try {
       const result = await transporter.sendMail(smtpInvitationMessage(input));
       const accepted = (result.accepted ?? []).map(String);
@@ -269,7 +279,7 @@ export class SmtpTransactionalEmailProvider implements TransactionalEmailProvide
     let result: ProviderReadiness;
     try {
       const { username, password } = await this.credentials();
-      transporter = this.mailerFactory(smtpTransportOptions(this.endpoint, username, password));
+      transporter = this.mailerFactory(await smtpTransportOptions(this.endpoint, username, password, this.caFile));
       await transporter.verify();
       result = { ready: true };
     } catch (error) {
@@ -321,7 +331,8 @@ function validateTransactionalEmailInput(input: TransactionalEmailInput) {
   }
 }
 
-export function smtpTransportOptions(endpoint: URL, username: string, password: string) {
+export async function smtpTransportOptions(endpoint: URL, username: string, password: string, caFile?: string) {
+  const ca = caFile === undefined ? undefined : await readSmtpCa(caFile);
   return {
     host: endpoint.hostname,
     port: Number(endpoint.port),
@@ -333,8 +344,48 @@ export function smtpTransportOptions(endpoint: URL, username: string, password: 
     socketTimeout: 10_000,
     disableFileAccess: true,
     disableUrlAccess: true,
-    tls: { servername: endpoint.hostname, rejectUnauthorized: true, minVersion: "TLSv1.2" as const },
+    tls: {
+      servername: endpoint.hostname,
+      rejectUnauthorized: true,
+      minVersion: "TLSv1.2" as const,
+      ...(ca === undefined ? {} : { ca }),
+    },
   };
+}
+
+const MAX_SMTP_CA_BYTES = 65_536;
+
+async function readSmtpCa(caFile: string) {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(caFile, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+    const stats = await handle.stat();
+    if (stats.isFile() && stats.size > 0 && stats.size <= MAX_SMTP_CA_BYTES) {
+      const buffer = Buffer.allocUnsafe(MAX_SMTP_CA_BYTES + 1);
+      let total = 0;
+      while (total < buffer.byteLength) {
+        const { bytesRead } = await handle.read(buffer, total, buffer.byteLength - total, null);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+      }
+      if (total > 0 && total <= MAX_SMTP_CA_BYTES) {
+        const pem = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, total));
+        const certificatePattern = /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----/gu;
+        const certificates = pem.match(certificatePattern);
+        if (
+          certificates && !pem.replace(certificatePattern, "").trim() &&
+          certificates.every((certificate) => new X509Certificate(certificate).ca)
+        ) {
+          return pem;
+        }
+      }
+    }
+  } catch {
+    // File errors can include the mount path and parser errors can include input details.
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+  throw new InvitationDeliveryError(SMTP_CA_UNAVAILABLE, true, "The SMTP CA file is unavailable or invalid.");
 }
 
 export function smtpInvitationMessage(input: TransactionalEmailInput) {
@@ -356,6 +407,9 @@ function classifySmtpReadinessError(error: unknown): SmtpReadinessErrorClass {
   if (error instanceof MailerSecretError ||
     (error instanceof InvitationDeliveryError && error.code === "EMAIL_PROVIDER_CREDENTIAL_INVALID")) {
     return "secret_unavailable";
+  }
+  if (error instanceof InvitationDeliveryError && error.code === SMTP_CA_UNAVAILABLE) {
+    return "tls_ca_unavailable";
   }
   if (!isRecord(error)) return "unknown";
 
