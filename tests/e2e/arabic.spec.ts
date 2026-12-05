@@ -24,8 +24,10 @@ import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fi
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
+import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
+import { registerSliceFourTabletJourneys } from "./slice-four-tablet.fixture";
 import { registerWorkflowOutputJourneys } from "./workflow-output.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
@@ -456,7 +458,13 @@ registerConnectionAccessJourneys("ar", role, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
 
+registerGroupInviteJourneys("ar", role, open);
+
 registerSliceOneInboxJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
 registerSliceThreeAccessJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
 registerSliceOneAdminAndAccessJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
 registerSliceThreeTabletJourneys("ar", role, open);
+
+registerSliceFourTabletJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);

@@ -1333,6 +1333,101 @@ test("all WasalX deployables have pinned, non-root, health-checked container ima
   assert.match(compose, /DEV_SECRET_STORE_JSON: \$\{DEV_SECRET_STORE_JSON:-\{\}\}/);
 });
 
+test("Compose services explicitly mount every image-declared volume target", async () => {
+  type ComposeService = {
+    image?: string;
+    volumes?: Array<string | { target?: string }>;
+    tmpfs?: string | string[];
+    read_only?: boolean;
+    cap_drop?: string[];
+    security_opt?: string[];
+  };
+  const base = parseYaml(await read("compose.yaml")) as {
+    services: Record<string, ComposeService>;
+  };
+  const full = parseYaml(await read("compose.full.yaml"), {
+    merge: true,
+    logLevel: "error",
+  }) as {
+    services: Record<string, ComposeService>;
+  };
+  const serviceNames = new Set([
+    ...Object.keys(base.services),
+    ...Object.keys(full.services),
+  ]);
+  const declaredImageVolumes: Array<[RegExp, string[]]> = [
+    [/(?:^|\/)postgres(?::|@|$)/u, ["/var/lib/postgresql/data"]],
+    [/(?:^|\/)minio(?::|@|$)/u, ["/data"]],
+    [/(?:^|\/)jaeger(?::|@|$)/u, ["/tmp"]],
+    [/(?:^|\/)alertmanager(?::|@|$)/u, ["/alertmanager"]],
+    [/(?:^|\/)prometheus(?::|@|$)/u, ["/prometheus"]],
+  ];
+  const normalizeTarget = (target: string) =>
+    "/" + target.replace(/^\/+/u, "").replace(/\/+$/u, "");
+  const extractTmpfs = (service: ComposeService): string[] =>
+    typeof service.tmpfs === "string"
+      ? [service.tmpfs]
+      : (service.tmpfs ?? []);
+  const merged = new Map<string, ComposeService>();
+  for (const name of serviceNames) {
+    const baseService = base.services[name] ?? {};
+    const fullService = full.services[name] ?? {};
+    merged.set(name, {
+      ...baseService,
+      ...fullService,
+      volumes: fullService.volumes ?? baseService.volumes,
+      tmpfs: fullService.tmpfs ?? baseService.tmpfs,
+    });
+  }
+  let postgresServices = 0;
+  for (const [name, service] of merged) {
+    const targets = new Set<string>();
+    for (const mount of service.volumes ?? []) {
+      const target =
+        typeof mount === "string" ? mount.split(":")[1] : mount.target;
+      if (target) targets.add(normalizeTarget(target));
+    }
+    for (const entry of extractTmpfs(service)) {
+      targets.add(normalizeTarget(entry.split(":")[0]));
+    }
+    for (const [imagePattern, requiredTargets] of declaredImageVolumes) {
+      if (!imagePattern.test(service.image ?? "")) continue;
+      if (requiredTargets.includes("/var/lib/postgresql/data")) {
+        postgresServices += 1;
+      }
+      for (const requiredTarget of requiredTargets) {
+        assert.ok(
+          targets.has(requiredTarget),
+          `${name} (${service.image}) must mount image volume ${requiredTarget} via volumes or tmpfs`,
+        );
+      }
+    }
+  }
+  assert.equal(postgresServices, 6, "expected 6 PostgreSQL-based Compose services");
+  for (const name of [
+    "runtime-role-bootstrap",
+    "full-qualification-seed",
+    "zammad-activation",
+  ]) {
+    const service = merged.get(name);
+    assert.ok(service, `${name} must exist in Compose`);
+    assert.equal(service.read_only, true, `${name} must set read_only: true`);
+    assert.deepEqual(service.cap_drop, ["ALL"], `${name} must drop all caps`);
+    assert.deepEqual(
+      service.security_opt,
+      ["no-new-privileges:true"],
+      `${name} must forbid new privileges`,
+    );
+    const pgTmpfs = extractTmpfs(service).find(
+      (entry) => entry.split(":")[0] === "/var/lib/postgresql/data",
+    );
+    assert.ok(pgTmpfs, `${name} must mount /var/lib/postgresql/data via tmpfs`);
+    assert.match(pgTmpfs, /\bnosuid\b/u, `${name} tmpfs must set nosuid`);
+    assert.match(pgTmpfs, /\bnodev\b/u, `${name} tmpfs must set nodev`);
+    assert.match(pgTmpfs, /\bnoexec\b/u, `${name} tmpfs must set noexec`);
+  }
+});
+
 test("Dockerfiles pin the Node base image at most once", async () => {
   const files = spawnSync("git", ["ls-files", "-z", "--", ":(glob)**/Dockerfile*"], {
     cwd: new URL("../", import.meta.url),
