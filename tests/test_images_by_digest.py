@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "scripts/release"
+APK_RETRY_HELPER = "infra/docker/full/keycloak/apk-add-with-retry.sh"
 with patch.object(sys, "path", [str(RELEASE), *sys.path]):
     spec = importlib.util.spec_from_file_location("images", RELEASE / "images-by-digest.py")
     images = importlib.util.module_from_spec(spec)
@@ -314,8 +315,9 @@ jobs:
             if line.startswith("RUN ")
             for command in re.split(r"&&|\|\||;", line[4:])
         ]
-        installs = [command[2:] for command in commands if command[:2] == ["apk", "add"]]
-        self.assertTrue(installs)
+        install_commands = (["apk", "add"], ["/bin/sh", "/tmp/apk-add-with-retry.sh"])
+        installs = [command[2:] for command in commands if command[:2] in install_commands]
+        self.assertTrue(installs, "Expected a package install in the PostgreSQL Dockerfile")
         for args in installs:
             packages = [arg for arg in args if arg != "--no-cache"]
             self.assertTrue(packages)
@@ -461,35 +463,105 @@ jobs:
         catalog = [row["image"] for row in images.matrix()["include"]]
         self.assertEqual(re.findall(r"(?m)^          - ([a-z-]+)$", publish), catalog)
 
-    def test_keycloak_retries_only_temporary_apk_fetch_errors(self):
-        helper = ROOT / "infra/docker/full/keycloak/apk-add-with-retry.sh"
+    def test_wolfi_dockerfiles_use_the_bounded_apk_helper(self):
+        dockerfiles = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", ":(glob)**/Dockerfile", ":(glob)**/Dockerfile.*",
+             ":(icase,glob)**/*.dockerfile"],
+            cwd=ROOT,
+            timeout=10,
+        ).decode().split("\0")
+        remote_apk = re.compile(
+            r"""(?:^|[\s/"';&|])apk(?=[\s"',])(?P<options>[^;&|]*?)\b(?:add|fetch|update)\b"""
+        )
+        helper_users = set()
+        for path in filter(None, dockerfiles):
+            base = ""
+            copied = False
+            with self.subTest(dockerfile=path):
+                for line in images.instructions((ROOT / path).read_text(encoding="utf-8")):
+                    fields = line.split(maxsplit=1)
+                    if len(fields) != 2:
+                        continue
+                    instruction, arguments = fields
+                    if instruction.upper() == "FROM":
+                        base = arguments.split()[0]
+                        copied = False
+                    elif instruction.upper() == "COPY" and arguments == f"{APK_RETRY_HELPER} /tmp/apk-add-with-retry.sh":
+                        copied = True
+                    elif instruction.upper() == "RUN":
+                        for apk in remote_apk.finditer(arguments):
+                            if "--no-network" in apk["options"].split():
+                                continue
+                            self.assertRegex(
+                                base,
+                                r"^docker\.io/library/[^:]+:[^@]+-alpine@sha256:",
+                                f"{path}: use {APK_RETRY_HELPER} for Wolfi package fetches",
+                            )
+                        if "/tmp/apk-add-with-retry.sh" in arguments:
+                            self.assertTrue(copied, f"{path}: copy the helper into the current stage")
+                            self.assertRegex(arguments, r"^/bin/sh /tmp/apk-add-with-retry\.sh ")
+                            helper_users.add(path)
+        self.assertIn("Dockerfile.workspace-configurator", helper_users)
+        self.assertEqual(
+            {row["image"] for row in images.matrix([APK_RETRY_HELPER], pull_request=True)["include"]},
+            {row["image"] for row in images.catalog() if row["dockerfile"] in helper_users},
+        )
+
+    def test_wolfi_apk_retries_only_temporary_fetch_errors(self):
         fixture = r"""
+timeout() {
+    printf 'timeout %s\n' "$*" >> "$calls"
+    shift 3
+    if [ "$scenario" = deadline ]; then return 137; fi
+    "$@"
+}
 apk() {
-    printf 'apk %s\n' "$*" >> "$calls"
+    printf '%s\n' 'repository details: https://example.invalid/internal-registry'
     case "$scenario" in
-        temporary)
+        clean) return 0 ;;
+        temporary|network-timeout)
             if [ "$(wc -l < "$calls")" -gt 1 ]; then return 0; fi
             ;;
-        signature)
-            printf '%s\n' 'ERROR: example: UNTRUSTED signature' >&2
-            return 7
+        missing)
+            printf '%s\n' 'ERROR: unable to select packages:' >&2
+            return 6
             ;;
     esac
-    printf '%s\n' 'ERROR: example: temporary error (try again later)' >&2
-    return 8
+    if [ "$scenario" = temporary ]; then
+        printf '%s\n' 'ERROR: example-1.2.3: temporary error (try again later)' >&2
+    else
+        printf '%s\n' 'ERROR: example-1.2.3: operation timed out' >&2
+    fi
+    if [ "$scenario" = signature ]; then
+        printf '%s\n' 'ERROR: example-1.2.3: UNTRUSTED signature' >&2
+        return 7
+    fi
+    return 3
 }
 sleep() { printf 'sleep %s\n' "$1" >> "$backoff"; }
 set -- 'example=1.2.3'
 . "$helper"
 """
-        apk_call = "apk add --no-cache example=1.2.3"
-        for scenario, status, attempts in [("temporary", 0, 2), ("exhausted", 8, 2), ("signature", 7, 1)]:
+        apk_call = "timeout -s KILL 120 apk add --no-cache example=1.2.3"
+        cases = [
+            ("clean", 0, 1, ""),
+            ("temporary", 0, 2, "temporary fetch error or network timeout"),
+            ("network-timeout", 0, 2, "temporary fetch error or network timeout"),
+            ("exhausted", 3, 2, "temporary fetch error or network timeout"),
+            ("deadline", 137, 2, "attempt exceeded 120s or was killed"),
+            ("signature", 7, 1, "package or repository verification failed"),
+            ("missing", 6, 1, "install failed"),
+        ]
+        for scenario, status, attempts, diagnostic in cases:
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 calls = Path(directory) / "calls"
                 backoff = Path(directory) / "backoff"
                 result = subprocess.run(
-                    ["sh", "-c", fixture], capture_output=True, text=True, timeout=10,
-                    env={**os.environ, "helper": str(helper), "scenario": scenario,
+                    ["sh", "-c", fixture],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    env={**os.environ, "helper": str(ROOT / APK_RETRY_HELPER), "scenario": scenario,
                          "calls": str(calls), "backoff": str(backoff)},
                 )
                 self.assertEqual(result.returncode, status, result.stderr)
@@ -498,6 +570,11 @@ set -- 'example=1.2.3'
                     self.assertEqual(backoff.read_text(), "sleep 2\n")
                 else:
                     self.assertFalse(backoff.exists())
+                if diagnostic:
+                    self.assertIn(diagnostic, result.stderr)
+                else:
+                    self.assertEqual(result.stderr, "")
+                self.assertNotIn("internal-registry", result.stdout + result.stderr)
 
     def test_pull_request_matrix_selects_union_of_literal_context_inputs(self):
         rows = images.matrix()["include"]
@@ -510,7 +587,6 @@ set -- 'example=1.2.3'
             "infra/docker/full/keycloak/bootstrap-user.mjs": "foundation-keycloak",
             "infra/docker/full/keycloak/wasalx-realm.json": "foundation-keycloak",
             "infra/docker/full/keycloak/mail-fence/AllowedEmailSenderFactory.java": "foundation-keycloak",
-            "infra/docker/full/keycloak/apk-add-with-retry.sh": "foundation-keycloak",
             "infra/docker/full/otel/collector.yaml": "production-otel",
             "tools/dev-secret-sidecar.mjs": "secret-sidecar",
             "infra/docker/Dockerfile.zammad": "zammad",

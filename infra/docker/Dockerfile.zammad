@@ -99,10 +99,12 @@ ARG WASALX_PACKAGE_SHA256=94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e3692
 ARG OPENSSL_VERSION=3.6.5-r1
 
 USER 0:0
-RUN apk update && apk add --no-cache \
+COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh
+RUN /bin/sh /tmp/apk-add-with-retry.sh \
     ruby-4.0=4.0.7-r0 ruby-4.0-dev=4.0.7-r0 \
     bash curl grep nginx postgresql-17-client imlib2 libx11 libxext libxau libxdmcp libxcb \
-    libpng freetype brotli bzip2 gmp libxcrypt libffi "openssl=${OPENSSL_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" zlib=1.3.1-r51 zstd coreutils
+    libpng freetype brotli bzip2 gmp libxcrypt libffi "openssl=${OPENSSL_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" zlib=1.3.1-r51 zstd coreutils \
+    && rm /tmp/apk-add-with-retry.sh
 COPY --from=package-build /usr/local /usr/local
 # The application uses copied Ruby 3.4, independently of the fixed system Ruby.
 COPY --chown=1000:1000 --from=package-build /etc/nginx /etc/nginx
