@@ -360,10 +360,10 @@ if (ready) {
       await expect(pager.getByRole("button", { name: t("cost.next"), exact: true })).toBeDisabled();
 
       const last = reassess.getByRole("checkbox", {
-        name: t("cost.manage.message", { count: formatNumber(101, locale) }),
-        exact: true,
+        name: `${t("cost.manage.message", { count: formatNumber(101, locale) })} ·`,
       });
       await last.check();
+      await expect(last).toBeChecked();
       expect(h.writes).toHaveLength(0);
       await submit(1).click();
       await expect.poll(() => h.writes.length).toBe(1);
