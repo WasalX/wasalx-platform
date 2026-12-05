@@ -3,9 +3,13 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from image_registry_retry import registry_output
@@ -122,6 +126,70 @@ def verify_manifest(reference, *, published=False, timeout=10, delays=()):
         raise ValueError(f"Digest mismatch for {reference}: got {actual}")
 
 
+def package_repository(mirror):
+    _, owner, package = mirror.split("/")
+    api = os.environ["GITHUB_API_URL"]
+    request = urllib.request.Request(
+        f"{api}/orgs/{owner}/packages/container/{package}",
+        headers={"Accept": "application/vnd.github+json"},
+    )
+    request.add_unredirected_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            record = json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise ValueError(f"{mirror}: package lookup failed with HTTP {error.code}") from None
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{mirror}: package lookup failed ({type(error).__name__})") from None
+    if isinstance(record, dict):
+        repository = record.get("repository")
+        if repository is None:
+            return ""
+        if isinstance(repository, dict) and isinstance(repository.get("full_name"), str):
+            return repository["full_name"]
+    raise ValueError(f"{mirror}: invalid package lookup response")
+
+
+def ensure_package_link(mirror):
+    repository = os.environ["GITHUB_REPOSITORY"]
+    linked = package_repository(mirror)
+    if linked is None:
+        source = f"{os.environ['GITHUB_SERVER_URL']}/{repository}"
+        # Upload one config blob and its manifest before copying any image layers.
+        dockerfile = f'FROM scratch\nLABEL org.opencontainers.image.source="{source}"\n'
+        try:
+            subprocess.run(
+                [
+                    "docker",
+                    "buildx",
+                    "build",
+                    "--platform=linux/amd64",
+                    "--provenance=false",
+                    "--sbom=false",
+                    "--push",
+                    "--tag",
+                    f"{mirror}:mirror-bootstrap",
+                    "-",
+                ],
+                input=dockerfile.encode(),
+                check=True,
+                timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ValueError(f"{mirror}: initial package push failed: {error}") from None
+        linked = package_repository(mirror)
+
+    for delay in (1, 2, 4, 8):
+        if linked:
+            break
+        time.sleep(delay)
+        linked = package_repository(mirror)
+    if not linked or linked.casefold() != repository.casefold():
+        raise ValueError(f"{mirror}: package link to {repository} could not be confirmed")
+
+
 def publish(source, mirrored, fallback=None):
     mirror, digest = mirrored.split("@", 1)
     tag = f"{mirror}:sha256-{digest.removeprefix('sha256:')}"
@@ -131,23 +199,23 @@ def publish(source, mirrored, fallback=None):
             verify_manifest(reference)
             if reference == mirrored:
                 break
+            ensure_package_link(mirror)
             # Preserve both single-manifest and index bytes.
-            subprocess.run(
-                [
-                    "docker",
-                    "buildx",
-                    "imagetools",
-                    "create",
-                    "--prefer-index=false",
-                    "--tag",
-                    tag,
-                    reference,
-                ],
-                check=True,
+            registry_output(
+                "docker",
+                "buildx",
+                "imagetools",
+                "create",
+                "--prefer-index=false",
+                "--tag",
+                tag,
+                reference,
                 timeout=120,
+                delays=(),
+                capture_stdout=False,
             )
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            if reference == references[-1]:
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            if reference == references[-1] or b"write_package" in (error.stderr or b""):
                 raise
             print(
                 f"Could not use {source}. Trying the same digest from {fallback}.",

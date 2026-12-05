@@ -15,12 +15,14 @@ type Request = <T>(path: string, options?: { method?: string; body?: Record<stri
 type Props = { tenantId: string; tenantName: string; recoveryScope: string; request: Request; close: () => void };
 const prefix = "platform.metaTransition.";
 const status = (error: unknown) => error && typeof error === "object" && "status" in error ? Number(error.status) : 0;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const deadline = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000);
 
 export function MetaTransitionOperator(props: Props) {
   const { t } = useI18n();
   const [plans, setPlans] = useState<MetaTransitionOperatorSummary[]>([]), [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(true), [failed, setFailed] = useState(false), [busy, setBusy] = useState(false);
+  const [cursor, setCursor] = useState<string | null>(null), depth = useRef(1);
   const loadFence = useRef(createLatestRequestFence()), alive = useRef(false);
   const pending = useRef<"list" | "write" | null>(null);
   // A completed list is admissible only after its selected-plan render commits.
@@ -37,19 +39,47 @@ export function MetaTransitionOperator(props: Props) {
   function loseAuthority() {
     loadFence.current.invalidate();
     if (pending.current === "list") { pending.current = null; setLoading(false); }
-    setPlans([]); setSelected(""); setFailed(true);
+    setPlans([]); setSelected(""); setCursor(null); setFailed(true);
   }
   const base = `operations/tenants/${props.tenantId}/meta/account-transitions`;
+  // One page of at most 50 plans; nextCursor continues in the service's stable order.
+  async function page(after: string | null, signal?: AbortSignal) {
+    const value = await props.request<{ tenantId: string; plans: unknown[]; nextCursor?: unknown }>(after ? `${base}?cursor=${encodeURIComponent(after)}` : base, { signal: deadline(signal) });
+    const next = value.nextCursor ?? null;
+    if (value.tenantId !== props.tenantId || !Array.isArray(value.plans) || value.plans.length > 50 || !value.plans.every(isOperatorReviewSummary) || new Set(value.plans.map(x => x.id)).size !== value.plans.length
+      || (next !== null && (typeof next !== "string" || !uuid.test(next) || next === after))) throw Error("Invalid plan list");
+    return { plans: value.plans, next };
+  }
+  // A refresh rereads as many pages as were shown, so a selected later plan stays listed.
   async function read(signal?: AbortSignal) {
     if (!alive.current || signal?.aborted || pending.current !== null) return;
     pending.current = "list"; setLoading(true);
     const version = loadFence.current.begin();
     const isCurrent = () => !signal?.aborted && loadFence.current.isCurrent(version);
     try {
-      const value = await props.request<{ tenantId: string; plans: unknown[] }>(base, { signal: deadline(signal) });
-      if (value.tenantId !== props.tenantId || !Array.isArray(value.plans) || value.plans.length > 50 || !value.plans.every(isOperatorReviewSummary) || new Set(value.plans.map(x => x.id)).size !== value.plans.length) throw Error("Invalid plan list");
-      if (isCurrent()) { setPlans(value.plans); setFailed(false); }
-    } catch { if (isCurrent()) { setPlans([]); setSelected(""); setFailed(true); } }
+      let current = await page(null, signal);
+      const rows = new Map(current.plans.map(plan => [plan.id, plan]));
+      for (let shown = 1; shown < depth.current && current.next; shown++) {
+        current = await page(current.next, signal);
+        for (const plan of current.plans) rows.set(plan.id, plan);
+      }
+      if (isCurrent()) { setPlans([...rows.values()]); setCursor(current.next); setFailed(false); }
+    } catch { if (isCurrent()) { setPlans([]); setSelected(""); setCursor(null); setFailed(true); } }
+    finally { if (isCurrent()) setLoading(false); }
+  }
+  async function readMore() {
+    if (!alive.current || !cursor || pending.current !== null) return;
+    pending.current = "list"; setLoading(true);
+    const version = loadFence.current.begin();
+    const isCurrent = () => loadFence.current.isCurrent(version);
+    try {
+      const next = await page(cursor);
+      if (isCurrent()) {
+        depth.current += 1;
+        setPlans(current => { const ids = new Set(current.map(plan => plan.id)); return [...current, ...next.plans.filter(plan => !ids.has(plan.id))]; });
+        setCursor(next.next); setFailed(false);
+      }
+    } catch { if (isCurrent()) setFailed(true); }
     finally { if (isCurrent()) setLoading(false); }
   }
   // Parent keys this dialog to tenant and authenticated operator context, so the first read runs once per lifetime.
@@ -67,6 +97,7 @@ export function MetaTransitionOperator(props: Props) {
       <label className={styles.transitionSelect}>{t(`${prefix}plan`)}<select value={selected} disabled={busy || loading} onChange={e => setSelected(e.target.value)}><option value="">{t(`${prefix}choose`)}</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
       {!loading && !failed && !plans.length ? <p>{t(`${prefix}empty`)}</p> : null}
       <button className={styles.secondaryButton} type="button" disabled={busy || loading} onClick={() => void read()}>{t(`${prefix}refreshList`)}</button>
+      {cursor ? <button className={styles.secondaryButton} type="button" disabled={busy || loading} onClick={() => void readMore()}>{t(`${prefix}more`)}</button> : null}
     </section>
     {selected && plans.some(plan => plan.id === selected) ? <ReviewSession key={`${props.recoveryScope}:${props.tenantId}:${selected}`} {...props} planId={selected} base={`${base}/${selected}/review`} parentLoading={loading} beginWrite={beginWrite} endWrite={endWrite} authorityLost={loseAuthority} /> : null}
   </section></ModalDialog>;

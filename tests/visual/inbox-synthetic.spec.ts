@@ -6,17 +6,36 @@ import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
-for (const [surface, script] of [["inbox", "tests/inbox-browser.mjs"], ["groups", "tests/group-inbox-browser.mjs"], ["administration", "tests/admin-browser.mjs"], ["service-access", "tests/service-access-browser.mjs"], ["privacy", "tests/privacy-target-browser.mjs"]] as const) {
-  test(`synthetic ${surface} operators complete browser journeys`, async ({ baseURL }) => {
-    test.setTimeout(240_000);
+// Upper bounds from the last ten hosted merge-queue runs (see DELIVERY.md).
+// Playwright rounds runs over a minute to tenths of a minute.
+const journeys = [
+  { surface: "inbox", script: "tests/inbox-browser.mjs", observedSeconds: 69 },
+  { surface: "groups", script: "tests/group-inbox-browser.mjs", observedSeconds: 63 },
+  { surface: "administration", script: "tests/admin-browser.mjs", observedSeconds: 135 },
+  { surface: "service-access", script: "tests/service-access-browser.mjs", observedSeconds: 81 },
+  { surface: "privacy", script: "tests/privacy-target-browser.mjs", observedSeconds: 44 },
+];
+const teardownMs = 5_000;
+
+for (const { surface, script, observedSeconds } of journeys) {
+  test(`synthetic ${surface} operators complete browser journeys`, async ({ baseURL }, testInfo) => {
+    // Allow 25% above the observed bound, rounded up to the next five seconds.
+    const childBudgetMs = Math.ceil(observedSeconds * 1.25 / 5) * 5_000;
+    const testBudgetMs = childBudgetMs + teardownMs;
+    if (testBudgetMs > testInfo.timeout) testInfo.setTimeout(testBudgetMs);
+
     const child = spawn(process.execPath, [script], {
       cwd: repository, stdio: "inherit", windowsHide: true,
       env: { ...process.env, WASALX_STORYBOOK_URL: baseURL,
         WASALX_SYNTHETIC_UI_OUTPUT: `output/playwright/inbox/synthetic/${surface}` },
     });
-    const timeout = setTimeout(() => child.kill("SIGKILL"), 230_000);
+    let deadlineReached = false;
+    const timeout = setTimeout(() => {
+      deadlineReached = child.kill("SIGKILL");
+    }, childBudgetMs);
     try {
       const [code, signal] = await once(child, "exit");
+      if (deadlineReached) throw new Error(`Synthetic ${surface} browser gate exceeded ${childBudgetMs / 1_000} s`);
       if (code !== 0 || signal) throw new Error(`Synthetic ${surface} browser gate failed (${signal ?? code})`);
     } finally {
       clearTimeout(timeout);

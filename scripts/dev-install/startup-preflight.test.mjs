@@ -106,7 +106,7 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
     mailerFailure(providerUrl, "mailer is not on the SMTP network"),
   );
   assert.ok(
-    mailer.environment?.NODE_EXTRA_CA_CERTS,
+    mailer.environment?.INVITATION_EMAIL_PROVIDER_CA_FILE,
     mailerFailure(smtpCa, "CA trust missing"),
   );
   assert.ok(
@@ -145,7 +145,7 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
         environment: {
           ...Object.fromEntries(
             [
-              "NODE_EXTRA_CA_CERTS",
+              "INVITATION_EMAIL_PROVIDER_CA_FILE",
               "INVITATION_EMAIL_PROVIDER_URL",
               "INVITATION_EMAIL_FROM",
               "INVITATION_EMAIL_TEMPLATE_ID",
