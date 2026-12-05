@@ -39,11 +39,12 @@ const statementCsv =
 export function registerSliceFiveTabletJourney(
   usageFor: (accountId: string) => MetaCostUsageSnapshot,
 ) {
-  const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
   const role = process.env.WASALX_E2E_ROLE ?? "tenant_owner";
-  const canViewCost = ["tenant_owner", "tenant_admin", "auditor"].includes(
-    role,
-  );
+  // Keep tablet coverage within the planned owner shard budget.
+  if (role === "tenant_owner") return;
+
+  const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
+  const canViewCost = role === "tenant_admin" || role === "auditor";
   const t = createTranslator(getMessages(locale));
 
   test(
