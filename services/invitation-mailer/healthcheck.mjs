@@ -3,6 +3,7 @@ const providerErrorClasses = new Set([
   "timeout",
   "connection_refused",
   "tls",
+  "tls_ca_unavailable",
   "auth_refused",
   "protocol",
   "secret_unavailable",
