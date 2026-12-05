@@ -5,6 +5,7 @@ FROM node-base AS dependencies
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 ENV XDG_CACHE_HOME=/pnpm/cache
+ENV COREPACK_HOME=/usr/local/share/corepack
 WORKDIR /workspace
 COPY infra/docker/pnpm.npmrc ./.npmrc
 # A root manifest would make pnpm install the root project even with the filter.
@@ -13,10 +14,17 @@ COPY patches ./patches
 COPY services/workspace-configurator/package.json ./services/workspace-configurator/package.json
 WORKDIR /workspace/services/workspace-configurator
 COPY package.json /tmp/wasalx-package.json
-RUN corepack enable \
+RUN echo 'pnpm bootstrap: read the pinned manager' \
     && package_manager="$(node -p 'require("/tmp/wasalx-package.json").packageManager')" \
-    && corepack install --global "$package_manager" \
-    && test "$(pnpm --version)" = "${package_manager#pnpm@}"
+    && echo 'pnpm bootstrap: enable Corepack shims' \
+    && timeout --kill-after=2s 5s corepack enable \
+    && echo 'pnpm bootstrap: install the pinned manager' \
+    && timeout --kill-after=2s 20s corepack install --global "$package_manager" \
+    && echo 'pnpm bootstrap: verify the installed manager' \
+    && installed_version="$(COREPACK_ENABLE_NETWORK=0 timeout --kill-after=2s 5s pnpm --version)" \
+    && version=${package_manager#pnpm@} \
+    && test "$installed_version" = "${version%%+*}"
+ENV COREPACK_ENABLE_NETWORK=0
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
     printf '\nallowUnusedPatches: true\n' >> /workspace/pnpm-workspace.yaml \

@@ -21,6 +21,13 @@ import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
 
 const now = "2026-11-28T12:00:00.000Z";
+
+// An info mark beside wrapping text stays a circle; a flex row must not squash it.
+async function expectRoundMark(mark: Locator) {
+  await expect(mark).toBeVisible();
+  const box = (await readyBoundingBox(mark))!;
+  expect(box.width).toBeCloseTo(box.height, 0);
+}
 const member = {
   id: "32000000-0000-4000-8000-000000000061",
   user_id: "32000000-0000-4000-8000-000000000062",
@@ -318,6 +325,7 @@ export function registerTeamActionJourneys(
           const box = await readyBoundingBox(target);
           expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
         }
+        await expectRoundMark(page.locator(".support-origin-note > span"));
       }
       await capture("support-access", "support");
       await review.click();
@@ -328,6 +336,9 @@ export function registerTeamActionJourneys(
       await expect(
         reviewDialog.getByText(t("tenant.support.drawer.readOnly"), { exact: true }),
       ).toBeVisible();
+      if (testInfo.project.name === "mobile-390") {
+        await expectRoundMark(reviewDialog.locator(".group-config-readonly > span"));
+      }
       // Every fact row is full and no cell at the inline end keeps a divider (#920).
       const facts = await reviewDialog.locator(".support-request-facts").evaluate((list) => {
         const box = list.getBoundingClientRect();

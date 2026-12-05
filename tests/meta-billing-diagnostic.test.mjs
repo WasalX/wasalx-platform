@@ -116,5 +116,6 @@ test('API operation replay is immutable and foreign/different-kind key fails clo
  }});}};
  const controller=new ConnectionsController(db,{}, {wakeConnection:async()=>assert.fail('terminal replay must not wake')});
  assert.equal((await controller.requestMetaBillingDiagnostic(request,input.connectionId,'existing-key',{})).duplicate,true);
+ assert.equal((await controller.requestMetaBillingDiagnostic(request,input.connectionId.toUpperCase(),'existing-key',{})).duplicate,true);
  replay={...replay,connection_id:randomUUID()};await assert.rejects(()=>controller.requestMetaBillingDiagnostic(request,input.connectionId,'existing-key',{}),/another operation/);
 });

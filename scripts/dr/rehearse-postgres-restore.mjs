@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { validateBackupManifest, validateRestoreEvidence } from "./contracts.mjs";
 import { postgresVolumePath, purposeLabel, recoverRestoreDrill, rehearsalLabel, runRestoreDrill } from "./restore-drill.mjs";
 
-const POSTGRES_IMAGE = "postgres:18.6-alpine@sha256:6c538e7206ea40ff740ef27883529390a690b6ead6ba96b44c67a9f7c638e8fd";
+export const POSTGRES_IMAGE = "postgres:18.6-alpine@sha256:6c538e7206ea40ff740ef27883529390a690b6ead6ba96b44c67a9f7c638e8fd";
 const RESTORE_DATABASE = "wasalx_dr_rehearsal";
 export async function rehearsePostgresRestore(options, drill) {
   const manifestPath = await safeRegularFile(options.manifest);
@@ -42,7 +42,7 @@ export async function rehearsePostgresRestore(options, drill) {
     "--mount", `type=volume,source=${drill.volume},target=${postgresVolumePath}`,
     POSTGRES_IMAGE,
   ], { ...process.env, POSTGRES_PASSWORD: password });
-  await waitForPostgres(drill.docker, containerId);
+  await waitForPostgres(drill.docker, containerId, RESTORE_DATABASE);
   const docker = (args, timeout) => {
     const result = drill.docker(args, { timeout });
     if (result.status !== 0) {
@@ -133,12 +133,12 @@ function psql(docker, containerId, query) {
   ], 30_000).trim();
 }
 
-async function waitForPostgres(docker, containerId) {
+export async function waitForPostgres(docker, containerId, database) {
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
     const result = docker(
       // The image's temporary init server is socket-only.
-      ["exec", containerId, "pg_isready", "--host", "127.0.0.1", "--username", "postgres", "--dbname", RESTORE_DATABASE],
+      ["exec", containerId, "pg_isready", "--host", "127.0.0.1", "--username", "postgres", "--dbname", database],
       { timeout: 5_000 },
     );
     if (result.status === 0) return;

@@ -30,8 +30,8 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots)[matrix.part]) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 39
-    steps:
+    timeout-minutes: &compatibility-timeout 39
+    steps: &compatibility-steps
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,3 +121,17 @@ jobs:
           COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile
       - name: Test the mounted Zammad sidebar
         run: node --test tests/zammad-sidebar-component-harness.test.mjs
+
+  database-upgrade:
+    name: Zammad compatibility (${{ matrix.part }})
+    needs: source-checks
+    if: ${{ !cancelled() }}
+    strategy:
+      matrix:
+        part: [upgrade]
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots).source) || format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: *compatibility-timeout
+    steps: *compatibility-steps

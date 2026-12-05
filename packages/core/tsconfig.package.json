@@ -40,6 +40,7 @@
     "src/client-routing.ts",
     "src/media.ts",
     "src/provider-media-capabilities.ts",
+    "src/group-invite.ts",
     "src/redis-security.ts",
     "src/secret-reference.ts",
     "src/tenant-permissions.ts",
