@@ -414,6 +414,12 @@ export async function getReviewItems(query: ListQuery, state?: string){
   throw new Error("Operator review requires the managed service");
 }
 
+export async function getReviewSummary(){
+  if(fixtureMode)return(await fixture()).getReviewSummary();
+  if(controlPlaneMode)return(await controlPlane()).getReviewSummary();
+  throw new Error("Operator review requires the managed service");
+}
+
 export async function getReviewItem(id:string){
   if(fixtureMode)return(await fixture()).getReviewItem(id);
   if(controlPlaneMode)return(await controlPlane()).getReviewItem(id);

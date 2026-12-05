@@ -6,12 +6,14 @@ import { teamNativeAccountObservation } from "../lib/native-account-observation"
 import { InlineConfirmation, ModalDialog } from "./ModalDialog";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
-import { formatInitials, formatNumber } from "../lib/i18n/format.ts";
+import { formatDuration, formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { pluralCategory } from "../lib/i18n/translate.ts";
 import { operatorFailureMessage, operatorLocalFailure, createLatestRequestFence } from "../lib/operator-ui.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import { ListPagingControl, useListPaging } from "./list-paging";
+import { listAccessDenied } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
-import { RelativeTime, apiError, Status, Empty, SectionLoading, WideTable, useDialogCloseGuard, DirtyCloseConfirmation } from "./tenant-ui";
+import { type RecordRow, RelativeTime, exactTime, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, SectionLoading, WideTable, ScrollRegion, useDialogCloseGuard, DirtyCloseConfirmation } from "./tenant-ui";
 
 const WorkspaceAccess = lazy(async () => ({ default: (await import("./WorkspaceAccess")).WorkspaceAccess }));
 
@@ -111,4 +113,159 @@ function MemberAccessDialog({ member, role, mutationHeaders, close, complete }: 
   const save=async()=>{setSaving(true);setError(null);try{const numbers=whatsappNumber.split(/[,\n]/).map(value=>value.trim()).filter(Boolean);const normalized=numbers.map(value=>value.replace(/[\s()-]/g,""));if(normalized.some(value=>!/^\+[1-9][0-9]{1,14}$/.test(value)))throw operatorLocalFailure(t("tenant.team.errors.numberFormat"));if(new Set(normalized).size!==normalized.length)throw operatorLocalFailure(t("tenant.team.errors.numberDuplicate"));const response=await fetch(`/api/team/members/${encodeURIComponent(member.id)}`,{method:"PATCH",headers:mutationHeaders,body:JSON.stringify({role:memberRole,state,expectedVersion:member.version,whatsappNumbers:numbers})});if(!response.ok)throw operatorLocalFailure(await apiError(response));await complete(t("tenant.team.notice.updated",{name:`\u2068${member.display_name}\u2069`}));}catch(saveError){setError(operatorFailureMessage(saveError, t("tenant.team.errors.update")));}finally{setSaving(false)}};
   const remove=async()=>{setSaving(true);setError(null);try{const response=await fetch(`/api/team/members/${encodeURIComponent(member.id)}`,{method:"DELETE",headers:mutationHeaders,body:JSON.stringify({expectedVersion:member.version})});if(!response.ok)throw operatorLocalFailure(await apiError(response));await complete(t("tenant.team.notice.removed",{name:`\u2068${member.display_name}\u2069`}));}catch(removeError){setError(operatorFailureMessage(removeError, t("tenant.team.errors.remove")));}finally{setSaving(false)}};
   return <ModalDialog close={closeGuard.requestClose} className="modal-backdrop" aria-labelledby="member-access-title"><div className="modal team-dialog" data-unsaved={closeGuard.dirty||undefined} onChangeCapture={closeGuard.markDirty}><div className="modal-head"><div><span className="eyebrow">{t("tenant.team.member.eyebrow")}</span><h2 id="member-access-title">{t("tenant.team.member.title")} <bdi>{member.display_name}</bdi></h2><p dir="ltr"><bdi>{member.email}</bdi></p></div><button aria-label={t("tenant.team.member.close")} onClick={closeGuard.requestClose}>×</button></div><DirtyCloseConfirmation guard={closeGuard}/>{error?<div className="settings-feedback error" role="alert"><span>!</span><p>{error}</p></div>:null}{removeOpen?<InlineConfirmation busy={saving} className="team-remove-confirm" aria-labelledby="team-remove-title" cancel={() => setRemoveOpen(false)}><span className="warning-box">!</span><div><b id="team-remove-title">{t("tenant.team.member.removeTitle")}</b><p>{t("tenant.team.member.removeBody")}</p><span><button className="button secondary" data-inline-confirm-initial-focus disabled={saving} onClick={()=>setRemoveOpen(false)}>{t("tenant.team.member.keep")}</button><button className="button connection-detail-danger-button" disabled={saving} onClick={()=>void remove()}>{t(saving?"tenant.team.member.removing":"tenant.team.member.removeAccess")}</button></span></div></InlineConfirmation>:<><div className="team-dialog-grid"><label htmlFor="member-role">{t("tenant.team.invite.role")}<select id="member-role" disabled={member.is_current_user} value={memberRole} onChange={(event)=>setMemberRole(event.target.value as TeamMember["role"])}>{role==="tenant_owner"?<option value="tenant_owner">{t("tenant.role.tenant_owner")}</option>:null}<option value="tenant_admin">{t("tenant.role.tenant_admin")}</option><option value="supervisor">{t("tenant.role.supervisor")}</option><option value="agent">{t("tenant.role.agent")}</option><option value="auditor">{t("tenant.role.auditor")}</option></select></label><label htmlFor="member-state">{t("tenant.team.member.state")}<select id="member-state" disabled={member.is_current_user} value={state} onChange={(event)=>setState(event.target.value as TeamMember["state"])}><option value="ACTIVE">{t("tenant.team.member.stateActive")}</option><option value="SUSPENDED">{t("tenant.team.member.stateSuspended")}</option></select></label></div><label htmlFor="member-whatsapp">{t("tenant.team.member.whatsapp")}<textarea id="member-whatsapp" rows={3} dir="ltr" autoComplete="off" value={whatsappNumber} onChange={(event)=>setWhatsappNumber(event.target.value)} aria-describedby="member-whatsapp-help"/><small id="member-whatsapp-help">{t("tenant.team.member.whatsappHelp")}</small></label><div className="team-access-note"><span><MarketingIcon name="shield"/></span><p><small>{t("tenant.team.member.protection")}</small></p></div><div className="modal-actions team-member-actions"><button className="button connection-detail-danger-button" disabled={member.is_current_user} onClick={()=>setRemoveOpen(true)}>{t("tenant.team.member.remove")}</button><span><button className="button secondary" onClick={closeGuard.requestClose}>{t("tenant.team.actions.cancel")}</button><button className="button primary" disabled={saving||(memberRole===member.role&&state===member.state&&whatsappNumber===(member.whatsapp_numbers??[]).join("\n"))} onClick={()=>void save()}>{t(saving?"tenant.team.actions.saving":"tenant.team.member.save")}</button></span></div></>}</div></ModalDialog>;
+}
+
+type SupportAccessRequest = RecordRow & {
+  id: string;
+  operator_email: string;
+  operator_display_name: string;
+  reason: string;
+  scope: string;
+  requested_duration_seconds: number;
+  state: string;
+  requested_at: string;
+  request_expires_at: string;
+  access_expires_at?: string | null;
+  decision_reason?: string | null;
+  version: number;
+};
+
+export function SupportAccess({
+  canApprove,
+  mutationHeaders,
+}: {
+  canApprove: boolean;
+  mutationHeaders: Record<string, string>;
+}) {
+  const { locale, t } = useI18n();
+  const pages = useListPaging<SupportAccessRequest>("/api/support-access", t("tenant.support.errors.load"));
+  const { read, replace, pending: paginationPending, clear } = pages;
+  const [loaded, setLoaded] = useState(false);
+  const rows = loaded ? pages.items : null;
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<SupportAccessRequest | null>(null);
+  const loadFence = useRef(createLatestRequestFence());
+  const accessDenied = useCallback((problem: unknown) => {
+    loadFence.current.invalidate();
+    clear();
+    setSelected(null);
+    setLoaded(false);
+    setLoading(false);
+    setError(operatorFailureMessage(problem, t("tenant.support.errors.load")));
+  }, [clear, t]);
+  const load = useCallback(async (background = false, signal?: AbortSignal) => {
+    if (paginationPending()) return;
+    const request = loadFence.current.begin();
+    const isCurrent = () => !signal?.aborted && loadFence.current.isCurrent(request);
+    if (!background) setLoading(true);
+    setError(null);
+    try {
+      const page = await read(signal);
+      if (!isCurrent()) return;
+      replace(page);
+      setLoaded(true);
+      setSelected((current) => current ? page.items.find((item) => item.id === current.id) ?? null : null);
+    } catch (problem) {
+      if (!isCurrent() || isAbortError(problem)) return;
+      if (listAccessDenied(problem)) accessDenied(problem);
+      else setError(operatorFailureMessage(problem, t("tenant.support.errors.load")));
+    } finally {
+      if (!background && isCurrent()) setLoading(false);
+    }
+  }, [accessDenied, paginationPending, read, replace, t]);
+  useEffect(() => {
+    const fence = loadFence.current;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => void load(false, controller.signal), 0);
+    return () => { controller.abort(); window.clearTimeout(timer); fence.invalidate(); };
+  }, [load]);
+  useVisibleRefresh((signal) => load(true, signal), selected === null);
+  const requests = rows ?? [];
+  const pending = requests.filter((item) => item.state === "PENDING").length;
+  const approved = requests.filter((item) => item.state === "APPROVED").length;
+  return (
+    <div className="support-layout">
+      <section className="support-summary" aria-label={t("tenant.support.summaryLabel")}>
+        <div><small>{t("tenant.support.pendingDecision")}</small><strong>{formatNumber(pending,locale)}</strong><span>{t(pages.cursor ? "tenant.list.loadedRecords" : pending ? "tenant.support.accessBlocked" : "tenant.support.noneWaiting")}</span></div>
+        <div><small>{t("tenant.support.activeSessions")}</small><strong>{formatNumber(approved,locale)}</strong><span>{t(pages.cursor ? "tenant.list.loadedRecords" : "tenant.support.maxOneHour")}</span></div>
+        <div><small>{t("tenant.support.authorizedScope")}</small><strong className="support-scope-value">{t("tenant.support.operationalMetadata")}</strong><span>{t("tenant.support.noMessageContent")}</span></div>
+      </section>
+      <section className="panel support-boundary" aria-labelledby="support-boundary-title">
+        <div className="panel-heading"><div><h2 id="support-boundary-title">{t("tenant.support.boundaryTitle")}</h2><p>{t("tenant.support.boundaryBody")}</p></div><span className="status status-success"><i />{t("tenant.support.metadataOnly")}</span></div>
+        <div className="support-boundary-grid">
+          <div><b>{t("tenant.support.visibleTitle")}</b><ul><li>{t("tenant.support.visibleConnections")}</li><li>{t("tenant.support.visibleDeliveries")}</li><li>{t("tenant.support.visibleRouting")}</li></ul></div>
+          <div><b>{t("tenant.support.neverVisibleTitle")}</b><ul><li>{t("tenant.support.neverMessages")}</li><li>{t("tenant.support.neverDetails")}</li><li>{t("tenant.support.neverCredentials")}</li></ul></div>
+        </div>
+        <p className="support-origin-note"><span>i</span>{t("tenant.support.originNote")}</p>
+      </section>
+      <section className="panel table-panel support-requests">
+        <div className="panel-heading"><div><h2>{t("tenant.support.requestsTitle")}</h2><p>{t("tenant.support.requestsBody")}</p></div></div>
+        {loading && rows === null ? <div className="review-loading" role="status"><span /><span /><b>{t("tenant.support.loading")}</b></div>
+          : error && rows === null ? <div className="connection-detail-error" role="alert"><span>!</span><div><b>{t("tenant.support.unavailable")}</b><p>{error}</p><button className="button small" onClick={() => void load()}>{t("tenant.support.actions.retry")}</button></div></div>
+            : requests.length ? <WideTable><table className="stacked-table support-requests-table"><thead><tr><th>{t("tenant.support.operator")}</th><th>{t("tenant.support.reason")}</th><th>{t("tenant.support.requested")}</th><th>{t("tenant.support.status")}</th><th>{t("tenant.support.requestedAt")}</th><th><span className="sr-only">{t("tenant.support.action")}</span></th></tr></thead><tbody>{requests.map((item) => <tr key={item.id}><td><div className="cell-main"><span className="avatar small">{formatInitials(item.operator_display_name, locale) || "OP"}</span><span><b><bdi>{item.operator_display_name}</bdi></b><small><bdi>{item.operator_email}</bdi></small></span></div></td><td data-label={t("tenant.support.reason")}><span className="support-reason"><bdi>{item.reason}</bdi></span></td><td data-label={t("tenant.support.requested")}>{formatDuration(Number(item.requested_duration_seconds),locale)}</td><td><Status value={item.state} /></td><td data-label={t("tenant.support.requestedAt")}><RelativeTime value={item.requested_at} pastOnly/></td><td><button className="button small secondary" onClick={() => setSelected(item)}>{t("tenant.support.actions.review")}</button></td></tr>)}</tbody></table></WideTable>
+              : error ? null : <Empty title={t("tenant.support.emptyTitle")} body={t("tenant.support.emptyBody")} />}
+        <ListPagingControl {...pages} onLoad={() => void pages.loadMore(() => {
+          loadFence.current.invalidate();
+          setLoading(false);
+        }, accessDenied)} />
+        {error && rows !== null ? <div className="review-inline-error" role="alert"><span>{t("tenant.data.refreshFailed")}</span><button className="text-button" onClick={() => void load()}>{t("tenant.support.actions.retry")}</button></div> : null}
+      </section>
+      {selected ? <SupportAccessDrawer request={selected} canApprove={canApprove} mutationHeaders={mutationHeaders} close={() => setSelected(null)} changed={async (value) => { setSelected(value); await load(); }} /> : null}
+    </div>
+  );
+}
+
+function SupportAccessDrawer({
+  request,
+  canApprove,
+  mutationHeaders,
+  close,
+  changed,
+}: {
+  request: SupportAccessRequest;
+  canApprove: boolean;
+  mutationHeaders: Record<string, string>;
+  close: () => void;
+  changed: (value: SupportAccessRequest) => Promise<void>;
+}) {
+  const { locale, t } = useI18n();
+  const [action, setAction] = useState<"approve" | "deny" | "revoke" | null>(null);
+  const [minutes, setMinutes] = useState(String(Math.max(5, Math.floor(Number(request.requested_duration_seconds) / 60))));
+  const [reason, setReason] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const decide = async () => {
+    if (!action || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/support-access/${encodeURIComponent(request.id)}/${action}`, {
+        method: "POST",
+        headers: mutationHeaders,
+        body: JSON.stringify({
+          expectedVersion: Number(request.version),
+          ...(action === "approve" ? { durationSeconds: Number(minutes) * 60 } : { reason: reason.trim() }),
+        }),
+      });
+      if (!response.ok) throw operatorLocalFailure(await apiError(response));
+      await changed(await response.json() as SupportAccessRequest);
+      setAction(null);
+    } catch (problem) {
+      setError(operatorFailureMessage(problem, t("tenant.support.errors.decision")));
+    } finally {
+      setPending(false);
+    }
+  };
+  const active = request.state === "APPROVED";
+  return <ModalDialog close={pending ? () => {} : close} className="modal-backdrop group-drawer-backdrop" aria-labelledby="support-access-title" onMouseDown={(event) => { if (!pending && event.target === event.currentTarget) close(); }}><div className="modal group-drawer operational-drawer"><div className="modal-head group-drawer-head"><div><span className="eyebrow">{t("tenant.support.drawer.eyebrow")}</span><h2 id="support-access-title"><bdi>{request.operator_display_name}</bdi></h2><p><bdi>{request.operator_email}</bdi></p></div><button disabled={pending} aria-label={t("tenant.support.drawer.close")} onClick={close}>×</button></div><ScrollRegion className="operational-drawer-body" aria-labelledby="support-access-title">
+    {!canApprove ? <div className="group-config-readonly"><span>i</span><p><b>{t("tenant.support.drawer.readOnly")}</b>{t("tenant.support.drawer.readOnlyBody")}</p></div> : null}
+    {error ? <div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span>!</span><div><b>{t("tenant.support.drawer.decisionUnconfirmed")}</b><p>{error}</p>{requiresPrivilegedReauthentication(error)?<a className="button small secondary" href={privilegedStepUpHref("/app?view=support")}>{t("tenant.support.actions.reauthenticate")}</a>:null}</div></div> : null}
+    <section className="connection-detail-section"><div className="connection-detail-section-head"><div><h3>{t("tenant.support.drawer.investigation")}</h3><p><bdi>{request.reason}</bdi></p></div><Status value={request.state} /></div><dl className="support-request-facts"><div><dt>{t("tenant.support.drawer.scope")}</dt><dd>{t(`tenant.support.scope.${request.scope.toLowerCase()}`)}</dd></div><div><dt>{t("tenant.support.drawer.requestedDuration")}</dt><dd>{formatDuration(Number(request.requested_duration_seconds),locale)}</dd></div><div><dt>{t("tenant.support.drawer.requestExpires")}</dt><dd>{exactTime(request.request_expires_at, locale, t("tenant.time.invalid"))}</dd></div>{active ? <div><dt>{t("tenant.support.drawer.accessExpires")}</dt><dd>{exactTime(request.access_expires_at, locale, t("tenant.time.invalid"))}</dd></div> : null}</dl></section>
+    <section className="connection-detail-section"><div className="connection-detail-section-head"><div><h3>{t("tenant.support.drawer.evidenceTitle")}</h3><p>{t("tenant.support.drawer.evidenceBody")}</p></div></div><div className="support-metadata-preview"><span><b>{t("tenant.support.drawer.connectionHealth")}</b><small>{t("tenant.support.drawer.connectionHealthBody")}</small></span><span><b>{t("tenant.support.drawer.deliveryHealth")}</b><small>{t("tenant.support.drawer.deliveryHealthBody")}</small></span><span><b>{t("tenant.support.drawer.auditMetadata")}</b><small>{t("tenant.support.drawer.auditMetadataBody")}</small></span></div></section>
+    {request.decision_reason ? <section className="connection-detail-section"><div className="connection-detail-section-head"><div><h3>{t("tenant.support.drawer.decisionReason")}</h3><p><bdi>{request.decision_reason}</bdi></p></div></div></section> : null}
+    {canApprove && request.state === "PENDING" && !action ? <div className="support-decision-actions"><button className="button secondary" onClick={() => setAction("deny")}>{t("tenant.support.actions.denyEllipsis")}</button><button className="button primary" onClick={() => setAction("approve")}>{t("tenant.support.actions.approveEllipsis")}</button></div> : null}
+    {canApprove && active && !action ? <div className="support-decision-actions"><button className="button connection-detail-danger-button" onClick={() => setAction("revoke")}>{t("tenant.support.actions.revokeEllipsis")}</button></div> : null}
+    {action ? <InlineConfirmation busy={pending} className={`support-decision-confirm ${action === "approve" ? "approve" : "danger"}`} aria-labelledby="support-decision-title" cancel={() => { setAction(null); setError(null); }}><div><h3 id="support-decision-title">{t(action === "approve" ? "tenant.support.drawer.approveTitle" : action === "deny" ? "tenant.support.drawer.denyTitle" : "tenant.support.drawer.revokeTitle")}</h3><p>{t(action === "approve" ? "tenant.support.drawer.approveBody" : "tenant.support.drawer.reasonBody")}</p></div>{action === "approve" ? <label>{t("tenant.support.drawer.grantedMinutes")}<input type="number" min={5} max={Math.floor(Number(request.requested_duration_seconds) / 60)} value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label> : <label>{t("tenant.support.drawer.decisionReason")}<textarea value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} placeholder={t("tenant.support.drawer.reasonPlaceholder")} /></label>}<div><button className="button secondary" data-inline-confirm-initial-focus disabled={pending} onClick={() => { setAction(null); setError(null); }}>{t("tenant.support.actions.cancel")}</button><button className={action === "approve" ? "button primary" : "button connection-detail-danger-button"} disabled={pending || (action !== "approve" && reason.trim().length < 3) || (action === "approve" && (Number(minutes) < 5 || Number(minutes) * 60 > Number(request.requested_duration_seconds)))} onClick={() => void decide()}>{t(pending ? "tenant.support.actions.recording" : action === "approve" ? "tenant.support.actions.approve" : action === "deny" ? "tenant.support.actions.deny" : "tenant.support.actions.revoke")}</button></div></InlineConfirmation> : null}
+  </ScrollRegion></div></ModalDialog>;
 }

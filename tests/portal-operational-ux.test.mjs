@@ -794,6 +794,8 @@ test("large tenant workspaces load only when their route is selected", async () 
   }
   assert.doesNotMatch(source, /import \{ CaseLifecycle \} from "\.\/CaseLifecycle"/u);
   assert.doesNotMatch(source, /import \{ BotAutomation, PluginCatalog \} from "\.\/BotAutomation"/u);
+  assert.match(source, /const SupportAccess = lazy\(async \(\) => \(\{ default: \(await import\("\.\/TeamAccess"\)\)\.SupportAccess \}\)\);/u);
+  assert.doesNotMatch(source, /^import [^;]* from "\.\/(?:ModalDialog|list-paging)";/mu);
   assert.match(source, /<Suspense fallback=\{<WorkspaceLoading \/>\}>/u);
 });
 
