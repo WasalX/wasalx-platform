@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+import zipfile
 
 from image_registry_retry import last_diagnostic, registry_output
 
@@ -1176,6 +1177,81 @@ def publish(receipt_path):
     write(receipt_path, receipt)
 
 
+def download_published_receipts(records, run_id):
+    require(re.fullmatch(r"[1-9][0-9]*", run_id), "Invalid GitHub workflow run ID")
+    prefix = "image-published-"
+    expected = {prefix + row["image"]: row["image"] + ".json" for row in catalog()}
+    api = f"repos/{REPOSITORY}/actions"
+    pages = json.loads(
+        subprocess.check_output(
+            [
+                "gh",
+                "api",
+                "--paginate",
+                "--slurp",
+                f"{api}/runs/{run_id}/artifacts?per_page=100",
+            ],
+            timeout=10,
+        )
+    )
+    artifacts = [
+        artifact
+        for page in pages
+        for artifact in page["artifacts"]
+        if artifact["name"].startswith(prefix)
+    ]
+    require(
+        len(artifacts) == len(expected)
+        and {artifact["name"] for artifact in artifacts} == expected.keys(),
+        f"Expected exactly one receipt per catalog image in workflow run {run_id}",
+    )
+
+    destination = Path(records)
+    require(
+        not destination.exists() and not destination.is_symlink(),
+        f"Receipt directory already exists: {destination}",
+    )
+    with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+        staged = Path(directory) / "records"
+        staged.mkdir()
+        for artifact in artifacts:
+            name, artifact_id = artifact["name"], artifact["id"]
+            digest = artifact.get("digest")
+            require(
+                artifact.get("expired") is False
+                and type(artifact_id) is int
+                and artifact_id > 0
+                and isinstance(digest, str)
+                and DIGEST.fullmatch(digest),
+                f"Unavailable or invalid metadata for receipt {name}",
+            )
+            try:
+                archive = subprocess.check_output(
+                    ["gh", "api", f"{api}/artifacts/{artifact_id}/zip"],
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                )
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                # Avoid logging storage redirects, which may contain credentials.
+                raise ValueError(
+                    f"Download failed for receipt {name} (artifact {artifact_id}): {type(error).__name__}"
+                ) from None
+            require(
+                sha256(archive) == digest, f"Archive digest mismatch for receipt {name}"
+            )
+            member = expected[name]
+            with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+                require(
+                    bundle.namelist() == [member],
+                    f"Unexpected archive members for receipt {name}",
+                )
+                (staged / member).write_bytes(bundle.read(member))
+        staged.rename(destination)
+    print(
+        f"Downloaded and verified {len(artifacts)} image receipts from workflow run {run_id}"
+    )
+
+
 def assemble(records, *, rows=None):
     rows = catalog() if rows is None else rows
     expected = {row["image"] for row in rows}
@@ -1277,6 +1353,7 @@ if __name__ == "__main__":
             "build",
             "pending",
             "publish",
+            "download-receipts",
             "assemble",
             "verify-publication",
             "loaded-config",
@@ -1313,6 +1390,13 @@ if __name__ == "__main__":
         verify_publication(args.manifest)
     elif args.command == "pending":
         pending(args.image, args.output)
+    elif args.command == "download-receipts":
+        try:
+            download_published_receipts(
+                args.records, os.environ.get("GITHUB_RUN_ID", "")
+            )
+        except (ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
+            sys.exit(str(error))
     else:
         write(
             args.output,

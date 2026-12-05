@@ -13,6 +13,11 @@ GHCR cache layers for heavy images, then publishes, signs, and verifies the
 image digest. DEV admission uses the successful publish run and complete
 `images-manifest` for the exact commit.
 
+The manifest job lists receipts from its own workflow run, downloads each by
+immutable artifact ID with the GitHub CLI, and checks its archive SHA-256 and
+expected filename before making the complete set available to assembly. A
+failed transfer or verification stops the step within its existing timeout.
+
 The hosted publisher renders `dev-compose.json` from the same source tree and
 verifies its signed provenance bundle before uploading it as `dev-compose-attestation`.
 The pull agent verifies the exact Compose bytes against that bundle and the

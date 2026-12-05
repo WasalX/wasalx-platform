@@ -589,6 +589,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   }
   const observedDownloads = new Set();
   const retryBudgets = new Map();
+  const isDownloadAction = step => /^actions\/download-artifact@/iu.test(step.uses);
   for (const file of await readdir(join(repository, workflowDir))) {
     if (!/\.ya?ml$/u.test(file)) continue;
     const path = workflowDir + "/" + file;
@@ -596,30 +597,39 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     for (const [id, job] of Object.entries(workflowJobs)) {
       const label = file + "/" + id;
       const steps = job.steps ?? [];
-      const downloadsInJob = steps.filter(step => /^actions\/download-artifact@/iu.test(step.uses));
+      const downloadsInJob = steps.filter(step => isDownloadAction(step) || Object.hasOwn(downloads.steps, step.id));
       let downloadMinutes = 0;
-      for (let index = 0; index < downloadsInJob.length; index += 2) {
+      for (let index = 0; index < downloadsInJob.length;) {
         const [first, retry] = downloadsInJob.slice(index, index + 2);
         assert(Object.hasOwn(downloads.steps, first.id), label + " has an unbounded artifact download");
-        const timeout = downloads.steps[first.id].timeout_minutes;
+        const { timeout_minutes: timeout, attempts = 2 } = downloads.steps[first.id];
         observedDownloads.add(first.id);
         assert.equal(first["timeout-minutes"], timeout, label);
-        assert.equal(first["continue-on-error"], true, label);
         assert.equal(first.if, undefined, label);
-        assert(retry && steps[steps.indexOf(first) + 1] === retry, label + " must retry immediately");
-        assert.equal(retry.if, "steps." + first.id + ".outcome == 'failure'", label);
-        assert.equal(retry.uses, first.uses, label);
-        assert.deepEqual(retry.with, first.with, label);
-        assert.equal(retry["timeout-minutes"], timeout, label);
-        assert.equal(retry["continue-on-error"], undefined, label);
-        downloadMinutes += 2 * timeout;
+        if (attempts === 1) {
+          assert.equal(first.uses, undefined, label);
+          assert.equal(first["continue-on-error"], undefined, label);
+          assert(first.run, label + " must download directly");
+        } else {
+          assert.equal(attempts, 2, label);
+          assert(isDownloadAction(first), label);
+          assert.equal(first["continue-on-error"], true, label);
+          assert(retry && steps[steps.indexOf(first) + 1] === retry, label + " must retry immediately");
+          assert.equal(retry.if, "steps." + first.id + ".outcome == 'failure'", label);
+          assert.equal(retry.uses, first.uses, label);
+          assert.deepEqual(retry.with, first.with, label);
+          assert.equal(retry["timeout-minutes"], timeout, label);
+          assert.equal(retry["continue-on-error"], undefined, label);
+        }
+        downloadMinutes += attempts * timeout;
+        index += attempts;
       }
       const timingLabel = path === workflow ? file + "/" + measuredJobId(id) : label;
       const work = downloads.job_work[timingLabel];
       assert.equal(Boolean(work), downloadMinutes > 0, label);
       if (work) {
         const retryBudget = Math.ceil(measuredP95(work, label) + downloadMinutes);
-        assert(job["timeout-minutes"] >= retryBudget, label + " job timeout must cover both download attempts");
+        assert(job["timeout-minutes"] >= retryBudget, label + " job timeout must cover the download budget");
         retryBudgets.set(timingLabel, retryBudget);
       }
     }
@@ -3768,6 +3778,12 @@ test("main alias updates report independently and use the exact successful CI at
   assert.equal(aliases.steps.at(-1)["continue-on-error"], undefined);
 
   const { manifest } = parse(await read(".github/workflows/branch-image.yml")).jobs;
+  const receiptDownload = manifest.steps.find(step => step.id === "download-image-published");
+  assert.equal(manifest.permissions.actions, "read");
+  assert.deepEqual(receiptDownload.env, { GH_TOKEN: "${{ github.token }}" });
+  assert.equal(receiptDownload.run, "python3 scripts/release/images-by-digest.py download-receipts --records records");
+  assert.equal(manifest.steps[manifest.steps.indexOf(receiptDownload) + 1].run,
+    "python3 scripts/release/images-by-digest.py assemble --records records --output images-manifest.json");
   const report = manifest.steps.find(step => step.id === "complete").run;
   const attest = manifest.steps.find(step => step.id === "attest-compose");
   const verify = manifest.steps.find(step => step.name === "Verify the DEV Compose bundle before publication");

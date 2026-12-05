@@ -18,6 +18,7 @@ from threading import Event
 import textwrap
 import unittest
 from unittest.mock import patch
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "scripts/release"
@@ -674,6 +675,75 @@ set -- 'example=1.2.3'
                     with self.assertRaises(ValueError):
                         images.zammad_public_contract()
                     self.assertIsNone(images._zammad_public_contract)
+
+    def test_receipt_download_reads_exact_run_and_exposes_only_the_verified_set(self):
+        api = f"repos/{images.REPOSITORY}/actions"
+        list_command = ["gh", "api", "--paginate", "--slurp", f"{api}/runs/123/artifacts?per_page=100"]
+        names = ["portal", "control-api"]
+        files = {f"{name}.json": json.dumps({"image": name}).encode() for name in names}
+
+        def archive(member, contents):
+            output = io.BytesIO()
+            with zipfile.ZipFile(output, "w") as bundle:
+                bundle.writestr(zipfile.ZipInfo(member), contents)
+            return output.getvalue()
+
+        expected_archives = [archive(member, contents) for member, contents in files.items()]
+        expected_metadata = [
+            {"name": f"image-published-{name}", "id": artifact_id, "expired": False,
+             "digest": images.sha256(payload)}
+            for artifact_id, (name, payload) in enumerate(zip(names, expected_archives), start=1)
+        ]
+        for failure, message in [
+            (None, None),
+            ("missing", "Expected exactly one receipt per catalog image"),
+            ("duplicate", "Expected exactly one receipt per catalog image"),
+            ("expired", "Unavailable or invalid metadata"),
+            ("digest", "Archive digest mismatch"),
+            ("member", "Unexpected archive members"),
+            ("transport", "Download failed for receipt image-published-control-api"),
+        ]:
+            metadata = copy.deepcopy(expected_metadata)
+            archives = expected_archives.copy()
+            if failure == "missing":
+                metadata.pop()
+            elif failure == "duplicate":
+                metadata.append(metadata[0])
+            elif failure == "expired":
+                metadata[1]["expired"] = True
+            elif failure == "digest":
+                metadata[1]["digest"] = images.sha256(b"other archive")
+            elif failure == "member":
+                archives[1] = archive("wrong.json", b"{}")
+                metadata[1]["digest"] = images.sha256(archives[1])
+            elif failure == "transport":
+                archives[1] = subprocess.CalledProcessError(1, "gh")
+
+            pages = [{"artifacts": [{"name": "unrelated"}, *metadata[:1]]}, {"artifacts": metadata[1:]}]
+            responses = [json.dumps(pages).encode(), *archives]
+            with (self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory,
+                  patch.object(images, "catalog", return_value=[{"image": name} for name in names]),
+                  patch.object(images.subprocess, "check_output", side_effect=responses) as gh,
+                  redirect_stdout(io.StringIO())):
+                records = Path(directory) / "records"
+                if message:
+                    with self.assertRaisesRegex(ValueError, message):
+                        images.download_published_receipts(records, "123")
+                    self.assertFalse(records.exists())
+                else:
+                    images.download_published_receipts(records, "123")
+                    self.assertEqual({path.name: path.read_bytes() for path in records.iterdir()}, files)
+                self.assertEqual(gh.call_args_list[0], mock.call(list_command, timeout=10))
+                expected_ids = {
+                    "missing": [],
+                    "duplicate": [],
+                    "expired": [1],
+                }.get(failure, [1, 2])
+                self.assertEqual(gh.call_args_list[1:], [
+                    mock.call(["gh", "api", f"{api}/artifacts/{artifact_id}/zip"],
+                              stderr=subprocess.DEVNULL, timeout=10)
+                    for artifact_id in expected_ids
+                ])
 
     def test_manifest_requires_complete_verified_uniform_source_receipts(self):
         records = [{"image": r["image"], "commit": "a" * 40, "tree": "b" * 40,
