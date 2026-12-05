@@ -2163,7 +2163,7 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
   assert.match(job.if, /needs\.changes\.outputs\.keycloak-identity != 'false'/u);
   assert.equal(jobs.changes.outputs["keycloak-identity"], "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.keycloak-identity == 'true') && 'true' || steps.keycloak-identity.outputs.needed }}");
   const run = job.steps.find(step => runsFile(step.run ?? "", "tests/hosted-keycloak-identity.mjs"));
-  assert.match(run.run, /docker build --file Dockerfile\.foundation-keycloak/u);
+  assert.match(run.run, /^docker buildx build --load --file Dockerfile\.foundation-keycloak /u);
   assert(!job.steps.some(step => step.uses?.startsWith("actions/upload-artifact@")));
   const gate = jobs["ci-gate"];
   assert(gate.needs.includes("keycloak-identity"));

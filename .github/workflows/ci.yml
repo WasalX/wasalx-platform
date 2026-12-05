@@ -1291,11 +1291,18 @@ jobs:
       - *integration-node
       - *integration-pnpm
       - *install-ci-chromium
+      - uses: ./.github/actions/ci-buildx
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.26.3
+          buildkitd-config: .github/buildkit.toml
+          cache-binary: false
+          cleanup: false
       - name: Build the pinned Keycloak image and run the isolated identity cases
         env:
           KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          docker build --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
+          docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
@@ -1386,6 +1393,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: image=moby/buildkit:v0.26.3
+          buildkitd-config: .github/buildkit.toml
           cache-binary: false
           # The runner is verified as disposable before this builder is created.
           cleanup: false
