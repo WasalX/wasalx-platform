@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 from threading import Event
 import textwrap
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -431,6 +432,37 @@ jobs:
         publish = workflow.split("        image:\n", 1)[1].split("    steps:\n", 1)[0]
         catalog = [row["image"] for row in images.matrix()["include"]]
         self.assertEqual(re.findall(r"(?m)^          - ([a-z-]+)$", publish), catalog)
+
+    def test_hosted_builds_use_the_chainguard_mirror_before_building(self):
+        config = ".github/buildkit.toml"
+        workflows = {
+            "ci.yml": {
+                "images": "Build and inspect without publication",
+                "pr-images": "Build and inspect without publication",
+                "pr-images-second": "Build and inspect without publication",
+                "keycloak-identity": "Build the pinned Keycloak image and run the isolated identity cases",
+            },
+            "branch-image.yml": {
+                "publish": "Build without cache imports, export layers and inspect",
+            },
+        }
+        for filename, builds in workflows.items():
+            jobs = mirrors.load_compose((ROOT / ".github/workflows" / filename).read_bytes())["jobs"]
+            for job, build_name in builds.items():
+                with self.subTest(workflow=filename, job=job):
+                    steps = jobs[job]["steps"]
+                    build = next(step for step in steps if step.get("name") == build_name)
+                    configs = [
+                        step["with"].get("buildkitd-config")
+                        for step in steps[:steps.index(build)]
+                        if step.get("uses", "").startswith("docker/setup-buildx-action@")
+                    ]
+                    self.assertEqual(configs, [config], "BuildKit must load the shared registry mirror")
+                    if job == "keycloak-identity":
+                        self.assertIn("docker buildx build --load", build["run"])
+        with (ROOT / config).open("rb") as handle:
+            registry = tomllib.load(handle)["registry"]
+        self.assertEqual(registry, {"cgr.dev": {"mirrors": ["public.ecr.aws"]}})
 
     def test_keycloak_retries_only_temporary_apk_fetch_errors(self):
         helper = ROOT / "infra/docker/full/keycloak/apk-add-with-retry.sh"
