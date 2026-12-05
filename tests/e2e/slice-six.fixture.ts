@@ -253,15 +253,24 @@ export function registerSliceSixJourneys(
       await expect(
         list.getByText(groups[0]!.name, { exact: true }),
       ).toBeVisible();
+      const connectionFilter = page.getByRole("combobox", {
+        name: t("tenant.group.filterByConnection"),
+        exact: true,
+      });
+      // Reproduce the staged SSR copy that can outlive the live Groups view.
+      await connectionFilter.evaluate((select) => {
+        const staged = document.createElement("div");
+        staged.hidden = true;
+        staged.appendChild(select.closest("label")!.cloneNode(true));
+        document.body.appendChild(staged);
+      });
       const filtered = page.waitForResponse(
         (result) =>
           new URL(result.url()).pathname === "/api/groups" &&
           new URL(result.url()).searchParams.get("connection") ===
             target.connection_id,
       );
-      await page
-        .getByLabel(t("tenant.group.filterByConnection"))
-        .selectOption(target.connection_id);
+      await connectionFilter.selectOption(target.connection_id);
       expect(await (await filtered).json()).toEqual(
         groups.filter((group) => group.connection_id === target.connection_id),
       );
@@ -278,9 +287,7 @@ export function registerSliceSixJourneys(
         list.getByText(t("tenant.group.empty.noMatchTitle")),
       ).toBeVisible();
       await search.clear();
-      await page
-        .getByLabel(t("tenant.group.filterByConnection"))
-        .selectOption("all");
+      await connectionFilter.selectOption("all");
       await expect(
         list.getByText(groups[0]!.name, { exact: true }),
       ).toBeVisible();

@@ -2183,6 +2183,15 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
   assert.equal(gate.steps[0].env.KEYCLOAK_IDENTITY_NEEDED, "${{ needs.changes.outputs.keycloak-identity }}");
 });
 
+test("Foundation Keycloak compiles the mail fence offline with a digest-pinned JDK", async () => {
+  const recipe = await read("Dockerfile.foundation-keycloak");
+  const builder = recipe.split(/^FROM /mu).find(stage => stage.split("\n")[0].endsWith(" AS mail-fence"));
+  assert.match(builder, /^\S+:21\.[^\s@]+-jdk-alpine@sha256:[a-f0-9]{64} AS mail-fence$/mu);
+  assert.deepEqual(builder.match(/^RUN.*$/gmu)?.map(command => command.split(" ").slice(0, 2)), [
+    ["RUN", "--network=none"],
+  ]);
+});
+
 test("Hosted Keycloak cleanup verifies the prebuilt tag and attempts other resources after a failure", async () => {
   const image = "wasalx/ci-keycloak:1-1";
   const container = "wasalx-ci-keycloak-1-1";
@@ -2988,9 +2997,46 @@ function runGate(script, env) {
   });
 }
 
+test("the delivery tiers table accounts for every job in its workflows", async () => {
+  const delivery = await read("DELIVERY.md");
+  const tiers = delivery.split("\n### CI/CD tiers\n")[1]?.split("\n### ")[0];
+  assert(tiers, "Missing CI/CD tiers section");
+  const workflowPaths = new Map();
+  const documentedJobs = new Map();
+  const rows = tiers.split("\n").filter(line => line.startsWith("| ")).slice(2);
+  for (const row of rows) {
+    const entry = row.match(/^\| (.+?) \| `([\w-]+)` \| [1-3](?:, [1-3])* \| .+ \|$/u);
+    assert(entry, `Invalid CI/CD tiers row: ${row}`);
+    const [, workflow, job] = entry;
+    const link = workflow.match(/^\[(.+?)\]\((\.github\/workflows\/[\w-]+\.yml)\)$/u);
+    if (link) {
+      const [, label, path] = link;
+      assert(!workflowPaths.has(label) && !documentedJobs.has(path), `Duplicate workflow: ${workflow}`);
+      workflowPaths.set(label, path);
+      documentedJobs.set(path, []);
+    }
+    const path = link?.[2] ?? workflowPaths.get(workflow);
+    assert(path, `Missing workflow link for ${workflow}`);
+    documentedJobs.get(path).push(job);
+  }
+  assert(documentedJobs.has(".github/workflows/ci.yml"), "Missing main CI workflow rows");
+  for (const [path, documented] of documentedJobs) {
+    const { jobs } = parse(await read(path));
+    assert.deepEqual(documented.sort(), Object.keys(jobs).sort(), path);
+  }
+});
+
 test("CI gate requires each event's jobs and rejects unplanned skips, failures, and cancellations", async t => {
   const { jobs, on } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(on.schedule, [{ cron: "43 */6 * * *" }, { cron: "43 23 * * *" }]);
+  const delivery = await read("DELIVERY.md");
+  const scheduled = [...delivery.matchAll(/^The (?:\[six-hour Tier 3 schedule\]\([^)]*\)|nightly source schedule) \(`([^`]+)`\)/gmu)];
+  assert.deepEqual(scheduled.map(([, cron]) => cron), on.schedule.map(({ cron }) => cron));
+  const bothSchedules = "both [main CI schedules](#cicd-tiers)";
+  for (const job of ["[Docker stack smoke preflight]", "[`dev-install-dryrun`]"]) {
+    const description = delivery.split("\n").find(line => line.startsWith("- ") && line.includes(job));
+    assert(description?.includes(bothSchedules), `${job} must document both main CI schedules`);
+  }
   const { "ci-gate": gate, checks } = jobs;
   const [{ run, env }] = gate.steps;
   const lint = checks.steps.find(step => step.name === "Lint");
@@ -3377,7 +3423,7 @@ test("every main push runs the Tier 2 build, HTTP integration, and typecheck", a
   assert.deepEqual(privacy.on.push, { "branches-ignore": ["gh-readonly-queue/**"] });
 });
 
-test("main pushes gate publication and scheduled maintenance seeds caches and reports coverage", async () => {
+test("main pushes gate publication and report UI coverage while maintenance seeds caches and reports unit coverage", async () => {
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
@@ -3389,9 +3435,15 @@ test("main pushes gate publication and scheduled maintenance seeds caches and re
   const mainMaintenance = mainPush.replace("github.event_name == 'push'",
     "(github.event.schedule == '43 */6 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))");
   const maintenanceJobs = Object.keys(jobs).filter(id => jobs[id].if === mainMaintenance);
-  assert.deepEqual(maintenanceJobs.sort(), ["seed-caches", "seed-zammad-cache", "test-coverage"]);
+  assert.deepEqual(maintenanceJobs.sort(), ["seed-caches", "seed-zammad-cache"]);
   const coverage = jobs["test-coverage"];
-  assert.equal(coverage.if, mainMaintenance);
+  assert.equal(coverage.if, mainMaintenance.replace("(github.event.schedule",
+    "(github.event_name == 'push' || github.event.schedule"));
+  const coverageSteps = coverage.steps.slice(3);
+  assert.equal(coverageSteps.length, 7);
+  assert.match(coverageSteps[0].run, /node scripts\/ui-coverage\.mjs/u);
+  assert(coverageSteps.slice(0, 2).every(step => step.if === "github.event_name == 'push'"));
+  assert(coverageSteps.slice(2).every(step => step.if === "github.event_name != 'push'"));
   assert(!jobs["ci-gate"].needs.includes("test-coverage"));
   assert(!jobs.publish.needs?.includes("test-coverage"));
   assert.deepEqual(coverage.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"))
@@ -3418,7 +3470,7 @@ test("main pushes gate publication and scheduled maintenance seeds caches and re
     "pr-installer-portal": "needs.changes.outputs.installer-portal == 'true'",
   };
   for (const [id, job] of Object.entries(jobs)) {
-    if (pushJobs.includes(id) || maintenanceJobs.includes(id) || id === "ci-gate") continue;
+    if (pushJobs.includes(id) || maintenanceJobs.includes(id) || ["ci-gate", "test-coverage"].includes(id)) continue;
     assert.doesNotMatch(job.if, /github\.event_name == 'push'/u, id);
     if (job.if.includes("github.event_name == 'workflow_dispatch'") || job.if.includes("github.event_name != 'push'")) {
       assert(job.if.includes("maintenance_only"), id);
