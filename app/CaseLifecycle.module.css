@@ -112,6 +112,7 @@
 .state i {
   width: 6px;
   height: 6px;
+  flex: none;
   border-radius: 50%;
   background: currentColor;
 }

@@ -51,7 +51,8 @@
   }
 }
 
-.wx-button:disabled {
+.wx-button:disabled,
+.wx-button[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.56;
 }
@@ -88,6 +89,7 @@
 .wx-spinner {
   width: var(--wx-space-3);
   height: var(--wx-space-3);
+  flex: none;
   border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
   border-top-color: currentColor;
   border-radius: 50%;
@@ -110,6 +112,7 @@
 .wx-status::before {
   width: var(--wx-space-2);
   height: var(--wx-space-2);
+  flex: none;
   border-radius: 50%;
   background: currentColor;
   content: "";
@@ -142,6 +145,7 @@
   display: grid;
   width: var(--wx-icon-size);
   height: var(--wx-icon-size);
+  flex: none;
   place-items: center;
   border-radius: 50%;
   background: var(--wx-color-surface-selected);
