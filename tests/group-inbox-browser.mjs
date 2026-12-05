@@ -1,8 +1,8 @@
 // Component UI proof with synthetic requests/devices only. No provider or backend acceptance.
+import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
-import AxeBuilder from "@axe-core/playwright";
 import { languageTag } from "../lib/i18n/locales.ts";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
@@ -266,7 +266,7 @@ try {
     state.failUploadAt = state.uploadAttempts + 3;
     await expect(page.locator("#wx-group-files")).toBeHidden();
     await expect(button("attachments.choose")).toHaveAccessibleDescription(t("attachments.none"));
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.keyboard.press("Space")]);
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), pressWhenReady(attachmentButton, "Space", { alreadyFocused: true })]);
     assert.equal(chooser.isMultiple(), true);
     await chooser.setFiles([
       { name: "kept.txt", mimeType: "text/plain", buffer: Buffer.from("keep") },
@@ -644,7 +644,7 @@ try {
           : Math.abs(item.middle - items[0].middle) <= 1 && (!index || (rtl ? item.right <= items[index - 1].left : item.left >= items[index - 1].right)),
         `${locale}:${theme}:${name}: message action ${index} breaks the card actions layout: ${JSON.stringify({ rowWidth, items })}`));
         await page.screenshot({ path: `${output}/group-${locale}-${theme}-${name}.png`, fullPage: true });
-        const accessibility = await new AxeBuilder({ page }).include(".wx-group").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+        const accessibility = await (await axeOnReady(page, ".wx-group")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
         assert.deepEqual(accessibility.violations.map(item => ({ id: item.id, impact: item.impact })), [], `${locale}:${theme}:${name}: axe`);
       }
     }

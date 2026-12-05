@@ -1,8 +1,10 @@
-import AxeBuilder from "@axe-core/playwright";
+import { axeOnReady } from "./browser-readiness.mjs";
 import { expect, type Page } from "@playwright/test";
 
 export async function expectAxeClean(page: Page) {
-  const result = await new AxeBuilder({ page })
+  const result = await (
+    await axeOnReady(page)
+  )
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
   expect(

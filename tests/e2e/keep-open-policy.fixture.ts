@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
@@ -254,7 +254,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
       expect(control.right, control.id).toBeLessThanOrEqual(391);
     }
   }
-  expect((await new AxeBuilder({ page }).include("fieldset.bot-flow-settings:has(#bot-welcome-mode)").include("fieldset.bot-flow-settings:has(#bot-entry-help)").include("#bot-node-handoff").analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, "fieldset.bot-flow-settings:has(#bot-welcome-mode)", "fieldset.bot-flow-settings:has(#bot-entry-help)", "#bot-node-handoff")).analyze()).violations).toEqual([]);
   await policy.scrollIntoViewIfNeeded();
   const geometry = await policy.evaluate(element => ({
     viewport: { width: innerWidth, height: innerHeight, coarse: matchMedia("(any-pointer: coarse)").matches },
@@ -275,7 +275,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
       expect(control.right, control.id).toBeLessThanOrEqual(391);
     }
   }
-  expect((await new AxeBuilder({ page }).include("fieldset.bot-flow-settings:has(#bot-keep-open-mode)").analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, "fieldset.bot-flow-settings:has(#bot-keep-open-mode)")).analyze()).violations).toEqual([]);
   await pause.fill("120");
   const enabled = await save();
   expect(enabled.keepOpenPolicy).toEqual({ humanReplyPauseMinutes: 120, mainMenu: true, customerResolution: true });

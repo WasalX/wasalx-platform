@@ -1,3 +1,4 @@
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   expect,
   test,
@@ -24,7 +25,7 @@ const now = "2026-11-28T12:00:00.000Z";
 // An info mark beside wrapping text stays a circle; a flex row must not squash it.
 async function expectRoundMark(mark: Locator) {
   await expect(mark).toBeVisible();
-  const box = (await mark.boundingBox())!;
+  const box = (await readyBoundingBox(mark))!;
   expect(box.width).toBeCloseTo(box.height, 0);
 }
 const member = {
@@ -321,7 +322,7 @@ export function registerTeamActionJourneys(
           supportRow.locator(".status"),
           supportRow.getByRole("button", { name: t("tenant.support.actions.review"), exact: true }),
         ]) {
-          const box = await target.boundingBox();
+          const box = await readyBoundingBox(target);
           expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
         }
         await expectRoundMark(page.locator(".support-origin-note > span"));
@@ -442,11 +443,14 @@ export function registerTeamActionJourneys(
       expect(fieldsetBorders.length).toBeGreaterThan(1);
       expect(fieldsetBorders).toEqual(fieldsetBorders.map(() => "0px"));
       // The Invitations and Support teams panels keep the 16 px section gap.
-      const invitationsBox = await page
-        .locator("section.panel")
-        .filter({ has: page.getByRole("heading", { name: t("tenant.team.invitations.title"), exact: true }) })
-        .boundingBox();
-      const supportTeamsBox = await supportTeams.boundingBox();
+      const invitations = page.locator("section.panel").filter({
+        has: page.getByRole("heading", {
+          name: t("tenant.team.invitations.title"),
+          exact: true,
+        }),
+      });
+      const invitationsBox = await readyBoundingBox(invitations);
+      const supportTeamsBox = await readyBoundingBox(supportTeams);
       expect(
         Math.round((supportTeamsBox?.y ?? 0) - ((invitationsBox?.y ?? 0) + (invitationsBox?.height ?? 0))),
       ).toBe(16);
@@ -487,7 +491,7 @@ export function registerTeamActionJourneys(
           memberRow(page).locator("td").nth(2),
           memberRow(page).getByRole("button", { name: t("tenant.team.actions.manage"), exact: true }),
         ]) {
-          const box = await target.boundingBox();
+          const box = await readyBoundingBox(target);
           expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
         }
       }
@@ -546,7 +550,7 @@ export function registerTeamActionJourneys(
       // Issue 1037: the dialog stays within the 520 px Dialog width, its fields keep the control height,
       // and "Display name (optional)" reads as one label on one line.
       const inviteSurface = invite.locator(".modal");
-      expect((await inviteSurface.boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(520);
+      expect((await readyBoundingBox(inviteSurface))?.width ?? Infinity).toBeLessThanOrEqual(520);
       await expectControlHeights(inviteSurface);
       expect(t("tenant.team.optional")).toMatch(/^\(.+\)$/u);
       await expect(

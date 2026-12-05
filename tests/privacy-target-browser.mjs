@@ -1,8 +1,8 @@
 // Synthetic browser proof only; native lookup policy and privacy execution require their own application-stack evidence.
+import { axeOnReady } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
-import AxeBuilder from "@axe-core/playwright";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
@@ -84,7 +84,7 @@ try {
       await confirm();
       await email.focus(); await page.keyboard.press("Tab");
       assert.equal(await dialog.evaluate(node => node.contains(document.activeElement)), true);
-      const axe = await new AxeBuilder({ page }).include("dialog").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+      const axe = await (await axeOnReady(page, "dialog")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
       assert.deepEqual(axe.violations.map(row => ({ id: row.id, nodes: row.nodes.map(node => node.target) })), []);
       assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
       if (locale === "ar") assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[dir="rtl"] *:not(code)')].filter(node => !["normal", "0px"].includes(getComputedStyle(node).letterSpacing)).map(node => node.className)), []);

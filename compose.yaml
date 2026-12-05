@@ -126,7 +126,9 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    tmpfs: [/tmp]
+    tmpfs:
+      - /tmp
+      - /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=1m
     networks: [core]
     restart: "no"
 

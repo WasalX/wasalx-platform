@@ -1,5 +1,5 @@
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
-import AxeBuilder from "@axe-core/playwright";
 import {expect,test} from "@playwright/test";
 import {englishTenantMessages} from "../../lib/i18n/messages/en/tenant";
 import {arabicTenantMessages} from "../../lib/i18n/messages/ar/tenant";
@@ -63,7 +63,7 @@ test("Meta payment diagnostics preserve access boundaries and show only observed
  }else{
   expectFailure(alpha,501);
   const unavailable=page.waitForResponse(response=>response.url().endsWith('/meta/billing-diagnostic')&&response.request().method()==='POST');
-  await check.focus();await page.keyboard.press('Enter');expect((await unavailable).status(),'Fixture mode never admits diagnostic provider work').toBe(501);
+  await pressWhenReady(check, 'Enter');expect((await unavailable).status(),'Fixture mode never admits diagnostic provider work').toBe(501);
   await expect(section.getByRole('alert')).toContainText(t('common.errors.unavailable'));
   fixturePhase=false;await page.reload();await expect(check).toBeEnabled();
   await check.click();
@@ -100,8 +100,8 @@ test("Meta payment diagnostics preserve access boundaries and show only observed
   expect(posts.at(-1)?.id).toBe(beta);expect(posts.at(-1)?.key).not.toBe(posts.at(-2)?.key);
   for(const post of posts){expect(post.body).toEqual({});expect(post.key).toBeTruthy();}
  }
- const bounds=await section.boundingBox();expect(bounds).not.toBeNull();expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
- const axe=await new AxeBuilder({page}).include('section[aria-labelledby="meta-payment-title"]').analyze();expect(axe.violations).toEqual([]);
+ const bounds=await readyBoundingBox(section);expect(bounds).not.toBeNull();expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+ const axe=await (await axeOnReady(page, 'section[aria-labelledby="meta-payment-title"]')).analyze();expect(axe.violations).toEqual([]);
  await testInfo.attach('meta-payment-diagnostic',{body:await section.screenshot(),contentType:'image/png'});
  expect(problems).toEqual([]);
  expect(expectedFailures).toEqual([]);

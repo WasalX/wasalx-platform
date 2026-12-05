@@ -193,6 +193,7 @@ jobs:
             app/AttachmentFilePicker.tsx app/Inbox.tsx app/TicketInbox.tsx app/GroupInbox.tsx app/api/inbox/attachment/ lib/i18n/ \
             tests/zammad-image-browser-compat.test.mjs tests/meta-routing-fixture.mjs ':(glob)tests/**/*.rb' \
             tests/fixtures/native-compat-cleanup.mjs tests/fixtures/zammad-ticket-template-fixture.mjs \
+            tests/helpers/browser-readiness.mjs \
             tests/helpers/meta-simulation-fixture.mjs tests/helpers/operator-input-fixtures.mjs \
             services/control-api/ services/connector-worker/ packages/ lib/domain.ts lib/literal-matcher.ts \
             scripts/build-services.mjs tsconfig.json ':(glob)services/*/tsconfig*.json' .gitattributes \
@@ -912,6 +913,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      packages: read
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'pull_request' && 1 || github.event_name == 'schedule' && 1 || 4 }}
@@ -919,7 +921,10 @@ jobs:
         shard: [1, 2, 3, 4]
     services:
       postgres:
-        image: &integration-postgres-image postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
+        image: ghcr.io/wasalx/ci-postgres@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: wasalx-ci-admin
@@ -1056,7 +1061,7 @@ jobs:
       - *install-ci-chromium
       - name: Prepare browser fixtures
         env:
-          POSTGRES_IMAGE: *integration-postgres-image
+          POSTGRES_IMAGE: postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
         run: |
           docker pull "$POSTGRES_IMAGE"
           for attempt in 1 2 3; do

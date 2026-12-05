@@ -1,8 +1,8 @@
 // Exploratory owner UI using synthetic identity receipts. No native/provider acceptance.
+import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
-import AxeBuilder from "@axe-core/playwright";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
@@ -53,7 +53,7 @@ async function captureReview(page, dialog, locale, state, disabled = false, them
       return {errors,checks:box.querySelectorAll('input[type="checkbox"]').length};
     }, disabled);
     assert.ok(result.checks>0);assert.deepEqual(result.errors,[],`${locale}/${captureState}/${size}: open service dialog coherence`);
-    if(!disabled){const audit=await new AxeBuilder({page}).include("dialog[open]").withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze();assert.deepEqual(audit.violations,[],`${locale}/${captureState}/${size}: open dialog accessibility`);}
+    if(!disabled){const audit=await (await axeOnReady(page, "dialog[open]")).withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze();assert.deepEqual(audit.violations,[],`${locale}/${captureState}/${size}: open dialog accessibility`);}
   }
   if (theme) {
     await page.setViewportSize({ width: 390, height: 220 });
@@ -130,7 +130,7 @@ try {
       const prepare = button("serviceAccess.prepare");
       const cancel = dialog.getByRole("button", { name: t("tenant.team.actions.cancel"), exact: true });
       await open("dark");
-      await prepare.focus(); await page.keyboard.press("Enter");
+      await pressWhenReady(prepare, "Enter");
       await expect(cancel).toBeFocused();
       await dialog.getByRole("checkbox", { name: t("serviceAccess.confirm"), exact: true }).check();
       await captureReview(page, dialog, locale, "consent-checked", false, "dark");
@@ -145,7 +145,7 @@ try {
         for(const action of await page.locator(".settings-actions > button").all())assert.equal(await action.evaluate(button=>{const a=button.getBoundingClientRect(),b=button.parentElement.getBoundingClientRect();return a.left>=b.left-1&&a.right<=b.right+1;}),true);
       }
       await page.setViewportSize({width:1440,height:1000});
-      await prepare.focus(); await page.keyboard.press("Enter"); await expect(cancel).toBeFocused(); await expect(dialog.getByRole("button", { name: t("serviceAccess.apply"), exact: true })).toBeDisabled();
+      await pressWhenReady(prepare, "Enter"); await expect(cancel).toBeFocused(); await expect(dialog.getByRole("button", { name: t("serviceAccess.apply"), exact: true })).toBeDisabled();
       await captureReview(page, dialog, locale, "consent-unchecked");
       await dialog.getByRole("checkbox", { name: t("serviceAccess.confirm"), exact: true }).check();
       await captureReview(page, dialog, locale, "consent-checked", false, "light");
@@ -236,7 +236,7 @@ try {
         await expect(page.getByText(t("serviceAccess.teamUnavailable"), { exact: true })).toBeVisible();
         await expect(page.locator(".settings-summary")).toHaveCount(0);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
-        const audit = await new AxeBuilder({ page }).include("main").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze(); assert.deepEqual(audit.violations, []);
+        const audit = await (await axeOnReady(page, "main")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze(); assert.deepEqual(audit.violations, []);
         await button("common.actions.refresh").focus(); await page.keyboard.press("Tab"); assert.equal(await page.evaluate(() => document.activeElement.matches(":focus-visible")), true);
       }
       denied = true; await reload(); await expect(button("serviceAccess.reviewGrant")).toHaveCount(0); assert.ok(!(await page.locator("body").innerText()).includes("SYNTHETIC_PRIVATE_ERROR"));
