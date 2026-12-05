@@ -1406,9 +1406,11 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         uploads = []
         pending = None
         locations = iter((
-            ("?upload_id=first&state=keep%2Boriginal", "/v2/wasalx/ci-postgres/blobs/uploads/"),
-            ("https://ghcr.io:443/upload/second/?state=keep%2Boriginal", "/upload/second/"),
-            ("third?state=keep%2Boriginal", "/v2/wasalx/ci-postgres/blobs/uploads/third"),
+            ("https://ghcr.io/v2/wasalx/ci-postgres/blobs/upload/first?state=keep%2Boriginal",
+             "/v2/wasalx/ci-postgres/blobs/upload/first"),
+            ("?upload_id=second&state=keep%2Boriginal", "/v2/wasalx/ci-postgres/blobs/uploads/"),
+            ("https://ghcr.io:443/v2/wasalx/ci-postgres/blobs/uploads/third/?state=keep%2Boriginal",
+             "/v2/wasalx/ci-postgres/blobs/uploads/third/"),
         ))
         count = {"post": 0, "put": 0, "read-back": 0}
 
@@ -1473,12 +1475,12 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 return mirror_response(202, Location=location)
             self.assertEqual(method, "PUT")
             self.assertEqual(url.path, pending)
-            if pending == "/upload/second/":
+            if pending.endswith("/third/"):
                 self.assertEqual(url.netloc, "ghcr.io:443")
             query = parse_qs(url.query)
             self.assertIn("state=keep%2Boriginal&digest=", url.query)
             if pending.endswith("/uploads/"):
-                self.assertEqual(query["upload_id"], ["first"])
+                self.assertEqual(query["upload_id"], ["second"])
             selected = query["digest"][0]
             self.assertEqual(request.data.read(), blobs[selected])
             self.assertEqual(int(request.get_header("Content-length")), len(blobs[selected]))
@@ -1516,6 +1518,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             "",
             "http://ghcr.io/upload/session",
             "https://ghcr.io:444/upload/session",
+            "https://ghcr.io/upload/session#fixture-secret",
+            "https://fixture-user@ghcr.io/upload/session",
             "https://ghcr.io@other.example.test/upload/session",
             "https://other.example.test/upload/session?state=fixture-secret",
             "https://[invalid/upload/session",
