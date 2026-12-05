@@ -14,12 +14,14 @@ import { startTicketTemplateFixture } from "./fixtures/zammad-ticket-template-fi
 
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { prepareMailboxFixture } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
+import { fixtureImage } from "./support/ci-fixture-image.mjs";
 
 import { axeOnReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
 import { chromium, expect } from "@playwright/test";
 
 const compatibilityPart = process.env.WASALX_ZAMMAD_COMPATIBILITY_PART ?? "all";
 assert(["all", "browser", "native", "upgrade"].includes(compatibilityPart), "Invalid Zammad compatibility part");
+const mailboxImage = fixtureImage("WASALX_CI_MAILBOX_IMAGE");
 const image = process.env.WASALX_ZAMMAD_TEST_IMAGE;
 const imagePattern = /^[a-z0-9][a-z0-9._/:@-]{1,255}$/iu;
 if (!image || !imagePattern.test(image)) throw new Error("WASALX_ZAMMAD_TEST_IMAGE is required");
@@ -885,7 +887,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     });
     const predecessorPackagePath = join(directory, predecessorArtifact.path.split("/").at(-1));
     const rollbackPackagePath = join(directory, rollbackArtifact.path.split("/").at(-1));
-    const mailboxFixture = await prepareMailboxFixture(directory);
+    const mailboxFixture = await prepareMailboxFixture(directory, { image: mailboxImage });
     const composeDocument = parseYaml(compose(fixtureAddress.port, fixtureEndpointAddress.gateway, predecessorPackagePath, rollbackPackagePath), { merge: true });
     if (!runnerContainer) composeDocument.services["zammad-postgresql"].ports = ["127.0.0.1::5432"];
     composeDocument.services["mailbox-tls-fixture"] = mailboxFixture.service;

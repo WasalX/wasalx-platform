@@ -21,6 +21,7 @@ import { adminCaptureTitle, journeyCapturePaths } from "./e2e/journey-captures.m
 import { operatorAssertionMessage, operatorCaseProgress } from "./support/operator-case-progress.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
+import { fixtureImage } from "./support/ci-fixture-image.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const read = file => readFile(join(repository, file), "utf8");
@@ -1104,7 +1105,7 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   assert.match(job.if, /\(github\.event_name == 'push' && github\.ref_type == 'tag'\)/u);
   assert.match(job.if, /github\.event_name == 'workflow_dispatch'/u);
   assert.deepEqual(permissions, { contents: "read" });
-  assert.deepEqual(job.permissions, { contents: "read", actions: "read" });
+  assert.deepEqual(job.permissions, { contents: "read", actions: "read", packages: "read" });
   assert.equal(job["runs-on"], "ubuntu-24.04");
   const actions = job.steps.filter(step => step.uses);
   const { runs } = parse(await read(cosignAction + "/action.yml"));
@@ -1633,6 +1634,99 @@ ${step.run}`, { BASE: base, DIFF: diff, VERIFY: verify, SHA: sha });
   assert.doesNotMatch(delivery, /manual \[image mirror workflow\]/u);
   const dependabot = await read(".github/dependabot.yml");
   assert.doesNotMatch(dependabot, /manual ghcr\.io\/wasalx mirror dispatch/u);
+});
+
+test("hosted fixture images reach every consumer through the workflow environment", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const { jobs: zammad } = parse(await read(".github/workflows/zammad-compatibility.yml"));
+  const portalExport = 'printf \'WASALX_CI_POSTGRES_IMAGE=%s\\nWASALX_CI_REDIS_IMAGE=%s\\n\' "$postgres" "$redis" >> "$GITHUB_ENV"';
+  const mailboxExport = 'echo "WASALX_CI_MAILBOX_IMAGE=$mailbox_image" >> "$GITHUB_ENV"';
+  for (const [job, run, exportLine] of [
+    [jobs["portal-integration"], "tests/multitenant-e2e.test.mjs", portalExport],
+    [jobs["portal-integration"], "tests/platform-invitation-e2e.test.mjs", portalExport],
+    [jobs["platform-operator-e2e"], "tests/hosted-platform-operator.mjs", portalExport],
+    [zammad.compatibility, "pnpm run zammad:compat:browser", mailboxExport],
+  ]) {
+    const exportAt = job.steps.findIndex(step => step.run?.split("\n").includes(exportLine));
+    const runAt = job.steps.findIndex(step => step.run?.includes(run));
+    assert.ok(exportAt >= 0 && exportAt < runAt, run + " must receive the mirrored images before starting");
+  }
+
+  for (const path of ["tests/multitenant-e2e.test.mjs", "tests/support/signed-platform-fixture.mjs"]) {
+    const source = await read(path);
+    assert.match(source, /const postgresImage = fixtureImage\("WASALX_CI_POSTGRES_IMAGE", /u, path);
+    assert.match(source, /const redisImage = fixtureImage\("WASALX_CI_REDIS_IMAGE", /u, path);
+  }
+  const mailbox = await read("tests/zammad-image-browser-compat.test.mjs");
+  assert.match(mailbox, /const mailboxImage = fixtureImage\("WASALX_CI_MAILBOX_IMAGE"\);/u);
+  assert.match(mailbox, /prepareMailboxFixture\(directory, \{ image: mailboxImage \}\)/u);
+
+  for (const name of ["WASALX_CI_POSTGRES_IMAGE", "WASALX_CI_REDIS_IMAGE", "WASALX_CI_MAILBOX_IMAGE"]) {
+    for (const hosted of [{ GITHUB_ACTIONS: "true" }, { CI: "true" }]) {
+      assert.throws(() => fixtureImage(name, "local", hosted), { message: name + " is required in CI" });
+      assert.throws(() => fixtureImage(name, "local", { ...hosted, [name]: "" }), { message: name + " is required in CI" });
+      assert.equal(fixtureImage(name, "local", { ...hosted, [name]: "mirror" }), "mirror");
+    }
+    assert.equal(fixtureImage(name, "local", {}), "local");
+  }
+});
+
+test("hosted fixture consumers authenticate to private GHCR packages before pulling", async () => {
+  const directory = ".github/workflows";
+  const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  const workflows = await Promise.all(files.map(async file => [file, parse(await read(join(directory, file)))]));
+
+  const nightly = "scripts/release/installer-nightly.sh";
+  const keycloak = "scripts/release/test-foundation-keycloak.sh";
+  const isNightlyRun = script => commands(script).includes("bash " + nightly);
+  const usesFixture = script => /\binstaller-mirror-images\.py\s+fixture\s/u.test(script)
+    || runsFile(script, keycloak) || isNightlyRun(script);
+  const fixtureWorkflows = new Set();
+  const consumers = [];
+  const token = "${{ github.token }}";
+
+  for (const [file, { jobs }] of workflows) {
+    for (const [id, job] of Object.entries(jobs)) {
+      for (const [index, step] of (job.steps ?? []).entries()) {
+        const script = step.run ?? "";
+        if (!usesFixture(script)) continue;
+
+        const name = file + ":" + id;
+        consumers.push(name);
+        fixtureWorkflows.add("./" + directory + "/" + file);
+        assert.equal(job.permissions?.packages, "read", name);
+        const login = job.steps.slice(0, index).find(candidate =>
+          /^docker\/login-action@[a-f0-9]{40}$/u.test(candidate.uses ?? "")
+          && candidate.with?.registry === "ghcr.io");
+        assert.ok(login, name + " needs pinned GHCR login before the first fixture pull");
+        assert.equal(login.with.username, "${{ github.actor }}", name);
+        assert.equal(login.with.password, token, name);
+        assert.ok(login.if === undefined || login.if === step.if, name + " login must run with fixture pull");
+        assert.equal(login["continue-on-error"], undefined, name);
+
+        if (isNightlyRun(script)) {
+          const config = "${{ runner.temp }}/nightly-fixture-docker";
+          assert.equal(login.env?.DOCKER_CONFIG, config, name);
+          assert.equal(step.env?.DOCKER_CONFIG, config, name);
+          assert.equal(step.env.GHCR_FIXTURE_TOKEN, undefined, name);
+          const rehearsal = await read(nightly);
+          assert.match(rehearsal, /fixture nightly-registry --pull\)[^]*export DOCKER_CONFIG="\$work\/docker"[^]*phase registry-stage/u, name);
+          assert.match(rehearsal, /^stage_registry\(\) \{[\s\S]*?docker image inspect "\$registry_image" >\/dev\/null/mu, name);
+          assert.doesNotMatch(rehearsal, /\bdocker\s+login\b/u, name);
+        }
+      }
+    }
+  }
+
+  for (const name of ["ci.yml:images", "ci.yml:pr-images", "ci.yml:pr-images-second", "ci.yml:portal-integration", "ci.yml:platform-operator-e2e",
+    "nightly-install.yml:nightly-install", "zammad-compatibility.yml:compatibility", "zammad-compatibility.yml:database-upgrade"]) {
+    assert.ok(consumers.includes(name), name + " fixture pull missing");
+  }
+  for (const [file, { jobs }] of workflows) {
+    for (const [id, job] of Object.entries(jobs)) {
+      if (fixtureWorkflows.has(job.uses)) assert.equal(job.permissions?.packages, "read", file + ":" + id);
+    }
+  }
 });
 
 test("workflow lint requires verified tools, both embedded diagnostics, and clean workflows", async t => {
@@ -4079,7 +4173,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "tests/multitenant-e2e.test.mjs", "tests/platform-invitation-e2e.test.mjs", "tests/portal-security-headers.test.mjs",
       "tests/rendered-html.test.mjs", "tests/app-first-load-js-budget.json", "tests/installer-preimage.test.mjs"].join(" ")],
     ["zammad", [
-      "compose.full.yaml", ".dockerignore", "infra/docker/Dockerfile.zammad", "infra/docker/full/zammad/",
+      "compose.yaml", "compose.full.yaml", ".dockerignore", "infra/docker/Dockerfile.zammad", "infra/docker/full/zammad/",
       "public/fonts/",
       "zammad-addon.json", "zammad-package/", "build/zammad/", "release/installer-images.json",
       ":(glob)scripts/*zammad*", ":(glob)scripts/contracts/*mailbox*", "scripts/contracts/meta-simulation-server.mjs",
@@ -4095,7 +4189,8 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       ":(glob)**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", "patches/",
       ".github/actions/ci-pnpm/", ".github/actions/ci-buildx/", ".github/actions/ci-chromium/",
       ".github/actions/zammad-compat-image/", ".github/workflows/zammad-compatibility.yml",
-      "scripts/release/prepare-buildx-cache.sh", "scripts/release/fetch-verified-asset.sh", ".github/workflows/ci.yml",
+      "scripts/release/prepare-buildx-cache.sh", "scripts/release/fetch-verified-asset.sh",
+      "scripts/release/installer-mirror-images.py", "scripts/release/image_registry_retry.py", ".github/workflows/ci.yml",
     ].join(" ")],
   ]) {
     const detector = changes.steps.find(step => step.id === id);
@@ -4257,6 +4352,9 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     [".github/actions/ci-buildx/action.yml", true],
     ["scripts/release/prepare-buildx-cache.sh", true],
     ["scripts/release/fetch-verified-asset.sh", true],
+    ["compose.yaml", true],
+    ["scripts/release/installer-mirror-images.py", true],
+    ["scripts/release/image_registry_retry.py", true],
     ...(await zammadFixtureDependencies()).map(path => [path, true]),
     ["tests/support/workspace-picker.fixture.mjs", false],
     ["scripts/contracts/meta-simulation-server.mjs", true],

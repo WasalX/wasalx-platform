@@ -19,7 +19,6 @@ full_env="$work/full.env"
 diagnostics="$work/diagnostics"
 registry=127.0.0.1:5007
 registry_container="$project-registry"
-registry_image=docker.io/library/registry@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
 registry_overlay="$full_env.$project.registry.compose.json"
 compose=(docker compose --env-file "$full_env" -f compose.yaml -f compose.full.yaml
   --profile full --profile runtime-workers --project-name "$project" -f scripts/release/installer-nightly.compose.yaml)
@@ -186,8 +185,7 @@ stage_registry() {
   local copy=(skopeo copy --preserve-digests --dest-tls-verify=false)
   mirrors=$(python3 -B scripts/release/installer-mirror-images.py references)
   mkdir -p "$work/registry"
-  # Establish that the exact public probe reference is reachable before the block.
-  docker pull "$registry_image"
+  docker image inspect "$registry_image" >/dev/null
   start_registry false
   {
     jq -er '.images[] | .pullReference' "$work/images-manifest.json"
@@ -284,6 +282,8 @@ resources() {
   } | tee -a "$diagnostics/resources.log"
 }
 
+# Fetch the private fixture before switching to the customer's anonymous Docker config.
+registry_image=$(python3 -B scripts/release/installer-mirror-images.py fixture nightly-registry --pull)
 export WASALX_INSTALL_EXPECTED_HOSTNAME
 WASALX_INSTALL_EXPECTED_HOSTNAME=$(hostname)
 export DOCKER_CONFIG="$work/docker"

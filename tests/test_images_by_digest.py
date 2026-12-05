@@ -1316,6 +1316,44 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 self.assertLessEqual(now - 100, 60)
                 self.assertNotIn("fixture response body", logs.getvalue())
 
+    def test_hosted_rehearsal_pulls_require_mirrored_fixtures(self):
+        paths = [".github/workflows", ".github/actions", "scripts/release", "scripts/validate-infra.sh"]
+        tracked = subprocess.check_output(["git", "ls-files", "-z", "--", *paths], cwd=ROOT)
+        pull = re.compile(r"\bdocker[ \t]+(?:image[ \t]+)?pull[ \t]+([^\n;&|]+)")
+        registry_pins = {
+            ("scripts/release/test-foundation-keycloak.sh", '"$previous"'): ("previous", "ghcr.io"),
+            ("scripts/release/test-foundation-postgres.sh", '--platform linux/amd64 "$previous"'): ("previous", "cgr.dev"),
+            ("scripts/validate-infra.sh", '"$TOFU_IMAGE"'): ("TOFU_IMAGE", "ghcr.io"),
+        }
+        mirror_inputs = {
+            ("scripts/release/installer-nightly.sh", '"$registry_image"'): ("registry_image", "nightly-registry"),
+        }
+        violations = []
+        for filename in tracked.decode().rstrip("\0").split("\0"):
+            path = Path(filename)
+            if path.suffix not in {".sh", ".yaml", ".yml"}:
+                continue
+            source = (ROOT / path).read_text(encoding="utf-8").replace("\\\n", " ")
+            for match in pull.finditer(source):
+                arguments = re.split(r"\s+\d*[<>]|\)", match.group(1), maxsplit=1)[0].strip()
+                site = filename, arguments
+                if site in registry_pins:
+                    variable, registry = registry_pins[site]
+                    if re.search(rf'^\s*{variable}="?{re.escape(registry)}/[^\s"]+@sha256:[0-9a-f]{{64}}"?$', source, re.M):
+                        continue
+                if site in mirror_inputs:
+                    variable, fixture = mirror_inputs[site]
+                    prefetch = f'{variable}=$(python3 -B scripts/release/installer-mirror-images.py fixture {fixture} --pull)'
+                    before, isolation, after = source.partition('export DOCKER_CONFIG="$work/docker"')
+                    self.assertTrue(isolation, filename)
+                    self.assertIn(prefetch, before, filename)
+                    self.assertNotRegex(after, r"\bdocker[ \t]+login\b", filename)
+                    probe = source.find("verify_registry_egress() {")
+                    if 0 <= probe < match.start() < source.find("\n}", probe):
+                        continue
+                violations.append(f"{filename}: {match.group(0).strip()}")
+        self.assertEqual(violations, [], "Use the mirror inventory for hosted Docker Hub fixtures")
+
     def test_mirror_publication_uses_active_and_staged_compose_pins(self):
         compose = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())
         row = compose[mirrors.INVENTORY]["minio"]
