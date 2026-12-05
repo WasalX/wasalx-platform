@@ -474,14 +474,48 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
   assert.deepEqual({ missing, stale, invalid }, { missing: [], stale: [], invalid: [] });
 });
 
+const positiveSafeInteger = value => Number.isSafeInteger(value) && value > 0;
+const hasIndependentWindow = ({ window_start, window_end }) => window_start !== undefined || window_end !== undefined;
+
+function validateJobSamples(samples, id, { jobIdsRequired = true, jobsById = new Map() } = {}) {
+  const runs = new Set();
+  for (const sample of samples) {
+    assert(sample && typeof sample === "object", id + " requires job observations");
+    const { run, job, seconds } = sample;
+    assert(positiveSafeInteger(seconds), id + " requires positive integer job durations");
+    assert(positiveSafeInteger(run) && !runs.has(run), id + " requires distinct positive run IDs");
+    if (jobIdsRequired || Object.hasOwn(sample, "job")) {
+      assert(positiveSafeInteger(job) && !jobsById.has(job), id + " requires distinct positive job IDs");
+      jobsById.set(job, { run, job, seconds });
+    }
+    runs.add(run);
+  }
+  return runs;
+}
+
+function validateObservedRunRange(runs, { first_run: first, last_run: last }, id) {
+  if (first === undefined && last === undefined) return;
+  const ids = [...runs];
+  assert(ids.every(run => run >= first && run <= last), id + " has a run outside the recorded range");
+  assert.equal(Math.min(...ids), first, id + " did not observe its first run");
+  assert.equal(Math.max(...ids), last, id + " did not observe its last run");
+}
+
+function sampleRunKeys(samples, id) {
+  return Object.keys(samples).map(key => {
+    const run = Number(key);
+    assert(positiveSafeInteger(run) && String(run) === key, id + " requires positive run IDs");
+    return run;
+  });
+}
+
 function timeoutFromRunEvidence(record) {
   const sample = record?.timeout_evidence;
   if (!sample) return 0;
   const { runs, p95_seconds: p95, max_success: max, old_limit_minutes: oldLimit, cutoff } = sample;
-  const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
-  assert([runs, p95, max.run, max.job, max.seconds, oldLimit].every(positiveInteger));
+  assert([runs, p95, max.run, max.job, max.seconds, oldLimit].every(positiveSafeInteger));
   assert(p95 <= max.seconds);
-  if (cutoff) assert([cutoff.run, cutoff.job].every(positiveInteger));
+  if (cutoff) assert([cutoff.run, cutoff.job].every(positiveSafeInteger));
   else assert(max.seconds > oldLimit * 48, "A successful run must exceed 80 percent of the old limit");
   return Math.ceil(Math.max(p95, max.seconds, cutoff ? oldLimit * 60 : 0) * 1.25 / 60);
 }
@@ -499,7 +533,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     "pr-installer-portal": "installer-portal",
   };
   const measuredJobId = id => Object.hasOwn(sharedTiming, id) ? sharedTiming[id] : id;
-  const requiredTimings = new Set(Object.keys(jobs).filter(id => id !== "test-coverage").map(measuredJobId));
+  const requiredTimings = new Set(Object.keys(jobs).map(measuredJobId));
   assert.deepEqual(Object.keys(timing.jobs).sort(), [...requiredTimings].sort());
   for (const [id, measured] of Object.entries(sharedTiming)) {
     assert.equal(jobs[id]["timeout-minutes"], jobs[measured]["timeout-minutes"], id);
@@ -519,21 +553,29 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     images,
     "pr-images": images,
   };
-  const measuredP95 = ({ p95_minutes: p95, runs, samples }, id) => {
+  const measuredP95 = (record, id, options) => {
+    const { p95_minutes: p95, runs, samples } = record;
     assert(Number.isFinite(p95) && p95 > 0, id);
     assert(Number.isInteger(runs) && runs >= 5, id);
-    if (samples) {
+    if (samples !== undefined) {
+      assert(Array.isArray(samples), id + " requires job observations");
       assert.equal(samples.length, runs, id);
+      validateObservedRunRange(validateJobSamples(samples, id, options), record, id);
       const seconds = samples.map(sample => sample.seconds).sort((a, b) => a - b);
       const nearestRank = Math.ceil(runs * 0.95);
       assert.equal(p95, Number((seconds[nearestRank - 1] / 60).toFixed(4)), id);
     }
     return p95;
   };
-  const checkRunRange = ({ first_run: first, last_run: last, runs, window_start, window_end }, id) => {
-    assert(Number.isSafeInteger(first) && Number.isSafeInteger(last) && first < last, id);
-    if (id === "portal-integration") {
+  const checkRunRange = (record, id) => {
+    const { first_run: first, last_run: last, runs, window_start, window_end } = record;
+    assert(positiveSafeInteger(first) && positiveSafeInteger(last) && first < last, id);
+    if (hasIndependentWindow(record)) {
       assert(Date.parse(window_start) < Date.parse(window_end), id);
+      const legs = matrixLegs[id];
+      assert(Array.isArray(record.samples)
+        || (legs?.length && legs.every(leg => Array.isArray(record.legs?.[leg]?.samples))),
+        id + " requires job observations for its independent window");
     } else {
       assert(first >= timing.first_run && last <= timing.last_run, id);
       assert(runs <= timing.runs, id);
@@ -541,30 +583,27 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   };
   const matrixP95 = (record, legs, id) => {
     assert.deepEqual(Object.keys(record.legs ?? {}).sort(), [...legs].sort(), id + " requires all measured matrix legs");
-    if (id === "portal-integration") {
-      const jobsById = new Map();
-      for (const leg of legs) {
-        const { samples } = record.legs[leg];
-        assert(Array.isArray(samples), id + "/" + leg + " requires job observations");
-        const runs = new Set();
-        for (const { run, job, seconds } of samples) {
-          assert(Number.isSafeInteger(run) && run >= record.first_run && run <= record.last_run && !runs.has(run),
-            id + "/" + leg + " requires each observed run once");
-          assert(Number.isSafeInteger(job) && job > 0 && !jobsById.has(job) && Number.isSafeInteger(seconds) && seconds > 0,
-            id + "/" + leg + " requires distinct observed job durations");
-          jobsById.set(job, { run, job, seconds });
-          runs.add(run);
-        }
-      }
-      const { runs, p95_seconds: evidenceP95, max_success: max } = record.timeout_evidence;
+    const needsLegSamples = id === "portal-integration" || (hasIndependentWindow(record) && record.samples === undefined);
+    const jobsById = new Map();
+    const p95 = Math.max(...legs.map(leg => {
+      const measurement = record.legs[leg];
+      const label = id + "/" + leg;
+      if (needsLegSamples) assert(Array.isArray(measurement.samples), label + " requires job observations");
+      return measuredP95(measurement, label, { jobsById });
+    }));
+    if (needsLegSamples) {
       const samples = [...jobsById.values()];
-      assert.equal(runs, new Set(samples.map(sample => sample.run)).size, id);
-      assert.equal(record.runs, runs, id);
-      assert.equal(evidenceP95, Math.round(record.p95_minutes * 60), id);
-      assert.equal(max.seconds, Math.max(...samples.map(sample => sample.seconds)), id);
-      assert.deepEqual(jobsById.get(max.job), max, id);
+      const runs = new Set(samples.map(sample => sample.run));
+      validateObservedRunRange(runs, record, id);
+      assert.equal(record.runs, runs.size, id);
+      if (id === "portal-integration") {
+        const { runs: evidenceRuns, p95_seconds: evidenceP95, max_success: max } = record.timeout_evidence;
+        assert.equal(evidenceRuns, runs.size, id);
+        assert.equal(evidenceP95, Math.round(record.p95_minutes * 60), id);
+        assert.equal(max.seconds, Math.max(...samples.map(sample => sample.seconds)), id);
+        assert.deepEqual(jobsById.get(max.job), max, id);
+      }
     }
-    const p95 = Math.max(...legs.map(leg => measuredP95(record.legs[leg], id + "/" + leg)));
     assert.equal(record.p95_minutes, p95, id);
     return p95;
   };
@@ -578,11 +617,40 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     assert.throws(() => matrixP95({ ...aggregate, legs: { tenant: {}, platform: observations.platform } }, legs, id),
       /requires job observations/u);
   });
+  const invalidCoverageSamples = [
+    ["non-positive duration", ({ samples }) => { samples[1].seconds = 0; }],
+    ["fractional duration", ({ samples }) => { samples[1].seconds = 199.5; }],
+    ["invalid run ID", ({ samples }) => { samples[1].run = -1; }],
+    ["duplicate run ID", ({ samples }) => { samples[1].run = samples[0].run; }],
+    ["missing job ID", ({ samples }) => { delete samples[1].job; }],
+    ["invalid job ID", ({ samples }) => { samples[1].job = 0; }],
+    ["duplicate job ID", ({ samples }) => { samples[1].job = samples[0].job; }],
+    ["run outside the window", (record) => { record.samples[1].run = record.first_run - 1; }],
+    ["first run not observed", (record) => { record.first_run--; }],
+    ["last run not observed", (record) => { record.last_run++; }],
+  ];
+  for (const [description, corrupt] of invalidCoverageSamples) {
+    await t.test("coverage timing rejects " + description, () => {
+      const record = structuredClone(timing.jobs["test-coverage"]);
+      corrupt(record);
+      assert.throws(() => measuredP95(record, "test-coverage"), { code: "ERR_ASSERTION" });
+    });
+  }
+  await t.test("the portal timing window matches the combined matrix observations", () => {
+    const id = "portal-integration";
+    const record = { ...timing.jobs[id], first_run: timing.jobs[id].first_run - 1 };
+    assert.throws(() => matrixP95(record, matrixLegs[id], id), { code: "ERR_ASSERTION" });
+  });
   const downloads = timing.artifact_downloads;
   for (const [id, sample] of Object.entries(downloads.steps)) {
-    const seconds = Object.values(sample.samples_seconds).flat().sort((a, b) => a - b);
-    assert(seconds.length >= 20 && seconds.every(value => Number.isInteger(value) && value >= 0), id);
-    assert.equal(Object.keys(sample.samples_seconds).length, sample.runs, id);
+    const runs = sampleRunKeys(sample.samples_seconds, id);
+    validateObservedRunRange(runs, sample, id);
+    const durations = Object.values(sample.samples_seconds);
+    assert(durations.every(rows => Array.isArray(rows) && rows.length > 0
+      && rows.every(value => Number.isSafeInteger(value) && value >= 0)), id);
+    const seconds = durations.flat().sort((a, b) => a - b);
+    assert(seconds.length >= 20, id);
+    assert.equal(runs.length, sample.runs, id);
     const p95 = seconds[Math.ceil(seconds.length * 0.95) - 1] / 60;
     assert.equal(sample.p95_minutes, Number(p95.toFixed(4)), id);
     assert.equal(sample.timeout_minutes, Math.max(1, Math.ceil(p95 * 1.25)), id);
@@ -629,16 +697,10 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const zammadUpgradeJobs = timing.jobs.images.legs.zammad.base_upgrade.image_jobs;
   assert(zammadUpgradeJobs.some(({ conclusion }) => conclusion === "success"));
   assert(zammadUpgradeJobs.some(({ conclusion }) => conclusion === "cancelled"));
+  validateJobSamples(zammadUpgradeJobs, "images/zammad base upgrade");
   const observedZammadSeconds = zammadUpgradeJobs.map(({ seconds }) => seconds);
-  assert(observedZammadSeconds.every(seconds => Number.isSafeInteger(seconds) && seconds > 0));
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
   for (const [jobId, job] of Object.entries(jobs)) {
-    if (jobId === "test-coverage") {
-      // Until measured, bound the full instrumented suite using both full-unit shards.
-      const estimate = Object.values(timing.jobs["full-unit"].legs).reduce((total, leg) => total + leg.p95_minutes, 0);
-      assert.equal(job["timeout-minutes"], Math.ceil(estimate * 1.25), jobId);
-      continue;
-    }
     const id = measuredJobId(jobId);
     const record = timing.jobs[id];
     checkRunRange(record, id);
@@ -688,6 +750,8 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
         timeoutFromRunEvidence(evidenceLegs["Unit 1/2"]), timeoutFromRunEvidence(evidenceLegs["Unit 2/2"]));
       const coldLint = record.lint_cold_install;
       measuredP95(coldLint, "checks/Lint cold install");
+      assert(coldLint.samples.every(({ pnpm_setup_seconds }) => Number.isSafeInteger(pnpm_setup_seconds)
+        && pnpm_setup_seconds >= 0), "Lint setup must be timed");
       const lintTails = coldLint.samples.map(sample => sample.seconds - sample.pnpm_setup_seconds).sort((a, b) => a - b);
       assert(lintTails.every(seconds => Number.isSafeInteger(seconds) && seconds > 0), "Lint setup and tail must be timed");
       const coldLintSeconds = lintTails[Math.ceil(lintTails.length * 0.95) - 1] + record.unit_cold_install.pnpm_setup_seconds;
@@ -713,6 +777,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     }
     if (id === "installer-portal") {
       const { before_vinext_seconds: before, vinext_to_finish_seconds: samples } = record.cold_archive_build;
+      sampleRunKeys(samples, id + " cold archive");
       const seconds = Object.values(samples).sort((a, b) => a - b);
       assert(seconds.length >= 5 && [before, ...seconds].every(value => Number.isSafeInteger(value) && value > 0), id);
       const coldSeconds = before + seconds[Math.ceil(seconds.length * 0.95) - 1];
@@ -745,7 +810,8 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const matrixTimeout = Math.max(Math.ceil(defaultPublishP95 * 1.25), ...Object.entries(publish.image_legs)
     .filter(([leg]) => leg !== image && leg !== "zammad").map(([, sample]) => timeoutFromRunEvidence(sample)));
   const zammadP95 = measuredP95(publish.image_legs.zammad, "publish/zammad");
-  const priorZammadP95 = measuredP95(publish.image_legs.zammad.recent_main_pushes, "publish/zammad previous sample");
+  const priorZammadP95 = measuredP95(publish.image_legs.zammad.recent_main_pushes,
+    "publish/zammad previous sample", { jobIdsRequired: false });
   assert.equal(publish.p95_minutes, Math.max(defaultPublishP95, zammadP95));
   const zammadPublishTimeout = Math.max(Math.ceil(Math.max(zammadP95, priorZammadP95) * 1.25),
     timeoutFromRunEvidence(publish.image_legs.zammad));
