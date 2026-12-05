@@ -18,7 +18,7 @@ import { reportTimingsWithQuarantine, validateQuarantine } from "../scripts/host
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
 import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
 import { adminCaptureTitle, journeyCapturePaths } from "./e2e/journey-captures.mjs";
-import { operatorCaseProgress } from "./support/operator-case-progress.mjs";
+import { operatorAssertionMessage, operatorCaseProgress } from "./support/operator-case-progress.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 
@@ -1853,20 +1853,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   const operatorUploads = operator.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
   assert(operatorRun && operatorCapture);
   assert.equal(operatorUploads.length, 2);
-  const [failureUpload, operatorUpload] = operatorUploads;
-  const sanitize = operator.steps.find(step => step.name === "Sanitize platform operator failure traces");
-  assert.equal(sanitize.if, "failure() && steps.operator-cases.outcome == 'failure'");
-  assert.equal(failureUpload.if, sanitize.if);
-  assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(sanitize));
-  assert(operator.steps.indexOf(sanitize) < operator.steps.indexOf(failureUpload));
-  const results = operatorRun.env.WASALX_E2E_OPERATOR_RESULTS;
-  assert.equal(sanitize.env.WASALX_E2E_OPERATOR_RESULTS, results);
-  assert.deepEqual(failureUpload.with, {
-    name: "platform-operator-failure-${{ matrix.locale }}",
-    path: `${results}/*/test-failed-*.png\n${results}/*/sanitized-trace.zip\n`,
-    "if-no-files-found": "warn",
-    "retention-days": 7,
-  });
+  const [operatorUpload, operatorFailureUpload] = operatorUploads;
   assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorCapture));
   assert(operator.steps.indexOf(operatorCapture) < operator.steps.indexOf(operatorUpload));
   assert.equal(operatorCapture.if, undefined);
@@ -1877,6 +1864,18 @@ test("Application browser CI shards roles and locales and reuses the portal buil
     "if-no-files-found": "error",
     "retention-days": 7,
   });
+  assert.equal(operatorRun.id, "operator-cases");
+  assert.equal(operatorRun.env.WASALX_E2E_OPERATOR_FAILURE_DIR, "${{ runner.temp }}/platform-operator-failure");
+  assert.equal(operatorFailureUpload.if,
+    "failure() && steps.operator-cases.outcome == 'failure' && steps.operator-cases.outputs.diagnostics != ''");
+  assert.equal(operatorFailureUpload.with.name, "platform-operator-failure-${{ matrix.locale }}");
+  assert.deepEqual(operatorFailureUpload.with.path.trim().split("\n"), [
+    "${{ steps.operator-cases.outputs.diagnostics }}/*-test-failed-*.png",
+    "${{ steps.operator-cases.outputs.diagnostics }}/*-trace.zip",
+  ]);
+  assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorFailureUpload));
+  assert.equal(operatorFailureUpload.with["if-no-files-found"], "warn");
+  assert.equal(operatorFailureUpload.with["retention-days"], 7);
   assert.equal(selection.if, "github.event_name == 'pull_request'");
   assert.equal(jobs.changes.outputs["application-e2e"], "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.application-e2e == 'true') && 'true' || steps.application-e2e.outputs.needed }}");
   const pr = jobs["pr-application-e2e"];
@@ -2087,6 +2086,13 @@ test("Storybook and Zammad restrict artifact uploads to failure evidence and pas
   assert.throws(() => assertZammadUploads([...zammadUploads, zammadUploads[0]]), /Zammad artifact upload count/u);
 });
 
+test("Operator log assertion messages omit values and locator details", () => {
+  assert.equal(operatorAssertionMessage(
+    "Error: \x1b[31mexpect(locator).not.toHaveText\x1b[0m(PRIVATE_VALUE) failed\nLocator: PRIVATE_LOCATOR",
+  ), "expect(locator).not.toHaveText() failed");
+  assert.equal(operatorAssertionMessage("Unexpected response containing PRIVATE_VALUE"), undefined);
+});
+
 test("Public child traces omit browser data and preserve failure locations", () => {
   execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c", `
 import io, json, runpy
@@ -2125,6 +2131,21 @@ with ZipFile(output) as archive:
     assert json.loads(archive.read("trace.stacks")) == {
         "files": ["tests/inbox-browser.mjs", ""], "stacks": [[1, [[0, 23, 4, ""]]]],
     }
+
+raw, output = io.BytesIO(), io.BytesIO()
+with ZipFile(raw, "w") as archive:
+    archive.writestr("0-trace.trace", "\\n".join(map(json.dumps, events)))
+    archive.writestr("test.trace", json.dumps({
+        "type": "before", "method": "expect", "title": marker, "params": {"expected": marker},
+        "stack": [{"file": marker}],
+    }))
+    archive.writestr("0-trace.network", marker)
+    archive.writestr("resources/screenshot.png", marker)
+runpy.run_path("tests/helpers/public-browser-trace.py")["public_trace"](raw, output)
+with ZipFile(output) as archive:
+    assert set(archive.namelist()) == {"0-trace.trace", "test.trace"}
+    assert not any(marker.encode() in archive.read(name) for name in archive.namelist())
+    assert json.loads(archive.read("test.trace")) == {"type": "before", "method": "expect", "params": {}}
 `], { cwd: repository, windowsHide: true });
 });
 

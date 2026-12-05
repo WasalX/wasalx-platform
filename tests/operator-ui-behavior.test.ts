@@ -127,3 +127,44 @@ test("ScrollRegion renders a named region that keyboard users can focus", async 
   assert.match(overridden, /role="region"/u);
   assert.match(overridden, /tabindex="0"/u);
 });
+
+test("cost usage preserves both period edits queued in one render", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-03T00:00:00Z") });
+  const source = await readFile(new URL("../app/MetaCostUsage.tsx", import.meta.url), "utf8");
+  const ast = ts.createSourceFile("MetaCostUsage.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "MetaCostUsage");
+  assert.ok(declaration, "The cost usage component is available");
+  const compiled = ts.transpileModule(declaration.getText(ast).replace(/^export /u, ""), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
+  const CostUsage: typeof import("../app/MetaCostUsage.tsx").MetaCostUsage = new Function(
+    "React", "useState", "useRef", "useEffect", "useCallback", "useI18n", "useVisibleRefresh", "styles",
+    `${compiled};return MetaCostUsage;`,
+  )(React, React.useState, React.useRef, React.useEffect, React.useCallback, () => ({ t: (key: string) => key }), () => {}, {});
+
+  const from = "2026-10-01T00:00";
+  const to = "2026-11-01T00:00";
+  type Field = React.InputHTMLAttributes<HTMLInputElement> & { children?: React.ReactNode };
+  function periodFields(children: React.ReactNode): React.ReactElement<Field>[] {
+    return React.Children.toArray(children).flatMap(node => {
+      if (!React.isValidElement<Field>(node)) return [];
+      return node.type === "input" && node.props.type === "datetime-local" ? [node] : periodFields(node.props.children);
+    });
+  }
+  function EditPeriod() {
+    const [edited, setEdited] = React.useState(false);
+    const content = CostUsage({ open: true, canExport: false });
+    if (!edited) {
+      // Dispatch both handlers from the same render before React applies the queued state.
+      const [start, end] = periodFields(content);
+      assert.ok(start?.props.onChange && end?.props.onChange);
+      const event = (value: string) => ({ target: { value }, currentTarget: { value } }) as React.ChangeEvent<HTMLInputElement>;
+      start.props.onChange(event(from));
+      end.props.onChange(event(to));
+      setEdited(true);
+    }
+    return content;
+  }
+
+  const html = renderToStaticMarkup(React.createElement(EditPeriod));
+  assert.doesNotMatch(html, /cost\.invalidPeriod/u, "Both edits should form a valid period for the cost request");
+  assert.ok(html.includes(`value="${from}"`) && html.includes(`value="${to}"`), "Both date inputs should retain their edited values");
+});
