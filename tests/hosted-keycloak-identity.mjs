@@ -20,8 +20,12 @@ const callbackOrigin = "http://127.0.0.1:4173";
 const callbackUrl = new URL("/", callbackOrigin);
 const realmName = "signin-review";
 const identityOrigin = "http://127.0.0.1:4174";
-const recoveryCases = new Map([["recovery", "en"], ["recovery-en-390", "en"], ["recovery-ar-1440", "ar"], ["recovery-ar-390", "ar"]]);
+const recoveryCases = new Map([
+  ["recovery", "en"], ["recovery-en-390", "en"], ["recovery-ar-1440", "ar"], ["recovery-ar-390", "ar"],
+  ["recovery-ar", "ar"],
+]);
 const otpCases = ["en", "ar"].flatMap(locale => [1440, 390].map(width => ["otp-" + locale + "-" + width, locale]));
+const rejectedOtpCases = new Map([["mfa-expired-en", "en"], ["mfa-wrong-ar", "ar"]]);
 const recoveryRecipient = fixture => "signin-" + fixture + "@example.test";
 const realmPath = "infra/docker/full/keycloak/wasalx-realm.json";
 let scratch;
@@ -72,7 +76,8 @@ async function runCases(env, actors) {
     "--reporter=json", "--output", join(scratch, "results"),
   ], { env, maxBuffer: 16 * 1024 * 1024 }).catch(error => error);
   const report = JSON.parse(execution.stdout);
-  const cases = report.suites.flatMap(suite => suite.specs).flatMap(spec => spec.tests.map(test => ({ spec, test })));
+  const specsIn = suite => [...suite.specs, ...(suite.suites ?? []).flatMap(specsIn)];
+  const cases = report.suites.flatMap(specsIn).flatMap(spec => spec.tests.map(test => ({ spec, test })));
   let executed = 0;
   let passed = 0;
   for (const { spec, test } of cases) {
@@ -82,7 +87,7 @@ async function runCases(env, actors) {
     console.log(JSON.stringify({ case: spec.title, line: first?.error?.location?.line ?? spec.line,
       status: first?.status ?? "unreported", durationMs: first?.duration }));
   }
-  const expected = 3 + recoveryCases.size + otpCases.length;
+  const expected = 3 + recoveryCases.size + otpCases.length + rejectedOtpCases.size;
   const expectedCallbacks = new Map([
     ["", 2],
     ...otpCases.map(([fixture]) => [fixture, 1]),
@@ -104,6 +109,7 @@ async function runCases(env, actors) {
   evidenceCheck = "authorization callback inventory";
   assert.equal(callbacks.get(""), 2);
   assert.equal(callbacks.get("recovery-completed-signin"), 1);
+  for (const fixture of rejectedOtpCases.keys()) assert.equal(callbacks.has(fixture), false);
   assert.equal(execution.code, undefined);
   for (const fixture of recoveryCases.keys()) assert.equal(callbacks.get(fixture + "-completed-signin"), 1);
   for (const [fixture] of otpCases) assert.equal(callbacks.get(fixture), 1);
@@ -167,8 +173,10 @@ try {
     auth: "false", starttls: "false", ssl: "false" };
   realm.clients = [{ ...client, redirectUris: [callbackUrl.href], webOrigins: [callbackOrigin],
     attributes: { "pkce.code.challenge.method": client.attributes["pkce.code.challenge.method"] } }];
-  const actors = Object.fromEntries(["en", "ar"].map(locale => [locale, {
-    username: "signin-" + locale,
+  const totpCases = [["en", "en"], ["ar", "ar"], ...rejectedOtpCases];
+  const actors = Object.fromEntries(totpCases.map(([fixture, locale]) => [fixture, {
+    locale,
+    username: "signin-" + fixture,
     password: "Qa9!" + randomBytes(24).toString("hex"),
     secret: randomBytes(32).toString("hex"),
   }]));

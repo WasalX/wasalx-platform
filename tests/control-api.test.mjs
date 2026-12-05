@@ -7,6 +7,8 @@ import { signServiceJwt } from "../services/connector-worker/dist/packages/core/
 import { AppModule } from "../services/control-api/dist/app.module.js";
 import { PUBLIC_ROUTE } from "../services/control-api/dist/auth.guard.js";
 import { HealthController } from "../services/control-api/dist/health.controller.js";
+import { GroupsController } from "../services/control-api/dist/groups.controller.js";
+import { MetaGroupsController } from "../services/control-api/dist/meta-groups.controller.js";
 import { PermissionGuard, Requires } from "../services/control-api/dist/permission.guard.js";
 import { tenantPermissions } from "../services/control-api/dist/rbac.js";
 import { ServiceAuthService } from "../services/control-api/dist/service-auth.service.js";
@@ -44,6 +46,25 @@ test("the permission guard enforces a controller's required permission", () => {
   assert.equal(guard.canActivate(permissionContext(WahaAuthorizationController, qr, { role: "tenant_owner" })), true);
   assert.throws(() => guard.canActivate(permissionContext(WahaAuthorizationController, qr, { role: "agent" })), ForbiddenException);
   assert.throws(() => guard.canActivate(permissionContext(WahaAuthorizationController, qr)), ForbiddenException);
+});
+
+test("only tenant administrators can access group invite links through the control API", () => {
+  const guard = new PermissionGuard(new Reflector());
+  for (const [controller, methods] of [
+    [GroupsController, ["groupInviteCapability", "groupInviteLink", "resetGroupInviteLink"]],
+    [MetaGroupsController, ["inviteLink", "resetInviteLink"]],
+  ]) {
+    for (const method of methods) {
+      const handler = controller.prototype[method];
+      assert.equal(typeof handler, "function", method);
+      for (const role of ["tenant_owner", "tenant_admin"]) {
+        assert.equal(guard.canActivate(permissionContext(controller, handler, { role })), true);
+      }
+      for (const role of ["supervisor", "agent", "auditor"]) {
+        assert.throws(() => guard.canActivate(permissionContext(controller, handler, { role })), ForbiddenException);
+      }
+    }
+  }
 });
 
 test("every registered control API route declares a tenant permission or explicitly skips tenant auth", () => {
