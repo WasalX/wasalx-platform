@@ -1073,7 +1073,7 @@ jobs:
       github.event_name != 'pull_request' }}
     name: &application-name Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
     runs-on: ubuntu-24.04
-    timeout-minutes: &application-timeout ${{ matrix.suite.timeout_minutes || 14 }}
+    timeout-minutes: &application-timeout ${{ matrix.suite.timeout_minutes }}
     env: *ci-chromium-env
     strategy:
       fail-fast: false
@@ -1099,15 +1099,23 @@ jobs:
           - &app-admin-1
             roles: 'tenant_admin,supervisor'
             shard: 1
+            shard_weights: ''
+            timeout_minutes: &application-default-timeout 14
           - &app-admin-2
             roles: 'tenant_admin,supervisor'
             shard: 2
+            shard_weights: ''
+            timeout_minutes: *application-default-timeout
           - &app-admin-3
             roles: 'tenant_admin,supervisor'
             shard: 3
+            shard_weights: ''
+            timeout_minutes: *application-default-timeout
           - &app-agent
             roles: 'agent,auditor'
             shard: ''
+            shard_weights: ''
+            timeout_minutes: *application-default-timeout
         locale: [en, ar]
     steps: &application-steps
       - *integration-checkout

@@ -527,6 +527,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const images = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
   const ownerTimeouts = suite.filter(({ roles }) => roles === "tenant_owner").map(({ timeout_minutes }) => timeout_minutes);
+  const nonOwnerTimeouts = suite.filter(({ roles }) => roles !== "tenant_owner").map(({ timeout_minutes }) => timeout_minutes);
   const applicationTiming = timing.jobs["application-e2e"];
   const archivedApplicationTiming = applicationTiming.first_run === 46132757022
     && applicationTiming.last_run === 46281013917 && applicationTiming.runs === 180;
@@ -646,12 +647,9 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       assert.equal(Boolean(work), downloadMinutes > 0, label);
       if (work) {
         const retryBudget = Math.ceil(measuredP95(work, label) + downloadMinutes);
-        const timeout = job["timeout-minutes"];
-        const applicationTimeout = /^\$\{\{ matrix\.suite\.timeout_minutes \|\| (\d+) \}\}$/u;
         const jobTimeouts = timingLabel === "ci.yml/application-e2e"
-          ? job.strategy.matrix.suite.map(({ timeout_minutes }) =>
-            timeout_minutes ?? Number(applicationTimeout.exec(timeout)?.[1]))
-          : [timeout];
+          ? job.strategy.matrix.suite.map(({ timeout_minutes }) => timeout_minutes)
+          : [job["timeout-minutes"]];
         assert(jobTimeouts.every(minutes => minutes >= retryBudget), label + " job timeout must cover both download attempts");
         retryBudgets.set(timingLabel, retryBudget);
       }
@@ -741,7 +739,9 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
         ? Math.max(retryBudget, Math.ceil(Math.max(...ownerLegs.map(leg => record.legs[leg].p95_minutes)) * 1.25))
         : limitForLegs(ownerLegs);
       assert.deepEqual(ownerTimeouts, [ownerLimit, ownerLimit, ownerLimit], id + " owner caps");
-      assert.equal(job["timeout-minutes"], "${{ matrix.suite.timeout_minutes || " + limitForLegs(otherLegs) + " }}", id);
+      const nonOwnerLimit = limitForLegs(otherLegs);
+      assert.deepEqual(nonOwnerTimeouts, [nonOwnerLimit, nonOwnerLimit, nonOwnerLimit, nonOwnerLimit], id + " non-owner caps");
+      assert.equal(job["timeout-minutes"], "${{ matrix.suite.timeout_minutes }}", jobId);
       continue;
     }
     if (id === "dev-install-dryrun") {
@@ -1969,12 +1969,13 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.deepEqual(locale, ["en", "ar"]);
   const [{ shard_weights: ownerWeights, timeout_minutes: ownerTimeout }] = suite;
   assert.match(ownerWeights, /^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$/u);
+  const nonOwnerSettings = { shard_weights: "", timeout_minutes: suite[3].timeout_minutes };
   assert.deepEqual(suite, [
     ...[1, 2, 3].map(shard => ({
       roles: "tenant_owner", shard, shard_weights: ownerWeights, timeout_minutes: ownerTimeout,
     })),
-    ...[1, 2, 3].map(shard => ({ roles: "tenant_admin,supervisor", shard })),
-    { roles: "agent,auditor", shard: "" },
+    ...[1, 2, 3].map(shard => ({ roles: "tenant_admin,supervisor", shard, ...nonOwnerSettings })),
+    { roles: "agent,auditor", shard: "", ...nonOwnerSettings },
   ]);
   assert.equal(application["runs-on"], "ubuntu-24.04");
   assert.equal(application.concurrency, undefined);
