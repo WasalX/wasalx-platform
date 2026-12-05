@@ -39,10 +39,42 @@ export async function assertSignedReviewSummary(
     assert.equal(response.headers()["cache-control"], "private, no-store");
     return response.json();
   };
+  const readOverviewAttention = async (context) => {
+    const enCopy = getMessages("en");
+    const cookie = { name: "wasalx_locale", value: "en", url: origin };
+    await context.addCookies([cookie]);
+    const page = await context.newPage();
+    try {
+      const isSummary = (res) => {
+        const path = new URL(res.url()).pathname;
+        return path === "/api/reviews/summary" && res.status() === 200;
+      };
+      const summaryLoaded = page.waitForResponse(isSummary);
+      await page.goto(`${origin}/app`);
+      const ready = page.locator('[data-application-ready="true"]');
+      await expect(ready).toBeVisible();
+      await summaryLoaded;
+      await page.evaluate(() => {
+        return new Promise((done) => {
+          requestAnimationFrame(() => requestAnimationFrame(done));
+        });
+      });
+      const needsText = enCopy["tenant.overview.needsAttention"];
+      const card = page.locator(".metric").filter({ hasText: needsText });
+      const text = await card.locator("strong").textContent();
+      const count = Number((text ?? "").replaceAll(",", "").trim());
+      assert.ok(Number.isSafeInteger(count), `unexpected count: ${text}`);
+      return count;
+    } finally {
+      await page.close();
+    }
+  };
 
   const owner = await signIn();
   try {
     const before = await readSummary(owner);
+    const beforeAttention = await readOverviewAttention(owner);
+    assert.ok(beforeAttention >= before.attention);
     await withFixtureTenant(admin, tenantId, async () => {
       await admin.query(
         `INSERT INTO event_inbox (id, tenant_id, connection_id, provider, provider_event_id, event_type, payload, payload_sha256, status)
@@ -71,6 +103,7 @@ export async function assertSignedReviewSummary(
     };
     assert.deepEqual(summary, expected);
     assert.ok(summary.open > 100);
+    const expectedTotal = beforeAttention + seeded;
 
     for (const locale of ["en", "ar"]) {
       const label = "signed owner sees every open review counted";
@@ -85,23 +118,6 @@ export async function assertSignedReviewSummary(
           const cookie = { name: "wasalx_locale", value: locale, url: origin };
           await localized.addCookies([cookie]);
           const view = await localized.newPage();
-          // Keep only the review aggregate in the attention total; reviews and the summary stay real.
-          await view.route("**/api/dashboard", async (route) => {
-            const response = await route.fetch();
-            const body = await response.json();
-            body.data.deliveries = [];
-            body.data.connections = [];
-            body.data.health = {
-              ...body.data.health,
-              deliveries: {
-                ...body.data.health?.deliveries,
-                terminal: 0,
-                outcome_unknown: 0,
-              },
-              zammad: { state: "WORKING" },
-            };
-            await route.fulfill({ response, json: body });
-          });
           await view.goto(`${origin}/app`);
           const ready = view.locator('[data-application-ready="true"]');
           await expect(ready).toBeVisible();
@@ -111,7 +127,7 @@ export async function assertSignedReviewSummary(
           const needsText = copy["tenant.overview.needsAttention"];
           const card = view.locator(".metric").filter({ hasText: needsText });
           const attention = card.locator("strong");
-          const expectedAttention = formatNumber(summary.attention, locale);
+          const expectedAttention = formatNumber(expectedTotal, locale);
           await expect(attention).toHaveText(expectedAttention);
 
           await view.goto(`${origin}/app?view=deliveries&workspace=review`);
@@ -130,21 +146,66 @@ export async function assertSignedReviewSummary(
     }
   } finally {
     await owner.close();
+    await withFixtureTenant(admin, tenantId, async () => {
+      await admin.query(
+        `DELETE FROM quarantine_records
+         WHERE tenant_id = $1
+           AND source_event_inbox_id IN (
+             SELECT id FROM event_inbox
+             WHERE tenant_id = $1
+               AND connection_id = $2
+               AND provider_event_id LIKE 'review-summary-%'
+           )`,
+        [tenantId, connectionId],
+      );
+      await admin.query(
+        `DELETE FROM event_inbox
+         WHERE tenant_id = $1
+           AND connection_id = $2
+           AND provider_event_id LIKE 'review-summary-%'`,
+        [tenantId, connectionId],
+      );
+    });
   }
 
-  await role("agent");
+  let backupOwner;
+  await withFixtureTenant(admin, tenantId, async () => {
+    const { rows } = await admin.query(
+      `INSERT INTO users (oidc_subject, email, display_name)
+       VALUES ('review-summary-backup', 'review-summary-backup@example.test', 'Synthetic Review Backup Owner')
+       RETURNING id`,
+    );
+    backupOwner = rows[0].id;
+    await admin.query(
+      `INSERT INTO tenant_memberships (tenant_id, user_id, role)
+       VALUES ($1, $2, 'tenant_owner')`,
+      [tenantId, backupOwner],
+    );
+  });
   try {
-    const agent = await signIn();
+    await role("agent");
     try {
-      const url = `${origin}/api/reviews/summary`;
-      const denied = await agent.request.get(url, { maxRedirects: 0 });
-      assert.equal(denied.status(), 403);
-      const deniedBody = await denied.json();
-      assert.deepEqual(deniedBody, { error: "Role agent lacks review:read" });
+      const agent = await signIn();
+      try {
+        const url = `${origin}/api/reviews/summary`;
+        const denied = await agent.request.get(url, { maxRedirects: 0 });
+        assert.equal(denied.status(), 403);
+        const deniedBody = await denied.json();
+        assert.deepEqual(deniedBody, { error: "Role agent lacks review:read" });
+      } finally {
+        await agent.close();
+      }
     } finally {
-      await agent.close();
+      await role("tenant_owner");
     }
   } finally {
-    await role("tenant_owner");
+    await withFixtureTenant(admin, tenantId, async () => {
+      await admin.query(
+        `DELETE FROM tenant_memberships
+         WHERE tenant_id = $1 AND user_id = $2`,
+        [tenantId, backupOwner],
+      );
+      await admin.query("DELETE FROM users WHERE id = $1", [backupOwner]);
+    });
   }
 }
