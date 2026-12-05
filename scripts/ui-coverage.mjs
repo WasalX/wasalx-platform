@@ -4,6 +4,11 @@ import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import {
+  languageTag,
+  supportedLocales,
+  textDirection,
+} from "../lib/i18n/locales.ts";
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 import { arabicMessages, englishMessages } from "../lib/i18n/messages/index.ts";
@@ -42,6 +47,7 @@ const isFunction = (node) =>
   node && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
 const unknownContainers = new WeakSet();
 const messagesFunction = Object.freeze({});
+const localeReaders = new Set([messagesFunction, languageTag, textDirection]);
 const navigationResponse = Object.freeze({});
 
 function invalidateContainer(value) {
@@ -188,11 +194,15 @@ function value(node, bindings) {
     if (Array.isArray(list) && member !== undefined)
       return list.includes(member);
   }
-  if (
-    ts.isCallExpression(node) &&
-    value(node.expression, bindings) === messagesFunction
-  )
-    return bindings.get("@messages")?.[value(node.arguments[0], bindings)];
+  if (ts.isCallExpression(node)) {
+    const reader = value(node.expression, bindings);
+    if (localeReaders.has(reader)) {
+      const locale = value(node.arguments[0], bindings);
+      if (reader === messagesFunction)
+        return bindings.get("@messages")?.[locale];
+      if (supportedLocales.includes(locale)) return reader(locale);
+    }
+  }
   return knownValue(bindings.get(node.getText()));
 }
 
@@ -589,7 +599,10 @@ function collectEvidence(
     ],
   ]);
   const i18nImports = new Map([
-    ["lib/i18n/locales", { supportedLocales: Object.keys(messages) }],
+    [
+      "lib/i18n/locales",
+      { supportedLocales: Object.keys(messages), languageTag, textDirection },
+    ],
     [
       "lib/i18n/messages",
       {
@@ -872,9 +885,12 @@ function collectEvidence(
       state.pages.delete(locatorPage);
       return;
     }
+    const helper = value(target, scope);
     if (
       action ||
       (locatorPage && routeNeutralMethods.has(method)) ||
+      (localeReaders.has(helper) &&
+        supportedLocales.includes(argumentsAtCall[0])) ||
       (isPlaywrightBinding(scope, "expect") && expectUtilities.has(name)) ||
       (assertionMethods.has(method) && assertionReceiver(receiver, scope)) ||
       (neutralBuiltins.has(name) && !scope.has(name.split(".")[0])) ||
@@ -884,7 +900,6 @@ function collectEvidence(
 
     if (Array.isArray(receiverValue) && readOnlyArrayMethods.has(method))
       return;
-    const helper = value(target, scope);
     invalidateContainer(receiverValue);
     const declaration = functionValue(helper);
     if (declaration) {

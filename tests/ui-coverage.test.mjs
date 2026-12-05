@@ -249,6 +249,7 @@ test("UI control inventory follows pages, layouts and shared components and coun
       });
     `,
     "tests/visual/storybook.spec.ts": `
+      import { textDirection } from "../../lib/i18n/locales.ts";
       for (const viewport of ["desktop", "phone"] as const) {
         test("shared editor", async ({ page }) => {
           if (viewport === "phone") await page.setViewportSize({ width: 390 });
@@ -256,6 +257,7 @@ test("UI control inventory follows pages, layouts and shared components and coun
           const response = await page.goto(story);
           expect(response?.ok()).toBe(true);
           expect(await page.evaluate(() => navigator.language.split("-")[0])).toBe("en");
+          await expect(page.locator("html")).toHaveAttribute("dir", textDirection("en"));
           await page.getByTestId("notes").fill("sample");
           await page.waitForURL(story);
           if (viewport === "desktop") await page.getByRole("switch", { name: "Enable routing" }).click();
