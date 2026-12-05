@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import test from "node:test";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
@@ -20,11 +21,112 @@ test("portal publishes a tenant-authorized, no-store official Meta Groups BFF", 
   const proxy = await read("app/api/connections/_meta-groups.ts");
   assert.match(proxy, /authenticatePortalRequest\(request, permission\)/);
   assert.match(proxy, /action === "capability"[\s\S]*"connection:read"/);
-  assert.match(proxy, /action === "invite-link"[\s\S]*"group:read"/);
-  assert.match(proxy, /"group:write"/);
+  assert.match(proxy, /action === "capability"\s*\?\s*"connection:read"\s*:\s*"group:write"/);
+  assert.doesNotMatch(proxy, /"group:read"/);
   assert.match(proxy, /requireIdempotencyKey\(request\)/);
   assert.match(proxy, /Cache-Control.*no-store/);
   assert.match(proxy, /cannot be simulated/);
+});
+
+test("invite routes return a redacted no-store JSON 500 when the transport throws", async (t) => {
+  const transportError = "fixture private failure detail";
+  const modules = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const parent = context.parentURL ?? "";
+      if (parent.includes("/app/api/") && specifier.startsWith(".")) {
+        if (specifier.endsWith("/control-plane-data")) {
+          const source = [
+            "groupInviteRequest",
+            "getMetaGroupInviteLink",
+            "resetMetaGroupInviteLink",
+            "createMetaOfficialGroup",
+            "getMetaGroupsCapability",
+            "updateMetaOfficialGroup",
+          ]
+            .map(
+              (name) =>
+                "export async function " +
+                name +
+                "() { throw Error(" +
+                JSON.stringify(transportError) +
+                "); }",
+            )
+            .join(";");
+          return {
+            url: "data:text/javascript," + encodeURIComponent(source),
+            shortCircuit: true,
+          };
+        }
+        return nextResolve(new URL(specifier + ".ts", parent).href, context);
+      }
+      if (specifier === "next/server") {
+        return {
+          url: "data:text/javascript,export const NextResponse = Response",
+          shortCircuit: true,
+        };
+      }
+      if (
+        parent.endsWith("/lib/request-auth.ts") &&
+        specifier === "./portal-session.ts"
+      ) {
+        const source = [
+          "export class PortalSessionError extends Error {}",
+          "export async function getPortalSessionFromRequest() { return { role: 'tenant_admin', csrfToken: 'fixture' }; }",
+          "export function portalPublicOrigin() { return 'https://portal.example.test'; }",
+        ].join(";");
+        return {
+          url: "data:text/javascript," + encodeURIComponent(source),
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  t.after(() => modules.deregister());
+  const originalBackend = process.env.PORTAL_DATA_BACKEND;
+  process.env.PORTAL_DATA_BACKEND = "control-plane";
+  t.after(() => {
+    if (originalBackend === undefined) delete process.env.PORTAL_DATA_BACKEND;
+    else process.env.PORTAL_DATA_BACKEND = originalBackend;
+  });
+  for (const [prefix, suffix, method] of [
+    ["groups/[id]", "/capability", "GET"],
+    ["groups/[id]", "", "GET"],
+    ["groups/[id]", "/reset", "POST"],
+    ["connections/[id]/meta/groups/[groupId]", "", "GET"],
+    ["connections/[id]/meta/groups/[groupId]", "/reset", "POST"],
+  ]) {
+    await t.test(prefix + "/invite-link" + suffix, async () => {
+      const route = await import(
+        "../app/api/" + prefix + "/invite-link" + suffix + "/route.ts"
+      );
+      const response = await route[method](
+        new Request("https://portal.example.test", {
+          method,
+          headers: {
+            origin: "https://portal.example.test",
+            "content-type": "application/json",
+            "x-wasalx-csrf": "fixture",
+            "idempotency-key": "fixture-reset",
+          },
+        }),
+        { params: Promise.resolve({ id: "fixture", groupId: "fixture" }) },
+      );
+      assert.equal(response.status, 500);
+      assert.equal(
+        response.headers.get("content-type")?.split(";")[0],
+        "application/json",
+      );
+      assert.match(response.headers.get("cache-control"), /private/u);
+      assert.match(response.headers.get("cache-control"), /no-store/u);
+      const body = await response.json();
+      assert.equal(typeof body.error, "string");
+      assert.doesNotMatch(
+        JSON.stringify(body),
+        /fixture private failure detail/u,
+      );
+    });
+  }
 });
 
 test("connection wizard permits direct Meta with credentials and optional Groups consent", async () => {

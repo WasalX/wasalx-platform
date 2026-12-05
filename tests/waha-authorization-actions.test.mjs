@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import {
   ConflictException,
@@ -14,7 +15,7 @@ import {
 } from "../services/control-api/dist/waha-authorization.service.js";
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
-const connectionId = "40000000-0000-4000-8000-000000000001";
+const connectionId = "40000000-0000-4000-8000-0000000000ab";
 const request = {
   id: "request-auth-1",
   principal: {
@@ -243,7 +244,7 @@ test("pairing-code mutation persists only a digest/status and suppresses a provi
   assert.match(database.action.request_sha256, /^[0-9a-f]{64}$/);
   assert.doesNotMatch(JSON.stringify(database.action), /ABCD|966|opaque|private-api/);
   await assert.rejects(
-    () => service.pairingCode(request, connectionId, "pairing-request-1", "+12025550131"),
+    () => service.pairingCode(request, connectionId.replace("ab", "aB"), "pairing-request-1", "+12025550131"),
     (error) => error instanceof ConflictException && /already completed/.test(error.message),
   );
   assert.equal(providerCalls, 1);
@@ -288,9 +289,31 @@ test("passkey replay returns an audit-safe accepted result without forwarding th
     },
   };
   assert.deepEqual(await service.submitPasskey(request, connectionId, "passkey-1", assertion), { accepted: true });
-  assert.deepEqual(await service.submitPasskey(request, connectionId, "passkey-1", assertion), { accepted: true, duplicate: true });
+  assert.deepEqual(await service.submitPasskey(request, connectionId.replace("ab", "Ab"), "passkey-1", assertion), { accepted: true, duplicate: true });
   assert.equal(providerCalls, 1);
   assert.doesNotMatch(JSON.stringify(database.action), /Y2xpZW50|c2lnbmF0dXJl/);
+});
+
+test("WAHA passkey confirmation replays a legacy mixed-case receipt", async () => {
+  const mixedId = connectionId.replace("ab", "aB");
+  const database = new FakeAuthorizationDatabase();
+  database.action = {
+    connection_id: connectionId,
+    action_type: "PASSKEY_CONFIRM",
+    state: "SUCCEEDED",
+    request_sha256: createHash("sha256").update(JSON.stringify({
+      connectionId: mixedId, input: {}, step: "PASSKEY_CONFIRM",
+    })).digest("hex"),
+  };
+  const service = new WahaAuthorizationService(
+    database,
+    { resolveApiKey: async () => assert.fail("a replay must not resolve credentials") },
+    { create: () => assert.fail("a replay must not create a provider client") },
+  );
+  assert.deepEqual(
+    await service.confirmPasskey(request, mixedId, "legacy-passkey-confirm"),
+    { confirmed: true, duplicate: true },
+  );
 });
 
 test("controller requires connection write permission for every no-store authorization route", () => {

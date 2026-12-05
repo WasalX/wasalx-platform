@@ -9,8 +9,8 @@ esac
 repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repository"
 case "$#:${1:-}" in
-  0:|1:--preflight) ;;
-  *) printf 'Usage: %s [--preflight]\n' "$0" >&2; exit 2 ;;
+  0:|1:--preflight|1:--smoke-model) ;;
+  *) printf 'Usage: %s [--preflight|--smoke-model]\n' "$0" >&2; exit 2 ;;
 esac
 project="wasalx-smoke-$$"
 compose=(docker compose --file compose.yaml --file compose.smoke.yaml --project-name "$project")
@@ -48,9 +48,13 @@ done
 export WASALX_SMOKE_IMAGES
 node --test tests/installer-dev-recreatability.test.mjs
 unset WASALX_SMOKE_IMAGES
-if [[ "${1:-}" == "--preflight" ]]; then
-  exit 0
-fi
+case "${1:-}" in
+  --preflight)
+    node --test scripts/dev-install/startup-preflight.test.mjs
+    exit 0
+    ;;
+  --smoke-model) exit 0 ;;
+esac
 
 configurator_context=""
 cleanup() {
@@ -122,9 +126,18 @@ if [[ "$skip_build" == "true" ]]; then
     fi
   done
 else
-  # The pinned add-on is outside the platform checkout and the verifier requires a clean tree.
+  # Stage the pinned add-on without changing the platform checkout.
   configurator_context="$(mktemp -d)"
-  git -c core.autocrlf=false archive "$WASALX_CANDIDATE_SHA" | tar -x -C "$configurator_context"
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    git -c core.autocrlf=false archive "$WASALX_CANDIDATE_SHA" | tar -x -C "$configurator_context"
+  else
+    # Local images all use current working-tree files, including untracked sources.
+    git ls-files --cached --others --exclude-standard --deduplicate -z |
+      while IFS= read -r -d '' file; do
+        if [[ -e "$file" || -L "$file" ]]; then printf '%s\0' "$file"; fi
+      done |
+      tar --null -T - -cf - | tar -x -C "$configurator_context"
+  fi
   (cd "$configurator_context" && node scripts/fetch-zammad-addon.mjs)
   for service in portal control-api connector-worker secret-sidecar invitation-mailer identity-policy-activator; do
     "${compose[@]}" build \

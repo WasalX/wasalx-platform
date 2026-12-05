@@ -1,4 +1,5 @@
 import { WORKSPACE_INLINE_MEDIA_TYPES } from "../packages/core/src/media";
+import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from "../packages/core/src/group-invite";
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
 import { listPagePath, type ListQuery } from "./list-page.ts";
 import {metaTariffQueryString,type MetaTariffQuery,type MetaTariffPage,type MetaPolicySelection} from '../packages/core/src/meta-billing-policy-contract';
@@ -8,6 +9,7 @@ export async function getNativeRoutingSync(){return call<NativeRoutingSyncStatus
 export async function requestNativeRoutingSync(command:NativeRoutingSyncCommand,key:string){return call<NativeRoutingSyncStatus>(await currentPortalSession(),"/v1/zammad/routing-sync",{method:"POST",headers:{"idempotency-key":key},body:JSON.stringify(command)});}
 import { traceCarrierHeaders, withSpan } from "@wasalx/observability";
 import { readBoundedBody, readBoundedJson } from "./bounded-json.ts";
+import { decodeCsv } from "./csv.ts";
 import {
   BOT_CONVERSATION_PAGE_SIZE,
   type BotConversationEventPage,
@@ -306,9 +308,10 @@ function friendlyTicketNumber(value: unknown) {
   return `#${number}`;
 }
 
-export async function getAuditEvents(cursor?: { createdAt: string; id: string }, routine: "include" | "exclude" = "exclude") {
+export async function getAuditEvents(cursor?: { createdAt: string; id: string }, routine: "include" | "exclude" = "exclude", targetId?: string) {
   const query = new URLSearchParams({ routine });
   if(cursor){query.set("cursor",cursor.createdAt);query.set("cursorId",cursor.id)}
+  if (targetId !== undefined) query.set("targetId", targetId);
   return normalizeAuditRows(
     await call<Row[]>(await currentPortalSession(), `/v1/audit-events?${query}`),
   );
@@ -688,6 +691,19 @@ export async function getMetaGroupsCapability(id: string) {
   );
 }
 
+export async function groupInviteRequest(
+  id: string,
+  action: "capability" | "read" | "reset",
+  key?: string,
+) {
+  const suffix = action === "read" ? "" : `/${action}`;
+  return call<GroupInviteCapability | GroupInviteLink | GroupInviteReset>(
+    await currentPortalSession(),
+    `/v1/groups/${encodeURIComponent(id)}/invite-link${suffix}`,
+    action === "reset" ? { method: "POST", headers: { "idempotency-key": key ?? "" }, body: "{}" } : {},
+  );
+}
+
 export async function metaRoutingPortalRequest(id: string, method: "GET" | "POST", body?: unknown, origin?: string, key?: string) {
   return call<unknown>(await currentPortalSession(), `/v1/connections/${encodeURIComponent(id)}/meta/routing`, {
     method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -861,6 +877,7 @@ export async function exportAuditCsv(input: {
   from: string;
   to: string;
   limit: number;
+  targetId?: string;
 }) {
   const session = await currentPortalSession();
   const base = process.env.CONTROL_API_URL?.replace(/\/$/u, "");
@@ -870,6 +887,7 @@ export async function exportAuditCsv(input: {
     to: input.to,
     limit: String(input.limit),
   });
+  if (input.targetId !== undefined) query.set("targetId", input.targetId);
   const response = await fetch(`${base}/v1/audit-events/export?${query}`, {
     headers: {
       authorization: `Bearer ${session.accessToken}`,
@@ -884,7 +902,7 @@ export async function exportAuditCsv(input: {
   if (!response.ok) {
     throw new ControlPlaneError("Audit export failed", response.status);
   }
-  const body = await response.text();
+  const body = decodeCsv(await response.arrayBuffer());
   return {
     body,
     filename: auditFilename(response.headers.get("content-disposition"), input),
@@ -915,8 +933,7 @@ export async function exportMetaCostCsv(query: string, statements=false) {
   if(!response.ok)throw new ControlPlaneError("Cost export could not be completed; try a shorter period",response.status);
   if(!(response.headers.get("content-type")??"").startsWith("text/csv"))throw new Error("Cost export is unavailable");
   // The API rejects incomplete or over-10 MiB exports before returning bytes.
-  const body=new TextDecoder("utf-8",{fatal:true}).decode(await readBoundedBody(response,10*1024*1024,15_000));
-  return body;
+  return decodeCsv(await readBoundedBody(response,10*1024*1024,15_000), true);
 }
 
 export async function inviteTeamMember(input: Record<string, unknown>, idempotencyKey: string) {

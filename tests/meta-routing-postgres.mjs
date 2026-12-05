@@ -5,7 +5,7 @@ import {metaRoutingUnits,metaRoutingRuntime} from "../packages/core/dist/meta-ro
 import {assertMetaDirectEffectCurrent} from "../packages/core/dist/meta-direct-identity.js";
 import {applyMetaPassiveRouting,bindMetaPrimaryRouting} from "../services/connector-worker/dist/services/connector-worker/src/meta-routing.js";
 import {MetaThreadControlService} from "../services/control-api/dist/meta-thread-control.service.js";
-import {MetaRoutingService} from "../services/control-api/dist/meta-routing.service.js";
+import {MetaRoutingService,routingHash} from "../services/control-api/dist/meta-routing.service.js";
 import {ConnectionsController} from "../services/control-api/dist/connections.controller.js";
 import {BotFlowsService} from "../services/control-api/dist/bot-flows.service.js";
 import {HttpMetaGroupsClient} from "../services/control-api/dist/meta-groups.client.js";
@@ -70,7 +70,19 @@ export async function verifyMetaRoutingEffects(f){
    const list=await connections.list(request);
    assert.equal(list.find(row=>row.id===connectionId).meta_routing_configuration_ready,true);
    const previous=await configuration.configuration(request,connectionId);
-   const result=await configuration.declare(request,connectionId,randomUUID(),{expectedSessionId:sessionId,expectedVersion:previous.configurationVersion,fallback:'HOLD'});
+   const key=randomUUID();
+   const declaration={expectedSessionId:sessionId,expectedVersion:previous.configurationVersion,fallback:'HOLD'};
+   const result=await configuration.declare(request,connectionId.toUpperCase(),key,declaration);
+   const replay=await configuration.declare(request,connectionId,key,{...declaration,expectedSessionId:sessionId.toUpperCase()});
+   assert.deepEqual(replay,result);
+   assert.deepEqual((await c.query("SELECT target_id FROM audit_events WHERE tenant_id=$1 AND action='meta.routing.declared' AND request_id=$2",[tenantId,request.id])).rows,
+    [{target_id:connectionId}],"Meta routing declaration stores the canonical connection ID");
+   // A receipt saved before #1060 hashed the submitted mixed-case spelling; the same key and spelling still replays.
+   const upper=connectionId.toUpperCase(),upperSession=sessionId.toUpperCase();
+   const legacyHash=routingHash({connectionId:upper,userId,input:{expectedVersion:declaration.expectedVersion,expectedSessionId:upperSession,fallback:'HOLD'}});
+   await c.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,'{metaRouting,requestHash}',to_jsonb($1::text)) WHERE id=$2",[legacyHash,sessionId]);
+   assert.deepEqual(await configuration.declare(request,upper,key,{...declaration,expectedSessionId:upperSession}),result);
+   await assert.rejects(configuration.declare(request,upper,key,{...declaration,expectedSessionId:randomUUID().toUpperCase()}),/Idempotency key was reused/);
    assert.equal(result.configurationVersion,previous.configurationVersion+1);assert.equal(result.readiness,'REVIEW_REQUIRED');
    const held=await connections.detail(request,connectionId);
    assert.equal(held.meta_routing_configuration_ready,false);
@@ -194,6 +206,32 @@ export async function verifyMetaRoutingEffects(f){
    await c.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,'{metaRouting,version}','2') WHERE id=$1",[sessionId]);
    assert.equal((await guard(c)).allowed,false,"configuration CAS invalidates prior observation");
   });
+  await scenario(async c=>{
+   const mixedId=conversationId.slice(0,-2)+'aB';
+   const current=await guard(c),id=randomUUID(),key=randomUUID();
+   const command={action:'pass',targetRole:'customer_service',expectedRoutingEpoch:Number(current.epoch),
+    expectedConfigurationVersion:Number(current.configuration_version),expectedReviewVersion:Number(current.review_version)};
+   const digest=routingHash({actorId:userId,conversationId:mixedId,command});
+   await c.query(`INSERT INTO meta_thread_control_actions(id,tenant_id,connection_id,provider_session_id,participant_identity_id,conversation_id,
+    phone_number_id,account_id,app_id,routing_epoch,configuration_version,review_version,action,target_role,
+    recipient_snapshot,runtime_binding,credential_context,actor_id,idempotency_key,request_sha256)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+    [id,tenantId,connectionId,sessionId,participantId,conversationId,phoneNumberId,wabaId,appId,command.expectedRoutingEpoch,
+     command.expectedConfigurationVersion,command.expectedReviewVersion,command.action,command.targetRole,{kind:'PHONE',value:phone},runtime,
+     {secretReference:f.secretReference,proof:f.proof},userId,key,digest]);
+   await c.query(`UPDATE meta_thread_control_actions SET state='SUCCEEDED',dispatched_at=clock_timestamp(),
+    completed_at=clock_timestamp(),provider_request_id='legacy-thread-receipt' WHERE id=$1`,[id]);
+   const service=new MetaThreadControlService(
+    {withTenant:async(scope,work)=>{assert.equal(scope,tenantId);return work(c)}},
+    {resolveAccessToken:async()=>assert.fail('A receipt replay must not resolve provider credentials')},
+    {create:()=>assert.fail('A receipt replay must not create a provider client')});
+   const result={id,action:'pass',targetRole:'customer_service',state:'SUCCEEDED',requestId:'legacy-thread-receipt',reason:null,retryable:false};
+   // Capture both outcomes so either digest check can be diagnosed in CI.
+   const execution=await service.execute(request,mixedId,key,command).catch(error=>error.message);
+   const correlation=await service.inspect(request,mixedId,key).then(response=>response.correlation,error=>error.message);
+   assert.deepEqual({execution,correlation},
+    {execution:result,correlation:{state:'MATCHED',action:result,command}},'Meta thread control replays and finds a legacy mixed-case receipt');
+  });
   for(const outcome of ["accepted","rejected","unknown","malformed","before-fetch-revoke",
    "accepted-after-revoke","rejected-after-revoke","unknown-after-revoke","malformed-after-revoke"]){
    await scenario(async c=>{
@@ -279,12 +317,12 @@ export async function verifyMetaRoutingEffects(f){
      assert.equal(projected.source_event_id,null);assert.equal(projected.source_action_id,result.id);
     }
     if(revocationReached)await c.query("UPDATE tenant_memberships SET state='ACTIVE' WHERE tenant_id=$1 AND user_id=$2",[tenantId,userId]);
-    assert.deepEqual(await service.execute(request,conversationId,key,body),result,"same key reads original result without dispatch");
+    assert.deepEqual(await service.execute(request,conversationId.toUpperCase(),key,body),result,"same key reads original result without dispatch");
     assert.equal(calls,outcome==="before-fetch-revoke"?0:1);
     // Simulate a lost POST response and browser reload: reconstruct service,
     // retaining only the original workspace/conversation/key/body client intent.
     const reloaded=new MetaThreadControlService(db,{resolveAccessToken:async()=>{throw new Error('readback cannot resolve provider credentials')}},factory);
-    const readback=await reloaded.inspect(request,conversationId,key);
+    const readback=await reloaded.inspect(request,conversationId.toUpperCase(),key);
     assert.equal(readback.correlation.state,'MATCHED');assert.deepEqual(readback.correlation.command,body);assert.deepEqual(readback.correlation.action,result);
     assert.equal((await reloaded.inspect(request,conversationId,randomUUID())).correlation.state,'ABSENT');
     await rejected(c,()=>reloaded.inspect({...request,principal:{...request.principal,userId:randomUUID()}},conversationId,key),/correlation is unavailable/);

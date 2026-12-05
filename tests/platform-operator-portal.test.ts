@@ -397,7 +397,7 @@ test("platform page is managed-control-plane only and supports real operator wor
   assert.match(mutationSource, /platform\.feedback\.acceptedRefreshFailed/);
   assert.doesNotMatch(componentSource, /setTimeout\([^)]*success/iu);
   assert.match(errorSource, /platform\.error\.description/);
-  assert.match(errorSource, /onClick=\{reset\}/);
+  assert.match(errorSource, /onClick=\{retry\}/);
   assert.match(loadingSource, /aria-busy="true"/);
   assert.match(errorSource, /PlatformBoundary\.module\.css/);
   assert.match(loadingSource, /PlatformBoundary\.module\.css/);

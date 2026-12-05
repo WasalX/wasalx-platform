@@ -35,10 +35,11 @@ ASSERTION = re.compile(
 )
 DISABLE_TEST = re.compile(
     r"(?P<method>\b(?:test(?:\.describe)?|it|describe|t|unittest)\s*"
-    r"(?:\.\s*(?:skip(?:If|Unless)?|only|todo)\b|\[\s*['\"](?:skip|only|todo)['\"]\s*\])"
-    r"|\b(?:test(?:\s*\.\s*describe)?|describe|testInfo|test\s*\.\s*info\s*\(\s*\))\s*"
-    r"(?:\.\s*(?:fixme|fail)\b|\[\s*['\"](?:fixme|fail)['\"]\s*\])(?:\s*\.\s*only\b)?"
-    r"|\btestInfo\s*\.\s*skip\b)"
+    r"(?:\.\s*(?:skip(?:If|Unless)?|only|todo)\b|\[\s*['\"`](?:skip|only|todo)['\"`]\s*\])"
+    r"|\b(?:test(?:\s*\.\s*describe)?|describe)\s*"
+    r"(?:\.\s*(?:fixme|fail)\b|\[\s*['\"`](?:fixme|fail)['\"`]\s*\])(?:\s*\.\s*only\b)?"
+    r"|\b(?:testInfo|test\s*\.\s*info\s*\(\s*\))\s*"
+    r"(?:\.\s*(?:skip|fixme|fail)\b|\[\s*['\"`](?:skip|fixme|fail)['\"`]\s*\])(?:\s*\.\s*only\b)?)"
     r"|\b(?:skip|only|todo)['\"]?\s*:"
 )
 PARTITION = re.compile(
@@ -128,6 +129,31 @@ def load_policy(repo, base):
     return set(ids), patterns
 
 
+def queue_object(parent, field, number):
+    value = parent.get(field) if isinstance(parent, dict) else None
+    if not isinstance(value, dict):
+        raise ValueError(
+            f"PR #{number} has no {field} object in the merge-queue response"
+        )
+    return value
+
+
+def queue_commit_identity(repo, sha):
+    revision = github(f"{repo}/git/commits/{sha}")
+    if not isinstance(revision, dict) or revision.get("sha") != sha:
+        raise ValueError(f"Could not identify merge-queue commit {sha}")
+    try:
+        tree = commit_sha(revision["tree"]["sha"])
+        parents = tuple(commit_sha(parent["sha"]) for parent in revision["parents"])
+        if not parents:
+            raise ValueError("Expected at least one parent")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Could not read the tree and parents of merge-queue commit {sha}"
+        ) from exc
+    return tree, parents
+
+
 def event_pr(event_name, event, repository, ref, candidate, base):
     if event_name == "pull_request":
         pr = event["pull_request"]
@@ -169,17 +195,30 @@ def event_pr(event_name, event, repository, ref, candidate, base):
         "-F",
         f"number={number}",
     )
-    if response.get("errors"):
-        raise ValueError("Could not read the PR's merge-queue entry")
-    pr = response["data"]["repository"]["pullRequest"]
-    entry = pr["mergeQueueEntry"]
-    if (
-        not entry
-        or entry["baseCommit"]["oid"] != base
-        or entry["headCommit"]["oid"] != candidate
+    if isinstance(response, dict) and response.get("errors"):
+        raise ValueError(f"Could not read the merge-queue entry for PR #{number}")
+    data = queue_object(response, "data", number)
+    repo_data = queue_object(data, "repository", number)
+    pr = queue_object(repo_data, "pullRequest", number)
+    entry = queue_object(pr, "mergeQueueEntry", number)
+    queue_base = queue_object(entry, "baseCommit", number).get("oid")
+    queue_head = queue_object(entry, "headCommit", number).get("oid")
+    try:
+        head = commit_sha(pr.get("headRefOid"))
+        queue_base, queue_head = commit_sha(queue_base), commit_sha(queue_head)
+    except ValueError as exc:
+        raise ValueError(
+            f"PR #{number} has a missing or invalid merge-queue SHA"
+        ) from exc
+    repo = f"repos/{repository}"
+    # GitHub can re-create a squash commit for the same tree and parents.
+    if queue_base != base or (
+        queue_head != candidate
+        and queue_commit_identity(repo, queue_head)
+        != queue_commit_identity(repo, candidate)
     ):
         raise ValueError(f"PR #{number} no longer matches the merge-group candidate")
-    return number, commit_sha(pr["headRefOid"]), branch
+    return number, head, branch
 
 
 def pr_snapshot(endpoint, number):
@@ -327,39 +366,71 @@ def expression(source, start):
     return source[start:].strip()
 
 
-def python_skip(target, owner, name):
-    if isinstance(target, ast.Call):
-        target = target.func
-    return (
-        isinstance(target, ast.Attribute)
-        and target.attr == name
-        and isinstance(target.value, ast.Name)
-        and target.value.id == owner
-    )
+def python_target_name(target):
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute):
+        return f"{python_target_name(target.value)}.{target.attr}"
+    return ""
 
 
 def python_skip_markers(source):
     markers = Counter()
+
+    def visit_sequence(nodes, context):
+        fallthrough = ()
+        for node in nodes:
+            if not isinstance(node, ast.AST):
+                continue
+            if fallthrough is None:
+                # Keep comparing skip markers even in unreachable statements.
+                visit(node, (*context, None))
+                continue
+            guard = visit(node, (*context, *fallthrough))
+            fallthrough = None if guard is None else (*fallthrough, *guard)
+        return fallthrough
 
     def visit(node, context=()):
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             context = (*context, node.name)
         if (
             isinstance(node, ast.Call)
-            and python_skip(node, "self", "skipTest")
-            or isinstance(node, ast.Raise)
-            and python_skip(node.exc, "unittest", "SkipTest")
+            and python_target_name(node.func) == "self.skipTest"
         ):
             markers[context, ast.dump(node)] += 1
+        elif isinstance(node, ast.Raise):
+            target = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+            exception = python_target_name(target)
+            if exception in {"SkipTest", "unittest.SkipTest", "unittest.case.SkipTest"}:
+                markers[context, ast.dump(node)] += 1
         if isinstance(node, ast.If):
             condition = ast.dump(node.test)
             visit(node.test, context)
-            for branch, statements in ((True, node.body), (False, node.orelse)):
-                for statement in statements:
-                    visit(statement, (*context, (branch, condition)))
+            body = visit_sequence(node.body, (*context, (True, condition)))
+            otherwise = visit_sequence(node.orelse, (*context, (False, condition)))
+            if body is None and otherwise is None:
+                return None
+            if body == otherwise == ():
+                return ()
+            # Keep each branch's conditions on reaching the enclosing sequence.
+            return ((condition, body, otherwise),)
+        elif isinstance(node, ast.IfExp):
+            condition = ast.dump(node.test)
+            visit(node.test, context)
+            visit(node.body, (*context, (True, condition)))
+            visit(node.orelse, (*context, (False, condition)))
+        elif isinstance(node, ast.BoolOp):
+            when = isinstance(node.op, ast.And)
+            for value in node.values:
+                visit(value, context)
+                context = (*context, (when, ast.dump(value)))
         else:
-            for child in ast.iter_child_nodes(node):
-                visit(child, context)
+            for _, value in ast.iter_fields(node):
+                if isinstance(value, list):
+                    visit_sequence(value, context)
+                elif isinstance(value, ast.AST):
+                    visit(value, context)
+        return None if isinstance(node, ast.Return) else ()
 
     visit(ast.parse(source))
     return markers

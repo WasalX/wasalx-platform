@@ -27,6 +27,7 @@ const fixturePort = Number(process.env.WASALX_ZAMMAD_FIXTURE_PORT ?? 0);
 if (!Number.isSafeInteger(fixturePort) || fixturePort < 0 || fixturePort > 65_535) throw new Error("WASALX_ZAMMAD_FIXTURE_PORT is invalid");
 const runnerContainer = process.env.WASALX_ZAMMAD_RUNNER_CONTAINER;
 if (runnerContainer && !/^[a-z0-9][a-z0-9_.-]{1,127}$/iu.test(runnerContainer)) throw new Error("WASALX_ZAMMAD_RUNNER_CONTAINER is invalid");
+const zammadNetworkAuthority = "zammad-nginx:8080";
 
 const groupId = "12000000-0000-4000-8000-000000000001";
 const existingMessageId = "13000000-0000-4000-8000-000000000001";
@@ -187,15 +188,6 @@ async function rejectedDocker(command) {
   throw new Error("Docker command unexpectedly succeeded");
 }
 
-async function availablePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
-  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  return address.port;
-}
-
 function fixtureEndpoint() {
   if (runnerContainer || process.platform !== "linux") {
     return { listenHost: "0.0.0.0", gateway: "host-gateway" };
@@ -212,7 +204,7 @@ function fixtureEndpoint() {
   return { listenHost: "0.0.0.0", gateway };
 }
 
-function compose(port, fixturePort, fixtureGateway, predecessorPackagePath, rollbackPackagePath) {
+function compose(fixturePort, fixtureGateway, predecessorPackagePath, rollbackPackagePath) {
   const fixtureHost = runnerContainer ? "wasalx-fixture" : "host.docker.internal";
   return `
 x-environment: &environment
@@ -226,7 +218,7 @@ x-environment: &environment
   REDIS_URL: redis://zammad-redis:6379
   ELASTICSEARCH_ENABLED: "false"
   ZAMMAD_HTTP_TYPE: http
-  ZAMMAD_FQDN: ${runnerContainer ? "zammad-nginx:8080" : `127.0.0.1:${port}`}
+  ZAMMAD_FQDN: ${zammadNetworkAuthority}
   NGINX_PORT: "8080"
   TZ: UTC
   WASALX_CONTROL_URL: http://${fixtureHost}:${fixturePort}
@@ -343,7 +335,7 @@ services:
     ${composeCap(resourceCaps["zammad-nginx"]) }
     command: [zammad-nginx]
     environment: *ready-environment
-    ports: ["127.0.0.1:${port}:8080"]
+    ports: ["127.0.0.1::8080"]
     volumes:
       - zammad-storage:/opt/zammad/storage
       - zammad-backup:/var/tmp/zammad
@@ -413,6 +405,14 @@ async function rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep, installPac
   assert.equal(await hasNewMigration("Check the restored schema", restoreDatabase), "f");
   await verifyRuntime(previousService, restoreDatabase, "7.1.3", "0.5.90");
   process.stdout.write("[Zammad compatibility] 7.1.3 to 7.2.3 upgrade and pre-upgrade restore passed\n");
+}
+
+async function followNativeRoute(page, matches, activate) {
+  // Observe both Vue Router and document navigations. The next control proves the view is ready.
+  await Promise.all([
+    page.waitForURL(matches, { waitUntil: "commit" }),
+    activate(),
+  ]);
 }
 
 async function readNativeDiagnostic(pending) {
@@ -676,7 +676,6 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       } catch { /* A diagnostic must never replace the journey result. */ }
     }
   };
-  const port = await availablePort();
   const fixtureEndpointAddress = fixtureEndpoint();
   let browser;
   let fixture;
@@ -879,9 +878,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const predecessorPackagePath = join(directory, predecessorArtifact.path.split("/").at(-1));
     const rollbackPackagePath = join(directory, rollbackArtifact.path.split("/").at(-1));
     const mailboxFixture = await prepareMailboxFixture(directory);
-    const composeDocument = parseYaml(compose(port, fixtureAddress.port, fixtureEndpointAddress.gateway, predecessorPackagePath, rollbackPackagePath), { merge: true });
-    const platformDbPort = runnerContainer ? 5432 : await availablePort();
-    if (!runnerContainer) composeDocument.services["zammad-postgresql"].ports = [`127.0.0.1:${platformDbPort}:5432`];
+    const composeDocument = parseYaml(compose(fixtureAddress.port, fixtureEndpointAddress.gateway, predecessorPackagePath, rollbackPackagePath), { merge: true });
+    if (!runnerContainer) composeDocument.services["zammad-postgresql"].ports = ["127.0.0.1::5432"];
     composeDocument.services["mailbox-tls-fixture"] = mailboxFixture.service;
     composeDocument.networks = { default: {}, ...composeDocument.networks, ...mailboxFixture.networks };
     const nativeService = composeDocument.services["zammad-package"];
@@ -895,6 +893,12 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
     const runStep = (step, timeout, ...args) =>
       withStepDiagnostics(step, timeout, secrets, () => runCompose(directory, project, args, timeout));
+    const publishedAddress = async (service, targetPort) => {
+      const address = await runStep(`Read the ${service} published port`, 20_000, "port", service, String(targetPort));
+      const port = Number(/^127\.0\.0\.1:(\d{1,5})$/u.exec(address)?.[1]);
+      assert.ok(port >= 1 && port <= 65_535, `Missing loopback port for ${service}:${targetPort}`);
+      return address;
+    };
     const runRuntimeStep = (step, timeout, ...args) =>
       withStepDiagnostics(step, timeout, secrets, () => runRuntimeContainer(directory, project, args, timeout));
     const installPackage = (step, ...args) => runRuntimeStep(step, 120_000, ...args, "wasalx-package-install");
@@ -1179,6 +1183,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       throw error;
     }
 
+    const zammadAuthority = runnerContainer ? zammadNetworkAuthority : await publishedAddress("zammad-nginx", 8080);
+    const zammadOrigin = `http://${zammadAuthority}`;
     const membershipIntegration = (await readFile(join(process.cwd(), "tests/zammad-membership-integration.rb"))).toString("base64");
     const membershipIntegrationProof = await runStep("Verify Rails membership integration", 120_000, "exec", "-T", "zammad-railsserver", ...railsIntegrationRunner,
       `require 'base64'; eval(Base64.decode64('${membershipIntegration}'), TOPLEVEL_BINDING, 'membership-integration.rb')`);
@@ -1210,6 +1216,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const seed = await runStep("Seed the browser fixture", 120_000, "exec", "-T", "zammad-railsserver", ...railsIntegrationRunner, `
       require 'json'
       require 'digest'
+      # Bootstrap runs before Nginx has a host port. Use the runner's authority for the HTTP checks.
+      raise 'Bootstrap did not set the in-network Zammad authority' unless Setting.get('fqdn') == '${zammadNetworkAuthority}'
+      Setting.set('fqdn', '${zammadAuthority}') unless '${zammadAuthority}' == '${zammadNetworkAuthority}'
       original_fqdn = Setting.get('fqdn')
       begin
         { '127.0.0.1:8081' => '127.0.0.1', 'mail.example.com' => 'mail.example.com', '[::1]:8081' => '[IPv6:::1]' }.each do |authority, expected|
@@ -1455,7 +1464,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.equal(seeded.staged_present, true);
     assert.equal(seeded.stale_present, false);
     assert.equal(seeded.cleanup_scheduler_active, true);
-    assert.equal(seeded.fqdn, runnerContainer ? "zammad-nginx:8080" : `127.0.0.1:${port}`);
+    assert.equal(seeded.fqdn, zammadAuthority);
     assert.equal(seeded.http_type, "http");
     assert.deepEqual(seeded.client_routing_round_trip, {
       wasalx_client_routing_version_id: "52000000-0000-4000-8000-000000000001",
@@ -1500,7 +1509,6 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.equal(seeded.outside_routing_jobs, 0);
     assert.ok(seeded.service_permissions.includes("admin.system"));
     assert.ok(!seeded.service_permissions.includes("admin"));
-    const zammadOrigin = runnerContainer ? "http://zammad-nginx:8080" : `http://127.0.0.1:${port}`;
     const stagedUrl = `${zammadOrigin}/api/v1/wasalx/group_workspace/uploads/${stagedUploadId}/${seeded.staged_store_id}`;
     const serviceHeaders = { Authorization: `Token token=${serviceToken}` };
     const restrictedResponse = await fetch(stagedUrl, { headers: { Authorization: `Token token=${restrictedToken}` } });
@@ -1536,13 +1544,19 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await betaDisclaimer.waitFor({ state: "visible", timeout: 5_000 }).catch(() => undefined);
       if (await betaDisclaimer.isVisible()) await betaDisclaimer.getByRole("button", { name: "Confirm" }).click();
     };
-    const setNativeLocale = async (login, locale) => {
+    const nativeLocaleFixture = (login, locale) => {
       assert.ok([bootstrapEmail, agentEmail].includes(login));
       assert.ok(["en-us", "ar"].includes(locale));
+      return `
+        Locale.find_by!(locale: '${locale}', active: true)
+        locale_user=User.find_by!(login: '${login}'); locale_user.preferences['locale']='${locale}'; locale_user.save!
+      `;
+    };
+    const setNativeLocale = async (login, locale) => {
       const result = JSON.parse((await runStep("Set the browser fixture locale", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
-        require 'json'; Locale.find_by!(locale: '${locale}', active: true)
-        user=User.find_by!(login: '${login}'); user.preferences['locale']='${locale}'; user.save!
-        puts JSON.generate(locale:user.reload.preferences['locale'])
+        require 'json'
+        ${nativeLocaleFixture(login, locale)}
+        puts JSON.generate(locale:locale_user.reload.preferences['locale'])
       `)).split("\n").find(line => line.startsWith("{")) ?? "");
       assert.equal(result.locale, locale);
     };
@@ -1565,11 +1579,12 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const adminStorageState = await adminSession.storageState();
     await adminSession.close();
     const proveNativeQueueGrant = async (scenario) => {
-      await setNativeLocale(bootstrapEmail, scenario.locale);
       // Isolated native UI fixture, with machine roles and blank immutable email.
       // Start without grants and add the queue through the real Users form.
       const machineUiSeed = JSON.parse((await runStep("Create the legacy user UI fixture", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
-        require 'json'; owner=User.find_by!(login: '${bootstrapEmail}'); UserInfo.current_user_id=owner.id
+        require 'json'
+        ${nativeLocaleFixture(bootstrapEmail, scenario.locale)}
+        owner=locale_user; UserInfo.current_user_id=owner.id
         roles=%w[wasalx_service wasalx_privacy].map do |name|
           role=Role.find_or_create_by!(name: "UI proof #{name}") { |r| r.active=true; r.default_at_signup=false; r.created_by_id=owner.id; r.updated_by_id=owner.id }
           role.permissions=[Permission.find_by!(name: name)]; role
@@ -1578,8 +1593,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         machine=User.create!(login: "tenant-automation-ui-#{SecureRandom.hex(12)}", email: '', firstname: 'Tenant', lastname: 'Automation UI proof', active: true,
           roles: [Role.find_by!(name: 'Agent'), *roles], created_by_id: owner.id, updated_by_id: owner.id)
         raise 'UI fixture inherited queue access' unless machine.group_ids_access_map.empty?
-        puts JSON.generate(id:machine.id,login:machine.login,group_id:group.id,role_ids:machine.role_ids.sort)
+        puts JSON.generate(id:machine.id,login:machine.login,group_id:group.id,role_ids:machine.role_ids.sort,
+          locale:owner.reload.preferences['locale'])
       `)).split("\n").find(line => line.startsWith("{")) ?? "");
+      assert.equal(machineUiSeed.locale, scenario.locale);
       const adminContext = await browser.newContext({ viewport: scenario.viewport, timezoneId: "Asia/Riyadh",
         isMobile: scenario.mobile, hasTouch: scenario.mobile, storageState: adminStorageState });
       const adminPage = await adminContext.newPage();
@@ -1775,8 +1792,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     await workspaceLink.waitFor({ state: "visible", timeout: 60_000 });
     assert.equal(await page.getByRole("button", { name: "Administration" }).count(), 0);
     assert.match(await workspaceLink.getAttribute("href") ?? "", /^\/desktop\/wasalx\/groups(?:[?#]|$)/u);
-    await workspaceLink.click();
-    await page.waitForURL((url) => url.pathname === "/desktop/wasalx/groups");
+    await followNativeRoute(page, (url) => url.pathname === "/desktop/wasalx/groups", () => workspaceLink.click());
     await page.getByRole("heading", { name: "WhatsApp Groups" }).waitFor();
     await page.getByText("Riyadh Operations", { exact: true }).first().click();
     const existingMessage = page.locator(`[data-message-id="${existingMessageId}"]`);
@@ -1906,8 +1922,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
     const ticketLink = page.getByRole("link", { name: `Ticket #${state.ticketNumber}` }).first();
     assert.match(await ticketLink.getAttribute("href") ?? "", new RegExp(`^/desktop/tickets/${state.ticketId}(?:[?#]|$)`, "u"));
-    await ticketLink.click();
-    await page.waitForURL((url) => url.pathname.includes(`/tickets/${state.ticketId}`));
+    await followNativeRoute(page, (url) => url.pathname.includes(`/tickets/${state.ticketId}`), () => ticketLink.click());
     const articleBubble = page.getByText("Existing shipment SHIP-41", { exact: true }).last()
       .locator("xpath=ancestor::div[contains(@class, 'group/article')][1]");
     await articleBubble.waitFor({ state: "visible" });
@@ -2270,9 +2285,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const templateArticle = 'Direct template request';
     await runStep("Create the ticket template fixture database", 60_000,
       "exec", "-T", "zammad-postgresql", "createdb", "-U", "zammad", "wasalx_ticket_templates");
-    const platformDbHost = runnerContainer ? "zammad-postgresql" : "127.0.0.1";
+    const platformDbAuthority = runnerContainer ? "zammad-postgresql:5432" : await publishedAddress("zammad-postgresql", 5432);
     templateRuntime = await startTicketTemplateFixture(t, {
-      adminUrl: `postgresql://zammad:zammad-compat-db@${platformDbHost}:${platformDbPort}/wasalx_ticket_templates`,
+      adminUrl: `postgresql://zammad:zammad-compat-db@${platformDbAuthority}/wasalx_ticket_templates`,
       directory, tenantId, instanceId, connectionId, recipient: templateRecipient, zammadOrigin, serviceToken, signingSecret,
     });
     templateWindowExpiry = templateRuntime.expiresAt.toISOString();
@@ -2504,6 +2519,12 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     });
     const mobilePage = await mobileContext.newPage();
     capturePageErrors(mobilePage);
+    const mobileRoutePaths = [];
+    mobilePage.on("framenavigated", (frame) => {
+      if (frame !== mobilePage.mainFrame()) return;
+      mobileRoutePaths.push(new URL(frame.url()).pathname);
+      if (mobileRoutePaths.length > 12) mobileRoutePaths.shift();
+    });
     const mobileStart = state.requests.length;
     const mobileMutations = [];
     const mobileFailures = [];
@@ -2537,21 +2558,20 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     });
     try {
       await mobilePage.goto(`${zammadOrigin}/mobile/account`, { waitUntil: "domcontentloaded" });
-      await mobilePage.getByRole("link", { name: "Continue to desktop", exact: true }).click();
-      await mobilePage.waitForURL((url) => url.pathname.startsWith("/desktop"));
+      const continueToDesktop = mobilePage.getByRole("link", { name: "Continue to desktop", exact: true });
+      await followNativeRoute(mobilePage, (url) => url.pathname.startsWith("/desktop"), () => continueToDesktop.click());
       assert.equal(await mobilePage.evaluate(() => JSON.parse(localStorage.getItem("forceDesktopApp") ?? "false")), true);
       await mobilePage.locator("#user-menu").click();
       const avatarMenu = mobilePage.locator("#user-menu-popover");
       await expect(avatarMenu.getByText("Continue to mobile", { exact: true })).toHaveCount(1);
-      await avatarMenu.getByRole("link", { name: "Continue to mobile", exact: true }).click();
-      await mobilePage.waitForURL((url) => url.pathname.startsWith("/mobile"));
+      await followNativeRoute(mobilePage, (url) => url.pathname.startsWith("/mobile"),
+        () => avatarMenu.getByRole("link", { name: "Continue to mobile", exact: true }).click());
       assert.equal(await mobilePage.evaluate(() => JSON.parse(localStorage.getItem("forceDesktopApp") ?? "false")), false);
       await mobilePage.goto(`${zammadOrigin}/mobile/account`, { waitUntil: "domcontentloaded" });
-      await mobilePage.getByRole("link", { name: "Continue to desktop", exact: true }).click();
-      await mobilePage.waitForURL((url) => url.pathname.startsWith("/desktop"));
+      await followNativeRoute(mobilePage, (url) => url.pathname.startsWith("/desktop"), () => continueToDesktop.click());
       await mobilePage.locator("#user-menu").click();
-      await mobilePage.getByRole("button", { name: "WhatsApp Groups on mobile", exact: true }).click();
-      await mobilePage.waitForURL((url) => url.pathname === "/mobile/wasalx/groups");
+      await followNativeRoute(mobilePage, (url) => url.pathname === "/mobile/wasalx/groups",
+        () => mobilePage.getByRole("button", { name: "WhatsApp Groups on mobile", exact: true }).click());
       assert.equal(await mobilePage.evaluate(() => matchMedia("(any-pointer: coarse)").matches), true);
       await mobilePage.getByText("Riyadh Operations", { exact: true }).first().click();
       await mobilePage.locator(`[data-message-id="${existingMessageId}"]`).getByText("Existing shipment SHIP-41", { exact: true }).waitFor();
@@ -2682,9 +2702,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await mobilePage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await recordGroupScroll("bottom-wheel");
       await writeFile(join(evidenceDirectory, "native-mobile-groups-scroll.json"), JSON.stringify(groupScrollSamples, null, 2));
-      const groupLinkedTicket = mobilePage.getByRole("link", { name: `Ticket #${state.ticketNumber}` }).first();
-      await groupLinkedTicket.scrollIntoViewIfNeeded();
-      const linkedTicketBox = await groupLinkedTicket.boundingBox();
+      const nativeMobileTicket = mobilePage.getByRole("link", { name: `Ticket #${state.ticketNumber}` }).first();
+      await nativeMobileTicket.scrollIntoViewIfNeeded();
+      const linkedTicketBox = await nativeMobileTicket.boundingBox();
       const ticketScroll = await recordGroupScroll("linked-ticket");
       if (!linkedTicketBox || linkedTicketBox.y < -1 || linkedTicketBox.y + linkedTicketBox.height > ticketScroll.visibleBottom + 1)
         mobileFailures.push({ surface: "groups", check: "linked ticket reachability", box: linkedTicketBox });
@@ -2696,10 +2716,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       }
 
       mobilePhase = "ticket-navigation-and-operations";
-      const nativeMobileTicket = mobilePage.getByRole("link", { name: `Ticket #${state.ticketNumber}` }).first();
       assert.match(await nativeMobileTicket.getAttribute("href") ?? "", new RegExp(`^/mobile/tickets/${state.ticketId}(?:[?#]|$)`, "u"));
-      await nativeMobileTicket.click();
-      await mobilePage.waitForURL((url) => url.pathname === `/mobile/tickets/${state.ticketId}`);
+      // The wheel checks above cover pointer reachability. Activate the link without sharing their pointer state.
+      await followNativeRoute(mobilePage, (url) => url.pathname === `/mobile/tickets/${state.ticketId}`,
+        () => nativeMobileTicket.press("Enter"));
       await mobilePage.getByRole("button", { name: "Show ticket actions", exact: true }).click();
       await mobilePage.getByRole("button", { name: "Ticket info", exact: true }).click();
       await mobilePage.getByRole("tab", { name: "WasalX operations", exact: true }).click();
@@ -2716,8 +2736,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       const mobileTicketViolations = mobileAxe.violations.filter((violation) => ["critical", "serious"].includes(violation.impact ?? ""));
       if (mobileTicketViolations.length) mobileFailures.push({ surface: "ticket-operations", check: "axe", violations: mobileTicketViolations });
       mobilePhase = "trigger-navigation";
-      await trigger.click();
-      await mobilePage.waitForURL((url) => url.pathname === "/mobile/wasalx/groups" && url.searchParams.get("message") === existingMessageId);
+      await followNativeRoute(mobilePage,
+        (url) => url.pathname === "/mobile/wasalx/groups" && url.searchParams.get("message") === existingMessageId,
+        () => trigger.click());
       await mobilePage.locator(`[data-message-id="${existingMessageId}"]`).waitFor();
       await mobilePage.goto(`${zammadOrigin}/mobile/tickets/${state.ticketId}`, { waitUntil: "domcontentloaded" });
       mobilePhase = "reply-channel-chooser";
@@ -2850,7 +2871,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       const failureStateAfterCapture = await mobileState().catch((stateError) => ({ error: String(stateError) }));
       await writeFile(join(evidenceDirectory, "native-mobile-failure.json"), JSON.stringify({
         candidate: process.env.GITHUB_SHA ?? "local", image, phase: mobilePhase,
-        error: String(error), mobileFailures, screenshotError, failureStateBeforeCapture, failureStateAfterCapture,
+        error: String(error), mobileFailures, mobileRoutePaths, screenshotError, failureStateBeforeCapture, failureStateAfterCapture,
         graphqlOperations: mobileMutations, controlRequests: state.requests.slice(mobileStart).map(({ method, path }) => ({ method, path })),
         downstream: "Any later unrecorded phase is BLOCKED, not passed; an incomplete draft/chooser closes this context.",
       }, null, 2));

@@ -71,7 +71,10 @@ export class ZammadTicketStateController {
     const claims = await this.auth.verify(authorization, "zammad:ticket-state", request);
     if (body.tenant_id !== claims.tenantId) throw new UnauthorizedException("Tenant mismatch");
     const input = validateTicketState(body, idempotencyHeader);
-    const requestSha256 = ticketStateFingerprint(input);
+    const legacySha256 = ticketStateFingerprint(input);
+    const receipt = input.customerCloseReceipt;
+    if (receipt) receipt.command_id = receipt.command_id.toLowerCase();
+    const requestSha256 = receipt ? ticketStateFingerprint(input) : legacySha256;
     const requestId = cleanRequestId(requestIdHeader);
 
     return this.database.withTenant(claims.tenantId, async (client) => {
@@ -119,7 +122,7 @@ export class ZammadTicketStateController {
             [claims.tenantId, input.idempotencyKey],
           )
         ).rows[0];
-        if (!existing || existing.request_sha256 !== requestSha256) {
+        if (!existing || (existing.request_sha256 !== requestSha256 && existing.request_sha256 !== legacySha256)) {
           throw new ConflictException("Idempotency key was already used for a different ticket transition");
         }
         if (existing.processing_state !== "BLOCKED_EFFECTS") return lifecycleResult(existing, true);

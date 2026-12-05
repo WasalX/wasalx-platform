@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -17,50 +17,132 @@ const image = process.argv[2];
 assert.match(image, /^wasalx\/ci-keycloak:[0-9]+-[0-9]+$/u);
 const container = image.replace("wasalx/ci-keycloak:", "wasalx-ci-keycloak-");
 const callbackOrigin = "http://127.0.0.1:4173";
+const callbackUrl = new URL("/", callbackOrigin);
 const realmName = "signin-review";
 const identityOrigin = "http://127.0.0.1:4174";
-const recoveryUsername = "signin-recovery";
-const recoveryRecipient = recoveryUsername + "@example.test";
+const recoveryCases = new Map([
+  ["recovery", "en"], ["recovery-en-390", "en"], ["recovery-ar-1440", "ar"], ["recovery-ar-390", "ar"],
+  ["recovery-ar", "ar"],
+]);
+const otpCases = ["en", "ar"].flatMap(locale => [1440, 390].map(width => ["otp-" + locale + "-" + width, locale]));
+const rejectedOtpCases = new Map([["mfa-expired-en", "en"], ["mfa-wrong-ar", "ar"]]);
+const recoveryRecipient = fixture => "signin-" + fixture + "@example.test";
 const realmPath = "infra/docker/full/keycloak/wasalx-realm.json";
 let scratch;
 let smtp;
 const callbacks = new Map();
+const callbackSessions = new Map();
+let evidenceCheck;
 const callback = createServer((request, response) => {
-  const params = new URL(request.url, callbackOrigin).searchParams;
-  if (request.method !== "GET" || !params.has("code")) {
+  const url = new URL(request.url, callbackOrigin);
+  const params = url.searchParams;
+  if (request.method !== "GET" || url.origin !== callbackUrl.origin || url.pathname !== callbackUrl.pathname || !params.has("code")) {
     response.writeHead(404).end();
     return;
   }
   const state = params.get("state") ?? "";
   callbacks.set(state, (callbacks.get(state) ?? 0) + 1);
+  if (state && params.has("session_state")) callbackSessions.set(state, params.get("session_state"));
   response.writeHead(200, { "cache-control": "no-store" }).end();
 });
 const docker = async (...args) => (await execute("docker", args)).stdout.trim();
 
-async function runCases(env) {
+const originalCaseTitles = new Set([
+  "native en sign-in supports themes, autofill, recovery and MFA",
+  "native ar sign-in supports themes, autofill, recovery and MFA",
+  "native sign-in remains usable without appearance JavaScript",
+  "native password recovery delivers one reset link and signs in with the new password",
+]);
+
+function wasExecuted({ results: [first] }) {
+  return first && !["skipped", "interrupted"].includes(first.status);
+}
+
+function passedOnce({ expectedStatus, results }) {
+  return expectedStatus === "passed" && results.length === 1 && results[0].status === "passed";
+}
+
+function assertOriginalCases(cases) {
+  const executed = cases.filter(({ test }) => wasExecuted(test)).length;
+  const passed = cases.filter(({ test }) => passedOnce(test)).length;
+  assert.equal(cases.length, 4);
+  assert.equal(executed, 4);
+  assert.equal(passed, 4);
+}
+
+async function runCases(env, actors) {
   const execution = await execute(process.execPath, [
     "node_modules/@playwright/test/cli.js", "test", "--config", "playwright.identity.config.ts",
     "--reporter=json", "--output", join(scratch, "results"),
   ], { env, maxBuffer: 16 * 1024 * 1024 }).catch(error => error);
   const report = JSON.parse(execution.stdout);
-  const cases = report.suites.flatMap(suite => suite.specs).flatMap(spec => spec.tests.map(test => ({ spec, test })));
+  const specsIn = suite => [...suite.specs, ...(suite.suites ?? []).flatMap(specsIn)];
+  const cases = report.suites.flatMap(specsIn).flatMap(spec => spec.tests.map(test => ({ spec, test })));
   let executed = 0;
   let passed = 0;
   for (const { spec, test } of cases) {
     const [first] = test.results;
-    if (first && !["skipped", "interrupted"].includes(first.status)) executed++;
-    if (test.expectedStatus === "passed" && test.results.length === 1 && first?.status === "passed") passed++;
+    if (wasExecuted(test)) executed++;
+    if (passedOnce(test)) passed++;
     console.log(JSON.stringify({ case: spec.title, line: first?.error?.location?.line ?? spec.line,
       status: first?.status ?? "unreported", durationMs: first?.duration }));
   }
-  console.log(JSON.stringify({ expected: 4, executed, passed, authorizationCallbacks: [...callbacks.values()].reduce((a, b) => a + b, 0) }));
+  const expected = 3 + recoveryCases.size + otpCases.length + rejectedOtpCases.size;
+  const expectedCallbacks = new Map([
+    ["", 2],
+    ...otpCases.map(([fixture]) => [fixture, 1]),
+    ...[...recoveryCases.keys()].flatMap(fixture => [
+      [fixture + "-request", 1],
+      [fixture + "-completed-signin", 1],
+    ]),
+  ]);
+  const callbackCounts = Object.fromEntries([...expectedCallbacks.keys()].map(state => [state || "legacy-sign-in", callbacks.get(state) ?? 0]));
+  const unexpectedCallbacks = [...callbacks].reduce((total, [state, count]) => total + (expectedCallbacks.has(state) ? 0 : count), 0);
+  console.log(JSON.stringify({ expected, executed, passed, authorizationCallbacks: [...callbacks.values()].reduce((a, b) => a + b, 0),
+    callbackCounts, unexpectedCallbacks }));
+  evidenceCheck = "Playwright case inventory";
   assert.equal(report.errors.length, 0);
-  assert.equal(cases.length, 4);
-  assert.equal(executed, 4);
-  assert.equal(passed, 4);
+  assert.equal(cases.length, expected);
+  assert.equal(executed, expected);
+  assert.equal(passed, expected);
+  assertOriginalCases(cases.filter(({ spec }) => originalCaseTitles.has(spec.title)));
+  evidenceCheck = "authorization callback inventory";
   assert.equal(callbacks.get(""), 2);
   assert.equal(callbacks.get("recovery-completed-signin"), 1);
+  for (const fixture of rejectedOtpCases.keys()) assert.equal(callbacks.has(fixture), false);
   assert.equal(execution.code, undefined);
+  for (const fixture of recoveryCases.keys()) assert.equal(callbacks.get(fixture + "-completed-signin"), 1);
+  for (const [fixture] of otpCases) assert.equal(callbacks.get(fixture), 1);
+  assert.deepEqual(callbacks, expectedCallbacks);
+
+  evidenceCheck = "SMTP delivery inventory";
+  const journal = await readFile(env.WASALX_AUTH_TEST_RECOVERY_MAIL, "utf8");
+  const deliveries = journal.trim().split("\n").map(JSON.parse).filter(row => row.type === "accepted");
+  assert.deepEqual(deliveries.flatMap(row => row.recipients).sort(), [...recoveryCases.keys()].map(recoveryRecipient).sort());
+
+  evidenceCheck = "Keycloak audit read";
+  const output = await execute("docker", ["logs", container]);
+  const events = (output.stdout + output.stderr).split("\n").flatMap(line => {
+    const match = /\btype="?([A-Z_]+)"?,.+?\brealmName="?signin-review"?,.+?\buserId="?([0-9a-f-]{36})"?(?:,|$)/u.exec(line);
+    const session = /\bsessionId="?([A-Za-z0-9_-]+)"?(?:,|$)/u.exec(line)?.[1];
+    return match ? [{ type: match[1], userId: match[2], session }] : [];
+  });
+  const assertLogin = (fixture, state) => {
+    evidenceCheck = fixture + " login session audit";
+    const session = callbackSessions.get(state);
+    assert.equal(typeof session, "string", fixture + " authorization callback session");
+    assert.equal(events.filter(event => event.userId === actors[fixture].id && event.type === "LOGIN" && event.session === session).length, 1,
+      fixture + " identity-session audit event");
+  };
+  for (const [fixture] of otpCases) assertLogin(fixture, fixture);
+  for (const fixture of recoveryCases.keys()) {
+    const userEvents = events.filter(event => event.userId === actors[fixture].id).map(event => event.type);
+    evidenceCheck = fixture + " reset delivery audit";
+    assert.equal(userEvents.filter(type => type === "SEND_RESET_PASSWORD").length, 1, fixture + " reset delivery audit event");
+    evidenceCheck = fixture + " password update audit";
+    assert.equal(userEvents.filter(type => type === "UPDATE_CREDENTIAL").length, 1, fixture + " password update audit event");
+    assertLogin(fixture, fixture + "-completed-signin");
+  }
 }
 
 let containerId;
@@ -81,29 +163,40 @@ try {
   assert(client);
   realm.realm = realmName;
   realm.resetPasswordAllowed = true;
+  realm.eventsListeners = ["jboss-logging"];
   const journal = join(scratch, "synthetic-reset-mail.jsonl");
-  smtp = createSmtpBoundary({ journal, allowedRecipients: [recoveryRecipient] });
+  const recipients = [...recoveryCases.keys()].map(recoveryRecipient);
+  smtp = createSmtpBoundary({ journal, allowedRecipients: recipients });
   smtp.listen(0, "127.0.0.1");
   await once(smtp, "listening");
   realm.smtpServer = { host: "127.0.0.1", port: String(smtp.address().port), from: "identity@example.test",
     auth: "false", starttls: "false", ssl: "false" };
-  realm.clients = [{ ...client, redirectUris: [callbackOrigin + "/"], webOrigins: [callbackOrigin],
+  realm.clients = [{ ...client, redirectUris: [callbackUrl.href], webOrigins: [callbackOrigin],
     attributes: { "pkce.code.challenge.method": client.attributes["pkce.code.challenge.method"] } }];
-  const actors = Object.fromEntries(["en", "ar"].map(locale => [locale, {
-    username: "signin-" + locale,
+  const totpCases = [["en", "en"], ["ar", "ar"], ...rejectedOtpCases];
+  const actors = Object.fromEntries(totpCases.map(([fixture, locale]) => [fixture, {
+    locale,
+    username: "signin-" + fixture,
     password: "Qa9!" + randomBytes(24).toString("hex"),
     secret: randomBytes(32).toString("hex"),
   }]));
-  actors.recovery = { username: recoveryUsername, password: "Qa9!" + randomBytes(24).toString("hex") };
+  for (const [fixture, locale] of recoveryCases) {
+    actors[fixture] = { locale, username: "signin-" + fixture, password: "Qa9!" + randomBytes(24).toString("hex") };
+  }
+  for (const [fixture, locale] of otpCases) {
+    actors[fixture] = { locale, username: "signin-" + fixture, password: "Qa9!" + randomBytes(24).toString("hex"),
+      secret: randomBytes(32).toString("hex"), counter: 23 };
+  }
+  for (const actor of Object.values(actors)) actor.id = randomUUID();
   realm.users = Object.entries(actors).map(([locale, actor]) => ({
-    username: actor.username, enabled: true, emailVerified: true,
+    id: actor.id, username: actor.username, enabled: true, emailVerified: true,
     email: actor.username + "@example.test", firstName: "Synthetic", lastName: "Identity",
-    attributes: { locale: [locale === "recovery" ? "en" : locale] },
+    attributes: { locale: [actor.locale ?? locale] },
     credentials: [
       { type: "password", value: actor.password, temporary: false },
       ...(actor.secret ? [{ type: "otp", secretData: JSON.stringify({ value: actor.secret }),
-        credentialData: JSON.stringify({ subType: realm.otpPolicyType, algorithm: realm.otpPolicyAlgorithm,
-          digits: realm.otpPolicyDigits, period: realm.otpPolicyPeriod, counter: realm.otpPolicyInitialCounter }) }] : []),
+        credentialData: JSON.stringify({ subType: actor.counter === undefined ? realm.otpPolicyType : "hotp", algorithm: realm.otpPolicyAlgorithm,
+          digits: realm.otpPolicyDigits, period: realm.otpPolicyPeriod, counter: actor.counter ?? realm.otpPolicyInitialCounter }) }] : []),
     ],
   }));
   const fixturesPath = join(scratch, "actors.json");
@@ -119,7 +212,7 @@ try {
   const theme = "/opt/keycloak/themes/wasalx";
   containerId = await docker("run", "--detach", "--init", "--name", container,
     "--log-driver", "local", "--network", "host",
-    "--env", "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST=" + JSON.stringify([recoveryRecipient]),
+    "--env", "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST=" + JSON.stringify(recipients),
     "--env", "WASALX_KEYCLOAK_PASSWORD_RESET_ENABLED=true",
     "--env", "WASALX_PORTAL_PUBLIC_ORIGIN=" + callbackOrigin,
     ...mount(realmFile, "/opt/keycloak/data/import/" + realmName + "-realm.json"),
@@ -128,6 +221,7 @@ try {
     ...mount("public", theme + "/login/resources/shared"),
     imageId, "--verbose", "start-dev", "--db=dev-mem", "--import-realm",
     "--http-host=127.0.0.1", "--http-port=" + new URL(identityOrigin).port,
+    "--spi-events-listener--jboss-logging--success-level=info",
     "--spi-email-sender--provider=wasalx-fenced", "--spi-email-template--provider=wasalx-fenced");
   assert.match(containerId, /^[0-9a-f]{64}$/u);
   const origin = identityOrigin;
@@ -146,9 +240,10 @@ try {
   phase = "registered cases";
   await runCases({ ...process.env, WASALX_AUTH_TEST_ORIGIN: origin,
     WASALX_AUTH_TEST_FIXTURES: fixturesPath, WASALX_AUTH_TEST_BROWSER_PATH: chromium.executablePath(),
-    WASALX_AUTH_TEST_RECOVERY_MAIL: journal });
+    WASALX_AUTH_TEST_RECOVERY_MAIL: journal }, actors);
 } catch (error) {
-  console.error("Identity browser job failed during " + phase + " (" + error.name + ")");
+  console.error("Identity browser job failed during " + phase + " (" + error.name + ")" +
+    (evidenceCheck ? ", check: " + evidenceCheck : ""));
   if (containerId && phase !== "registered cases") {
     const state = await docker("inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", containerId).catch(() => "");
     if (/^(?:created|running|exited|dead) [0-9]+$/u.test(state)) console.error("Keycloak container state: " + state);

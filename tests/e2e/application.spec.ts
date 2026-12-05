@@ -25,6 +25,7 @@ import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixtur
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
+import { registerWorkflowOutputJourneys } from "./workflow-output.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
@@ -330,6 +331,9 @@ async function open(page: Page, view = "overview") {
 
 registerTeamActionJourneys("en", role, open);
 registerRoutingBotActionJourneys("en", role, open, (page, path) =>
+  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+);
+registerWorkflowOutputJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
 registerSliceFourJourneys("en", role, open, (page, path) =>
@@ -1799,9 +1803,8 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
     await route.continue();
   });
 
-  const toggle = page.getByRole("button", {
-    name: /^(?:Pause|Activate) Riyadh · Last mile$/u,
-  });
+  // The switch keeps one name; aria-pressed alone carries its state.
+  const toggle = page.getByRole("button", { name: "Automation for Riyadh · Last mile", exact: true });
   const wasActive = (await toggle.getAttribute("aria-pressed")) === "true";
   await toggle.click();
   const alert = page.getByRole("alert");
@@ -1810,9 +1813,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expect(page.getByRole("status")).toContainText(
     wasActive ? "Group automation paused" : "Group automation activated",
   );
-  await expect(page.getByRole("button", {
-    name: `${wasActive ? "Activate" : "Pause"} Riyadh · Last mile`,
-  })).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", String(!wasActive));
 });
 
 (role === "tenant_owner" ? test : test.skip)("settings protect unsaved work during in-app navigation", async ({ page }, testInfo) => {

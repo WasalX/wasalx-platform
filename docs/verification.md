@@ -12,9 +12,13 @@ The runner builds and starts the portal with synthetic fixtures and drives the f
 
 These results are simulated-provider evidence. For a change, verify the affected journey and its outcome in the running app. For a fix, record the failing case before the change and the passing case after it, then rerun it on `main` after merge.
 
+For control API actions with canonical UUID fingerprints, keep the same idempotency key when retrying with a different spelling of the same UUID. A legacy receipt that used a mixed-case fingerprint can still be recovered using its original spelling.
+
 ## Operator journeys
 
 The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platform/page.tsx) have separate sessions. Access-only entries describe the permission or read-only state the test checks.
+
+Audit, Meta usage, and Meta statement CSV downloads begin with one UTF-8 byte-order mark so spreadsheet apps can recognize Arabic text as UTF-8. This includes Meta usage exports from the platform console.
 
 | Role | Inbox and groups | Connections | Client routing | Rules and workflows | Case handoff and deliveries | Team, support and privacy | Audit | Platform operations |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -26,3 +30,44 @@ The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platfo
 | Platform operator | not covered | not covered | not covered | not covered | not covered | [Recover support access conflicts](../tests/e2e/platform-operations.spec.ts#L359), [review Meta deletion](../tests/e2e/meta-deletion-operator.spec.ts#L45) | not covered | [Create a workspace](../tests/e2e/platform-operations.spec.ts#L141), [drain and reactivate a worker](../tests/e2e/platform-operations.spec.ts#L252), [recover a tenant suspension conflict](../tests/e2e/platform-operations.spec.ts#L828) |
 
 Storybook exercises inbox replies and group messages through a generic synthetic operator in `synthetic inbox operators complete browser journeys` and `synthetic groups operators complete browser journeys`. The signed-in platform checks run in the platform operator CI job. [Storybook spec](../tests/visual/inbox-synthetic.spec.ts#L10) · [CI jobs](../DELIVERY.md#checks)
+
+The synthetic Inbox journey verifies that a recovered conversation receives heading focus when its detail appears and that a slow conversation load preserves focus the operator moved to another control. The journey runs in English and Arabic. [Inbox browser journey](../tests/inbox-browser.mjs)
+
+PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
+
+## Group invite links
+
+All three portal routes require a tenant administrator or owner. The path takes the WasalX group UUID. The service resolves the connection and provider from that group's tenant. The control API exposes the same routes under `/v1/groups`.
+
+| Request | Successful response |
+| --- | --- |
+| `GET /api/groups/{id}/invite-link/capability` | `200 {supported, eligible}`. Unsupported providers and environments return two false flags. A registered adapter checks eligibility on the group's connection. |
+| `GET /api/groups/{id}/invite-link` | `200 {inviteLink}` with the current bearer link. Meta generates the initial link when the group is created. |
+| `POST /api/groups/{id}/invite-link/reset` | `200 {inviteLink, actionId, duplicate}`. Send the portal origin, JSON content type, CSRF header and `Idempotency-Key`. A successful same-key replay returns the current link and the original action ID without rotating it again. |
+
+Hide invite actions unless the capability request returns exactly HTTP `200` with JSON containing boolean `supported: true` and `eligible: true`. This applies to every `4xx` and `5xx`, network failures, and non-JSON or invalid JSON bodies.
+
+| Status | Capability | Read | Reset |
+| --- | --- | --- | --- |
+| `400` | Invalid group UUID. | Invalid group UUID or invalid provider request. | Invalid group UUID, idempotency key or provider request. |
+| `401` | Missing or expired session. | Missing or expired session. | Missing or expired session. |
+| `403` | Role lacks group write access. | Role lacks group write access. | Role lacks group write access, or the origin, content type or CSRF check failed. |
+| `404` | Group or resolved connection is missing or outside the tenant. | Same. | Same. A replay can also lose its original group target. |
+| `409` | Ordinary provider or eligibility denials result in `200` with false flags. | Unsupported provider or unmet provider prerequisites. | Unsupported provider, unmet prerequisites, a read-only demo, or one of the receipt conflicts below. |
+| `500` | Unexpected service or portal error. | Same. | Same. |
+| `501` | An environment without the managed service returns `200` with false flags. | The environment does not implement invite reads. | The environment does not implement invite resets. |
+| `502` | The control API returned an invalid response to the portal. | Invalid upstream response or a terminal provider failure outside the other mappings. | Invalid upstream response or a terminal provider failure outside the other mappings. |
+| `503` | The service could not resolve or check the connection credentials. Temporary provider probe results can also return `200` with `eligible: false`. | The service could not resolve the credentials, verify eligibility or complete the provider read. | The service could not verify prerequisites, confirm the provider outcome or finalize the reset receipt. |
+
+A provider prerequisite conflict includes an inactive connection or session, unaccepted Groups disclosure, invalid credentials or proof, provider permissions and eligibility, or a credential context change. Reset receipt conflicts cover four cases:
+
+- The key belongs to a different operation or target.
+- The action is still running.
+- The previous action failed, expired, or has an unknown outcome.
+- The provider group bound to the original action changed.
+
+The connection-scoped Meta read and reset under `/api/connections/{connectionId}/meta/groups/{groupId}/invite-link` and its `/reset` child use the same contract. They return `400` for an invalid connection UUID and `409` when the connection is not Meta.
+
+Both surfaces recheck eligibility before returning a link. Successful reads and reset replays record the same audit event without the link. Portal responses use `Cache-Control: private, no-store`. Changing the UUID letter case keeps the same reset receipt. Meta invalidates old links on confirmed rotation. If the reset outcome is uncertain, reconcile with the same key and read the current link again. Keep bearer links in transient UI state and out of logs, storage and evidence.
+
+The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a disposable provider stub. [Meta Groups API reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/reference#get-and-reset-group-invite-link)

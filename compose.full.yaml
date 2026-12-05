@@ -16,6 +16,28 @@ x-object-storage-mirrors:
     fallback: ghcr.io/netvark/mc
     staged: null
 
+# CI-only mirrors take their active digest from the upstream fixture pin.
+# Set staged to a new source digest and publish it on main before changing that pin.
+x-ci-fixture-mirrors:
+  keycloak-bootstrap:
+    mirror: ghcr.io/wasalx/ci-node
+    full-service: keycloak-bootstrap
+  keycloak-postgres:
+    mirror: ghcr.io/wasalx/ci-postgres
+    full-service: keycloak-postgresql
+  portal-postgres:
+    mirror: ghcr.io/wasalx/ci-postgres
+    base-service: postgres
+  portal-redis:
+    mirror: ghcr.io/wasalx/ci-redis
+    base-service: redis
+  zammad-mailbox:
+    mirror: ghcr.io/wasalx/ci-node
+    source: docker.io/library/node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d
+  nightly-registry:
+    mirror: ghcr.io/wasalx/ci-registry
+    source: docker.io/library/registry@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+
 x-full-zammad-environment: &full-zammad-environment
   MEMCACHE_SERVERS: zammad-memcached:11211
   POSTGRESQL_DB: zammad_production
@@ -161,28 +183,56 @@ services:
       - --input-type=module
       - --eval
       - |-
-        const url = new URL('/webhooks/waha/' + '0'.repeat(48), process.env.PUBLIC_WEBHOOK_BASE_URL);
-        for (let attempt = 0; attempt < 6; attempt += 1) {
-          try {
-            const response = await fetch(url, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: '{}',
-              redirect: 'error',
-              signal: AbortSignal.timeout(10000),
-            });
-            if (response.status === 404) {
-              const result = await response.json();
-              if (result?.statusCode === 404 && result.message === 'Webhook route was not found' && result.error === 'Not Found')
-                process.exit(0);
-            } else {
-              await response.body?.cancel();
-            }
-          } catch {}
-          await new Promise(resolve => setTimeout(resolve, 5000));
+        function transportClass(error) {
+          const cause = error?.cause ?? error;
+          const code = cause?.code ?? '';
+          if (cause?.name === 'TimeoutError' || code === 'ETIMEDOUT' || /^UND_ERR_.*_TIMEOUT/.test(code)) return 'timeout';
+          if (['ENOTFOUND', 'EAI_AGAIN', 'EAI_FAIL', 'ENODATA'].includes(code)) return 'dns';
+          if (/^(ERR_(TLS|SSL)_|CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_)/.test(code)) return 'tls';
+          if (/^(ECONN|EHOST|ENET|EPIPE|UND_ERR_SOCKET)/.test(code) || cause instanceof AggregateError) return 'connect';
+          return 'transport';
         }
-        console.error('Public WAHA webhook origin did not return the expected unknown-route response');
-        process.exit(1);
+        async function probe(url) {
+          for (let attempt = 1; attempt <= 6; attempt += 1) {
+            try {
+              const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: '{}',
+                redirect: 'manual',
+                signal: AbortSignal.timeout(10000),
+              });
+              const { status } = response;
+              const outcome = { attempt, status, bodyMatched: false };
+              if ([301, 302, 303, 307, 308].includes(status)) outcome.errorClass = 'redirect';
+              if (status === 404) {
+                const result = await response.json().catch(error => {
+                  if (error instanceof SyntaxError) return null;
+                  throw error;
+                });
+                outcome.bodyMatched = result?.statusCode === 404 && result.message === 'Webhook route was not found' && result.error === 'Not Found';
+              } else {
+                await response.body?.cancel();
+              }
+              if (outcome.bodyMatched) {
+                console.log(JSON.stringify(outcome));
+                return true;
+              }
+              console.error(JSON.stringify(outcome));
+            } catch (error) {
+              console.error(JSON.stringify({ attempt, errorClass: transportClass(error) }));
+            }
+            await new Promise(resolve => setTimeout(resolve, 5000));
+          }
+          return false;
+        }
+        const url = URL.parse('/webhooks/waha/' + '0'.repeat(48), process.env.PUBLIC_WEBHOOK_BASE_URL);
+        if (!url) {
+          console.error(JSON.stringify({ errorClass: 'configuration' }));
+          process.exitCode = 1;
+        } else if (!await probe(url)) {
+          process.exitCode = 1;
+        }
     environment:
       PUBLIC_WEBHOOK_BASE_URL: ${PUBLIC_WEBHOOK_BASE_URL:?Set the public HTTPS webhook origin}
     depends_on:
@@ -586,7 +636,7 @@ services:
   clamav:
     profiles: [full]
     platform: linux/amd64
-    image: clamav/clamav:1.5.5@sha256:64e30c0bf976198024deb3dc6d5cfe2485fb969c0f73549ba0fdb364b9469614
+    image: clamav/clamav:1.5.5@sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56
     mem_limit: 4g
     cpus: 2.0
     mem_reservation: 3g
@@ -876,7 +926,12 @@ services:
     cpus: 2.0
     command: [zammad-scheduler]
     healthcheck:
-      test: [CMD-SHELL, "grep -azEq '(^|/)background-worker\\.rb$$' /proc/[0-9]*/cmdline"]
+      # Bundler may put the script and its argument in one process title.
+      test:
+        - CMD-SHELL
+        - >-
+          grep -azEqs '(^|/)background-worker\.rb( start)?$$' /proc/[0-9]*/cmdline
+          || { echo 'Zammad scheduler process not found' >&2; exit 1; }
       interval: 30s
       timeout: 5s
       start_period: 120s

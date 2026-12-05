@@ -20,6 +20,13 @@ import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
 
 const now = "2026-11-28T12:00:00.000Z";
+
+// An info mark beside wrapping text stays a circle; a flex row must not squash it.
+async function expectRoundMark(mark: Locator) {
+  await expect(mark).toBeVisible();
+  const box = (await mark.boundingBox())!;
+  expect(box.width).toBeCloseTo(box.height, 0);
+}
 const member = {
   id: "32000000-0000-4000-8000-000000000061",
   user_id: "32000000-0000-4000-8000-000000000062",
@@ -317,6 +324,7 @@ export function registerTeamActionJourneys(
           const box = await target.boundingBox();
           expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
         }
+        await expectRoundMark(page.locator(".support-origin-note > span"));
       }
       await capture("support-access", "support");
       await review.click();
@@ -327,6 +335,9 @@ export function registerTeamActionJourneys(
       await expect(
         reviewDialog.getByText(t("tenant.support.drawer.readOnly"), { exact: true }),
       ).toBeVisible();
+      if (testInfo.project.name === "mobile-390") {
+        await expectRoundMark(reviewDialog.locator(".group-config-readonly > span"));
+      }
       // Every fact row is full and no cell at the inline end keeps a divider (#920).
       const facts = await reviewDialog.locator(".support-request-facts").evaluate((list) => {
         const box = list.getBoundingClientRect();
@@ -342,6 +353,23 @@ export function registerTeamActionJourneys(
         expect(cell.full || facts.filter((other) => other.top === cell.top).length > 1).toBe(true);
         if (cell.atEnd) expect(cell.endBorder).toBe("0px");
       }
+      // Issue 1040: header, body, section headings and evidence cells share the 16 px inset, in operator language.
+      const insets = await reviewDialog.locator(".operational-drawer").evaluate((panel) => {
+        const start = (element: Element) => getComputedStyle(element).paddingInlineStart;
+        return [
+          ".group-drawer-head",
+          ".operational-drawer-body",
+          ".connection-detail-section-head",
+          ".support-request-facts > div",
+          ".support-metadata-preview > span",
+        ].map((selector) => [selector, Array.from(panel.querySelectorAll(selector), start)] as const);
+      });
+      for (const [selector, values] of insets) {
+        expect(values.length, selector).toBeGreaterThan(0);
+        expect(values, selector).toEqual(values.map(() => "16px"));
+      }
+      await expect(reviewDialog.getByText(t("tenant.support.drawer.deliveryHealthBody"), { exact: true })).toBeVisible();
+      expect(t("tenant.support.drawer.deliveryHealthBody")).not.toMatch(/\bsafe\b|آمن/u);
       await capture("support-access-review", "support");
 
       await open(page, "team");
@@ -425,6 +453,46 @@ export function registerTeamActionJourneys(
           expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
         }
       }
+      // Issue 1039: an unverified member's badge and note share the warning tone.
+      const tones = await memberRow(page).locator("td").nth(2).evaluate((cell) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--warning)";
+        cell.appendChild(probe);
+        const warning = getComputedStyle(probe).color;
+        probe.remove();
+        const badge = cell.querySelector(".status");
+        const note = cell.querySelector("[data-native-observation]");
+        return {
+          warning,
+          state: note?.getAttribute("data-native-observation"),
+          badge: badge ? getComputedStyle(badge).color : null,
+          note: note ? getComputedStyle(note).color : null,
+        };
+      });
+      expect(tones.state).toBe("UNVERIFIED");
+      expect([tones.badge, tones.note]).toEqual([tones.warning, tones.warning]);
+      // Revoke is a danger button as tall as Resend, with a 24 px target (44 px on coarse pointers).
+      const invitationActions = invitationRow(page, invitation.email);
+      const buttonLook = (button: Locator) =>
+        button.evaluate((element) => {
+          const probe = document.createElement("span");
+          probe.style.color = "var(--danger)";
+          element.appendChild(probe);
+          const danger = getComputedStyle(probe).color;
+          probe.remove();
+          const style = getComputedStyle(element);
+          const box = element.getBoundingClientRect();
+          return { danger, color: style.color, border: style.borderTopStyle, height: Math.round(box.height), width: Math.round(box.width) };
+        });
+      const revokeLook = await buttonLook(invitationActions.getByRole("button", { name: t("tenant.team.actions.revoke"), exact: true }));
+      const resendLook = await buttonLook(invitationActions.getByRole("button", { name: t("tenant.team.actions.resend"), exact: true }));
+      expect([revokeLook.color, revokeLook.border, revokeLook.height]).toEqual([revokeLook.danger, "solid", resendLook.height]);
+      const coarsePointer = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
+      expect(Math.min(revokeLook.width, revokeLook.height)).toBeGreaterThanOrEqual(coarsePointer ? 44 : 24);
+      // The outbound mark mirrors in right-to-left.
+      expect(await invitationActions.locator(".team-invite-icon").evaluate((mark) => getComputedStyle(mark).transform)).toBe(
+        locale === "ar" ? "matrix(-1, 0, 0, 1, 0, 0)" : "none",
+      );
       await capture("team-access-members");
       await page
         .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })

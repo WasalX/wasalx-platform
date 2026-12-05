@@ -8,7 +8,6 @@ on:
     types: [opened, edited, reopened]
   push:
     branches-ignore:
-      - main
       - 'gh-readonly-queue/**'
 
 concurrency:
@@ -21,13 +20,12 @@ permissions:
 
 jobs:
   privacy-scan:
-    concurrency:
-      group: wasalx-slot-03
-      cancel-in-progress: false
-      queue: max
     if: github.event_name != 'push' || !github.event.deleted
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && github.workflow == 'ci' && 'wasalx-pr-app-9' || format('privacy-scan-{0}', github.run_id) }}
+      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 2
     steps:
       - name: Require an allowed pull request opener
         if: github.event_name == 'pull_request'

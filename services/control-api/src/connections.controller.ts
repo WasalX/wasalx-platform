@@ -527,9 +527,10 @@ export class ConnectionsController {
   @Post(":id/meta/billing-policy")
   @Requires("connection:write")
   @HttpCode(HttpStatus.ACCEPTED)
-  async requestMetaBillingPolicy(@Req() request:AuthenticatedRequest,@Param("id") id:string,
+  async requestMetaBillingPolicy(@Req() request:AuthenticatedRequest,@Param("id") submittedId:string,
     @Headers("idempotency-key") key:string|undefined,@Body() body:unknown) {
     const input=metaPolicyBody(body),tenantId=request.principal.tenantId;
+    const id = submittedId.toLowerCase();
     const result=await this.database.withTenant(tenantId,async client=>{
       await requirePrivilegedAuthentication(client,request.principal,"selecting Meta payment responsibility");
       if((await client.query<{active:boolean}>("SELECT app.lock_current_active_tenant_for_event_admission() AS active")).rows[0]?.active!==true)
@@ -570,7 +571,7 @@ export class ConnectionsController {
         if(!selected.replay)await appendAudit(client,request.principal,{action:'connection.meta_managed_policy_requested',targetType:'connection',targetId:id,requestId:String(request.id),newValue:{mode:'MANAGED',send_ready:false}});
         return {managed:true as const,selected};
       }
-      const result=await requestMetaCustomerPolicy(client,{tenantId,connectionId:id,userId:request.principal.userId,
+      const result=await requestMetaCustomerPolicy(client,{tenantId,connectionId:submittedId,userId:request.principal.userId,
         idempotencyKey:requireIdempotencyKey(key),expectedRevision:input.expectedRevision,requestId:String(request.id),binding,proof:session?.providerStateData.metaAccountProof});
       if(!result.duplicate)await appendAudit(client,request.principal,{action:'connection.meta_customer_policy_requested',targetType:'connection',targetId:id,requestId:String(request.id),newValue:{operation_id:result.operation.id,mode:'CUSTOMER'}});
       return result;
@@ -630,7 +631,7 @@ export class ConnectionsController {
       if (connection.provider !== "META") throw new BadRequestException("Payment diagnostics require a Meta connection.");
       const replay = await selectOperation(client, tenantId, idempotencyKey);
       if (replay) {
-        if (replay.connection_id !== id || replay.operation_type !== "VERIFY_META_BILLING") throw new ConflictException("Idempotency key was used for another operation.");
+        if (replay.connection_id !== connection.id || replay.operation_type !== "VERIFY_META_BILLING") throw new ConflictException("Idempotency key was used for another operation.");
         return {operation:replay,duplicate:true};
       }
       const pending = (await client.query("SELECT id FROM connection_operations WHERE tenant_id=$1 AND connection_id=$2 AND state IN ('STAGED','QUEUED','RUNNING','FAILED_RETRYABLE') LIMIT 1", [tenantId,id])).rows[0];
@@ -975,6 +976,7 @@ export class ConnectionsController {
 
   /** Both HTTP paths share the existing rotation transaction; signup adds its one-use authority. */
   private async rotateMeta(request: AuthenticatedRequest, id: string, idempotencyKey: string, accessToken: string, signup?: SignupSelection) {
+    id = id.toLowerCase();
     const fingerprint = createHash("sha256").update(accessToken).digest("hex");
     const tenantId = request.principal.tenantId;
     const existing = await this.findOperation(tenantId, idempotencyKey);
@@ -1095,6 +1097,7 @@ export class ConnectionsController {
     eligibilityVersion: string | null = null,
   ) {
     const idempotencyKey = requireIdempotencyKey(idempotencyHeader);
+    connectionId = connectionId.toLowerCase();
     const tenantId = request.principal.tenantId;
     const activation = operationType === "START" || operationType === "RESTART"
       ? await this.prepareMetaActivation(tenantId, connectionId, idempotencyKey, operationType) : undefined;
