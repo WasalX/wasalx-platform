@@ -24,6 +24,25 @@ test("routing catalog uses bounded keyset summaries and loads definitions by ten
   await assert.rejects(()=>service.routingCatalog({...principal,tenantId:"20000000-0000-4000-8000-000000000002"},{limit:"2",cursor:page.next_cursor}),/Catalog cursor is invalid/);
 });
 
+test("routing qualifications serialize the integration revision as a number", async () => {
+  const versionId = "52000000-0000-4000-8000-000000000001";
+  const qualification = {
+    qualification_id: "53000000-0000-4000-8000-000000000001",
+    source_id: "directory",
+    integration_id: "87000000-0000-4000-8000-000000000001",
+    integration_revision: "7",
+  };
+  const service = new BotFlowsService({
+    rows: async (_tenant, sql) =>
+      sql.includes("FROM client_routing_source_qualifications qualification")
+        ? [qualification]
+        : [{ available: true }],
+  });
+
+  const page = await service.listRoutingQualifications(principal, versionId);
+  assert.equal(page.items[0].integration_revision, 7);
+});
+
 test("creates and idempotently replays an immutable routing version",async()=>{
   let operation;let audits=0;
   const client={query:async(sql,values=[])=>{
