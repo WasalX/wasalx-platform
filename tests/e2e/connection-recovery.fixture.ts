@@ -1,3 +1,4 @@
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, test, type Page } from "@playwright/test";
 import type { TeamAccessData } from "../../lib/control-plane-data";
 import { formatNumber } from "../../lib/i18n/format";
@@ -844,8 +845,7 @@ export function registerConnectionRecoveryJourneys(
       exact: true,
     });
     await expect(trigger).toBeEnabled();
-    await trigger.focus();
-    await page.keyboard.press("Enter");
+    await pressWhenReady(trigger, "Enter");
     const panel = dialog.locator(".connection-detail-disconnect");
     const input = panel.getByRole("textbox");
     const confirm = panel.getByRole("button", {

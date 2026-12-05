@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaRoutingConfigurationDto, MetaThreadActionDto, MetaThreadControlCommand, MetaThreadRoutingDto } from "../../lib/meta-routing-contract";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
@@ -82,7 +82,7 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
   const section = page.locator('section[aria-labelledby="meta-routing-title"]');
   await expect(section.getByText(t("readiness.LEGACY_COMPATIBILITY"))).toBeVisible();
   if (canWrite) {
-    await section.getByRole("button", { name: t("declare"), exact: true }).focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(section.getByRole("button", { name: t("declare"), exact: true }), "Enter");
     await expect(section.getByText(t("declared"), { exact: true })).toBeVisible(); expect(declarations).toBe(1);
   } else await expect(section.getByRole("button", { name: t("declare"), exact: true })).toHaveCount(0);
   configuration = { ...configuration, observed: { current: false, disposition: "REVOKED", observedAt: new Date().toISOString(), mode: "SIMULATED", scope: "PHONE_OVERRIDE", roles: ["escalation", "marketing"], targets: [], threadControlEnabled: true } };
@@ -97,7 +97,7 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
     await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
     await page.getByRole("tab", { name: locale === "ar" ? "المحادثات" : "Conversations", exact: true }).click();
     await expect(page.getByRole("button", { name: t("inspect"), exact: true })).toHaveCount(1);
-    await page.getByRole("button", { name: t("inspect"), exact: true }).focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(page.getByRole("button", { name: t("inspect"), exact: true }), "Enter");
     const dialog = page.getByRole("dialog", { name: t("threadTitle"), exact: true });
     await expect(dialog.getByText(t("snapshot"))).toBeVisible(); return dialog;
   }
@@ -106,7 +106,7 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
   await dialog.getByRole("button", { name: t("action.take"), exact: true }).click();
   await expect(dialog.getByRole("button", { name: t("cancel"), exact: true })).toBeFocused();
   await testInfo.attach("routing-confirmation", { body: await page.screenshot(), contentType: "image/png" });
-  expect((await new AxeBuilder({ page }).include('[aria-labelledby="meta-thread-title"]').withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, '[aria-labelledby="meta-thread-title"]')).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   await dialog.getByRole("button", { name: t("confirmAction"), exact: true }).click();
   await expect(dialog.getByText(t("outcomeHold"), { exact: true })).toBeVisible();
   await expect.poll(() => writes).toHaveLength(1);

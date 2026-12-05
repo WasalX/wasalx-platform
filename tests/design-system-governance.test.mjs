@@ -360,7 +360,13 @@ test("visual gate reports browser absence truthfully and can fail closed", async
   assert.match(runner, /SKIP design-system visual regression/u);
   assert.match(runner, /WASALX_REQUIRE_VISUAL/u);
   assert.match(spec, /toHaveScreenshot/u);
-  assert.match(spec, /AxeBuilder/u);
+  const readinessHelper = await read("tests/helpers/browser-readiness.mjs");
+  assert.match(readinessHelper, /import AxeBuilder from "@axe-core\/playwright"/u);
+  assert.match(readinessHelper, /export async function axeOnReady\(page, \.\.\.selectors\) \{\s*const audit = new AxeBuilder\(\{ page \}\)/u);
+  for (const browserSpec of [spec, await read("tests/visual/storybook-ci.spec.ts")]) {
+    assert.match(browserSpec, /import \{[^}]*\baxeOnReady\b[^}]*\} from "\.\.\/helpers\/browser-readiness\.mjs"/u);
+    assert.match(browserSpec, /\(await axeOnReady\(page,\s*[^)]+\)\)\s*\.withTags\([^)]*\)\s*\.analyze\(\)/u);
+  }
   assert.match(spec, /violations/u);
   assert.match(config, /timeout:\s*60_000/u);
   assert.match(config, /outputFolder:\s*resolve\("output",\s*"playwright",\s*"design-system"\)/u);

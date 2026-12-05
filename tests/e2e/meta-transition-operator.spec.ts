@@ -1,5 +1,5 @@
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, test, type Page, type Request, type Route, type TestInfo } from "@playwright/test";
-import AxeBuilder from "@axe-core/playwright";
 import { englishPlatformMessages } from "../../lib/i18n/messages/en/platform.ts";
 import { arabicPlatformMessages } from "../../lib/i18n/messages/ar/platform.ts";
 import { formatDateTime } from "../../lib/i18n/format.ts";
@@ -94,9 +94,9 @@ async function prepare(page: Page, action: MetaTransitionOperatorAction) {
   await dialog.getByLabel(text("evidence"), { exact: true }).fill("b".repeat(64));
   if (action === "PREREQUISITES") { const payment = dialog.getByRole("combobox", { name: text("sourcePayment"), exact: true }); if (await payment.isEnabled()) await payment.selectOption("CARD"); }
   if (action === "TARGET") { await dialog.getByLabel(text("templates"), { exact: true }).fill("c".repeat(64)); await dialog.getByLabel(text("flows"), { exact: true }).fill("e".repeat(64)); }
-  const checked = dialog.getByLabel(text("confirmEvidence"), { exact: true }); await checked.focus(); await page.keyboard.press("Space");
+  const checked = dialog.getByLabel(text("confirmEvidence"), { exact: true }); await pressWhenReady(checked, "Space");
 }
-async function record(page: Page) { const dialog = page.getByRole("dialog"); await dialog.getByRole("button", { name: text("review"), exact: true }).click(); const button = dialog.getByRole("button", { name: text("record"), exact: true }); await button.focus(); await page.keyboard.press("Enter"); }
+async function record(page: Page) { const dialog = page.getByRole("dialog"); await dialog.getByRole("button", { name: text("review"), exact: true }).click(); const button = dialog.getByRole("button", { name: text("record"), exact: true }); await pressWhenReady(button, "Enter"); }
 async function screenshot(page: Page, info: TestInfo, label: string) { expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true); await info.attach(`transition-${label}-${locale}-${info.project.name}`, { body: await page.screenshot(), contentType: "image/png" }); }
 
 test("operator records three explicit local reviews and independently selected managed target terms", async ({ page }, info) => {
@@ -205,9 +205,9 @@ test("operator records three explicit local reviews and independently selected m
     });
   }
   await screenshot(page, info, "managed-form");
-  for (const checkbox of await x.dialog().getByRole("checkbox").all()) { const box = await checkbox.boundingBox(); expect(box).not.toBeNull(); expect(box!.width).toBeLessThan(30); expect(box!.height).toBeLessThan(30); }
+  for (const checkbox of await x.dialog().getByRole("checkbox").all()) { const box = await readyBoundingBox(checkbox); expect(box).not.toBeNull(); expect(box!.width).toBeLessThan(30); expect(box!.height).toBeLessThan(30); }
   await test.step("Audit open transition dialog", async () => {
-    expect((await new AxeBuilder({ page }).include("dialog[open]").analyze()).violations).toEqual([]);
+    expect((await (await axeOnReady(page, "dialog[open]")).analyze()).violations).toEqual([]);
   });
   await test.step("Record managed approval", async () => {
     await record(page);

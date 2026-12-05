@@ -1,9 +1,9 @@
 // Actual component interaction with a synthetic bridge: exploratory UI evidence only.
 // This never verifies SMTP/IMAP, a real provider, the native gateway or a release candidate.
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
-import AxeBuilder from "@axe-core/playwright";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { adminFixture, syntheticCredentials } from "./helpers/admin-bridge-fixture.mjs";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
@@ -66,7 +66,7 @@ async function captureAndAudit(test, state) {
     await page.screenshot({ path: `${output}/${surface}-${locale}-${state}-${name}.png`, fullPage: true });
     await assertFormContainment(test, name);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${surface}/${locale}/${name}: horizontal overflow`);
-    const audit = await new AxeBuilder({ page }).include("main").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    const audit = await (await axeOnReady(page, "main")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
     assert.deepEqual(audit.violations.map(item => ({ id: item.id, targets: item.nodes.map(node => node.target) })), [], `${surface}/${locale}/${name}: accessibility findings`);
   }
   await page.setViewportSize({ width: 720, height: 500 });
@@ -192,7 +192,7 @@ async function teamsJourney(locale) {
   const storageKey = "wasalx:team-operation:storybook:synthetic-admin-teams";
   try {
     await expect(page.getByRole("heading", { name: t("teamsAdmin.title"), exact: true })).toBeVisible();
-    await button("teamsAdmin.createTeam").focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(button("teamsAdmin.createTeam"), "Enter");
     const name = page.getByLabel(t("teamsAdmin.name"), { exact: true }), note = page.getByLabel(t("teamsAdmin.note"), { exact: true });
     await name.focus(); await page.keyboard.type("Synthetic delivery team"); await page.keyboard.press("Tab"); await expect(note).toBeFocused();
     await note.fill("Synthetic private team description");
@@ -280,7 +280,7 @@ async function mailboxJourney(surface, locale) {
     await expect(label("mailboxes.team")).toHaveValue("99");
     await expect(label("mailboxes.team").locator("option[value='99']")).toHaveText("Synthetic historical support");
     if (surface === "administration") { await button("teamsAdmin.more").click(); await expect(label("mailboxes.team").locator("option[value='9']")).toHaveText("Synthetic escalation"); }
-    await button("mailboxes.create").focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(button("mailboxes.create"), "Enter");
     await label("mailboxes.address").fill("qualification.delivery.mailbox.with.a.long.supported.name@example.invalid"); await label("mailboxes.name").fill("Synthetic delivery mailbox");
     await label("mailboxes.team").selectOption("2");
     for (const direction of ["inbound", "outbound"]) {
@@ -403,7 +403,7 @@ async function mailboxVerificationTimeArabic() {
   const time = row.locator('time[datetime="' + verifiedAt + '"]');
   await expect(time).toHaveText(localized);
   await expect(row.locator("small")).toContainText(t("mailboxes.verifiedAt"));
-  const box = await time.boundingBox();
+  const box = await readyBoundingBox(time);
   assert.ok(box && box.x >= 0 && box.x + box.width <= 390, "verification time must fit a 390 px viewport");
   await expect(page.getByRole("listitem").filter({ hasText: "billing@example.invalid" }).locator("time")).toHaveCount(0);
   await trace.closeContext(test.context);
