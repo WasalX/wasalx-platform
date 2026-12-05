@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type Request, type TestInfo } from "@playwright/test";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
@@ -125,7 +125,7 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
       await expect(alert).not.toContainText(t("tenant.setup.errors.retry"));
       await expect(alert).not.toContainText(t("tenant.setup.errors.reenterToken"));
       await testInfo.attach("manual-meta-asset-conflict", { body: await page.screenshot(), contentType: "image/png" });
-      expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+      expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
     } else {
       await expect(alert).toContainText(common["common.errors.unavailable"]);
       await expect(alert).toContainText(t("tenant.setup.errors.retry"));
@@ -228,5 +228,5 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
     }
   }
   await page.getByRole("button", { name: t("tenant.connection.disconnect.open"), exact: true }).scrollIntoViewIfNeeded();
-  expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
 }

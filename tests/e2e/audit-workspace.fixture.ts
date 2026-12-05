@@ -1,5 +1,5 @@
+import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { readFile } from "node:fs/promises";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { languageTag } from "../../lib/i18n/locales";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
@@ -131,7 +131,7 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
   } else if (["tenant_owner", "auditor"].includes(role)) {
     await info.attach("audit-workspace", { body: await page.screenshot(), contentType: "image/png" });
   }
-  expect((await new AxeBuilder({ page }).include(".table-panel").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, ".table-panel")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   if (role === "supervisor") await expect(exportButton).toHaveCount(0);
   else {
     await exportButton.click();

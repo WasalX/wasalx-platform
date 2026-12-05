@@ -192,6 +192,7 @@ jobs:
             app/AttachmentFilePicker.tsx app/Inbox.tsx app/TicketInbox.tsx app/GroupInbox.tsx app/api/inbox/attachment/ lib/i18n/ \
             tests/zammad-image-browser-compat.test.mjs tests/meta-routing-fixture.mjs ':(glob)tests/**/*.rb' \
             tests/fixtures/native-compat-cleanup.mjs tests/fixtures/zammad-ticket-template-fixture.mjs \
+            tests/helpers/browser-readiness.mjs \
             tests/helpers/meta-simulation-fixture.mjs tests/helpers/operator-input-fixtures.mjs \
             services/control-api/ services/connector-worker/ packages/ lib/domain.ts lib/literal-matcher.ts \
             scripts/build-services.mjs tsconfig.json ':(glob)services/*/tsconfig*.json' .gitattributes \
@@ -908,6 +909,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      packages: read
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'pull_request' && 1 || 4 }}
@@ -915,7 +917,10 @@ jobs:
         shard: [1, 2, 3, 4]
     services:
       postgres:
-        image: &integration-postgres-image postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
+        image: ghcr.io/wasalx/ci-postgres@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: wasalx-ci-admin
@@ -1052,7 +1057,7 @@ jobs:
       - *install-ci-chromium
       - name: Prepare browser fixtures
         env:
-          POSTGRES_IMAGE: *integration-postgres-image
+          POSTGRES_IMAGE: postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
         run: |
           docker pull "$POSTGRES_IMAGE"
           for attempt in 1 2 3; do
@@ -1286,11 +1291,18 @@ jobs:
       - *integration-node
       - *integration-pnpm
       - *install-ci-chromium
+      - uses: ./.github/actions/ci-buildx
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.26.3
+          buildkitd-config: .github/buildkit.toml
+          cache-binary: false
+          cleanup: false
       - name: Build the pinned Keycloak image and run the isolated identity cases
         env:
           KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          docker build --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
+          docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
@@ -1381,6 +1393,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: image=moby/buildkit:v0.26.3
+          buildkitd-config: .github/buildkit.toml
           cache-binary: false
           # The runner is verified as disposable before this builder is created.
           cleanup: false

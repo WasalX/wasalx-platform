@@ -1885,8 +1885,12 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.match(integration.services.postgres.options, /--tmpfs /u);
   assert(coverage.steps.some(step => runsFile(step.run ?? "", "scripts/postgres-scenario-registry.mjs")));
   assert(integration.steps.some(step => runsFile(step.run ?? "", "scripts/test-postgres-integration.mjs", "--shard")));
-  assert.deepEqual(integration.permissions, { contents: "read" });
-  assert.match(integration.services.postgres.image, /^postgres:[^@]+@sha256:[a-f0-9]{64}$/u);
+  assert.deepEqual(integration.permissions, { contents: "read", packages: "read" });
+  assert.match(integration.services.postgres.image, /^ghcr\.io\/wasalx\/ci-postgres@sha256:[a-f0-9]{64}$/u);
+  assert.deepEqual(integration.services.postgres.credentials, {
+    username: "${{ github.actor }}",
+    password: "${{ github.token }}",
+  });
   const devPreflightFile = "tests/installer-dev-recreatability.test.mjs";
   const smokeScript = "scripts/test-docker-stack.sh";
   const smokeSource = await read(smokeScript);
@@ -2159,7 +2163,7 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
   assert.match(job.if, /needs\.changes\.outputs\.keycloak-identity != 'false'/u);
   assert.equal(jobs.changes.outputs["keycloak-identity"], "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.keycloak-identity == 'true') && 'true' || steps.keycloak-identity.outputs.needed }}");
   const run = job.steps.find(step => runsFile(step.run ?? "", "tests/hosted-keycloak-identity.mjs"));
-  assert.match(run.run, /docker build --file Dockerfile\.foundation-keycloak/u);
+  assert.match(run.run, /^docker buildx build --load --file Dockerfile\.foundation-keycloak /u);
   assert(!job.steps.some(step => step.uses?.startsWith("actions/upload-artifact@")));
   const gate = jobs["ci-gate"];
   assert(gate.needs.includes("keycloak-identity"));
@@ -4278,20 +4282,49 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
   git("diff", "--quiet", nonAncestor, "HEAD");
   assert.equal(await selected(nonAncestor), "needed=true", "a clean diff against a non-ancestor cannot skip compatibility");
 
-  await t.test("a fixture-only PR runs Zammad compatibility through full-suite selection", async () => {
-    const fixture = "tests/support/workspace-picker.fixture.mjs";
-    const fixtureBase = git("rev-parse", "HEAD").trim();
-    await writeFile(join(directory, fixture), "updated fixture\n");
-    git("add", "--", fixture);
-    const tree = git("write-tree").trim();
-    const feature = git("commit-tree", tree, "-p", fixtureBase, "-m", "Modify the fixture").trim();
-    git("update-ref", "HEAD", git("commit-tree", tree, "-p", fixtureBase, "-p", feature, "-m", "PR test merge").trim());
-    assert.equal(git("diff", "--name-status", fixtureBase, "HEAD").trim(), "M\t" + fixture);
-    assert.equal(await selected(fixtureBase), "needed=false");
-    const selection = planSelection("pull_request", fixtureBase, directory);
-    assert.equal(selection.full, true, selection.reason);
-    assert.equal(selection.reason, `shared or structural input changed (${fixture})`);
+  await t.test("fixture-only PRs select lanes by dependency and fail closed on an unmapped helper", async t => {
+    const portal = "tests/support/workspace-picker.fixture.mjs";
+    const zammad = "tests/fixtures/zammad-ticket-template-fixture.mjs";
+    const preload = "tests/helpers/operator-input-fixtures.mjs";
+    const unmapped = "tests/helpers/unmapped.fixture.mjs";
+    const workflow = ".github/workflows/zammad-compatibility.yml";
+    for (const [path, contents] of Object.entries({
+      "package.json": await read("package.json"),
+      [workflow]: await read(workflow),
+      "tests/multitenant-e2e.test.mjs": 'import "./support/workspace-picker.fixture.mjs";\n',
+      "tests/zammad-image-browser-compat.test.mjs": 'import "./fixtures/zammad-ticket-template-fixture.mjs";\n',
+      [unmapped]: "export const fixture = true;\n",
+    })) {
+      await mkdir(join(directory, posix.dirname(path)), { recursive: true });
+      await writeFile(join(directory, path), contents);
+      git("add", "--", path);
+    }
+    git("commit", "--quiet", "-m", "Seed the fixture dependencies");
     assert.equal(jobs.changes.outputs.zammad, "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.zammad == 'true') && 'true' || steps.zammad.outputs.needed }}");
+
+    for (const [fixture, lanes] of [
+      [portal, ["integration"]],
+      [zammad, ["zammad"]],
+      [preload, ["integration", "zammad"]],
+      [unmapped, []],
+    ]) {
+      await t.test(fixture, async () => {
+        const fixtureBase = git("rev-parse", "HEAD").trim();
+        await writeFile(join(directory, fixture), "updated fixture\n");
+        git("add", "--", fixture);
+        const tree = git("write-tree").trim();
+        const feature = git("commit-tree", tree, "-p", fixtureBase, "-m", "Modify the fixture").trim();
+        git("update-ref", "HEAD", git("commit-tree", tree, "-p", fixtureBase, "-p", feature, "-m", "PR test merge").trim());
+        assert.equal(git("diff", "--name-status", fixtureBase, "HEAD").trim(), "M\t" + fixture);
+
+        const selection = planSelection("pull_request", fixtureBase, directory);
+        assert.equal(selection.full, lanes.length === 0, selection.reason);
+        assert.equal(selection.checks, true);
+        assert.deepEqual(Object.keys(selection.lanes).filter(key => selection.lanes[key]), lanes);
+        if (lanes.length === 0) assert.equal(selection.reason, "unmapped input (" + fixture + ")");
+        assert.equal(await selected(fixtureBase), "needed=" + lanes.includes("zammad"));
+      });
+    }
   });
 });
 

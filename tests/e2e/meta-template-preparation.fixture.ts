@@ -1,4 +1,4 @@
-import AxeBuilder from '@axe-core/playwright';
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from '@playwright/test';
 import type { MetaTemplatePreparationView, MetaTemplatePreparationRequest } from '../../packages/core/src/meta-template-preparation-contract';
 import { englishTenantMessages } from '../../lib/i18n/messages/en/tenant';
@@ -149,7 +149,7 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
     await expect(button('prepare')).toHaveCount(0);
     await expect(section().getByText(t('readOnly'), { exact: true })).toBeVisible();
     for (const key of ['observe', 'reconcile', 'reviewCopy', 'cancelPlan']) await expect(button(key)).toBeDisabled();
-    expect(writes).toEqual([]); expect((await new AxeBuilder({ page }).include('.meta-template-preparation').analyze()).violations).toEqual([]);
+    expect(writes).toEqual([]); expect((await (await axeOnReady(page, '.meta-template-preparation')).analyze()).violations).toEqual([]);
     await capture('template-read-only', 'refresh'); return;
   }
   const choose = () => section().getByLabel(t('target'), { exact: true });
@@ -161,7 +161,7 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
   await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('synthetic quota'); }; });
   await button('prepare').click(); await expect(section().getByText(t('error.storage'), { exact: true })).toBeVisible(); expect(writes).toEqual([]);
   await open(); await choose().selectOption(target);
-  await button('prepare').focus(); await page.keyboard.press('Enter');
+  await pressWhenReady(button('prepare'), 'Enter');
   await expect(button('resolve')).toBeEnabled(); expect(writes.filter(write => write.suffix === '')).toHaveLength(1);
   await button('resolve').click(); await expect(section().getByText(t('notice.noEffect'), { exact: true })).toBeVisible();
   // A new deliberate preparation follows a proven no-effect tombstone, with a new key.
@@ -199,8 +199,8 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
   const check = section().getByRole('checkbox', { name: /order_update/u });
   await expect(check).toBeEnabled(); await check.focus(); await expect(check).toBeFocused();
   await page.keyboard.press('Space'); await expect(check).toBeChecked();
-  const bounds = await check.boundingBox(); expect(bounds!.width).toBeGreaterThanOrEqual(16); expect(bounds!.width).toBeLessThanOrEqual(24);
-  expect((await new AxeBuilder({ page }).include('.meta-template-preparation').analyze()).violations).toEqual([]);
+  const bounds = await readyBoundingBox(check); expect(bounds!.width).toBeGreaterThanOrEqual(16); expect(bounds!.width).toBeLessThanOrEqual(24);
+  expect((await (await axeOnReady(page, '.meta-template-preparation')).analyze()).violations).toEqual([]);
   await capture('template-comparison', 'reviewCopy');
   await button('reviewCopy').click(); await expect(page.getByRole('alertdialog')).toBeVisible(); await expect(button('back')).toBeFocused();
   await page.keyboard.press('Escape'); await expect(page.getByRole('alertdialog')).toHaveCount(0); await expect(button('reviewCopy')).toBeFocused();

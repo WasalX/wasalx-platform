@@ -1,7 +1,7 @@
+import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import {expect,test,type Page,type Route,type Locator} from '@playwright/test';
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import AxeBuilder from '@axe-core/playwright';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import {englishPlatformMessages} from '../../lib/i18n/messages/en/platform';
@@ -64,7 +64,6 @@ async function setup(page:Page){
  return{dialog,management,statement,rows,tariffs,writes,errors,expected,setWrite:(fn:typeof onWrite)=>{onWrite=fn;}};
 }
 async function enabled(locator:Locator){return await locator.count()>0&&await locator.isEnabled();}
-async function keyboardClick(page:Page,locator:Locator){await locator.focus();await page.keyboard.press('Enter');}
 
 async function chooseCostFile(page:Page,field:Locator,name:string,upload:ReturnType<typeof file>,direction:'ltr'|'rtl'){
  const input=field.getByLabel(name,{exact:true});
@@ -78,7 +77,7 @@ async function chooseCostFile(page:Page,field:Locator,name:string,upload:ReturnT
  await input.focus();await page.keyboard.press('Shift+Tab');await expect(input).not.toBeFocused();
  await page.keyboard.press('Tab');await expect(input).toBeFocused();
  await expect(action).toHaveCSS('outline-style','solid');await expect(action).toHaveCSS('outline-width','2px');
- const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.keyboard.press('Enter')]);
+ const [chooser]=await Promise.all([page.waitForEvent('filechooser'),pressWhenReady(input, 'Enter', { alreadyFocused: true })]);
  expect(chooser.isMultiple()).toBe(false);
  await chooser.setFiles(upload);
  const selected=`${t('cost.manage.selectedFile')} ${upload.name}`;
@@ -123,14 +122,14 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
   await info.attach(`cost-preview-keyboard-${locale}-${info.project.name}`,{body:await page.screenshot(),contentType:"image/png"});
  });
  await test.step("Audit cost preview",async()=>{
-  expect((await new AxeBuilder({page}).include("dialog[open]").analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, "dialog[open]")).analyze()).violations).toEqual([]);
  });
  await test.step("Save and activate cost tariff",async()=>{
-  expect(h.writes).toHaveLength(0);await keyboardClick(page,h.management.getByRole('button',{name:t('cost.manage.saveDraft'),exact:true}));
+  expect(h.writes).toHaveLength(0);await pressWhenReady(h.management.getByRole('button',{name:t('cost.manage.saveDraft'),exact:true}),'Enter');
   await expect(rateInput).toHaveValue('');
   await expect(rateInput).toHaveAccessibleDescription(t('cost.manage.noFile'));
   const activation=h.management.getByRole('button',{name:t('cost.manage.activate'),exact:true});await expect(activation).toBeDisabled();
-  await h.management.getByRole('combobox',{name:t('cost.manage.acceptance'),exact:true}).selectOption(policyB);await keyboardClick(page,activation);await expect(activation).toHaveCount(0);
+  await h.management.getByRole('combobox',{name:t('cost.manage.acceptance'),exact:true}).selectOption(policyB);await pressWhenReady(activation,'Enter');await expect(activation).toHaveCount(0);
  });
  const checks=()=>reassess.getByRole('checkbox');
  const last=reassess.getByRole('checkbox').last();
@@ -158,9 +157,9 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
   await waitForReassessment();
  });
  const selectorInput=await test.step("Reassess final cost effect with selector",async()=>{
-  await keyboardClick(page,reassess.getByRole('button',{name:t('cost.next'),exact:true}));
+  await pressWhenReady(reassess.getByRole('button',{name:t('cost.next'),exact:true}),'Enter');
   await expect(last).toHaveAccessibleName(new RegExp(t('cost.manage.message',{count:formatNumber(101,locale)})));
-  await last.focus();await page.keyboard.press('Space');
+  await pressWhenReady(last, 'Space');
   const selectorInput=await chooseCostFile(page,reassess,t('cost.manage.selectorFile'),file(selector,'أدلة-2026.json'),'rtl');
   await selectedButton().click();await expect.poll(()=>h.writes.length).toBe(4);
   expect(h.writes[3]!.body.items).toEqual([{deliveryId:h.rows[100]!.deliveryId,expectedHeadId:h.rows[100]!.id,selectorEvidence:selector}]);
@@ -192,7 +191,7 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
  });
  await test.step("Audit final cost reassessment",async()=>{
   expect(h.writes.filter(x=>x.path.endsWith('/reassess')).every(x=>(x.body.items as unknown[]).length<=100)).toBe(true);
-  expect((await new AxeBuilder({page}).include("dialog[open]").analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, "dialog[open]")).analyze()).violations).toEqual([]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
   await info.attach(`cost-operator-${locale}-${info.project.name}`,{body:await page.screenshot(),contentType:'image/png'});expect(h.expected).toEqual([]);expect(h.errors).toEqual([]);
  });
@@ -301,7 +300,7 @@ for(const kind of ['tariff','statement'] as const)test(`operator ${kind} uncerta
  await h.dialog.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(otherAccount);await h.dialog.getByLabel(t('cost.from'),{exact:true}).fill('2026-09-01T00:00');
  await expect(h.dialog.getByLabel(t('cost.manage.rateFile'),{exact:true})).toBeDisabled();
  await expect(h.dialog.getByLabel(t('cost.manage.selectorFile'),{exact:true})).toBeDisabled();expect(h.writes).toHaveLength(1);
- await keyboardClick(page,reconcile);await expect(reconcile).toHaveCount(0);expect(h.writes).toHaveLength(2);expect(h.writes[1]).toEqual(h.writes[0]);
+ await pressWhenReady(reconcile,'Enter');await expect(reconcile).toHaveCount(0);expect(h.writes).toHaveLength(2);expect(h.writes[1]).toEqual(h.writes[0]);
  expect(original?.path).toBe(`${root()}/${kind==='tariff'?'tariffs':'statements'}`);expect(original?.body).toEqual(kind==='tariff'?{definition:tariff(),supersedesId:null}:description());expect(h.expected).toEqual([]);expect(h.errors).toEqual([]);
 });
 

@@ -1,5 +1,5 @@
+import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import {installMetaRoutingReadFixture} from "./meta-routing.fixture";
-import AxeBuilder from '@axe-core/playwright';
 import {expect,type ConsoleMessage,type Page,type TestInfo} from '@playwright/test';
 import type {MetaAddAccessActivationView} from '../../packages/core/src/meta-add-access-activation-contract';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
@@ -54,7 +54,7 @@ export async function metaSavedActivationJourney(page:Page,locale:'en'|'ar',role
  section=await open();await expect(section.getByText(t('tenant.metaActivation.completed'),{exact:true})).toBeVisible();expect(writes).toHaveLength(2);
  await section.getByRole('heading',{name:t('tenant.metaActivation.title'),exact:true}).scrollIntoViewIfNeeded();await info.attach('saved-access-completed-top',{body:await page.screenshot(),contentType:'image/png'});
  await refresh().scrollIntoViewIfNeeded();await info.attach('saved-access-completed-actions',{body:await page.screenshot(),contentType:'image/png'});
- expect((await new AxeBuilder({page}).include(`section[aria-labelledby="saved-access-${id}"]`).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);
+ expect((await (await axeOnReady(page, `section[aria-labelledby="saved-access-${id}"]`)).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);
  // Wrong-resource status never enables the action, and a late unmounted read
  // cannot overwrite the next connection's state or submit another command.
  state='PAUSED';ready();wrong=true;section=await open();await expect(section.getByRole('alert')).toBeVisible();await expect(act()).toBeDisabled();wrong=false;
