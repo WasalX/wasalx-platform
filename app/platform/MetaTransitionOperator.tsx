@@ -96,8 +96,10 @@ export function MetaTransitionOperator(props: Props) {
       {loading ? <p role="status">{t(`${prefix}loading`)}</p> : null}{failed ? <p role="alert">{t(`${prefix}unavailable`)}</p> : null}
       <label className={styles.transitionSelect}>{t(`${prefix}plan`)}<select value={selected} disabled={busy || loading} onChange={e => setSelected(e.target.value)}><option value="">{t(`${prefix}choose`)}</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
       {!loading && !failed && !plans.length ? <p>{t(`${prefix}empty`)}</p> : null}
-      <button className={styles.secondaryButton} type="button" disabled={busy || loading} onClick={() => void read()}>{t(`${prefix}refreshList`)}</button>
-      {cursor ? <button className={styles.secondaryButton} type="button" disabled={busy || loading} onClick={() => void readMore()}>{t(`${prefix}more`)}</button> : null}
+      <div className={styles.transitionActions}>
+        <button className={styles.secondaryButton} type="button" disabled={busy || loading} onClick={() => void read()}>{t(`${prefix}refreshList`)}</button>
+        {cursor ? <button className={styles.secondaryButton} type="button" disabled={busy || loading} onClick={() => void readMore()}>{t(`${prefix}more`)}</button> : null}
+      </div>
     </section>
     {selected && plans.some(plan => plan.id === selected) ? <ReviewSession key={`${props.recoveryScope}:${props.tenantId}:${selected}`} {...props} planId={selected} base={`${base}/${selected}/review`} parentLoading={loading} beginWrite={beginWrite} endWrite={endWrite} authorityLost={loseAuthority} /> : null}
   </section></ModalDialog>;
@@ -167,7 +169,7 @@ function ReviewSession({ planId, base, parentLoading, beginWrite, endWrite, auth
     // Authenticated read only; a POST is never automatically repeated or resolved.
     if (isCurrent()) await read();
   }
-  return <section className={styles.detailSection} aria-busy={loading || saving || parentLoading}>
+  return <section className={styles.detailSection}>
     {loading ? <p role="status">{t(`${prefix}loading`)}</p> : null}{error ? <p role="alert">{t(`${prefix}${error}`)}</p> : null}
     {notice ? <p role="status">{t(`${prefix}result.${notice}`)}</p> : null}
     {held ? <p role="status">{t(`${prefix}held`)}</p> : null}{storageFailed ? <p role="alert">{t(`${prefix}storage`)}</p> : null}
