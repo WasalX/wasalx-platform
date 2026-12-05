@@ -16,18 +16,19 @@ export async function assertSignedTransitionPaging(t, resources, origin) {
   const { admin, browser, identity } = resources;
   const connectionId = randomUUID();
   const operationId = randomUUID();
+  const secretRef = `secret://${tenantId}/connections/${connectionId}/meta`;
   await withTenantTransaction(admin, async (client) => {
     // Cancelled list rows only: the plan graph behind a review is outside this list contract.
     await client.query("SET LOCAL session_replication_role = replica");
     await client.query(
       `INSERT INTO connections (id, tenant_id, name, provider, engine, state, secret_reference)
-       VALUES ($1, $2, 'Transition paging line', 'META', 'CLOUD_API', 'PAUSED', 'secret://' || $2::text || '/connections/' || $1::text || '/meta')`,
-      [connectionId, tenantId],
+       VALUES ($1, $2, 'Transition paging line', 'META', 'CLOUD_API', 'PAUSED', $3)`,
+      [connectionId, tenantId, secretRef],
     );
     await client.query(
       `INSERT INTO connection_operations (id, tenant_id, connection_id, operation_type, idempotency_key, payload, requested_by_type, requested_by_id, request_id)
-       VALUES ($1, $2, $3, 'PREVIEW_META_ACCOUNT_TRANSITION', $1::text, '{}', 'SYSTEM', 'transition-paging', 'transition-paging')`,
-      [operationId, tenantId, connectionId],
+       VALUES ($1, $2, $3, 'PREVIEW_META_ACCOUNT_TRANSITION', $4, '{}', 'SYSTEM', 'transition-paging', 'transition-paging')`,
+      [operationId, tenantId, connectionId, operationId],
     );
     // Pairs share a creation time, so the plan ID decides their order.
     await client.query(
