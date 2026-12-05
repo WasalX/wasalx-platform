@@ -14,6 +14,7 @@ import test from "node:test";
 import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
+import { assertSignedDataServices } from "./support/signed-data-services.fixture.mjs";
 import { assertSignedRoutingAndAttribution } from "./support/signed-routing-attribution.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
 import { assertSignedMailboxPaging } from "./support/slice-six-mailbox.fixture.mjs";
@@ -31,6 +32,8 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const notionClientReference = "secret://fixture/notion-client";
+const dataServicesTenant = randomUUID();
 const postgresImage = "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5";
 const redisImage = "redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483";
 const tenantA = "10000000-0000-4000-8000-000000000001";
@@ -94,7 +97,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     const portalPort = process.env.WASALX_E2E_PORTAL_PORT ?? await freePort();
     const controlOrigin = `http://127.0.0.1:${controlPort}`;
     const portalOrigin = `http://127.0.0.1:${portalPort}`;
-    resources.control = start("control-api", process.execPath, ["services/control-api/dist/cli.js", "serve"], {
+    resources.control = start("control-api", process.execPath, ["--import", "./tests/support/notion-token-provider.fixture.mjs", "services/control-api/dist/cli.js", "serve"], {
       NODE_ENV: "development", PORT: String(controlPort), DATABASE_URL: appUrl, DATABASE_POOL_SIZE: "4",
       WAHA_OPERATOR_DATABASE_URL: appUrl, SECRET_CLEANUP_DATABASE_URL: appUrl, META_GRAPH_VERSION: "v24.0",
       // Group operations have no recipient; every Graph request here is bound to the loopback provider.
@@ -102,7 +105,9 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       REDIS_URL: redisUrl, WORKER_JOB_JWT_SECRET: "test-worker-secret-value-at-least-32-bytes",
       SECRET_SIDECAR_URL: resources.identity.origin, SECRET_SIDECAR_TOKEN: "test-read-token", SECRET_SIDECAR_WRITE_TOKEN: "test-write-token",
       OIDC_ISSUER: resources.identity.origin, OIDC_AUDIENCE: "wasalx-control-api", OIDC_JWKS_URI: `${resources.identity.origin}/jwks`,
-      CLIENT_ROUTING_EXTERNAL_CONNECTORS_ENABLED: "true", OTEL_SDK_DISABLED: "true",
+      CLIENT_ROUTING_EXTERNAL_CONNECTORS_ENABLED: "true", PUBLIC_PORTAL_BASE_URL: portalOrigin,
+      NOTION_OAUTH_CLIENT_ID: "synthetic-notion-client", NOTION_OAUTH_CLIENT_SECRET_REFERENCE: notionClientReference,
+      OTEL_SDK_DISABLED: "true",
     });
     await waitHttp(`${controlOrigin}/health/ready`, "control API", resources.control);
     resources.portal = start("portal", process.execPath, ["node_modules/vinext/dist/cli.js", "start", "--hostname", "127.0.0.1", "-p", String(portalPort)], {
@@ -833,6 +838,12 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
       assert.equal(Number(revision), draft.revision + 1);
     });
   });
+
+  await withSignedWorkflowTenant(admin, actor, dataServicesTenant, "Signed data services", (readTenant) =>
+    assertSignedDataServices(t, {
+      withRole: (role, run) => withRole(role, run, dataServicesTenant),
+      readTenant, origin, tenantId: dataServicesTenant, actor,
+    }));
 
   await t.test("slice 4 signed delivery open redirects the operator to the linked ticket without writing", async () => {
     await withConnectionFixtureTenant(admin, async (client) => {
@@ -1988,6 +1999,7 @@ class IdentityServer {
     if (url.pathname === "/jwks") return json(response, 200, { keys: [this.jwk] });
     if (url.pathname === "/v1/resolve" && request.method === "POST") {
       const { reference } = JSON.parse(await body(request));
+      if (reference === notionClientReference) return json(response, 200, { hmacKey: "synthetic-notion-client-credential" });
       if (reference === "secret://" + tenantB + "/connections/" + sliceSixMeta.connectionId + "/meta") {
         return json(response, 200, { accessToken: sliceSixMeta.token });
       }
@@ -2003,8 +2015,12 @@ class IdentityServer {
       const { reference, value } = JSON.parse(await body(request));
       if (request.headers.authorization !== "Bearer test-write-token" ||
           typeof reference !== "string" ||
-          !reference.startsWith(`secret://tenants/${tenantB}/routing/integrations/`) ||
           typeof value?.hmacKey !== "string") return json(response, 400, {});
+      if (reference.startsWith(`secret://tenants/${dataServicesTenant}/routing/integrations/`)) {
+        if (value.accessToken !== "synthetic-notion-access-value") return json(response, 403, {});
+        return json(response, 200, { stored: true });
+      }
+      if (!reference.startsWith(`secret://tenants/${tenantB}/routing/integrations/`)) return json(response, 400, {});
       this.routingSecrets.set(reference, value.hmacKey);
       return json(response, 200, {});
     }
