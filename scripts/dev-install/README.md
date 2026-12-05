@@ -162,8 +162,12 @@ with the invitation mailer. The sink uses STARTTLS and authenticated submission,
 restricts recipients to the configured test allowlist, and discards accepted mail
 without persisting it or forwarding it. The installer prepares a private
 deployment's CA file on a project-owned volume and mounts it read-only in the
-mailer. The mailer uses the private environment's provider URL and existing SMTP
-credential reference. Its ordinary readiness probe verifies the relay.
+mailer. `INVITATION_EMAIL_PROVIDER_CA_FILE` points to the absolute path of the
+mounted PEM file. The mailer reads it for each SMTP connection, including
+readiness verification. Readiness reports `tls_ca_unavailable` if the file is
+missing or invalid and checks it again when the readiness cache expires. The
+mailer uses the private environment's provider URL and existing SMTP credential
+reference.
 
 ## Installer dry run
 

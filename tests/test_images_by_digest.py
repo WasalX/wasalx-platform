@@ -18,6 +18,7 @@ from threading import Event
 import textwrap
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "scripts/release"
@@ -1280,6 +1281,82 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             self.assertEqual(run.call_args_list, [expected] * 3)
             self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
 
+    def test_first_mirror_copy_waits_for_ghcr_package_link(self):
+        manifest = b'{"schemaVersion":2,"layers":[]}'
+        digest = images.sha256(manifest)
+        upstream = f"docker.io/library/postgres@{digest}"
+        mirror = "ghcr.io/wasalx/ci-new-fixture"
+        reference = f"{mirror}@{digest}"
+        repository = "WasalX/wasalx-platform"
+        env = {
+            "GITHUB_API_URL": "https://api.example.test",
+            "GITHUB_SERVER_URL": "https://github.example.test",
+            "GITHUB_REPOSITORY": repository,
+            "GH_TOKEN": "example-token",
+        }
+        api_url = f"{env['GITHUB_API_URL']}/orgs/wasalx/packages/container/ci-new-fixture"
+        bootstrap = [
+            "docker", "buildx", "build", "--platform=linux/amd64", "--provenance=false",
+            "--sbom=false", "--push", "--tag", f"{mirror}:mirror-bootstrap", "-",
+        ]
+        path = ["docker", "buildx", "imagetools"]
+        copy_command = (*path, "create", "--prefer-index=false", "--tag", f"{mirror}:{digest.replace(':', '-')}", upstream)
+        inspect = (*path, "inspect", "--raw")
+
+        for link_appears in (True, False):
+            with self.subTest(link_appears=link_appears):
+                bootstrapped = linked = copied = False
+                package_reads = 0
+
+                def package_lookup(request, *, timeout):
+                    nonlocal linked, package_reads
+                    self.assertEqual(request.full_url, api_url)
+                    self.assertEqual(request.get_header("Authorization"), f"Bearer {env['GH_TOKEN']}")
+                    self.assertEqual(timeout, 5)
+                    package_reads += 1
+                    if not bootstrapped:
+                        raise urllib.error.HTTPError(api_url, 404, "Not Found", {}, None)
+                    linked = link_appears and package_reads >= 3
+                    return io.BytesIO(json.dumps({"repository": {"full_name": repository} if linked else None}).encode())
+
+                def registry(command, **kwargs):
+                    nonlocal bootstrapped, copied
+                    command = tuple(command)
+                    if command == (*inspect, upstream) or (command == (*inspect, reference) and copied):
+                        return subprocess.CompletedProcess(command, 0, stdout=manifest)
+                    if command == (*inspect, reference):
+                        raise subprocess.CalledProcessError(1, command, stderr=f"ERROR: {reference}: not found\n".encode())
+                    if command == tuple(bootstrap):
+                        self.assertEqual(package_reads, 1)
+                        self.assertEqual(kwargs["input"], (
+                            f'FROM scratch\nLABEL org.opencontainers.image.source="{env["GITHUB_SERVER_URL"]}/{repository}"\n'
+                        ).encode())
+                        bootstrapped = True
+                    elif command == copy_command:
+                        if not linked:
+                            raise subprocess.CalledProcessError(1, command, stderr=b"denied: permission_denied: write_package")
+                        copied = True
+                    else:
+                        self.fail(f"Unexpected registry command: {command}")
+                    return subprocess.CompletedProcess(command, 0)
+
+                with (patch.dict(os.environ, env, clear=True),
+                      patch("urllib.request.urlopen", side_effect=package_lookup),
+                      patch.object(subprocess, "run", side_effect=registry) as run,
+                      patch("time.sleep") as sleep,
+                      redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+                    if link_appears:
+                        mirrors.publish(reference, reference, "docker.io/library/postgres")
+                    else:
+                        with self.assertRaisesRegex(ValueError, f"{mirror}: package link"):
+                            mirrors.publish(reference, reference, "docker.io/library/postgres")
+
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(commands, [(*inspect, reference), (*inspect, upstream), bootstrap,
+                                            *([copy_command, (*inspect, reference)] if link_appears else [])])
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in ((1,) if link_appears else (1, 2, 4, 8))])
+                self.assertEqual(package_reads, 3 if link_appears else 6)
+
     def test_mirror_read_back_retries_the_published_digest_after_primary_or_fallback_copy(self):
         manifest = b'{"schemaVersion":2,"layers":[]}'
         digest = images.sha256(manifest)
@@ -1298,13 +1375,14 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             before_read = [successful, failed_copy, successful, successful] if use_fallback else [successful, successful]
             with (self.subTest(fallback=use_fallback),
                   patch.object(subprocess, "run", side_effect=[*before_read, invisible, successful]) as run,
+                  patch.object(mirrors, "ensure_package_link"),
                   patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
                 mirrors.publish(source, mirror, fallback)
             commands = [call.args[0] for call in run.call_args_list]
-            copy_command = ["docker", "buildx", "imagetools", "create", "--prefer-index=false", "--tag", tag]
-            self.assertEqual(commands[1], [*copy_command, source])
+            copy_command = ("docker", "buildx", "imagetools", "create", "--prefer-index=false", "--tag", tag)
+            self.assertEqual(commands[1], (*copy_command, source))
             if use_fallback:
-                self.assertEqual(commands[3], [*copy_command, f"{fallback}@{digest}"])
+                self.assertEqual(commands[3], (*copy_command, f"{fallback}@{digest}"))
             self.assertEqual(commands[-2:], [inspect, inspect])
             sleep.assert_called_once_with(10)
             self.assertIn("Published image manifest is not yet visible", logs.getvalue())
@@ -1312,6 +1390,14 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         with (patch.object(subprocess, "run", return_value=subprocess.CompletedProcess((), 0, stdout=b"wrong")),
               self.assertRaisesRegex(ValueError, "Digest mismatch")):
             mirrors.publish(source, mirror, fallback)
+
+        denied = subprocess.CalledProcessError(1, "copy", stderr=b"denied: permission_denied: write_package")
+        with (patch.object(subprocess, "run", side_effect=[successful, denied]) as run,
+              patch.object(mirrors, "ensure_package_link"), redirect_stderr(io.StringIO()),
+              self.assertRaises(subprocess.CalledProcessError) as raised):
+            mirrors.publish(source, mirror, fallback)
+        self.assertIs(raised.exception, denied)
+        self.assertEqual(run.call_count, 2)
 
     def test_active_mirror_republishes_from_fallback_only_when_missing(self):
         manifest = b'{"schemaVersion":2,"layers":[]}'
@@ -1322,23 +1408,28 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         fallback_reference = f"{fallback}@{digest}"
         inspect = ("docker", "buildx", "imagetools", "inspect", "--raw")
         inspect_mirror = (*inspect, mirror)
-        create_from_fallback = [
+        create_from_fallback = (
             "docker", "buildx", "imagetools", "create", "--prefer-index=false",
             "--tag", f"{repository}:sha256-{digest[7:]}", fallback_reference,
-        ]
+        )
         available = subprocess.CompletedProcess((), 0, stdout=manifest)
         missing = subprocess.CalledProcessError(1, inspect_mirror, stderr=b"manifest unknown")
 
-        with patch.object(subprocess, "run", return_value=available) as run:
+        with (patch.object(subprocess, "run", return_value=available) as run,
+              patch.object(mirrors, "ensure_package_link") as ensure_link):
             mirrors.publish(mirror, mirror, fallback)
         self.assertEqual([call.args[0] for call in run.call_args_list], [inspect_mirror, inspect_mirror])
+        ensure_link.assert_not_called()
 
         with (patch.object(subprocess, "run", side_effect=[missing, available, available, available]) as run,
+              patch.dict(os.environ, {"GITHUB_REPOSITORY": "WasalX/wasalx-platform"}),
+              patch.object(mirrors, "package_repository", return_value="wasalx/wasalx-platform") as package,
               redirect_stderr(io.StringIO()) as logs):
             mirrors.publish(mirror, mirror, fallback)
         self.assertEqual([call.args[0] for call in run.call_args_list], [
             inspect_mirror, (*inspect, fallback_reference), create_from_fallback, inspect_mirror,
         ])
+        package.assert_called_once_with(repository)
         self.assertIn(f"Could not use {mirror}. Trying the same digest from {fallback}.", logs.getvalue())
 
     def test_publication_pushes_only_the_commit_tag_and_uses_the_signing_identity(self):

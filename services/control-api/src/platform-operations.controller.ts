@@ -49,8 +49,10 @@ export class PlatformOperationsController {
   constructor(private readonly operations: PlatformOperationsService,private readonly managedApproval:MetaManagedApprovalService) {}
 
   @Get("tenants/:tenantId/meta/account-transitions")
-  metaTransitionReviewList(@Req() request:PlatformOperatorRequest,@Param("tenantId") tenantId:string){
-    return this.operations.metaTransitionReviewList(requireUuid(tenantId,"Workspace"),request.platformOperator,String(request.id));
+  metaTransitionReviewList(@Req() request:PlatformOperatorRequest,@Param("tenantId") tenantId:string,@Query() query:Record<string,unknown>){
+    if(Object.keys(query).some(key=>key!=="cursor")||query.cursor!==undefined&&typeof query.cursor!=="string")throw new BadRequestException("Review list query is invalid.");
+    return this.operations.metaTransitionReviewList(requireUuid(tenantId,"Workspace"),
+      query.cursor===undefined?null:requireUuid(query.cursor,"Transition"),request.platformOperator,String(request.id));
   }
   @Get("tenants/:tenantId/meta/account-transitions/:id/review")
   metaTransitionReview(@Req() request:PlatformOperatorRequest,@Param("tenantId") tenantId:string,@Param("id") id:string,@Query() query:Record<string,unknown>){

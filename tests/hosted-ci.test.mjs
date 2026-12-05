@@ -25,6 +25,7 @@ import { pollFor } from "./support/poll-for.mjs";
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const read = file => readFile(join(repository, file), "utf8");
 const cosignAction = "./.github/actions/cosign";
+const applicationCapturePart = "${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}";
 const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
@@ -35,11 +36,15 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   const ci = parse(await read(directory + "/ci.yml")).jobs;
   const locks = new Set(["ci.yml:publish", "main-image-aliases.yml:aliases", "nightly-install.yml:nightly-guard"]);
   const app = ci["pr-application-e2e"].strategy;
+  const tail = ci["pr-application-tail"].strategy;
   assert.deepEqual(Object.keys(app.matrix), ["suite", "locale"]);
+  assert.deepEqual(Object.keys(tail.matrix), ["suite", "locale"]);
   const coreOrder = [0, 4, 2, 5, 1];
   const appOrder = [0, 1, 2, 3, 4, 5, 9, 7, 8, 6];
+  const tailOrder = [8, 9, 0, 1];
   assert.equal(coreOrder.length, ci.checks.strategy.matrix.include.length);
   assert.equal(appOrder.length, app.matrix.suite.length * app.matrix.locale.length);
+  assert.equal(tailOrder.length, tail.matrix.suite.length * tail.matrix.locale.length);
   const appSlots = order => order.map(slot => "app-" + slot);
   const index = "format('wasalx-pr-app-{0}', fromJSON('" + JSON.stringify(coreOrder) + "')[strategy.job-index])";
   const queues = new Map(Object.entries({
@@ -48,8 +53,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       appSlots(appOrder), null, "wasalx-pr-app-${{ fromJSON('" + JSON.stringify(appOrder) + "')[strategy.job-index] }}",
     ],
     "ci.yml:pr-application-tail": [
-      ci["pr-application-tail"].strategy.matrix.locale.map(locale => locale === "en" ? "app-8" : "app-9"),
-      null, "wasalx-pr-app-${{ matrix.locale == 'en' && '8' || '9' }}",
+      appSlots(tailOrder), null, "wasalx-pr-app-${{ fromJSON('" + JSON.stringify(tailOrder) + "')[strategy.job-index] }}",
     ],
     "ci.yml:changes": [["control"], "changes"],
     "ci.yml:integration": [["postgres"], "postgres", null, 4],
@@ -180,6 +184,10 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       assert.deepEqual(concurrency, { group, "cancel-in-progress": false, queue: "max" }, file);
       continue;
     }
+    if (file === "mirror-images.yml") {
+      assert.deepEqual(concurrency, { group: "wasalx-mirror-images", queue: "max" }, file);
+      continue;
+    }
     const workflow = file.replace(/\.ya?ml$/u, "");
     assert.deepEqual(concurrency, {
       group: "wasalx-run-" + workflow + "-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
@@ -298,7 +306,7 @@ function runWorkflowScript(script, env, cwd) {
   });
 }
 
-test("tracked tests belong to a named CI runner or the test allowlist", async () => {
+test("tracked tests belong to a named CI runner or the test allowlist", async (t) => {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "tests", "infra/terraform/tests", "scripts", ".github/workflows",
     ":(glob)**/*.test.*", ":(glob)**/*.spec.*", ":(glob)**/*Test.java", ":(glob)**/*.rb", ":(glob)**/*.py", ":(glob)**/*.bats",
     ":(glob)**/test_*.sh", ":(glob)**/test-*.sh", ":(glob)**/*_test.sh", ":(glob)**/*-test.sh"], {
@@ -361,16 +369,26 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
   const applicationMatrix = jobs["application-e2e"].strategy.matrix;
   const ownerSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_owner");
   const adminSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_admin,supervisor");
+  const ownerPlans = [];
   const fixtureSpecs = new Map(applicationMatrix.locale.map(locale => {
     const argv = ["pnpm", "test:e2e"];
     const env = { WASALX_E2E_LOCALES: locale, WASALX_E2E_ROLES: "tenant_owner",
       WASALX_E2E_PLATFORM_URL: "", WASALX_E2E_OWNER_PART: "" };
     const cases = discoverBrowserCases({ argv, env });
-    const splitCases = ownerSuites.flatMap(suite => discoverBrowserCases({
-      argv, env: { ...env, WASALX_E2E_OWNER_PART: suite.owner_part },
-    }));
+    const splitCases = ownerSuites.flatMap(suite => {
+      const cases = discoverBrowserCases({
+        argv, env: { ...env, WASALX_E2E_OWNER_PART: suite.owner_part,
+          PWTEST_SHARD_WEIGHTS: suite.shard_weights ?? "" },
+      }, suite.shard);
+      ownerPlans.push({ locale, suite, cases });
+      return cases;
+    });
     assert.deepEqual(splitCases.sort((a, b) => a.id.localeCompare(b.id, "en")), cases,
       `Owner shards must run every ${locale} case exactly once`);
+    const ownerCaptures = ownerPlans.filter(plan => plan.locale === locale)
+      .flatMap(plan => journeyCapturePaths(locale, "tenant-owner", plan.cases));
+    assert.deepEqual(ownerCaptures.sort(), journeyCapturePaths(locale).sort(),
+      `Owner shards must verify every ${locale} capture exactly once`);
     const admins = { argv, env: { ...env, WASALX_E2E_ROLES: "tenant_admin,supervisor" } };
     const byId = (a, b) => a.id.localeCompare(b.id, "en");
     const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
@@ -383,6 +401,33 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
       adminParts.filter(row => row.id.startsWith(`${locale}/supervisor/`))), []);
     return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
+  await t.test("owner fixture shards reserve two minutes of planned job time", async () => {
+    const { application_owner_planning: timing } = JSON.parse(await read(".github/ci-timings.json"));
+    const plans = ownerPlans.map(({ locale, suite, cases }) => {
+      assert(Number.isSafeInteger(suite.timeout_minutes) && suite.timeout_minutes > 0, "Missing owner shard timeout");
+      const limitMs = suite.timeout_minutes * 60_000;
+      const { samples, groups } = timing[locale];
+      assert(samples.length >= 5, "Missing owner timing samples for " + locale);
+      const counts = Map.groupBy(cases, ({ project, file }) => project + "/" + file);
+      const plannedMs = samples.map(([, , , desktopMs, mobileMs], index) => {
+        const overheadMs = suite.owner_part === "desktop" ? desktopMs
+          : suite.owner_part === "mobile-tablet" ? mobileMs : Math.max(desktopMs, mobileMs);
+        return overheadMs + [...counts].reduce((total, [key, group]) => {
+          const [measuredCount, durations] = groups[key] ?? [0, Array(samples.length).fill(0)];
+          assert(durations.length === samples.length && Number.isFinite(durations[index]), "Missing timing for " + key);
+          return total + durations[index] + Math.max(0, group.length - measuredCount) * timing.unmeasured_case_ms;
+        }, 0);
+      });
+      return {
+        locale, shard: suite.owner_part ?? suite.shard, cases: cases.length,
+        plannedSeconds: plannedMs.map(ms => Math.ceil(ms / 1_000)),
+        spareSeconds: Math.floor((limitMs - Math.max(...plannedMs)) / 1_000),
+      };
+    });
+    console.log("Owner fixture shard plans", JSON.stringify(plans));
+    const overBudget = plans.filter(({ spareSeconds }) => spareSeconds < 120);
+    assert.deepEqual(overBudget, [], "Owner fixture shards must leave at least 120 seconds under the job cap");
+  });
   const runsTofu = /^\s+"\$\{TOFU\[@\]\}" -chdir=infra\/terraform test -no-color$/mu.test(validation)
     && /^run_terraform_tests$/mu.test(validation);
   const dockerSmoke = "scripts/test-docker-stack.sh";
@@ -474,14 +519,48 @@ test("tracked tests belong to a named CI runner or the test allowlist", async ()
   assert.deepEqual({ missing, stale, invalid }, { missing: [], stale: [], invalid: [] });
 });
 
+const positiveSafeInteger = value => Number.isSafeInteger(value) && value > 0;
+const hasIndependentWindow = ({ window_start, window_end }) => window_start !== undefined || window_end !== undefined;
+
+function validateJobSamples(samples, id, { jobIdsRequired = true, jobsById = new Map() } = {}) {
+  const runs = new Set();
+  for (const sample of samples) {
+    assert(sample && typeof sample === "object", id + " requires job observations");
+    const { run, job, seconds } = sample;
+    assert(positiveSafeInteger(seconds), id + " requires positive integer job durations");
+    assert(positiveSafeInteger(run) && !runs.has(run), id + " requires distinct positive run IDs");
+    if (jobIdsRequired || Object.hasOwn(sample, "job")) {
+      assert(positiveSafeInteger(job) && !jobsById.has(job), id + " requires distinct positive job IDs");
+      jobsById.set(job, { run, job, seconds });
+    }
+    runs.add(run);
+  }
+  return runs;
+}
+
+function validateObservedRunRange(runs, { first_run: first, last_run: last }, id) {
+  if (first === undefined && last === undefined) return;
+  const ids = [...runs];
+  assert(ids.every(run => run >= first && run <= last), id + " has a run outside the recorded range");
+  assert.equal(Math.min(...ids), first, id + " did not observe its first run");
+  assert.equal(Math.max(...ids), last, id + " did not observe its last run");
+}
+
+function sampleRunKeys(samples, id) {
+  return Object.keys(samples).map(key => {
+    const run = Number(key);
+    assert(positiveSafeInteger(run) && String(run) === key, id + " requires positive run IDs");
+    return run;
+  });
+}
+
 function timeoutFromRunEvidence(record) {
   const sample = record?.timeout_evidence;
   if (!sample) return 0;
   const { runs, p95_seconds: p95, max_success: max, old_limit_minutes: oldLimit, cutoff } = sample;
-  const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
-  assert([runs, p95, max.run, max.job, max.seconds, oldLimit].every(positiveInteger));
+  assert([runs, p95, max.run, max.job, max.seconds, oldLimit].every(positiveSafeInteger));
   assert(p95 <= max.seconds);
-  if (cutoff) assert([cutoff.run, cutoff.job].every(positiveInteger));
+  if (cutoff) assert([cutoff.run, cutoff.job].every(positiveSafeInteger));
   else assert(max.seconds > oldLimit * 48, "A successful run must exceed 80 percent of the old limit");
   return Math.ceil(Math.max(p95, max.seconds, cutoff ? oldLimit * 60 : 0) * 1.25 / 60);
 }
@@ -499,7 +578,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     "pr-installer-portal": "installer-portal",
   };
   const measuredJobId = id => Object.hasOwn(sharedTiming, id) ? sharedTiming[id] : id;
-  const requiredTimings = new Set(Object.keys(jobs).filter(id => id !== "test-coverage").map(measuredJobId));
+  const requiredTimings = new Set(Object.keys(jobs).map(measuredJobId));
   assert.deepEqual(Object.keys(timing.jobs).sort(), [...requiredTimings].sort());
   for (const [id, measured] of Object.entries(sharedTiming)) {
     assert.equal(jobs[id]["timeout-minutes"], jobs[measured]["timeout-minutes"], id);
@@ -507,33 +586,50 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   }
   const images = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
+  const ownerTimeouts = suite.filter(({ roles }) => roles === "tenant_owner").map(({ timeout_minutes }) => timeout_minutes);
+  const nonOwnerTimeouts = suite.filter(({ roles }) => roles !== "tenant_owner").map(({ timeout_minutes }) => timeout_minutes);
+  const applicationTiming = timing.jobs["application-e2e"];
+  const archivedApplicationTiming = applicationTiming.first_run === 46132757022
+    && applicationTiming.last_run === 46281013917 && applicationTiming.runs === 180;
+  const timedApplicationSuites = archivedApplicationTiming
+    ? [...suite.filter(({ roles }) => roles !== "tenant_owner"),
+      ...["desktop", "mobile-tablet"].map(owner_part => ({ roles: "tenant_owner", owner_part }))]
+    : suite;
   const matrixLegs = {
     checks: jobs.checks.strategy.matrix.include.map(({ name }) => name),
     "full-unit": jobs["full-unit"].strategy.matrix.include.map(({ name }) => name),
     integration: jobs.integration.strategy.matrix.shard.map(String),
     "portal-integration": jobs["portal-integration"].strategy.matrix.suite,
-    "application-e2e": suite.flatMap(({ roles, owner_part, shard }) =>
+    "application-e2e": timedApplicationSuites.flatMap(({ roles, owner_part, shard }) =>
       locale.map(language => [language, roles, owner_part, shard && "shard " + shard + "/3"]
         .filter(Boolean).join(", "))),
     "platform-operator-e2e": jobs["platform-operator-e2e"].strategy.matrix.locale,
     images,
     "pr-images": images,
   };
-  const measuredP95 = ({ p95_minutes: p95, runs, samples }, id) => {
+  const measuredP95 = (record, id, options) => {
+    const { p95_minutes: p95, runs, samples } = record;
     assert(Number.isFinite(p95) && p95 > 0, id);
     assert(Number.isInteger(runs) && runs >= 5, id);
-    if (samples) {
+    if (samples !== undefined) {
+      assert(Array.isArray(samples), id + " requires job observations");
       assert.equal(samples.length, runs, id);
+      validateObservedRunRange(validateJobSamples(samples, id, options), record, id);
       const seconds = samples.map(sample => sample.seconds).sort((a, b) => a - b);
       const nearestRank = Math.ceil(runs * 0.95);
       assert.equal(p95, Number((seconds[nearestRank - 1] / 60).toFixed(4)), id);
     }
     return p95;
   };
-  const checkRunRange = ({ first_run: first, last_run: last, runs, window_start, window_end }, id) => {
-    assert(Number.isSafeInteger(first) && Number.isSafeInteger(last) && first < last, id);
-    if (id === "portal-integration") {
+  const checkRunRange = (record, id) => {
+    const { first_run: first, last_run: last, runs, window_start, window_end } = record;
+    assert(positiveSafeInteger(first) && positiveSafeInteger(last) && first < last, id);
+    if (hasIndependentWindow(record)) {
       assert(Date.parse(window_start) < Date.parse(window_end), id);
+      const legs = matrixLegs[id];
+      assert(Array.isArray(record.samples)
+        || (legs?.length && legs.every(leg => Array.isArray(record.legs?.[leg]?.samples))),
+        id + " requires job observations for its independent window");
     } else {
       assert(first >= timing.first_run && last <= timing.last_run, id);
       assert(runs <= timing.runs, id);
@@ -541,30 +637,27 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   };
   const matrixP95 = (record, legs, id) => {
     assert.deepEqual(Object.keys(record.legs ?? {}).sort(), [...legs].sort(), id + " requires all measured matrix legs");
-    if (id === "portal-integration") {
-      const jobsById = new Map();
-      for (const leg of legs) {
-        const { samples } = record.legs[leg];
-        assert(Array.isArray(samples), id + "/" + leg + " requires job observations");
-        const runs = new Set();
-        for (const { run, job, seconds } of samples) {
-          assert(Number.isSafeInteger(run) && run >= record.first_run && run <= record.last_run && !runs.has(run),
-            id + "/" + leg + " requires each observed run once");
-          assert(Number.isSafeInteger(job) && job > 0 && !jobsById.has(job) && Number.isSafeInteger(seconds) && seconds > 0,
-            id + "/" + leg + " requires distinct observed job durations");
-          jobsById.set(job, { run, job, seconds });
-          runs.add(run);
-        }
-      }
-      const { runs, p95_seconds: evidenceP95, max_success: max } = record.timeout_evidence;
+    const needsLegSamples = id === "portal-integration" || (hasIndependentWindow(record) && record.samples === undefined);
+    const jobsById = new Map();
+    const p95 = Math.max(...legs.map(leg => {
+      const measurement = record.legs[leg];
+      const label = id + "/" + leg;
+      if (needsLegSamples) assert(Array.isArray(measurement.samples), label + " requires job observations");
+      return measuredP95(measurement, label, { jobsById });
+    }));
+    if (needsLegSamples) {
       const samples = [...jobsById.values()];
-      assert.equal(runs, new Set(samples.map(sample => sample.run)).size, id);
-      assert.equal(record.runs, runs, id);
-      assert.equal(evidenceP95, Math.round(record.p95_minutes * 60), id);
-      assert.equal(max.seconds, Math.max(...samples.map(sample => sample.seconds)), id);
-      assert.deepEqual(jobsById.get(max.job), max, id);
+      const runs = new Set(samples.map(sample => sample.run));
+      validateObservedRunRange(runs, record, id);
+      assert.equal(record.runs, runs.size, id);
+      if (id === "portal-integration") {
+        const { runs: evidenceRuns, p95_seconds: evidenceP95, max_success: max } = record.timeout_evidence;
+        assert.equal(evidenceRuns, runs.size, id);
+        assert.equal(evidenceP95, Math.round(record.p95_minutes * 60), id);
+        assert.equal(max.seconds, Math.max(...samples.map(sample => sample.seconds)), id);
+        assert.deepEqual(jobsById.get(max.job), max, id);
+      }
     }
-    const p95 = Math.max(...legs.map(leg => measuredP95(record.legs[leg], id + "/" + leg)));
     assert.equal(record.p95_minutes, p95, id);
     return p95;
   };
@@ -578,11 +671,40 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     assert.throws(() => matrixP95({ ...aggregate, legs: { tenant: {}, platform: observations.platform } }, legs, id),
       /requires job observations/u);
   });
+  const invalidCoverageSamples = [
+    ["non-positive duration", ({ samples }) => { samples[1].seconds = 0; }],
+    ["fractional duration", ({ samples }) => { samples[1].seconds = 199.5; }],
+    ["invalid run ID", ({ samples }) => { samples[1].run = -1; }],
+    ["duplicate run ID", ({ samples }) => { samples[1].run = samples[0].run; }],
+    ["missing job ID", ({ samples }) => { delete samples[1].job; }],
+    ["invalid job ID", ({ samples }) => { samples[1].job = 0; }],
+    ["duplicate job ID", ({ samples }) => { samples[1].job = samples[0].job; }],
+    ["run outside the window", (record) => { record.samples[1].run = record.first_run - 1; }],
+    ["first run not observed", (record) => { record.first_run--; }],
+    ["last run not observed", (record) => { record.last_run++; }],
+  ];
+  for (const [description, corrupt] of invalidCoverageSamples) {
+    await t.test("coverage timing rejects " + description, () => {
+      const record = structuredClone(timing.jobs["test-coverage"]);
+      corrupt(record);
+      assert.throws(() => measuredP95(record, "test-coverage"), { code: "ERR_ASSERTION" });
+    });
+  }
+  await t.test("the portal timing window matches the combined matrix observations", () => {
+    const id = "portal-integration";
+    const record = { ...timing.jobs[id], first_run: timing.jobs[id].first_run - 1 };
+    assert.throws(() => matrixP95(record, matrixLegs[id], id), { code: "ERR_ASSERTION" });
+  });
   const downloads = timing.artifact_downloads;
   for (const [id, sample] of Object.entries(downloads.steps)) {
-    const seconds = Object.values(sample.samples_seconds).flat().sort((a, b) => a - b);
-    assert(seconds.length >= 20 && seconds.every(value => Number.isInteger(value) && value >= 0), id);
-    assert.equal(Object.keys(sample.samples_seconds).length, sample.runs, id);
+    const runs = sampleRunKeys(sample.samples_seconds, id);
+    validateObservedRunRange(runs, sample, id);
+    const durations = Object.values(sample.samples_seconds);
+    assert(durations.every(rows => Array.isArray(rows) && rows.length > 0
+      && rows.every(value => Number.isSafeInteger(value) && value >= 0)), id);
+    const seconds = durations.flat().sort((a, b) => a - b);
+    assert(seconds.length >= 20, id);
+    assert.equal(runs.length, sample.runs, id);
     const p95 = seconds[Math.ceil(seconds.length * 0.95) - 1] / 60;
     assert.equal(sample.p95_minutes, Number(p95.toFixed(4)), id);
     assert.equal(sample.timeout_minutes, Math.max(1, Math.ceil(p95 * 1.25)), id);
@@ -619,7 +741,10 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       assert.equal(Boolean(work), downloadMinutes > 0, label);
       if (work) {
         const retryBudget = Math.ceil(measuredP95(work, label) + downloadMinutes);
-        assert(job["timeout-minutes"] >= retryBudget, label + " job timeout must cover both download attempts");
+        const jobTimeouts = timingLabel === "ci.yml/application-e2e"
+          ? job.strategy.matrix.suite.map(({ timeout_minutes }) => timeout_minutes)
+          : [job["timeout-minutes"]];
+        assert(jobTimeouts.every(minutes => minutes >= retryBudget), label + " job timeout must cover both download attempts");
         retryBudgets.set(timingLabel, retryBudget);
       }
     }
@@ -629,16 +754,10 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const zammadUpgradeJobs = timing.jobs.images.legs.zammad.base_upgrade.image_jobs;
   assert(zammadUpgradeJobs.some(({ conclusion }) => conclusion === "success"));
   assert(zammadUpgradeJobs.some(({ conclusion }) => conclusion === "cancelled"));
+  validateJobSamples(zammadUpgradeJobs, "images/zammad base upgrade");
   const observedZammadSeconds = zammadUpgradeJobs.map(({ seconds }) => seconds);
-  assert(observedZammadSeconds.every(seconds => Number.isSafeInteger(seconds) && seconds > 0));
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
   for (const [jobId, job] of Object.entries(jobs)) {
-    if (jobId === "test-coverage") {
-      // Until measured, bound the full instrumented suite using both full-unit shards.
-      const estimate = Object.values(timing.jobs["full-unit"].legs).reduce((total, leg) => total + leg.p95_minutes, 0);
-      assert.equal(job["timeout-minutes"], Math.ceil(estimate * 1.25), jobId);
-      continue;
-    }
     const id = measuredJobId(jobId);
     const record = timing.jobs[id];
     checkRunRange(record, id);
@@ -688,6 +807,8 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
         timeoutFromRunEvidence(evidenceLegs["Unit 1/2"]), timeoutFromRunEvidence(evidenceLegs["Unit 2/2"]));
       const coldLint = record.lint_cold_install;
       measuredP95(coldLint, "checks/Lint cold install");
+      assert(coldLint.samples.every(({ pnpm_setup_seconds }) => Number.isSafeInteger(pnpm_setup_seconds)
+        && pnpm_setup_seconds >= 0), "Lint setup must be timed");
       const lintTails = coldLint.samples.map(sample => sample.seconds - sample.pnpm_setup_seconds).sort((a, b) => a - b);
       assert(lintTails.every(seconds => Number.isSafeInteger(seconds) && seconds > 0), "Lint setup and tail must be timed");
       const coldLintSeconds = lintTails[Math.ceil(lintTails.length * 0.95) - 1] + record.unit_cold_install.pnpm_setup_seconds;
@@ -695,6 +816,23 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       assert.equal(job["timeout-minutes"], "${{ matrix.mode == 'unit' && " + unitLimit +
         " || matrix.mode == 'lint' && " + lintLimit + " || " + limit + " }}",
         `Unit and Lint caps must cover the ${coldUnitSeconds}s and ${coldLintSeconds}s cold-install estimates with margin`);
+      continue;
+    }
+    if (id === "application-e2e") {
+      const ownerLegs = legs.filter(leg => leg.split(", ")[1] === "tenant_owner");
+      const otherLegs = legs.filter(leg => !ownerLegs.includes(leg));
+      const limitForLegs = names => Math.max(retryBudget, ...names.map(leg => Math.max(
+        Math.ceil(record.legs[leg].p95_minutes * 1.25),
+        timeoutFromRunEvidence(record.legs[leg]),
+      )));
+      // Archived wall times refer to a different owner partition.
+      const ownerLimit = archivedApplicationTiming
+        ? Math.max(retryBudget, Math.ceil(Math.max(...ownerLegs.map(leg => record.legs[leg].p95_minutes)) * 1.25))
+        : limitForLegs(ownerLegs);
+      assert.deepEqual(ownerTimeouts, [ownerLimit, ownerLimit, ownerLimit], id + " owner caps");
+      const nonOwnerLimit = limitForLegs(otherLegs);
+      assert.deepEqual(nonOwnerTimeouts, [nonOwnerLimit, nonOwnerLimit, nonOwnerLimit, nonOwnerLimit], id + " non-owner caps");
+      assert.equal(job["timeout-minutes"], "${{ matrix.suite.timeout_minutes }}", jobId);
       continue;
     }
     if (id === "dev-install-dryrun") {
@@ -713,6 +851,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     }
     if (id === "installer-portal") {
       const { before_vinext_seconds: before, vinext_to_finish_seconds: samples } = record.cold_archive_build;
+      sampleRunKeys(samples, id + " cold archive");
       const seconds = Object.values(samples).sort((a, b) => a - b);
       assert(seconds.length >= 5 && [before, ...seconds].every(value => Number.isSafeInteger(value) && value > 0), id);
       const coldSeconds = before + seconds[Math.ceil(seconds.length * 0.95) - 1];
@@ -745,7 +884,8 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const matrixTimeout = Math.max(Math.ceil(defaultPublishP95 * 1.25), ...Object.entries(publish.image_legs)
     .filter(([leg]) => leg !== image && leg !== "zammad").map(([, sample]) => timeoutFromRunEvidence(sample)));
   const zammadP95 = measuredP95(publish.image_legs.zammad, "publish/zammad");
-  const priorZammadP95 = measuredP95(publish.image_legs.zammad.recent_main_pushes, "publish/zammad previous sample");
+  const priorZammadP95 = measuredP95(publish.image_legs.zammad.recent_main_pushes,
+    "publish/zammad previous sample", { jobIdsRequired: false });
   assert.equal(publish.p95_minutes, Math.max(defaultPublishP95, zammadP95));
   const zammadPublishTimeout = Math.max(Math.ceil(Math.max(zammadP95, priorZammadP95) * 1.25),
     timeoutFromRunEvidence(publish.image_legs.zammad));
@@ -1434,7 +1574,9 @@ test("object-storage mirrors publish only on main and qualify through read-only 
   assert.equal(actions.find(step => step.uses.startsWith("actions/checkout@")).with["persist-credentials"], false);
   assert.equal(actions.find(step => step.uses.startsWith("docker/login-action@")).with.password, "${{ github.token }}");
   assert(!JSON.stringify(mirror).includes("secrets."));
-  assert.match(mirror.steps.find(step => step.run).run, /^python3 -B scripts\/release\/installer-mirror-images\.py publish/u);
+  const publish = mirror.steps.find(step => step.run);
+  assert.match(publish.run, /^python3 -B scripts\/release\/installer-mirror-images\.py publish/u);
+  assert.deepEqual(publish.env, { GH_TOKEN: "${{ github.token }}" });
 
   const ci = parse(await read(".github/workflows/ci.yml"));
   const { changes, "ci-gate": gate } = ci.jobs;
@@ -1500,7 +1642,7 @@ test("workflow lint requires verified tools, both embedded diagnostics, and clea
   const cache = job.steps.find(step => step.id === "workflow-tool-cache");
   const prepare = job.steps.find(step => step.name === "Prepare pinned workflow lint tools");
   const step = job.steps.find(step => step.name === "Lint workflows with actionlint");
-  assert.equal(job.if, "github.event_name != 'push' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)");
+  assert.equal(job.if, "github.event_name != 'push' && (github.event_name != 'schedule' || github.event.schedule == '43 23 * * *') && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)");
   assert.equal(job["continue-on-error"], undefined);
   assert.equal(step.if, undefined);
   assert.equal(step["continue-on-error"], undefined);
@@ -1722,7 +1864,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert(Object.hasOwn(on, "merge_group"));
   assert.deepEqual(on.push.branches, ["main"]);
   assert.equal(integration.needs, "changes");
-  assert.equal(integration.if, "${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.integration != 'false'))) }}");
+  assert.equal(integration.if, "${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) || github.event.schedule == '43 23 * * *' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.integration != 'false'))) }}");
   assert.deepEqual(portal.needs, ["changes", "portal-browser-build"]);
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
   assert.match(portal.if, /needs\.changes\.outputs\.integration != 'false'/u);
@@ -1775,7 +1917,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.match(devCompose.run, /WASALX_TEST_COMPOSE=%s\\nWASALX_DEV_COMPOSE_BINARY=%s/u);
   assert.equal(portal.steps.find(step => step.name === devCompose.name)?.run, devCompose.run);
   assert.deepEqual(dryrun.needs, ["changes", "infra-validate"]);
-  assert.equal(dryrun.if, "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.dev-install != 'false' }}");
+  assert.equal(dryrun.if, "${{ !cancelled() && (github.event.schedule == '43 23 * * *' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.dev-install != 'false')) }}");
   const portalInstall = portal.steps.find(step => step.id === "pnpm");
   assert.equal(portalInstall?.uses, "./.github/actions/ci-pnpm");
   assert.equal(portalInstall.if, undefined);
@@ -1820,6 +1962,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.equal(jobs["pr-installer-portal"].if, jobs["installer-portal"].if.replace("'merge_group'", "'pull_request'"));
   assert.equal(jobs.changes.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
   assert.equal(jobs.checks.needs, "changes");
+  assert.equal(jobs.checks.if, "${{ !cancelled() && (github.event.schedule == '43 23 * * *' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.checks != 'false')) }}");
   assert.match(jobs.checks.if, /needs\.changes\.outputs\.checks != 'false'/u);
 });
 
@@ -1917,20 +2060,29 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.deepEqual(tail.strategy.matrix.locale, application.strategy.matrix.locale);
   const selected = [...pr.strategy.matrix.suite, ...tail.strategy.matrix.suite].map(row => JSON.stringify(row)).sort();
   assert.deepEqual(selected, application.strategy.matrix.suite.map(row => JSON.stringify(row)).sort());
-  assert.deepEqual(application.strategy.matrix.locale, ["en", "ar"]);
-  assert.deepEqual(application.strategy.matrix.suite, [
-    { roles: "tenant_owner", owner_part: "desktop", shard: "" },
-    { roles: "tenant_owner", owner_part: "mobile-tablet", shard: "" },
-    ...[1, 2, 3].map(shard => ({ roles: "tenant_admin,supervisor", owner_part: "", shard })),
-    { roles: "agent,auditor", owner_part: "", shard: "" },
+  const { locale, suite } = application.strategy.matrix;
+  assert.deepEqual(locale, ["en", "ar"]);
+  const [{ shard_weights: ownerWeights, timeout_minutes: ownerTimeout }] = suite;
+  assert.match(ownerWeights, /^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$/u);
+  const nonOwnerSettings = { shard_weights: "", timeout_minutes: suite[3].timeout_minutes };
+  assert.deepEqual(suite, [
+    ...[1, 2, 3].map(shard => ({
+      roles: "tenant_owner", shard, shard_weights: ownerWeights, timeout_minutes: ownerTimeout,
+    })),
+    ...[1, 2, 3].map(shard => ({ roles: "tenant_admin,supervisor", shard, ...nonOwnerSettings })),
+    { roles: "agent,auditor", shard: "", ...nonOwnerSettings },
   ]);
+  assert.equal(application["runs-on"], "ubuntu-24.04");
+  assert.equal(application.concurrency, undefined);
+  assert.deepEqual(pr.strategy.matrix.suite, [suite[0], suite[1], suite[3], suite[4], suite[2]]);
+  assert.deepEqual(tail.strategy.matrix.suite, suite.slice(5));
   assert(build.steps.some(step => step.run === "pnpm run build"));
   const run = application.steps.find(step => runsFile(step.run ?? "", "scripts/run-application-e2e.mjs"));
   assert.deepEqual(run.env, {
     WASALX_E2E_SKIP_BUILD: "1",
     WASALX_E2E_LOCALES: "${{ matrix.locale }}",
     WASALX_E2E_ROLES: "${{ matrix.suite.roles }}",
-    WASALX_E2E_OWNER_PART: "${{ matrix.suite.owner_part }}",
+    PWTEST_SHARD_WEIGHTS: "${{ matrix.suite.shard_weights }}",
     CI_BROWSER_SHARD: "${{ matrix.suite.shard }}",
   });
   assert.match(run.run, /export WASALX_E2E_SHARD="\$CI_BROWSER_SHARD\/3"/u);
@@ -2053,7 +2205,7 @@ test("Hosted browser jobs retain Playwright diagnostics on failure or cancellati
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const diagnostics = {
     "application-e2e": {
-      name: "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format('-{0}', matrix.suite.owner_part) || '' }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}",
+      name: "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}",
       paths: ["output/playwright/application*/*/report/**", "output/playwright/application*/*/results/**"],
     },
   };
@@ -2185,17 +2337,17 @@ test("Successful owner, administrator and platform fixture shards retain every n
   const [upload] = uploads;
   assert(journeys);
   assert(verify);
-  assert.equal(verify.if, "success() && (matrix.suite.owner_part || matrix.suite.shard)");
+  assert.equal(verify.if, "success() && matrix.suite.shard");
   assert.equal(upload.if, "success() && steps.journey-captures.outputs.paths != ''");
   assert(steps.indexOf(verify) > steps.indexOf(journeys));
   assert(steps.indexOf(upload) > steps.indexOf(verify));
-  assert.equal(upload.with.name, "application-journey-captures-${{ matrix.locale }}-${{ matrix.suite.owner_part || format('tenant-admin-{0}', matrix.suite.shard) }}");
+  assert.equal(upload.with.name, "application-journey-captures-${{ matrix.locale }}-" + applicationCapturePart);
   assert.equal(upload.with.path, "${{ steps.journey-captures.outputs.paths }}");
   assert.equal(upload.with["if-no-files-found"], "error");
   assert.equal(upload.with["retention-days"], 7);
   assert.deepEqual(verify.env, {
     CAPTURE_LOCALE: "${{ matrix.locale }}",
-    CAPTURE_PART: "${{ matrix.suite.shard && format('tenant-admin-{0}', matrix.suite.shard) || (matrix.suite.owner_part == 'desktop' && 'desktop' || 'mobile-390') }}",
+    CAPTURE_PART: applicationCapturePart,
   });
 
   const directory = await mkdtemp(join(tmpdir(), "journey-captures-"));
@@ -2821,10 +2973,15 @@ function runGate(script, env) {
 }
 
 test("CI gate requires each event's jobs and rejects unplanned skips, failures, and cancellations", async t => {
-  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const { jobs, on } = parse(await read(".github/workflows/ci.yml"));
+  assert.deepEqual(on.schedule, [{ cron: "43 */6 * * *" }, { cron: "43 23 * * *" }]);
+  assert.match(jobs["zammad-compatibility"].if, /github\.event_name != 'schedule'/u);
   const { "ci-gate": gate, checks } = jobs;
   const [{ run, env }] = gate.steps;
   const lint = checks.steps.find(step => step.name === "Lint");
+  const privacyTests = checks.steps.find(step => runsFile(step.run ?? "", "tests/test_public_privacy.py"));
+  assert.equal(privacyTests?.if, "github.event_name == 'schedule' && matrix.mode == 'lint'");
+  assert.equal(privacyTests["continue-on-error"], undefined);
   assert(gate.needs.includes("checks"));
   assert.equal(env.CHECKS, "${{ needs.checks.result }}");
   assert.match(checks.if, /needs\.changes\.outputs\.checks != 'false'/u);
@@ -2871,6 +3028,11 @@ ${lint.run}`, {});
   };
   const dispatch = { ...queue, EVENT: "workflow_dispatch", CHANGES: "skipped", CHECKS: "skipped", FULL_UNIT: "success",
     IMAGES: "skipped", INSTALLER_PORTAL_NEEDED: "", INSTALLER_PORTAL: "skipped", INFRA: "skipped", PRIVACY: "skipped", DEV_INSTALL: "skipped" };
+
+  const scheduled = {
+    ...dispatch, EVENT: "schedule", CHECKS: "success", FULL_UNIT: "skipped",
+    INFRA: "success", DEV_INSTALL: "success", ZAMMAD_COMPATIBILITY: "skipped",
+  };
 
   const operatorOnly = { ...pr, KEYCLOAK_IDENTITY_NEEDED: "false", KEYCLOAK_IDENTITY: "skipped" };
   const keycloakOnly = { ...unselected, KEYCLOAK_IDENTITY_NEEDED: "true", KEYCLOAK_IDENTITY: "success" };
@@ -2950,10 +3112,18 @@ ${lint.run}`, {});
       INSTALLER_PORTAL_NEEDED: "false", INSTALLER_PORTAL: "skipped",
       STORYBOOK_NEEDED: "false", STORYBOOK: "skipped", INFRA_NEEDED: "false", INFRA: "skipped",
     }, 1],
+    ["scheduled source suite", scheduled, {}, 0],
+    ["scheduled source suite with skipped checks", scheduled, { CHECKS: "skipped" }, 1],
+    ["scheduled source suite with skipped DEV dry-run", scheduled, { DEV_INSTALL: "skipped" }, 1],
+    ["scheduled source suite with failed DEV dry-run", scheduled, { DEV_INSTALL: "failure" }, 1],
+    ["scheduled source suite with failed infrastructure", scheduled, { INFRA: "failure" }, 1],
+    ["scheduled source suite with cancelled browser jobs", scheduled, { APPLICATION_E2E: "cancelled" }, 1],
+    ["scheduled source suite with failed Zammad compatibility", scheduled, { ZAMMAD_COMPATIBILITY: "failure" }, 1],
     ["manual dispatch", dispatch, {}, 0],
     ["manual dispatch with Storybook skipped", dispatch, { STORYBOOK: "skipped" }, 1],
     ["manual dispatch with skipped units", dispatch, { FULL_UNIT: "skipped" }, 1],
     ["manual dispatch with cancelled infrastructure", dispatch, { INFRA: "cancelled" }, 1],
+    ["manual dispatch unexpectedly ran the DEV dry-run", dispatch, { DEV_INSTALL: "success" }, 1],
   ]) {
     const execution = runGate(run, { ...result, ...override, GITHUB_STEP_SUMMARY: summary });
     assert.ifError(execution.error);
@@ -3141,7 +3311,7 @@ test("main pushes gate publication and scheduled maintenance seeds caches and re
     description: "Seed main caches and publish coverage", type: "boolean", default: false,
   });
   const mainMaintenance = mainPush.replace("github.event_name == 'push'",
-    "(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))");
+    "(github.event.schedule == '43 */6 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))");
   const maintenanceJobs = Object.keys(jobs).filter(id => jobs[id].if === mainMaintenance);
   assert.deepEqual(maintenanceJobs.sort(), ["seed-caches", "seed-zammad-cache", "test-coverage"]);
   const coverage = jobs["test-coverage"];
@@ -3171,8 +3341,14 @@ test("main pushes gate publication and scheduled maintenance seeds caches and re
     "installer-portal": "needs.changes.outputs.installer-portal == 'true'",
     "pr-installer-portal": "needs.changes.outputs.installer-portal == 'true'",
   };
+  const nightlyJobs = Object.entries(jobs).filter(([, job]) => job.if?.includes("github.event.schedule == '43 23 * * *'")).map(([id]) => id);
+  assert.deepEqual(nightlyJobs, [
+    "workflow-lint", "storybook", "dev-install-dryrun", "checks", "integration",
+    "portal-browser-build", "keycloak-identity", "infra-validate", "ci-gate",
+  ]);
   for (const [id, job] of Object.entries(jobs)) {
     if (pushJobs.includes(id) || maintenanceJobs.includes(id) || id === "ci-gate") continue;
+    assert(!job.if.includes("github.event.schedule == '43 */6 * * *'"), id);
     assert.doesNotMatch(job.if, /github\.event_name == '(?:push|schedule)'/u, id);
     if (job.if.includes("github.event_name != 'push'")) {
       assert(job.if.includes("github.event_name != 'schedule'"), id);
@@ -3518,7 +3694,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const branch = parse(await read(".github/workflows/branch-image.yml")).jobs;
   const { images, "pr-images": prImages, "pr-image-results": report, "ci-gate": gate, publish } = jobs;
-  assert.equal(gate.if, "always() && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)");
+  assert.equal(gate.if, "always() && (github.event_name != 'schedule' || github.event.schedule == '43 23 * * *') && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)");
   assert(gate.needs.includes("images"));
   assert(gate.needs.includes("pr-images"));
   assert(gate.needs.includes("pr-images-second"));
@@ -3840,7 +4016,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
   const [gateStep] = gate.steps;
   assert(!Object.hasOwn(jobs, "terraform-test"));
   assert.equal(job.needs, "changes");
-  assert.equal(job.if, "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false') }}");
+  assert.equal(job.if, "${{ !cancelled() && (github.event.schedule == '43 23 * * *' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}");
   assert.deepEqual(job.permissions, { contents: "read" });
   assert.deepEqual(job.steps.slice(-3).map(({ run, if: condition }) => [run, condition]), [
     ["timeout --verbose --kill-after=2s 25s bash scripts/validate-infra.sh --prepare-tools-only", undefined],
@@ -4428,7 +4604,7 @@ test("source style checks additions, rename destinations, and modified Java", as
   const { env, jobs } = parse(await read(".github/workflows/ci.yml"));
   const step = jobs.checks.steps.find(step => step.name === "Check source style");
   assert.equal(step.if, "matrix.mode == 'lint'");
-  assert.equal(step.env.STYLE_BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}");
+  assert.equal(step.env.STYLE_BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || (github.event_name == 'schedule' && 'HEAD^') }}");
   assert.match(jobs.checks.if, /needs\.changes\.outputs\.checks != 'false'/u);
 
   const directory = await mkdtemp(join(tmpdir(), "source-style-"));

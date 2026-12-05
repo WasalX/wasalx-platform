@@ -51,7 +51,9 @@ async function proxy(request: Request, context: RouteContext) {
       const scope = await platformOperatorRecoveryScope(platformOidcConfiguration().issuer, session.subject);
       if (request.headers.get("x-wasalx-platform-recovery-scope") !== scope) return Response.json({ error: "Platform operator context changed" }, { status: 403, headers: { "cache-control": "no-store" } });
       const keys = [...incomingUrl.searchParams.keys()];
-      if (keys.length && (request.method !== "GET" || !normalizedPath.endsWith("/review") || keys.length !== 1 || keys[0] !== "requestKey" || !uuid.test(incomingUrl.searchParams.get("requestKey") ?? ""))) return Response.json({ error: "Invalid review query" }, { status: 400 });
+      // The plan list takes one page cursor; a plan review takes one original request key. Nothing else passes.
+      const allowedKey = normalizedPath.endsWith("/review") ? "requestKey" : normalizedPath.endsWith("/account-transitions") ? "cursor" : null;
+      if (keys.length && (request.method !== "GET" || !allowedKey || keys.length !== 1 || keys[0] !== allowedKey || !uuid.test(incomingUrl.searchParams.get(allowedKey) ?? ""))) return Response.json({ error: "Invalid review query" }, { status: 400, headers: { "cache-control": "no-store" } });
     }
     target.search = incomingUrl.search;
     let body: string | undefined;
@@ -61,14 +63,14 @@ async function proxy(request: Request, context: RouteContext) {
       try { body = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
       catch { return Response.json({ error: "Request text is invalid" }, { status: 400, headers: { "cache-control": "no-store" } }); }
       if (transitionReview) {
-        if (!uuid.test(request.headers.get("idempotency-key") ?? "")) return Response.json({ error: "Review request key is required" }, { status: 400 });
+        if (!uuid.test(request.headers.get("idempotency-key") ?? "")) return Response.json({ error: "Review request key is required" }, { status: 400, headers: { "cache-control": "no-store" } });
         let input: unknown;
         try { input = JSON.parse(body); }
-        catch { return Response.json({ error: "Invalid review body" }, { status: 400 }); }
+        catch { return Response.json({ error: "Invalid review body" }, { status: 400, headers: { "cache-control": "no-store" } }); }
         const segments = normalizedPath.split("/");
         const action = (segments.at(-1) === "resolve" ? segments.at(-2)! : segments.at(-1)!).toUpperCase() as MetaTransitionOperatorAction;
         const parsed = parseMetaTransitionOperatorRequest(action, input);
-        if (!parsed) return Response.json({ error: "Invalid review body" }, { status: 400 });
+        if (!parsed) return Response.json({ error: "Invalid review body" }, { status: 400, headers: { "cache-control": "no-store" } });
         body = JSON.stringify(parsed);
       }
     }
