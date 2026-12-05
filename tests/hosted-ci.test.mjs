@@ -3417,6 +3417,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   assert.doesNotMatch(cache.with.key, /compose\.full\.yaml/u);
   assert(imageSteps.findIndex(step => step.id === "build-inputs") < imageSteps.indexOf(cache));
   assert.match(cache.with.key, /'public\/fonts\/\*\*'/u);
+  assert.match(cache.with.key, /hashFiles\(.*'infra\/docker\/full\/keycloak\/apk-add-with-retry\.sh'/su);
   const save = imageSteps.find(step => step.uses?.startsWith("actions/cache/save@"));
   assert.match(save.if, /inputs\.seed == 'true'.*github\.event_name == 'schedule'.*refs\/heads\/main/u);
   const build = imageSteps.find(step => step.name === "Build the full-profile Zammad image");
@@ -4098,7 +4099,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "tests/rendered-html.test.mjs", "tests/app-first-load-js-budget.json", "tests/installer-preimage.test.mjs"].join(" ")],
     ["zammad", [
       "compose.full.yaml", ".dockerignore", "infra/docker/Dockerfile.zammad", "infra/docker/full/zammad/",
-      "infra/docker/fetch-source-archive.sh",
+      "infra/docker/fetch-source-archive.sh", "infra/docker/full/keycloak/apk-add-with-retry.sh",
       "public/fonts/",
       "zammad-addon.json", "zammad-package/", "build/zammad/", "release/installer-images.json",
       ":(glob)scripts/*zammad*", ":(glob)scripts/contracts/*mailbox*", "scripts/contracts/meta-simulation-server.mjs",
@@ -4270,6 +4271,7 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     ["public/fonts/NotoSansArabic-Variable.woff2", true],
     ["public/fonts/NotoSansArabic-OFL.txt", true],
     ["infra/docker/fetch-source-archive.sh", true],
+    ["infra/docker/full/keycloak/apk-add-with-retry.sh", true],
     ["tests/simulation-portal-reply-browser.test.mjs", true],
     ["tests/zammad-sidebar-component-harness.test.mjs", true],
     [".github/actions/zammad-compat-image/action.yml", true],

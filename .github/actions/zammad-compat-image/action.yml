@@ -30,6 +30,7 @@ runs:
         key: >-
           zammad-compat-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.build-inputs.outputs.digest }}-${{ hashFiles(
           '.dockerignore', 'infra/docker/fetch-source-archive.sh', fromJSON(steps.build-inputs.outputs.config).dockerfile,
+          'infra/docker/full/keycloak/apk-add-with-retry.sh',
           'infra/docker/full/zammad/*.rb', 'infra/docker/full/zammad/*.sh', 'infra/docker/full/zammad/typecheck-upstream.json',
           'infra/docker/full/zammad/unpack-zpm.mjs', 'scripts/build-zammad-package.mjs', 'scripts/prepare-zammad-typecheck.mjs',
           'public/fonts/**',

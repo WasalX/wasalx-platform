@@ -3,9 +3,11 @@
 ARG ZAMMAD_BASE_IMAGE=ghcr.io/zammad/zammad@sha256:0aa8ea67e553a34187b9c80d5eab201eb9d3774a30c0ad22a83f22f1037ac100
 ARG NODE_IMAGE=node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:f451ed0bb366a673c00f8c785c525714aee443096c7e2376b7b98aa0b74c88d7 AS archive-tools
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:37b0731176b66bf79b928f00b7f0c650d18c633a862ac6b131eef58d2072e709 AS archive-tools
 # Wolfi's BusyBox already provides tar and gzip.
-RUN apk add --no-cache curl
+COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh
+RUN /bin/sh /tmp/apk-add-with-retry.sh curl \
+    && rm /tmp/apk-add-with-retry.sh
 COPY infra/docker/fetch-source-archive.sh /usr/local/bin/fetch-source-archive
 
 FROM archive-tools AS typecheck-source
