@@ -2167,6 +2167,15 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
   assert.equal(gate.steps[0].env.KEYCLOAK_IDENTITY_NEEDED, "${{ needs.changes.outputs.keycloak-identity }}");
 });
 
+test("Foundation Keycloak compiles the mail fence offline with a digest-pinned JDK", async () => {
+  const recipe = await read("Dockerfile.foundation-keycloak");
+  const builder = recipe.split(/^FROM /mu).find(stage => stage.split("\n")[0].endsWith(" AS mail-fence"));
+  assert.match(builder, /^\S+:21\.[^\s@]+-jdk-alpine@sha256:[a-f0-9]{64} AS mail-fence$/mu);
+  assert.deepEqual(builder.match(/^RUN.*$/gmu)?.map(command => command.split(" ").slice(0, 2)), [
+    ["RUN", "--network=none"],
+  ]);
+});
+
 test("Hosted Keycloak cleanup verifies the prebuilt tag and attempts other resources after a failure", async () => {
   const image = "wasalx/ci-keycloak:1-1";
   const container = "wasalx-ci-keycloak-1-1";
