@@ -95,6 +95,7 @@ export function GroupInvite({
   resetIntents: RefObject<Map<string, string>>;
 }) {
   const { t } = useI18n();
+  const intentKey = groupId.toLowerCase();
   const [eligible, setEligible] = useState(false);
   const [link, setLink] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
@@ -125,7 +126,7 @@ export function GroupInvite({
     void groupInviteCapability(groupId, controller.signal)
       .then((allowed) => {
         if (!controller.signal.aborted) {
-          setUnconfirmed(resetIntents.current.has(groupId));
+          setUnconfirmed(resetIntents.current.has(intentKey));
           setEligible(allowed);
         }
       })
@@ -139,7 +140,7 @@ export function GroupInvite({
       active.current?.abort();
       active.current = null;
     };
-  }, [groupId, resetIntents]);
+  }, [groupId, intentKey, resetIntents]);
 
   const begin = (progress: string) => {
     if (!eligible || active.current) return null;
@@ -170,17 +171,17 @@ export function GroupInvite({
         const key =
           operation === "reset"
             ? crypto.randomUUID()
-            : resetIntents.current.get(groupId);
+            : resetIntents.current.get(intentKey);
         if (!key) throw new Error("Missing reset intent");
         reset = { key, headers: mutationHeaders };
-        resetIntents.current.set(groupId, key);
+        resetIntents.current.set(intentKey, key);
       }
       const current = await requestGroupInvite(groupId, signal, reset);
       if (signal.aborted) return;
       setLink(current);
       if (reset) {
         restoreActionFocus.current = operation === "reconcile";
-        resetIntents.current.delete(groupId);
+        resetIntents.current.delete(intentKey);
         setUnconfirmed(false);
         setNotice("tenant.group.invite.replaced");
       } else {
@@ -192,7 +193,7 @@ export function GroupInvite({
         section.current?.contains(document.activeElement) === true;
       setLink(null);
       setEligible(false);
-      setUnconfirmed(resetIntents.current.has(groupId));
+      setUnconfirmed(resetIntents.current.has(intentKey));
       setNotice(
         operation === "get"
           ? "tenant.group.invite.getFailed"

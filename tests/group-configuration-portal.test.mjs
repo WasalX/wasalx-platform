@@ -254,16 +254,27 @@ test("group invite capability, retrieval and confirmed reset use the scoped no-s
   const path = "/api/groups/group%2Fone/invite-link";
   const link = "https://example.invalid/group";
   let result;
+  let rawBody;
   let status = 200;
   const calls = [];
   context.mock.method(globalThis, "fetch", async (url, options) => {
     calls.push({ url, options });
-    return Response.json(result, { status });
+    return rawBody !== undefined
+      ? new Response(rawBody, { status })
+      : Response.json(result, { status });
   });
   for (const [supported, eligible, allowed] of [[true, true, true], [true, false, false], [false, true, false], [true, "true", false]]) {
     result = { supported, eligible };
     assert.equal(await groupInviteCapability(id, signal), allowed);
   }
+  for (status of [202, 404, 503]) {
+    result = { supported: true, eligible: true };
+    assert.equal(await groupInviteCapability(id, signal), false);
+  }
+  status = 200;
+  rawBody = "not-json";
+  assert.equal(await groupInviteCapability(id, signal), false);
+  rawBody = undefined;
   assert.ok(calls.every(call => call.url === path + "/capability" && (call.options.method ?? "GET") === "GET"));
   result = { inviteLink: link };
   assert.ok(await requestGroupInvite(id, signal) === link);
@@ -277,6 +288,7 @@ test("group invite capability, retrieval and confirmed reset use the scoped no-s
     const { url, options } = calls.at(-1);
     assert.equal(url, path + "/reset");
     assert.equal(options.method, "POST");
+    assert.equal(options.body, "{}");
     assert.ok(new Headers(options.headers).get("idempotency-key") === reset.key);
     assert.ok(new Headers(options.headers).get("x-wasalx-csrf") === "fixture");
   }
