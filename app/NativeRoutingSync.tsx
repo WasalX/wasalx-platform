@@ -89,7 +89,7 @@ export function NativeRoutingSync({ canWrite, mutationHeaders, refreshKey, catal
     setEditor(current => current ? { ...current, policies: current.policies.map(policy => policy.id === id ? { ...policy, ...change } : policy) } : current);
   };
 
-  return <section className={`panel ${styles.panel}`} aria-labelledby={titleId} aria-busy={loading || busy}>
+  return <section className={`panel ${styles.panel}`} aria-labelledby={titleId}>
     <div className="panel-heading">
       <div><h2 id={titleId}>{t("nativeRouting.title")}</h2><p>{t("nativeRouting.description")}</p></div>
       <button type="button" className="button secondary small" disabled={busy} onClick={() => void load()}>{t("nativeRouting.refresh")}</button>
