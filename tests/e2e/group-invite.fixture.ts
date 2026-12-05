@@ -404,6 +404,7 @@ export function registerGroupInviteJourneys(
           expect(request.method()).toBe("POST");
           expect(headers.origin).toBe(new URL(request.url()).origin);
           expect(headers["content-type"]).toMatch(/^application\/json(?:;|$)/u);
+          expect(request.postData()).toBe("{}");
           const key = headers["idempotency-key"];
           expect(typeof key === "string" && key.trim().length > 0).toBe(true);
           resetRequests++;
