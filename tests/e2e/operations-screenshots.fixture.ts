@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages";
+import { readStableLayout } from "../helpers/browser-readiness.mjs";
 import { journeyCapturePath } from "./journey-captures.mjs";
 
 // Status badges keep their dot on the label's line in every slot.
@@ -225,57 +226,41 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
               });
             expect(clippedExcerpts).toBe(0);
             // Filter tabs (label and count) and relative times stay on one line and inside their own box.
-            const layout = await page
+            const layout = await readStableLayout(page, () => page
               .locator(".tabs button, .delivery-table time")
-              .evaluateAll(async (elements) => {
+              .evaluateAll((elements) => {
                 const rectangle = ({ x, y, width, height }: DOMRect) => ({
                   x,
                   y,
                   width,
                   height,
                 });
-                const measure = () =>
-                  elements.map((element) => {
-                    const range = document.createRange();
-                    range.selectNodeContents(element);
-                    const box = rectangle(element.getBoundingClientRect());
-                    const isButton = element.tagName === "BUTTON";
-                    const container = isButton
-                      ? element
-                      : element.closest("td")!;
-                    const style = getComputedStyle(container);
-                    return {
-                      text: (element as HTMLElement).innerText,
-                      box,
-                      textRects: [...range.getClientRects()]
-                        .filter((rect) => rect.width > 0)
-                        .map(rectangle),
-                      containerBox: rectangle(container.getBoundingClientRect()),
-                      measuredWidth: isButton ? element.scrollWidth : box.width,
-                      maxWidth: isButton
-                        ? element.clientWidth
-                        : container.clientWidth -
-                          parseFloat(style.paddingLeft) -
-                          parseFloat(style.paddingRight) +
-                          1,
-                    };
-                  });
-                await document.fonts.ready;
-                let previous: string | undefined;
-                for (;;) {
-                  await new Promise<void>((resolve) =>
-                    requestAnimationFrame(() => resolve()),
-                  );
-                  const current = measure();
-                  const snapshot = JSON.stringify(current);
-                  if (document.fonts.status === "loading") {
-                    previous = undefined;
-                    continue;
-                  }
-                  if (snapshot === previous) return current;
-                  previous = snapshot;
-                }
-              });
+                return elements.map((element) => {
+                  const range = document.createRange();
+                  range.selectNodeContents(element);
+                  const box = rectangle(element.getBoundingClientRect());
+                  const isButton = element.tagName === "BUTTON";
+                  const container = isButton
+                    ? element
+                    : element.closest("td")!;
+                  const style = getComputedStyle(container);
+                  return {
+                    text: (element as HTMLElement).innerText,
+                    box,
+                    textRects: [...range.getClientRects()]
+                      .filter((rect) => rect.width > 0)
+                      .map(rectangle),
+                    containerBox: rectangle(container.getBoundingClientRect()),
+                    measuredWidth: isButton ? element.scrollWidth : box.width,
+                    maxWidth: isButton
+                      ? element.clientWidth
+                      : container.clientWidth -
+                        parseFloat(style.paddingLeft) -
+                        parseFloat(style.paddingRight) +
+                        1,
+                  };
+                });
+              }));
             const wrapped = layout.flatMap((measurement) => {
               const { textRects, measuredWidth, maxWidth } = measurement;
               const tops = textRects.map((rect) => rect.y);

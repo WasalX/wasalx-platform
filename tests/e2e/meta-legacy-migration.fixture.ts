@@ -1,4 +1,4 @@
-import AxeBuilder from '@axe-core/playwright';
+import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from '@playwright/test';
 import type { MetaLegacyMigrationView } from '../../packages/core/src/meta-legacy-migration-contract';
 import type { MetaSignupAttemptView } from '../../lib/meta-signup-contract';
@@ -99,7 +99,7 @@ export async function metaLegacyMigrationJourney(page: Page, locale: 'en' | 'ar'
   if (!writable) {
     await expect(button('prepare')).toHaveCount(0);
     for (const key of ['observe', 'reconcile', 'cancel']) await expect(button(key)).toBeDisabled();
-    await expect(section().getByText(t('readOnly'), { exact: true })).toBeVisible(); expect(writes).toEqual([]); expect((await new AxeBuilder({ page }).include('.meta-legacy-migration').analyze()).violations).toEqual([]); await capture('legacy-read-only'); return; }
+    await expect(section().getByText(t('readOnly'), { exact: true })).toBeVisible(); expect(writes).toEqual([]); expect((await (await axeOnReady(page, '.meta-legacy-migration')).analyze()).violations).toEqual([]); await capture('legacy-read-only'); return; }
   await capture('legacy-live-unavailable');
   // Scoped storage faults exercise the actual mounted component, never the provider.
   const storageFault = async (method: 'getItem' | 'setItem' | 'removeItem' | null) => page.evaluate(({ key, method }) => {
@@ -171,10 +171,10 @@ export async function metaLegacyMigrationJourney(page: Page, locale: 'en' | 'ar'
   await section().getByRole('radio', { name: /Exact destination/u }).check(); await expect(section().locator('input[type="password"]')).toHaveCount(0); await section().getByRole('button', { name: signup('legacy.select'), exact: true }).click();
   await expect(section().getByText(signup('legacy.status.COMPLETED'), { exact: true })).toBeVisible(); expect(writes.filter(item => /register|observe|reconcile/u.test(item.suffix))).toHaveLength(0);
   await section().getByRole('button', { name: signup('legacy.back'), exact: true }).first().click(); await button('observe').click(); await expect(button('reviewRegister')).toBeEnabled();
-  await button('reviewRegister').focus(); await page.keyboard.press('Enter'); await expect(section().getByRole('alertdialog')).toBeVisible(); await expect(section().getByText(t('impact.paused'), { exact: true }).last()).toBeVisible(); await button('confirmRegister').click(); await expect(button('resolve')).toBeEnabled();
+  await pressWhenReady(button('reviewRegister'), 'Enter'); await expect(section().getByRole('alertdialog')).toBeVisible(); await expect(section().getByText(t('impact.paused'), { exact: true }).last()).toBeVisible(); await button('confirmRegister').click(); await expect(button('resolve')).toBeEnabled();
   await page.reload(); await button('open').click(); await button('resolve').click(); await expect(button('resolve')).toBeEnabled(); expect(writes.filter(item => item.suffix.endsWith('/register'))).toHaveLength(1);
   view = { ...current(), pendingAction: { ...current().pendingAction!, state: 'SUCCEEDED' } }; await button('refresh').click(); await expect(button('resolve')).toHaveCount(0); await button('reconcile').click(); await expect(button('resolve')).toBeEnabled(); await button('resolve').click(); await expect(section().getByText(t('state.RECONCILED_PAUSED'), { exact: true })).toBeVisible(); await expect(section().getByText(t('activation'), { exact: true })).toBeVisible();
-  expect(current().impact.result).toBe('PAUSED'); expect(writes.filter(item => item.suffix.includes('activate'))).toHaveLength(0); expect((await new AxeBuilder({ page }).include('.meta-legacy-migration').analyze()).violations).toEqual([]); await capture('legacy-paused-completion');
+  expect(current().impact.result).toBe('PAUSED'); expect(writes.filter(item => item.suffix.includes('activate'))).toHaveLength(0); expect((await (await axeOnReady(page, '.meta-legacy-migration')).analyze()).violations).toEqual([]); await capture('legacy-paused-completion');
   // Distinct source, immutable UNKNOWN registration; no successful history rewrite.
   source = id(11); unknown = true; attempt = null; view = { ...initial(), state: 'READY', reasons: [], capability: { live: false, qualificationOnly: true }, actions: { observe: true, register: true, reconcile: false, cancel: true } }; await open(); await button('reviewRegister').click(); await button('confirmRegister').click(); await page.reload(); await button('open').click(); await expect(button('resolve')).toBeEnabled(); const retainedOutcome = structuredClone(current().originalRegistration);
   await button('resolve').click(); await expect(button('reviewRegister')).toBeDisabled(); await expect(button('reconcile')).toBeDisabled(); await expect(button('cancel')).toBeDisabled(); expect(current().originalRegistration).toEqual(retainedOutcome); expect(writes.filter(item => item.suffix.endsWith('/register'))).toHaveLength(2); await capture('legacy-unknown');

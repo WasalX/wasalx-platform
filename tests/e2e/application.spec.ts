@@ -1,3 +1,4 @@
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { auditWorkspaceJourney, registerAuditPagingJourney } from "./audit-workspace.fixture";
@@ -848,7 +849,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
       await expect(controls.first()).toBeVisible();
       expect(await controls.count()).toBeGreaterThan(0);
     for (const control of await controls.all()) {
-      const bounds = await control.boundingBox();
+      const bounds = await readyBoundingBox(control);
       expect(bounds?.height, (await control.textContent()) ?? undefined).toBeGreaterThanOrEqual(minimumHeight);
       expect(bounds?.width).toBeGreaterThanOrEqual(minimumWidth);
     }
@@ -1136,11 +1137,11 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(firstCanvasNode).toHaveClass(/selected/u);
     await expect(secondCanvasNode).toHaveClass(/selected/u);
     // Focusing a step outside the phone viewport pans it into view, so measure after focus.
-    const firstPosition = await firstCanvasNode.boundingBox();
-    const secondPosition = await secondCanvasNode.boundingBox();
+    const firstPosition = await readyBoundingBox(firstCanvasNode);
+    const secondPosition = await readyBoundingBox(secondCanvasNode);
     await secondCanvasNode.press("ArrowRight");
-    const movedPosition = await firstCanvasNode.boundingBox();
-    const secondMovedPosition = await secondCanvasNode.boundingBox();
+    const movedPosition = await readyBoundingBox(firstCanvasNode);
+    const secondMovedPosition = await readyBoundingBox(secondCanvasNode);
     expect(movedPosition?.x).toBeGreaterThan(firstPosition?.x ?? 0);
     expect(secondMovedPosition?.x).toBeGreaterThan(secondPosition?.x ?? 0);
     const movedTransforms = await Promise.all([firstCanvasNode,secondCanvasNode].map(node=>node.evaluate(element=>(element as HTMLElement).style.transform)));
@@ -1976,7 +1977,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
     await expect(panel.getByRole("table")).toHaveCount(2);
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
-      const box = await panel.boundingBox();
+      const box = await readyBoundingBox(panel);
       expect(box, `privacy panel at ${width} px in ${language}`).not.toBeNull();
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(width);

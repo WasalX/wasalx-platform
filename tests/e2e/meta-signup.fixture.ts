@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Locator, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import { uiErrorMessage } from "../../lib/ui-error";
@@ -149,15 +149,14 @@ export async function metaSignupJourney(
     return getComputedStyle(element).direction === "rtl" ? Math.max(...rects.map(rect => rect.right)) : Math.min(...rects.map(rect => rect.left));
   });
   expect(Math.abs(await textStart(question) - await textStart(setup.locator("#meta-signup-heading"))), "method question inset").toBeLessThanOrEqual(1);
-  const [head, questionBox] = await Promise.all([dialog.locator(".modal-head"), question].map(async target => (await target.boundingBox())!));
+  const [head, questionBox] = await Promise.all([dialog.locator(".modal-head"), question].map(async target => (await readyBoundingBox(target))!));
   expect(questionBox.y - head.y - head.height, "space under the header divider").toBeGreaterThanOrEqual(15);
   await expectTokenColor(dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }), "backgroundColor", "--wx-color-accent-solid");
   const manual = dialog.getByRole("button", { name: t("tenant.metaSignup.manual"), exact: true });
   await expectTokenColor(manual, "color", "--wx-color-accent");
   await expect(manual).toHaveCSS("text-decoration-line", "underline");
   await capture?.("meta-signup-start");
-  await dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }).focus();
-  await page.keyboard.press("Enter");
+  await pressWhenReady(dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }), "Enter");
   await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", { origin: "https://www.facebook.com", data: { type: "WA_EMBEDDED_SIGNUP", event: "FINISH", data: { waba_id: "untrusted" } } })));
   expect(calls.filter(call => call.path.endsWith("/exchange"))).toHaveLength(0);
   await page.evaluate(() => {
@@ -180,15 +179,14 @@ export async function metaSignupJourney(
     await capture("meta-signup-return");
     return;
   }
-  await verifiedNumber.focus();
-  await page.keyboard.press("Space");
+  await pressWhenReady(verifiedNumber, "Space");
   const select = dialog.getByRole("button", { name: t("tenant.metaSignup.select"), exact: true });
   await expect(select).toBeDisabled();
   await dialog.getByLabel(t("tenant.metaSignup.pin"), { exact: true }).fill("482916");
   await expect(select).toBeEnabled();
   await page.keyboard.press("Tab");
   await expect(select).toBeFocused();
-  expect((await new AxeBuilder({ page }).include("dialog").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, "dialog")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("signup-selection.png") });
   await select.click();

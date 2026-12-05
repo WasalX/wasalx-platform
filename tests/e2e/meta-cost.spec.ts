@@ -1,5 +1,5 @@
+import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { expect,test,type Route } from "@playwright/test";
-import AxeBuilder from "@axe-core/playwright";
 import type { MetaCostUsageSnapshot } from "../../packages/core/src/meta-cost";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
@@ -75,7 +75,8 @@ test("cost usage preserves exact money, role boundaries, account changes and com
    await testInfo.attach(`cost-table-keyboard-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:"image/png"});
   }
   await expect(cost).toHaveJSProperty("open", true);
-  expect((await new AxeBuilder({page}).include("#main-content details[open]").analyze()).violations).toEqual([]);
+  const audit = await axeOnReady(page, "#main-content details[open]");
+  expect((await audit.analyze()).violations).toEqual([]);
   await testInfo.attach(`meta-cost-${locale}-${testInfo.project.name}`,{body:await cost.screenshot(),contentType:"image/png"});
 });
 

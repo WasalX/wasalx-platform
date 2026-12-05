@@ -131,6 +131,7 @@ export function registerWorkflowOutputJourneys(
     await media.locator("select[id$='-next']").selectOption("handoff");
     const picker = media.locator(savedMedia);
     const upload = media.getByLabel(t("bot.media.upload"));
+    await expect(upload).toBeEnabled();
     const invalid = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === path &&
