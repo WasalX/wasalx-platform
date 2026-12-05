@@ -29,6 +29,7 @@ import { ZammadGroupWorkspaceController } from "../services/control-api/dist/gro
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
 import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
 import { assertSignedReviewPaging } from "./support/signed-review-paging.fixture.mjs";
+import { assertSignedWorkspaceAccessPaging } from "./support/signed-workspace-access-paging.fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
@@ -230,6 +231,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
       (page, action) => waitForApplication(page, resources, action));
     await assertSignedReviewPaging(t, resources, portalOrigin, tenantA, connectionA);
+    await assertSignedWorkspaceAccessPaging(t, resources, portalOrigin, tenantB, "30000000-0000-4000-8000-000000000003");
     await assertWorkspacePaging(resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
@@ -2249,6 +2251,14 @@ class IdentityServer {
       return json(response, 200, {});
     }
 
+    if (this.membership && url.pathname === "/api/v1/wasalx/membership" && request.method === "POST") {
+      assert.equal(request.headers.authorization, "Token token=synthetic-zammad-catalog-token");
+      const envelope = await body(request);
+      const signed = `${request.headers["x-wasalx-timestamp"]}\n${envelope}`;
+      assert.equal(request.headers["x-wasalx-signature"],
+        createHmac("sha256", "synthetic-zammad-signing-fixture-value").update(signed).digest("hex"));
+      return json(response, 200, await this.membership(JSON.parse(envelope)));
+    }
     if (this.workspace && url.pathname === "/api/v1/wasalx/portal-workspace" && request.method === "POST") {
       assert.equal(request.headers.authorization, "Token token=synthetic-zammad-catalog-token");
       const envelope = await body(request);

@@ -24,8 +24,10 @@ import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fi
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
+import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
+import { registerSliceFourTabletJourneys } from "./slice-four-tablet.fixture";
 import { registerWorkflowOutputJourneys } from "./workflow-output.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
@@ -2077,6 +2079,12 @@ registerSliceOneJourneys("en", role, open, (page, path) =>
 registerConnectionRecoveryJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")));
 registerConnectionAccessJourneys("en", role, (page, path) => expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")));
 
+registerGroupInviteJourneys("en", role, open);
+
 registerSliceOneInboxJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
 registerSliceThreeAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
 registerSliceOneAdminAndAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
+
+registerSliceFourTabletJourneys("en", role, open, (page, path) =>
+  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+);

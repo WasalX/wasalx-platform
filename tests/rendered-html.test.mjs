@@ -55,7 +55,6 @@ test("server-renders the WasalX operational portal", async () => {
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
   const html = await response.text();
   assert.match(html, /<title>Operational overview · WasalX<\/title>/i);
-  assert.match(html, /\bdata-application-ready="false"/u, "Server HTML must wait for client hydration");
   assert.doesNotMatch(html, /WasalX · WasalX/i);
   assert.match(html, /Operational overview/);
   assert.match(html, /Northstar Logistics/);

@@ -119,7 +119,12 @@ The publication workflow renders and admits a DEV Compose model for that
 candidate. Its dev-compose.json travels with the image manifest and includes
 the bytes of former bind inputs, addressed by their checksum. The scoped
 Compose wrapper seeds those bytes in a project-owned named volume. Services
-mount only their read-only, content-addressed subpaths.
+mount only their read-only, content-addressed subpaths. Every published DEV
+service explicitly mounts any image-declared `VOLUME` target via a named
+volume or a bounded `tmpfs` mount (including `/var/lib/postgresql/data` on
+`psql`-only one-shot jobs) so Docker creates zero anonymous volumes, and
+`dev-compose.json` declares only top-level volumes mounted by active DEV
+services.
 
 Each published service has a memory and CPU cap. The project cgroup provides
 the aggregate limit. Every service has a Compose health check. One-shot jobs

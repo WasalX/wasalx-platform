@@ -1346,6 +1346,22 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         run.assert_called_once_with(["docker", "pull", reference], check=True, stdout=sys.stderr)
         self.assertEqual(output.getvalue().strip(), reference)
 
+    def test_postgres_integration_service_uses_the_mirrored_compose_pin(self):
+        full = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())
+        base = mirrors.load_compose((ROOT / mirrors.BASE_COMPOSE).read_bytes())
+        workflow = mirrors.load_compose((ROOT / ".github/workflows/ci.yml").read_bytes())
+        fixture = "portal-postgres"
+        self.assertEqual(full[mirrors.FIXTURES][fixture]["base-service"], "postgres")
+        _, upstream, reference, _ = next(
+            row for row in mirrors.fixture_inventory(full, base) if row[0] == fixture
+        )
+        self.assertEqual(upstream, "docker.io/library/postgres")
+        self.assertEqual(
+            workflow["jobs"]["integration"]["services"]["postgres"]["image"],
+            reference,
+            "Update the runner service image to match the active Compose mirror",
+        )
+
     def test_mirror_activation_accepts_unchanged_digests_from_configured_mirrors(self):
         candidate = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())
         base = copy.deepcopy(candidate)

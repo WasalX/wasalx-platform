@@ -40,6 +40,18 @@ may read. Pass a cursor as `member_cursor` or `invitation_cursor` to continue
 the corresponding list. A continuation only reads lists with a supplied cursor.
 A null cursor marks the end of that list. The `limit` applies per list.
 
+`GET /v1/team/workspace-access` (and `GET /api/team/workspace-access` in the
+portal) returns up to 100 member projections by default (`limit` 1 to 200),
+ordered by `user_id` ascending, with `next_cursor` in JSON when more exist.
+Pass that UUID as `cursor` on the same route to continue. Only the returned
+page is observed against the native workspace. `GET /v1/team/workspace-access/:userId/candidates`
+(and `GET /api/team/workspace-access?userId=...`) orders adoption candidates by
+numeric account ID ascending, returns up to 20 by default (`limit` 1 to 200),
+and sets `next_cursor` to the last returned numeric account ID when more exist.
+Invalid cursors or limits return HTTP 400. The Ticket workspace accounts panel
+and adoption review dialog provide Load more controls, and reloading rereads as
+many account pages as were shown.
+
 `GET /v1/reviews` returns up to 100 reviews by default, with open and queued
 reviews first. Pass the opaque `X-Next-Cursor` value and keep the same state
 filter on later requests. The cursor retains the boundary item's original
