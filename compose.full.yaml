@@ -171,7 +171,9 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    tmpfs: [/tmp]
+    tmpfs:
+      - /tmp
+      - /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=1m
 
   public-webhook-preflight:
     profiles: [full]
@@ -997,6 +999,12 @@ services:
       zammad-nginx: { condition: service_healthy }
     networks: [core]
     restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp
+      - /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=1m
 
   otel-collector:
     profiles: [full]
