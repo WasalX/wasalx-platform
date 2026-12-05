@@ -73,6 +73,7 @@ export function assertSandbox(model) {
       "external Compose resources are forbidden",
     );
   }
+  const mountedVolumes = new Set();
   for (const [name, service] of Object.entries(model.services)) {
     assert.match(service.image ?? "", digest, name + " needs a digest");
     assert.ok(
@@ -122,6 +123,7 @@ export function assertSandbox(model) {
       );
     for (const mount of service.volumes ?? []) {
       assert.ok(mount.type === "volume", name + " has an unapproved mount");
+      mountedVolumes.add(mount.source);
       if (mount.source === "dev-assets" && name !== "dev-assets") {
         assert.ok(
           mount.read_only &&
@@ -130,6 +132,12 @@ export function assertSandbox(model) {
         );
       }
     }
+  }
+  for (const name of Object.keys(model.volumes ?? {})) {
+    assert.ok(
+      mountedVolumes.has(name),
+      "unmounted top-level volume is forbidden: " + name,
+    );
   }
 }
 
@@ -413,8 +421,21 @@ export function render(model, { repository, catalog, smoke }) {
       },
     ],
   };
+  const mountedVolumes = new Set(
+    Object.values(services).flatMap((service) =>
+      (service.volumes ?? [])
+        .filter((mount) => mount.type === "volume")
+        .map((mount) => mount.source),
+    ),
+  );
   const result = {
-    volumes: { ...model.volumes, "dev-assets": {}, [smtpTrust]: {} },
+    volumes: Object.fromEntries(
+      Object.entries({
+        ...model.volumes,
+        "dev-assets": {},
+        [smtpTrust]: {},
+      }).filter(([name]) => mountedVolumes.has(name)),
+    ),
     networks: { ...model.networks, [smtpNetwork]: { internal: true } },
     services,
   };

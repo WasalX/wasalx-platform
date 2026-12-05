@@ -852,11 +852,15 @@ export async function getTeamAccess(): Promise<TeamAccessData> {
 
 export async function workspaceAccess(input: Record<string, unknown>) {
   const session = await currentPortalSession();
-  if (input.action === "status") return call<Row>(session, "/v1/team/workspace-access");
+  const query: ListQuery = {
+    cursor: typeof input.cursor === "string" ? input.cursor : undefined,
+    limit: typeof input.limit === "string" ? input.limit : undefined,
+  };
+  if (input.action === "status") return call<Row>(session, listPagePath("/v1/team/workspace-access", query));
   if (input.action === "enable") return call<Row>(session, "/v1/team/workspace-access/enable", { method: "POST", body: "{}" });
   if (typeof input.userId !== "string" || !/^[0-9a-f-]{36}$/iu.test(input.userId)) throw Object.assign(new Error("Select a team member"), { status: 400 });
   const target = `/v1/team/workspace-access/${encodeURIComponent(input.userId)}`;
-  if (input.action === "candidates") return call<Row>(session, `${target}/candidates`);
+  if (input.action === "candidates") return call<Row>(session, listPagePath(`${target}/candidates`, query));
   if (input.action === "reconcile") return call<Row>(session, `${target}/reconcile`, { method: "POST", body: JSON.stringify({ expectedRevision: input.expectedRevision, adoptUserId: input.adoptUserId, prerequisiteChange: input.prerequisiteChange }) });
   throw Object.assign(new Error("Workspace access action is invalid"), { status: 400 });
 }
