@@ -182,14 +182,16 @@ export class QuarantineController{
   @Requires("review:write")
   async reprocess(@Req()request:AuthenticatedRequest,@Param("id")id:string,@Headers("idempotency-key")key:string|undefined,@Body()body:ActionBody){
     validId(id);const idempotencyKey=validKey(key);const expectedVersion=validVersion(body.expectedVersion);
-    const ruleId=typeof body.ruleId==="string"&&UUID.test(body.ruleId)?body.ruleId:"";
+    const submittedRuleId=typeof body.ruleId==="string"&&UUID.test(body.ruleId)?body.ruleId:"";
     const reference=cleanReference(body.normalizedReference);
-    if(!ruleId)throw new BadRequestException("An active rule is required");
-    const requestHash=hashRequest({action:"REPROCESS",reviewId:id,expectedVersion,ruleId,reference});
+    if(!submittedRuleId)throw new BadRequestException("An active rule is required");
+    const digest=(reviewId:string,ruleId:string)=>hashRequest({action:"REPROCESS",reviewId,expectedVersion,ruleId,reference});
+    const legacyHash=digest(id,submittedRuleId);id=id.toLowerCase();const ruleId=submittedRuleId.toLowerCase();
+    const requestHash=digest(id,ruleId);
     const result=await this.database.withTenant(request.principal.tenantId,async client=>{
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`privacy:${request.principal.tenantId}`]);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`review:${request.principal.tenantId}:${idempotencyKey}`]);
-      const duplicate=await priorAction(client,request,id,idempotencyKey,requestHash,"REPROCESS");if(duplicate)return duplicate;
+      const duplicate=await priorAction(client,request,id,idempotencyKey,requestHash,legacyHash,"REPROCESS");if(duplicate)return duplicate;
       const review=(await client.query<ReviewRow>(`SELECT q.id,q.source_kind,q.reason_code,q.state,q.connection_id,q.group_binding_id,q.source_event_inbox_id,q.version,q.safe_summary,
           source.governing_client_routing_version_id
         FROM quarantine_records q
@@ -262,11 +264,13 @@ export class QuarantineController{
   }
 
   private async terminal(request:AuthenticatedRequest,id:string,key:string|undefined,body:ActionBody,action:"RESOLVE"|"DISCARD",state:"RESOLVED"|"DISCARDED",resolutionCode:string){
-    validId(id);const idempotencyKey=validKey(key);const expectedVersion=validVersion(body.expectedVersion);const requestHash=hashRequest({action,reviewId:id,expectedVersion,resolutionCode});
+    validId(id);const idempotencyKey=validKey(key);const expectedVersion=validVersion(body.expectedVersion);const digest=(reviewId:string)=>hashRequest({action,reviewId,expectedVersion,resolutionCode});
+    const legacyHash=digest(id);id=id.toLowerCase();
+    const requestHash=digest(id);
     return this.database.withTenant(request.principal.tenantId,async client=>{
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`privacy:${request.principal.tenantId}`]);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`review:${request.principal.tenantId}:${idempotencyKey}`]);
-      const duplicate=await priorAction(client,request,id,idempotencyKey,requestHash,action);if(duplicate)return duplicate;
+      const duplicate=await priorAction(client,request,id,idempotencyKey,requestHash,legacyHash,action);if(duplicate)return duplicate;
       const review=(await client.query<ReviewRow>(`SELECT id,source_kind,reason_code,state,connection_id,group_binding_id,
           group_action_execution_id,source_event_inbox_id,delivery_id,version,safe_summary
         FROM quarantine_records WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,[request.principal.tenantId,id])).rows[0];
@@ -397,7 +401,7 @@ export class QuarantineController{
   }
 }
 
-async function priorAction(client:PoolClient,request:AuthenticatedRequest,id:string,key:string,hash:string,action:string){const row=(await client.query<ActionRequestRow>(`SELECT quarantine_id,actor_id,request_sha256,action,result_state,result_version FROM quarantine_action_requests WHERE tenant_id=$1 AND idempotency_key=$2`,[request.principal.tenantId,key])).rows[0];if(!row)return null;if(row.quarantine_id!==id||row.actor_id!==request.principal.userId||row.request_sha256!==hash||row.action!==action)throw new BadRequestException("Idempotency key was already used for a different review action");return{id,state:row.result_state,version:row.result_version,duplicate:true}}
+async function priorAction(client:PoolClient,request:AuthenticatedRequest,id:string,key:string,hash:string,legacyHash:string,action:string){const row=(await client.query<ActionRequestRow>(`SELECT quarantine_id,actor_id,request_sha256,action,result_state,result_version FROM quarantine_action_requests WHERE tenant_id=$1 AND idempotency_key=$2`,[request.principal.tenantId,key])).rows[0];if(!row)return null;if(row.quarantine_id!==id||row.actor_id!==request.principal.userId||(row.request_sha256!==hash&&row.request_sha256!==legacyHash)||row.action!==action)throw new BadRequestException("Idempotency key was already used for a different review action");return{id,state:row.result_state,version:row.result_version,duplicate:true}}
 async function recordAction(client:PoolClient,request:AuthenticatedRequest,id:string,key:string,hash:string,action:string,state:string,version:number){await client.query(`INSERT INTO quarantine_action_requests (tenant_id,quarantine_id,actor_id,idempotency_key,request_sha256,action,result_state,result_version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,[request.principal.tenantId,id,request.principal.userId,key,hash,action,state,version])}
 function validId(value:string){if(!UUID.test(value))throw new BadRequestException("Review ID is invalid")}
 function validKey(value:string|undefined){if(!value||value.length<16||value.length>200||hasUnsafeControl(value))throw new BadRequestException("Idempotency-Key is required");return value}

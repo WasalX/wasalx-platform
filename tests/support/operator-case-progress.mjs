@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from "node:util";
+
 const steps = new Set([
   "Navigate to platform tenants",
   "Find tenant row",
@@ -32,6 +34,13 @@ const counts = new Set([
   "lateReviewButtons", "remainingPlanOptions", "pendingExpectedConsole", "unexpectedConsole", "matchedLostResponseConsole",
 ]);
 const metricPrefix = "wasalx-operator:";
+
+export function operatorAssertionMessage(message = "") {
+  // Keep the matcher signature without its arguments, values, locator or call log.
+  const matcher = /^(?:Error: )?(expect\((?:locator|received)\)(?:\.not)?\.to[A-Z][A-Za-z]{0,45})\(/u
+    .exec(stripVTControlCharacters(message))?.[1];
+  return matcher && `${matcher}() failed`;
+}
 
 export function operatorCaseProgress(test, result) {
   let lastCompletedStep;

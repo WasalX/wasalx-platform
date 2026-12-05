@@ -8,6 +8,10 @@ once. The no-query conversations response also includes the header when more
 rows exist. Continue with its cursor and a `limit` from 1 to 100 to receive
 the existing conversation page object.
 
+`GET /v1/bot-flows/routing/:versionId/qualifications` uses the same array and
+`X-Next-Cursor` format. Each qualification includes `integration_revision`
+as a JSON number.
+
 `GET /v1/session` discovers memberships for the verified bearer subject. Each
 response contains up to 100 workspaces and fits within 256 KiB. When
 `X-Next-Cursor` is present, pass it as `cursor` on the next request. Pages order
