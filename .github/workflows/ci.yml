@@ -185,6 +185,7 @@ jobs:
           needed=true
           if [[ -n "$BASE" ]] && git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
             compose.yaml compose.full.yaml .dockerignore infra/docker/Dockerfile.zammad infra/docker/full/zammad/ \
+            infra/docker/fetch-source-archive.sh infra/docker/full/keycloak/apk-add-with-retry.sh \
             public/fonts/ \
             zammad-addon.json zammad-package/ build/zammad/ release/installer-images.json \
             ':(glob)scripts/*zammad*' ':(glob)scripts/contracts/*mailbox*' scripts/contracts/meta-simulation-server.mjs \

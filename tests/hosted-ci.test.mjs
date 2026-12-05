@@ -14,6 +14,7 @@ import { isSelectionTest, planSelection } from "../scripts/ci-selection.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
 import { MAILBOX_FIXTURE_NODE_IMAGE } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
+import { zammadBuildConfig, zammadBuildFingerprint } from "../scripts/zammad-compat-image.mjs";
 import { reportTimingsWithQuarantine, validateQuarantine } from "../scripts/hosted-ci-timing-reporter.mjs";
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
 import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
@@ -3508,8 +3509,13 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   const { jobs: zammad } = parse(await read(".github/workflows/zammad-compatibility.yml"));
   assert(zammad.compatibility.steps.some(step => step.uses === imageAction && !step.with));
   const { runs: { steps: imageSteps } } = parse(await read(".github/actions/zammad-compat-image/action.yml"));
-  const restore = imageSteps.find(step => step.id === "layers");
-  assert.match(restore.with.key, /'public\/fonts\/\*\*'/u);
+  const cache = imageSteps.find(step => step.id === "layers");
+  assert.match(cache.with.key, /steps\.build-inputs\.outputs\.digest/u);
+  assert.match(cache.with.key, /fromJSON\(steps\.build-inputs\.outputs\.config\)\.dockerfile/u);
+  assert.doesNotMatch(cache.with.key, /compose\.full\.yaml/u);
+  assert(imageSteps.findIndex(step => step.id === "build-inputs") < imageSteps.indexOf(cache));
+  assert.match(cache.with.key, /'public\/fonts\/\*\*'/u);
+  assert.match(cache.with.key, /hashFiles\(.*'infra\/docker\/full\/keycloak\/apk-add-with-retry\.sh'/su);
   const save = imageSteps.find(step => step.uses?.startsWith("actions/cache/save@"));
   assert.match(save.if, /inputs\.seed == 'true'.*github\.event_name == 'schedule'.*refs\/heads\/main/u);
   const build = imageSteps.find(step => step.name === "Build the full-profile Zammad image");
@@ -3541,6 +3547,23 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   const lintIndex = seed.steps.findIndex(step => step.run === lint);
   assert(lintIndex >= 0);
   assert(lintIndex < seed.steps.indexOf(eslintSave));
+});
+
+test("Zammad build fingerprint tracks resolved image settings and ignores unrelated Compose edits", async () => {
+  const source = await read("compose.full.yaml");
+  const fingerprint = text => zammadBuildFingerprint(zammadBuildConfig(text));
+  const base = zammadBuildConfig(source);
+  assert.equal(base.dockerfile, "infra/docker/Dockerfile.zammad");
+  const unrelated = source.replace("mirror: ghcr.io/wasalx/minio", "mirror: ghcr.io/wasalx/fixture");
+  assert.notEqual(unrelated, source);
+  assert.equal(fingerprint(unrelated), fingerprint(source));
+  const stamped = source.replace("COMMIT_SHA: ${COMMIT_SHA:-unknown}", "COMMIT_SHA: fixture");
+  assert.notEqual(stamped, source);
+  assert.equal(fingerprint(stamped), fingerprint(source));
+  const image = source.replace(base.image, base.image + "-fixture");
+  assert.notEqual(fingerprint(image), fingerprint(source));
+  const build = source.replace(base.args.ZAMMAD_BASE_IMAGE, "example.invalid/zammad@sha256:" + "a".repeat(64));
+  assert.notEqual(fingerprint(build), fingerprint(source));
 });
 
 test("CI restores pnpm caches and builds cleanly in the merge queue", async t => {
@@ -4174,6 +4197,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
       "tests/rendered-html.test.mjs", "tests/app-first-load-js-budget.json", "tests/installer-preimage.test.mjs"].join(" ")],
     ["zammad", [
       "compose.yaml", "compose.full.yaml", ".dockerignore", "infra/docker/Dockerfile.zammad", "infra/docker/full/zammad/",
+      "infra/docker/fetch-source-archive.sh", "infra/docker/full/keycloak/apk-add-with-retry.sh",
       "public/fonts/",
       "zammad-addon.json", "zammad-package/", "build/zammad/", "release/installer-images.json",
       ":(glob)scripts/*zammad*", ":(glob)scripts/contracts/*mailbox*", "scripts/contracts/meta-simulation-server.mjs",
@@ -4345,6 +4369,8 @@ test("Zammad compatibility selects changes to outbound dependencies and service 
     ["lib/i18n/messages/ar/cases.ts", true],
     ["public/fonts/NotoSansArabic-Variable.woff2", true],
     ["public/fonts/NotoSansArabic-OFL.txt", true],
+    ["infra/docker/fetch-source-archive.sh", true],
+    ["infra/docker/full/keycloak/apk-add-with-retry.sh", true],
     ["tests/simulation-portal-reply-browser.test.mjs", true],
     ["tests/zammad-sidebar-component-harness.test.mjs", true],
     [".github/actions/zammad-compat-image/action.yml", true],
@@ -4507,8 +4533,9 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   const manifest = JSON.parse(await read("infra/docker/full/zammad/typecheck-upstream.json"));
   const dockerfile = (await read("infra/docker/Dockerfile.zammad")).replaceAll("\r\n", "\n");
   assert.match(manifest.revision, /^[a-f0-9]{40}$/u);
-  assert(dockerfile.includes("FROM scratch AS typecheck-source\nADD https://github.com/zammad/zammad.git#"
-    + manifest.revision + ":app/frontend /app/frontend/"));
+  assert(dockerfile.includes("FROM archive-tools AS typecheck-source\n"
+    + "RUN sh /usr/local/bin/fetch-source-archive zammad/zammad " + manifest.revision));
+  assert.match(dockerfile, /[a-f0-9]{64} \/source\/app\/frontend app\/frontend/u);
   assert.match(dockerfile, /^FROM \$\{ZAMMAD_BASE_IMAGE\} AS zammad-base$/mu);
   assert.match(dockerfile, /^COPY --from=zammad-base \/opt\/zammad\/package\.json \/tmp\/zammad-package\.json$/mu);
   assert.match(dockerfile, /^COPY --chown=1000:1000 --from=node-toolchain \/usr\/local\/share\/corepack \/usr\/local\/share\/corepack$/mu);
@@ -4566,7 +4593,7 @@ pnpm() {
   }
   assert.match(dockerfile, /^FROM zammad-base AS package-source$/mu);
   const typecheck = dockerfile.split(/^RUN /mu).find(run => run.includes("pnpm lint:ts"));
-  assert(dockerfile.includes("COPY --chown=1000:1000 --from=typecheck-source / /tmp/typecheck-upstream/"));
+  assert(dockerfile.includes("COPY --chown=1000:1000 --from=typecheck-source /source/ /tmp/typecheck-upstream/"));
   assert.match(typecheck, /prepare-zammad-typecheck\.mjs restore \/opt\/zammad \/tmp\/typecheck-upstream\.json \/tmp\/typecheck-upstream [\s\S]+rm -rf \/tmp\/typecheck-upstream[\s\S]+pnpm lint:ts[\s\S]+prepare-zammad-typecheck\.mjs remove/u);
 });
 
@@ -4857,6 +4884,11 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   }
   for (const file of ["AGENTS.md", "DELIVERY.md"]) assert((await read(file)).includes("(" + path + ")"), file);
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
+});
+
+test("the Zammad compatibility image helper requires critical-path review", async () => {
+  const { classes } = JSON.parse(await read(".github/critical-paths.json"));
+  assert(classes["repo-settings-branch-protection-and-release-gates"].includes("scripts/zammad-compat-image.mjs"));
 });
 
 test("host review covers production and outside access while DEV credentials stay critical", async () => {
