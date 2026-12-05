@@ -200,7 +200,13 @@ async function flushMicrotasks() {
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-async function mountWorkspaceAccess(fetchImpl: (input: string, init?: RequestInit) => Promise<Response>) {
+async function mountWorkspaceAccess(
+  fetchImpl: (input: string, init?: RequestInit) => Promise<Response>,
+  observationHooks?: {
+    beginNativeObservationRead?: () => number;
+    completeNativeObservationRead?: (request: number, members: unknown[] | null) => void;
+  },
+) {
   const source = await readFile(new URL("../app/WorkspaceAccess.tsx", import.meta.url), "utf8");
   const ast = ts.createSourceFile("WorkspaceAccess.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const declarations = ast.statements.filter(node => !ts.isImportDeclaration(node) && !ts.isExpressionStatement(node));
@@ -255,7 +261,8 @@ async function mountWorkspaceAccess(fetchImpl: (input: string, init?: RequestIni
       { user_id: "20000000-0000-4000-8000-00000000000b", display_name: "Member B", email: "member-b@example.test" },
     ],
     owner: true, mutationHeaders: {}, nativeObservations: {}, nativeObservationUnavailable: false,
-    beginNativeObservationRead: () => 1, completeNativeObservationRead: () => {},
+    beginNativeObservationRead: observationHooks?.beginNativeObservationRead ?? (() => 1),
+    completeNativeObservationRead: observationHooks?.completeNativeObservationRead ?? (() => {}),
   };
   const render = () => {
     stateIndex = 0; refIndex = 0; callbackIndex = 0; effectIndex = 0; pendingEffects.length = 0;
@@ -400,5 +407,84 @@ test("WorkspaceAccess fences candidate pagination across member switches, disabl
   second.unmount();
   assert.equal(reviewSignal?.aborted, true);
   reviewDeferred.resolve(jsonResponse({ candidates: [{ id: "1", name: "Account A1", email: "a1@example.test", active: true }], next_cursor: null }));
+  await flushMicrotasks();
+});
+
+test("WorkspaceAccess overlapping reloads keep the earlier request un-aborted, fence its late response, and abort on unmount", async () => {
+  const memberAId = "10000000-0000-4000-8000-00000000000a";
+  const reload1 = deferred<Response>();
+  const reload3 = deferred<Response>();
+  let reload1Signal: AbortSignal | undefined;
+  let reload3Signal: AbortSignal | undefined;
+  let listCalls = 0;
+  let nextObservationRequest = 0;
+  const observations: Array<{ request: number; states: Array<string | undefined> }> = [];
+
+  const harness = await mountWorkspaceAccess(
+    async (url, init) => {
+      assert.equal(new URL(url, "https://portal.example.test").pathname, "/api/team/workspace-access");
+      listCalls += 1;
+      if (listCalls === 1) {
+        return jsonResponse({
+          enabled: true, next_cursor: null,
+          members: [{ user_id: memberAId, revision: 7, applied_revision: 7, native_user_id: "21", sync_state: "READY", member_state: "ACTIVE", nativeObservation: { state: "VERIFIED", revision: 7, nativeUserId: "21" } }],
+        });
+      }
+      if (listCalls === 2) {
+        reload1Signal = init?.signal ?? undefined;
+        return reload1.promise;
+      }
+      if (listCalls === 3) {
+        return jsonResponse({
+          enabled: true, next_cursor: null,
+          members: [{ user_id: memberAId, revision: 7, applied_revision: 7, native_user_id: "21", sync_state: "CONFLICT", member_state: "ACTIVE", nativeObservation: { state: "DRIFT", revision: 7, nativeUserId: "21" } }],
+        });
+      }
+      if (listCalls === 4) {
+        reload3Signal = init?.signal ?? undefined;
+        return reload3.promise;
+      }
+      throw new Error(`Unexpected workspace-access request #${listCalls}`);
+    },
+    {
+      beginNativeObservationRead: () => { nextObservationRequest += 1; return nextObservationRequest; },
+      completeNativeObservationRead: (request, members) => {
+        const rows = (members ?? []) as Array<{ nativeObservation?: { state?: string } }>;
+        observations.push({ request, states: rows.map(row => row.nativeObservation?.state) });
+      },
+    },
+  );
+
+  harness.render(); harness.flushTimers(); await flushMicrotasks();
+  let tree = harness.render();
+  const reloadButton = () => findElements(tree, el => el.type === "button" && textContent(el) === "tenant.team.actions.reload")[0]!;
+  assert.ok(textContent(tree).includes("tenant.workspaceAccess.state.READY"));
+  assert.deepEqual(observations.map(entry => entry.states), [["VERIFIED"]]);
+
+  // Start an in-flight reload, then supersede it with a newer reload.
+  (reloadButton().props.onClick as () => void)();
+  assert.equal(reload1Signal?.aborted, false);
+  (reloadButton().props.onClick as () => void)();
+  await flushMicrotasks(); tree = harness.render();
+
+  assert.equal(reload1Signal?.aborted, false, "Overlapping reload does not abort the earlier reload before its late response settles");
+  assert.ok(textContent(tree).includes("tenant.workspaceAccess.state.CONFLICT"));
+  assert.deepEqual(observations.map(entry => entry.states), [["VERIFIED"], ["DRIFT"]]);
+
+  // Releasing the earlier reload must not overwrite the newer state or observation.
+  reload1.resolve(jsonResponse({
+    enabled: true, next_cursor: null,
+    members: [{ user_id: memberAId, revision: 7, applied_revision: 7, native_user_id: "21", sync_state: "READY", member_state: "ACTIVE", nativeObservation: { state: "VERIFIED", revision: 7, nativeUserId: "21" } }],
+  }));
+  await flushMicrotasks(); tree = harness.render();
+  assert.ok(textContent(tree).includes("tenant.workspaceAccess.state.CONFLICT"));
+  assert.deepEqual(observations.map(entry => entry.states), [["VERIFIED"], ["DRIFT"]]);
+
+  // Unmount still aborts an in-flight manual reload and ignores its late settlement.
+  (reloadButton().props.onClick as () => void)();
+  assert.equal(reload3Signal?.aborted, false);
+  harness.unmount();
+  assert.equal(reload3Signal?.aborted, true, "Unmount aborts in-flight manual reloads");
+  reload3.resolve(jsonResponse({ enabled: true, next_cursor: null, members: [] }));
   await flushMicrotasks();
 });

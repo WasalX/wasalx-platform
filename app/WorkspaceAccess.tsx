@@ -67,15 +67,19 @@ export function WorkspaceAccess({ members, owner, mutationHeaders, nativeObserva
   const [prerequisite, setPrerequisite] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
   const fence = useRef(createLatestRequestFence());
-  const listController = useRef<AbortController | null>(null);
+  const listControllers = useRef<Set<AbortController>>(new Set());
+  const loadMoreController = useRef<AbortController | null>(null);
   const depth = useRef(1);
   const candidateFence = useRef(createLatestRequestFence());
   const candidateController = useRef<AbortController | null>(null);
   const selectedUserIdRef = useRef<string | null>(null);
   const abortListReads = useCallback(() => {
     fence.current.invalidate();
-    listController.current?.abort();
-    listController.current = null;
+    const controllers = [...listControllers.current];
+    listControllers.current.clear();
+    for (const controller of controllers) controller.abort();
+    loadMoreController.current?.abort();
+    loadMoreController.current = null;
   }, []);
   const invalidateCandidateReads = useCallback(() => {
     candidateFence.current.invalidate();
@@ -86,9 +90,10 @@ export function WorkspaceAccess({ members, owner, mutationHeaders, nativeObserva
     !signal.aborted && candidateFence.current.isCurrent(request) && selectedUserIdRef.current === userId;
   const load = useCallback(async (signal?: AbortSignal) => {
     if (signal?.aborted) return null;
-    listController.current?.abort();
+    loadMoreController.current?.abort();
+    loadMoreController.current = null;
     const controller = new AbortController();
-    listController.current = controller;
+    listControllers.current.add(controller);
     const onAbort = () => controller.abort();
     signal?.addEventListener("abort", onAbort, { once: true });
     const request = fence.current.begin();
@@ -97,12 +102,14 @@ export function WorkspaceAccess({ members, owner, mutationHeaders, nativeObserva
     setMoreError(null);
     try {
       let page = await fetchWorkspaceAccessPage(null, controller.signal);
+      if (controller.signal.aborted || !fence.current.isCurrent(request)) return null;
       const rows = new Map(page.members.map(member => [member.user_id, member]));
       const seen = new Set<string>();
       for (let shown = 1; shown < depth.current && page.enabled && page.next_cursor; shown += 1) {
         if (seen.has(page.next_cursor)) throw new Error();
         seen.add(page.next_cursor);
         page = await fetchWorkspaceAccessPage(page.next_cursor, controller.signal);
+        if (controller.signal.aborted || !fence.current.isCurrent(request)) return null;
         for (const member of page.members) rows.set(member.user_id, member);
       }
       const next: State = { ...page, members: [...rows.values()] };
@@ -110,16 +117,16 @@ export function WorkspaceAccess({ members, owner, mutationHeaders, nativeObserva
     } catch { if (!controller.signal.aborted && fence.current.isCurrent(request)) { setError(true); completeNativeObservationRead(observationRequest, null); } }
     finally {
       signal?.removeEventListener("abort", onAbort);
-      if (listController.current === controller) listController.current = null;
+      listControllers.current.delete(controller);
     }
     return null;
   }, [beginNativeObservationRead, completeNativeObservationRead]);
   const loadMoreMembers = async () => {
     const nextCursor = state?.next_cursor ?? null;
     if (!nextCursor || loadingMore || busy) return;
-    listController.current?.abort();
+    loadMoreController.current?.abort();
     const controller = new AbortController();
-    listController.current = controller;
+    loadMoreController.current = controller;
     const request = fence.current.begin();
     const observationRequest = beginNativeObservationRead();
     setLoadingMore(true);
@@ -136,7 +143,7 @@ export function WorkspaceAccess({ members, owner, mutationHeaders, nativeObserva
     } catch {
       if (!controller.signal.aborted && fence.current.isCurrent(request)) setMoreError(t("tenant.workspaceAccess.error"));
     } finally {
-      if (listController.current === controller) listController.current = null;
+      if (loadMoreController.current === controller) loadMoreController.current = null;
       if (!controller.signal.aborted && fence.current.isCurrent(request)) setLoadingMore(false);
     }
   };
