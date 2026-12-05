@@ -266,7 +266,11 @@ test("the exact-image gate proves rollback and every compiled Zammad extension s
   const gate = await readFile(path.join(workspace, "tests/zammad-image-browser-compat.test.mjs"), "utf8");
   assert.match(gate, /await installPackage\("Install the browser fixture's predecessor add-on", "zammad-package-predecessor"\);/u);
   assert.match(gate, /await installPackage\("Install WasalX 0\.5\.90", \.\.\.runtimeArgs\(previousService, upgradeDatabase\)\);/u);
-  assert.match(gate, /if \(compatibilityPart !== "browser"\) \{\s*await rehearseZammadDatabaseUpgrade\(runStep, runRuntimeStep, installPackage\);\s*\}/u);
+  assert.match(
+    gate,
+    /if \(compatibilityPart === "all" \|\| compatibilityPart === "upgrade"\) \{\s*await rehearseZammadDatabaseUpgrade\(runStep, runRuntimeStep, installPackage\);\s*if \(compatibilityPart === "upgrade"\) return;\s*\}\s*await runRuntimeStep\("Initialize the browser fixture schema",/u,
+    "The upgrade shard must finish the rehearsal before returning, and all-mode must continue to the browser fixture",
+  );
   assert.match(gate, /if \(compatibilityPart === "native"\) \{\s*await runNativeChecks\([^\n]+\);\s*return;\s*\}[\s\S]*?chromium\.launch/u);
   assert.match(gate, /const installPackage = \(step, \.\.\.args\) => runRuntimeStep\(step, 120_000, \.\.\.args, "wasalx-package-install"\);/u);
   assert.doesNotMatch(gate, /(?:docker|runStep)\([^\n]*"run", "--rm"/u);

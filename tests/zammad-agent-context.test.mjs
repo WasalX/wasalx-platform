@@ -1254,16 +1254,22 @@ test("Zammad retry is instance-scoped, audited, and idempotent", async () => {
     idempotency_key: "retry:42:9:delivery:request",
   };
   assert.deepEqual(await controller.retry(authorization, body), { id: deliveryId, state: "QUEUED", duplicate: false });
-  for (const otherInput of [differentId, deliveryId]) {
-    await assert.rejects(
-      () => controller.retry(authorization, { ...body, delivery_id: otherInput }),
-      { message: "Idempotency key was already used for a different Zammad retry", status: 400 },
-    );
+  for (const replayInput of [deliveryId, deliveryId.toUpperCase()]) {
+    assert.deepEqual(await controller.retry(authorization, { ...body, delivery_id: replayInput }), { id: deliveryId, state: "QUEUED", duplicate: true });
   }
-  for (const storedId of [deliveryId, submittedId]) {
+  await assert.rejects(
+    () => controller.retry(authorization, { ...body, delivery_id: differentId }),
+    { message: "Idempotency key was already used for a different Zammad retry", status: 400 },
+  );
+  for (const storedId of [deliveryId, deliveryId.toUpperCase(), submittedId]) {
     audit[0].target_id = storedId;
-    assert.deepEqual(await controller.retry(authorization, body), { id: submittedId, state: "QUEUED", duplicate: true });
+    assert.deepEqual(await controller.retry(authorization, body), { id: deliveryId, state: "QUEUED", duplicate: true });
   }
+  audit[0].new_value.request_sha256 = createHash("sha256").update(JSON.stringify({
+    ticketId: "42", articleId: "9", actorId: "77", deliveryId: submittedId,
+    idempotencyKey: body.idempotency_key, confirmOutcomeUnknown: false,
+  })).digest("hex");
+  assert.deepEqual(await controller.retry(authorization, body), { id: deliveryId, state: "QUEUED", duplicate: true });
   assert.deepEqual(wakes, [tenantA]);
   assert.equal(audit.length, 1);
 

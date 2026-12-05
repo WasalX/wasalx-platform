@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { join } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { assertSignedPrivacyPaging, assertSignedSliceFiveJourneys, tenantId, tenantName, withSignedPlatformFixture } from "./support/signed-platform-fixture.mjs";
-import { operatorCaseProgress } from "./support/operator-case-progress.mjs";
+import { operatorAssertionMessage, operatorCaseProgress } from "./support/operator-case-progress.mjs";
 
 const expected = new Map([
   ["meta-cost-operator.spec.ts", 5],
@@ -18,6 +19,8 @@ const expected = new Map([
 ]);
 const projects = ["desktop", "mobile-390"];
 const workerKey = "fixture-operations-worker";
+const run = promisify(execFile);
+const sanitizer = fileURLToPath(new URL("./helpers/public-browser-trace.py", import.meta.url));
 
 async function verifyWorkerModeReplay(request, portalOrigin, csrfToken, admin) {
   const replayWorker = "fixture-replay-worker";
@@ -71,13 +74,41 @@ async function verifyWorkerModeReplay(request, portalOrigin, csrfToken, admin) {
   await admin.query("DELETE FROM waha_workers WHERE worker_key = $1", [replayWorker]);
 }
 
+async function retainFailureAttachments(attachments, results, output, scratch, caseName) {
+  for (const attachment of attachments ?? []) {
+    const filename = attachment.path && basename(attachment.path);
+    const screenshot = attachment.name === "screenshot" && attachment.contentType === "image/png" && /^test-failed-\d+\.png$/u.test(filename ?? "");
+    const trace = attachment.name === "trace" && attachment.contentType === "application/zip" && filename === "trace.zip";
+    if (!screenshot && !trace) continue;
+    try {
+      const source = await realpath(attachment.path);
+      const child = relative(await realpath(results), source);
+      assert(child && !isAbsolute(child) && child.split(sep)[0] !== "..", "Failure attachment must be in the Playwright results directory");
+      await mkdir(output, { recursive: true });
+      const target = join(output, `${caseName}-${filename}`);
+      if (screenshot) {
+        await copyFile(source, target);
+      } else {
+        const sanitized = join(scratch, "sanitized.zip");
+        await run("python3", ["-I", "-B", sanitizer, source, sanitized]);
+        await copyFile(sanitized, target);
+      }
+    } catch {
+      console.error(`Unable to retain the ${attachment.name} for operator case ${caseName}`);
+    }
+  }
+}
+
 async function runRegisteredCases(locale, env, scratch) {
+  const results = join(scratch, "results");
+  const failureOutput = env.WASALX_E2E_OPERATOR_FAILURE_DIR;
   const args = [
     "node_modules/@playwright/test/cli.js", "test", "--config", "playwright.application.config.ts",
-    "--reporter=json", "--output", env.WASALX_E2E_OPERATOR_RESULTS ?? join(scratch, "results"),
+    "--reporter=json", "--output", results,
   ];
+  if (!failureOutput) args.push("--trace", "off");
   for (const project of projects) args.push("--project", project);
-  const execution = await promisify(execFile)(process.execPath, args, {
+  const execution = await run(process.execPath, args, {
     env, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
   }).catch(error => error);
   const report = JSON.parse(execution.stdout);
@@ -108,7 +139,12 @@ async function runRegisteredCases(locale, env, scratch) {
       const stackLine = /\/tests\/e2e\/[a-z0-9-]+\.spec\.ts:(\d+):\d+/u.exec(first?.error?.stack ?? "")?.[1];
       const line = first?.error?.location?.line ?? (stackLine ? Number(stackLine) : undefined);
       console.log(JSON.stringify({ locale, case: key, specLine: spec.line, assertionLine: line,
-        status, action, durationMs: first?.duration, ...operatorCaseProgress(test, first) }));
+        status, action, assertion: operatorAssertionMessage(message), durationMs: first?.duration, ...operatorCaseProgress(test, first) }));
+      if (failureOutput && (status === "failed" || status === "timedOut") &&
+          expected.has(spec.file) && projects.includes(test.projectName) && Number.isSafeInteger(spec.line)) {
+        const caseName = `${spec.file.slice(0, -".spec.ts".length)}-${test.projectName}-${spec.line}`;
+        await retainFailureAttachments(first.attachments, results, failureOutput, scratch, caseName);
+      }
     }
   }
   console.log(JSON.stringify({ locale, expected: expectedCount, executed, passed }));

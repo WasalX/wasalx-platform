@@ -24,6 +24,25 @@ test("routing catalog uses bounded keyset summaries and loads definitions by ten
   await assert.rejects(()=>service.routingCatalog({...principal,tenantId:"20000000-0000-4000-8000-000000000002"},{limit:"2",cursor:page.next_cursor}),/Catalog cursor is invalid/);
 });
 
+test("routing qualifications serialize the integration revision as a number", async () => {
+  const versionId = "52000000-0000-4000-8000-000000000001";
+  const qualification = {
+    qualification_id: "53000000-0000-4000-8000-000000000001",
+    source_id: "directory",
+    integration_id: "87000000-0000-4000-8000-000000000001",
+    integration_revision: "7",
+  };
+  const service = new BotFlowsService({
+    rows: async (_tenant, sql) =>
+      sql.includes("FROM client_routing_source_qualifications qualification")
+        ? [qualification]
+        : [{ available: true }],
+  });
+
+  const page = await service.listRoutingQualifications(principal, versionId);
+  assert.equal(page.items[0].integration_revision, 7);
+});
+
 test("creates and idempotently replays an immutable routing version",async()=>{
   let operation;let audits=0;
   const client={query:async(sql,values=[])=>{
@@ -54,7 +73,7 @@ test("pins one body-free email decision and replays the same Zammad route",async
   const emailDefinition={...definition,clients:[{...definition.clients[0],ownerId:"8",matchers:[
     {kind:"DOMAIN",sourceId:"manual",value:"acme.example"},
     {kind:"EMAIL",sourceId:"manual",value:"vip@acme.example"},
-  ]}]};const instanceId="11000000-0000-4000-8000-000000000001";const routeId="51000000-0000-4000-8000-000000000001";let pinned=null;let receipt=null;let audits=0;const client={query:async(sql,values=[])=>{
+  ]}]};const instanceId="11000000-0000-4000-8000-000000000001";const routeId="51000000-0000-4000-8000-0000000000ab";let pinned=null;let receipt=null;let audits=0;const client={query:async(sql,values=[])=>{
     if(sql.includes("pg_advisory_xact_lock"))return{rows:[]};
     if(sql.includes("FROM zammad_email_routes pinned"))return{rows:pinned?[pinned]:[]};
     if(sql.includes("FROM client_routing_versions"))return{rows:[{id:"52000000-0000-4000-8000-000000000001",definition:emailDefinition}]};
@@ -73,9 +92,16 @@ test("pins one body-free email decision and replays the same Zammad route",async
   await assert.rejects(()=>controller.emailRouting("Bearer service",{...body,article_id:10}),/different native-email provenance/);
   await assert.rejects(()=>controller.emailRouting("Bearer service",{...body,entry_group_id:7}),/different native-email provenance/);
   const acknowledgement={tenant_id:tenantId,instance_id:instanceId,route_id:routeId,ticket_id:42,article_id:9,idempotency_key:`wasalx-routing-ack:${routeId}`,application_status:"APPLIED",observed_group_id:2,observed_owner_id:8};
-  const applied=await controller.emailRoutingAcknowledgement("Bearer service",acknowledgement);const appliedReplay=await controller.emailRoutingAcknowledgement("Bearer service",acknowledgement);
+  const applied=await controller.emailRoutingAcknowledgement("Bearer service",acknowledgement);const appliedReplay=await controller.emailRoutingAcknowledgement("Bearer service",{...acknowledgement,route_id:routeId.toUpperCase()});
   assert.equal(applied.application_status,"APPLIED");assert.equal(applied.duplicate,false);assert.equal(appliedReplay.duplicate,true);
   await assert.rejects(()=>controller.emailRoutingAcknowledgement("Bearer service",{...acknowledgement,application_status:"MANUAL_OVERRIDE"}),/conflicts with an existing receipt/);
+  const mixedRouteId=routeId.replace("ab","aB");
+  receipt.request_sha256=createHash("sha256").update(JSON.stringify([
+    tenantId,instanceId,mixedRouteId,"42","9",acknowledgement.idempotency_key,"APPLIED","2","8",
+  ])).digest("hex");
+  assert.deepEqual(await controller.emailRoutingAcknowledgement("Bearer service",{...acknowledgement,route_id:mixedRouteId}),{
+    ...applied,route_id:routeId,duplicate:true,
+  });
   assert.equal(audits,2);
 });
 

@@ -604,7 +604,7 @@ export class BotFlowsService {
     const cursor = listCursor(query.cursor);
     const exists=(await this.database.rows<{available:boolean}>(principal.tenantId,"SELECT true AS available FROM client_routing_versions WHERE tenant_id=$1 AND id=$2",[principal.tenantId,versionId]))[0];
     if(!exists)throw new NotFoundException("Client routing version was not found");
-    const rows = await this.database.rows<{ qualification_id: string }>(principal.tenantId,`SELECT qualification.id AS qualification_id,qualification.source_id,
+    const rows = await this.database.rows<{ qualification_id: string; integration_revision: string | number }>(principal.tenantId,`SELECT qualification.id AS qualification_id,qualification.source_id,
         qualification.integration_id,qualification.integration_revision,job.id AS job_id,job.state,job.attempts,job.safe_error,job.updated_at
       FROM client_routing_source_qualifications qualification JOIN LATERAL (
         SELECT item.id,item.state,item.attempts,item.safe_error,item.updated_at FROM client_routing_sync_jobs item
@@ -615,7 +615,8 @@ export class BotFlowsService {
           SELECT created_at,id FROM client_routing_source_qualifications WHERE tenant_id=$1 AND routing_version_id=$2 AND id=$3
         ))
       ORDER BY qualification.created_at DESC,qualification.id DESC LIMIT $4`, [principal.tenantId, versionId, cursor, limit + 1]);
-    return takeListPage(rows, limit, row => row.qualification_id);
+    const page = takeListPage(rows, limit, row => row.qualification_id);
+    return {...page,items:page.items.map(row=>({...row,integration_revision:Number(row.integration_revision)}))};
   }
 
   async qualifyRoutingSource(principal:Principal,versionIdValue:string,sourceId:string,idempotencyKey:string,requestId:string,body:unknown){

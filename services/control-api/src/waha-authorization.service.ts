@@ -344,15 +344,19 @@ export class WahaAuthorizationService {
     replayValue?: T,
   ): Promise<T & { duplicate?: true }> {
     const idempotencyKey = requireIdempotencyKey(rawIdempotencyKey);
-    const requestSha256 = createHash("sha256")
+    const digest = (connectionId: string) => createHash("sha256")
       .update(canonicalJson({ connectionId, step, input }))
       .digest("hex");
+    const canonicalConnectionId = connectionId.toLowerCase();
+    const requestSha256 = digest(canonicalConnectionId);
+    const legacySha256 = canonicalConnectionId === connectionId ? undefined : digest(connectionId);
+    connectionId = canonicalConnectionId;
     const tenantId = request.principal.tenantId;
     const reservation = await this.database.withTenant(tenantId, async (client) => {
       await markExpiredReservationUnknown(client, tenantId, idempotencyKey);
       const existing = await selectAuthAction(client, tenantId, idempotencyKey);
       if (existing) {
-        assertReplay(existing, connectionId, step, requestSha256);
+        assertReplay(existing, connectionId, step, requestSha256, legacySha256);
         return { kind: "replay", action: existing } as Reservation;
       }
       const context = await selectAuthorizationContext(
@@ -375,7 +379,7 @@ export class WahaAuthorizationService {
       if (!action) {
         const raced = await selectAuthAction(client, tenantId, idempotencyKey);
         if (!raced) throw new Error("Authorization idempotency race was not resolved");
-        assertReplay(raced, connectionId, step, requestSha256);
+        assertReplay(raced, connectionId, step, requestSha256, legacySha256);
         return { kind: "replay", action: raced } as Reservation;
       }
       return { kind: "reserved", action, context } as Reservation;
@@ -776,11 +780,12 @@ function assertReplay(
   connectionId: string,
   step: MutatingAuthorizationStep,
   requestSha256: string,
+  legacySha256?: string,
 ) {
   if (
     action.connection_id !== connectionId ||
     action.action_type !== step ||
-    action.request_sha256 !== requestSha256
+    (action.request_sha256 !== requestSha256 && action.request_sha256 !== legacySha256)
   ) {
     throw new ConflictException(
       "Idempotency-Key was already used for a different authorization request.",
