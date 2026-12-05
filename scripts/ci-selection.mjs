@@ -55,8 +55,6 @@ const runners = {
     "playwright.application.config.ts",
     "scripts/run-application-e2e.mjs",
     "tests/hosted-platform-operator.mjs",
-    // The platform operator job runs this on failure.
-    "tests/helpers/public-browser-trace.py",
   ],
   "keycloak-identity": [
     "playwright.identity.config.ts",
@@ -261,6 +259,12 @@ function dependencyGraph(tracked, cwd) {
       }
     }
     const imports = sourceImports(contents);
+    // Node resolves literal --import arguments from the child process's cwd.
+    const preloads = new Set();
+    for (const [, reference] of contents.matchAll(
+      /["']--import(?:["']\s*,\s*["']|=)(\.\/[\w./-]+)["']/gu,
+    ))
+      preloads.add(reference);
     const commands = new Set();
     if (runner) {
       // Runner fixtures can start workspace executables through nested helpers.
@@ -334,7 +338,8 @@ function dependencyGraph(tracked, cwd) {
       if (!token.includes("/") && !token.includes(".")) continue;
       const local = posix.join(posix.dirname(file), token);
       const path =
-        token.startsWith("@/") || (workflow && token.startsWith("./"))
+        token.startsWith("@/") ||
+        (token.startsWith("./") && (workflow || preloads.has(token)))
           ? token.slice(2)
           : token;
       if (runner && !dockerfile && token.endsWith("/")) {
