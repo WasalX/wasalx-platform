@@ -25,6 +25,8 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 
 ## Checks
 
+- The [quarterly restore workflow](.github/workflows/control-plane-restore.yml) rehearses control-plane PostgreSQL recovery on a disposable runner. The [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md#rehearse-recovery) covers the separate object-backed host rehearsal.
+
 - Each push to main starts the [Tier 2 fast guard](.github/workflows/main-fast.yml). It builds the portal and tests its HTTP rendering and security headers while the service build and TypeScript checks run in parallel. The target is two to four minutes. The main CI gate verifies image publication.
 
 - The scheduled main Test coverage job publishes two job summaries and artifacts: a [static UI screen map](scripts/ui-coverage.mjs) and Node.js V8 line and branch coverage for the existing unit suite. The UI denominator is tracked app page routes. The map counts attributable Playwright visits by role and viewport, with no control or manual-walk inventory. Unit coverage measures loaded files under `app/` and `services/`, including service JavaScript compiled for the tests. The job is independent of publication and the merge gate. Its initial timeout uses the sum of the two full-unit shard p95s plus the usual margin until the job has its own timing sample.
@@ -109,6 +111,7 @@ Each row gives a job's destination in the [three-tier migration](https://github.
 | Branch image | `manifest` | 2 | Records the published image digests for promotion. |
 | [ClamAV runtime](.github/workflows/clamav-runtime.yml) | `clamav-runtime` | 3 | Rehearses scanner startup and refresh against a disposable mirror. |
 | [CodeQL](.github/workflows/codeql.yml) | `analyze` | 3 | Scans Actions, Java/Kotlin, JavaScript/TypeScript, Python and Ruby. |
+| [Control-plane restore](.github/workflows/control-plane-restore.yml) | `rehearse` | 3 | Restores a synthetic archive with the full control API schema. |
 | [Deploy](.github/workflows/deploy.yml) | `record` | 3 | Records the promotion gate and deploy evidence. |
 | Deploy | `record-dev-receipt` | 3 | Binds the DEV receipt to its deployed revision and image digests. |
 | [Main image aliases](.github/workflows/main-image-aliases.yml) | `aliases` | 2 | Advances registry aliases from verified main publication. |
