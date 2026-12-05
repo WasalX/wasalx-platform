@@ -13,6 +13,13 @@ GHCR cache layers for heavy images, then publishes, signs, and verifies the
 image digest. DEV admission uses the successful publish run and complete
 `images-manifest` for the exact commit.
 
+The [shared BuildKit configuration](../../.github/buildkit.toml) resolves
+Chainguard base images through the publisher's Amazon ECR Public mirror with
+the original registry available as a fallback. BuildKit checks the manifest
+against the Dockerfile digest at either endpoint. Hosted image inspection
+loads mirrored bases through that same resolver before comparing layers and
+configuration. The Keycloak identity job uses the same builder configuration.
+
 The hosted publisher renders `dev-compose.json` from the same source tree and
 verifies its signed provenance bundle before uploading it as `dev-compose-attestation`.
 The pull agent verifies the exact Compose bytes against that bundle and the

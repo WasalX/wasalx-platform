@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r50.
+Follows engineering standard r51.
 
 WasalX Delivery owns this document, releases, deploys, rollback, and alerts. See [Test policy](#test-policy) for QA and CI ownership.
 
@@ -29,7 +29,7 @@ Use the [observability runbook](docs/runbooks/alert-response.md) to triage runti
 
 - Each push to main starts the [Tier 2 fast guard](.github/workflows/main-fast.yml). It builds the portal and tests its HTTP rendering and security headers while the service build and TypeScript checks run in parallel. The target is two to four minutes. The main CI gate verifies image publication.
 
-- The Test coverage job publishes the [static UI coverage map](scripts/ui-coverage.mjs) in the job summary and as the `ui-coverage` artifact on main pushes. It derives page routes and interactive JSX declarations from `app/`, following shared and lazy-loaded components, and attributes Playwright actions in `tests/e2e` and `tests/visual` to controls when the route or story and locator resolve uniquely across the inventory. An unresolved candidate blocks credit, and a navigation-capable action clears the route until the test establishes the URL again. Each role and viewport uses the same source inventory, including conditional controls. The map reports static automated evidence. The six-hour Tier 3 schedule and maintenance-only dispatches on main use the same job to publish Node.js V8 line and branch coverage for the existing unit suite. Unit coverage measures loaded files under `app/` and `services/`, including service JavaScript compiled for the tests. The job is independent of publication and the merge gate. The job's six-minute limit uses its [measured timing sample](.github/ci-timings.json).
+- The Test coverage job publishes the [static UI coverage map](scripts/ui-coverage.mjs) in the job summary and as the `ui-coverage` artifact on main pushes. It derives page routes and interactive JSX declarations from `app/`, following shared and lazy-loaded components, and attributes Playwright actions in `tests/e2e` and `tests/visual` to controls when the route or story and locator resolve uniquely across the inventory. An unresolved candidate blocks credit, and a navigation-capable action clears the route until the test establishes the URL again. A direct JSX prop spread can rule out an attribute when all reachable callers omit it. Conditional translation keys contribute their possible names, and an interpolated name can still block credit. Each role and viewport uses the same source inventory, including conditional controls. The map reports static automated evidence. The [unit regression](tests/ui-coverage.test.mjs) checks attributed controls from both Playwright suites. The six-hour Tier 3 schedule and maintenance-only dispatches on main use the same job to publish Node.js V8 line and branch coverage for the existing unit suite. Unit coverage measures loaded files under `app/` and `services/`, including service JavaScript compiled for the tests. The job is independent of publication and the merge gate. The job's six-minute limit uses its [measured timing sample](.github/ci-timings.json).
 
 - The [Docker stack smoke preflight](scripts/test-docker-stack.sh) runs in Unit 1/2 on affected pull requests, merge groups, both [main CI schedules](#cicd-tiers), and full manual CI runs. Docker Compose renders the DEV and smoke overlays. The smoke preflight checks PostgreSQL settings, host port isolation, the image catalog and synthetic cases for HTTP and stack verification. The [full nightly workflow](.github/workflows/nightly-install.yml) also builds the smoke images, starts a disposable stack and verifies its live responses, database and image identities.
 
@@ -187,6 +187,7 @@ Until the merge-queue rule is removed, the merge queue builds up to two groups a
 ## Test policy
 
 - The [application Playwright config](playwright.application.config.ts) selects the journeys that run at 820 px. Mark tablet coverage on each journey with `@tablet`.
+- Add `@tablet-only` alongside `@tablet` for cases scoped to the 820 px viewport.
 
 - Fix each defect at its root cause, and show the cause with evidence (a reproduction, log, trace, or measurement) in its issue or PR. Don't work around it: no one-off special cases, suppressed errors, skipped checks, allowlist entries for real defects, raised retries or timeouts, or manual steps in place of a fix. If the root fix is blocked, name the blocker and wait on it. Rolling back to the last good release during an incident is not a workaround.
 - Code that takes untrusted or varied input, such as parsers, limits, boundaries, and time zones, gets property and edge-case tests. Each bug that reached `main` adds its failing case as a regression test.
