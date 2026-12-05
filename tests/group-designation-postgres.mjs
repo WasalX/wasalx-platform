@@ -1,6 +1,7 @@
 // Run only from the repository's disposable PostgreSQL integration harness.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {runWithFixtureCleanup} from './support/fixture-cleanup.mjs';
 import {pollFor} from './support/poll-for.mjs';
 import {Client} from 'pg';
 
@@ -34,11 +35,12 @@ export async function verifyGroupDesignation(admin,appUrl) {
   const bindings=Array.from({length:5},()=>randomUUID()), groups=Array.from({length:5},()=>randomUUID());
   const meta=randomUUID(),family=randomUUID(),otherRule=randomUUID();
   const clients=[new Client({connectionString:appUrl}),new Client({connectionString:appUrl})];
-  const connected=[];let owned=false;let primary;
+  const connected=[];
+  let owned=false;
   const tx=async(c,t,fn)=>{await c.query('BEGIN');try{await c.query("SELECT set_config('app.tenant_id',$1,true)",[t]);await c.query("SET LOCAL statement_timeout='10s'");const value=await fn(c);await c.query('COMMIT');return value;}catch(e){await c.query('ROLLBACK');throw e;}};
   const state=()=>tx(clients[0],tenant,async c=>(await c.query('SELECT * FROM group_bindings WHERE tenant_id=$1 AND id=ANY($2::uuid[]) ORDER BY id',[tenant,bindings.slice(0,2)])).rows);
   const change=(c,id,value)=>c.query('UPDATE group_bindings SET state=$3 WHERE tenant_id=$1 AND id=$2 RETURNING id',[tenant,id,value]);
-  try {
+  return runWithFixtureCleanup(async () => {
     // Fixed harness parents are admission requirements; never synthesize missing parents.
     assert.equal((await admin.query('SELECT count(*)::int AS n FROM connections WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND provider=\'WAHA\'',[tenant,cids])).rows[0].n,2);
     assert.equal((await admin.query('SELECT count(*)::int AS n FROM tenants WHERE id=$1',[other])).rows[0].n,1);
@@ -88,7 +90,7 @@ export async function verifyGroupDesignation(admin,appUrl) {
     });
     const proof={mode:'simulated',scope:'postgresql-invariant-only',timestamp:new Date().toISOString(),lockOverlap:overlap,conflict:{code:'23505',constraint:'group_designated_binding_unique'},originalPreserved:true,independentScopes:['tenant','provider','group'],transition:['ACTIVE/PAUSED','PAUSED/PAUSED','PAUSED/ACTIVE'],testSuffixes:['reject-second','concurrent','scoped-transition']};
     return proof;
-  }catch(e){primary=e;throw e;}finally{
+  }, async () => {
     const errors=[];
     for(const c of connected)await closeDesignationClient(c,errors);
     try{await admin.query('ROLLBACK');if(owned)await tx(admin,tenant,async c=>{
@@ -110,7 +112,6 @@ export async function verifyGroupDesignation(admin,appUrl) {
         {tenant:other,table:'rule_families',ids:[family]},
       ]);
     });}catch(e){errors.push(e);}
-    // eslint-disable-next-line no-unsafe-finally -- Preserve a primary failure; otherwise cleanup failure must prevent a PASS.
-    if(errors.length){if(primary)primary.cleanupFailed=true;else throw new AggregateError(errors,'Designation fixture cleanup failed');}
-  }
+    if (errors.length) throw new AggregateError(errors, 'Designation fixture cleanup failed');
+  });
 }
