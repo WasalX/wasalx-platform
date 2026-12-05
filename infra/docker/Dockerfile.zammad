@@ -17,6 +17,7 @@ ENV COREPACK_HOME=/usr/local/share/corepack
 COPY --from=zammad-base /opt/zammad/package.json /tmp/zammad-package.json
 RUN <<'PNPM'
 set -eu
+echo 'pnpm bootstrap: read the pinned manager' >&2
 package_manager=$(node -e '
   const pin = require(process.argv[1]).packageManager;
   if (typeof pin !== "string" || !/^pnpm@[0-9]+\.[0-9]+\.[0-9]+(?:\+sha(?:256\.[0-9a-f]{64}|512\.[0-9a-f]{128}))?$/.test(pin)) {
@@ -24,10 +25,14 @@ package_manager=$(node -e '
   }
   process.stdout.write(pin);
 ' /tmp/zammad-package.json)
-corepack enable
+echo 'pnpm bootstrap: enable Corepack shims' >&2
+timeout --kill-after=2s 5s corepack enable
+echo 'pnpm bootstrap: install the pinned manager' >&2
 timeout --kill-after=2s 20s corepack install --global "$package_manager"
+echo 'pnpm bootstrap: verify the installed manager' >&2
+installed_version=$(COREPACK_ENABLE_NETWORK=0 timeout --kill-after=2s 5s pnpm --version)
 version=${package_manager#pnpm@}
-test "$(COREPACK_ENABLE_NETWORK=0 pnpm --version)" = "${version%%+*}"
+test "$installed_version" = "${version%%+*}"
 PNPM
 WORKDIR /src
 ADD https://github.com/WasalX/wasalx-zammad-addon.git#e644fbcfb5f84613fd8d33a8cb2cb054e4aad95f /src

@@ -4196,7 +4196,11 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   const script = `
 corepack() { printf '%s\\n' "$*"; }
 timeout() {
-  test "$1 $2" = '--kill-after=2s 20s'
+  test "$1" = '--kill-after=2s'
+  case "$2 $3 $4" in
+    '5s corepack enable' | '20s corepack install' | '5s pnpm --version') ;;
+    *) return 99 ;;
+  esac
   shift 2
   "$@"
 }
