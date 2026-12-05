@@ -1,3 +1,4 @@
+import { recordStructuredLog, safeRequestId } from "@wasalx/observability";
 import {
   isControlPlaneBackend,
   isSitesPrivateDemoBackend,
@@ -151,19 +152,24 @@ function constantTimeEqual(left: string, right: string) {
   return difference === 0;
 }
 
-export function authErrorResponse(error: unknown) {
+export function authErrorResponse(
+  error: unknown,
+  options?: { request: Request; headers: HeadersInit },
+) {
+  const headers = options?.headers;
   if (
     error instanceof AuthenticationError ||
     error instanceof AuthorizationError ||
     error instanceof RequestSecurityError ||
     error instanceof PortalSessionError
   ) {
-    return Response.json({ error: error.message }, { status: error.status });
+    return Response.json({ error: error.message }, { status: error.status, headers });
   }
   if (
     error instanceof Error &&
     "status" in error &&
-    typeof error.status === "number"
+    typeof error.status === "number" &&
+    (!options || (Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 && error.status !== 500))
   ) {
     const code =
       "code" in error && typeof error.code === "string"
@@ -171,8 +177,12 @@ export function authErrorResponse(error: unknown) {
         : undefined;
     return Response.json(
       { error: error.message, ...(code ? { code } : {}) },
-      { status: error.status },
+      { status: error.status, headers },
     );
   }
-  throw error;
+  if (!options) throw error;
+  recordStructuredLog("error", "portal.request_failed", {
+    request_id: safeRequestId(options.request.headers.get("x-request-id")),
+  });
+  return Response.json({ error: "The request could not be completed." }, { status: 500, headers });
 }

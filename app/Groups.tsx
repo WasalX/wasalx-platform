@@ -260,11 +260,11 @@ export function Groups({
                   </td>
                   <td data-label={t("tenant.group.columns.members")}>{row.members === null ? <span title={t("tenant.group.membersUnavailable")}>—</span> : Number.isFinite(Number(row.members)) ? formatNumber(Number(row.members), locale) : <bdi dir="auto">{String(row.members)}</bdi>}</td>
                   <td data-label={t("tenant.group.columns.lastMessage")}><RelativeTime value={row.last_message_at} pastOnly/></td>
-                  <td data-label={t(row.enabled ? "tenant.groups.activated" : "tenant.groups.paused")}>
+                  <td data-label={t(row.enabled ? "tenant.group.state.active" : "tenant.group.state.paused")}>
                     <div className="group-activation-control">
                     <button
                       disabled={!canToggle||!row.enabled&&activationCodes.length>0}
-                      aria-label={t(row.enabled ? "tenant.group.pauseNamed" : "tenant.group.activateNamed", { name: String(row.name) })}
+                      aria-label={t("tenant.group.automationNamed", { name: String(row.name) })}
                       aria-pressed={Boolean(row.enabled)}
                       onClick={() => toggle(String(row.id), !row.enabled,Number(row.binding_revision))}
                       className={`switch ${row.enabled ? "on" : ""}`}

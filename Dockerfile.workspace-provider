@@ -5,10 +5,15 @@ FROM node-base AS dependencies
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 ENV XDG_CACHE_HOME=/pnpm/cache
+ENV COREPACK_HOME=/usr/local/share/corepack
 WORKDIR /workspace
 COPY infra/docker/pnpm.npmrc ./.npmrc
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN corepack enable && corepack install
+RUN echo 'pnpm bootstrap: enable Corepack shims' \
+    && timeout --kill-after=2s 5s corepack enable \
+    && echo 'pnpm bootstrap: install the pinned manager' \
+    && timeout --kill-after=2s 20s corepack install
+ENV COREPACK_ENABLE_NETWORK=0
 COPY patches ./patches
 COPY services/workspace-provider/package.json ./services/workspace-provider/package.json
 COPY packages/observability/package.json ./packages/observability/package.json

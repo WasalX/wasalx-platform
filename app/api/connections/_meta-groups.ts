@@ -20,6 +20,8 @@ export type MetaGroupsPortalAction =
   | "reset-invite-link"
   | "update";
 
+const headers = { "Cache-Control": "private, no-store", Pragma: "no-cache" };
+
 type RouteContext = {
   params: Promise<{ id: string; groupId?: string }>;
 };
@@ -29,12 +31,7 @@ export async function metaGroupsRoute(
   context: RouteContext,
   action: MetaGroupsPortalAction,
 ) {
-  const permission: Permission =
-    action === "capability"
-      ? "connection:read"
-      : action === "invite-link"
-        ? "group:read"
-        : "group:write";
+  const permission: Permission = action === "capability" ? "connection:read" : "group:write";
   try {
     await authenticatePortalRequest(request, permission);
     if (!isControlPlaneBackend()) {
@@ -114,10 +111,7 @@ export async function metaGroupsRoute(
       200,
     );
   } catch (error) {
-    const response = authErrorResponse(error);
-    response.headers.set("Cache-Control", "no-store, private, max-age=0");
-    response.headers.set("Pragma", "no-cache");
-    return response;
+    return authErrorResponse(error, { request, headers });
   }
 }
 
@@ -134,11 +128,5 @@ function requireIdempotencyKey(request: Request) {
 }
 
 function noStore(value: unknown, status: number) {
-  return NextResponse.json(value, {
-    status,
-    headers: {
-      "Cache-Control": "no-store, private, max-age=0",
-      Pragma: "no-cache",
-    },
-  });
+  return NextResponse.json(value, { status, headers });
 }

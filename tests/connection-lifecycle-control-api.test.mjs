@@ -567,7 +567,7 @@ test("lifecycle commands enforce transitions, serialize pending work, audit, and
 });
 
 test("a lifecycle replay that commits while waiting for the connection lock returns the existing operation", async () => {
-  const connectionId = "40000000-0000-4000-8000-000000000005";
+  const connectionId = "40000000-0000-4000-8000-0000000000ab";
   const existing = operation({
     id: "30000000-0000-4000-8000-000000000005",
     connection_id: connectionId,
@@ -591,7 +591,7 @@ test("a lifecycle replay that commits while waiting for the connection lock retu
     {},
     { wakeConnection: async (tenant) => wakes.push(tenant) },
   );
-  const result = await controller.restart(request, connectionId, "restart-racing-replay");
+  const result = await controller.restart(request, connectionId.replace("ab", "Ab"), "restart-racing-replay");
   assert.equal(result.duplicate, true);
   assert.equal(result.operation.id, existing.id);
   assert.equal(replayReads, 3);
@@ -979,7 +979,7 @@ test("Meta credential rotation requires recent MFA and stores only the replaceme
 });
 
 test("an ambiguous Meta rotation keeps the old reference live and repairs the same staged write", async () => {
-  const connectionId = "40000000-0000-4000-8000-000000000014";
+  const connectionId = "40000000-0000-4000-8000-0000000000ab";
   const oldReference = `secret://${tenantId}/connections/${connectionId}/meta`;
   const replacement = "replacement-system-user-token-for-ambiguous-retry";
   let currentReference = oldReference;
@@ -1081,7 +1081,7 @@ test("an ambiguous Meta rotation keeps the old reference live and repairs the sa
 
   const replay = await controller.rotateMetaCredential(
     authenticated,
-    connectionId,
+    connectionId.replace("ab", "aB"),
     "ambiguous-meta-rotation",
     { accessToken: replacement },
   );
