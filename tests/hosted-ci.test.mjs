@@ -4562,6 +4562,11 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
 });
 
+test("the Zammad compatibility image helper requires critical-path review", async () => {
+  const { classes } = JSON.parse(await read(".github/critical-paths.json"));
+  assert(classes["repo-settings-branch-protection-and-release-gates"].includes("scripts/zammad-compat-image.mjs"));
+});
+
 test("host review covers production and outside access while DEV credentials stay critical", async () => {
   const { classes } = JSON.parse(await read(".github/critical-paths.json"));
   const hosts = "hosts-networks-and-firewalls";
