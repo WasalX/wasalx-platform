@@ -2,6 +2,8 @@
 
 The [Helm backup job](../../infra/helm/wasalx/templates/control-plane-backup.yaml) writes versioned PostgreSQL custom archives and integrity manifests to the configured encrypted S3-compatible bucket. The [quarterly restore timer](../../scripts/dr/wasalx-control-plane-restore.timer) uses that bucket to rehearse recovery into a disposable database. Start with an isolated deployment and synthetic data.
 
+The Compose DEV installer takes local snapshots for deploy rollback. Scheduled object-backed DEV backups are tracked in [#227](https://github.com/WasalX/wasalx-platform/issues/227).
+
 ## Verify the backup
 
 1. Deploy through the approved environment gate with `controlPlaneBackup.enabled=true`. Use the release's digest-pinned workspace-configurator image and the backup values from the [chart](../../infra/helm/wasalx/values.yaml). The production Terraform configuration already enables the job. Use encrypted staging storage, a versioned bucket with the configured lifecycle and encryption, and explicit egress to the database and bucket. Keep credentials in the environment's secret store.
@@ -19,6 +21,8 @@ The [Helm backup job](../../infra/helm/wasalx/templates/control-plane-backup.yam
 4. Retain the successful job receipt privately. Verify that it reports `SUCCEEDED` and `readback_verified: true`, with an object version for both the archive and the manifest. Capture one successful scheduled run as evidence that the recurring backup works.
 
 ## Rehearse recovery
+
+The [quarterly CI rehearsal](../../.github/workflows/control-plane-restore.yml) applies the full control API migration set to a disposable source database and restores its archive into a second, network-isolated PostgreSQL container on a GitHub-hosted runner. It also runs for pull requests that change the rehearsal. The CI result covers archive verification, schema and forced row-level security checks, and removal of the disposable restore target. Record the first object-backed DEV restore and the host timer readback using the steps below.
 
 1. On the approved isolated Linux recovery host, stage the reviewed checkout, Node.js 22.23.4 or newer (see [package.json](../../package.json)), util-linux `flock` and AWS CLI v2. Pre-pull the [pinned PostgreSQL image](../../scripts/dr/rehearse-postgres-restore.mjs) into the Docker engine at `/run/docker.sock`. Use encrypted storage for the service cache and Docker data. Create the dedicated `wasalx-restore` account with access to that Docker engine. For client-envelope backups, install `age` and `age-keygen` and make the matching identity file readable only to the restore account.
 2. Set `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT` and `BACKUP_S3_REGION` in the service's root-owned environment file at `/etc/wasalx/control-plane-restore.env`. Set `BACKUP_AGE_IDENTITY` to the protected identity file path for client-envelope backups. Configure the AWS CLI credential chain on the host for the service account. Grant read-only listing for the control-plane prefix, reads for manifests and reads for versioned archives, with KMS decryption where required. Configure the trusted CA for private S3 endpoints.

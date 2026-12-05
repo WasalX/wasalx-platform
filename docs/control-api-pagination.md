@@ -8,6 +8,10 @@ once. The no-query conversations response also includes the header when more
 rows exist. Continue with its cursor and a `limit` from 1 to 100 to receive
 the existing conversation page object.
 
+`GET /v1/bot-flows/routing/:versionId/qualifications` uses the same array and
+`X-Next-Cursor` format. Each qualification includes `integration_revision`
+as a JSON number.
+
 `GET /v1/session` discovers memberships for the verified bearer subject. Each
 response contains up to 100 workspaces and fits within 256 KiB. When
 `X-Next-Cursor` is present, pass it as `cursor` on the next request. Pages order
@@ -42,3 +46,11 @@ filter on later requests. The cursor retains the boundary item's original
 priority if it is resolved between requests. Review states remain live, so
 consumers can use review IDs to reconcile an item that moves to the resolved
 section. Clients can restart from the first page to refresh the ordering.
+
+`GET /platform/v1/operations/tenants/:tenantId/meta/account-transitions`
+returns up to 50 currency-transition plans, newest first and then by plan ID,
+with `nextCursor` in the JSON body when more exist. Pass it as `cursor` on the
+same route (the platform console proxy accepts only that one UUID query
+parameter on the list). A cursor that is not a plan of that workspace returns
+HTTP 404. The plan selector's Load more control follows it, and Refresh plans
+rereads as many pages as were shown.
