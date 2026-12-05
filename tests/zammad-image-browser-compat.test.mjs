@@ -407,6 +407,14 @@ async function rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep, installPac
   process.stdout.write("[Zammad compatibility] 7.1.3 to 7.2.3 upgrade and pre-upgrade restore passed\n");
 }
 
+async function followNativeRoute(page, matches, activate) {
+  // Observe both Vue Router and document navigations. The next control proves the view is ready.
+  await Promise.all([
+    page.waitForURL(matches, { waitUntil: "commit" }),
+    activate(),
+  ]);
+}
+
 async function readNativeDiagnostic(pending) {
   let timer;
   try {
@@ -1784,8 +1792,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     await workspaceLink.waitFor({ state: "visible", timeout: 60_000 });
     assert.equal(await page.getByRole("button", { name: "Administration" }).count(), 0);
     assert.match(await workspaceLink.getAttribute("href") ?? "", /^\/desktop\/wasalx\/groups(?:[?#]|$)/u);
-    await workspaceLink.click();
-    await page.waitForURL((url) => url.pathname === "/desktop/wasalx/groups");
+    await followNativeRoute(page, (url) => url.pathname === "/desktop/wasalx/groups", () => workspaceLink.click());
     await page.getByRole("heading", { name: "WhatsApp Groups" }).waitFor();
     await page.getByText("Riyadh Operations", { exact: true }).first().click();
     const existingMessage = page.locator(`[data-message-id="${existingMessageId}"]`);
@@ -1915,8 +1922,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
     const ticketLink = page.getByRole("link", { name: `Ticket #${state.ticketNumber}` }).first();
     assert.match(await ticketLink.getAttribute("href") ?? "", new RegExp(`^/desktop/tickets/${state.ticketId}(?:[?#]|$)`, "u"));
-    await ticketLink.click();
-    await page.waitForURL((url) => url.pathname.includes(`/tickets/${state.ticketId}`));
+    await followNativeRoute(page, (url) => url.pathname.includes(`/tickets/${state.ticketId}`), () => ticketLink.click());
     const articleBubble = page.getByText("Existing shipment SHIP-41", { exact: true }).last()
       .locator("xpath=ancestor::div[contains(@class, 'group/article')][1]");
     await articleBubble.waitFor({ state: "visible" });
@@ -2513,6 +2519,12 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     });
     const mobilePage = await mobileContext.newPage();
     capturePageErrors(mobilePage);
+    const mobileRoutePaths = [];
+    mobilePage.on("framenavigated", (frame) => {
+      if (frame !== mobilePage.mainFrame()) return;
+      mobileRoutePaths.push(new URL(frame.url()).pathname);
+      if (mobileRoutePaths.length > 12) mobileRoutePaths.shift();
+    });
     const mobileStart = state.requests.length;
     const mobileMutations = [];
     const mobileFailures = [];
@@ -2546,21 +2558,20 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     });
     try {
       await mobilePage.goto(`${zammadOrigin}/mobile/account`, { waitUntil: "domcontentloaded" });
-      await mobilePage.getByRole("link", { name: "Continue to desktop", exact: true }).click();
-      await mobilePage.waitForURL((url) => url.pathname.startsWith("/desktop"));
+      const continueToDesktop = mobilePage.getByRole("link", { name: "Continue to desktop", exact: true });
+      await followNativeRoute(mobilePage, (url) => url.pathname.startsWith("/desktop"), () => continueToDesktop.click());
       assert.equal(await mobilePage.evaluate(() => JSON.parse(localStorage.getItem("forceDesktopApp") ?? "false")), true);
       await mobilePage.locator("#user-menu").click();
       const avatarMenu = mobilePage.locator("#user-menu-popover");
       await expect(avatarMenu.getByText("Continue to mobile", { exact: true })).toHaveCount(1);
-      await avatarMenu.getByRole("link", { name: "Continue to mobile", exact: true }).click();
-      await mobilePage.waitForURL((url) => url.pathname.startsWith("/mobile"));
+      await followNativeRoute(mobilePage, (url) => url.pathname.startsWith("/mobile"),
+        () => avatarMenu.getByRole("link", { name: "Continue to mobile", exact: true }).click());
       assert.equal(await mobilePage.evaluate(() => JSON.parse(localStorage.getItem("forceDesktopApp") ?? "false")), false);
       await mobilePage.goto(`${zammadOrigin}/mobile/account`, { waitUntil: "domcontentloaded" });
-      await mobilePage.getByRole("link", { name: "Continue to desktop", exact: true }).click();
-      await mobilePage.waitForURL((url) => url.pathname.startsWith("/desktop"));
+      await followNativeRoute(mobilePage, (url) => url.pathname.startsWith("/desktop"), () => continueToDesktop.click());
       await mobilePage.locator("#user-menu").click();
-      await mobilePage.getByRole("button", { name: "WhatsApp Groups on mobile", exact: true }).click();
-      await mobilePage.waitForURL((url) => url.pathname === "/mobile/wasalx/groups");
+      await followNativeRoute(mobilePage, (url) => url.pathname === "/mobile/wasalx/groups",
+        () => mobilePage.getByRole("button", { name: "WhatsApp Groups on mobile", exact: true }).click());
       assert.equal(await mobilePage.evaluate(() => matchMedia("(any-pointer: coarse)").matches), true);
       await mobilePage.getByText("Riyadh Operations", { exact: true }).first().click();
       await mobilePage.locator(`[data-message-id="${existingMessageId}"]`).getByText("Existing shipment SHIP-41", { exact: true }).waitFor();
@@ -2691,9 +2702,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await mobilePage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await recordGroupScroll("bottom-wheel");
       await writeFile(join(evidenceDirectory, "native-mobile-groups-scroll.json"), JSON.stringify(groupScrollSamples, null, 2));
-      const groupLinkedTicket = mobilePage.getByRole("link", { name: `Ticket #${state.ticketNumber}` }).first();
-      await groupLinkedTicket.scrollIntoViewIfNeeded();
-      const linkedTicketBox = await groupLinkedTicket.boundingBox();
+      const nativeMobileTicket = mobilePage.getByRole("link", { name: `Ticket #${state.ticketNumber}` }).first();
+      await nativeMobileTicket.scrollIntoViewIfNeeded();
+      const linkedTicketBox = await nativeMobileTicket.boundingBox();
       const ticketScroll = await recordGroupScroll("linked-ticket");
       if (!linkedTicketBox || linkedTicketBox.y < -1 || linkedTicketBox.y + linkedTicketBox.height > ticketScroll.visibleBottom + 1)
         mobileFailures.push({ surface: "groups", check: "linked ticket reachability", box: linkedTicketBox });
@@ -2705,10 +2716,10 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       }
 
       mobilePhase = "ticket-navigation-and-operations";
-      const nativeMobileTicket = mobilePage.getByRole("link", { name: `Ticket #${state.ticketNumber}` }).first();
       assert.match(await nativeMobileTicket.getAttribute("href") ?? "", new RegExp(`^/mobile/tickets/${state.ticketId}(?:[?#]|$)`, "u"));
-      await nativeMobileTicket.click();
-      await mobilePage.waitForURL((url) => url.pathname === `/mobile/tickets/${state.ticketId}`);
+      // The wheel checks above cover pointer reachability. Activate the link without sharing their pointer state.
+      await followNativeRoute(mobilePage, (url) => url.pathname === `/mobile/tickets/${state.ticketId}`,
+        () => nativeMobileTicket.press("Enter"));
       await mobilePage.getByRole("button", { name: "Show ticket actions", exact: true }).click();
       await mobilePage.getByRole("button", { name: "Ticket info", exact: true }).click();
       await mobilePage.getByRole("tab", { name: "WasalX operations", exact: true }).click();
@@ -2725,8 +2736,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       const mobileTicketViolations = mobileAxe.violations.filter((violation) => ["critical", "serious"].includes(violation.impact ?? ""));
       if (mobileTicketViolations.length) mobileFailures.push({ surface: "ticket-operations", check: "axe", violations: mobileTicketViolations });
       mobilePhase = "trigger-navigation";
-      await trigger.click();
-      await mobilePage.waitForURL((url) => url.pathname === "/mobile/wasalx/groups" && url.searchParams.get("message") === existingMessageId);
+      await followNativeRoute(mobilePage,
+        (url) => url.pathname === "/mobile/wasalx/groups" && url.searchParams.get("message") === existingMessageId,
+        () => trigger.click());
       await mobilePage.locator(`[data-message-id="${existingMessageId}"]`).waitFor();
       await mobilePage.goto(`${zammadOrigin}/mobile/tickets/${state.ticketId}`, { waitUntil: "domcontentloaded" });
       mobilePhase = "reply-channel-chooser";
@@ -2859,7 +2871,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       const failureStateAfterCapture = await mobileState().catch((stateError) => ({ error: String(stateError) }));
       await writeFile(join(evidenceDirectory, "native-mobile-failure.json"), JSON.stringify({
         candidate: process.env.GITHUB_SHA ?? "local", image, phase: mobilePhase,
-        error: String(error), mobileFailures, screenshotError, failureStateBeforeCapture, failureStateAfterCapture,
+        error: String(error), mobileFailures, mobileRoutePaths, screenshotError, failureStateBeforeCapture, failureStateAfterCapture,
         graphqlOperations: mobileMutations, controlRequests: state.requests.slice(mobileStart).map(({ method, path }) => ({ method, path })),
         downstream: "Any later unrecorded phase is BLOCKED, not passed; an incomplete draft/chooser closes this context.",
       }, null, 2));
