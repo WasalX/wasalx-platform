@@ -74,6 +74,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       "format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots)[matrix.part])",
     ],
     "zammad-compatibility.yml:source-checks": [["zammad-2"], "zammad-source-checks", "format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots).source)"],
+    "zammad-compatibility.yml:database-upgrade": [["zammad-2"], "zammad-upgrade", "format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots).source)"],
     "codeql.yml:analyze": [
       ["codeql-a", "codeql-b", "codeql-a", "codeql-b", "codeql-a"], "codeql",
       `format('wasalx-pr-codeql-{0}', contains(fromJSON('["actions","javascript-typescript","ruby"]'), matrix.language) && 'a' || 'b')`,
@@ -83,10 +84,12 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "privacy.yml:privacy-scan": [["app-9"]],
   }));
   const slotUsers = new Map();
+  const jobDependencies = new Map();
   for (const file of files) {
     const { jobs, on } = parse(await read(join(directory, file)));
     for (const [id, job] of Object.entries(jobs)) {
       const name = file + ":" + id;
+      jobDependencies.set(name, [job.needs ?? []].flat().map(need => file + ":" + need));
       if (job.uses) assert.equal(job["runs-on"], undefined, name);
       else assert(job["runs-on"], name + " must run on a runner or call a reusable workflow");
       if (locks.has(name)) continue;
@@ -130,12 +133,9 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
   assert.deepEqual([...queues.keys()], []);
   assert.equal(slotUsers.size, 23);
-  const dependsOn = (job, upstream) => [ci[job].needs ?? []].flat()
+  const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
-  const overlap = (first, second) => {
-    const [a, b] = [first, second].map(({ job }) => job.startsWith("ci.yml:") && job.slice("ci.yml:".length));
-    return !a || !b || (!dependsOn(a, b) && !dependsOn(b, a));
-  };
+  const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
   const maximumPending = ([first, ...rest]) => first
     ? Math.max(maximumPending(rest), first.pending + maximumPending(rest.filter(next => overlap(first, next))))
     : 0;
@@ -650,9 +650,10 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
         const privacyLimit = Math.max(Math.ceil(p95 * 1.25), timeoutFromRunEvidence(record));
         assert.equal(called["privacy-scan"]["timeout-minutes"], privacyLimit, id);
       } else if (id === "zammad-compatibility") {
-        matrixP95(record, called.compatibility.strategy.matrix.part, id);
+        const compatibilityJobs = [called.compatibility, called["database-upgrade"]];
+        matrixP95(record, compatibilityJobs.flatMap(job => job.strategy.matrix.part), id);
         const compatibilityLimit = Math.max(Math.ceil(p95 * 1.25), ...Object.values(record.legs).map(timeoutFromRunEvidence));
-        assert.equal(called.compatibility["timeout-minutes"], compatibilityLimit, id);
+        for (const job of compatibilityJobs) assert.equal(job["timeout-minutes"], compatibilityLimit, id);
         checkRunRange(record.source_checks, id + "/source-checks");
         const sourceP95 = measuredP95(record.source_checks, id + "/source-checks");
         const sourceLimit = Math.max(Math.ceil(sourceP95 * 1.25), timeoutFromRunEvidence(record.source_checks));
@@ -4131,8 +4132,14 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert.match(nightly.jobs["zammad-compatibility"].if, /github\.event_name == 'schedule'/u);
   assert(Object.hasOwn(compatibility.on, "workflow_call"));
   assert.deepEqual(compatibility.permissions, { contents: "read" });
-  const { compatibility: shards, "source-checks": source } = compatibility.jobs;
+  const { compatibility: shards, "source-checks": source, "database-upgrade": upgrade } = compatibility.jobs;
   assert.deepEqual(shards.strategy, { "fail-fast": false, "max-parallel": 2, matrix: { part: ["browser", "native"] } });
+  assert.deepEqual(upgrade.strategy, { matrix: { part: ["upgrade"] } });
+  assert.equal(upgrade.needs, "source-checks");
+  assert.equal(upgrade.if, "${{ !cancelled() }}");
+  assert.equal(upgrade["runs-on"], shards["runs-on"]);
+  assert.equal(upgrade["continue-on-error"], undefined);
+  assert.deepEqual(upgrade.steps, shards.steps);
   const chromiumDeps = shards.steps.find(step => step.name === "Install Chromium system dependencies");
   assert(chromiumDeps, "Zammad browser compatibility must install Chromium system dependencies");
   assert.equal(chromiumDeps.if, "matrix.part == 'browser'");

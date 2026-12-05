@@ -19,7 +19,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { chromium, expect } from "@playwright/test";
 
 const compatibilityPart = process.env.WASALX_ZAMMAD_COMPATIBILITY_PART ?? "all";
-assert(["all", "browser", "native"].includes(compatibilityPart), "Invalid Zammad compatibility part");
+assert(["all", "browser", "native", "upgrade"].includes(compatibilityPart), "Invalid Zammad compatibility part");
 const image = process.env.WASALX_ZAMMAD_TEST_IMAGE;
 const imagePattern = /^[a-z0-9][a-z0-9._/:@-]{1,255}$/iu;
 if (!image || !imagePattern.test(image)) throw new Error("WASALX_ZAMMAD_TEST_IMAGE is required");
@@ -399,6 +399,14 @@ async function rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep, installPac
   await installPackage("Install the current WasalX package", ...runtimeArgs("zammad-package", upgradeDatabase));
   assert.equal(await hasNewMigration("Check the upgraded schema", upgradeDatabase), "t");
   await verifyRuntime("zammad-package", upgradeDatabase, "7.2.3", packagePin.packageVersion);
+  const source = await runRuntimeStep("Verify the upgrade image identity", 60_000,
+    "--entrypoint", "ruby", "zammad-package", "-rjson", "-rdigest", "-e", `
+      source = JSON.parse(File.read('/usr/local/lib/wasalx/source-identity.json'))
+      puts JSON.generate(candidate_commit_sha: source.fetch('commit'), candidate_tree_sha: source.fetch('tree'),
+        native_package_sha256: Digest::SHA256.file(ENV.fetch('WASALX_ZPM_PATH')).hexdigest,
+        package_version: ENV.fetch('WASALX_PACKAGE_VERSION'))
+    `);
+  await assertCandidateSource(JSON.parse(source));
 
   await postgres("Create the restore database", "createdb", "-U", "zammad", restoreDatabase);
   await postgres("Restore the pre-upgrade database", "pg_restore", "-U", "zammad", "--exit-on-error", "--dbname", restoreDatabase, backup);
@@ -943,8 +951,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         { timeout: 20_000, killSignal: "SIGKILL" });
       runnerConnected = true;
     }
-    if (compatibilityPart !== "browser") {
+    if (compatibilityPart === "all" || compatibilityPart === "upgrade") {
       await rehearseZammadDatabaseUpgrade(runStep, runRuntimeStep, installPackage);
+      if (compatibilityPart === "upgrade") return;
     }
     await runRuntimeStep("Initialize the browser fixture schema", 240_000, "zammad-init");
     await installPackage("Install the browser fixture's predecessor add-on", "zammad-package-predecessor");
