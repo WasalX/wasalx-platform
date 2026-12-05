@@ -18,8 +18,8 @@ import type { PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
 export class PlatformOperationsService {
   constructor(private readonly repository: PlatformOperationsRepository) {}
 
-  metaTransitionReviewList(tenantId:string,operator:PlatformOperatorPrincipal,requestId:string){
-    return this.execute(()=>this.repository.metaTransitionReviewList(tenantId,operator,requestId));
+  metaTransitionReviewList(tenantId:string,cursor:string|null,operator:PlatformOperatorPrincipal,requestId:string){
+    return this.execute(()=>this.repository.metaTransitionReviewList(tenantId,cursor,operator,requestId));
   }
   metaTransitionReview(tenantId:string,id:string,key:string|null,operator:PlatformOperatorPrincipal,requestId:string){
     return this.execute(()=>this.repository.metaTransitionReview(tenantId,id,key,operator,requestId));
