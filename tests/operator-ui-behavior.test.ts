@@ -283,22 +283,21 @@ test("refreshReviewSummary clears stale state on 403, non-OK, invalid payload, a
 test("refreshReviewSummary fences out-of-order responses and skips post-unmount updates", async () => {
   const fence = createLatestRequestFence();
   const applied: Array<ReviewSummary | null> = [];
+  const record = (summary: ReviewSummary | null) => {
+    applied.push(summary);
+  };
   const first = createDeferred<Response>();
   const second = createDeferred<Response>();
 
   const firstRun = refreshReviewSummary({
     fence,
     fetcher: async () => first.promise,
-    apply: (summary) => {
-      applied.push(summary);
-    },
+    apply: record,
   });
   const secondRun = refreshReviewSummary({
     fence,
     fetcher: async () => second.promise,
-    apply: (summary) => {
-      applied.push(summary);
-    },
+    apply: record,
   });
 
   second.resolve(new Response(JSON.stringify({ open: 9, attention: 4 }), { status: 200 }));
@@ -307,7 +306,7 @@ test("refreshReviewSummary fences out-of-order responses and skips post-unmount 
   // An older response arriving later must not overwrite the newer summary.
   first.resolve(new Response(JSON.stringify({ open: 105, attention: 103 }), { status: 200 }));
   assert.equal(await firstRun, undefined);
-  assert.deepEqual(applied, [{ open: 9, attention: 4 }]);
+  assert.deepEqual([...applied], [{ open: 9, attention: 4 }]);
 
   // An older response arriving after a newer 403 clear must not restore stale counts.
   const stale = createDeferred<Response>();
@@ -315,32 +314,26 @@ test("refreshReviewSummary fences out-of-order responses and skips post-unmount 
   const staleRun = refreshReviewSummary({
     fence,
     fetcher: async () => stale.promise,
-    apply: (summary) => {
-      applied.push(summary);
-    },
+    apply: record,
   });
   const deniedRun = refreshReviewSummary({
     fence,
     fetcher: async () => denied.promise,
-    apply: (summary) => {
-      applied.push(summary);
-    },
+    apply: record,
   });
 
   denied.resolve(new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }));
   assert.equal(await deniedRun, null);
   stale.resolve(new Response(JSON.stringify({ open: 88, attention: 80 }), { status: 200 }));
   assert.equal(await staleRun, undefined);
-  assert.deepEqual(applied, [{ open: 9, attention: 4 }, null]);
+  assert.deepEqual([...applied], [{ open: 9, attention: 4 }, null]);
 
   // Invalidating the shared fence on unmount suppresses both late resolutions and late rejections.
   const afterUnmountResolve = createDeferred<Response>();
   const resolveRun = refreshReviewSummary({
     fence,
     fetcher: async () => afterUnmountResolve.promise,
-    apply: (summary) => {
-      applied.push(summary);
-    },
+    apply: record,
   });
   fence.invalidate();
   afterUnmountResolve.resolve(new Response(JSON.stringify({ open: 12, attention: 7 }), { status: 200 }));
@@ -350,9 +343,7 @@ test("refreshReviewSummary fences out-of-order responses and skips post-unmount 
   const rejectRun = refreshReviewSummary({
     fence,
     fetcher: async () => afterUnmountReject.promise,
-    apply: (summary) => {
-      applied.push(summary);
-    },
+    apply: record,
   });
   fence.invalidate();
   afterUnmountReject.reject(new Error("late failure"));
@@ -364,12 +355,10 @@ test("refreshReviewSummary fences out-of-order responses and skips post-unmount 
     fetcher: async () => {
       throw new DOMException("Aborted", "AbortError");
     },
-    apply: (summary) => {
-      applied.push(summary);
-    },
+    apply: record,
   });
   assert.equal(await abortedRun, undefined);
-  assert.deepEqual(applied, [{ open: 9, attention: 4 }, null]);
+  assert.deepEqual([...applied], [{ open: 9, attention: 4 }, null]);
 });
 
 test("WasalXApp and Deliveries wire shared review summary fencing and fail-closed revocation", async () => {
