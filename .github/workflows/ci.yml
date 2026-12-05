@@ -1080,39 +1080,51 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.portal-browser-build.result == 'success' &&
       github.event_name != 'pull_request' }}
-    name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format(', {0}', matrix.suite.owner_part) || '' }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
+    name: &application-name Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
     runs-on: ubuntu-24.04
-    timeout-minutes: &application-timeout 14
+    timeout-minutes: &application-timeout ${{ matrix.suite.timeout_minutes }}
     env: *ci-chromium-env
     strategy:
       fail-fast: false
       max-parallel: 12
       matrix:
         suite:
-          - &app-desktop
+          # Playwright assigns whole test groups using these relative shard sizes.
+          - &app-owner-1
             roles: tenant_owner
-            owner_part: desktop
-            shard: ''
-          - &app-mobile
+            shard: 1
+            shard_weights: &owner-shard-weights '25:25:50'
+            timeout_minutes: &owner-shard-timeout 11
+          - &app-owner-2
             roles: tenant_owner
-            owner_part: mobile-tablet
-            shard: ''
+            shard: 2
+            shard_weights: *owner-shard-weights
+            timeout_minutes: *owner-shard-timeout
+          - &app-owner-3
+            roles: tenant_owner
+            shard: 3
+            shard_weights: *owner-shard-weights
+            timeout_minutes: *owner-shard-timeout
           - &app-admin-1
             roles: 'tenant_admin,supervisor'
-            owner_part: ''
             shard: 1
+            shard_weights: ''
+            timeout_minutes: &application-default-timeout 14
           - &app-admin-2
             roles: 'tenant_admin,supervisor'
-            owner_part: ''
             shard: 2
+            shard_weights: ''
+            timeout_minutes: *application-default-timeout
           - &app-admin-3
             roles: 'tenant_admin,supervisor'
-            owner_part: ''
             shard: 3
+            shard_weights: ''
+            timeout_minutes: *application-default-timeout
           - &app-agent
             roles: 'agent,auditor'
-            owner_part: ''
             shard: ''
+            shard_weights: ''
+            timeout_minutes: *application-default-timeout
         locale: [en, ar]
     steps: &application-steps
       - *integration-checkout
@@ -1127,7 +1139,7 @@ jobs:
           WASALX_E2E_SKIP_BUILD: '1'
           WASALX_E2E_LOCALES: ${{ matrix.locale }}
           WASALX_E2E_ROLES: ${{ matrix.suite.roles }}
-          WASALX_E2E_OWNER_PART: ${{ matrix.suite.owner_part }}
+          PWTEST_SHARD_WEIGHTS: ${{ matrix.suite.shard_weights }}
           CI_BROWSER_SHARD: ${{ matrix.suite.shard }}
         run: |
           if [[ -n "$CI_BROWSER_SHARD" ]]; then
@@ -1136,23 +1148,23 @@ jobs:
           node scripts/run-application-e2e.mjs
       - name: Verify every synthetic journey screenshot
         id: journey-captures
-        if: success() && (matrix.suite.owner_part || matrix.suite.shard)
+        if: success() && matrix.suite.shard
         env:
           CAPTURE_LOCALE: ${{ matrix.locale }}
-          CAPTURE_PART: ${{ matrix.suite.shard && format('tenant-admin-{0}', matrix.suite.shard) || (matrix.suite.owner_part == 'desktop' && 'desktop' || 'mobile-390') }}
+          CAPTURE_PART: ${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}
         run: node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" "$CAPTURE_PART"
       - name: Upload synthetic journey screenshots
         if: success() && steps.journey-captures.outputs.paths != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: application-journey-captures-${{ matrix.locale }}-${{ matrix.suite.owner_part || format('tenant-admin-{0}', matrix.suite.shard) }}
+          name: application-journey-captures-${{ matrix.locale }}-${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}
           path: ${{ steps.journey-captures.outputs.paths }}
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() || cancelled()
         with:
-          name: application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format('-{0}', matrix.suite.owner_part) || '' }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}
+          name: application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}
           path: |
             output/playwright/application*/*/report/**
             output/playwright/application*/*/results/**
@@ -1164,7 +1176,7 @@ jobs:
       ${{ !cancelled() && needs.portal-browser-build.result == 'success' &&
       github.event_name == 'pull_request' && (needs.changes.result != 'success' ||
       needs.changes.outputs.application-e2e != 'false') }}
-    name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format(', {0}', matrix.suite.owner_part) || '' }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
+    name: *application-name
     concurrency:
       # Pair the longer administrator shard with the lighter slot.
       group: wasalx-pr-app-${{ fromJSON('[0,1,2,3,4,5,9,7,8,6]')[strategy.job-index] }}
@@ -1176,16 +1188,16 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        suite: [*app-desktop, *app-mobile, *app-admin-1, *app-admin-2, *app-agent]
+        suite: [*app-owner-1, *app-owner-2, *app-admin-1, *app-admin-2, *app-owner-3]
         locale: [en, ar]
     steps: *application-steps
 
   pr-application-tail:
     needs: [changes, portal-browser-build, pr-application-e2e]
     if: *pr-application-e2e-needed
-    name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.owner_part && format(', {0}', matrix.suite.owner_part) || '' }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
+    name: *application-name
     concurrency:
-      group: wasalx-pr-app-${{ matrix.locale == 'en' && '8' || '9' }}
+      group: wasalx-pr-app-${{ fromJSON('[8,9,0,1]')[strategy.job-index] }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: *application-timeout
@@ -1194,7 +1206,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        suite: [*app-admin-3]
+        suite: [*app-admin-3, *app-agent]
         locale: [en, ar]
     steps: *application-steps
 
