@@ -10,14 +10,20 @@ import { promisify } from "node:util";
 import { assertSignedPrivacyPaging, assertSignedSliceFiveJourneys, tenantId, tenantName, withSignedPlatformFixture } from "./support/signed-platform-fixture.mjs";
 import { operatorAssertionMessage, operatorCaseProgress } from "./support/operator-case-progress.mjs";
 
-const expected = new Map([
+const standardCases = new Map([
   ["meta-cost-operator.spec.ts", 5],
   ["meta-transition-operator.spec.ts", 5],
   ["meta-deletion-operator.spec.ts", 4],
   ["platform-operations.spec.ts", 8],
   ["platform-worker-conflict.spec.ts", 1],
 ]);
-const projects = ["desktop", "mobile-390"];
+const projects = new Map([
+  ["desktop", standardCases],
+  ["mobile-390", standardCases],
+  ["tablet-820", new Map([["meta-cost-operator.spec.ts", 1]])],
+]);
+const expected = new Map([...projects].flatMap(([project, files]) =>
+  [...files].map(([file, count]) => [file + "/" + project, count])));
 const workerKey = "fixture-operations-worker";
 const run = promisify(execFile);
 const sanitizer = fileURLToPath(new URL("./helpers/public-browser-trace.py", import.meta.url));
@@ -107,7 +113,7 @@ async function runRegisteredCases(locale, env, scratch) {
     "--reporter=json", "--output", results,
   ];
   if (!failureOutput) args.push("--trace", "off");
-  for (const project of projects) args.push("--project", project);
+  for (const project of projects.keys()) args.push("--project", project);
   const execution = await run(process.execPath, args, {
     env, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
   }).catch(error => error);
@@ -125,7 +131,7 @@ async function runRegisteredCases(locale, env, scratch) {
     for (const child of suite.suites ?? []) collect(child);
   }
   for (const suite of report.suites) collect(suite);
-  const expectedCount = projects.length * [...expected.values()].reduce((total, count) => total + count, 0);
+  const expectedCount = [...expected.values()].reduce((total, count) => total + count, 0);
   let executed = 0;
   let passed = 0;
   for (const [key, cases] of selected) {
@@ -141,16 +147,16 @@ async function runRegisteredCases(locale, env, scratch) {
       console.log(JSON.stringify({ locale, case: key, specLine: spec.line, assertionLine: line,
         status, action, assertion: operatorAssertionMessage(message), durationMs: first?.duration, ...operatorCaseProgress(test, first) }));
       if (failureOutput && (status === "failed" || status === "timedOut") &&
-          expected.has(spec.file) && projects.includes(test.projectName) && Number.isSafeInteger(spec.line)) {
+          expected.has(key) && Number.isSafeInteger(spec.line)) {
         const caseName = `${spec.file.slice(0, -".spec.ts".length)}-${test.projectName}-${spec.line}`;
         await retainFailureAttachments(first.attachments, results, failureOutput, scratch, caseName);
       }
     }
   }
   console.log(JSON.stringify({ locale, expected: expectedCount, executed, passed }));
-  assert.equal(selected.size, expected.size * projects.length);
-  for (const [file, count] of expected) {
-    for (const project of projects) assert.equal(selected.get(file + "/" + project)?.length, count);
+  assert.equal(selected.size, expected.size);
+  for (const [key, count] of expected) {
+    assert.equal(selected.get(key)?.length, count, `Unexpected case count for ${key}`);
   }
   assert.equal(report.errors.length, 0);
   assert.equal(executed, expectedCount);
