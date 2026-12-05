@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import type { NumberReleaseView } from "../../lib/meta-number-release-intent";
@@ -136,7 +136,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
       return null;
     }
     await expect(page.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toBeDisabled();
-    await button.focus(); await page.keyboard.press("Enter");
+    await pressWhenReady(button, "Enter");
     return page.locator('section[aria-labelledby="meta-signup-heading"]');
   };
   const open = async () => {
@@ -298,8 +298,8 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   await expect(section!.locator('input[type="password"]')).toHaveCount(0);
   unavailable = true; setView(alpha, null); section = await reopen();
   await expect(section!.getByRole("button", { name: t("tenant.metaSignup.reconnect.prepare"), exact: true })).toHaveCount(0);
-  const bounds = await section!.boundingBox(); expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-  const axe = await new AxeBuilder({ page }).include('section[aria-labelledby="meta-signup-heading"]').analyze();
+  const bounds = await readyBoundingBox(section!); expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const axe = await (await axeOnReady(page, 'section[aria-labelledby="meta-signup-heading"]')).analyze();
   expect(axe.violations).toEqual([]);
   // Retirement closes only the local editor: saved history stays readable, and
   // neither an awaiting popup nor an unknown outcome is implicitly cancelled.

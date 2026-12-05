@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import type { MetaCoexistenceSummary } from "../../lib/meta-coexistence-contract";
@@ -166,7 +166,7 @@ export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", ro
   await dialog.getByRole("radio", { name: setupIntentLabel, exact: true }).check();
   await expect(dialog.getByRole("radio", { name: t("tenant.metaCoexistence.signup.STANDARD"), exact: true })).toBeChecked();
   const businessAppChoice = dialog.getByRole("radio", { name: t("tenant.metaCoexistence.signup.BUSINESS_APP"), exact: true });
-  await expect(businessAppChoice).toBeVisible(); await businessAppChoice.focus(); await page.keyboard.press("Space");
+  await expect(businessAppChoice).toBeVisible(); await pressWhenReady(businessAppChoice, "Space");
   await expect(businessAppChoice).toBeChecked(); expect(writes).toEqual([]);
   const prepare = dialog.getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true });
   await expect(prepare).toBeDisabled();
@@ -174,7 +174,7 @@ export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", ro
   await expect(dialog.getByLabel(t("tenant.metaCoexistence.signup.contacts"), { exact: true })).not.toBeChecked();
   await dialog.getByLabel(t("tenant.metaCoexistence.signup.contacts"), { exact: true }).check();
   await dialog.getByLabel(t("tenant.metaCoexistence.signup.echoes"), { exact: true }).check();
-  await prepare.focus(); await page.keyboard.press("Enter");
+  await pressWhenReady(prepare, "Enter");
   await dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }).click();
   await dialog.getByRole("button", { name: t("tenant.metaSignup.cancel"), exact: true }).click();
   await expect(prepare).toBeEnabled();
@@ -240,7 +240,7 @@ export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", ro
   summaryStatus = 503; await refreshVisible(); await expect(region().getByRole("alert")).toBeVisible();
   await expect(region().getByText("<img src=x onerror=alert(1)> عميل Example", { exact: true })).toBeVisible();
   summaryStatus = 200; await refreshVisible(); await expect(region().getByRole("alert")).toHaveCount(0);
-  expect((await new AxeBuilder({ page }).include('section[aria-labelledby="meta-coexistence-title"]').analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, 'section[aria-labelledby="meta-coexistence-title"]')).analyze()).violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
   await region().getByRole("heading", { name: "عميل Example", exact: true }).scrollIntoViewIfNeeded();
   await testInfo.attach("coexistence-inert-thread", { body: await page.screenshot(), contentType: "image/png" });

@@ -1,7 +1,8 @@
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, Param, Post, Req, SetMetadata } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, Param, Post, Query, Req, SetMetadata } from "@nestjs/common";
 import { appendAudit } from "./audit.js";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
+import { listCursor, listLimit, takeListPage } from "./list-pagination.js";
 import { NativeMembershipService, type NativeMembership } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
 import { authoritativeMfaPolicy, requirePrivilegedAuthentication } from "./privileged-auth.js";
@@ -9,6 +10,9 @@ import { isTenantRole, tenantRoles } from "./rbac.js";
 import { ServiceAuthService,type ZammadServiceRequest } from "./service-auth.service.js";
 import type { AuthenticatedRequest } from "./types.js";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const CANDIDATE_CURSOR=/^[1-9][0-9]{0,15}$/u;
+const DEFAULT_MEMBER_PAGE_SIZE="100";
+const DEFAULT_CANDIDATE_PAGE_SIZE="20";
 type NativeAuthenticationRow = {
   native_user_id: string; oidc_subject: string; role: string; active_mfa_required_roles: unknown;
   active_session_timeout_minutes: number | string; policy_version: number | string;
@@ -34,13 +38,16 @@ function nativeAuthenticationPolicy(row: NativeAuthenticationRow | undefined) {
 export class NativeMembershipController {
   constructor(private readonly database:DatabaseService,private readonly sync:NativeMembershipService){}
   @Get() @Requires("team:read")
-  async status(@Req()request:AuthenticatedRequest){
+  async status(@Req()request:AuthenticatedRequest,@Query("cursor")cursor?:string,@Query("limit")limitValue?:string){
     const tenantId=request.principal.tenantId;
+    const after=listCursor(cursor);
+    const limit=listLimit(limitValue??DEFAULT_MEMBER_PAGE_SIZE);
     const settings=(await this.database.rows<{native_membership_sync_enabled:boolean}>(tenantId,"SELECT native_membership_sync_enabled FROM tenant_settings WHERE tenant_id=$1",[tenantId]))[0];
-    const members=await this.database.rows<Pick<NativeMembership,"user_id"|"native_user_id"|"revision"|"applied_revision"|"sync_state"|"member_state">>(tenantId,"SELECT user_id,native_user_id,revision,applied_revision,sync_state,member_state FROM native_membership_projections WHERE tenant_id=$1 ORDER BY user_id",[tenantId]);
-    const captured=new Map(members.map(({user_id,...identity})=>[user_id,identity]));
-    const observations=members.length?await this.sync.observe(tenantId,members.map(member=>member.user_id),captured):new Map();
-    return{enabled:settings?.native_membership_sync_enabled===true,members:members.map(member=>({...member,nativeObservation:observations.get(String(member.user_id))}))};
+    const rows=await this.database.rows<Pick<NativeMembership,"user_id"|"native_user_id"|"revision"|"applied_revision"|"sync_state"|"member_state">>(tenantId,"SELECT user_id,native_user_id,revision,applied_revision,sync_state,member_state FROM native_membership_projections WHERE tenant_id=$1 AND ($2::uuid IS NULL OR user_id>$2::uuid) ORDER BY user_id LIMIT $3",[tenantId,after,limit+1]);
+    const page=takeListPage(rows,limit,member=>member.user_id);
+    const captured=new Map(page.items.map(({user_id,...identity})=>[user_id,identity]));
+    const observations=page.items.length?await this.sync.observe(tenantId,page.items.map(member=>member.user_id),captured):new Map();
+    return{enabled:settings?.native_membership_sync_enabled===true,members:page.items.map(member=>({...member,nativeObservation:observations.get(String(member.user_id))})),next_cursor:page.next_cursor};
   }
   @Post("enable") @Requires("team:write")
   async enable(@Req()request:AuthenticatedRequest){
@@ -56,7 +63,18 @@ export class NativeMembershipController {
     return this.status(request);
   }
   @Get(":userId/candidates") @Requires("team:write")
-  async candidates(@Req()request:AuthenticatedRequest,@Param("userId")userId:string){this.owner(request);this.user(userId);return{candidates:await this.sync.candidates(request.principal.tenantId,userId)};}
+  async candidates(@Req()request:AuthenticatedRequest,@Param("userId")userId:string,@Query("cursor")cursor?:string,@Query("limit")limitValue?:string){
+    this.owner(request);this.user(userId);
+    if(cursor!==undefined&&(typeof cursor!=="string"||!CANDIDATE_CURSOR.test(cursor)))throw new BadRequestException("Page cursor is invalid");
+    const limit=listLimit(limitValue??DEFAULT_CANDIDATE_PAGE_SIZE);
+    const discovered=await this.sync.candidates(request.principal.tenantId,userId);
+    const unique=new Map<string,(typeof discovered)[number]>();
+    for(const candidate of discovered){if(!unique.has(candidate.id))unique.set(candidate.id,candidate);}
+    const ordered=[...unique.values()].sort((left,right)=>{const a=BigInt(left.id),b=BigInt(right.id);return a<b?-1:a>b?1:0;});
+    const eligible=cursor===undefined?ordered:ordered.filter(candidate=>BigInt(candidate.id)>BigInt(cursor));
+    const page=takeListPage(eligible,limit,candidate=>candidate.id);
+    return{candidates:page.items,next_cursor:page.next_cursor};
+  }
   @Post(":userId/reconcile") @Requires("team:write")
   async reconcile(@Req()request:AuthenticatedRequest,@Param("userId")userId:string,@Body()body:{expectedRevision?:number;adoptUserId?:string;prerequisiteChange?:string}){
     this.owner(request);this.user(userId);

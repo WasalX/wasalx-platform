@@ -1,4 +1,4 @@
-import AxeBuilder from '@axe-core/playwright';
+import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import {expect,type ConsoleMessage,type Page,type TestInfo} from '@playwright/test';
 import {installMetaRoutingReadFixture} from './meta-routing.fixture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
@@ -85,7 +85,7 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
   expect(Math.min(inlineStart,inlineEnd,blockStart,blockEnd)).toBeGreaterThan(0);
   expect(inlineStart).toBeGreaterThanOrEqual(paddingStart);
   expect(inlineEnd).toBeGreaterThanOrEqual(paddingEnd);
-  expect((await new AxeBuilder({page}).include('dialog').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, 'dialog')).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);
   await confirm().click();await expect(dialog().getByRole('link',{name:copy['tenant.connection.reauthenticate'],exact:true})).toHaveAttribute('href',`/auth/login?step_up=privileged&return_to=${encodeURIComponent(`/app?view=connections&connection=${id}`)}`);await expect(confirm()).toBeDisabled();
   section=await open();expect(writes).toHaveLength(1);mode='forbidden';await act().click();await confirm().click();await expect(dialog().getByText(t('error.forbidden'),{exact:true})).toBeVisible();await expect(dialog().getByRole('link')).toHaveCount(0);await expect(confirm()).toBeDisabled();
   mode='notReady';await dialog().getByRole('button',{name:t('refresh'),exact:true}).click();await confirm().click();await expect(dialog().getByText(t('error.notReady'),{exact:true})).toBeVisible();await expect(confirm()).toBeDisabled();
@@ -113,7 +113,7 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
   expect(writes).toHaveLength(6);
   await retiredAccess();
   await refresh().scrollIntoViewIfNeeded();await info.attach('release-number-completed',{body:await page.screenshot(),contentType:'image/png'});
-  expect((await new AxeBuilder({page}).include(`section[aria-labelledby="number-release-${id}"]`).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, `section[aria-labelledby="number-release-${id}"]`)).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);
   // A contradictory receipt remains held through normal reads and reload, preserving its known ACK.
   view={...view,releaseId:null};section=await open();mode='receiptMismatch';await act().click();await confirm().click();await expect(dialog().getByText(t('bindingChanged'),{exact:true})).toBeVisible();
   section=await open();await expect(section.getByText(t('bindingChanged'),{exact:true})).toBeVisible();await expect(section.getByText(t('released'),{exact:true})).toHaveCount(0);expect(writes).toHaveLength(7);
