@@ -622,7 +622,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /ref=\{pageHeadingRef\} tabIndex=\{-1\}/u);
   assert.match(app, /if \(event && next !== view\) focusPageHeading\(\)/u);
   assert.match(app, /if \(viewChanged \|\| mobileNavigationOpen\) focusPageHeading\(\)/u);
-  assert.match(app, /<Audit rows=\{liveData\.audit\} showDiagnostics=\{role === "auditor"\} canExport=\{canExportAudit\}/u);
+  assert.match(app, /<Audit\s+rows=\{liveData\.audit\}\s+showDiagnostics=\{role === "auditor"\}\s+canExport=\{canExportAudit\}/u);
   assert.match(app, /action: friendlyAuditAction\(action, t\)/u);
   assert.doesNotMatch(app, /action: showDiagnostics \? label\(action\)/u);
   assert.match(app, /"WORKSPACE_USER", "WORKSPACE_AGENT"/u);
@@ -644,7 +644,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /const localizedTitle = \[t\(title\[0\]\), t\(title\[1\]\)\] as const/u);
   assert.doesNotMatch(app, /<title>\{`\$\{localizedTitle\[0\]\} · WasalX`\}<\/title>/u);
   assert.doesNotMatch(app, /<title>/u);
-  assert.match(app, /data-application-ready=\{shellValidationState==="ready"\?"true":"false"\}/u);
+  assert.match(app, /data-application-ready=\{\s*shellHydrated && shellValidationState === "ready" \? "true" : "false"\s*\}/u);
   assert.doesNotMatch(app, /MutationObserver/u);
   assert.match(app, /document\.title = `\$\{documentTitle\} · WasalX`/u);
   assert.match(app, /if \(!tenantRole\) document\.title = `\$\{t\("tenant\.boundary\.error\.heading"\)\} · WasalX`/u);
@@ -795,6 +795,20 @@ test("large tenant workspaces load only when their route is selected", async () 
   assert.doesNotMatch(source, /import \{ CaseLifecycle \} from "\.\/CaseLifecycle"/u);
   assert.doesNotMatch(source, /import \{ BotAutomation, PluginCatalog \} from "\.\/BotAutomation"/u);
   assert.match(source, /<Suspense fallback=\{<WorkspaceLoading \/>\}>/u);
+});
+
+test("tenant readiness waits for shell hydration and the primary view commit", async () => {
+  const source = await read("app/WasalXApp.tsx");
+  assert.match(
+    source,
+    /data-application-ready=\{\s*shellHydrated && shellValidationState === "ready" \? "true" : "false"\s*\}/u,
+    "the server-rendered shell cannot advertise client readiness",
+  );
+  assert.match(
+    source,
+    /<Suspense fallback=\{<WorkspaceLoading \/>\}>\s*\{children\}\s*<WorkspaceViewReady view=\{view\} \/>\s*<\/Suspense>/u,
+    "the readiness marker must commit with the primary view",
+  );
 });
 
 test("shared shell stays truthful, bounded, and operable on mobile", async () => {
@@ -979,9 +993,31 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
     read("lib/i18n/messages/en/tenant.ts"),
     read("lib/i18n/messages/ar/tenant.ts"),
   ]);
-  const views = ["Groups", "Rules", "BotAutomation", "PluginCatalog", "ClientRouting", "InboxWorkspace", "CaseLifecycle", "Deliveries", "TeamAccess", "Audit", "Settings"];
+  assert.equal(
+    [...source.matchAll(/<Suspense fallback=\{<WorkspaceLoading \/>\}>/gu)].length,
+    1,
+    "WorkspaceLoading is only for the shared primary-view boundary",
+  );
+  const views = [
+    ...source.matchAll(/<WorkspaceView view=\{view\}>\s*<(\w+)/gu),
+  ].map((match) => match[1]);
+  assert.deepEqual(views, [
+    "Overview",
+    "Connections",
+    "Groups",
+    "Rules",
+    "BotAutomation",
+    "PluginCatalog",
+    "ClientRouting",
+    "InboxWorkspace",
+    "CaseLifecycle",
+    "Deliveries",
+    "TeamAccess",
+    "SupportAccess",
+    "Audit",
+    "Settings",
+  ]);
   const wrapped = (fallback) => [...source.matchAll(new RegExp(String.raw`<Suspense fallback=\{<${fallback}(?: quiet=\{!metaSectionLoaded\})? />\}>\s*(?:\{[^<]*)?<(\w+)`, "gu"))].map((match) => match[1]);
-  assert.deepEqual(wrapped("WorkspaceLoading"), views, "WorkspaceLoading is only for whole views");
   const slots = wrapped("SectionLoading");
   for (const slot of ["MetaCostUsage", "SupportTeams", "MailboxAdministration", "ConnectedDataServices", "MetaNumberRelease", "MetaTemplatePreparation", "MetaSignup", "NativeRoutingSync", "WorkspaceAccess"]) {
     assert.ok(slots.includes(slot), `${slot} must load with the compact SectionLoading state`);
