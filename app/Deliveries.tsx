@@ -64,6 +64,7 @@ export function Deliveries({
   showDiagnostics,
   openReviewCount,
   reviewsLoaded,
+  reviewsDenied,
   mutationHeaders,
   selectedDeliveryId,
   selectDelivery,
@@ -84,6 +85,7 @@ export function Deliveries({
   showDiagnostics:boolean;
   openReviewCount?:number|null;
   reviewsLoaded:(rows:RecordRow[])=>void;
+  reviewsDenied?:()=>void;
   mutationHeaders:Record<string,string>;
   selectedDeliveryId: string | null;
   selectDelivery: (id: string | null) => void;
@@ -116,10 +118,11 @@ export function Deliveries({
   const reviewDenied = useCallback((error: unknown) => {
     reviewLoadFence.current.invalidate();
     clearReviews();
-    reviewsLoaded([]);
+    if (reviewsDenied) reviewsDenied();
+    else reviewsLoaded([]);
     setReviewLoading(false);
     setReviewError(operatorFailureMessage(error, t("tenant.deliveries.errors.reviewQueue")));
-  }, [clearReviews, reviewsLoaded, t]);
+  }, [clearReviews, reviewsDenied, reviewsLoaded, t]);
   const loadReviews = useCallback(async (signal?: AbortSignal) => {
     if (reviewsPending()) return;
     const request = reviewLoadFence.current.begin();
@@ -152,7 +155,7 @@ export function Deliveries({
     <section className="panel table-panel">
       <div className="delivery-workspace-switch" role="group" aria-label={t("tenant.deliveries.workspaceLabel")}>
         <button type="button" aria-pressed={mode==="deliveries"} className={mode==="deliveries"?"active":""} onClick={()=>selectMode("deliveries")}><span className="mirror-rtl" aria-hidden="true">⇢</span>{t("tenant.deliveries.messageDelivery")}</button>
-        {canReadReview?<button type="button" aria-pressed={mode==="review"} className={mode==="review"?"active":""} onClick={()=>selectMode("review")}><span aria-hidden="true">◇</span>{t("tenant.deliveries.operatorReview")}{reviews?<em>{formatNumber(openReviewCount??reviews.filter(item=>item.state==="OPEN").length, locale)}</em>:null}</button>:null}
+        {canReadReview?<button type="button" aria-pressed={mode==="review"} className={mode==="review"?"active":""} onClick={()=>selectMode("review")}><span aria-hidden="true">◇</span>{t("tenant.deliveries.operatorReview")}{reviews&&!(reviewError&&!reviews.length)?<em>{formatNumber(openReviewCount??reviews.filter(item=>item.state==="OPEN").length, locale)}</em>:null}</button>:null}
       </div>
       {mode==="deliveries"?<div>
       <div className="tabs" role="group" aria-label={t("tenant.deliveries.filterLabel")}>

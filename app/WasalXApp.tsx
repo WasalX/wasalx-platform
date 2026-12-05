@@ -22,7 +22,7 @@ import { formatDuration, formatInitials, formatNumber } from "../lib/i18n/format
 import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { readBoundedJson } from "../lib/bounded-json.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
-import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, shouldPauseAutomaticRefresh, unmatchedReviewItems } from "../lib/operator-ui.ts";
+import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, unmatchedReviewItems, type ReviewSummary } from "../lib/operator-ui.ts";
 import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { ListPagingControl, useListPaging } from "./list-paging";
@@ -83,7 +83,7 @@ type DashboardData = {
   deliveries: RecordRow[];
   audit: RecordRow[];
   reviews?: RecordRow[];
-  reviewSummary?: { open: number; attention: number } | null;
+  reviewSummary?: ReviewSummary | null;
   reviewQueueAvailable?: boolean;
   health?: RecordRow;
 };
@@ -465,7 +465,7 @@ function TenantWasalXApp({
   const dashboardLoadFence=useRef(createLatestRequestFence());
   const [expiredSessionReturnTo, setExpiredSessionReturnTo] = useState<string | null>(null);
   const [openReviews, setOpenReviews] = useState<RecordRow[]>([]);
-  const [reviewSummary, setReviewSummary] = useState<{ open: number; attention: number } | null>(null);
+  const [reviewSummary, setReviewSummary] = useState<ReviewSummary | null>(null);
   const [reviewQueueAvailable, setReviewQueueAvailable] = useState<boolean | undefined>();
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
@@ -725,24 +725,24 @@ function TenantWasalXApp({
     const request=openReviewsLoadFence.current.begin();
     const isCurrent=()=>!signal?.aborted&&openReviewsLoadFence.current.isCurrent(request);
     try {
-      const [response, summaryResponse] = await Promise.all([
+      const [response, summary] = await Promise.all([
         fetch("/api/reviews", { cache: "no-store", signal }),
-        fetch("/api/reviews/summary", { cache: "no-store", signal }),
+        fetch("/api/reviews/summary", { cache: "no-store", signal })
+          .then((summaryResponse) => readReviewSummaryResponse(summaryResponse))
+          .catch((problem) => {
+            if (isAbortError(problem)) throw problem;
+            return null;
+          }),
       ]);
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const rows = await response.json() as RecordRow[];
-      const summary = summaryResponse.ok ? await summaryResponse.json() as { open: unknown; attention: unknown } : null;
       if (isCurrent()) {
         setOpenReviews(rows.filter((row) => String(row.state) === "OPEN"));
-        setReviewSummary(
-          summary && Number.isSafeInteger(summary.open) && Number.isSafeInteger(summary.attention)
-            ? { open: Number(summary.open), attention: Number(summary.attention) }
-            : null,
-        );
+        setReviewSummary(summary);
         setReviewQueueAvailable(true);
       }
     } catch (problem) {
-      if (problem instanceof DOMException && problem.name === "AbortError") return;
+      if (isAbortError(problem)) return;
       if (isCurrent()) { setOpenReviews([]); setReviewSummary(null); setReviewQueueAvailable(false); }
     }
   }, [canReadReview, runtime]);
@@ -750,16 +750,21 @@ function TenantWasalXApp({
     setOpenReviews(rows.filter((row) => String(row.state) === "OPEN"));
     setReviewQueueAvailable(true);
     if (runtime !== "D1" && canReadReview) {
-      void fetch("/api/reviews/summary", { cache: "no-store" })
-        .then((response) => (response.ok ? response.json() as Promise<{ open: unknown; attention: unknown }> : null))
-        .then((summary) => {
-          if (summary && Number.isSafeInteger(summary.open) && Number.isSafeInteger(summary.attention)) {
-            setReviewSummary({ open: Number(summary.open), attention: Number(summary.attention) });
-          }
-        })
-        .catch(() => undefined);
+      void refreshReviewSummary({
+        fence: openReviewsLoadFence.current,
+        apply: setReviewSummary,
+      });
+    } else {
+      openReviewsLoadFence.current.invalidate();
+      setReviewSummary(null);
     }
   }, [canReadReview, runtime]);
+  const handleReviewsDenied = useCallback(() => {
+    openReviewsLoadFence.current.invalidate();
+    setOpenReviews([]);
+    setReviewSummary(null);
+    setReviewQueueAvailable(false);
+  }, []);
   useEffect(() => {
     if (runtime === "D1" || !canReadReview) return;
     const controller = new AbortController();
@@ -1373,6 +1378,7 @@ function TenantWasalXApp({
                 showDiagnostics={role === "auditor"}
                 openReviewCount={reviewSummary?.open ?? null}
                 reviewsLoaded={handleReviewsLoaded}
+                reviewsDenied={handleReviewsDenied}
                 mutationHeaders={mutationHeaders}
                 selectedDeliveryId={selectedDeliveryId}
                 selectDelivery={(id) => navigate("deliveries", id ? { delivery: id } : {})}

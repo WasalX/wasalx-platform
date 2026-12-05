@@ -10,9 +10,13 @@ import {
   confirmUnsavedNavigation,
   createLatestRequestFence,
   operatorResponseFailure,
+  parseReviewSummary,
+  readReviewSummaryResponse,
+  refreshReviewSummary,
   shouldPauseAutomaticRefresh,
   unmatchedReviewItems,
   visibleReviewMetadata,
+  type ReviewSummary,
 } from "../lib/operator-ui.ts";
 
 test("coded operator failures preserve localized structured reauthentication", async () => {
@@ -167,4 +171,224 @@ test("cost usage preserves both period edits queued in one render", async (t) =>
   const html = renderToStaticMarkup(React.createElement(EditPeriod));
   assert.doesNotMatch(html, /cost\.invalidPeriod/u, "Both edits should form a valid period for the cost request");
   assert.ok(html.includes(`value="${from}"`) && html.includes(`value="${to}"`), "Both date inputs should retain their edited values");
+});
+
+function createDeferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  let reject: (reason?: unknown) => void = () => {};
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test("parseReviewSummary accepts only non-negative safe integers", () => {
+  assert.deepEqual(parseReviewSummary({ open: 0, attention: 0 }), { open: 0, attention: 0 });
+  assert.deepEqual(parseReviewSummary({ open: 105, attention: 101 }), { open: 105, attention: 101 });
+  assert.deepEqual(
+    parseReviewSummary({ open: Number.MAX_SAFE_INTEGER, attention: 0 }),
+    { open: Number.MAX_SAFE_INTEGER, attention: 0 },
+  );
+  const normalizedZero = parseReviewSummary({ open: -0, attention: -0 });
+  assert.ok(normalizedZero !== null);
+  assert.equal(Object.is(normalizedZero.open, 0), true);
+  assert.equal(Object.is(normalizedZero.attention, 0), true);
+
+  for (const invalid of [
+    null,
+    undefined,
+    0,
+    "1",
+    true,
+    [1, 2],
+    {},
+    { open: 1 },
+    { attention: 1 },
+    { open: -1, attention: 0 },
+    { open: 0, attention: -1 },
+    { open: 1.5, attention: 0 },
+    { open: 0, attention: 2.25 },
+    { open: Number.NaN, attention: 0 },
+    { open: Number.POSITIVE_INFINITY, attention: 0 },
+    { open: Number.MAX_SAFE_INTEGER + 1, attention: 0 },
+    { open: 0, attention: Number.MAX_SAFE_INTEGER + 1 },
+    { open: "2", attention: 1 },
+    { open: 2, attention: "1" },
+    { open: null, attention: 0 },
+  ]) {
+    assert.equal(parseReviewSummary(invalid), null, `expected invalid summary to fail closed: ${String(invalid)}`);
+  }
+});
+
+test("readReviewSummaryResponse fails closed on non-OK, malformed JSON, and invalid shapes", async () => {
+  assert.deepEqual(
+    await readReviewSummaryResponse(new Response(JSON.stringify({ open: 4, attention: 2 }), { status: 200 })),
+    { open: 4, attention: 2 },
+  );
+  assert.equal(
+    await readReviewSummaryResponse(new Response(JSON.stringify({ open: 4, attention: 2 }), { status: 403 })),
+    null,
+  );
+  assert.equal(
+    await readReviewSummaryResponse(new Response(JSON.stringify({ open: 4, attention: 2 }), { status: 500 })),
+    null,
+  );
+  assert.equal(
+    await readReviewSummaryResponse(new Response("{not-json", { status: 200 })),
+    null,
+  );
+  assert.equal(
+    await readReviewSummaryResponse(new Response(JSON.stringify({ open: -2, attention: 1 }), { status: 200 })),
+    null,
+  );
+});
+
+test("refreshReviewSummary clears stale state on 403, non-OK, invalid payload, and rejection", async () => {
+  const fence = createLatestRequestFence();
+  const requests: Array<{ input: string; cache: string | undefined }> = [];
+  let current: ReviewSummary | null = { open: 105, attention: 103 };
+
+  const runCase = async (responder: () => Promise<Response>) => {
+    current = { open: 105, attention: 103 };
+    const result = await refreshReviewSummary({
+      fence,
+      fetcher: async (input, init) => {
+        requests.push({ input, cache: init?.cache });
+        return responder();
+      },
+      apply: (summary) => {
+        current = summary;
+      },
+    });
+    assert.equal(result, null);
+    assert.equal(current, null);
+  };
+
+  await runCase(async () => new Response(JSON.stringify({ error: "Role lacks review:read" }), { status: 403 }));
+  await runCase(async () => new Response("server error", { status: 500 }));
+  await runCase(async () => new Response(JSON.stringify({ open: -1, attention: 0 }), { status: 200 }));
+  await runCase(async () => new Response("{bad-json", { status: 200 }));
+  await runCase(async () => {
+    throw new Error("network unavailable");
+  });
+
+  assert.equal(requests.length, 5);
+  for (const request of requests) {
+    assert.equal(request.input, "/api/reviews/summary");
+    assert.equal(request.cache, "no-store");
+  }
+});
+
+test("refreshReviewSummary fences out-of-order responses and skips post-unmount updates", async () => {
+  const fence = createLatestRequestFence();
+  const applied: Array<ReviewSummary | null> = [];
+  const first = createDeferred<Response>();
+  const second = createDeferred<Response>();
+
+  const firstRun = refreshReviewSummary({
+    fence,
+    fetcher: async () => first.promise,
+    apply: (summary) => {
+      applied.push(summary);
+    },
+  });
+  const secondRun = refreshReviewSummary({
+    fence,
+    fetcher: async () => second.promise,
+    apply: (summary) => {
+      applied.push(summary);
+    },
+  });
+
+  second.resolve(new Response(JSON.stringify({ open: 9, attention: 4 }), { status: 200 }));
+  assert.deepEqual(await secondRun, { open: 9, attention: 4 });
+
+  // An older response arriving later must not overwrite the newer summary.
+  first.resolve(new Response(JSON.stringify({ open: 105, attention: 103 }), { status: 200 }));
+  assert.equal(await firstRun, undefined);
+  assert.deepEqual(applied, [{ open: 9, attention: 4 }]);
+
+  // An older response arriving after a newer 403 clear must not restore stale counts.
+  const stale = createDeferred<Response>();
+  const denied = createDeferred<Response>();
+  const staleRun = refreshReviewSummary({
+    fence,
+    fetcher: async () => stale.promise,
+    apply: (summary) => {
+      applied.push(summary);
+    },
+  });
+  const deniedRun = refreshReviewSummary({
+    fence,
+    fetcher: async () => denied.promise,
+    apply: (summary) => {
+      applied.push(summary);
+    },
+  });
+
+  denied.resolve(new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }));
+  assert.equal(await deniedRun, null);
+  stale.resolve(new Response(JSON.stringify({ open: 88, attention: 80 }), { status: 200 }));
+  assert.equal(await staleRun, undefined);
+  assert.deepEqual(applied, [{ open: 9, attention: 4 }, null]);
+
+  // Invalidating the shared fence on unmount suppresses both late resolutions and late rejections.
+  const afterUnmountResolve = createDeferred<Response>();
+  const resolveRun = refreshReviewSummary({
+    fence,
+    fetcher: async () => afterUnmountResolve.promise,
+    apply: (summary) => {
+      applied.push(summary);
+    },
+  });
+  fence.invalidate();
+  afterUnmountResolve.resolve(new Response(JSON.stringify({ open: 12, attention: 7 }), { status: 200 }));
+  assert.equal(await resolveRun, undefined);
+
+  const afterUnmountReject = createDeferred<Response>();
+  const rejectRun = refreshReviewSummary({
+    fence,
+    fetcher: async () => afterUnmountReject.promise,
+    apply: (summary) => {
+      applied.push(summary);
+    },
+  });
+  fence.invalidate();
+  afterUnmountReject.reject(new Error("late failure"));
+  assert.equal(await rejectRun, undefined);
+
+  // AbortError also leaves state untouched.
+  const abortedRun = refreshReviewSummary({
+    fence,
+    fetcher: async () => {
+      throw new DOMException("Aborted", "AbortError");
+    },
+    apply: (summary) => {
+      applied.push(summary);
+    },
+  });
+  assert.equal(await abortedRun, undefined);
+  assert.deepEqual(applied, [{ open: 9, attention: 4 }, null]);
+});
+
+test("WasalXApp and Deliveries wire shared review summary fencing and fail-closed revocation", async () => {
+  const [shell, deliveries] = await Promise.all([
+    readFile(new URL("../app/WasalXApp.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/Deliveries.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(shell, /readReviewSummaryResponse\(summaryResponse\)/u);
+  assert.match(
+    shell,
+    /const handleReviewsLoaded = useCallback\([\s\S]{0,400}refreshReviewSummary\(\{\s*fence: openReviewsLoadFence\.current,\s*apply: setReviewSummary,\s*\}\)/u,
+  );
+  assert.doesNotMatch(shell, /Number\.isSafeInteger\(summary\./u);
+  assert.match(
+    shell,
+    /const handleReviewsDenied = useCallback\(\(\) => \{\s*openReviewsLoadFence\.current\.invalidate\(\);\s*setOpenReviews\(\[\]\);\s*setReviewSummary\(null\);\s*setReviewQueueAvailable\(false\);\s*\}, \[\]\);/u,
+  );
+  assert.match(shell, /reviewsDenied=\{handleReviewsDenied\}/u);
+  assert.match(shell, /return \(\) => \{ active = false; controller\.abort\(\);fence\.invalidate\(\) \};/u);
+  assert.match(deliveries, /if \(reviewsDenied\) reviewsDenied\(\);/u);
+  assert.match(deliveries, /\{reviews&&!\(reviewError&&!reviews\.length\)\?<em>/u);
 });
