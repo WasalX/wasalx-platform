@@ -1885,8 +1885,12 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.match(integration.services.postgres.options, /--tmpfs /u);
   assert(coverage.steps.some(step => runsFile(step.run ?? "", "scripts/postgres-scenario-registry.mjs")));
   assert(integration.steps.some(step => runsFile(step.run ?? "", "scripts/test-postgres-integration.mjs", "--shard")));
-  assert.deepEqual(integration.permissions, { contents: "read" });
-  assert.match(integration.services.postgres.image, /^postgres:[^@]+@sha256:[a-f0-9]{64}$/u);
+  assert.deepEqual(integration.permissions, { contents: "read", packages: "read" });
+  assert.match(integration.services.postgres.image, /^ghcr\.io\/wasalx\/ci-postgres@sha256:[a-f0-9]{64}$/u);
+  assert.deepEqual(integration.services.postgres.credentials, {
+    username: "${{ github.actor }}",
+    password: "${{ github.token }}",
+  });
   const devPreflightFile = "tests/installer-dev-recreatability.test.mjs";
   const smokeScript = "scripts/test-docker-stack.sh";
   const smokeSource = await read(smokeScript);
