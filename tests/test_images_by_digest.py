@@ -551,7 +551,7 @@ set -- 'example=1.2.3'
     def test_pull_request_matrix_reruns_all_for_shared_build_inputs(self):
         rows = images.matrix()["include"]
         for path in ["scripts/release/images-by-digest.py", "scripts/release/image_registry_retry.py",
-                     ".github/workflows/ci.yml",
+                     ".github/workflows/ci.yml", ".github/buildkit.toml",
                      ".github/actions/ci-buildx/action.yml",
                      "scripts/release/prepare-buildx-cache.sh",
                      "scripts/release/fetch-verified-asset.sh",
@@ -856,6 +856,28 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             images.pull("base")
         self.assertEqual([call.args[0] for call in run.call_args_list], [command] * 3)
         self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
+
+    def test_mirrored_base_inspection_loads_the_exact_dockerfile_pin_through_buildkit(self):
+        digest = "a" * 64
+        reference = f"cgr.dev/chainguard/wolfi-base:latest@sha256:{digest}"
+        tag = f"wasalx/inspection-base:{digest}"
+        base = {"Config": {"Env": ["BASE=1"]}, "RootFS": {"Layers": ["sha256:" + "b" * 64]}}
+
+        def build(*args, **kwargs):
+            self.assertEqual(args[:-1], (
+                "docker", "buildx", "build", "--progress=plain", "--platform", "linux/amd64",
+                "--load", "--provenance=false", "--sbom=false", "--tag", tag,
+            ))
+            self.assertEqual((Path(args[-1]) / "Dockerfile").read_text(), f"FROM {reference}\n")
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(images, "registry_output", side_effect=build) as registry,
+              patch.object(images, "run", return_value=json.dumps([base])) as inspect,
+              patch.object(images, "pull") as pull):
+            self.assertEqual(images.inspect_base(reference, directory), base)
+        registry.assert_called_once()
+        inspect.assert_called_once_with("docker", "image", "inspect", tag)
+        pull.assert_not_called()
 
     def test_registry_transport_recovers_without_changing_command_or_output(self):
         command = ("docker", "push", "image")
