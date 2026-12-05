@@ -371,7 +371,11 @@ export class TenantAdministrationController {
       throw new BadRequestException("Unknown delivery confirmation must be a boolean");
     }
     const confirmUnknownDelivery = body.confirmUnknownDelivery === true;
-    const requestHash = canonicalHash({ action: "RESEND", invitationId: id, expiresInDays, confirmUnknownDelivery });
+    const digest = (invitationId: string) =>
+      canonicalHash({ action: "RESEND", invitationId, expiresInDays, confirmUnknownDelivery });
+    const legacyHash = digest(id);
+    id = id.toLowerCase();
+    const requestHash = digest(id);
     return this.database.withTenant(request.principal.tenantId, async (client) => {
       await lockIdempotency(client, request.principal.tenantId, idempotencyKey);
       const replay = (await client.query<InvitationRow & { request_sha256: string }>(
@@ -387,7 +391,7 @@ export class TenantAdministrationController {
         [request.principal.tenantId, idempotencyKey],
       )).rows[0];
       if (replay) {
-        if (replay.request_sha256 !== requestHash || replay.id !== id) {
+        if (replay.id !== id || (replay.request_sha256 !== requestHash && replay.request_sha256 !== legacyHash)) {
           throw new ConflictException("The idempotency key was already used for another invitation request");
         }
         return invitationResponse(replay, true);

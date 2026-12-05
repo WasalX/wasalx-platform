@@ -92,7 +92,7 @@ export async function verifyMetaDirectIdentityPostgres(adminUrl,workerConfig,app
  const proof={schemaVersion:1,claim:'PHONE_ACCOUNT_RELATION_VERIFIED',tenantId,connectionId,...asset,secretReference,
   graphVersion:'v24.0',verifiedAt:metadata.verifiedAt,responseSha256:'a'.repeat(64),credentialFingerprint:createHash('sha256').update(templateAccessToken).digest('hex'),
   operationId:randomUUID(),fencingToken:1,credentialMetadata:metadata};
- const conversationId=randomUUID();
+ const conversationId=randomUUID().slice(0,-2)+'ab';
  const prefix=`direct-identity-${tenantId}`,ticketId='98231';
  const hash=value=>createHash('sha256').update(typeof value==='string'?value:JSON.stringify(value)).digest('hex');
  const reference=chat=>'BOT-'+hash(tenantId+':'+assignmentId+':'+chat).slice(0,12).toUpperCase();
