@@ -1,6 +1,6 @@
+import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator } from "@playwright/test";
 import { languageTag, supportedLocales, textDirection } from "../../lib/i18n/locales.ts";
 import { englishTenantMessages as en } from "../../lib/i18n/messages/en/tenant.ts";
@@ -169,8 +169,7 @@ for (const theme of ["light", "dark"] as const) {
             await expect(cancel).toHaveCount(0);
             const recoverable = await screenshot("recovery");
 
-            await discover.focus();
-            await page.keyboard.press("Enter");
+            await pressWhenReady(discover, "Enter");
             await expect(signup.getByText(messages["tenant.metaSignup.recovery.checkStatus"], { exact: true })).toBeVisible();
             await expect(discover).toBeDisabled();
             await expect(refresh).toBeEnabled();
@@ -178,8 +177,7 @@ for (const theme of ["light", "dark"] as const) {
             await expect(refresh).toHaveAccessibleDescription(messages["tenant.metaSignup.recovery.checkStatus"]);
             const readback = page.waitForResponse(response => response.request().method() === "GET"
               && new URL(response.url()).pathname.endsWith("/attempts/" + prepared.attemptId));
-            await refresh.focus();
-            await page.keyboard.press("Enter");
+            await pressWhenReady(refresh, "Enter");
             expect((await readback).ok()).toBe(true);
             await expect(numbersGuidance).toBeVisible();
 
@@ -187,8 +185,7 @@ for (const theme of ["light", "dark"] as const) {
             await expect(signup.getByText(messages["tenant.metaSignup.status.NUMBER_REQUIRED"], { exact: true })).toBeVisible();
             expect(discoveryBodies).toEqual([{ expectedRevision: recovery.revision }, { expectedRevision: recovery.revision }]);
             await expect(cancel).toBeEnabled();
-            await cancel.focus();
-            await page.keyboard.press("Enter");
+            await pressWhenReady(cancel, "Enter");
             await expect(signup.getByText(messages["tenant.metaSignup.status.CANCELLED"], { exact: true })).toBeVisible();
             expect(cancellationBodies).toEqual([{ expectedRevision: 3 }]);
             expect(errors).toEqual([]);
@@ -229,7 +226,7 @@ for (const theme of ["light", "dark"] as const) {
           } as const;
           await page.screenshot({ ...screenshotOptions, path: testInfo.outputPath(storyId + ".png") });
 
-          const { violations } = await new AxeBuilder({ page }).include("#storybook-root").withTags(wcagTags).analyze();
+          const { violations } = await (await axeOnReady(page, "#storybook-root")).withTags(wcagTags).analyze();
           const findings = violations.flatMap(violation =>
             violation.nodes.map(node => ({ rule: violation.id, target: node.target, detail: node.failureSummary })),
           );
@@ -319,8 +316,7 @@ for (const theme of ["light", "dark"] as const) {
         fullPage: true, animations: "disabled", caret: "hide", scale: "css",
       });
 
-      await continueInMeta.focus();
-      await page.keyboard.press("Enter");
+      await pressWhenReady(continueInMeta, "Enter");
       await capturePending(initialLocale);
       await expect(continueInMeta).toBeFocused();
       await page.keyboard.press("Enter");

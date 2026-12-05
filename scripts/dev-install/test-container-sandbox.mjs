@@ -75,6 +75,85 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
       field,
     );
   }
+  const unmountedVolume = structuredClone(result.model);
+  unmountedVolume.volumes["unmounted-example"] = {};
+  assert.throws(
+    () => assertSandbox(unmountedVolume),
+    /unmounted top-level volume/u,
+  );
+  assert.equal(
+    Object.hasOwn(result.model.volumes ?? {}, "waha-noweb-sessions"),
+    false,
+    "inactive profile volume waha-noweb-sessions must not be published in DEV",
+  );
+});
+
+test("published DEV services explicitly mount every image-declared volume target", () => {
+  const { model } = admitted();
+  const declaredImageVolumes = [
+    [/(?:^|\/)postgres(?::|@|$)/u, ["/var/lib/postgresql/data"]],
+    [/(?:^|\/)minio(?::|@|$)/u, ["/data"]],
+    [/(?:^|\/)jaeger(?::|@|$)/u, ["/tmp"]],
+    [/(?:^|\/)alertmanager(?::|@|$)/u, ["/alertmanager"]],
+    [/(?:^|\/)prometheus(?::|@|$)/u, ["/prometheus"]],
+  ];
+  const normalizeTarget = (target) => {
+    const normalized = "/" + target.replace(/^\/+/u, "").replace(/\/+$/u, "");
+    return normalized === "" ? "/" : normalized;
+  };
+  let checkedPostgresServices = 0;
+  for (const [name, service] of Object.entries(model.services)) {
+    const targets = new Set(
+      (service.volumes ?? []).map((mount) => normalizeTarget(mount.target)),
+    );
+    for (const entry of service.tmpfs ?? []) {
+      targets.add(entry.split(":")[0]);
+    }
+    for (const [imagePattern, requiredTargets] of declaredImageVolumes) {
+      if (!imagePattern.test(service.image ?? "")) continue;
+      if (requiredTargets.includes("/var/lib/postgresql/data")) {
+        checkedPostgresServices += 1;
+      }
+      for (const requiredTarget of requiredTargets) {
+        assert.ok(
+          targets.has(requiredTarget),
+          `${name} (${service.image}) must mount image volume ${requiredTarget} via volumes or tmpfs`,
+        );
+      }
+    }
+  }
+  assert.ok(
+    checkedPostgresServices >= 6,
+    "expected at least 6 PostgreSQL-based services in the DEV Compose model",
+  );
+  const oneShots = new Set(
+    oneShotServiceNames(model, Object.keys(model.services)),
+  );
+  for (const name of [
+    "full-qualification-seed",
+    "runtime-role-bootstrap",
+    "zammad-activation",
+  ]) {
+    const service = model.services[name];
+    assert.ok(oneShots.has(name), `${name} must remain a DEV one-shot service`);
+    assert.equal(service.read_only, true, `${name} must use a read-only rootfs`);
+    assert.deepEqual(service.cap_drop, ["ALL"], `${name} must drop all caps`);
+    assert.deepEqual(
+      service.security_opt,
+      ["no-new-privileges:true"],
+      `${name} must forbid new privileges`,
+    );
+    const pgTmpfs = (service.tmpfs ?? []).find(
+      (entry) => entry.split(":")[0] === "/var/lib/postgresql/data",
+    );
+    assert.ok(
+      pgTmpfs,
+      `${name} must mount /var/lib/postgresql/data via tmpfs to prevent anonymous volumes`,
+    );
+    assert.match(pgTmpfs, /\bnosuid\b/u, `${name} tmpfs must set nosuid`);
+    assert.match(pgTmpfs, /\bnodev\b/u, `${name} tmpfs must set nodev`);
+    assert.match(pgTmpfs, /\bnoexec\b/u, `${name} tmpfs must set noexec`);
+  }
 });
 
 test("published DEV includes an isolated SMTP sink for the invitation mailer", () => {

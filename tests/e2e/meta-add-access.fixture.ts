@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
@@ -125,12 +125,12 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   await emit("late-new-number-code"); expect(writes.filter(item => item.path.endsWith("/exchange"))).toHaveLength(0);
   const prepare = section().getByRole("button", { name: t("tenant.metaSignup.addAccess.prepare"), exact: true });
   await expect(prepare).toBeEnabled();
-  await prepare.focus(); await page.keyboard.press("Enter");
+  await pressWhenReady(prepare, "Enter");
   await section().getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }).click(); await emit("add-access-code");
   await expect(section().getByRole("radio", { name: /12025550145/u })).not.toBeChecked();
   for (const number of ["12025550146", "12025550147", "12025550148", "12025550149"]) await expect(section().getByRole("radio", { name: new RegExp(number) })).toBeDisabled();
   await expect(section().locator('input[type="password"]')).toHaveCount(0);
-  expect((await new AxeBuilder({ page }).include('section[aria-labelledby="meta-signup-heading"]').analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, 'section[aria-labelledby="meta-signup-heading"]')).analyze()).violations).toEqual([]);
   const reviewExisting = t("tenant.metaSignup.addAccess.reviewExisting").replace("{name}", "\u2068Prior <name>\u2069");
   const reviewExistingButton = section().getByRole("button", { name: reviewExisting, exact: true });
   await expect(reviewExistingButton).toHaveText(reviewExisting);

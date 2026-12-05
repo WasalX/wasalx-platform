@@ -1,5 +1,5 @@
+import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import {expect,test,type Route,type Download} from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 
@@ -52,7 +52,7 @@ test('published statement history preserves exact amounts, unknown quantity and 
  await initial!.fulfill({json:[]});await expect(panel.getByText(t('cost.statement.empty'),{exact:true})).toBeVisible();
  await page.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(accountB);await expect(panel.getByText(t('cost.statement.empty'),{exact:true})).toBeVisible();
  await page.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(accountA);await expect(panel.getByText('USD '+statement.amount,{exact:true})).toBeVisible();
- await panel.getByRole('button',{name:t('cost.statement.details'),exact:true}).focus();await page.keyboard.press('Enter');
+ await pressWhenReady(panel.getByRole('button',{name:t('cost.statement.details'),exact:true}), 'Enter');
  const detail=panel.getByRole('region',{name:t('cost.statement.details'),exact:true});
  await expect(detail.getByText(t('cost.statement.quantityUnknown'),{exact:false})).toBeVisible();
  await expect(detail.getByText('USD '+publication.estimatedAmount,{exact:true})).toBeVisible();
@@ -74,11 +74,11 @@ test('published statement history preserves exact amounts, unknown quantity and 
   }
   await testInfo.attach(`statement-table-keyboard-${key}-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:"image/png"});
  }
- expect((await new AxeBuilder({page}).include("details[open]").analyze()).violations).toEqual([]);
+ expect((await (await axeOnReady(page, "details[open]")).analyze()).violations).toEqual([]);
  const downloaded=page.waitForEvent('download');await panel.getByRole('button',{name:t('cost.statement.export'),exact:true}).click();
  const file=await downloaded;expect(file.suggestedFilename()).toBe('wasalx-cost-statements.csv');expect(await downloadText(file)).toBe(csv);
  await detail.scrollIntoViewIfNeeded();await testInfo.attach(`statement-breakdown-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:'image/png'});
- await detail.getByRole('button',{name:t('cost.statement.closeDetails'),exact:true}).focus();await page.keyboard.press('Enter');await expect(detail).toHaveCount(0);expect(errors).toEqual([]);
+ await pressWhenReady(detail.getByRole('button',{name:t('cost.statement.closeDetails'),exact:true}), 'Enter');await expect(detail).toHaveCount(0);expect(errors).toEqual([]);
  // A late detail cannot restore a closed/superseded account selection.
  delayDetail=true;await panel.getByRole('button',{name:t('cost.statement.details'),exact:true}).click();await expect.poll(()=>Boolean(detailRoute)).toBe(true);
  await detail.getByRole('button',{name:t('cost.statement.closeDetails'),exact:true}).click();
@@ -89,6 +89,6 @@ test('published statement history preserves exact amounts, unknown quantity and 
  await oldRoute!.fulfill({json:[]});await expect(panel.getByText('USD '+statement.amount,{exact:true})).toBeVisible();
  delayDetail=false;
  await page.getByLabel(t('cost.from'),{exact:true}).fill('2026-09-01T00:00');await expect(panel.getByRole('region',{name:t('cost.statement.details'),exact:true})).toHaveCount(0);
- expect(errors).toEqual([]);expect((await new AxeBuilder({page}).include('details[open]').analyze()).violations).toEqual([]);
+ expect(errors).toEqual([]);expect((await (await axeOnReady(page, 'details[open]')).analyze()).violations).toEqual([]);
  await testInfo.attach(`statement-history-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:'image/png'});
 });

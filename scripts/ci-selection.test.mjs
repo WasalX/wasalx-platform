@@ -62,12 +62,18 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   const pkg = "services/example/src/query.ts";
   const route = "app/api/new-route/route.ts";
   const served = "services/runtime/src/served.ts";
+  const unrelatedTrace = "helpers/public-browser-trace.py";
   const fixtures = {
     [pkg]: "export const query = 1;",
     [route]: "export const GET = () => Response.json(true);",
     [served]: "export const served = true;",
     "services/runtime/package.json": '{"name":"@wasalx/runtime"}',
-    "tests/hosted-platform-operator.mjs": 'import "./support/portal.mjs";',
+    "tests/hosted-platform-operator.mjs": `
+      import "./support/portal.mjs";
+      const sanitizer = new URL("./helpers/public-browser-trace.py", import.meta.url);
+    `,
+    "tests/helpers/public-browser-trace.py": "# Trace sanitizer\n",
+    [unrelatedTrace]: "# Unreferenced trace helper\n",
     "tests/support/portal.mjs": 'import "../helpers/start-service.mjs";',
     "tests/helpers/start-service.mjs":
       'const entry = "services/runtime/dist/cli.js"; spawn(process.execPath, [entry]);',
@@ -110,6 +116,20 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   );
   assert.deepEqual(selectedLanes(change(pkg)), ["integration"]);
   assert.deepEqual(selectedLanes(change(served)), ["application-e2e"]);
+  assert.deepEqual(
+    selectedLanes(change("tests/helpers/start-service.mjs")),
+    ["application-e2e"],
+  );
+  assert.deepEqual(
+    selectedLanes(change("tests/helpers/public-browser-trace.py")),
+    ["application-e2e"],
+  );
+  assert.deepEqual(change(unrelatedTrace), {
+    full: true,
+    checks: true,
+    lanes: {},
+    reason: `unmapped input (${unrelatedTrace})`,
+  });
   assert.deepEqual(selectedLanes(change(route)), ["application-e2e"]);
   assert.deepEqual(selectedLanes(change("app/page.tsx")), ["application-e2e"]);
   const action = ".github/actions/ci-pnpm/action.yml";
@@ -169,6 +189,14 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     ["app/api/connections/[id]/disconnect/route.ts", integration],
     ["public/favicon.svg", integration],
     ["tests/multitenant-e2e.test.mjs", integration],
+    [
+      "tests/support/notion-token-provider.fixture.mjs",
+      (lanes) => assert.deepEqual(lanes, ["integration"]),
+    ],
+    [
+      "tests/support/compose-readiness.mjs",
+      (lanes) => assert.deepEqual(lanes, ["integration", "dev-install"]),
+    ],
     ["app/platform/PlatformConsole.tsx", application],
     ["app/page.tsx", application],
     ["app/not-found.tsx", application],
