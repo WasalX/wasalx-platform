@@ -1196,6 +1196,8 @@ function TenantWasalXApp({
             {view === "groups" && (
               <Suspense fallback={<WorkspaceLoading />}>
               <Groups
+                key={inboxScope}
+                canManageInvites={!isPrivateDemo && can(role, "group:write") && shellValidationState === "ready" && !signingOut}
                 rows={liveData.groups}
                 connections={connections}
                 query={query}
