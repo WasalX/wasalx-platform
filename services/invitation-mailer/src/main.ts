@@ -18,7 +18,13 @@ const config = loadInvitationMailerConfig();
 const store = new PostgresInvitationMailerStore(config.databaseUrl, config.tenantId);
 const secrets = new SidecarMailerSecretResolver(config.secretSidecarUrl, config.secretSidecarToken);
 const provider = ["smtp:", "smtps:"].includes(config.providerUrl.protocol)
-  ? new SmtpTransactionalEmailProvider(config.providerUrl, config.providerSecretReference, secrets, config.sender)
+  ? new SmtpTransactionalEmailProvider(
+    config.providerUrl,
+    config.providerSecretReference,
+    secrets,
+    config.sender,
+    { caFile: config.providerCaFile },
+  )
   : new HttpsTransactionalEmailProvider(config.providerUrl, config.providerSecretReference, secrets);
 const processor = new InvitationMailerProcessor(config, store, secrets, provider);
 

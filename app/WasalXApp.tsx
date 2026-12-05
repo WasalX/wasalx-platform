@@ -1,6 +1,7 @@
 "use client";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   lazy,
   Suspense,
   useCallback,
@@ -305,6 +306,31 @@ function NotificationCenter({
   );
 }
 
+function WorkspaceViewReady({ view }: { view: string }) {
+  useLayoutEffect(() => {
+    const main = document.getElementById("main-content");
+    if (!main) return;
+
+    main.dataset.workspaceViewReady = view;
+    return () => {
+      // Suspense cleans up layout effects when the primary view is hidden.
+      if (main.dataset.workspaceViewReady === view) {
+        delete main.dataset.workspaceViewReady;
+      }
+    };
+  }, [view]);
+  return null;
+}
+
+function WorkspaceView({ view, children }: { view: string; children: ReactNode }) {
+  return (
+    <Suspense fallback={<WorkspaceLoading />}>
+      {children}
+      <WorkspaceViewReady view={view} />
+    </Suspense>
+  );
+}
+
 export function WasalXApp(props: {
   initialData: DashboardData;
   initialView?: string;
@@ -345,6 +371,16 @@ function TenantWasalXApp({
   inboxScope: string;
 }) {
   const { t, locale, direction } = useI18n();
+  const [shellHydrated, setShellHydrated] = useState(false);
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setShellHydrated(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const runtime = String(initialData.tenant.runtime ?? "D1").toUpperCase();
   const isPrivateDemo = runtime === "D1";
   const canConfigure = !isPrivateDemo && can(role, "connection:write");
@@ -378,12 +414,6 @@ function TenantWasalXApp({
   const seededTheme = useBoundaryPreferences("tenant").theme;
   const [theme, setTheme] = useState<"light" | "dark">(seededTheme);
   const applicationRootRef = useRef<HTMLDivElement>(null);
-  const [hydrated, setHydrated] = useState(false);
-  const attachApplicationRoot = useCallback((root: HTMLDivElement | null) => {
-    applicationRootRef.current = root;
-    // React attaches the ref when it commits the client tree.
-    if (root) setHydrated(true);
-  }, []);
   const pageHeadingRef = useRef<HTMLHeadingElement>(null);
   const shellRetryRef = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
@@ -1013,9 +1043,11 @@ function TenantWasalXApp({
   return (
     <>
       <div
-        ref={attachApplicationRoot}
+        ref={applicationRootRef}
         className={theme === "dark" ? "theme-dark" : "theme-light"}
-        data-application-ready={hydrated && shellValidationState === "ready" ? "true" : "false"}
+        data-application-ready={
+          shellHydrated && shellValidationState === "ready" ? "true" : "false"
+        }
         data-shell-validation={shellValidationState}
         data-locale={locale}
         lang={locale}
@@ -1184,24 +1216,37 @@ function TenantWasalXApp({
               </div>
             ) : null}
             {view === "overview" && (
-              <Overview data={dashboardData} navigate={navigate} canReadCases={can(role, "ticket:read")} />
+              <WorkspaceView view={view}>
+                <Overview
+                  data={dashboardData}
+                  navigate={navigate}
+                  canReadCases={can(role, "ticket:read")}
+                />
+              </WorkspaceView>
             )}
             {view === "connections" && (
-              <><Connections
-                rows={connections}
-                query={query}
-                setQuery={setQuery}
-                open={(id) => navigate("connections", { connection: id })}
-                canConfigure={canConfigure}
-                mutationHeaders={mutationHeaders}
-              />
-              {!isPrivateDemo && can(role, "billing:read") && (
-                <MetaCostDisclosure key={String(initialData.tenant.id)} canExport={can(role, "billing:export")} />
-              )}</>
+              <WorkspaceView view={view}>
+                <Connections
+                  rows={connections}
+                  query={query}
+                  setQuery={setQuery}
+                  open={(id) => navigate("connections", { connection: id })}
+                  canConfigure={canConfigure}
+                  mutationHeaders={mutationHeaders}
+                />
+                {!isPrivateDemo && can(role, "billing:read") && (
+                  <MetaCostDisclosure
+                    key={String(initialData.tenant.id)}
+                    canExport={can(role, "billing:export")}
+                  />
+                )}
+              </WorkspaceView>
             )}
             {view === "groups" && (
-              <Suspense fallback={<WorkspaceLoading />}>
+              <WorkspaceView view={view}>
               <Groups
+                key={inboxScope}
+                canManageInvites={!isPrivateDemo && can(role, "group:write") && shellValidationState === "ready" && !signingOut}
                 rows={liveData.groups}
                 connections={connections}
                 query={query}
@@ -1224,10 +1269,10 @@ function TenantWasalXApp({
                 }}
                 reload={() => void loadDashboard()}
               />
-              </Suspense>
+              </WorkspaceView>
             )}
             {view === "rules" && (
-              <Suspense fallback={<WorkspaceLoading />}>
+              <WorkspaceView view={view}>
               <Rules
                 key={String(liveData.tenant.id)}
                 rows={liveData.rules}
@@ -1239,10 +1284,10 @@ function TenantWasalXApp({
                   void loadDashboard();
                 }}
               />
-              </Suspense>
+              </WorkspaceView>
             )}
             {view === "automation" && (
-              <Suspense fallback={<WorkspaceLoading />}>
+              <WorkspaceView view={view}>
                 <BotAutomation
                   key={String(liveData.tenant.id)}
                   canWrite={canConfigure}
@@ -1252,37 +1297,37 @@ function TenantWasalXApp({
                   workspaceId={String(liveData.tenant.id)}
                   openTicket={!isPrivateDemo && can(role, "ticket:read") ? ticket => navigate("inbox", { ticket }) : undefined}
                 />
-              </Suspense>
+              </WorkspaceView>
             )}
             {view === "plugins" && (
-              <Suspense fallback={<WorkspaceLoading />}>
+              <WorkspaceView view={view}>
                 <PluginCatalog
                   canWrite={canConfigure}
                   mutationHeaders={mutationHeaders}
                 />
-              </Suspense>
+              </WorkspaceView>
             )}
             {view === "routing" && (
-              <Suspense fallback={<WorkspaceLoading />}>
+              <WorkspaceView view={view}>
                 <ClientRouting
                   canWrite={canConfigure}
                   mutationHeaders={mutationHeaders}
                   connections={assignableConnections}
                 />
-              </Suspense>
+              </WorkspaceView>
             )}
             {view === "inbox" && (
-              <Suspense fallback={<WorkspaceLoading />}>
+              <WorkspaceView view={view}>
                 <InboxWorkspace key={inboxScope} mutationHeaders={mutationHeaders} selectedTicket={targetTicketNumber}
                   mode={inboxMode} selectedGroup={targetGroupId} selectedMessage={targetGroupMessageId}
                   selectGroup={(group, message) => navigate("inbox", { workspace: "groups", ...(group ? { group, message } : {}) })}
                   selectMode={mode => navigate("inbox", mode === "groups" ? { workspace: "groups", ...(targetGroupId ? { group: targetGroupId, message: targetGroupMessageId ?? undefined } : {}) } : targetTicketNumber ? { ticket: targetTicketNumber } : {})}
                   selectTicket={ticket => navigate("inbox", ticket ? { ticket } : {})}
                   canWrite={can(role, "ticket:write")} scope={inboxScope} recoveryScope={inboxRecoveryScope} owner={role === "tenant_owner"} signingOut={signingOut} />
-              </Suspense>
+              </WorkspaceView>
             )}
             {view === "cases" && (
-              <Suspense fallback={<WorkspaceLoading />}>
+              <WorkspaceView view={view}>
                 <CaseLifecycle
                   key={targetTicketNumber ?? "all-cases"}
                   openTicket={can(role, "ticket:read") ? ticket => navigate("inbox", { ticket }) : undefined}
@@ -1290,10 +1335,10 @@ function TenantWasalXApp({
                   mutationHeaders={mutationHeaders}
                   targetTicketNumber={targetTicketNumber}
                 />
-              </Suspense>
+              </WorkspaceView>
             )}
             {view === "deliveries" && (
-              <Suspense fallback={<WorkspaceLoading />}>
+              <WorkspaceView view={view}>
               <Deliveries
                 rows={liveData.deliveries}
                 canRetry={canRetry}
@@ -1321,33 +1366,43 @@ function TenantWasalXApp({
                   )
                 }
               />
-              </Suspense>
+              </WorkspaceView>
             )}
             {view === "team" && (
               <>
-              <Suspense fallback={<WorkspaceLoading />}>
+              <WorkspaceView view={view}>
               <TeamAccess
                 role={role}
                 currentUserId={user.userId}
                 canManage={canManageTeam}
                 mutationHeaders={mutationHeaders}
               />
-              </Suspense>
+              </WorkspaceView>
               {canManageTeam ? <Suspense fallback={<SectionLoading />}>
                 <SupportTeams key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} owner={role === "tenant_owner"} />
               </Suspense> : null}
               </>
             )}
             {view === "support" && (
-              <SupportAccess
-                canApprove={canApproveSupport}
-                mutationHeaders={mutationHeaders}
-              />
+              <WorkspaceView view={view}>
+                <SupportAccess
+                  canApprove={canApproveSupport}
+                  mutationHeaders={mutationHeaders}
+                />
+              </WorkspaceView>
             )}
-            {view === "audit" && <Suspense fallback={<WorkspaceLoading />}><Audit rows={liveData.audit} showDiagnostics={role === "auditor"} canExport={canExportAudit} /></Suspense>}
+            {view === "audit" && (
+              <WorkspaceView view={view}>
+                <Audit
+                  rows={liveData.audit}
+                  showDiagnostics={role === "auditor"}
+                  canExport={canExportAudit}
+                />
+              </WorkspaceView>
+            )}
             {view === "settings" && (
               <>
-              <Suspense fallback={<WorkspaceLoading />}>
+              <WorkspaceView view={view}>
               <Settings key={inboxScope} recoveryScope={inboxRecoveryScope}
                 editable={canWriteSettings}
                 role={role}
@@ -1355,7 +1410,7 @@ function TenantWasalXApp({
                 isFixturePreview={runtime === "FIXTURE"}
                 mutationHeaders={mutationHeaders}
               />
-              </Suspense>
+              </WorkspaceView>
               {canWriteSettings ? <div className="settings-grid"><div className="settings-mailbox"><Suspense fallback={<SectionLoading />}>
                 <MailboxAdministration key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} />
               </Suspense></div></div> : null}

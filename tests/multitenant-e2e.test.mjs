@@ -28,6 +28,7 @@ import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
 import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
+import { assertSignedReviewPaging } from "./support/signed-review-paging.fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
@@ -228,6 +229,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
     await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
       (page, action) => waitForApplication(page, resources, action));
+    await assertSignedReviewPaging(t, resources, portalOrigin, tenantA, connectionA);
     await assertWorkspacePaging(resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
@@ -931,7 +933,7 @@ const sliceSixInstance = "32000000-0000-4000-8000-000000000002";
 
 const sliceSixMeta = {
   connectionId: "85000000-0000-4000-8000-000000000001",
-  groupId: "85000000-0000-4000-8000-000000000002",
+  groupId: "85000000-0000-4000-8000-0000000000ab",
   phoneId: "12025550142",
   externalGroupId: "12025550143",
   token: "synthetic-slice-six-meta-credential",
@@ -945,6 +947,9 @@ async function startSliceSixMetaProvider() {
   const ca = join(directory, "ca.crt");
   const calls = [];
   let inviteLink = sliceSixMeta.oldLink;
+  let eligibilityStatus = 200;
+  let rotations = 0;
+  let omitResetLink = false;
   const server = createHttpsServer({ key: tls.key, cert: tls.cert }, async (request, response) => {
     try {
       const path = new URL(request.url, "https://127.0.0.1").pathname;
@@ -952,10 +957,15 @@ async function startSliceSixMetaProvider() {
       assert.equal(request.headers.authorization, "Bearer " + sliceSixMeta.token);
       calls.push([request.method, path, payload ? JSON.parse(payload) : null]);
       if (path === "/v24.0/" + sliceSixMeta.phoneId + "/groups") {
+        if (eligibilityStatus !== 200) return json(response, eligibilityStatus, {});
         return json(response, 200, request.method === "GET" ? { data: [] } : { request_id: "slice-six-create" });
       }
       if (path === "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link") {
-        if (request.method === "POST") inviteLink = sliceSixMeta.newLink;
+        if (request.method === "POST") {
+          rotations += 1;
+          inviteLink = rotations === 1 ? sliceSixMeta.newLink : sliceSixMeta.newLink + rotations;
+          if (omitResetLink) return json(response, 202, {});
+        }
         return json(response, 200, { invite_link: inviteLink });
       }
       return json(response, 404, {});
@@ -976,7 +986,12 @@ async function startSliceSixMetaProvider() {
     await writeFile(ca, tls.ca, { mode: 0o600, flag: "wx" });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
-    return { origin: "https://127.0.0.1:" + server.address().port, ca, calls, close };
+    return {
+      origin: "https://127.0.0.1:" + server.address().port,
+      ca, calls, close,
+      setEligibilityStatus: status => { eligibilityStatus = status; },
+      omitLinkOnReset: () => { omitResetLink = true; },
+    };
   } catch (error) {
     await close();
     throw error;
@@ -986,6 +1001,7 @@ async function startSliceSixMetaProvider() {
 async function assertSignedGroupProvider(context, admin, meta, origin, csrfToken) {
   const collection = "/api/connections/" + sliceSixMeta.connectionId + "/meta/groups";
   const link = collection + "/" + sliceSixMeta.groupId + "/invite-link";
+  const firstProviderCall = meta.calls.length;
   const page = await context.newPage();
   try {
     await page.goto(origin + "/app");
@@ -1016,7 +1032,8 @@ async function assertSignedGroupProvider(context, admin, meta, origin, csrfToken
     assert.equal(reset.body.duplicate, false);
     assert.match(reset.cache, /no-store/u);
     assert.deepEqual((await request(link)).body, { inviteLink: sliceSixMeta.newLink });
-    assert.deepEqual(meta.calls, [
+    assert.deepEqual(meta.calls.slice(firstProviderCall), [
+      ["GET", "/v24.0/" + sliceSixMeta.phoneId + "/groups", null],
       ["GET", "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link", null],
       ["GET", "/v24.0/" + sliceSixMeta.phoneId + "/groups", null],
       ["POST", "/v24.0/" + sliceSixMeta.phoneId + "/groups", {
@@ -1024,6 +1041,7 @@ async function assertSignedGroupProvider(context, admin, meta, origin, csrfToken
       }],
       ["GET", "/v24.0/" + sliceSixMeta.phoneId + "/groups", null],
       ["POST", "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link", { messaging_product: "whatsapp" }],
+      ["GET", "/v24.0/" + sliceSixMeta.phoneId + "/groups", null],
       ["GET", "/v24.0/" + sliceSixMeta.externalGroupId + "/invite_link", null],
     ]);
     const { rows } = await withConnectionFixtureTenant(admin, client => client.query(`
@@ -1048,6 +1066,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
   const grants = "/api/group-workspace/groups/" + groupId + "/grants";
   const grantId = randomUUID();
   const reset = "/api/connections/" + sliceSixMeta.connectionId + "/meta/groups/" + sliceSixMeta.groupId + "/invite-link/reset";
+  const invite = groups + "/" + sliceSixMeta.groupId + "/invite-link";
   const inbox = "/api/inbox";
   const groupUpload = inbox + "/group-upload";
   const historyGroup = "83000000-0000-4000-8000-000000000202";
@@ -1154,6 +1173,18 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
         };
 
         if (role === "tenant_owner") {
+          assert.deepEqual(await read(invite + "/capability"), { supported: true, eligible: true });
+        }
+        if (role !== "tenant_owner" && role !== "tenant_admin") {
+          const before = meta.calls.length;
+          await deny(await get(invite + "/capability"), invite + "/capability", "group:write");
+          await deny(await get(invite), invite, "group:write");
+          await deny(await write("POST", invite + "/reset", {}), invite + "/reset", "group:write");
+          await deny(await get(reset.slice(0, -"/reset".length)), reset, "group:write");
+          assert.equal(meta.calls.length, before);
+        }
+
+        if (role === "tenant_owner") {
           await assertSignedMailboxPaging(roleTest, { browser, context, identity, origin });
           const before = await read(defaults);
           const input = {
@@ -1184,7 +1215,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           await assertSignedSliceOneUpload(roleTest, { context, identity, origin, session, instanceId: sliceSixInstance });
         }
         if (role !== "auditor") {
-          await assertSignedGroupHistory({ admin, context, identity, role, write, groupId: historyGroup, actor, origin });
+          await assertSignedGroupHistory({ admin, browser, context, identity, role, roleTest, write, groupId: historyGroup, actor, origin });
         }
         if (role === "tenant_owner") {
           await assertSignedOwnerPhone(roleTest, { browser, context, identity, origin, read, write, defaults });
@@ -1211,6 +1242,31 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           }
         }
         if (role === "auditor") {
+          for (const locale of ["en", "ar"]) {
+            await roleTest.test(`${locale} 390px: auditor cannot open or read Group Inbox`, async () => {
+              const phone = await browser.newContext({
+                locale: languageTag(locale), viewport: { width: 390, height: 844 },
+                isMobile: true, hasTouch: true, storageState: await context.storageState(),
+              });
+              try {
+                await phone.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+                const page = await phone.newPage();
+                await page.clock.setFixedTime(new Date("2026-11-28T23:30:00.000Z"));
+                await page.goto(origin + "/app?view=inbox&workspace=groups&group=" + historyGroup);
+                await expect(page.locator("html")).toHaveAttribute("lang", locale);
+                await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+                await expect(page).toHaveURL(origin + "/app");
+                await expect(page.getByRole("heading", { name: getMessages(locale)["tenant.title.overview"], exact: true })).toBeVisible();
+                const response = await phone.request.post(origin + inbox, {
+                  headers,
+                  data: { operation: "GROUP_MESSAGES", input: { group_id: historyGroup } },
+                });
+                await deny(response, "GROUP_MESSAGES", "ticket:read");
+              } finally {
+                await phone.close();
+              }
+            });
+          }
           const target = { group_id: groupId };
           const message = { ...target, message_id: randomUUID() };
           const action = { ...message, request_token: randomUUID() };
@@ -1280,6 +1336,108 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             assert.match((await deniedMailbox.json()).error, /Customer email administration is unavailable/u);
           });
           await assertSignedGroupProvider(context, admin, meta, origin, session.csrfToken);
+          await roleTest.test("signed group invite capability, read and idempotent rotation", async inviteTest => {
+            const unsupported = groups + "/" + historyGroup + "/invite-link";
+            const before = meta.calls.length;
+            assert.deepEqual(await read(unsupported + "/capability"), { supported: false, eligible: false });
+            assert.equal((await get(unsupported)).status(), 409);
+            assert.equal((await write("POST", unsupported + "/reset", {})).status(), 409);
+            assert.equal((await get(groups + "/invalid/invite-link")).status(), 400);
+            assert.equal((await context.request.post(origin + invite + "/reset", {
+              data: {}, headers: { ...headers, "content-type": "application/json" },
+            })).status(), 400);
+            assert.equal(meta.calls.length, before);
+            const foreign = await browser.newContext();
+            try {
+              const login = await foreign.request.get(origin + "/auth/login?tenant_id=" + tenantA + "&return_to=/app");
+              assert.equal(login.status(), 200);
+              for (const suffix of ["", "/capability"]) {
+                assert.equal((await foreign.request.get(origin + invite + suffix)).status(), 404);
+              }
+            } finally {
+              await foreign.close();
+            }
+            assert.equal(meta.calls.length, before);
+
+            assert.deepEqual(await read(invite + "/capability"), { supported: true, eligible: true });
+            const current = await get(invite);
+            assert.equal(current.status(), 200);
+            assert.match(current.headers()["cache-control"], /no-store/u);
+            const { inviteLink: first } = await current.json();
+            assert.ok(typeof first === "string" && first === sliceSixMeta.newLink, "read returns the current link");
+
+            const key = randomUUID();
+            const rotate = (operationKey = key, path = invite + "/reset") => context.request.post(origin + path, {
+              data: {}, headers: { ...headers, "content-type": "application/json", "idempotency-key": operationKey },
+            });
+            const response = await rotate();
+            assert.equal(response.status(), 200);
+            assert.match(response.headers()["cache-control"], /no-store/u);
+            const rotated = await response.json();
+            assert.ok(typeof rotated.inviteLink === "string" && rotated.inviteLink !== first, "reset returns a changed link");
+            assert.equal(rotated.duplicate, false);
+            await inviteTest.test("the bound group receipt survives mixed-case replays through both routes", async () => {
+              const alternate = sliceSixMeta.groupId.replace("ab", "Ab");
+              for (const path of [invite + "/reset", reset]) {
+                const replayResponse = await rotate(key, path.replace(sliceSixMeta.groupId, alternate));
+                assert.equal(replayResponse.status(), 200);
+                const replay = await replayResponse.json();
+                assert.equal(replay.actionId, rotated.actionId);
+                assert.equal(replay.duplicate, true);
+                assert.ok(replay.inviteLink === rotated.inviteLink, "replay returns the current link");
+              }
+            });
+            const providerResets = () => meta.calls.filter(([method, path]) => method === "POST" && path.endsWith("/invite_link")).length;
+            assert.equal(providerResets(), 2, "one reset through each API surface");
+
+            meta.setEligibilityStatus(403);
+            try {
+              assert.deepEqual(await read(invite + "/capability"), { supported: true, eligible: false });
+              assert.equal((await get(invite)).status(), 409);
+              assert.equal((await rotate()).status(), 409);
+              assert.equal((await write("POST", invite + "/reset", {})).status(), 409);
+              assert.equal(providerResets(), 2);
+              assert.equal(meta.calls.at(-1)[1].endsWith("/groups"), true, "an ineligible connection stops before invite dispatch");
+            } finally {
+              meta.setEligibilityStatus(200);
+            }
+
+            for (const [upstream, status] of [[403, 409], [503, 503]]) {
+              await inviteTest.test(`invite reads and successful reset replays stop after provider eligibility ${upstream}`, async () => {
+                const from = meta.calls.length;
+                meta.setEligibilityStatus(upstream);
+                try {
+                  for (const path of [invite + "/reset", reset]) {
+                    const responses = [
+                      await get(path.slice(0, -"/reset".length)),
+                      await rotate(key, path),
+                      await rotate(randomUUID(), path),
+                    ];
+                    for (const rejected of responses) {
+                      assert.equal(rejected.status(), status);
+                      assert.equal(Object.hasOwn(await rejected.json(), "inviteLink"), false);
+                    }
+                  }
+                  assert.equal(meta.calls.slice(from).some(([, path]) => path.endsWith("/invite_link")), false);
+                } finally {
+                  meta.setEligibilityStatus(200);
+                }
+              });
+            }
+
+            meta.omitLinkOnReset();
+            const uncertainKey = randomUUID();
+            const uncertain = await rotate(uncertainKey);
+            assert.equal(uncertain.status(), 503);
+            assert.equal(Object.hasOwn(await uncertain.json(), "inviteLink"), false);
+            const uncertainReplay = await rotate(uncertainKey);
+            assert.equal(uncertainReplay.status(), 409);
+            assert.equal(Object.hasOwn(await uncertainReplay.json(), "inviteLink"), false);
+            assert.equal(providerResets(), 3, "replaying an uncertain reset never dispatches another mutation");
+            const reconciled = await read(invite);
+            assert.ok(typeof reconciled.inviteLink === "string" && reconciled.inviteLink !== rotated.inviteLink,
+              "a fresh read reconciles the current link after an uncertain reset");
+          });
         }
 
         if (role === "agent") {
@@ -1398,7 +1556,7 @@ async function assertSignedOwnerPhone(t, { browser, context, identity, origin, r
   }));
 }
 
-async function assertSignedGroupHistory({ admin, context, identity, role, write, groupId, actor, origin }) {
+async function assertSignedGroupHistory({ admin, browser, context, identity, role, roleTest, write, groupId, actor, origin }) {
   const groupAdmin = role === "tenant_owner" || role === "tenant_admin";
   const inbox = (operation, input = {}) => write("POST", "/api/inbox", { operation, input });
   const claims = { tenantId: tenantB, instanceId: sliceSixInstance, userId: "42", groupIds: [], groupAdmin };
@@ -1435,6 +1593,8 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
         return { items: [], next_cursor: null };
       case "GROUP_CHECK":
         return { allowed: true };
+      case "GROUP_READ":
+        return groups.markRead("fixture", input.group_id, { messageId: input.message_id });
       case "GROUP_SEND":
         return groups.send("fixture", "group-workspace:42:" + input.request_token, input.group_id,
           { message: input.message, agentDisplayName: "Synthetic Agent" });
@@ -1444,6 +1604,69 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
   };
   let grant;
   try {
+    for (const locale of ["en", "ar"]) {
+      await roleTest.test(`${locale} 390px: ${role} sees assigned history through message 201`, async () => {
+        const copy = getMessages(locale);
+        const phone = await browser.newContext({
+          locale: languageTag(locale), timezoneId: "America/New_York", viewport: { width: 390, height: 844 },
+          isMobile: true, hasTouch: true, storageState: await context.storageState(),
+        });
+        let mobileGrant;
+        try {
+          await phone.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+          const page = await phone.newPage();
+          page.setDefaultTimeout(8_000);
+          const instant = "2026-11-28T23:30:00.000Z";
+          await page.clock.setFixedTime(new Date(instant));
+          const inboxUrl = origin + "/app?view=inbox&workspace=groups";
+          const groupList = scope => page.waitForResponse(response =>
+            new URL(response.url()).pathname === "/api/inbox" &&
+            response.request().postDataJSON()?.operation === "GROUP_LIST" &&
+            response.request().postDataJSON()?.input?.scope === scope);
+          const assignedList = groupList("MY");
+          await page.goto(inboxUrl);
+          await expect(page.locator("html")).toHaveAttribute("lang", locale);
+          assert.equal((await assignedList).status(), 200);
+          const ungranted = groupList("ALL");
+          await page.locator("#wx-group-scope").selectOption("ALL");
+          const zero = await ungranted;
+          assert.equal(zero.status(), 200);
+          assert.deepEqual((await zero.json()).items.map(({ id, access_scope }) => [id, access_scope]),
+            groupAdmin ? [[groupId, "UNASSIGNED"]] : []);
+          const group = page.getByRole("button").filter({ hasText: "Slice Six History" });
+          if (groupAdmin) await expect(group).toContainText(copy["groups.scope.UNASSIGNED"]);
+          else await expect(page.getByText(copy["groups.empty"], { exact: true })).toBeVisible();
+
+          ({ rows: [mobileGrant] } = await withTenant(tenantB, client => client.query(`
+            INSERT INTO group_workspace_grants (tenant_id,whatsapp_group_id,subject_type,subject_external_id,created_by)
+            VALUES ($1,$2,'USER','42',$3) RETURNING id
+          `, [tenantB, groupId, actor])));
+          await page.reload();
+          await expect(group).toContainText(copy["groups.scope.MY"]);
+          await group.click();
+          const history = page.getByRole("region", { name: copy["groups.history"] });
+          const messages = history.getByRole("listitem");
+          const older = history.getByRole("button", { name: copy["groups.older"], exact: true });
+          await expect(messages).toHaveCount(50);
+          for (const count of [100, 150, 200, 201]) {
+            await older.click();
+            await expect(messages).toHaveCount(count);
+          }
+          await expect(older).toHaveCount(0);
+          await expect(messages.locator("p").filter({ hasText: /^Slice Six message \d+$/u })).toHaveText(
+            Array.from({ length: 201 }, (_, index) => "Slice Six message " + (index + 1)));
+          const latest = messages.last().locator("time");
+          await expect(latest).toHaveAttribute("datetime", instant);
+          await expect(latest).toHaveText(new Intl.DateTimeFormat(languageTag(locale), {
+            dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York",
+          }).format(new Date(instant)));
+        } finally {
+          await phone.close();
+          if (mobileGrant) await withTenant(tenantB, client =>
+            client.query("DELETE FROM group_workspace_grants WHERE tenant_id=$1 AND id=$2", [tenantB, mobileGrant.id]));
+        }
+      });
+    }
     const zero = await inbox("GROUP_LIST", { scope: "ALL" });
     assert.equal(zero.status(), 200);
     assert.deepEqual((await zero.json()).items.map(({ id, access_scope }) => [id, access_scope]),

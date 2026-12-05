@@ -8,11 +8,13 @@ import test from "node:test";
 import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
 import { assertSignedAuditDownloads } from "./support/signed-audit-downloads.mjs";
 import { Pool } from "pg";
+import { assertSignedOperatorBoundary, assertSignedOperatorEmptyQueue } from "./support/signed-platform-operator-journeys.mjs";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { assertSignedOwnerPrivacy } from "./support/signed-owner-privacy.mjs";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { assertSignedUsageCsv } from "./support/signed-meta-usage-csv.mjs";
+import { assertSignedTransitionPaging } from "./support/signed-transition-paging.fixture.mjs";
 import { ConnectionOperationProcessor } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-processor.js";
 import { ConnectionOperationRepository } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js";
 import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture, withTenantTransaction } from "./support/signed-platform-fixture.mjs";
@@ -439,7 +441,12 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       });
     }
 
+    // The operator sign-in checks the first tenant. Run it before later journeys seed more tenants.
+    await assertSignedOperatorEmptyQueue(t, { resources, portalOrigin, signIn });
+    await assertSignedOperatorBoundary(t, { resources, portalOrigin, signIn });
+
     await assertSignedUsageCsv(t, resources, portalOrigin);
+    await assertSignedTransitionPaging(t, resources, portalOrigin);
 
     await assertSignedInvitationBrowserJourneys(t, resources, portalOrigin);
     await assertSignedInvitationRevocation(t, resources, portalOrigin);

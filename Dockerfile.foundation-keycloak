@@ -2,13 +2,10 @@
 ARG WOLFI_BASE=cgr.dev/chainguard/wolfi-base:latest@sha256:be019c1c74fe69204a42c4e10bc4d886a49bf5403ffa74374ef7baa408fc9a26
 FROM quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3 AS keycloak
 
-FROM ${WOLFI_BASE} AS mail-fence
-COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh
-RUN /bin/sh /tmp/apk-add-with-retry.sh 'openjdk-21=21.0.12.1-r2'
-ENV PATH=/usr/lib/jvm/java-21-openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+FROM docker.io/library/eclipse-temurin:21.0.13.1_2-jdk-alpine@sha256:c07bb82e004a166b5d3d63b84ad70e2e822f228505e2e0c0b8dfdc2890d22f13 AS mail-fence
 COPY infra/docker/full/keycloak/mail-fence/ /build/src/
 COPY --from=keycloak /opt/keycloak/lib/lib/main/ /keycloak-jars/
-RUN mkdir -p /build/classes /build/test \
+RUN --network=none mkdir -p /build/classes /build/test \
     && javac -cp '/keycloak-jars/*' -d /build/classes /build/src/*Factory.java \
     && javac -cp '/keycloak-jars/*:/build/classes' -d /build/test /build/src/MailFenceTest.java \
     && java -cp '/keycloak-jars/*:/build/classes:/build/test' org.wasalx.keycloak.MailFenceTest \

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, privateDecrypt, constants } from "node:crypto";
+import { createHash, generateKeyPairSync, privateDecrypt, constants } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
@@ -227,26 +227,43 @@ test("unknown invitation delivery requires explicit verification before resend",
 
 test("verified unknown resend records the decision and queues exactly one replacement", async () => {
   const invitation = {
-    id: "30000000-0000-4000-8000-000000000007", email: "fixture-0038@example.test", display_name: "Invitee",
+    id: "30000000-0000-4000-8000-0000000000ab", email: "fixture-0038@example.test", display_name: "Invitee",
     role: "agent", state: "PENDING", expires_at: "2026-09-12T00:00:00.000Z", version: 1,
     created_at: "2026-09-04T00:00:00.000Z", updated_at: "2026-09-04T00:00:00.000Z",
   };
   let inserted = 0;
   let audit;
+  let receipt;
   const database = { withTenant: async (_tenantId, operation) => operation({ query: async (sql, values) => {
-    if (sql.includes("pg_advisory_xact_lock") || sql.includes("idempotency_key=$2")) return { rows: [] };
+    if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
+    if (sql.includes("idempotency_key=$2")) return { rows: receipt ? [receipt] : [] };
     if (sql.includes("FROM tenant_invitations WHERE")) return { rows: [invitation] };
     if (sql.includes("state IN ('PENDING','SENDING','FAILED_RETRYABLE')") && sql.includes("SELECT state")) return { rows: [] };
     if (sql.includes("SELECT state,error_code")) return { rows: [{ state: "FAILED_TERMINAL", error_code: "EMAIL_PROVIDER_SMTP_OUTCOME_UNKNOWN" }] };
     if (sql.startsWith("UPDATE tenant_invitations")) return { rows: [{ ...invitation, state: "PENDING", version: 2 }] };
     if (sql.startsWith("UPDATE tenant_invitation_email_outbox")) return { rows: [] };
-    if (sql.startsWith("INSERT INTO tenant_invitation_email_outbox")) { inserted += 1; return { rows: [{ state: "PENDING" }] }; }
+    if (sql.startsWith("INSERT INTO tenant_invitation_email_outbox")) {
+      inserted += 1;
+      receipt = { ...invitation, version: 2, delivery_state: "PENDING", request_sha256: values[6] };
+      return { rows: [{ state: "PENDING" }] };
+    }
     if (sql.startsWith("INSERT INTO audit_events")) { audit = values; return { rows: [] }; }
     assert.fail(`Unexpected SQL ${sql}`);
   } }) };
   const tokens = { issue: () => ({ tokenHash: "a".repeat(64), ciphertext: Buffer.alloc(256), keyVersion: "v1" }) };
-  const result = await new TenantAdministrationController(database, tokens, {}).resend(
-    ownerRequest, invitation.id, "verified-unknown-resend", { expiresInDays: 7, confirmUnknownDelivery: true },
+  const controller = new TenantAdministrationController(database, tokens, {});
+  const input = { expiresInDays: 7, confirmUnknownDelivery: true };
+  const result = await controller.resend(ownerRequest, invitation.id, "verified-unknown-resend", input);
+  const replay = await controller.resend(ownerRequest, invitation.id.toUpperCase(), "verified-unknown-resend", input);
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.id, invitation.id);
+  const mixedId = invitation.id.replace("ab", "aB");
+  receipt.request_sha256 = createHash("sha256").update(JSON.stringify({
+    action: "RESEND", invitationId: mixedId, ...input,
+  })).digest("hex");
+  assert.deepEqual(
+    await controller.resend(ownerRequest, mixedId, "verified-unknown-resend", input),
+    replay,
   );
   assert.equal(inserted, 1);
   assert.equal(result.delivery_state, "PENDING");
@@ -426,6 +443,6 @@ test("portal tenant administration has full states, recovery, accessibility, and
   const controllerSource = await readFile(new URL("../services/control-api/src/tenant-administration.controller.ts", import.meta.url), "utf8");
   assert.match(controllerSource, /state IN \('PENDING','SENDING','FAILED_RETRYABLE'\)[\s\S]*FOR UPDATE/u);
   assert.doesNotMatch(controllerSource, /SET state='CANCELLED'[\s\S]{0,240}state IN \([^)]*'SENDING'/u);
-  assert.match(controllerSource, /canonicalHash\(\{ action: "RESEND", invitationId: id, expiresInDays, confirmUnknownDelivery \}\)/u);
+  assert.match(controllerSource, /canonicalHash\(\{ action: "RESEND", invitationId, expiresInDays, confirmUnknownDelivery \}\);\n\s*const legacyHash = digest\(id\);\n\s*id = id\.toLowerCase\(\);\n\s*const requestHash = digest\(id\);/u);
   assert.match(controllerSource, /INVITATION_DELIVERY_OUTCOME_UNKNOWN/u);
 });

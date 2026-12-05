@@ -17,6 +17,7 @@ ENV COREPACK_HOME=/usr/local/share/corepack
 COPY --from=zammad-base /opt/zammad/package.json /tmp/zammad-package.json
 RUN <<'PNPM'
 set -eu
+echo 'pnpm bootstrap: read the pinned manager' >&2
 package_manager=$(node -e '
   const pin = require(process.argv[1]).packageManager;
   if (typeof pin !== "string" || !/^pnpm@[0-9]+\.[0-9]+\.[0-9]+(?:\+sha(?:256\.[0-9a-f]{64}|512\.[0-9a-f]{128}))?$/.test(pin)) {
@@ -24,10 +25,14 @@ package_manager=$(node -e '
   }
   process.stdout.write(pin);
 ' /tmp/zammad-package.json)
-corepack enable
+echo 'pnpm bootstrap: enable Corepack shims' >&2
+timeout --kill-after=2s 5s corepack enable
+echo 'pnpm bootstrap: install the pinned manager' >&2
 timeout --kill-after=2s 20s corepack install --global "$package_manager"
+echo 'pnpm bootstrap: verify the installed manager' >&2
+installed_version=$(COREPACK_ENABLE_NETWORK=0 timeout --kill-after=2s 5s pnpm --version)
 version=${package_manager#pnpm@}
-test "$(COREPACK_ENABLE_NETWORK=0 pnpm --version)" = "${version%%+*}"
+test "$installed_version" = "${version%%+*}"
 PNPM
 WORKDIR /src
 ADD https://github.com/WasalX/wasalx-zammad-addon.git#e644fbcfb5f84613fd8d33a8cb2cb054e4aad95f /src
@@ -94,10 +99,12 @@ ARG WASALX_PACKAGE_SHA256=94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e3692
 ARG OPENSSL_VERSION=3.6.5-r1
 
 USER 0:0
-RUN apk update && apk add --no-cache \
+COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh
+RUN /bin/sh /tmp/apk-add-with-retry.sh \
     ruby-4.0=4.0.7-r0 ruby-4.0-dev=4.0.7-r0 \
     bash curl grep nginx postgresql-17-client imlib2 libx11 libxext libxau libxdmcp libxcb \
-    libpng freetype brotli bzip2 gmp libxcrypt libffi "openssl=${OPENSSL_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" zlib=1.3.1-r51 zstd coreutils
+    libpng freetype brotli bzip2 gmp libxcrypt libffi "openssl=${OPENSSL_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" zlib=1.3.1-r51 zstd coreutils \
+    && rm /tmp/apk-add-with-retry.sh
 COPY --from=package-build /usr/local /usr/local
 # The application uses copied Ruby 3.4, independently of the fixed system Ruby.
 COPY --chown=1000:1000 --from=package-build /etc/nginx /etc/nginx

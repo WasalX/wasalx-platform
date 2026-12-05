@@ -25,8 +25,8 @@ test("control-api maps provider 131030 to a safe terminal TEST-recipient error",
 });
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
-const connectionId = "40000000-0000-4000-8000-000000000001";
-const groupId = "60000000-0000-4000-8000-000000000001";
+const connectionId = "40000000-0000-4000-8000-0000000000ab";
+const groupId = "60000000-0000-4000-8000-0000000000ab";
 const request = {
   id: "request-meta-groups-1",
   principal: {
@@ -221,6 +221,236 @@ test("successful create replay returns the provider request ID without a second 
   assert.equal(result.duplicate, true);
   assert.equal(result.requestId, "meta-request-1");
   assert.equal(providerCalls, 1);
+});
+
+for (const [actionType, mutate, targetId, result] of [
+  ["CREATE_GROUP", "createGroup", null, { requestId: "meta-request-1" }],
+  ["UPDATE_GROUP", "updateGroup", groupId, { updated: true }],
+]) {
+  test(
+    actionType +
+      " replays across mixed-case UUIDs without repeating the provider mutation",
+    async () => {
+      const input = { subject: "Operations pod" };
+      const key = "mixed-case-replay";
+      const mixedConnectionId = connectionId.replace("ab", "Ab");
+      const mixedGroupId = targetId?.replace("ab", "aB");
+      const call = (groups, connection, target) =>
+        target
+          ? groups[mutate](request, connection, target, key, input)
+          : groups[mutate](request, connection, key, input);
+
+      const initial = databaseHarness();
+      const first = await call(
+        service(initial, eligibleClient()),
+        connectionId,
+        targetId,
+      );
+      const inserted = initial.writes.find(({ sql }) =>
+        sql.includes("INSERT INTO meta_group_actions"),
+      );
+      const receipt = action({
+        action_type: actionType,
+        whatsapp_group_id: targetId,
+        request_sha256: inserted.values[6],
+        state: "SUCCEEDED",
+        provider_request_id: result.requestId ?? null,
+      });
+      const replay = databaseHarness({ replay: receipt });
+      const groups = service(
+        replay,
+        eligibleClient({
+          [mutate]: async () =>
+            assert.fail("a replay must not dispatch to the provider"),
+        }),
+      );
+      assert.deepEqual(await call(groups, mixedConnectionId, mixedGroupId), {
+        ...result,
+        actionId: first.actionId,
+        duplicate: true,
+      });
+      assert.equal(
+        replay.writes.some(({ sql }) =>
+          sql.includes("INSERT INTO meta_group_actions"),
+        ),
+        false,
+      );
+
+      const mixed = databaseHarness();
+      await call(
+        service(mixed, eligibleClient()),
+        mixedConnectionId,
+        mixedGroupId,
+      );
+      const mixedReceipt = mixed.writes.find(({ sql }) =>
+        sql.includes("INSERT INTO meta_group_actions"),
+      );
+      assert.equal(mixedReceipt.values[1], connectionId);
+      assert.equal(mixedReceipt.values[6], receipt.request_sha256);
+    },
+  );
+
+  test(`${actionType} replays a legacy mixed-case receipt`, async () => {
+    const mixedConnectionId = connectionId.replace("ab", "Ab");
+    const mixedGroupId = targetId?.replace("ab", "aB") ?? null;
+    const input = { subject: "Operations pod" };
+    const key = "legacy-group-action";
+    const receipt = action({
+      action_type: actionType,
+      whatsapp_group_id: targetId,
+      external_group_id: targetId ? "official_group_1" : null,
+      request_sha256: createHash("sha256").update(JSON.stringify({
+        actionType, connectionId: mixedConnectionId, groupId: mixedGroupId, input,
+      })).digest("hex"),
+      state: "SUCCEEDED",
+      provider_request_id: result.requestId ?? null,
+    });
+    const harness = databaseHarness({ replay: receipt });
+    const groups = service(harness, eligibleClient({
+      [mutate]: async () => assert.fail("a replay must not dispatch to the provider"),
+    }));
+    const replay = await (mixedGroupId
+      ? groups[mutate](request, mixedConnectionId, mixedGroupId, key, input)
+      : groups[mutate](request, mixedConnectionId, key, input));
+    assert.deepEqual(replay, { ...result, actionId: receipt.id, duplicate: true });
+    assert.equal(harness.writes.some(({ sql }) => sql.includes("INSERT INTO meta_group_actions")), false);
+  });
+}
+
+function resetDigest(id) {
+  return createHash("sha256")
+    .update(JSON.stringify({ actionType: "RESET_INVITE_LINK", connectionId, groupId: id, input: {} }))
+    .digest("hex");
+}
+
+function resetReceipt(id = groupId) {
+  return action({
+    whatsapp_group_id: groupId,
+    external_group_id: "official_group_1",
+    action_type: "RESET_INVITE_LINK",
+    state: "SUCCEEDED",
+    request_sha256: resetDigest(id),
+  });
+}
+
+for (const [state, status] of [["NOT_ELIGIBLE", 409], ["TEMPORARILY_UNAVAILABLE", 503]]) {
+  for (const surface of ["legacy", "neutral"]) {
+    for (const operation of ["read", "replay", "reset"]) {
+      test(`${surface} invite ${operation} fails closed when eligibility is ${state}`, async () => {
+        const harness = databaseHarness(operation === "replay" ? { replay: resetReceipt() } : {});
+        let probes = 0;
+        let inviteCalls = 0;
+        const groups = service(harness, eligibleClient({
+          capability: async () => {
+            probes++;
+            return { eligible: false, state };
+          },
+          getInviteLink: async () => { inviteCalls++; return { inviteLink: "fixture-bearer" }; },
+          resetInviteLink: async () => { inviteCalls++; return { inviteLink: "fixture-bearer" }; },
+        }));
+        const adapter = groups.inviteAdapter;
+        const legacy = new MetaGroupsController(groups);
+        const call = operation === "read"
+          ? () => surface === "legacy"
+            ? legacy.inviteLink(request, connectionId, groupId)
+            : adapter.read(request, connectionId, groupId)
+          : () => surface === "legacy"
+            ? legacy.resetInviteLink(request, connectionId, groupId, "fixture-reset")
+            : adapter.reset(request, connectionId, groupId, "fixture-reset");
+
+        await assert.rejects(call, error => error.getStatus?.() === status);
+        assert.equal(probes, 1);
+        assert.equal(inviteCalls, 0);
+      });
+    }
+  }
+}
+
+test("a reset uses the bound UUID for storage and replays existing receipts across UUID spellings", async () => {
+  const mixedCase = groupId.replace("ab", "Ab");
+  let resets = 0;
+  const client = eligibleClient({
+    resetInviteLink: async () => { resets++; return { inviteLink: "fixture-bearer" }; },
+    getInviteLink: async () => ({ inviteLink: "fixture-bearer" }),
+  });
+  const initial = databaseHarness();
+  const first = await service(initial, client).inviteAdapter.reset(
+    request, connectionId, mixedCase, "fixture-reset",
+  );
+  assert.equal(first.duplicate, false);
+  const inserted = initial.writes.find(({ sql }) => sql.includes("INSERT INTO meta_group_actions"));
+  assert.equal(inserted.values[2], groupId);
+  assert.equal(inserted.values[6], resetDigest(groupId));
+
+  for (const [receiptSpelling, replaySpelling] of [[groupId, mixedCase], [mixedCase, groupId]]) {
+    const harness = databaseHarness({ replay: resetReceipt(receiptSpelling) });
+    const groups = service(harness, client);
+    const replay = await new MetaGroupsController(groups).resetInviteLink(
+      request, connectionId, replaySpelling, "fixture-reset",
+    );
+    assert.equal(replay.actionId, first.actionId);
+    assert.equal(replay.duplicate, true);
+    assert.equal(harness.writes.some(({ sql }) => sql.includes("INSERT INTO meta_group_actions")), false);
+  }
+  const rebound = databaseHarness({ replay: { ...resetReceipt(), external_group_id: "old_group" } });
+  await assert.rejects(
+    () => service(rebound, client).inviteAdapter.reset(request, connectionId, groupId, "fixture-reset"),
+    /group target changed/u,
+  );
+  assert.equal(resets, 1);
+});
+
+test("RESET_INVITE_LINK replays a legacy mixed-case receipt", async () => {
+  const mixedGroupId = groupId.replace("ab", "Ab");
+  const receipt = resetReceipt(mixedGroupId);
+  const harness = databaseHarness({ replay: receipt });
+  const groups = service(harness, eligibleClient({
+    resetInviteLink: async () => assert.fail("a replay must not rotate the invite again"),
+  }));
+  const replay = await groups.inviteAdapter.reset(request, connectionId, mixedGroupId, "legacy-group-reset");
+  assert.equal(replay.actionId, receipt.id);
+  assert.equal(replay.duplicate, true);
+  assert.equal(harness.writes.some(({ sql }) => sql.includes("INSERT INTO meta_group_actions")), false);
+});
+
+test("a successful reset replay audits its invite read without storing the bearer", async () => {
+  const direct = databaseHarness();
+  const replay = databaseHarness({ replay: resetReceipt() });
+  const client = eligibleClient({
+    resetInviteLink: async () => assert.fail("no second rotation"),
+  });
+  const read = await service(direct, client).getInviteLink(
+    request,
+    connectionId,
+    groupId,
+  );
+  const repeated = await service(replay, client).resetInviteLink(
+    request,
+    connectionId,
+    groupId,
+    "fixture-reset",
+  );
+  assert.equal(repeated.inviteLink, read.inviteLink);
+  assert.equal(repeated.duplicate, true);
+
+  const audits = ({ writes }) =>
+    writes.filter(({ sql }) => sql.includes("INSERT INTO audit_events"));
+  assert.deepEqual(
+    audits(direct).map(({ values }) => values),
+    [
+      [
+        tenantId,
+        request.principal.userId,
+        "group.meta_invite_link_viewed",
+        "whatsapp_group",
+        groupId,
+        null,
+        { connection_id: connectionId },
+        request.id,
+      ],
+    ],
+  );
+  assert.deepEqual(audits(replay), audits(direct));
 });
 
 test("ambiguous invite-link reset is fenced as OUTCOME_UNKNOWN and never leaks provider detail", async () => {

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Headers,
   HttpCode,
   HttpStatus,
@@ -45,7 +46,8 @@ export class MetaGroupsController {
   }
 
   @Get("groups/:groupId/invite-link")
-  @Requires("group:read")
+  @Requires("group:write")
+  @Header("Cache-Control", "private, no-store")
   inviteLink(
     @Req() request: AuthenticatedRequest,
     @Param("connectionId") connectionId: string,
@@ -56,6 +58,7 @@ export class MetaGroupsController {
 
   @Post("groups/:groupId/invite-link/reset")
   @Requires("group:write")
+  @Header("Cache-Control", "private, no-store")
   resetInviteLink(
     @Req() request: AuthenticatedRequest,
     @Param("connectionId") connectionId: string,

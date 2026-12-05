@@ -244,9 +244,8 @@ async function teamsJourney(locale) {
     await expect(note).toHaveValue("Preserve draft during privileged reauthentication");
     await expect(page.getByRole("link", { name: t("tenant.privacy.action.reauthenticate"), exact: true })).toHaveAttribute("href", /step_up=privileged/u);
     await assertReauthBox(page.getByRole("link", { name: t("tenant.privacy.action.reauthenticate"), exact: true }));
-    // Native grant controls retain the module-owned 44px label layout.
-    const grantStyle = await member.evaluate(fieldset => { const probe=document.createElement("span");probe.style.borderRadius="var(--wx-radius-control)";fieldset.append(probe);const radius=getComputedStyle(probe).borderTopLeftRadius;probe.remove();return {border:getComputedStyle(fieldset).borderTopStyle,radius:getComputedStyle(fieldset).borderTopLeftRadius,expectedRadius:radius}; });
-    assert.equal(grantStyle.border, "solid"); assert.equal(grantStyle.radius,grantStyle.expectedRadius);
+    // Issue 1037: grant fieldsets draw no browser border; the member legend titles the row.
+    assert.equal(await member.evaluate(fieldset => getComputedStyle(fieldset).borderTopStyle), "none");
     await button("teamsAdmin.cancelMissing").click();
     await expect(page.getByRole("status").filter({ hasText: t("teamsAdmin.cancelled") })).toBeVisible();
     await expect(button("teamsAdmin.createTeam")).toBeEnabled();

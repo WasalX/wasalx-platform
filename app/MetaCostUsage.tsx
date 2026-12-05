@@ -61,8 +61,8 @@ export function MetaCostUsage({open,canExport,platform,management,refreshKey=0}:
       <p className={styles.help}>{t("cost.description")}</p>
       <div className={styles.filters}>
         <label>{t("cost.account")}<select value={account} onChange={event=>{setAccount(event.target.value);setPage(0);}}><option value="unattributed">{t("cost.unattributed")}</option>{accounts.map((item,index)=><option key={item.id} value={item.id}>{item.names.join(" / ")||t("cost.accountFallback",{count:formatNumber(index+1,locale)})}</option>)}</select></label>
-        <label>{t("cost.from")}<input type="datetime-local" value={window.from} onChange={event=>{setWindow({...window,from:event.target.value});setPage(0);}}/></label>
-        <label>{t("cost.to")}<input type="datetime-local" value={window.to} onChange={event=>{setWindow({...window,to:event.target.value});setPage(0);}}/></label>
+        <label>{t("cost.from")}<input type="datetime-local" value={window.from} onChange={event=>{const from=event.currentTarget.value;setWindow(period=>({...period,from}));setPage(0);}}/></label>
+        <label>{t("cost.to")}<input type="datetime-local" value={window.to} onChange={event=>{const to=event.currentTarget.value;setWindow(period=>({...period,to}));setPage(0);}}/></label>
         {canExport?<button type="button" disabled={loading||downloading||!snapshot||invalid} onClick={()=>void download()}>{t(downloading?"cost.exporting":"cost.export")}</button>:null}
       </div>
       {invalid?<p role="alert">{t("cost.invalidPeriod")}</p>:null}

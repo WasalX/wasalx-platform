@@ -910,10 +910,13 @@ test("workspace configurator uses the root lockfile and repository-pinned pnpm",
   const configurator = JSON.parse(await read("services/workspace-configurator/package.json"));
   assert.equal(configurator.packageManager, undefined);
   const dockerfile = await read("Dockerfile.workspace-configurator");
+  assert.match(dockerfile, /^ENV COREPACK_HOME=\/usr\/local\/share\/corepack$/mu);
   assert.match(dockerfile, /^COPY package\.json \/tmp\/wasalx-package\.json$/mu);
   assert.match(dockerfile, /require\("\/tmp\/wasalx-package\.json"\)\.packageManager/u);
-  assert.match(dockerfile, /corepack install --global "\$package_manager"/u);
-  assert.match(dockerfile, /test "\$\(pnpm --version\)" = "\$\{package_manager#pnpm@\}"/u);
+  assert.match(dockerfile, /timeout --kill-after=2s 20s corepack install --global "\$package_manager"/u);
+  assert.match(dockerfile, /installed_version="\$\(COREPACK_ENABLE_NETWORK=0 timeout --kill-after=2s 5s pnpm --version\)"/u);
+  assert.match(dockerfile, /version=\$\{package_manager#pnpm@\}/u);
+  assert.match(dockerfile, /test "\$installed_version" = "\$\{version%%\+\*\}"/u);
   assert.match(dockerfile, /^COPY pnpm-lock\.yaml pnpm-workspace\.yaml \.\/$/mu);
   assert.ok(dockerfile.includes("printf '\\nallowUnusedPatches: true\\n' >> /workspace/pnpm-workspace.yaml"));
   assert.doesNotMatch(dockerfile, /^COPY (?:\S+ )*package\.json (?:\.\/|\/workspace(?:\/package\.json|\/)?)[ \t]*$/mu);
@@ -1415,7 +1418,10 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
 
   for (const dependencyStage of dependencyStages) {
     assert.equal(dependencyStage, dependencyStages[0]);
-    assert.match(dependencyStage, /^COPY package\.json .*\nRUN corepack enable && corepack install$/mu);
+    assert.match(dependencyStage, /^ENV COREPACK_HOME=\/usr\/local\/share\/corepack$/mu);
+    assert.match(dependencyStage, /^COPY package\.json .*\nRUN echo 'pnpm bootstrap: enable Corepack shims'/mu);
+    assert.match(dependencyStage, /timeout --kill-after=2s 5s corepack enable/u);
+    assert.match(dependencyStage, /timeout --kill-after=2s 20s corepack install\nENV COREPACK_ENABLE_NETWORK=0/u);
     assert.match(dependencyStage, /pnpm install --frozen-lockfile --prefer-offline/);
     assert.ok(dependencyStage.includes("printf '\\nallowUnusedPatches: true\\n' >> pnpm-workspace.yaml"));
     assert.match(dependencyStage, /sharing=locked/);
@@ -1489,6 +1495,9 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
   assert.match(workspace, /^ {2}'vinext>image-size': 2\.0\.3$/m);
   assert.doesNotMatch(workspace, /^allowUnusedPatches:/mu);
   const provider = await read("Dockerfile.workspace-provider");
+  assert.match(provider, /^ENV COREPACK_HOME=\/usr\/local\/share\/corepack$/mu);
+  assert.match(provider, /timeout --kill-after=2s 5s corepack enable/u);
+  assert.match(provider, /timeout --kill-after=2s 20s corepack install\nENV COREPACK_ENABLE_NETWORK=0/u);
   assert.ok(provider.includes("printf '\\nallowUnusedPatches: true\\n' >> pnpm-workspace.yaml"));
 });
 
