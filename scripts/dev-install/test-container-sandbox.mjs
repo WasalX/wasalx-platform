@@ -128,9 +128,10 @@ test("published DEV includes an isolated SMTP sink for the invitation mailer", (
   );
   assert.deepEqual(trustMount, { ...trust.volumes[0], read_only: true });
   assert.equal(
-    mailer.environment.NODE_EXTRA_CA_CERTS,
+    mailer.environment.INVITATION_EMAIL_PROVIDER_CA_FILE,
     trustMount.target + "/ca.pem",
   );
+  assert.equal(Object.hasOwn(mailer.environment, "NODE_EXTRA_CA_CERTS"), false);
 });
 
 test("published DEV services declare limits and health checks", () => {
@@ -449,6 +450,13 @@ test("the invitation mailer health check names failed readiness stages and fixed
         message: "private-sentinel" }, { status: 503 })`,
       1,
       "Invitation mailer readiness HTTP 503, failed stages: providerConnection, provider error: auth_refused",
+    ],
+    [
+      "SMTP CA unavailable",
+      `Response.json({ providerConnection: false, providerConnectionError: "tls_ca_unavailable",
+        message: "private-sentinel" }, { status: 503 })`,
+      1,
+      "Invitation mailer readiness HTTP 503, failed stages: providerConnection, provider error: tls_ca_unavailable",
     ],
     [
       "untrusted SMTP diagnostic",

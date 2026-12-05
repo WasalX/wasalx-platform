@@ -15,13 +15,17 @@ import sys
 import tarfile
 import tempfile
 from threading import Event
+import traceback
 import textwrap
 import tomllib
 import unittest
 from unittest.mock import patch
+import urllib.error
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "scripts/release"
+APK_RETRY_HELPER = "infra/docker/full/keycloak/apk-add-with-retry.sh"
 with patch.object(sys, "path", [str(RELEASE), *sys.path]):
     spec = importlib.util.spec_from_file_location("images", RELEASE / "images-by-digest.py")
     images = importlib.util.module_from_spec(spec)
@@ -32,6 +36,32 @@ with patch.object(sys, "path", [str(RELEASE), *sys.path]):
     mirror_spec = importlib.util.spec_from_file_location("mirrors", RELEASE / "installer-mirror-images.py")
     mirrors = importlib.util.module_from_spec(mirror_spec)
     mirror_spec.loader.exec_module(mirrors)
+
+
+def mirror_response(status=200, body=b"", **headers):
+    response = io.BytesIO(body)
+    response.status = status
+    response.headers = headers
+    return response
+
+
+def mirror_failure(request, status, **headers):
+    # These strings represent credentials and URLs that a registry can put in errors.
+    return urllib.error.HTTPError(
+        request.full_url + "?fixture-upload-secret",
+        status, "fixture-token-secret", headers, io.BytesIO(b"fixture-job-secret"),
+    )
+
+
+def mirror_manifest(layers=(), *, media_type=mirrors.IMAGE_TYPES[0]):
+    config = b'{"test": "config"}'
+    first = images.sha256(config)
+    blobs = {first: config, **{images.sha256(layer): layer for layer in layers}}
+    record = {
+        "schemaVersion": 2, "mediaType": media_type, "config": {"digest": first},
+        "layers": [{"digest": images.sha256(layer)} for layer in layers],
+    }
+    return (json.dumps(record, indent=2) + "\n").encode(), blobs
 
 
 def alias_environment(directory, commit, *, attempt=2):
@@ -286,8 +316,9 @@ jobs:
             if line.startswith("RUN ")
             for command in re.split(r"&&|\|\||;", line[4:])
         ]
-        installs = [command[2:] for command in commands if command[:2] == ["apk", "add"]]
-        self.assertTrue(installs)
+        install_commands = (["apk", "add"], ["/bin/sh", "/tmp/apk-add-with-retry.sh"])
+        installs = [command[2:] for command in commands if command[:2] in install_commands]
+        self.assertTrue(installs, "Expected a package install in the PostgreSQL Dockerfile")
         for args in installs:
             packages = [arg for arg in args if arg != "--no-cache"]
             self.assertTrue(packages)
@@ -464,35 +495,105 @@ jobs:
             registry = tomllib.load(handle)["registry"]
         self.assertEqual(registry, {"cgr.dev": {"mirrors": ["public.ecr.aws"]}})
 
-    def test_keycloak_retries_only_temporary_apk_fetch_errors(self):
-        helper = ROOT / "infra/docker/full/keycloak/apk-add-with-retry.sh"
+    def test_wolfi_dockerfiles_use_the_bounded_apk_helper(self):
+        dockerfiles = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", ":(glob)**/Dockerfile", ":(glob)**/Dockerfile.*",
+             ":(icase,glob)**/*.dockerfile"],
+            cwd=ROOT,
+            timeout=10,
+        ).decode().split("\0")
+        remote_apk = re.compile(
+            r"""(?:^|[\s/"';&|])apk(?=[\s"',])(?P<options>[^;&|]*?)\b(?:add|fetch|update)\b"""
+        )
+        helper_users = set()
+        for path in filter(None, dockerfiles):
+            base = ""
+            copied = False
+            with self.subTest(dockerfile=path):
+                for line in images.instructions((ROOT / path).read_text(encoding="utf-8")):
+                    fields = line.split(maxsplit=1)
+                    if len(fields) != 2:
+                        continue
+                    instruction, arguments = fields
+                    if instruction.upper() == "FROM":
+                        base = arguments.split()[0]
+                        copied = False
+                    elif instruction.upper() == "COPY" and arguments == f"{APK_RETRY_HELPER} /tmp/apk-add-with-retry.sh":
+                        copied = True
+                    elif instruction.upper() == "RUN":
+                        for apk in remote_apk.finditer(arguments):
+                            if "--no-network" in apk["options"].split():
+                                continue
+                            self.assertRegex(
+                                base,
+                                r"^docker\.io/library/[^:]+:[^@]+-alpine@sha256:",
+                                f"{path}: use {APK_RETRY_HELPER} for Wolfi package fetches",
+                            )
+                        if "/tmp/apk-add-with-retry.sh" in arguments:
+                            self.assertTrue(copied, f"{path}: copy the helper into the current stage")
+                            self.assertRegex(arguments, r"^/bin/sh /tmp/apk-add-with-retry\.sh ")
+                            helper_users.add(path)
+        self.assertIn("Dockerfile.workspace-configurator", helper_users)
+        self.assertEqual(
+            {row["image"] for row in images.matrix([APK_RETRY_HELPER], pull_request=True)["include"]},
+            {row["image"] for row in images.catalog() if row["dockerfile"] in helper_users},
+        )
+
+    def test_wolfi_apk_retries_only_temporary_fetch_errors(self):
         fixture = r"""
+timeout() {
+    printf 'timeout %s\n' "$*" >> "$calls"
+    shift 3
+    if [ "$scenario" = deadline ]; then return 137; fi
+    "$@"
+}
 apk() {
-    printf 'apk %s\n' "$*" >> "$calls"
+    printf '%s\n' 'repository details: https://example.invalid/internal-registry'
     case "$scenario" in
-        temporary)
+        clean) return 0 ;;
+        temporary|network-timeout)
             if [ "$(wc -l < "$calls")" -gt 1 ]; then return 0; fi
             ;;
-        signature)
-            printf '%s\n' 'ERROR: example: UNTRUSTED signature' >&2
-            return 7
+        missing)
+            printf '%s\n' 'ERROR: unable to select packages:' >&2
+            return 6
             ;;
     esac
-    printf '%s\n' 'ERROR: example: temporary error (try again later)' >&2
-    return 8
+    if [ "$scenario" = temporary ]; then
+        printf '%s\n' 'ERROR: example-1.2.3: temporary error (try again later)' >&2
+    else
+        printf '%s\n' 'ERROR: example-1.2.3: operation timed out' >&2
+    fi
+    if [ "$scenario" = signature ]; then
+        printf '%s\n' 'ERROR: example-1.2.3: UNTRUSTED signature' >&2
+        return 7
+    fi
+    return 3
 }
 sleep() { printf 'sleep %s\n' "$1" >> "$backoff"; }
 set -- 'example=1.2.3'
 . "$helper"
 """
-        apk_call = "apk add --no-cache example=1.2.3"
-        for scenario, status, attempts in [("temporary", 0, 2), ("exhausted", 8, 2), ("signature", 7, 1)]:
+        apk_call = "timeout -s KILL 120 apk add --no-cache example=1.2.3"
+        cases = [
+            ("clean", 0, 1, ""),
+            ("temporary", 0, 2, "temporary fetch error or network timeout"),
+            ("network-timeout", 0, 2, "temporary fetch error or network timeout"),
+            ("exhausted", 3, 2, "temporary fetch error or network timeout"),
+            ("deadline", 137, 2, "attempt exceeded 120s or was killed"),
+            ("signature", 7, 1, "package or repository verification failed"),
+            ("missing", 6, 1, "install failed"),
+        ]
+        for scenario, status, attempts, diagnostic in cases:
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 calls = Path(directory) / "calls"
                 backoff = Path(directory) / "backoff"
                 result = subprocess.run(
-                    ["sh", "-c", fixture], capture_output=True, text=True, timeout=10,
-                    env={**os.environ, "helper": str(helper), "scenario": scenario,
+                    ["sh", "-c", fixture],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    env={**os.environ, "helper": str(ROOT / APK_RETRY_HELPER), "scenario": scenario,
                          "calls": str(calls), "backoff": str(backoff)},
                 )
                 self.assertEqual(result.returncode, status, result.stderr)
@@ -501,6 +602,11 @@ set -- 'example=1.2.3'
                     self.assertEqual(backoff.read_text(), "sleep 2\n")
                 else:
                     self.assertFalse(backoff.exists())
+                if diagnostic:
+                    self.assertIn(diagnostic, result.stderr)
+                else:
+                    self.assertEqual(result.stderr, "")
+                self.assertNotIn("internal-registry", result.stdout + result.stderr)
 
     def test_pull_request_matrix_selects_union_of_literal_context_inputs(self):
         rows = images.matrix()["include"]
@@ -513,7 +619,6 @@ set -- 'example=1.2.3'
             "infra/docker/full/keycloak/bootstrap-user.mjs": "foundation-keycloak",
             "infra/docker/full/keycloak/wasalx-realm.json": "foundation-keycloak",
             "infra/docker/full/keycloak/mail-fence/AllowedEmailSenderFactory.java": "foundation-keycloak",
-            "infra/docker/full/keycloak/apk-add-with-retry.sh": "foundation-keycloak",
             "infra/docker/full/otel/collector.yaml": "production-otel",
             "tools/dev-secret-sidecar.mjs": "secret-sidecar",
             "infra/docker/Dockerfile.zammad": "zammad",
@@ -1334,65 +1439,359 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             self.assertEqual(run.call_args_list, [expected] * 3)
             self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
 
-    def test_mirror_read_back_retries_the_published_digest_after_primary_or_fallback_copy(self):
-        manifest = b'{"schemaVersion":2,"layers":[]}'
+    def test_first_mirror_copy_waits_for_ghcr_package_link(self):
+        manifest, _ = mirror_manifest()
         digest = images.sha256(manifest)
-        source = f"quay.io/minio/mc@{digest}"
-        fallback = "ghcr.io/netvark/mc"
-        mirror = f"ghcr.io/wasalx/mc@{digest}"
-        tag = f"ghcr.io/wasalx/mc:sha256-{digest[7:]}"
-        inspect = ("docker", "buildx", "imagetools", "inspect", "--raw", mirror)
-        missing = (f"ERROR: httpReadSeeker: failed open: content at "
-                   f"https://ghcr.io/v2/wasalx/mc/manifests/{digest} not found: not found\n").encode()
-        invisible = subprocess.CalledProcessError(1, inspect, stderr=missing)
-        successful = subprocess.CompletedProcess((), 0, stdout=manifest)
-        failed_copy = subprocess.CalledProcessError(1, "primary copy")
+        upstream = "docker.io/library/postgres"
+        mirror = "ghcr.io/wasalx/ci-new-fixture"
+        reference = f"{mirror}@{digest}"
+        repository = "WasalX/wasalx-platform"
+        env = {
+            "GITHUB_API_URL": "https://api.example.test",
+            "GITHUB_SERVER_URL": "https://github.example.test",
+            "GITHUB_REPOSITORY": repository,
+            "GH_TOKEN": "example-token",
+        }
+        api_url = f"{env['GITHUB_API_URL']}/orgs/wasalx/packages/container/ci-new-fixture"
+        bootstrap = [
+            "docker", "buildx", "build", "--platform=linux/amd64", "--provenance=false",
+            "--sbom=false", "--push", "--tag", f"{mirror}:mirror-bootstrap", "-",
+        ]
 
-        for use_fallback in (False, True):
-            before_read = [successful, failed_copy, successful, successful] if use_fallback else [successful, successful]
-            with (self.subTest(fallback=use_fallback),
-                  patch.object(subprocess, "run", side_effect=[*before_read, invisible, successful]) as run,
-                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
-                mirrors.publish(source, mirror, fallback)
-            commands = [call.args[0] for call in run.call_args_list]
-            copy_command = ["docker", "buildx", "imagetools", "create", "--prefer-index=false", "--tag", tag]
-            self.assertEqual(commands[1], [*copy_command, source])
-            if use_fallback:
-                self.assertEqual(commands[3], [*copy_command, f"{fallback}@{digest}"])
-            self.assertEqual(commands[-2:], [inspect, inspect])
-            sleep.assert_called_once_with(10)
-            self.assertIn("Published image manifest is not yet visible", logs.getvalue())
+        for link_appears in (True, False):
+            with self.subTest(link_appears=link_appears):
+                bootstrapped = linked = copied = False
+                package_reads = 0
 
-        with (patch.object(subprocess, "run", return_value=subprocess.CompletedProcess((), 0, stdout=b"wrong")),
+                def package_lookup(request, *, timeout):
+                    nonlocal linked, package_reads
+                    self.assertEqual(request.full_url, api_url)
+                    self.assertEqual(request.get_header("Authorization"), f"Bearer {env['GH_TOKEN']}")
+                    self.assertEqual(timeout, 5)
+                    package_reads += 1
+                    if not bootstrapped:
+                        raise mirror_failure(request, 404)
+                    linked = link_appears and package_reads >= 3
+                    body = json.dumps({"repository": {"full_name": repository} if linked else None}).encode()
+                    return mirror_response(body=body)
+
+                def read(registry, selected, *, published=False):
+                    self.assertEqual(selected, digest)
+                    if registry.repository == upstream or copied:
+                        return manifest, mirrors.IMAGE_TYPES[0]
+                    raise mirrors.RegistryError(mirror, "read manifest", "HTTP 404")
+
+                def build(command, **kwargs):
+                    nonlocal bootstrapped
+                    self.assertEqual(command, bootstrap)
+                    self.assertEqual(package_reads, 1)
+                    self.assertEqual(kwargs["input"], (
+                        f'FROM scratch\nLABEL org.opencontainers.image.source="{env["GITHUB_SERVER_URL"]}/{repository}"\n'
+                    ).encode())
+                    self.assertTrue(kwargs["capture_output"])
+                    bootstrapped = True
+
+                def copy_manifest(target, source, selected, tag, raw, media_type, copied_digests):
+                    nonlocal copied
+                    self.assertEqual((target.repository, source.repository), (mirror, upstream))
+                    self.assertEqual((selected, tag, raw), (digest, digest.replace(":", "-"), manifest))
+                    self.assertTrue(linked, "Upstream bytes must only be copied after the package link is confirmed")
+                    copied = True
+
+                with (patch.dict(os.environ, env, clear=True),
+                      patch.object(mirrors.REGISTRY_OPENER, "open", side_effect=package_lookup),
+                      patch.object(mirrors.Registry, "manifest", autospec=True, side_effect=read),
+                      patch.object(mirrors.Registry, "copy_manifest", autospec=True, side_effect=copy_manifest),
+                      patch.object(subprocess, "run", side_effect=build) as run,
+                      patch("time.sleep") as sleep, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+                    if link_appears:
+                        mirrors.publish(reference, reference, upstream)
+                    else:
+                        with self.assertRaisesRegex(ValueError, f"{mirror}: package link"):
+                            mirrors.publish(reference, reference, upstream)
+
+                self.assertEqual(copied, link_appears)
+                run.assert_called_once()
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in ((1,) if link_appears else (1, 2, 4, 8))])
+                self.assertEqual(package_reads, 3 if link_appears else 6)
+
+    def test_mirror_copy_preserves_index_and_multi_layer_manifests_and_retries_uploads(self):
+        first, blobs = mirror_manifest((b"first layer", b"second layer"))
+        second, more_blobs = mirror_manifest((b"second layer", b"another layer"), media_type=mirrors.IMAGE_TYPES[1])
+        blobs.update(more_blobs)
+        children = {images.sha256(first): first, images.sha256(second): second}
+        media_type = mirrors.INDEX_TYPES[0]
+        index = (json.dumps({
+            "schemaVersion": 2, "mediaType": media_type,
+            "manifests": [{"digest": selected} for selected in children],
+        }, indent=2) + "\n").encode()
+        digest = images.sha256(index)
+        mirror = "ghcr.io/wasalx/ci-postgres"
+        tag = digest.replace(":", "-")
+        source = f"docker.io/library/postgres@{digest}"
+        manifests = {digest: index, **children}
+        config, *layers = blobs
+        present = {config}
+        written = {}
+        uploads = []
+        pending = None
+        locations = iter((
+            ("https://ghcr.io/v2/wasalx/ci-postgres/blobs/upload/first?state=keep%2Boriginal",
+             "/v2/wasalx/ci-postgres/blobs/upload/first"),
+            ("?upload_id=second&state=keep%2Boriginal", "/v2/wasalx/ci-postgres/blobs/uploads/"),
+            ("https://ghcr.io:443/v2/wasalx/ci-postgres/blobs/uploads/third/?state=keep%2Boriginal",
+             "/v2/wasalx/ci-postgres/blobs/uploads/third/"),
+        ))
+        count = {"post": 0, "put": 0, "read-back": 0}
+
+        def registry(request, *, timeout):
+            nonlocal pending
+            self.assertEqual(timeout, 30)
+            url = urlsplit(request.full_url)
+            auth = request.get_header("Authorization")
+            method = request.get_method()
+            if url.path == "/token":
+                query = parse_qs(url.query)
+                if url.netloc == "auth.example.test":
+                    self.assertIsNone(auth)
+                    self.assertEqual(query["scope"], ["repository:library/postgres:pull"])
+                    return mirror_response(body=b'{"token":"upstream-token"}')
+                self.assertEqual(url.netloc, "ghcr.io")
+                self.assertTrue(auth.startswith("Basic "))
+                self.assertIn(query["scope"][0], ("repository:wasalx/ci-postgres:pull,push", "repository:wasalx/ci-postgres:pull"))
+                token = "push-token" if query["scope"][0].endswith("push") else "pull-token"
+                return mirror_response(body=json.dumps({"token": token}).encode())
+            upstream = url.netloc == "registry-1.docker.io"
+            if auth is None:
+                realm = "auth.example.test" if upstream else "ghcr.io"
+                raise mirror_failure(request, 401, **{"WWW-Authenticate": f'Bearer realm="https://{realm}/token",service="{realm}"'})
+            kind, _, item = url.path.split("/", 4)[-1].partition("/")
+            if upstream:
+                self.assertEqual(auth, "Bearer upstream-token")
+                self.assertEqual(method, "GET")
+                if kind == "manifests":
+                    raw = manifests[item]
+                    return mirror_response(body=raw, **{"Content-Type": json.loads(raw)["mediaType"]})
+                self.assertEqual(kind, "blobs")
+                return mirror_response(body=blobs[item])
+            self.assertEqual(url.hostname, "ghcr.io")
+            if kind == "manifests":
+                if method == "PUT":
+                    self.assertEqual(auth, "Bearer push-token")
+                    self.assertIsNone(pending)
+                    self.assertEqual(present, set(blobs) if item in (tag, images.sha256(second)) else {config, *layers[:2]})
+                    raw = request.data
+                    self.assertEqual(raw, manifests[digest if item == tag else item])
+                    self.assertEqual(request.get_header("Content-type"), json.loads(raw)["mediaType"])
+                    written[item] = raw
+                    return mirror_response(201)
+                self.assertEqual((method, auth, item), ("GET", "Bearer pull-token", digest))
+                count["read-back"] += 1
+                if count["read-back"] == 1:
+                    raise mirror_failure(request, 404)
+                return mirror_response(body=written[tag], **{"Content-Type": media_type})
+            self.assertEqual(auth, "Bearer push-token")
+            if method == "HEAD":
+                self.assertEqual(kind, "blobs")
+                self.assertIsNone(pending)
+                return mirror_response() if item in present else mirror_response(404)
+            if method == "POST":
+                self.assertEqual((kind, item), ("blobs", "uploads/"))
+                self.assertIsNone(pending, "Only one blob upload may be open")
+                count["post"] += 1
+                if count["post"] == 1:
+                    raise mirror_failure(request, 429, **{"Retry-After": "3"})
+                location, pending = next(locations)
+                return mirror_response(202, Location=location)
+            self.assertEqual(method, "PUT")
+            self.assertEqual(url.path, pending)
+            if pending.endswith("/third/"):
+                self.assertEqual(url.netloc, "ghcr.io:443")
+            query = parse_qs(url.query)
+            self.assertIn("state=keep%2Boriginal&digest=", url.query)
+            if pending.endswith("/uploads/"):
+                self.assertEqual(query["upload_id"], ["second"])
+            selected = query["digest"][0]
+            self.assertEqual(request.data.read(), blobs[selected])
+            self.assertEqual(int(request.get_header("Content-length")), len(blobs[selected]))
+            self.assertEqual(request.get_header("Content-type"), "application/octet-stream")
+            count["put"] += 1
+            if count["put"] == 1:
+                raise mirror_failure(request, 503)
+            uploads.append(selected)
+            present.add(selected)
+            pending = None
+            return mirror_response(201)
+
+        env = {"GITHUB_ACTOR": "fixture-bot", "GH_TOKEN": "fixture-job-secret"}
+        with (patch.dict(os.environ, env, clear=True),
+              patch.object(mirrors.REGISTRY_OPENER, "open", side_effect=registry),
+              patch.object(mirrors, "ensure_package_link") as link,
+              patch.object(subprocess, "run", side_effect=AssertionError("Unexpected Docker copy")),
+              patch("time.sleep") as sleep,
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as logs):
+            mirrors.publish(source, f"{mirror}@{digest}")
+        link.assert_called_once_with(mirror)
+        self.assertEqual(uploads, layers)
+        self.assertEqual(written, {**children, tag: index})
+        self.assertEqual(count, {"post": 4, "put": 4, "read-back": 2})
+        self.assertEqual(sleep.call_args_list, [mock.call(3), mock.call(1), mock.call(10)])
+        self.assertNotIn("fixture-", logs.getvalue())
+
+    def test_mirror_rejects_missing_or_untrusted_blob_upload_locations(self):
+        target = mirrors.Registry("ghcr.io/wasalx/ci-postgres", authenticated=True, push=True)
+        target.token = "fixture-token"
+        source = mirrors.Registry("docker.io/library/postgres")
+        blob = b"fixture blob"
+        digest = images.sha256(blob)
+        for location in (
+            "",
+            "http://ghcr.io/upload/session",
+            "https://ghcr.io:444/upload/session",
+            "https://ghcr.io/upload/session#fixture-secret",
+            "https://fixture-user@ghcr.io/upload/session",
+            "https://ghcr.io@other.example.test/upload/session",
+            "https://other.example.test/upload/session?state=fixture-secret",
+            "https://[invalid/upload/session",
+        ):
+            with self.subTest(location=location):
+                with (patch.object(mirrors.REGISTRY_OPENER, "open", side_effect=[
+                    mirror_response(404), mirror_response(body=blob),
+                    mirror_response(202, Location=location),
+                ]) as opened, self.assertRaisesRegex(
+                    mirrors.RegistryError, f"upload blob {digest} failed \\(invalid upload location\\)"
+                ) as raised):
+                    target.copy_blob(source, digest)
+                self.assertEqual(
+                    [call.args[0].get_method() for call in opened.call_args_list],
+                    ["HEAD", "GET", "POST"],
+                )
+                self.assertNotIn("fixture-", str(raised.exception))
+
+    def test_mirror_stops_after_bounded_429s_and_redacts_errors(self):
+        manifest, _ = mirror_manifest()
+        digest = images.sha256(manifest)
+        repository = "ghcr.io/wasalx/ci-postgres"
+        source = f"docker.io/library/postgres@{digest}"
+        mirror = f"{repository}@{digest}"
+        cases = (
+            ("2", [2, 2, 4], "attempt 4/4"),
+            ("Wed, 21 Oct 2015 07:28:00 GMT", [5, 5, 5], "attempt 4/4"),
+            ("300", [], "Retry-After exceeds retry budget"),
+        )
+        for header, delays, message in cases:
+            with self.subTest(header=header):
+                def registry(request, *, timeout):
+                    if request.get_method() == "HEAD":
+                        return mirror_response(404)
+                    if request.get_method() == "GET":
+                        return mirror_response(body=b'{"test": "config"}')
+                    self.assertEqual(request.get_method(), "POST", "No manifest can be published")
+                    raise mirror_failure(request, 429, **{"Retry-After": header})
+
+                with (patch.object(mirrors.Registry, "manifest", return_value=(manifest, mirrors.IMAGE_TYPES[0])) as read,
+                      patch.object(mirrors.REGISTRY_OPENER, "open", side_effect=registry) as opened,
+                      patch.object(mirrors, "ensure_package_link"), patch("time.sleep") as sleep,
+                      patch("time.time", return_value=1445412475),
+                      redirect_stderr(io.StringIO()) as logs,
+                      self.assertRaisesRegex(mirrors.RegistryError, message) as raised):
+                    mirrors.publish(source, mirror, "quay.io/example/postgres")
+
+                read.assert_called_once_with(digest)
+                self.assertEqual(opened.call_count, 3 + len(delays))
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
+                diagnostic = "".join(traceback.format_exception(raised.exception)) + logs.getvalue()
+                self.assertIn("HTTP 429", diagnostic)
+                self.assertNotIn("fixture-", diagnostic)
+                self.assertIsNone(raised.exception.__context__)
+
+    def test_mirror_rejects_a_registry_challenge_that_moves_job_credentials(self):
+        registry = mirrors.Registry("ghcr.io/wasalx/ci-postgres", authenticated=True, push=True)
+        with (patch.object(mirrors.REGISTRY_OPENER, "open") as opened,
+              self.assertRaisesRegex(mirrors.RegistryError, "unexpected credential host")):
+            registry.authenticate('Bearer realm="https://other.example.test/token", service="ghcr.io"')
+        opened.assert_not_called()
+
+        request = urllib.request.Request("https://ghcr.io/v2/wasalx/ci-postgres/blobs/fixture")
+        request.add_unredirected_header("Authorization", "Bearer fixture-token")
+        moved = mirrors.RegistryRedirect().redirect_request(
+            request, None, 307, "Temporary Redirect", {}, "https://objects.example.test/blob"
+        )
+        self.assertIsNone(moved.get_header("Authorization"))
+
+    def test_mirror_redacts_invalid_http_header_errors(self):
+        env = {"GITHUB_API_URL": "https://api.example.test", "GH_TOKEN": "fixture-job-secret"}
+        with (patch.dict(os.environ, env, clear=True),
+              patch.object(mirrors.REGISTRY_OPENER, "open",
+                           side_effect=ValueError("Invalid header value: Bearer fixture-job-secret")) as opened,
+              self.assertRaisesRegex(mirrors.RegistryError, "invalid request or response") as raised):
+            mirrors.package_repository("ghcr.io/wasalx/ci-postgres")
+        opened.assert_called_once()
+        self.assertIsNone(raised.exception.__context__)
+        self.assertNotIn(env["GH_TOKEN"], str(raised.exception))
+
+    def test_mirror_uses_fallback_for_upstream_failures_and_checks_read_back_digest(self):
+        manifest, _ = mirror_manifest()
+        digest = images.sha256(manifest)
+        primary, fallback = "quay.io/minio/mc", "ghcr.io/netvark/mc"
+        mirror = "ghcr.io/wasalx/mc"
+        source, target = f"{primary}@{digest}", f"{mirror}@{digest}"
+        calls = []
+
+        def read(registry, selected, *, published=False):
+            calls.append((registry.repository, selected, published))
+            if registry.repository == primary:
+                raise mirrors.RegistryError(primary, "read manifest", "HTTP 404")
+            return manifest, mirrors.IMAGE_TYPES[0]
+
+        with (patch.object(mirrors.Registry, "manifest", autospec=True, side_effect=read),
+              patch.object(mirrors.Registry, "copy_manifest", autospec=True) as upload,
+              patch.object(mirrors, "ensure_package_link"), redirect_stderr(io.StringIO())):
+            mirrors.publish(source, target, fallback)
+        self.assertEqual(calls, [(primary, digest, False), (fallback, digest, False), (mirror, digest, True)])
+        self.assertEqual(upload.call_args.args[1].repository, fallback)
+        self.assertEqual(upload.call_args.args[3], digest.replace(":", "-"))
+
+        with (patch.object(mirrors.REGISTRY_OPENER, "open", return_value=mirror_response(body=b"wrong bytes")),
+              patch.object(mirrors, "ensure_package_link") as link,
               self.assertRaisesRegex(ValueError, "Digest mismatch")):
-            mirrors.publish(source, mirror, fallback)
+            mirrors.publish(source, target, fallback)
+        link.assert_not_called()
+
+        source_bytes = mirror_response(body=manifest, **{"Content-Type": mirrors.IMAGE_TYPES[0]})
+        changed_bytes = mirror_response(body=manifest.rstrip())
+        with (patch.object(mirrors.REGISTRY_OPENER, "open", side_effect=[source_bytes, changed_bytes]),
+              patch.object(mirrors.Registry, "copy_manifest") as upload,
+              patch.object(mirrors, "ensure_package_link"), redirect_stdout(io.StringIO()) as output,
+              self.assertRaisesRegex(ValueError, f"Digest mismatch for {target}")):
+            mirrors.publish(source, target, fallback)
+        upload.assert_called_once()
+        self.assertEqual(output.getvalue(), "")
 
     def test_active_mirror_republishes_from_fallback_only_when_missing(self):
-        manifest = b'{"schemaVersion":2,"layers":[]}'
+        manifest, _ = mirror_manifest()
         digest = images.sha256(manifest)
         repository = "ghcr.io/wasalx/mc"
         mirror = f"{repository}@{digest}"
         fallback = "ghcr.io/netvark/mc"
-        fallback_reference = f"{fallback}@{digest}"
-        inspect = ("docker", "buildx", "imagetools", "inspect", "--raw")
-        inspect_mirror = (*inspect, mirror)
-        create_from_fallback = [
-            "docker", "buildx", "imagetools", "create", "--prefer-index=false",
-            "--tag", f"{repository}:sha256-{digest[7:]}", fallback_reference,
-        ]
-        available = subprocess.CompletedProcess((), 0, stdout=manifest)
-        missing = subprocess.CalledProcessError(1, inspect_mirror, stderr=b"manifest unknown")
+        available = (manifest, mirrors.IMAGE_TYPES[0])
+        missing = mirrors.RegistryError(repository, "read manifest", "HTTP 404")
 
-        with patch.object(subprocess, "run", return_value=available) as run:
+        with (patch.object(mirrors.Registry, "manifest", return_value=available) as read,
+              patch.object(mirrors, "ensure_package_link") as ensure_link):
             mirrors.publish(mirror, mirror, fallback)
-        self.assertEqual([call.args[0] for call in run.call_args_list], [inspect_mirror, inspect_mirror])
+        self.assertEqual(read.call_args_list, [mock.call(digest), mock.call(digest, published=True)])
+        ensure_link.assert_not_called()
 
-        with (patch.object(subprocess, "run", side_effect=[missing, available, available, available]) as run,
+        with (patch.object(mirrors.Registry, "manifest", side_effect=[missing, available, available]) as read,
+              patch.object(mirrors.Registry, "copy_manifest", autospec=True) as upload,
+              patch.dict(os.environ, {"GITHUB_REPOSITORY": "WasalX/wasalx-platform"}),
+              patch.object(mirrors, "package_repository", return_value="wasalx/wasalx-platform") as package,
               redirect_stderr(io.StringIO()) as logs):
             mirrors.publish(mirror, mirror, fallback)
-        self.assertEqual([call.args[0] for call in run.call_args_list], [
-            inspect_mirror, (*inspect, fallback_reference), create_from_fallback, inspect_mirror,
-        ])
+        self.assertEqual(read.call_args_list, [mock.call(digest), mock.call(digest), mock.call(digest, published=True)])
+        self.assertEqual(upload.call_args.args[1].repository, fallback)
+        package.assert_called_once_with(repository)
         self.assertIn(f"Could not use {mirror}. Trying the same digest from {fallback}.", logs.getvalue())
 
     def test_publication_pushes_only_the_commit_tag_and_uses_the_signing_identity(self):

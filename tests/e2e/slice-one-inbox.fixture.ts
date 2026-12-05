@@ -325,7 +325,9 @@ export function registerSliceOneInboxJourneys(
       await expect(more).toHaveCount(0);
       expect(fixture.pages).toEqual(["synthetic-next"]);
 
-      await page.getByLabel(t("inbox.filter")).selectOption("closed");
+      await page
+        .getByRole("combobox", { name: t("inbox.filter"), exact: true })
+        .selectOption("closed");
       await expect(ticket(page)).toHaveCount(0);
       await expect(ticket(page, older.title)).toHaveCount(0);
       await ticket(page, closed.title).click();
