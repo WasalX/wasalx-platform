@@ -286,8 +286,9 @@ jobs:
             if line.startswith("RUN ")
             for command in re.split(r"&&|\|\||;", line[4:])
         ]
-        installs = [command[2:] for command in commands if command[:2] == ["apk", "add"]]
-        self.assertTrue(installs)
+        install_commands = (["apk", "add"], ["/bin/sh", "/tmp/apk-add-with-retry.sh"])
+        installs = [command[2:] for command in commands if command[:2] in install_commands]
+        self.assertTrue(installs, "Expected a package install in the PostgreSQL Dockerfile")
         for args in installs:
             packages = [arg for arg in args if arg != "--no-cache"]
             self.assertTrue(packages)
