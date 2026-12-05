@@ -1242,7 +1242,7 @@ export function uiCoverage({
   return { screens, rows, controls: publishedControls };
 }
 
-export function uiCoverageReport(root = projectRoot) {
+export function repositoryUiCoverage(root = projectRoot) {
   const files = execFileSync(
     "git",
     ["ls-files", "-z", "app", "tests/e2e", "tests/visual"],
@@ -1251,10 +1251,14 @@ export function uiCoverageReport(root = projectRoot) {
       encoding: "utf8",
     },
   ).split("\0");
-  const { screens, rows, controls } = uiCoverage({
+  return uiCoverage({
     files,
     read: (file) => readFileSync(resolve(root, file), "utf8"),
   });
+}
+
+export function uiCoverageReport(root = projectRoot) {
+  const { screens, rows, controls } = repositoryUiCoverage(root);
   return [
     "## UI screen coverage (static)",
     "",
