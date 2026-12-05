@@ -657,7 +657,11 @@ export function controlInventory({ files, read, pageRoute, messages }) {
     if (/\/layout\.[jt]sx?$/u.test(file))
       layouts.set(posix.dirname(file), roots);
     if (!/\.stories\.[jt]sx?$/u.test(file)) continue;
-    let meta = unwrap(roots.find(ts.isExportAssignment)?.expression);
+    const defaultExport = source.statements.find(
+      (statement) =>
+        ts.isExportAssignment(statement) && !statement.isExportEquals,
+    );
+    let meta = unwrap(defaultExport?.expression);
     if (meta && ts.isIdentifier(meta)) {
       const symbol = checker.getSymbolAtLocation(meta);
       const [binding] = declarations(symbol);
