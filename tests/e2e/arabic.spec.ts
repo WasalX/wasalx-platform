@@ -25,6 +25,7 @@ import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fi
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
+import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
@@ -378,6 +379,13 @@ test("Arabic modal focus, cancellation, and bidi values stay isolated", async ({
   await expect(resume).toBeFocused();
   await expect(page.locator("bdi").first()).toBeVisible();
 });
+
+if (role === "tenant_owner") {
+  test("Arabic delivery timeline is keyboard-scrollable at large text", async ({ page }, testInfo) => {
+    await open(page, "deliveries");
+    await verifyDeliveryTimelineKeyboardScroll(page, testInfo, "ar");
+  });
+}
 
 test("generic configuration dialogs remain centered in RTL on desktop and mobile", async ({ page }) => {
   test.skip(
