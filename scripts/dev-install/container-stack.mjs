@@ -261,7 +261,7 @@ function configureDevSmtp(services, repository) {
   };
   const mailer = services["invitation-mailer"];
   Object.assign(mailer.environment, {
-    NODE_EXTRA_CA_CERTS: smtpCa,
+    INVITATION_EMAIL_PROVIDER_CA_FILE: smtpCa,
     INVITATION_EMAIL_PROVIDER_URL: requiredEnvironment(
       "WASALX_FULL_INVITATION_EMAIL_PROVIDER_URL",
     ),
