@@ -439,8 +439,7 @@ class Runner(unittest.TestCase):
 
     def test_actual_import_closure_is_transitive_and_candidate_contained(self):
         node = shutil.which("node")
-        if not node:
-            self.skipTest("Native Node required for actual import fixture")
+        self.assertIsNotNone(node, "Required executable 'node' was not found on PATH")
         with mock.patch.object(
             runner.subprocess, "run", return_value=mock.Mock(stdout="{}")
         ) as run:
