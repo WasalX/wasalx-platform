@@ -269,16 +269,21 @@ class Registry:
                 data=b"",
                 expected=(202,),
             )
-            # Upload URLs can carry a signed query. Keep it on the registry origin.
-            location = headers.get("Location") or ""
+            # The registry owns the session URL and may encode its state in the query.
+            # Only send the blob and bearer token to the original HTTPS origin.
             try:
-                location = urllib.parse.urljoin(uploads, location)
+                location = urllib.parse.urljoin(uploads, headers.get("Location") or "")
+                endpoint = urllib.parse.urlsplit(location)
+                valid_location = (
+                    location != uploads
+                    and https_url(location)
+                    and endpoint.hostname == self.host
+                    and endpoint.port in (None, 443)
+                    and not endpoint.fragment
+                )
             except ValueError:
-                location = ""
-            if (
-                not location.startswith(uploads)
-                or not urllib.parse.urlsplit(location).path.rsplit("/", 1)[-1]
-            ):
+                valid_location = False
+            if not valid_location:
                 raise RegistryError(
                     self.repository, f"upload blob {digest}", "invalid upload location"
                 )

@@ -1,3 +1,4 @@
+import { waitForTenantView } from "./tenant-view-ready";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { auditWorkspaceJourney, registerAuditPagingJourney } from "./audit-workspace.fixture";
 import { consumeExpectedPrivacyResponse, registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
@@ -23,6 +24,7 @@ import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fi
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
+import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { registerWorkflowOutputJourneys } from "./workflow-output.fixture";
@@ -322,10 +324,7 @@ test.afterEach(async ({ page }) => {
 async function open(page: Page, view = "overview") {
   await page.goto(view === "overview" ? "/app" : `/app?view=${view}`);
   await expect(page.getByRole("heading", { level: 1, name: titles[view] })).toBeVisible();
-  // SSR can paint before React installs event delegation. The application
-  // readiness marker is set by the first client effect and is not blocked by
-  // vinext optimization and prefetch traffic.
-  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  await waitForTenantView(page, view);
   await expect(page).toHaveTitle(`${titles[view]} · WasalX`);
 }
 
@@ -490,7 +489,9 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(page.getByLabel("Search numbers or connection methods")).toBeFocused();
   await expect(page.getByRole("heading", { level: 2, name: "Messaging connections" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "Data services" })).toBeVisible();
-  await page.getByLabel("Filter connections by state").selectOption("ACTION_REQUIRED");
+  await page
+    .getByRole("combobox", { name: "Filter connections by state", exact: true })
+    .selectOption("ACTION_REQUIRED");
   await expect(page.getByRole("row", { name: /Returns desk/u })).toBeVisible();
   await expect(page.getByRole("row", { name: /Operations line/u })).toHaveCount(0);
 
@@ -515,7 +516,7 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
     await page.addInitScript(({ key, id }) => window.sessionStorage.setItem(key, id), { key: pendingKey, id: connectedId });
   }
   await page.goto(canWrite ? "/app?view=connections&routingIntegration=refresh" : "/app?view=connections");
-  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  await waitForTenantView(page, "connections");
   await expect(page.getByRole("heading", { level: 2, name: "Data services" })).toBeVisible();
 
   if (canWrite) {
@@ -1083,7 +1084,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       await page.getByRole("button",{name:"Clone as draft"}).click();
       await expect(page.getByLabel("Show one execution on the canvas")).toHaveValue("85000000-0000-4000-8000-000000000001");
       await expect(page.locator(".workflow-node-overlay").filter({hasText:"Hand off to a person"})).toHaveText("Hand off to a person");
-      await page.getByLabel("New step type").selectOption("send_media");
+      await page.getByRole("combobox", { name: "New step type", exact: true }).selectOption("send_media");
       await page.getByRole("button",{name:"Add step"}).click();
       const mediaNode=directEditor.locator(".bot-node-card").filter({hasText:"Send media"}).last();
       const mediaNodeId=(await mediaNode.getAttribute("id"))?.replace(/^bot-node-/u,"");
@@ -1144,24 +1145,24 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await page.getByLabel("Flow name").fill("Recovered operator draft");
     await expect(page.getByText("Recovery copy saved on this device", { exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+    await waitForTenantView(page, "automation");
     await page.getByRole("button",{name:"New flow"}).click();
     await expect(page.getByText("Unsaved workflow changes were recovered on this device.", { exact: true })).toBeVisible();
     await expect(page.getByLabel("Flow name")).toHaveValue("Recovered operator draft");
-    await expect(page.getByLabel("Handoff destination")).toHaveValue("CLIENT_PRIMARY");
+    await expect(page.getByRole("combobox", { name: /^Handoff destination(?: |$)/u })).toHaveValue("CLIENT_PRIMARY");
     const recoveredCanvasNodes = page.getByRole("region", { name: "Interactive workflow graph" }).getByRole("button", { name: /^Edit .+ node$/u });
     await expect(recoveredCanvasNodes).toHaveCount(3);
     expect(await Promise.all([recoveredCanvasNodes.nth(0),recoveredCanvasNodes.nth(1)].map(node=>node.evaluate(element=>(element as HTMLElement).style.transform)))).toEqual(movedTransforms);
-    const nodeTypes = await page.getByLabel("New step type").locator("option").evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
+    const nodeTypes = await page.getByRole("combobox", { name: "New step type", exact: true }).locator("option").evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
     expect(nodeTypes).toEqual(["send_text", "send_media", "choice", "request_location", "send_location", "send_template", "action", "handoff", "end"]);
-    await page.getByLabel("Handoff destination").selectOption("FIXED");
+    await page.getByRole("combobox", { name: /^Handoff destination(?: |$)/u }).selectOption("FIXED");
     const fixedSupportTeam = page.locator('select[id$="-group"]');
     await expect(fixedSupportTeam).toHaveValue("2");
     await expect(fixedSupportTeam.locator("option:checked")).toHaveText("Riyadh Operations");
-    await page.getByLabel("Handoff destination").selectOption("CLIENT_ESCALATION");
+    await page.getByRole("combobox", { name: /^Handoff destination(?: |$)/u }).selectOption("CLIENT_ESCALATION");
     await expect(fixedSupportTeam).toHaveCount(0);
-    await page.getByLabel("Handoff destination").selectOption("CLIENT_PRIMARY");
-    await page.getByLabel("Editing direction").selectOption("rtl");
+    await page.getByRole("combobox", { name: /^Handoff destination(?: |$)/u }).selectOption("CLIENT_PRIMARY");
+    await page.getByRole("combobox", { name: /^Editing direction(?: |$)/u }).selectOption("rtl");
     await page.getByLabel("Flow name").fill("دعم العملاء");
     await page.getByLabel("Question").fill("كيف يمكننا مساعدتك؟");
     await expect(directEditor.locator(".bot-editor-layout")).toHaveAttribute("dir","rtl");
@@ -1185,9 +1186,9 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await expect(page.locator(".bot-transcript")).toContainText("A person will join shortly.");
 
   if (canWrite) {
-    await page.getByLabel("Starter").selectOption("lookup");
+    await page.getByRole("combobox", { name: "Starter", exact: true }).selectOption("lookup");
     await page.getByRole("button", { name: "New flow" }).click();
-    await expect(page.getByLabel("Handoff destination")).toHaveValue("CLIENT_ESCALATION");
+    await expect(page.getByRole("combobox", { name: /^Handoff destination(?: |$)/u })).toHaveValue("CLIENT_ESCALATION");
     await page.getByRole("button", { name: "Save as new draft" }).click();
     await page.getByRole("button", { name: /Order lookup/u }).last().click();
     await expect(page.getByLabel("Example values")).toHaveValue('{"message.text":"ORD-42","action.status":"shipped"}');
@@ -1226,9 +1227,11 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(page.getByRole("heading",{name:"Create routing draft"})).toBeFocused();
     await expect(page.getByRole("group",{name:"Configuration sources"})).toBeVisible();
     await expect(page.getByRole("group",{name:"Clients and ownership"})).toBeVisible();
-    await expect(page.getByLabel("Connector").first()).toHaveValue("MANUAL");
+    await expect(page.getByRole("combobox", { name: "Connector", exact: true }).first()).toHaveValue("MANUAL");
     await page.getByRole("button",{name:"Add source"}).click();
-    const connector=page.getByLabel("Connector").last();
+    const connector = page
+      .getByRole("combobox", { name: "Connector", exact: true })
+      .last();
     const sourceCard=connector.locator("xpath=ancestor::article");
     expect(await connector.locator("option").evaluateAll(options=>options.map(option=>(option as HTMLOptionElement).value))).toEqual(["MANUAL","NOTION","ZOHO","HTTP_JSON"]);
     await connector.selectOption("NOTION");
@@ -1458,7 +1461,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await open(page, "groups");
   await page.getByRole("button", { name: "Configure Riyadh · Last mile" }).click();
   await expect(page.getByRole("heading", { name: /Riyadh · Last mile/u })).toBeVisible();
-  await page.getByLabel("Group state").selectOption("DRAFT");
+  await page.getByRole("combobox", { name: "Group state", exact: true }).selectOption("DRAFT");
   await page.getByLabel("Agent reply label").fill("E2E Support");
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.locator(".toast")).toContainText("Group configuration saved");
@@ -1693,7 +1696,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   });
 
   await page.goto("/app?view=deliveries&delivery=16000000-0000-4000-8000-000000000003");
-  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  await waitForTenantView(page, "deliveries");
   const dialog = page.getByRole("dialog", { name: "Delivery timeline" });
   await expect(dialog.getByText("Next automatic check:", { exact: true })).toBeVisible();
   await expect(dialog.getByText("in 3 minutes", { exact: true })).toBeVisible();
@@ -1738,7 +1741,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   });
 
   await page.goto("/app?view=cases&ticket=10382");
-  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  await waitForTenantView(page, "cases");
   await expect(page.getByRole("heading", { level: 1, name: "Cases" })).toBeVisible();
   await expect(page.getByLabel("Search linked cases")).toHaveValue("10382");
   await expect(page.getByRole("status")).toContainText(/showing the link for support case.*#10382/iu);
@@ -1776,7 +1779,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expect(page.locator('[data-article-id="9082"]')).toContainText(selectedArticle.body);
 
   await page.goto("/app?view=deliveries&delivery=16000000-0000-4000-8000-000000000003");
-  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  await waitForTenantView(page, "deliveries");
   await expect(page.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
   await page.getByRole("button", { name: "Close delivery details" }).click();
   await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$)/u);
@@ -2074,6 +2077,8 @@ registerSliceOneJourneys("en", role, open, (page, path) =>
 
 registerConnectionRecoveryJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")));
 registerConnectionAccessJourneys("en", role, (page, path) => expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")));
+
+registerGroupInviteJourneys("en", role, open);
 
 registerSliceOneInboxJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
 registerSliceThreeAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));

@@ -313,9 +313,12 @@ to GHCR to export cache layers and publish images.
 Default BuildKit provenance is disabled; the inspected public predicate is
 attested explicitly instead.
 
-The cold Keycloak build retries a pinned Wolfi APK install once after a
-two-second delay when APK reports a temporary fetch error. Both attempts use
-the same package constraints and signature verification.
+Cold Wolfi builds use the [shared APK installer](../../infra/docker/full/keycloak/apk-add-with-retry.sh).
+It bounds each install attempt and retries once after a short delay on a
+temporary fetch error or timeout. Both attempts use the same package
+constraints, signature verification and cache-free install. Failure logs
+report the failure category, attempt and exit status with repository details
+redacted.
 
 The Prometheus build resolves the pinned gRPC module and fetches the command's
 dependencies with Go checksum verification before compiling offline. A TLS
