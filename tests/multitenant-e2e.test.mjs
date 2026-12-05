@@ -27,6 +27,7 @@ import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
 import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
+import { assertSignedReviewPaging } from "./support/signed-review-paging.fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
@@ -227,6 +228,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
     await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
       (page, action) => waitForApplication(page, resources, action));
+    await assertSignedReviewPaging(t, resources, portalOrigin, tenantA, connectionA);
     await assertWorkspacePaging(resources, portalOrigin);
 
     process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
