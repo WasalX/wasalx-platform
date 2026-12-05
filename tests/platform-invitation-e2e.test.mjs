@@ -8,6 +8,7 @@ import test from "node:test";
 import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
 import { assertSignedAuditDownloads } from "./support/signed-audit-downloads.mjs";
 import { Pool } from "pg";
+import { assertSignedOperatorBoundary, assertSignedOperatorEmptyQueue } from "./support/signed-platform-operator-journeys.mjs";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { assertSignedOwnerPrivacy } from "./support/signed-owner-privacy.mjs";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
@@ -438,6 +439,10 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
         }
       });
     }
+
+    // The operator sign-in checks the first tenant. Run it before later journeys seed more tenants.
+    await assertSignedOperatorEmptyQueue(t, { resources, portalOrigin, signIn });
+    await assertSignedOperatorBoundary(t, { resources, portalOrigin, signIn });
 
     await assertSignedUsageCsv(t, resources, portalOrigin);
 
