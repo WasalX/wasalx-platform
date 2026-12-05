@@ -1212,7 +1212,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           await assertSignedSliceOneUpload(roleTest, { context, identity, origin, session, instanceId: sliceSixInstance });
         }
         if (role !== "auditor") {
-          await assertSignedGroupHistory({ admin, context, identity, role, write, groupId: historyGroup, actor, origin });
+          await assertSignedGroupHistory({ admin, browser, context, identity, role, roleTest, write, groupId: historyGroup, actor, origin });
         }
         if (role === "tenant_owner") {
           await assertSignedOwnerPhone(roleTest, { browser, context, identity, origin, read, write, defaults });
@@ -1239,6 +1239,31 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
           }
         }
         if (role === "auditor") {
+          for (const locale of ["en", "ar"]) {
+            await roleTest.test(`${locale} 390px: auditor cannot open or read Group Inbox`, async () => {
+              const phone = await browser.newContext({
+                locale: languageTag(locale), viewport: { width: 390, height: 844 },
+                isMobile: true, hasTouch: true, storageState: await context.storageState(),
+              });
+              try {
+                await phone.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+                const page = await phone.newPage();
+                await page.clock.setFixedTime(new Date("2026-11-28T23:30:00.000Z"));
+                await page.goto(origin + "/app?view=inbox&workspace=groups&group=" + historyGroup);
+                await expect(page.locator("html")).toHaveAttribute("lang", locale);
+                await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+                await expect(page).toHaveURL(origin + "/app");
+                await expect(page.getByRole("heading", { name: getMessages(locale)["tenant.title.overview"], exact: true })).toBeVisible();
+                const response = await phone.request.post(origin + inbox, {
+                  headers,
+                  data: { operation: "GROUP_MESSAGES", input: { group_id: historyGroup } },
+                });
+                await deny(response, "GROUP_MESSAGES", "ticket:read");
+              } finally {
+                await phone.close();
+              }
+            });
+          }
           const target = { group_id: groupId };
           const message = { ...target, message_id: randomUUID() };
           const action = { ...message, request_token: randomUUID() };
@@ -1528,7 +1553,7 @@ async function assertSignedOwnerPhone(t, { browser, context, identity, origin, r
   }));
 }
 
-async function assertSignedGroupHistory({ admin, context, identity, role, write, groupId, actor, origin }) {
+async function assertSignedGroupHistory({ admin, browser, context, identity, role, roleTest, write, groupId, actor, origin }) {
   const groupAdmin = role === "tenant_owner" || role === "tenant_admin";
   const inbox = (operation, input = {}) => write("POST", "/api/inbox", { operation, input });
   const claims = { tenantId: tenantB, instanceId: sliceSixInstance, userId: "42", groupIds: [], groupAdmin };
@@ -1565,6 +1590,8 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
         return { items: [], next_cursor: null };
       case "GROUP_CHECK":
         return { allowed: true };
+      case "GROUP_READ":
+        return groups.markRead("fixture", input.group_id, { messageId: input.message_id });
       case "GROUP_SEND":
         return groups.send("fixture", "group-workspace:42:" + input.request_token, input.group_id,
           { message: input.message, agentDisplayName: "Synthetic Agent" });
@@ -1574,6 +1601,69 @@ async function assertSignedGroupHistory({ admin, context, identity, role, write,
   };
   let grant;
   try {
+    for (const locale of ["en", "ar"]) {
+      await roleTest.test(`${locale} 390px: ${role} sees assigned history through message 201`, async () => {
+        const copy = getMessages(locale);
+        const phone = await browser.newContext({
+          locale: languageTag(locale), timezoneId: "America/New_York", viewport: { width: 390, height: 844 },
+          isMobile: true, hasTouch: true, storageState: await context.storageState(),
+        });
+        let mobileGrant;
+        try {
+          await phone.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+          const page = await phone.newPage();
+          page.setDefaultTimeout(8_000);
+          const instant = "2026-11-28T23:30:00.000Z";
+          await page.clock.setFixedTime(new Date(instant));
+          const inboxUrl = origin + "/app?view=inbox&workspace=groups";
+          const groupList = scope => page.waitForResponse(response =>
+            new URL(response.url()).pathname === "/api/inbox" &&
+            response.request().postDataJSON()?.operation === "GROUP_LIST" &&
+            response.request().postDataJSON()?.input?.scope === scope);
+          const assignedList = groupList("MY");
+          await page.goto(inboxUrl);
+          await expect(page.locator("html")).toHaveAttribute("lang", locale);
+          assert.equal((await assignedList).status(), 200);
+          const ungranted = groupList("ALL");
+          await page.locator("#wx-group-scope").selectOption("ALL");
+          const zero = await ungranted;
+          assert.equal(zero.status(), 200);
+          assert.deepEqual((await zero.json()).items.map(({ id, access_scope }) => [id, access_scope]),
+            groupAdmin ? [[groupId, "UNASSIGNED"]] : []);
+          const group = page.getByRole("button").filter({ hasText: "Slice Six History" });
+          if (groupAdmin) await expect(group).toContainText(copy["groups.scope.UNASSIGNED"]);
+          else await expect(page.getByText(copy["groups.empty"], { exact: true })).toBeVisible();
+
+          ({ rows: [mobileGrant] } = await withTenant(tenantB, client => client.query(`
+            INSERT INTO group_workspace_grants (tenant_id,whatsapp_group_id,subject_type,subject_external_id,created_by)
+            VALUES ($1,$2,'USER','42',$3) RETURNING id
+          `, [tenantB, groupId, actor])));
+          await page.reload();
+          await expect(group).toContainText(copy["groups.scope.MY"]);
+          await group.click();
+          const history = page.getByRole("region", { name: copy["groups.history"] });
+          const messages = history.getByRole("listitem");
+          const older = history.getByRole("button", { name: copy["groups.older"], exact: true });
+          await expect(messages).toHaveCount(50);
+          for (const count of [100, 150, 200, 201]) {
+            await older.click();
+            await expect(messages).toHaveCount(count);
+          }
+          await expect(older).toHaveCount(0);
+          await expect(messages.locator("p").filter({ hasText: /^Slice Six message \d+$/u })).toHaveText(
+            Array.from({ length: 201 }, (_, index) => "Slice Six message " + (index + 1)));
+          const latest = messages.last().locator("time");
+          await expect(latest).toHaveAttribute("datetime", instant);
+          await expect(latest).toHaveText(new Intl.DateTimeFormat(languageTag(locale), {
+            dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York",
+          }).format(new Date(instant)));
+        } finally {
+          await phone.close();
+          if (mobileGrant) await withTenant(tenantB, client =>
+            client.query("DELETE FROM group_workspace_grants WHERE tenant_id=$1 AND id=$2", [tenantB, mobileGrant.id]));
+        }
+      });
+    }
     const zero = await inbox("GROUP_LIST", { scope: "ALL" });
     assert.equal(zero.status(), 200);
     assert.deepEqual((await zero.json()).items.map(({ id, access_scope }) => [id, access_scope]),
