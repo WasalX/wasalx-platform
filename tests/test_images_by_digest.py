@@ -1905,7 +1905,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         grants = {
             "queue": ["actions: read"],
             "publish": ["contents: read", "packages: write", "id-token: write"],
-            "manifest": ["contents: read", "id-token: write", "attestations: write"],
+            "manifest": ["actions: read", "contents: read", "id-token: write", "attestations: write"],
             "aliases": ["actions: read", "contents: read", "packages: write"],
         }
         self.assertEqual(bodies.keys(), grants.keys())
