@@ -17,6 +17,7 @@ import tempfile
 from threading import Event
 import traceback
 import textwrap
+import tomllib
 import unittest
 from unittest.mock import patch
 import urllib.error
@@ -463,6 +464,37 @@ jobs:
         catalog = [row["image"] for row in images.matrix()["include"]]
         self.assertEqual(re.findall(r"(?m)^          - ([a-z-]+)$", publish), catalog)
 
+    def test_hosted_builds_use_the_chainguard_mirror_before_building(self):
+        config = ".github/buildkit.toml"
+        workflows = {
+            "ci.yml": {
+                "images": "Build and inspect without publication",
+                "pr-images": "Build and inspect without publication",
+                "pr-images-second": "Build and inspect without publication",
+                "keycloak-identity": "Build the pinned Keycloak image and run the isolated identity cases",
+            },
+            "branch-image.yml": {
+                "publish": "Build without cache imports, export layers and inspect",
+            },
+        }
+        for filename, builds in workflows.items():
+            jobs = mirrors.load_compose((ROOT / ".github/workflows" / filename).read_bytes())["jobs"]
+            for job, build_name in builds.items():
+                with self.subTest(workflow=filename, job=job):
+                    steps = jobs[job]["steps"]
+                    build = next(step for step in steps if step.get("name") == build_name)
+                    configs = [
+                        step["with"].get("buildkitd-config")
+                        for step in steps[:steps.index(build)]
+                        if step.get("uses", "").startswith("docker/setup-buildx-action@")
+                    ]
+                    self.assertEqual(configs, [config], "BuildKit must load the shared registry mirror")
+                    if job == "keycloak-identity":
+                        self.assertIn("docker buildx build --load", build["run"])
+        with (ROOT / config).open("rb") as handle:
+            registry = tomllib.load(handle)["registry"]
+        self.assertEqual(registry, {"cgr.dev": {"mirrors": ["public.ecr.aws"]}})
+
     def test_wolfi_dockerfiles_use_the_bounded_apk_helper(self):
         dockerfiles = subprocess.check_output(
             ["git", "ls-files", "-z", "--", ":(glob)**/Dockerfile", ":(glob)**/Dockerfile.*",
@@ -624,7 +656,7 @@ set -- 'example=1.2.3'
     def test_pull_request_matrix_reruns_all_for_shared_build_inputs(self):
         rows = images.matrix()["include"]
         for path in ["scripts/release/images-by-digest.py", "scripts/release/image_registry_retry.py",
-                     ".github/workflows/ci.yml",
+                     ".github/workflows/ci.yml", ".github/buildkit.toml",
                      ".github/actions/ci-buildx/action.yml",
                      "scripts/release/prepare-buildx-cache.sh",
                      "scripts/release/fetch-verified-asset.sh",
@@ -1002,6 +1034,28 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         self.assertEqual([call.args[0] for call in run.call_args_list], [command] * 3)
         self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
 
+    def test_mirrored_base_inspection_loads_the_exact_dockerfile_pin_through_buildkit(self):
+        digest = "a" * 64
+        reference = f"cgr.dev/chainguard/wolfi-base:latest@sha256:{digest}"
+        tag = f"wasalx/inspection-base:{digest}"
+        base = {"Config": {"Env": ["BASE=1"]}, "RootFS": {"Layers": ["sha256:" + "b" * 64]}}
+
+        def build(*args, **kwargs):
+            self.assertEqual(args[:-1], (
+                "docker", "buildx", "build", "--progress=plain", "--platform", "linux/amd64",
+                "--load", "--provenance=false", "--sbom=false", "--tag", tag,
+            ))
+            self.assertEqual((Path(args[-1]) / "Dockerfile").read_text(), f"FROM {reference}\n")
+
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(images, "registry_output", side_effect=build) as registry,
+              patch.object(images, "run", return_value=json.dumps([base])) as inspect,
+              patch.object(images, "pull") as pull):
+            self.assertEqual(images.inspect_base(reference, directory), base)
+        registry.assert_called_once()
+        inspect.assert_called_once_with("docker", "image", "inspect", tag)
+        pull.assert_not_called()
+
     def test_registry_transport_recovers_without_changing_command_or_output(self):
         command = ("docker", "push", "image")
         failures = [
@@ -1333,6 +1387,44 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 self.assertEqual(sleep.call_args_list, [mock.call(2)] * (len(calls) - 1))
                 self.assertLessEqual(now - 100, 60)
                 self.assertNotIn("fixture response body", logs.getvalue())
+
+    def test_hosted_rehearsal_pulls_require_mirrored_fixtures(self):
+        paths = [".github/workflows", ".github/actions", "scripts/release", "scripts/validate-infra.sh"]
+        tracked = subprocess.check_output(["git", "ls-files", "-z", "--", *paths], cwd=ROOT)
+        pull = re.compile(r"\bdocker[ \t]+(?:image[ \t]+)?pull[ \t]+([^\n;&|]+)")
+        registry_pins = {
+            ("scripts/release/test-foundation-keycloak.sh", '"$previous"'): ("previous", "ghcr.io"),
+            ("scripts/release/test-foundation-postgres.sh", '--platform linux/amd64 "$previous"'): ("previous", "cgr.dev"),
+            ("scripts/validate-infra.sh", '"$TOFU_IMAGE"'): ("TOFU_IMAGE", "ghcr.io"),
+        }
+        mirror_inputs = {
+            ("scripts/release/installer-nightly.sh", '"$registry_image"'): ("registry_image", "nightly-registry"),
+        }
+        violations = []
+        for filename in tracked.decode().rstrip("\0").split("\0"):
+            path = Path(filename)
+            if path.suffix not in {".sh", ".yaml", ".yml"}:
+                continue
+            source = (ROOT / path).read_text(encoding="utf-8").replace("\\\n", " ")
+            for match in pull.finditer(source):
+                arguments = re.split(r"\s+\d*[<>]|\)", match.group(1), maxsplit=1)[0].strip()
+                site = filename, arguments
+                if site in registry_pins:
+                    variable, registry = registry_pins[site]
+                    if re.search(rf'^\s*{variable}="?{re.escape(registry)}/[^\s"]+@sha256:[0-9a-f]{{64}}"?$', source, re.M):
+                        continue
+                if site in mirror_inputs:
+                    variable, fixture = mirror_inputs[site]
+                    prefetch = f'{variable}=$(python3 -B scripts/release/installer-mirror-images.py fixture {fixture} --pull)'
+                    before, isolation, after = source.partition('export DOCKER_CONFIG="$work/docker"')
+                    self.assertTrue(isolation, filename)
+                    self.assertIn(prefetch, before, filename)
+                    self.assertNotRegex(after, r"\bdocker[ \t]+login\b", filename)
+                    probe = source.find("verify_registry_egress() {")
+                    if 0 <= probe < match.start() < source.find("\n}", probe):
+                        continue
+                violations.append(f"{filename}: {match.group(0).strip()}")
+        self.assertEqual(violations, [], "Use the mirror inventory for hosted Docker Hub fixtures")
 
     def test_mirror_publication_uses_active_and_staged_compose_pins(self):
         compose = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())

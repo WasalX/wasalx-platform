@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import urllib.request
 
 from image_registry_retry import last_diagnostic, registry_output
@@ -24,6 +25,7 @@ SOURCE = "https://github.com/" + REPOSITORY
 MAIN_PUBLISHER = SOURCE + "/.github/workflows/branch-image.yml@refs/heads/main"
 CATALOG_PATH = "scripts/release/product-images.json"
 CI_WORKFLOW = ".github/workflows/ci.yml"
+BUILDKIT_CONFIG = ".github/buildkit.toml"
 PR_BASE = "HEAD^1"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -37,6 +39,7 @@ RERUN_ALL = {
     "scripts/release/images-by-digest.py",  # Selects, builds, and inspects images.
     "scripts/release/image_registry_retry.py",  # Shared by image builds and publishing.
     CI_WORKFLOW,  # Configures the PR image build jobs and their inputs.
+    BUILDKIT_CONFIG,
     ".github/actions/ci-buildx/action.yml",
     "scripts/release/prepare-buildx-cache.sh",
     "scripts/release/fetch-verified-asset.sh",
@@ -666,6 +669,39 @@ def inspect_layers(
     return count
 
 
+def inspect_base(reference, directory):
+    registry = reference.split("/", 1)[0]
+    with (ROOT / BUILDKIT_CONFIG).open("rb") as config:
+        mirrored_registries = tomllib.load(config)["registry"]
+    if mirrored_registries.get(registry, {}).get("mirrors"):
+        # Use the same resolver for the inspection baseline as for the build.
+        base_tag = "wasalx/inspection-base:" + reference.rsplit("@sha256:", 1)[1]
+        with tempfile.TemporaryDirectory(dir=directory) as context:
+            (Path(context) / "Dockerfile").write_text(
+                f"FROM {reference}\n", encoding="utf-8"
+            )
+            registry_output(
+                "docker",
+                "buildx",
+                "build",
+                "--progress=plain",
+                "--platform",
+                "linux/amd64",
+                "--load",
+                "--provenance=false",
+                "--sbom=false",
+                "--tag",
+                base_tag,
+                context,
+                capture_stdout=False,
+                stream_stderr=True,
+            )
+        reference = base_tag
+    else:
+        pull(reference)
+    return json.loads(run("docker", "image", "inspect", reference))[0]
+
+
 def inspect_image(reference, row, commit, tree, directory, licenses=None):
     text = (ROOT / row["dockerfile"]).read_text()
     if row["image"] in PUBLIC_KEYS:
@@ -686,8 +722,7 @@ def inspect_image(reference, row, commit, tree, directory, licenses=None):
     base_ref, labels, environment = metadata_contract(text, commit, tree)
     base = {"Config": {}, "RootFS": {"Layers": []}}
     if base_ref != "scratch":
-        pull(base_ref)
-        base = json.loads(run("docker", "image", "inspect", base_ref))[0]
+        base = inspect_base(base_ref, directory)
     inspected = json.loads(run("docker", "image", "inspect", reference))[0]
     validate_metadata(inspected["Config"], base["Config"], labels, environment)
     history = run(
