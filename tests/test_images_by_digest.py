@@ -1546,6 +1546,17 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         )
         self.assertIsNone(moved.get_header("Authorization"))
 
+    def test_mirror_redacts_invalid_http_header_errors(self):
+        env = {"GITHUB_API_URL": "https://api.example.test", "GH_TOKEN": "fixture-job-secret"}
+        with (patch.dict(os.environ, env, clear=True),
+              patch.object(mirrors.REGISTRY_OPENER, "open",
+                           side_effect=ValueError("Invalid header value: Bearer fixture-job-secret")) as opened,
+              self.assertRaisesRegex(mirrors.RegistryError, "invalid request or response") as raised):
+            mirrors.package_repository("ghcr.io/wasalx/ci-postgres")
+        opened.assert_called_once()
+        self.assertIsNone(raised.exception.__context__)
+        self.assertNotIn(env["GH_TOKEN"], str(raised.exception))
+
     def test_mirror_uses_fallback_for_upstream_failures_and_checks_read_back_digest(self):
         manifest, _ = mirror_manifest()
         digest = images.sha256(manifest)

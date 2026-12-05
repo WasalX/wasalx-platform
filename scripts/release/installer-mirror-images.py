@@ -100,6 +100,7 @@ def registry_request(
             download.seek(0)
             download.truncate()
         status, headers = None, {}
+        invalid_exchange = False
         try:
             with REGISTRY_OPENER.open(request, timeout=timeout) as response:
                 status, headers = response.status, response.headers
@@ -115,7 +116,11 @@ def registry_request(
                 return status, headers, b""
         except (OSError, HTTPException):
             status = None
+        except ValueError:
+            invalid_exchange = True
         # URLs, response bodies, and the underlying errors can contain credentials.
+        if invalid_exchange:
+            raise RegistryError(repository, action, "invalid request or response")
         result = f"HTTP {status}" if status is not None else "transport error"
         transient = status in (None, 408, 429) or 500 <= status < 600
         if attempt == len(delays) or not (transient or (published and status == 404)):
