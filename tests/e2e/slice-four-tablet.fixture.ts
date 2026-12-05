@@ -201,10 +201,12 @@ export function registerSliceFourTabletJourneys(
           .getByLabel(t("routing.editor.versionName"), { exact: true })
           .fill(name);
         await button(page, t("routing.editor.create")).click();
-        const notice = page.locator(
-          ".routing-workspace .settings-feedback.success",
-        );
-        await expect(notice).toHaveText(t("routing.notice.created"));
+        const routingStatus = page
+          .locator(".routing-workspace")
+          .getByRole("status");
+        await expect(
+          routingStatus.getByText(t("routing.notice.created"), { exact: true }),
+        ).toBeVisible();
 
         const rows = (await versions()).items;
         const drafts = rows.filter(
@@ -237,7 +239,11 @@ export function registerSliceFourTabletJourneys(
 
         await review.click();
         await button(confirm, t("routing.activation.confirm")).click();
-        await expect(notice).toHaveText(t("routing.notice.activated"));
+        await expect(
+          routingStatus.getByText(t("routing.notice.activated"), {
+            exact: true,
+          }),
+        ).toBeVisible();
         expect(posts).toEqual([routingPath, `${path}/activate`]);
         expect(await read(page, path)).toMatchObject({
           state: "ACTIVE",
