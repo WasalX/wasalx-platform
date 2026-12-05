@@ -182,6 +182,7 @@ Until the merge-queue rule is removed, the merge queue builds up to two groups a
 ## Test policy
 
 - The [application Playwright config](playwright.application.config.ts) selects the journeys that run at 820 px. Mark tablet coverage on each journey with `@tablet`.
+- Add `@tablet-only` alongside `@tablet` for cases scoped to the 820 px viewport.
 
 - Fix each defect at its root cause, and show the cause with evidence (a reproduction, log, trace, or measurement) in its issue or PR. Don't work around it: no one-off special cases, suppressed errors, skipped checks, allowlist entries for real defects, raised retries or timeouts, or manual steps in place of a fix. If the root fix is blocked, name the blocker and wait on it. Rolling back to the last good release during an incident is not a workaround.
 - Code that takes untrusted or varied input, such as parsers, limits, boundaries, and time zones, gets property and edge-case tests. Each bug that reached `main` adds its failing case as a regression test.

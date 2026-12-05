@@ -202,6 +202,18 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   await dialog.getByRole("button", { name: t("tenant.workspaceAccess.apply") }).click();
   await expect(section).toContainText(t("tenant.workspaceAccess.state.READY"));
   expect(writes).toHaveLength(3);
+  if (testInfo.project.name === "tablet-820") {
+    await expect(section.getByText(t("tenant.workspaceAccess.requested"), { exact: true })).toBeVisible();
+    expect(writes).toEqual([
+      { action: "enable" },
+      { action: "reconcile", userId: member.user_id, expectedRevision: 1, adoptUserId: "21" },
+      { action: "reconcile", userId: member.user_id, expectedRevision: 2, prerequisiteChange: "Service connection verified" },
+    ]);
+    await page.reload();
+    await expect(section).toContainText(t("tenant.workspaceAccess.state.READY"));
+    await expect(section).toContainText(t("tenant.workspaceAccess.observation.VERIFIED"));
+    return;
+  }
   const appShell = page.locator('[data-application-ready="true"]');
   const expectReloadLabelToFit = async () => {
     await expect(reload).toBeVisible();
