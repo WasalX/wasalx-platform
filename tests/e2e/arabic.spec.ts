@@ -1,4 +1,5 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { waitForTenantView } from "./tenant-view-ready";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { auditWorkspaceJourney, registerAuditPagingJourney } from "./audit-workspace.fixture";
 import { consumeExpectedPrivacyResponse, registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
@@ -162,7 +163,7 @@ async function open(page: Page, view: string) {
   await page.goto(view === "overview" ? "/app" : `/app?view=${view}`);
   await expect(page.locator("html")).toHaveAttribute("lang", "ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  await waitForTenantView(page, view);
   const title = arabicMessages[titleKey[view]];
   await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
   await expect(page).toHaveTitle(`${title} · WasalX`);

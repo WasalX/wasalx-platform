@@ -55,7 +55,10 @@ export function registerConnectionRecoveryJourneys(
     const row = page.getByRole("row", { name: /Operations line/u });
     await expect(row).toContainText(t("tenant.status.connecting"));
     await page
-      .getByLabel(t("tenant.connections.filterState"))
+      .getByRole("combobox", {
+        name: t("tenant.connections.filterState"),
+        exact: true,
+      })
       .selectOption("CONNECTING");
     await expect(row).toBeVisible();
     if (admin) {

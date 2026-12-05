@@ -359,6 +359,7 @@ export const englishPlatformMessages = {
   "platform.metaTransition.choose": "Choose…",
   "platform.metaTransition.empty": "No transition plans are available for this workspace.",
   "platform.metaTransition.refreshList": "Refresh plans",
+  "platform.metaTransition.more": "Load more plans",
   "platform.metaTransition.refresh": "Refresh current review",
   "platform.metaTransition.uncertain": "The request outcome is not confirmed. Keep the original request and read its status or resolve it.",
   "platform.metaTransition.held": "An original request is awaiting a confirmed result. Further approvals are held. Resolve checks the same request and prevents a late unaccepted request from taking effect; it does not repeat the approval.",

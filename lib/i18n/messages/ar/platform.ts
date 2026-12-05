@@ -360,6 +360,7 @@ export const arabicPlatformMessages = {
   "platform.metaTransition.choose": "اختر…",
   "platform.metaTransition.empty": "لا توجد خطط نقل متاحة لمساحة العمل هذه.",
   "platform.metaTransition.refreshList": "تحديث الخطط",
+  "platform.metaTransition.more": "تحميل المزيد من الخطط",
   "platform.metaTransition.refresh": "تحديث المراجعة الحالية",
   "platform.metaTransition.uncertain": "نتيجة الطلب غير مؤكدة. احتفظ بالطلب الأصلي واقرأ حالته أو تحقّق من نتيجته.",
   "platform.metaTransition.held": "ينتظر طلب أصلي نتيجة مؤكدة. الاعتمادات الإضافية موقوفة. التحقّق يفحص الطلب نفسه ويمنع تنفيذ طلب متأخر لم يُقبل؛ ولا يكرر الاعتماد.",

@@ -26,9 +26,14 @@
 
 .policy {
   min-inline-size: 0;
-  padding: var(--wx-space-4);
-  border: 1px solid var(--wx-color-border);
-  border-radius: var(--wx-radius-dialog);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.policy > legend {
+  padding: 0 0 var(--wx-space-2);
+  font-weight: var(--wx-weight-semibold);
 }
 
 .enabled {
