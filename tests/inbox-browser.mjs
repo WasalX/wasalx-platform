@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
-import AxeBuilder from "@axe-core/playwright";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { languageTag } from "../lib/i18n/locales.ts";
+import { axeOnReady } from "./helpers/browser-readiness.mjs";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
 async function assertMobileAssignment(page, locale) {
@@ -262,7 +262,7 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: `${output}/inbox-${locale}-mobile.png`, fullPage: true });
     await assertMobileAssignment(page, locale);
-    const accessibility = await new AxeBuilder({ page }).include("section").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    const accessibility = await (await axeOnReady(page, "section")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
     assert.deepEqual(accessibility.violations.map(item => item.id), [], `${locale}: automated accessibility violations`);
     await page.getByRole("button", { name: locale === "ar" ? "العودة إلى المحادثات" : "Back to conversations" }).click();
     await expect(page.locator("#inbox-search")).toBeFocused();

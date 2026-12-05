@@ -15,7 +15,7 @@ import { startTicketTemplateFixture } from "./fixtures/zammad-ticket-template-fi
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { prepareMailboxFixture } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
 
-import AxeBuilder from "@axe-core/playwright";
+import { axeOnReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
 import { chromium, expect } from "@playwright/test";
 
 const compatibilityPart = process.env.WASALX_ZAMMAD_COMPATIBILITY_PART ?? "all";
@@ -1904,7 +1904,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const heading = page.getByRole("heading", { name: "WhatsApp Groups" });
     await heading.evaluate((element) => element.closest(".flex.h-full")?.setAttribute("data-wasalx-test-root", ""));
     assert.equal(await page.locator("[data-wasalx-test-root]").count(), 1);
-    const axe = await new AxeBuilder({ page }).include("[data-wasalx-test-root]").analyze();
+    const axe = await (await axeOnReady(page, "[data-wasalx-test-root]")).analyze();
     assert.deepEqual(axe.violations.filter((violation) => ["critical", "serious"].includes(violation.impact ?? "")), []);
     await page.screenshot({ path: join(evidenceDirectory, "group-workspace.png"), fullPage: true });
 
@@ -2653,7 +2653,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       mobilePhase = "groups-geometry-and-accessibility";
       const mobileGroupGeometry = await mobileGeometry(mobilePage.locator(".wasalx-groups-content"), "groups");
       await checkMobileState("groups-before-axe");
-      const mobileGroupsAxe = await new AxeBuilder({ page: mobilePage }).include(".wasalx-groups-content").analyze();
+      const mobileGroupsAxe = await (await axeOnReady(mobilePage, ".wasalx-groups-content")).analyze();
       await checkMobileState("groups-after-axe");
       await writeFile(join(evidenceDirectory, "native-mobile-groups-axe.json"), JSON.stringify(mobileGroupsAxe, null, 2));
       const mobileGroupsViolations = mobileGroupsAxe.violations.filter((violation) => ["critical", "serious"].includes(violation.impact ?? ""));
@@ -2713,7 +2713,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await writeFile(join(evidenceDirectory, "native-mobile-groups-scroll.json"), JSON.stringify(groupScrollSamples, null, 2));
       const nativeMobileTicket = mobilePage.getByRole("link", { name: `Ticket #${state.ticketNumber}` }).first();
       await nativeMobileTicket.scrollIntoViewIfNeeded();
-      const linkedTicketBox = await nativeMobileTicket.boundingBox();
+      const linkedTicketBox = await readyBoundingBox(nativeMobileTicket);
       const ticketScroll = await recordGroupScroll("linked-ticket");
       if (!linkedTicketBox || linkedTicketBox.y < -1 || linkedTicketBox.y + linkedTicketBox.height > ticketScroll.visibleBottom + 1)
         mobileFailures.push({ surface: "groups", check: "linked ticket reachability", box: linkedTicketBox });
@@ -2739,7 +2739,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       assert.equal(await trigger.getAttribute("href"), `/mobile/wasalx/groups?group=${groupId}&message=${existingMessageId}`);
       const mobileTicketGeometry = await mobileGeometry(operations, "ticket-operations");
       await checkMobileState("ticket-operations-before-axe");
-      const mobileAxe = await new AxeBuilder({ page: mobilePage }).include('section[aria-label="WasalX operations"]').analyze();
+      const mobileAxe = await (await axeOnReady(mobilePage, 'section[aria-label="WasalX operations"]')).analyze();
       await checkMobileState("ticket-operations-after-axe");
       await writeFile(join(evidenceDirectory, "native-mobile-ticket-operations-axe.json"), JSON.stringify(mobileAxe, null, 2));
       const mobileTicketViolations = mobileAxe.violations.filter((violation) => ["critical", "serious"].includes(violation.impact ?? ""));

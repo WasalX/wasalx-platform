@@ -1,6 +1,7 @@
 // Called only by the disposable PostgreSQL integration gate; never starts workers or providers.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { runWithFixtureCleanup } from "./support/fixture-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { mock } from "node:test";
 import { Client } from "pg";
@@ -11,7 +12,7 @@ export async function verifyGroupWorkspaceReceipts(admin,appUrl){
   const tenantId="10000000-0000-4000-8000-000000000001",foreignTenant="20000000-0000-4000-8000-000000000002";
   const connectionId=randomUUID(),groupId=randomUUID(),messageId=randomUUID(),userId=randomUUID(),externalGroup=`${randomUUID()}@g.us`;
   const clients=[new Client({connectionString:appUrl}),new Client({connectionString:appUrl})],connected=[];
-  let owned=false,primary,wakes=0,lastAlias,lastReceiptAlias;
+  let owned=false,wakes=0,lastAlias,lastReceiptAlias;
   const tx=async(client,tenant,fn)=>{
     await client.query("BEGIN");
     try{await client.query("SELECT set_config('app.tenant_id',$1,true)",[tenant]);await client.query("SET LOCAL statement_timeout='8s'");const value=await fn(client);await client.query("COMMIT");return value;}
@@ -37,7 +38,7 @@ export async function verifyGroupWorkspaceReceipts(admin,appUrl){
   const read=sql=>tx(clients[0],tenantId,c=>c.query(sql,[tenantId,groupId]));
   const overlap=(holder,waiter)=>pollFor(async () => (await admin.query("SELECT $1::int=ANY(pg_blocking_pids($2::int)) AS blocked",[holder,waiter])).rows[0].blocked,
     "Group operation race did not overlap on PostgreSQL advisory lock", 2_000, 20);
-  try{
+  return runWithFixtureCleanup(async () => {
     await tx(admin,tenantId,async c=>{
       const instance=(await c.query("SELECT id FROM zammad_instances WHERE tenant_id=$1 AND state='WORKING'",[tenantId])).rows[0];assert(instance);
       claims={tenantId,instanceId:instance.id,subject:instance.id,userId:"877193",groupIds:[],groupAdmin:false};
@@ -219,7 +220,7 @@ export async function verifyGroupWorkspaceReceipts(admin,appUrl){
       assert(JSON.stringify(receiptPlan).includes("group_workspace_operation_receipts_uuid_key_idx"),"Receipt alias lookup cannot use its bounded expression index");
     });
     console.log(JSON.stringify({kind:"postgres-group-operation-receipts",evidenceMode:"simulated",raceOrderings:8,casing:["upper-to-lower","lower-to-upper"],legacyCaseProofs:8,rollbackCases:4,historicalCases:historicalCases.length,afterLockChanges:["grant","membership","subject","email","native_sync","expiry"],retainedAdmission:true,multipartParts:2,scope:"control admission only; provider delivery unqualified"}));
-  }catch(error){primary=error;throw error;}finally{
+  }, async () => {
     const cleanup=[];
     for(const c of connected){try{await c.query("ROLLBACK");await c.end();}catch(error){cleanup.push(error);}}
     if(owned)try{await tx(admin,tenantId,async c=>{
@@ -235,7 +236,6 @@ export async function verifyGroupWorkspaceReceipts(admin,appUrl){
       await c.query("UPDATE tenant_settings SET group_workspace_enabled=$2,native_membership_sync_enabled=$3 WHERE tenant_id=$1",[tenantId,previousEnabled,previousNativeEnabled]);
       assert.equal((await c.query("SELECT count(*)::int n FROM connections WHERE tenant_id=$1 AND id=$2",[tenantId,connectionId])).rows[0].n,0);
     });}catch(error){cleanup.push(error);}
-    // eslint-disable-next-line no-unsafe-finally -- Cleanup failure must fail an otherwise passing disposable gate.
-    if(cleanup.length){if(primary)primary.cleanupFailed=true;else throw new AggregateError(cleanup,"Group receipt fixture cleanup failed");}
-  }
+    if (cleanup.length) throw new AggregateError(cleanup, "Group receipt fixture cleanup failed");
+  });
 }

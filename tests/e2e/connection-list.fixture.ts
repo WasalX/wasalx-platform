@@ -1,3 +1,4 @@
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { languageTag } from "../../lib/i18n/locales";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
@@ -212,7 +213,7 @@ export function registerConnectionListJourneys(
       ).toBeVisible();
       // DESIGN.md caps dialogs at 520 px.
       expect(
-        (await dialog.locator(".connection-detail-shell").boundingBox())!.width,
+        (await readyBoundingBox(dialog.locator(".connection-detail-shell")))!.width,
       ).toBeLessThanOrEqual(520);
       // The authorization state is a status badge whose label stays on one line.
       const authorization = dialog.locator(".connection-detail-authorization");

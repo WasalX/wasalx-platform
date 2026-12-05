@@ -13,6 +13,13 @@ GHCR cache layers for heavy images, then publishes, signs, and verifies the
 image digest. DEV admission uses the successful publish run and complete
 `images-manifest` for the exact commit.
 
+The [shared BuildKit configuration](../../.github/buildkit.toml) resolves
+Chainguard base images through the publisher's Amazon ECR Public mirror with
+the original registry available as a fallback. BuildKit checks the manifest
+against the Dockerfile digest at either endpoint. Hosted image inspection
+loads mirrored bases through that same resolver before comparing layers and
+configuration. The Keycloak identity job uses the same builder configuration.
+
 The manifest job lists receipts from its own workflow run, downloads each by
 immutable artifact ID with the GitHub CLI, and verifies the archive SHA-256
 and the single expected regular JSON member before making the complete set
