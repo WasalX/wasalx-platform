@@ -112,6 +112,10 @@
       "types": "./dist/provider-media-capabilities.d.ts",
       "default": "./dist/provider-media-capabilities.js"
     },
+    "./group-invite": {
+      "types": "./dist/group-invite.d.ts",
+      "default": "./dist/group-invite.js"
+    },
     "./tenant-permissions": {
       "types": "./dist/tenant-permissions.d.ts",
       "default": "./dist/tenant-permissions.js"

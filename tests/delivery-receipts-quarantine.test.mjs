@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
@@ -253,7 +253,7 @@ test("repository commits every out-of-order receipt atomically and makes the ret
 });
 
 test("deterministic review reprocess is version-fenced, audited, idempotent, and wakes once",async()=>{
-  const reviewId="11111111-1111-4111-8111-111111111111";const ruleId="22222222-2222-4222-8222-222222222222";const actionRows=new Map();const events=[];const audits=[];let review={id:reviewId,source_kind:"INBOUND",reason_code:"IDENTIFIER_LIMIT_EXCEEDED",state:"OPEN",connection_id:"33333333-3333-4333-8333-333333333333",group_binding_id:"44444444-4444-4444-8444-444444444444",source_event_inbox_id:"55555555-5555-4555-8555-555555555550",version:1,safe_summary:"Message exceeded limit",governing_client_routing_version_id:null};
+  const reviewId="11111111-1111-4111-8111-1111111111ab";const ruleId="22222222-2222-4222-8222-22222222abcd";const actionRows=new Map();const events=[];const audits=[];let review={id:reviewId,source_kind:"INBOUND",reason_code:"IDENTIFIER_LIMIT_EXCEEDED",state:"OPEN",connection_id:"33333333-3333-4333-8333-333333333333",group_binding_id:"44444444-4444-4444-8444-444444444444",source_event_inbox_id:"55555555-5555-4555-8555-555555555550",version:1,safe_summary:"Message exceeded limit",governing_client_routing_version_id:null};
   let originalIdentity={from_api:false};
   const client={query:async(sql,values=[])=>{
     if(sql.includes("SELECT pg_advisory_xact_lock"))return{rows:[],rowCount:1};
@@ -279,11 +279,57 @@ test("deterministic review reprocess is version-fenced, audited, idempotent, and
   originalIdentity={from_api:false};
   assert.deepEqual(await controllerUnderTest.reprocess(request,reviewId,key,body),{id:reviewId,state:"REPROCESS_QUEUED",version:2,duplicate:false});
   assert.equal(JSON.parse(events[0][5]).normalizedReference,"1234567890");assert.equal(audits.length,1);assert.deepEqual(wakes,[request.principal.tenantId]);
-  assert.deepEqual(await controllerUnderTest.reprocess(request,reviewId,key,body),{id:reviewId,state:"REPROCESS_QUEUED",version:2,duplicate:true});
+  assert.deepEqual(await controllerUnderTest.reprocess(request,reviewId.toUpperCase(),key,body),{id:reviewId,state:"REPROCESS_QUEUED",version:2,duplicate:true});
+  assert.deepEqual(await controllerUnderTest.reprocess(request,reviewId,key,{...body,ruleId:ruleId.toUpperCase()}),{id:reviewId,state:"REPROCESS_QUEUED",version:2,duplicate:true});
+  await assert.rejects(()=>controllerUnderTest.reprocess(request,reviewId,key,{...body,ruleId:"22222222-2222-4222-8222-2222222222ab"}),/different review action/);
   assert.equal(events.length,1);assert.equal(audits.length,1);assert.deepEqual(wakes,[request.principal.tenantId]);
   await assert.rejects(()=>controllerUnderTest.reprocess(request,reviewId,key,{...body,normalizedReference:"0987654321"}),/different review action/);
   await assert.rejects(()=>controllerUnderTest.reprocess(request,"77777777-7777-4777-8777-777777777777",key,body),/different review action/);
 });
+
+for (const [method, action, state, body, digestFields] of [
+  ["reprocess", "REPROCESS", "REPROCESS_QUEUED",
+    { ruleId: "22222222-2222-4222-8222-22222222aBcd", normalizedReference: "1234567890" },
+    { ruleId: "22222222-2222-4222-8222-22222222aBcd", reference: "1234567890" }],
+  ["resolve", "RESOLVE", "RESOLVED",
+    { resolutionCode: "REVIEWED_NO_ACTION" }, { resolutionCode: "REVIEWED_NO_ACTION" }],
+  ["discard", "DISCARD", "DISCARDED", {}, { resolutionCode: "DISCARDED_BY_OPERATOR" }],
+]) {
+  test(`quarantine ${method} replays a legacy mixed-case receipt`, async () => {
+    const reviewId = "11111111-1111-4111-8111-1111111111ab";
+    const mixedId = reviewId.replace("ab", "Ab");
+    const userId = "55555555-5555-4555-8555-555555555555";
+    const tenantId = "66666666-6666-4666-8666-666666666666";
+    const request = { principal: { tenantId, userId, role: "tenant_owner" } };
+    const key = "legacy-review-action";
+    const expectedVersion = 1;
+    const receipt = {
+      quarantine_id: reviewId,
+      actor_id: userId,
+      request_sha256: createHash("sha256").update(JSON.stringify({
+        action, reviewId: mixedId, expectedVersion, ...digestFields,
+      })).digest("hex"),
+      action,
+      result_state: state,
+      result_version: 2,
+    };
+    const controller = new QuarantineController({
+      async withTenant(scope, operation) {
+        assert.equal(scope, tenantId);
+        return operation({ async query(sql, values) {
+          if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
+          assert.match(sql, /FROM quarantine_action_requests/u);
+          assert.deepEqual(values, [tenantId, key]);
+          return { rows: [receipt] };
+        } });
+      },
+    }, new RuleTestService(), { wakeInbound: async () => assert.fail("a replay must not queue work") });
+
+    assert.deepEqual(await controller[method](request, mixedId, key, { expectedVersion, ...body }), {
+      id: reviewId, state, version: 2, duplicate: true,
+    });
+  });
+}
 
 test("review reprocess fails closed before mutation while deletion or targeted retention is active",async()=>{
   const reviewId="11111111-1111-4111-8111-111111111112";const ruleId="22222222-2222-4222-8222-222222222223";
@@ -304,7 +350,7 @@ test("review reprocess fails closed before mutation while deletion or targeted r
 });
 
 test("group action review defaults to completion without resend and resumes the fenced inbound event",async()=>{
-  const reviewId="11111111-1111-4111-8111-111111111119";const actionId="22222222-2222-4222-8222-222222222229";const eventId="33333333-3333-4333-8333-333333333339";const actionRows=new Map();const audits=[];const transitions=[];
+  const reviewId="11111111-1111-4111-8111-1111111111ab";const actionId="22222222-2222-4222-8222-222222222229";const eventId="33333333-3333-4333-8333-333333333339";const actionRows=new Map();const audits=[];const transitions=[];
   const review={id:reviewId,source_kind:"INBOUND",reason_code:"GROUP_ACTION_OUTCOME_UNKNOWN",state:"OPEN",connection_id:"44444444-4444-4444-8444-444444444449",group_binding_id:"55555555-5555-4555-8555-555555555559",group_action_execution_id:actionId,source_event_inbox_id:eventId,version:1,safe_summary:"External action acceptance could not be confirmed"};
   const client={query:async(sql,values=[])=>{
     if(sql.includes("SELECT pg_advisory_xact_lock"))return{rows:[],rowCount:1};
@@ -322,6 +368,7 @@ test("group action review defaults to completion without resend and resumes the 
   const wakes=[];const controllerUnderTest=new QuarantineController({withTenant:async(_tenant,operation)=>operation(client)},new RuleTestService(),{wakeInbound:async tenant=>wakes.push(tenant)});
   const request={id:"request-action-complete",principal:{subject:"owner-a",userId:"66666666-6666-4666-8666-666666666669",tenantId:"77777777-7777-4777-8777-777777777779",email:"owner@example.test",displayName:"Owner",role:"tenant_owner"}};
   assert.deepEqual(await controllerUnderTest.resolve(request,reviewId,"group-action-complete-key",{expectedVersion:1,resolutionCode:"ACTION_ALREADY_COMPLETED"}),{id:reviewId,state:"RESOLVED",version:2,duplicate:false});
+  assert.deepEqual(await controllerUnderTest.resolve(request,reviewId.toUpperCase(),"group-action-complete-key",{expectedVersion:1,resolutionCode:"ACTION_ALREADY_COMPLETED"}),{id:reviewId,state:"RESOLVED",version:2,duplicate:true});
   assert.deepEqual(transitions,[["action","SUCCEEDED"],["event","PROCESSED"],["message","COMPLETE"],["review","RESOLVED","ACTION_ALREADY_COMPLETED"]]);
   assert.equal(audits.length,1);assert.equal(audits[0][2],"review.group_action_completed_without_retry");assert.deepEqual(audits[0][6],{state:"RESOLVED",version:2,resolution_code:"ACTION_ALREADY_COMPLETED",external_action_reissued:false,automatic_reply_queued:false});assert.deepEqual(wakes,[]);
 });
