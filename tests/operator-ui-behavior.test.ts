@@ -9,6 +9,7 @@ import type { ScrollRegion as ScrollRegionComponent } from "../app/tenant-ui.tsx
 import {
   confirmUnsavedNavigation,
   createLatestRequestFence,
+  operatorFailureMessage,
   operatorResponseFailure,
   shouldPauseAutomaticRefresh,
   unmatchedReviewItems,
@@ -167,4 +168,237 @@ test("cost usage preserves both period edits queued in one render", async (t) =>
   const html = renderToStaticMarkup(React.createElement(EditPeriod));
   assert.doesNotMatch(html, /cost\.invalidPeriod/u, "Both edits should form a valid period for the cost request");
   assert.ok(html.includes(`value="${from}"`) && html.includes(`value="${to}"`), "Both date inputs should retain their edited values");
+});
+
+type ElementProps = Record<string, unknown> & { children?: React.ReactNode };
+type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (reason?: unknown) => void };
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+function findElements(node: React.ReactNode, predicate: (el: React.ReactElement<ElementProps>) => boolean): React.ReactElement<ElementProps>[] {
+  return React.Children.toArray(node).flatMap(child => {
+    if (!React.isValidElement<ElementProps>(child)) return [];
+    return [...(predicate(child) ? [child] : []), ...findElements(child.props.children, predicate)];
+  });
+}
+
+function textContent(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textContent).join("");
+  return React.isValidElement<ElementProps>(node) ? textContent(node.props.children) : "";
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 10; i += 1) await Promise.resolve();
+}
+
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+async function mountWorkspaceAccess(fetchImpl: (input: string, init?: RequestInit) => Promise<Response>) {
+  const source = await readFile(new URL("../app/WorkspaceAccess.tsx", import.meta.url), "utf8");
+  const ast = ts.createSourceFile("WorkspaceAccess.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const declarations = ast.statements.filter(node => !ts.isImportDeclaration(node) && !ts.isExpressionStatement(node));
+  const compiled = ts.transpileModule(
+    declarations.map(node => node.getText(ast).replace(/^export /u, "")).join("\n"),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } },
+  ).outputText;
+  const states: unknown[] = [], refs: Array<{ current: unknown }> = [], callbacks: Array<{ fn: unknown; deps?: unknown[] }> = [];
+  const effects: Array<{ deps?: unknown[]; cleanup?: () => void }> = [], timers = new Map<number, () => void>();
+  const pendingEffects: Array<{ index: number; create: () => void | (() => void); deps?: unknown[] }> = [];
+  let nextTimer = 1, stateIndex = 0, refIndex = 0, callbackIndex = 0, effectIndex = 0, mounted = true;
+  const sameDeps = (prev?: unknown[], next?: unknown[]) =>
+    Boolean(prev && next && prev.length === next.length && next.every((dep, i) => Object.is(dep, prev[i])));
+  const hookState = <T,>(initial: T | (() => T)): [T, (next: T | ((prev: T) => T)) => void] => {
+    const index = stateIndex++;
+    if (!(index in states)) states[index] = typeof initial === "function" ? (initial as () => T)() : initial;
+    return [states[index] as T, (next: T | ((prev: T) => T)) => {
+      if (!mounted) throw new Error("State updated after unmount");
+      states[index] = typeof next === "function" ? (next as (prev: T) => T)(states[index] as T) : next;
+    }];
+  };
+  const hookRef = <T,>(initial: T): { current: T } => {
+    const index = refIndex++;
+    if (!(index in refs)) refs[index] = { current: initial };
+    return refs[index] as { current: T };
+  };
+  const hookCallback = <T,>(fn: T, deps?: unknown[]): T => {
+    const index = callbackIndex++;
+    if (!callbacks[index] || !sameDeps(callbacks[index].deps, deps)) callbacks[index] = { fn, deps };
+    return callbacks[index].fn as T;
+  };
+  const hookEffect = (create: () => void | (() => void), deps?: unknown[]) => {
+    const index = effectIndex++;
+    if (!effects[index] || !sameDeps(effects[index].deps, deps)) pendingEffects.push({ index, create, deps });
+  };
+  const ModalDialog = ({ children }: { children?: React.ReactNode; close: () => void }) => React.createElement(React.Fragment, null, children);
+  const fakeWindow = {
+    setTimeout(fn: () => void) { const id = nextTimer++; timers.set(id, fn); return id; },
+    clearTimeout(id: number) { timers.delete(id); },
+  };
+  const WorkspaceAccess = new Function(
+    "React", "useCallback", "useEffect", "useRef", "useState", "useI18n", "ModalDialog", "useVisibleRefresh",
+    "operatorFailureMessage", "createLatestRequestFence", "operatorResponseFailure", "NativeAccountStatus", "window", "fetch",
+    `${compiled};return WorkspaceAccess;`,
+  )(
+    React, hookCallback, hookEffect, hookRef, hookState, () => ({ t: (key: string) => key }), ModalDialog, () => {},
+    operatorFailureMessage, createLatestRequestFence, operatorResponseFailure, () => null, fakeWindow, fetchImpl,
+  ) as (props: Record<string, unknown>) => React.ReactElement<ElementProps>;
+  const props = {
+    members: [
+      { user_id: "10000000-0000-4000-8000-00000000000a", display_name: "Member A", email: "member-a@example.test" },
+      { user_id: "20000000-0000-4000-8000-00000000000b", display_name: "Member B", email: "member-b@example.test" },
+    ],
+    owner: true, mutationHeaders: {}, nativeObservations: {}, nativeObservationUnavailable: false,
+    beginNativeObservationRead: () => 1, completeNativeObservationRead: () => {},
+  };
+  const render = () => {
+    stateIndex = 0; refIndex = 0; callbackIndex = 0; effectIndex = 0; pendingEffects.length = 0;
+    const tree = WorkspaceAccess(props);
+    for (const entry of pendingEffects) {
+      effects[entry.index]?.cleanup?.();
+      const cleanup = entry.create();
+      effects[entry.index] = { deps: entry.deps, cleanup: typeof cleanup === "function" ? cleanup : undefined };
+    }
+    return tree;
+  };
+  const flushTimers = () => { for (const [id, fn] of [...timers.entries()]) { timers.delete(id); fn(); } };
+  const unmount = () => { mounted = false; for (const effect of effects) effect?.cleanup?.(); };
+  return { render, flushTimers, unmount, ModalDialog };
+}
+
+test("WorkspaceAccess fences candidate pagination across member switches, disables Apply while paging, and aborts on close/unmount", async () => {
+  const memberAId = "10000000-0000-4000-8000-00000000000a";
+  const memberBId = "20000000-0000-4000-8000-00000000000b";
+  const memberAPage2 = deferred<Response>(), memberAErr = deferred<Response>(), membersPage2 = deferred<Response>();
+  let memberAPage2Signal: AbortSignal | undefined, membersPage2Signal: AbortSignal | undefined, page2Calls = 0;
+  const candidateRequests: string[] = [], posts: string[] = [];
+
+  const harness = await mountWorkspaceAccess(async (url, init) => {
+    if (init?.method === "POST") { posts.push(String(init.body ?? "")); return jsonResponse({}); }
+    const parsed = new URL(url, "https://portal.example.test");
+    const userId = parsed.searchParams.get("userId"), cursor = parsed.searchParams.get("cursor");
+    if (!userId && !cursor) {
+      return jsonResponse({
+        enabled: true, next_cursor: "list-1",
+        members: [
+          { user_id: memberAId, revision: 1, sync_state: "ADOPTION_REQUIRED", member_state: "ACTIVE" },
+          { user_id: memberBId, revision: 1, sync_state: "ADOPTION_REQUIRED", member_state: "ACTIVE" },
+        ],
+      });
+    }
+    if (!userId && cursor === "list-1") { membersPage2Signal = init?.signal ?? undefined; return membersPage2.promise; }
+    candidateRequests.push(`${userId}:${cursor ?? "first"}`);
+    if (userId === memberAId && !cursor) return jsonResponse({ candidates: [{ id: "1", name: "Account A1", email: "a1@example.test", active: true }], next_cursor: "1" });
+    if (userId === memberAId && cursor === "1") {
+      page2Calls += 1;
+      if (page2Calls === 1) { memberAPage2Signal = init?.signal ?? undefined; return memberAPage2.promise; }
+      return memberAErr.promise;
+    }
+    if (userId === memberBId && !cursor) return jsonResponse({ candidates: [{ id: "101", name: "Account B1", email: "b1@example.test", active: true }], next_cursor: "b1" });
+    if (userId === memberBId && cursor === "b1") return jsonResponse({ candidates: [{ id: "102", name: "Account B2", email: "b2@example.test", active: true }], next_cursor: null });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  harness.render(); harness.flushTimers(); await flushMicrotasks();
+  let tree = harness.render();
+  const buttonByText = (label: string) => findElements(tree, el => el.type === "button" && textContent(el) === label)[0]!;
+  const reviewFor = (email: string) => {
+    const row = findElements(tree, el => el.type === "li" && el.props.className === "team-invite" && textContent(el).includes(email))[0]!;
+    return findElements(row, el => el.type === "button" && textContent(el) === "tenant.workspaceAccess.review")[0]!;
+  };
+  const optionValues = () => {
+    const select = findElements(tree, el => el.type === "select" && el.props.id === "workspace-account")[0]!;
+    return findElements(select, el => el.type === "option" && el.props.value !== "").map(el => String(el.props.value));
+  };
+
+  (reviewFor("member-a@example.test").props.onClick as () => void)();
+  await flushMicrotasks(); tree = harness.render();
+  assert.deepEqual(optionValues(), ["1"]);
+  (findElements(tree, el => el.type === "select" && el.props.id === "workspace-account")[0]!.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: "1" } });
+  (findElements(tree, el => el.type === "input" && el.props.type === "checkbox")[0]!.props.onChange as (e: { target: { checked: boolean } }) => void)({ target: { checked: true } });
+  tree = harness.render();
+  assert.equal(buttonByText("tenant.workspaceAccess.apply").props.disabled, false);
+
+  (buttonByText("tenant.workspaceAccess.loadMoreCandidates").props.onClick as () => void)();
+  tree = harness.render();
+  assert.equal(buttonByText("tenant.workspaceAccess.apply").props.disabled, true, "Apply is disabled while loadingMoreCandidates is true");
+  assert.equal(memberAPage2Signal?.aborted, false);
+  (findElements(tree, el => el.type === "form")[0]!.props.onSubmit as (e: { preventDefault: () => void }) => void)({ preventDefault() {} });
+  await flushMicrotasks();
+  assert.deepEqual(posts, [], "Form submit does not dispatch mutate while loadingMoreCandidates is true");
+
+  (buttonByText("tenant.team.actions.cancel").props.onClick as () => void)();
+  tree = harness.render();
+  assert.equal(memberAPage2Signal?.aborted, true, "Closing Member A aborts in-flight candidate pagination");
+  assert.equal(findElements(tree, el => el.type === harness.ModalDialog).length, 0);
+
+  (reviewFor("member-b@example.test").props.onClick as () => void)();
+  await flushMicrotasks(); tree = harness.render();
+  assert.deepEqual(optionValues(), ["101"]);
+
+  // Late response from Member A must not contaminate Member B's candidates or cursor.
+  memberAPage2.resolve(jsonResponse({ candidates: [{ id: "2", name: "Account A2", email: "a2@example.test", active: true }], next_cursor: "2" }));
+  await flushMicrotasks(); tree = harness.render();
+  assert.deepEqual(optionValues(), ["101"]);
+  assert.equal(findElements(tree, el => el.props.role === "alert").length, 0);
+
+  (buttonByText("tenant.workspaceAccess.loadMoreCandidates").props.onClick as () => void)();
+  await flushMicrotasks(); tree = harness.render();
+  assert.deepEqual(optionValues(), ["101", "102"]);
+  assert.ok(candidateRequests.includes(`${memberBId}:b1`) && !candidateRequests.includes(`${memberBId}:2`));
+
+  // Late error from Member A after closing/switching must not surface an alert or leave loadingMoreCandidates stuck.
+  (buttonByText("tenant.team.actions.cancel").props.onClick as () => void)();
+  tree = harness.render();
+  (reviewFor("member-a@example.test").props.onClick as () => void)();
+  await flushMicrotasks(); tree = harness.render();
+  (buttonByText("tenant.workspaceAccess.loadMoreCandidates").props.onClick as () => void)();
+  tree = harness.render();
+  (buttonByText("tenant.team.actions.cancel").props.onClick as () => void)();
+  tree = harness.render();
+  (reviewFor("member-b@example.test").props.onClick as () => void)();
+  await flushMicrotasks(); tree = harness.render();
+  memberAErr.reject(new Error("late failure"));
+  await flushMicrotasks(); tree = harness.render();
+  assert.equal(findElements(tree, el => el.props.role === "alert").length, 0);
+  (findElements(tree, el => el.type === "select" && el.props.id === "workspace-account")[0]!.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: "101" } });
+  (findElements(tree, el => el.type === "input" && el.props.type === "checkbox")[0]!.props.onChange as (e: { target: { checked: boolean } }) => void)({ target: { checked: true } });
+  tree = harness.render();
+  assert.equal(buttonByText("tenant.workspaceAccess.apply").props.disabled, false);
+
+  // Unmount aborts in-flight status-list pagination and ignores late responses.
+  (buttonByText("tenant.team.actions.cancel").props.onClick as () => void)();
+  tree = harness.render();
+  (buttonByText("tenant.workspaceAccess.loadMore").props.onClick as () => void)();
+  tree = harness.render();
+  assert.equal(membersPage2Signal?.aborted, false);
+  harness.unmount();
+  assert.equal(membersPage2Signal?.aborted, true);
+  membersPage2.resolve(jsonResponse({ enabled: true, members: [], next_cursor: null }));
+  await flushMicrotasks();
+
+  // Unmount aborts an in-flight initial review candidate fetch and skips post-unmount state updates.
+  const reviewDeferred = deferred<Response>();
+  let reviewSignal: AbortSignal | undefined;
+  const second = await mountWorkspaceAccess(async (url, init) => {
+    if (!new URL(url, "https://portal.example.test").searchParams.get("userId")) {
+      return jsonResponse({ enabled: true, members: [{ user_id: memberAId, revision: 1, sync_state: "ADOPTION_REQUIRED", member_state: "ACTIVE" }], next_cursor: null });
+    }
+    reviewSignal = init?.signal ?? undefined;
+    return reviewDeferred.promise;
+  });
+  second.render(); second.flushTimers(); await flushMicrotasks();
+  tree = second.render();
+  (reviewFor("member-a@example.test").props.onClick as () => void)();
+  assert.equal(reviewSignal?.aborted, false);
+  second.unmount();
+  assert.equal(reviewSignal?.aborted, true);
+  reviewDeferred.resolve(jsonResponse({ candidates: [{ id: "1", name: "Account A1", email: "a1@example.test", active: true }], next_cursor: null }));
+  await flushMicrotasks();
 });
