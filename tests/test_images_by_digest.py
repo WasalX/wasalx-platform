@@ -1405,6 +1405,13 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         written = {}
         uploads = []
         pending = None
+        locations = iter((
+            ("https://ghcr.io/v2/wasalx/ci-postgres/blobs/upload/first?state=keep%2Boriginal",
+             "/v2/wasalx/ci-postgres/blobs/upload/first"),
+            ("?upload_id=second&state=keep%2Boriginal", "/v2/wasalx/ci-postgres/blobs/uploads/"),
+            ("https://ghcr.io:443/v2/wasalx/ci-postgres/blobs/uploads/third/?state=keep%2Boriginal",
+             "/v2/wasalx/ci-postgres/blobs/uploads/third/"),
+        ))
         count = {"post": 0, "put": 0, "read-back": 0}
 
         def registry(request, *, timeout):
@@ -1437,7 +1444,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     return mirror_response(body=raw, **{"Content-Type": json.loads(raw)["mediaType"]})
                 self.assertEqual(kind, "blobs")
                 return mirror_response(body=blobs[item])
-            self.assertEqual(url.netloc, "ghcr.io")
+            self.assertEqual(url.hostname, "ghcr.io")
             if kind == "manifests":
                 if method == "PUT":
                     self.assertEqual(auth, "Bearer push-token")
@@ -1454,24 +1461,30 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     raise mirror_failure(request, 404)
                 return mirror_response(body=written[tag], **{"Content-Type": media_type})
             self.assertEqual(auth, "Bearer push-token")
-            self.assertEqual(kind, "blobs")
             if method == "HEAD":
+                self.assertEqual(kind, "blobs")
                 self.assertIsNone(pending)
                 return mirror_response() if item in present else mirror_response(404)
             if method == "POST":
+                self.assertEqual((kind, item), ("blobs", "uploads/"))
                 self.assertIsNone(pending, "Only one blob upload may be open")
                 count["post"] += 1
                 if count["post"] == 1:
                     raise mirror_failure(request, 429, **{"Retry-After": "3"})
-                pending = f"upload-{count['post']}"
-                return mirror_response(202, Location=pending + "?state=keep")
+                location, pending = next(locations)
+                return mirror_response(202, Location=location)
             self.assertEqual(method, "PUT")
-            self.assertEqual(item, f"uploads/{pending}")
+            self.assertEqual(url.path, pending)
+            if pending.endswith("/third/"):
+                self.assertEqual(url.netloc, "ghcr.io:443")
             query = parse_qs(url.query)
-            self.assertEqual(query["state"], ["keep"])
+            self.assertIn("state=keep%2Boriginal&digest=", url.query)
+            if pending.endswith("/uploads/"):
+                self.assertEqual(query["upload_id"], ["second"])
             selected = query["digest"][0]
             self.assertEqual(request.data.read(), blobs[selected])
             self.assertEqual(int(request.get_header("Content-length")), len(blobs[selected]))
+            self.assertEqual(request.get_header("Content-type"), "application/octet-stream")
             count["put"] += 1
             if count["put"] == 1:
                 raise mirror_failure(request, 503)
@@ -1494,6 +1507,36 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         self.assertEqual(count, {"post": 4, "put": 4, "read-back": 2})
         self.assertEqual(sleep.call_args_list, [mock.call(3), mock.call(1), mock.call(10)])
         self.assertNotIn("fixture-", logs.getvalue())
+
+    def test_mirror_rejects_missing_or_untrusted_blob_upload_locations(self):
+        target = mirrors.Registry("ghcr.io/wasalx/ci-postgres", authenticated=True, push=True)
+        target.token = "fixture-token"
+        source = mirrors.Registry("docker.io/library/postgres")
+        blob = b"fixture blob"
+        digest = images.sha256(blob)
+        for location in (
+            "",
+            "http://ghcr.io/upload/session",
+            "https://ghcr.io:444/upload/session",
+            "https://ghcr.io/upload/session#fixture-secret",
+            "https://fixture-user@ghcr.io/upload/session",
+            "https://ghcr.io@other.example.test/upload/session",
+            "https://other.example.test/upload/session?state=fixture-secret",
+            "https://[invalid/upload/session",
+        ):
+            with self.subTest(location=location):
+                with (patch.object(mirrors.REGISTRY_OPENER, "open", side_effect=[
+                    mirror_response(404), mirror_response(body=blob),
+                    mirror_response(202, Location=location),
+                ]) as opened, self.assertRaisesRegex(
+                    mirrors.RegistryError, f"upload blob {digest} failed \\(invalid upload location\\)"
+                ) as raised):
+                    target.copy_blob(source, digest)
+                self.assertEqual(
+                    [call.args[0].get_method() for call in opened.call_args_list],
+                    ["HEAD", "GET", "POST"],
+                )
+                self.assertNotIn("fixture-", str(raised.exception))
 
     def test_mirror_stops_after_bounded_429s_and_redacts_errors(self):
         manifest, _ = mirror_manifest()
