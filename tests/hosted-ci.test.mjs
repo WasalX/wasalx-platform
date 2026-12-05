@@ -180,6 +180,10 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       assert.deepEqual(concurrency, { group, "cancel-in-progress": false, queue: "max" }, file);
       continue;
     }
+    if (file === "mirror-images.yml") {
+      assert.deepEqual(concurrency, { group: "wasalx-mirror-images", queue: "max" }, file);
+      continue;
+    }
     const workflow = file.replace(/\.ya?ml$/u, "");
     assert.deepEqual(concurrency, {
       group: "wasalx-run-" + workflow + "-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
@@ -1500,7 +1504,9 @@ test("object-storage mirrors publish only on main and qualify through read-only 
   assert.equal(actions.find(step => step.uses.startsWith("actions/checkout@")).with["persist-credentials"], false);
   assert.equal(actions.find(step => step.uses.startsWith("docker/login-action@")).with.password, "${{ github.token }}");
   assert(!JSON.stringify(mirror).includes("secrets."));
-  assert.match(mirror.steps.find(step => step.run).run, /^python3 -B scripts\/release\/installer-mirror-images\.py publish/u);
+  const publish = mirror.steps.find(step => step.run);
+  assert.match(publish.run, /^python3 -B scripts\/release\/installer-mirror-images\.py publish/u);
+  assert.deepEqual(publish.env, { GH_TOKEN: "${{ github.token }}" });
 
   const ci = parse(await read(".github/workflows/ci.yml"));
   const { changes, "ci-gate": gate } = ci.jobs;
