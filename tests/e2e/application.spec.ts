@@ -517,39 +517,40 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
     await page.addInitScript(({ key, id }) => window.sessionStorage.setItem(key, id), { key: pendingKey, id: connectedId });
   }
   await page.goto(canWrite ? "/app?view=connections&routingIntegration=refresh" : "/app?view=connections");
-  await waitForTenantView(page, "connections");
-  await expect(page.getByRole("heading", { level: 2, name: "Data services" })).toBeVisible();
+  const workspace = await waitForTenantView(page, "connections");
+  const connections = workspace.getByRole("region", { name: "Data services", exact: true });
+  await expect(connections.getByRole("heading", { level: 2, name: "Data services" })).toBeVisible();
 
   if (canWrite) {
-    await expect(page.locator("ul.data-connection-list")).toBeVisible();
-    await expect(page.getByText("Data workspace connected. It is now available to Plugins and Client routing.", { exact: true })).toBeVisible();
+    await expect(connections.locator("ul.data-connection-list")).toBeVisible();
+    await expect(connections.getByText("Data workspace connected. It is now available to Plugins and Client routing.", { exact: true })).toBeVisible();
     await expect(page).not.toHaveURL(/routingIntegration/u);
-    await expect(page.getByText("Connecting", { exact: true })).toBeVisible();
-    await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
-    await expect(page.locator(".data-connection-list bdi").first()).toHaveText("مستودع Northstar");
-    await expect(page.getByRole("button", { name: "Connect Finance review again" })).toBeVisible();
+    await expect(connections.getByText("Connecting", { exact: true })).toBeVisible();
+    await expect(connections.getByText("Revoked", { exact: true })).toBeVisible();
+    await expect(connections.locator(".data-connection-list bdi").first()).toHaveText("مستودع Northstar");
+    await expect(connections.getByRole("button", { name: "Connect Finance review again" })).toBeVisible();
   } else {
-    await expect(page.getByText("No data services are connected. Ask a workspace administrator to connect one.", { exact: true })).toBeVisible();
-    await expect(page.getByText("Read only", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Connect Notion" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Connect .* again/u })).toHaveCount(0);
+    await expect(connections.getByText("No data services are connected. Ask a workspace administrator to connect one.", { exact: true })).toBeVisible();
+    await expect(connections.getByText("Read only", { exact: true })).toBeVisible();
+    await expect(connections.getByRole("button", { name: "Connect Notion" })).toHaveCount(0);
+    await expect(connections.getByRole("button", { name: /Connect .* again/u })).toHaveCount(0);
   }
 
   if(canWrite){
     const zohoId="87000000-0000-4000-8000-000000000014";
     await page.route("**/api/client-routing/integrations/credential",async route=>{const input=route.request().postDataJSON() as Record<string,unknown>;expect(input.provider).toBe("ZOHO");expect(input.authScheme).toBe("BEARER");expect(input).not.toHaveProperty("secretReference");integrations.push({id:zohoId,provider:"ZOHO",display_name:String(input.displayName),auth_scheme:"BEARER",binding_reference:"secret://configured/zoho",state:"CONNECTED",revision:2,source_id:null});await route.fulfill({status:201,json:{integrationId:zohoId,provider:"ZOHO",displayName:input.displayName,authScheme:"BEARER",bindingReference:"secret://configured/zoho",revision:2,duplicate:false}})});
-    await page.getByRole("button",{name:"Add Zoho"}).click();
-    await expect(page.getByRole("heading",{name:"Connect Zoho"})).toBeVisible();
-    await page.getByLabel("Connection name").fill("Operations CRM");
-    const token=page.getByLabel("Access token");await expect(token).toHaveAttribute("type","password");await expect(token).toHaveAttribute("autocomplete","new-password");await token.fill("fixture-zoho-token-value");
-    await page.getByRole("button",{name:"Save connection"}).click();
-    await expect(page.getByText("Data service connected. Choose it by name in a routing source.",{exact:true})).toBeVisible();
-    await expect(page.getByText("Operations CRM",{exact:true})).toBeVisible();
-    await expect(page.getByText("Choose this connection in a routing draft and activate it before testing.",{exact:true})).toBeVisible();
+    await connections.getByRole("button",{name:"Add Zoho"}).click();
+    await expect(connections.getByRole("heading",{name:"Connect Zoho"})).toBeVisible();
+    await connections.getByLabel("Connection name").fill("Operations CRM");
+    const token=connections.getByLabel("Access token");await expect(token).toHaveAttribute("type","password");await expect(token).toHaveAttribute("autocomplete","new-password");await token.fill("fixture-zoho-token-value");
+    await connections.getByRole("button",{name:"Save connection"}).click();
+    await expect(connections.getByText("Data service connected. Choose it by name in a routing source.",{exact:true})).toBeVisible();
+    await expect(connections.getByText("Operations CRM",{exact:true})).toBeVisible();
+    await expect(connections.getByText("Choose this connection in a routing draft and activate it before testing.",{exact:true})).toBeVisible();
   }
 
   const requestsBeforeRefresh = listRequests;
-  await page.getByRole("button", { name: "Refresh status" }).click();
+  await connections.getByRole("button", { name: "Refresh status" }).click();
   await expect.poll(() => listRequests).toBeGreaterThan(requestsBeforeRefresh);
 
   if (canWrite) {
@@ -559,15 +560,15 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
         integrationId: "87000000-0000-4000-8000-000000000013",
       } });
     });
-    await page.getByRole("button", { name: "Connect Finance review again" }).click();
-    await expect(page.getByText("The connection did not finish. Review its status below, then start again.", { exact: true })).toBeVisible();
+    await connections.getByRole("button", { name: "Connect Finance review again" }).click();
+    await expect(connections.getByText("The connection did not finish. Review its status below, then start again.", { exact: true })).toBeVisible();
     await expect(page).not.toHaveURL(/routingIntegration/u);
     expect(await page.evaluate((key) => window.sessionStorage.getItem(key), pendingKey)).toBeNull();
   }
 
   if (testInfo.project.name === "mobile-390") {
     await page.locator("html").evaluate((element) => { element.style.fontSize = "200%"; });
-    const overflow = await page.locator(".data-connections").evaluate((element) => element.scrollWidth - element.clientWidth);
+    const overflow = await connections.evaluate((element) => element.scrollWidth - element.clientWidth);
     expect(overflow, "data services must remain bounded at narrow 200% zoom").toBeLessThanOrEqual(1);
   }
   await expectAxeClean(page);

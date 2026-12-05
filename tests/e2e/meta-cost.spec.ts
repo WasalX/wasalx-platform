@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { MetaCostUsageSnapshot } from "../../packages/core/src/meta-cost";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
+import { waitForTenantView } from "./tenant-view-ready";
 
 const role=process.env.WASALX_E2E_ROLE??"tenant_owner",locale=process.env.WASALX_E2E_LOCALE??"en";
 const messages:Readonly<Record<string,string>>=locale==="ar"?arabicTenantMessages:englishTenantMessages;
@@ -37,27 +38,29 @@ test("cost usage preserves exact money, role boundaries, account changes and com
     if(account===accountB){if(holdRetired){retiredRoute=route;notifyRetired();return;}return route.fulfill({json:{...result(accountB,0),totals:[],coverage:[]}});}
     return route.fulfill({json:result(accountA,101)});
   });
-  await page.goto("/app?view=connections");await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
-  const summary=page.locator("summary").filter({hasText:t("cost.title")});
+  await page.goto("/app?view=connections");
+  const workspace = await waitForTenantView(page, "connections");
+  const summary = workspace.locator("summary").filter({ hasText: t("cost.title") });
   if(!["tenant_owner","tenant_admin","auditor"].includes(role)){await expect(summary).toHaveCount(0);expect(reads).toBe(0);return;}
-  await summary.click();await expect(page.getByText(t("cost.empty"),{exact:true})).toBeVisible();
-  await page.getByRole("combobox",{name:t("cost.account"),exact:true}).selectOption(accountA);
-  const cost=page.locator("details").filter({has:summary}).first();
+  const cost = summary.locator("..");
+  const account = cost.getByRole("combobox", { name: t("cost.account"), exact: true });
+  await summary.click();await expect(cost.getByText(t("cost.empty"),{exact:true})).toBeVisible();
+  await account.selectOption(accountA);
   await expect(cost.getByText("USD 12345678901234567890.12",{exact:true}).first()).toBeVisible();
   await expect(cost.getByText(t("cost.mode.SIMULATED"),{exact:false}).first()).toBeVisible();
   await expect(cost.getByRole("row")).toHaveCount(101);
   await cost.getByRole("button",{name:t("cost.next"),exact:true}).click();await expect(cost.getByRole("row")).toHaveCount(2);
   const download=page.waitForEvent("download");await cost.getByRole("button",{name:t("cost.export"),exact:true}).click();expect((await download).suggestedFilename()).toBe("wasalx-meta-costs.csv");
-  await page.getByRole("combobox",{name:t("cost.account"),exact:true}).selectOption(accountB);await expect(cost.getByText(t("cost.empty"),{exact:true})).toBeVisible();await expect(cost.getByText("USD 12345678901234567890.12",{exact:true})).toHaveCount(0);
-  failed=true;await page.getByRole("combobox",{name:t("cost.account"),exact:true}).selectOption(accountA);await expect(cost.getByRole("alert")).toContainText(t("cost.failed"));await expect(page.getByText("PRIVATE_FAILURE_MUST_NOT_RENDER")).toHaveCount(0);
+  await account.selectOption(accountB);await expect(cost.getByText(t("cost.empty"),{exact:true})).toBeVisible();await expect(cost.getByText("USD 12345678901234567890.12",{exact:true})).toHaveCount(0);
+  failed=true;await account.selectOption(accountA);await expect(cost.getByRole("alert")).toContainText(t("cost.failed"));await expect(page.getByText("PRIVATE_FAILURE_MUST_NOT_RENDER")).toHaveCount(0);
   failed=false;await cost.getByRole("button",{name:t("cost.retry"),exact:true}).click();await expect(cost.getByRole("table")).toBeVisible();
   // A delayed response from the previous account must not replace the current view.
-  holdRetired=true;await page.getByRole("combobox",{name:t("cost.account"),exact:true}).selectOption(accountB);await retiredRequested;
+  holdRetired=true;await account.selectOption(accountB);await retiredRequested;
   await expect(cost.getByRole("table")).toHaveCount(0);
   await expect(cost.getByRole("button",{name:t("cost.export"),exact:true})).toBeDisabled();
-  await page.getByRole("combobox",{name:t("cost.account"),exact:true}).selectOption(accountA);await expect(cost.getByRole("table")).toBeVisible();
+  await account.selectOption(accountA);await expect(cost.getByRole("table")).toBeVisible();
   await retiredRoute!.fulfill({json:{...result(accountB,0),totals:[],coverage:[]}});
-  await expect(page.getByRole("combobox",{name:t("cost.account"),exact:true})).toHaveValue(accountA);
+  await expect(account).toHaveValue(accountA);
   await expect(cost.getByText("USD 12345678901234567890.12",{exact:true}).first()).toBeVisible();
   const tableScroll=cost.getByRole("region",{name:t("cost.tableCaption"),exact:true});
   await cost.getByRole("button",{name:t("cost.export"),exact:true}).focus();
@@ -71,7 +74,8 @@ test("cost usage preserves exact money, role boundaries, account changes and com
    await expect.poll(()=>tableScroll.evaluate(element=>element.scrollLeft)).not.toBe(scroll.left);
    await testInfo.attach(`cost-table-keyboard-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:"image/png"});
   }
-  expect((await new AxeBuilder({page}).include("details[open]").analyze()).violations).toEqual([]);
+  await expect(cost).toHaveJSProperty("open", true);
+  expect((await new AxeBuilder({page}).include("#main-content details[open]").analyze()).violations).toEqual([]);
   await testInfo.attach(`meta-cost-${locale}-${testInfo.project.name}`,{body:await cost.screenshot(),contentType:"image/png"});
 });
 
@@ -102,26 +106,39 @@ if (role === "auditor") {
       });
 
       await page.goto("/app?view=connections");
-      await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+      const workspace = await waitForTenantView(page, "connections");
       expect(await page.evaluate(() => new Date().getDate())).toBe(31);
-      await page.locator("summary").filter({ hasText: t("cost.title") }).click();
-      const from = page.getByLabel(t("cost.from"), { exact: true });
-      const to = page.getByLabel(t("cost.to"), { exact: true });
+      // React can retain a hidden stream segment beside the hydrated workspace.
+      await page.evaluate((title) => {
+        const segment = document.createElement("div");
+        segment.hidden = true;
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = title;
+        details.appendChild(summary);
+        segment.appendChild(details);
+        document.body.appendChild(segment);
+      }, t("cost.title"));
+      const summary = workspace.locator("summary").filter({ hasText: t("cost.title") });
+      await summary.click();
+      const cost = summary.locator("..");
+      const from = cost.getByLabel(t("cost.from"), { exact: true });
+      const to = cost.getByLabel(t("cost.to"), { exact: true });
       await expect(from).toHaveValue("2026-11-01T00:00");
       await expect(to).toHaveValue("2026-12-01T00:00");
-      await expect(page.getByText(t("cost.empty"), { exact: true })).toBeVisible();
+      await expect(cost.getByText(t("cost.empty"), { exact: true })).toBeVisible();
 
       const before = reads.length;
       await to.fill("2026-10-31T23:59");
-      await expect(page.getByRole("alert").filter({ hasText: t("cost.invalidPeriod") })).toBeVisible();
-      await expect(page.getByRole("button", { name: t("cost.export"), exact: true })).toBeDisabled();
+      await expect(cost.getByRole("alert").filter({ hasText: t("cost.invalidPeriod") })).toBeVisible();
+      await expect(cost.getByRole("button", { name: t("cost.export"), exact: true })).toBeDisabled();
       expect(reads).toHaveLength(before);
 
       await from.fill("2026-10-31T23:58");
-      await expect(page.getByText(t("cost.empty"), { exact: true })).toBeVisible();
+      await expect(cost.getByText(t("cost.empty"), { exact: true })).toBeVisible();
       await to.fill("2026-11-01T00:01");
-      await page.getByRole("combobox", { name: t("cost.account"), exact: true }).selectOption(accountA);
-      const table = page.getByRole("table", { name: t("cost.tableCaption"), exact: true });
+      await cost.getByRole("combobox", { name: t("cost.account"), exact: true }).selectOption(accountA);
+      const table = cost.getByRole("table", { name: t("cost.tableCaption"), exact: true });
       await expect(table.getByRole("row")).toHaveCount(101);
       expect(Object.fromEntries(reads.at(-1)!)).toEqual({
         accountId: accountA,
@@ -129,7 +146,7 @@ if (role === "auditor") {
         to: "2026-11-01T00:01:00.000Z",
       });
 
-      const pager = page.getByRole("navigation", { name: t("cost.pages"), exact: true });
+      const pager = cost.getByRole("navigation", { name: t("cost.pages"), exact: true });
       const next = pager.getByRole("button", { name: t("cost.next"), exact: true });
       for (const count of [101, 101]) {
         await expect(table.getByRole("row")).toHaveCount(count);
