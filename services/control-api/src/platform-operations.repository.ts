@@ -52,9 +52,9 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   async approveMetaSimulatedArrangement(input:unknown,operator:PlatformOperatorPrincipal,requestId:string){
     return this.jsonFunction("SELECT app.operator_approve_meta_simulated_arrangement($1,$2,$3) result",[input,operator.subject,requestId]);
   }
-  async metaTransitionReviewList(tenantId:string,operator:PlatformOperatorPrincipal,requestId:string){
+  async metaTransitionReviewList(tenantId:string,cursor:string|null,operator:PlatformOperatorPrincipal,requestId:string){
     void operator;void requestId;
-    return this.jsonFunction("SELECT app.operator_meta_transition_list($1) AS result",[tenantId]);
+    return this.jsonFunction("SELECT app.operator_meta_transition_list($1,$2) AS result",[tenantId,cursor]);
   }
   async metaTransitionReview(tenantId:string,id:string,key:string|null,operator:PlatformOperatorPrincipal,requestId:string){
     void requestId;

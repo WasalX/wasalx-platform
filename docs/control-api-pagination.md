@@ -53,3 +53,11 @@ row-level security. `open` counts every open review in the workspace, and
 `attention` counts open reviews whose own delivery is not already in a failed
 or unknown state. Overview attention totals and the Operator review badge use
 this aggregate instead of counting the first page of `/v1/reviews`.
+
+`GET /platform/v1/operations/tenants/:tenantId/meta/account-transitions`
+returns up to 50 currency-transition plans, newest first and then by plan ID,
+with `nextCursor` in the JSON body when more exist. Pass it as `cursor` on the
+same route (the platform console proxy accepts only that one UUID query
+parameter on the list). A cursor that is not a plan of that workspace returns
+HTTP 404. The plan selector's Load more control follows it, and Refresh plans
+rereads as many pages as were shown.
