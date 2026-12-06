@@ -19,6 +19,7 @@ FAKE = r"""
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 root = Path(__file__).absolute().parent
@@ -56,7 +57,8 @@ if tool != "compose-wrapper":
 
 verb = args[0]
 if not (args in (["config"], ["pull"], ["up", "-d", "--wait"], ["down"], ["ps"], ["logs"])
-        or (len(args) == 3 and verb == "exec" and args[2] == "health")):
+        or (len(args) == 3 and verb == "exec" and args[2] == "health")
+        or (len(args) == 3 and verb == "prune-assets")):
     raise SystemExit(92)
 model = json.loads((root / "deploy/compose.yaml").read_bytes())
 identifier = model["services"].get("migrate", {}).get("environment", {}).get("WASALX_DEV_MIGRATION_ATTEMPT", "")
@@ -78,11 +80,29 @@ elif verb == "ps":
     print(row("NAME", "IMAGE", "COMMAND", "SERVICE", "CREATED", "STATUS", "PORTS"))
     for name, service in model["services"].items():
         if name != "migrate":
-            print(row(name, service["image"], "node", name, "-", "Up", ""))
+            status = "Exited (0)" if name == "dev-assets" else "Up"
+            print(row(name, service["image"], "node", name, "-", status, ""))
 elif verb == "logs" and (root / "migration").exists():
     print((root / "migration").read_text())
 elif verb == "exec" and new and scenario in ("bad-health", "restore"):
     raise SystemExit(93)
+elif verb == "prune-assets":
+    journal = root / "state" / identifier / "container-install.json"
+    if json.loads(journal.read_bytes())["phase"] != "healthy":
+        raise SystemExit(96)
+    model["name"] = "wasalx-dev"
+    model["volumes"]["dev-assets"]["name"] = "wasalx-dev_dev-assets"
+    job = subprocess.check_output(
+        [REAL_NODE_PATH, STACK_HELPER_PATH, "asset-prune-model"],
+        input=json.dumps({"model": model, "currentKey": args[1], "previousKey": args[2]}),
+        text=True,
+    )
+    service = json.loads(job)["services"]["dev-assets"]
+    subprocess.run(
+        [REAL_NODE_PATH, *service["entrypoint"][1:], *service["command"]],
+        cwd=root / "dev-assets",
+        check=True,
+    )
 """
 
 
@@ -129,7 +149,9 @@ class ContainerInstallerTest(unittest.TestCase):
         wrapper = self.root / "compose-wrapper"
         wrapper.write_text(
             f"#!{sys.executable}\n"
-            + FAKE.replace("REAL_NODE_PATH", repr(shutil.which("node"))),
+            + FAKE.replace("REAL_NODE_PATH", repr(shutil.which("node"))).replace(
+                "STACK_HELPER_PATH", repr(str(HERE / "container-stack.mjs"))
+            ),
             encoding="utf-8",
         )
         wrapper.chmod(0o700)
@@ -167,7 +189,15 @@ class ContainerInstallerTest(unittest.TestCase):
         )
 
     def make_candidate(
-        self, run, previous, *, pending=False, destructive=False, migration_env=None
+        self,
+        run,
+        previous,
+        *,
+        pending=False,
+        destructive=False,
+        migration_env=None,
+        asset_key=None,
+        mount_key=None,
     ):
         work = self.state / f"work-{run}"
         work.mkdir(mode=0o700)
@@ -291,6 +321,35 @@ class ContainerInstallerTest(unittest.TestCase):
         services["control-api"]["depends_on"] = {
             "migrate": {"condition": "service_completed_successfully"}
         }
+        volumes = {}
+        if asset_key is not None:
+            volumes["dev-assets"] = {}
+            mount = {
+                "type": "volume",
+                "source": "dev-assets",
+                "target": "/seed",
+                "volume": {"nocopy": True},
+            }
+            services["dev-assets"] = {
+                **services["postgres"],
+                "entrypoint": ["node", "-e"],
+                "command": ["seed fixture", asset_key, "fixture"],
+                "volumes": [mount],
+            }
+            services["control-api"]["depends_on"]["dev-assets"] = {
+                "condition": "service_completed_successfully"
+            }
+            services["control-api"]["volumes"] = [
+                {
+                    **mount,
+                    "target": "/fixture",
+                    "read_only": True,
+                    "volume": {
+                        "nocopy": True,
+                        "subpath": f"{mount_key or asset_key}/fixture",
+                    },
+                }
+            ]
         if run == 1:
             services["retired"] = services["postgres"]
         payload = json.dumps(
@@ -303,7 +362,7 @@ class ContainerInstallerTest(unittest.TestCase):
                 "commit": commit,
                 "tree": tree,
                 "manifestDigest": offer["manifestDigest"],
-                "model": {"services": services},
+                "model": {"services": services, "volumes": volumes},
                 "products": products,
                 "migrationDigest": hashlib.sha256(payload.encode()).hexdigest(),
             },
@@ -320,15 +379,28 @@ class ContainerInstallerTest(unittest.TestCase):
             )
         return dest, commit
 
-    def fixtures(self, *, pending=False, destructive=False):
-        baseline, commit = self.make_candidate(1, "a" * 40)
+    def fixtures(
+        self,
+        *,
+        pending=False,
+        destructive=False,
+        asset_keys=(None, None),
+        mount_key=None,
+    ):
+        previous_key, current_key = asset_keys
+        baseline, commit = self.make_candidate(1, "a" * 40, asset_key=previous_key)
         write_json(
             self.state / "last-good.json", {"commit": commit, "id": baseline.name}
         )
         self.expect("prepare", baseline, "PREPARED")
         shutil.rmtree(baseline / "source")
         work, _ = self.make_candidate(
-            2, commit, pending=pending, destructive=destructive
+            2,
+            commit,
+            pending=pending,
+            destructive=destructive,
+            asset_key=current_key,
+            mount_key=mount_key,
         )
         self.expect("prepare", work, "PREPARED")
         return work
@@ -368,6 +440,14 @@ class ContainerInstallerTest(unittest.TestCase):
         return [
             json.loads(line) for line in (self.root / "calls").read_text().splitlines()
         ]
+
+    def asset_sets(self, *keys):
+        root = self.root / "dev-assets"
+        root.mkdir()
+        for key in keys:
+            (root / key).mkdir()
+            (root / key / "fixture").write_text(key)
+        return root
 
     def test_prepare_accepts_distinct_https_hosts_on_default_port(self):
         env = self.root / "deploy/dev.env"
@@ -427,7 +507,9 @@ class ContainerInstallerTest(unittest.TestCase):
         )
 
     def test_compose_change_installs_and_recovers_older_model_without_its_source(self):
-        work = self.fixtures()
+        previous, current, stale = (letter * 64 for letter in "abc")
+        work = self.fixtures(asset_keys=(previous, current))
+        assets = self.asset_sets(previous, current, stale)
         result = self.invoke("install", work, "bad-health")
         self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
         self.expect("recover", work, "RESTORED", "bad-health")
@@ -436,6 +518,85 @@ class ContainerInstallerTest(unittest.TestCase):
             "retired",
             json.loads((self.root / "deploy/compose.yaml").read_bytes())["services"],
         )
+        self.assertEqual(
+            {path.name for path in assets.iterdir()}, {previous, current, stale}
+        )
+        self.assertFalse(any(call[1] == "prune-assets" for call in self.calls()))
+
+    def test_verified_cutover_prunes_only_superseded_asset_directories(self):
+        previous, current, stale, symlink, regular = (letter * 64 for letter in "abcde")
+        work = self.fixtures(asset_keys=(previous, current))
+        write_json(self.state / "active.json", {"id": work.name})
+        unknown = ("unexpected", "C" * 64, stale + ".tmp", stale + "\n")
+        assets = self.asset_sets(previous, current, stale, *unknown)
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "fixture").write_text("outside")
+        (assets / symlink).symlink_to(outside, target_is_directory=True)
+        (assets / stale / "link").symlink_to(outside, target_is_directory=True)
+        (assets / regular).write_text("regular file")
+
+        result = self.invoke("install", work)
+        self.assertEqual(
+            (result.returncode, result.stdout.strip()),
+            (0, "DEV_DEPLOY_HEALTHY"),
+            result.stderr,
+        )
+        self.assertIn("removed=1 deferred=false", result.stderr)
+        self.assertNotIn(str(self.root), result.stderr)
+        self.assertEqual(
+            {path.name for path in assets.iterdir()},
+            {previous, current, symlink, regular, *unknown},
+        )
+        for key in (previous, current, *unknown):
+            self.assertEqual((assets / key / "fixture").read_text(), key)
+        self.assertEqual((outside / "fixture").read_text(), "outside")
+        self.assertEqual((assets / regular).read_text(), "regular file")
+        self.assertTrue((assets / symlink).is_symlink())
+
+        self.expect("install", work, "HEALTHY")
+        self.assertEqual(
+            self.calls().count(["compose-wrapper", "prune-assets", current, previous]),
+            1,
+        )
+
+    def test_cutover_keeps_assets_when_previous_key_is_missing(self):
+        current, stale = (letter * 64 for letter in "bc")
+        work = self.fixtures(asset_keys=(None, current))
+        assets = self.asset_sets(current, stale)
+        self.expect("install", work, "HEALTHY")
+        self.assertFalse(any(call[1] == "prune-assets" for call in self.calls()))
+        self.assertTrue((assets / stale / "fixture").is_file())
+
+    def test_cutover_keeps_assets_when_current_key_disagrees_with_a_mount(self):
+        previous, current, ambiguous = (letter * 64 for letter in "abc")
+        work = self.fixtures(asset_keys=(previous, current), mount_key=ambiguous)
+        assets = self.asset_sets(previous, current, ambiguous)
+        self.expect("install", work, "HEALTHY")
+        self.assertFalse(any(call[1] == "prune-assets" for call in self.calls()))
+        self.assertTrue((assets / ambiguous / "fixture").is_file())
+
+    def test_cutover_keeps_assets_when_another_candidate_is_active(self):
+        previous, current, active = (letter * 64 for letter in "abc")
+        work = self.fixtures(asset_keys=(previous, current))
+        write_json(self.state / "active.json", {"id": "c" * 40 + "-3-1"})
+        assets = self.asset_sets(previous, current, active)
+        self.expect("install", work, "HEALTHY")
+        self.assertFalse(any(call[1] == "prune-assets" for call in self.calls()))
+        self.assertTrue((assets / active / "fixture").is_file())
+
+    def test_missing_volume_directory_keeps_healthy_cutover_and_preserves_assets(self):
+        previous, current, stale = (letter * 64 for letter in "abc")
+        work = self.fixtures(asset_keys=(previous, current))
+        assets = self.asset_sets(current, stale)
+        result = self.invoke("install", work)
+        self.assertEqual(
+            (result.returncode, result.stdout.strip()),
+            (0, "DEV_DEPLOY_HEALTHY"),
+            result.stderr,
+        )
+        self.assertIn("DEV_ASSET_PRUNE_FAILED", result.stderr)
+        self.assertTrue((assets / stale / "fixture").is_file())
 
     def test_migration_restore_precedes_previous_up(self):
         work = self.fixtures(pending=True)

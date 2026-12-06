@@ -5,14 +5,16 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { parseEnv } from "node:util";
 import { oneShotServiceNames } from "../release/installer-stack.mjs";
 import {
+  assetPruneModel,
   assertSandbox,
   verifySignIn,
   verifyStack,
@@ -640,11 +642,22 @@ test("Compose 2.40.3 waits for tunnel health before webhook preflight and verifi
   );
   const { model } = admitted();
   const seed = model.services["dev-assets"];
+  const currentKey = seed.command[1];
+  const previousKey = "a".repeat(64);
+  const stale = "b".repeat(64);
+  const makeSets = `
+for (const name of ${JSON.stringify([previousKey, stale])}) {
+  const directory = "/seed/" + name;
+  fs.mkdirSync(directory);
+  fs.writeFileSync(directory + "/fixture", name);
+}`;
+  seed.command[0] += makeSets;
   const preflight = model.services["public-webhook-preflight"];
   const mount = model.services.postgres.volumes.find(
     (volume) => volume.source === "dev-assets",
   );
   const temp = mkdtempSync(join(tmpdir(), "wasalx-compose-fixture-"));
+  const project = basename(temp).toLowerCase();
   const file = join(temp, "compose.json");
   const probe =
     "require('node:fs').accessSync(" + JSON.stringify(mount.target) + ")";
@@ -717,7 +730,7 @@ test("Compose 2.40.3 waits for tunnel health before webhook preflight and verifi
     },
   };
   writeFileSync(file, JSON.stringify(fixture));
-  const args = ["-p", "wasalx-dev-compose-fixture", "-f", file];
+  const args = ["-p", project, "-f", file];
   try {
     compose([...args, "up", "-d", "--wait", "--wait-timeout", "15"]);
     const output = compose([...args, "ps", "--all"]);
@@ -726,12 +739,83 @@ test("Compose 2.40.3 waits for tunnel health before webhook preflight and verifi
     const logs = compose([...args, "logs", "--no-color", "dev-tunnel"]);
     assert.match(logs, /health starting[\s\S]*health ready[\s\S]*webhook ready/u);
     assert.doesNotMatch(logs, /webhook premature/u);
+
+    const pruneFile = join(temp, "prune.json");
+    const job = assetPruneModel({
+      model: {
+        ...fixture,
+        name: "wasalx-dev",
+        volumes: { "dev-assets": { name: "wasalx-dev_dev-assets" } },
+      },
+      currentKey,
+      previousKey,
+    });
+    job.volumes["dev-assets"].name = project + "_dev-assets";
+    writeFileSync(pruneFile, JSON.stringify(job));
+    const pruneArgs = ["-p", project, "-f", pruneFile, "run"];
+    pruneArgs.push("--rm", "--no-deps", "-T", "dev-assets");
+    assert.deepEqual(JSON.parse(compose(pruneArgs)), {
+      removed: 1,
+      deferred: false,
+    });
+    assert.deepEqual(JSON.parse(compose(pruneArgs)), {
+      removed: 0,
+      deferred: false,
+    });
+    assert.equal(
+      verifyStack({
+        model: fixture,
+        output: compose([...args, "ps", "--all"]),
+      }),
+      true,
+    );
   } finally {
     try {
       compose([...args, "down", "-v"]);
     } finally {
       rmSync(temp, { recursive: true, force: true });
     }
+  }
+});
+
+test("DEV asset pruning bounds each pass and requires real directories for retained keys", (t) => {
+  const { model } = admitted();
+  model.name = "wasalx-dev";
+  model.volumes["dev-assets"].name = "wasalx-dev_dev-assets";
+  const currentKey = model.services["dev-assets"].command[1];
+  const previousKey = "a".repeat(64);
+  const job = assetPruneModel({ model, currentKey, previousKey });
+  const root = mkdtempSync(join(tmpdir(), "wasalx-asset-prune-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { command } = job.services["dev-assets"];
+  const run = () =>
+    spawnSync(process.execPath, ["-e", ...command], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+  mkdirSync(join(root, currentKey));
+  for (let index = 0; index < 65; index++)
+    mkdirSync(join(root, index.toString(16).padStart(64, "0")));
+
+  for (const missing of [true, false]) {
+    if (!missing) symlinkSync(currentKey, join(root, previousKey));
+    const unverified = run();
+    assert.equal(unverified.status, 1);
+    assert.equal(
+      unverified.stderr.trim(),
+      "DEV_ASSET_PRUNE_RETAINED_SET_UNVERIFIED",
+    );
+  }
+  rmSync(join(root, previousKey));
+  mkdirSync(join(root, previousKey));
+  for (const [removed, deferred] of [
+    [64, true],
+    [1, false],
+  ]) {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { removed, deferred });
   }
 });
 

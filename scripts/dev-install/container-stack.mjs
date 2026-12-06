@@ -220,6 +220,144 @@ for (const [name, [mode, value]] of Object.entries(JSON.parse(bytes))) {
 fs.renameSync(temporary, root);
 `;
 
+function validAssetKey(key) {
+  return (
+    typeof key === "string" && key.length === 64 && !/[^a-f0-9]/u.test(key)
+  );
+}
+
+function assetKey(model) {
+  const { entrypoint, command, volumes } = model.services["dev-assets"];
+  const key = command?.[1];
+  assert.deepEqual(entrypoint, ["node", "-e"]);
+  assert.ok(
+    Array.isArray(command) && command.length >= 3 && validAssetKey(key),
+  );
+  assert.equal(volumes?.length, 1);
+  const [root] = volumes;
+  assert.ok(
+    root.type === "volume" &&
+      root.source === "dev-assets" &&
+      root.target === "/seed" &&
+      !root.read_only &&
+      root.volume?.nocopy === true &&
+      !Object.hasOwn(root.volume, "subpath") &&
+      Object.hasOwn(model.volumes, "dev-assets"),
+  );
+  const mounts = Object.entries(model.services).flatMap(([name, service]) =>
+    name === "dev-assets"
+      ? []
+      : (service.volumes ?? []).filter(
+          (mount) => mount.source === "dev-assets",
+        ),
+  );
+  assert.ok(mounts.length);
+  for (const mount of mounts) {
+    const [prefix, ...path] = mount.volume?.subpath?.split("/") ?? [];
+    assert.ok(
+      mount.type === "volume" &&
+        mount.read_only === true &&
+        mount.volume?.nocopy === true &&
+        prefix === key &&
+        path.length &&
+        path.every(
+          (part) =>
+            part && part !== "." && part !== ".." && !part.includes("\0"),
+        ),
+    );
+  }
+  return key;
+}
+
+// Use the same isolated volume mount as the seeder. Compose runs this program
+// once, without dependencies, after the installer has verified the cutover.
+const prune = String.raw`
+const fs = require("node:fs");
+const validKey = ${validAssetKey.toString()};
+try {
+  const keys = process.argv.slice(1);
+  if (keys.length !== 2 || !keys.every(validKey) ||
+      !keys.every((key) => fs.lstatSync(key, { throwIfNoEntry: false })?.isDirectory())) {
+    console.error("DEV_ASSET_PRUNE_RETAINED_SET_UNVERIFIED");
+    process.exit(1);
+  }
+  const deadline = performance.now() + 10000;
+  const directory = fs.opendirSync(".");
+  let removed = 0;
+  let deferred = false;
+  try {
+    for (let entry; (entry = directory.readSync());) {
+      if (performance.now() >= deadline) {
+        deferred = true;
+        break;
+      }
+      if (validKey(entry.name) && !keys.includes(entry.name) && entry.isDirectory()) {
+        if (removed === 64) {
+          deferred = true;
+          break;
+        }
+        fs.rmSync(entry.name, { recursive: true, force: true });
+        removed++;
+      }
+    }
+  } finally {
+    directory.closeSync();
+  }
+  console.log(JSON.stringify({ removed, deferred }));
+} catch {
+  console.error("DEV_ASSET_PRUNE_IO_FAILED");
+  process.exitCode = 1;
+}
+`;
+
+function assetJob(image, parent) {
+  return {
+    image,
+    cgroup_parent: parent,
+    mem_limit: 128 * 1024 ** 2,
+    cpus: 0.5,
+    cap_drop: ["ALL"],
+    security_opt: ["no-new-privileges:true"],
+    read_only: true,
+    entrypoint: ["node", "-e"],
+    volumes: [
+      {
+        type: "volume",
+        source: "dev-assets",
+        target: "/seed",
+        volume: { nocopy: true },
+      },
+    ],
+  };
+}
+
+export function assetPruneModel({ model, currentKey, previousKey }) {
+  const volumeName = "wasalx-dev_dev-assets";
+  assert.equal(model.name, "wasalx-dev");
+  assert.equal(assetKey(model), currentKey);
+  assert.ok(validAssetKey(previousKey));
+  assert.equal(model.volumes["dev-assets"].name, volumeName);
+  const {
+    image,
+    platform,
+    cgroup_parent: parent,
+  } = model.services["dev-assets"];
+  assert.match(image, digest);
+  return {
+    volumes: { "dev-assets": { external: true, name: volumeName } },
+    services: {
+      "dev-assets": {
+        ...assetJob(image, parent),
+        platform,
+        network_mode: "none",
+        pull_policy: "never",
+        working_dir: "/seed",
+        command: [prune, currentKey, previousKey],
+      },
+    },
+  };
+}
+
 export const profiles = ["full", "runtime-workers", "dev-tunnel"];
 
 const smtpNetwork = "invitation-smtp";
@@ -434,24 +572,9 @@ export function render(model, { repository, catalog, smoke }) {
   for (const [volume, path] of mounts)
     Object.assign(volume, { nocopy: true, subpath: key + "/" + path });
   services["dev-assets"] = {
-    image: bootstrap.image,
-    cgroup_parent: cgroup,
-    mem_limit: 128 * 1024 ** 2,
-    cpus: 0.5,
-    cap_drop: ["ALL"],
-    security_opt: ["no-new-privileges:true"],
-    read_only: true,
-    entrypoint: ["node", "-e"],
+    ...assetJob(bootstrap.image, cgroup),
     command: [seed, key, ...chunks],
     networks: { core: null },
-    volumes: [
-      {
-        type: "volume",
-        source: "dev-assets",
-        target: "/seed",
-        volume: { nocopy: true },
-      },
-    ],
   };
   const mountedVolumes = new Set(
     Object.values(services).flatMap((service) =>
@@ -744,6 +867,9 @@ if (action) {
       const args = JSON.parse(readFileSync(0, "utf8"));
       let result;
       if (action === "plan") result = await plan(args);
+      else if (action === "asset-keys")
+        result = [assetKey(args.current), assetKey(args.previous)];
+      else if (action === "asset-prune-model") result = assetPruneModel(args);
       else if (action === "verify-stack") result = verifyStack(args);
       else if (action === "admit-hosted") {
         try {
