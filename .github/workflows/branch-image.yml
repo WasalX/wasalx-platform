@@ -37,11 +37,61 @@ jobs:
           [[ "$GITHUB_REPOSITORY" == WasalX/wasalx-platform && "$GITHUB_REF" == refs/heads/main &&
             "$GITHUB_EVENT_NAME" == push && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
 
+          # All reads share one budget, leaving time for runner overhead.
+          admission_deadline=$((SECONDS + 95))
+          gh_api_get() (
+            local error_log response diagnostic status reason retry delay attempt=0
+            local transport='net/http: (TLS handshake timeout|timeout awaiting response headers)|Client\.Timeout exceeded|stream error: stream ID [0-9]+; (INTERNAL_ERROR|REFUSED_STREAM); received from peer'
+            local transport_end='(^|: )(EOF|unexpected EOF|connection refused|connection reset by peer|broken pipe|i/o timeout|network is unreachable|temporary failure in name resolution|server misbehaving|no such host|context deadline exceeded)$'
+            error_log=$(mktemp) || return 1
+            trap 'rm -f -- "$error_log"' EXIT
+
+            for delay in 0 2 4; do
+              # Allow the backoff, the command timeout and its forced-kill grace period.
+              if (( SECONDS + delay + 21 > admission_deadline )); then
+                echo 'GitHub API read stopped before the admission deadline.' >&2
+                return 1
+              fi
+              if (( delay > 0 )); then
+                sleep "$delay" || return 1
+              fi
+              attempt=$((attempt + 1))
+              if response=$(timeout --kill-after=1s 20s gh api "$@" 2>"$error_log"); then
+                printf '%s\n' "$response"
+                return
+              else
+                status=$?
+              fi
+
+              diagnostic=$(<"$error_log")
+              retry=true
+              if [[ "$diagnostic" =~ HTTP[[:blank:]](4[0-9]{2})([^0-9]|$) ]]; then
+                reason="HTTP ${BASH_REMATCH[1]}"
+                retry=false
+              elif (( status == 124 )); then
+                reason=timeout
+              elif [[ "$diagnostic" =~ HTTP[[:blank:]]([1-5][0-9]{2})([^0-9]|$) ]]; then
+                reason="HTTP ${BASH_REMATCH[1]}"
+                [[ "$reason" == 'HTTP 5'* ]] || retry=false
+              elif [[ "$diagnostic" =~ $transport || "$diagnostic" =~ $transport_end ]]; then
+                reason='transport error'
+              else
+                reason="exit $status"
+                retry=false
+              fi
+              printf 'GitHub API attempt %s/3 failed (%s).\n' "$attempt" "$reason" >&2
+              if [[ "$retry" == false ]]; then
+                return "$status"
+              fi
+            done
+            return "$status"
+          )
+
           # Use the latest matching run and its current attempt for each source.
           passing_gate() {
             local event=$1 sha=$2 head_repo=$3 head_branch=$4 pr_number=${5:-}
             local runs selected run attempt jobs
-            runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            runs=$(gh_api_get --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
               -f event="$event" -f head_sha="$sha" -F per_page=100) || return 1
             selected=$(jq -ber --arg repo "$GITHUB_REPOSITORY" --arg event "$event" --arg sha "$sha" \
               --arg head_repo "$head_repo" --arg head_branch "$head_branch" --arg pr "$pr_number" '
@@ -74,7 +124,7 @@ jobs:
             read -r run attempt <<< "$selected"
             [[ "$run" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || return 1
             # Advisory jobs can still be running after ci-gate passes.
-            jobs=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt/jobs?per_page=100") || return 1
+            jobs=$(gh_api_get --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt/jobs?per_page=100") || return 1
             jq -ber --arg selected "$selected" '
               if type != "array" or length == 0 or any(.[]; (.jobs | type) != "array")
               then error("Invalid CI job pages") else . end
@@ -97,7 +147,7 @@ jobs:
           fi
 
           # Only commits with no queue run can qualify through a squash-merged PR.
-          prs=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100")
+          prs=$(gh_api_get --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100")
           pr=$(jq -ber --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
             if type != "array" or length == 0 or any(.[]; type != "array")
             then error("Invalid associated pull request pages") else add end
