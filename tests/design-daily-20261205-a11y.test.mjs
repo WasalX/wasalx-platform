@@ -117,25 +117,33 @@ test("BotAutomation formats template parameter numbers by locale", async () => {
   );
 });
 
-test("TeamAccess keeps WorkspaceAccess below primary panels and reserves loading space to prevent CLS (#183)", async () => {
-  const [team, workspaceAccess, css] = await Promise.all([
+test("TeamAccess keeps WorkspaceAccess below primary panels and SupportTeams while preserving the 16 px section gap (#183)", async () => {
+  const [app, team, workspaceAccess, css] = await Promise.all([
+    read("app/WasalXApp.tsx"),
     read("app/TeamAccess.tsx"),
     read("app/WorkspaceAccess.tsx"),
     read("app/TeamAccess.css"),
   ]);
   assert.match(team, /import "\.\/TeamAccess\.css";/u);
+  assert.match(app, /supportTeams=\{canManageTeam \? <Suspense fallback=\{<SectionLoading \/>\}>\s*<SupportTeams/u);
   const summaryIndex = team.indexOf('<section className="team-summary"');
   const invitationsIndex = team.indexOf('t("tenant.team.invitations.title")');
+  const supportTeamsIndex = team.indexOf("{supportTeams}");
   const workspaceIndex = team.indexOf("<Suspense fallback={<SectionLoading />}><WorkspaceAccess");
   assert.ok(summaryIndex > 0 && invitationsIndex > summaryIndex, "TeamAccess renders summary before invitations");
   assert.ok(
-    workspaceIndex > invitationsIndex,
-    "WorkspaceAccess must render below team-summary and primary team panels so async expansion cannot shift them",
+    supportTeamsIndex > invitationsIndex,
+    "SupportTeams must sit directly after Invitations to preserve the 16 px section gap",
+  );
+  assert.ok(
+    workspaceIndex > supportTeamsIndex,
+    "WorkspaceAccess must render below team-summary, primary team panels, and SupportTeams so async expansion cannot shift them",
   );
   assert.match(
     workspaceAccess,
     /<p className="workspace-access-state workspace-access-loading" role="status">\{t\("tenant\.team\.loading"\)\}<\/p>/u,
   );
+  assert.match(css, /\.team-layout > \.panel \{\s*margin-block-start: 0;\s*\}/u);
   assert.match(css, /\.team-skeleton \{\s*min-block-size: 46rem;\s*\}/u);
   assert.match(css, /\.workspace-access-loading \{\s*min-block-size: 5\.5rem;\s*\}/u);
   assert.match(
