@@ -36,7 +36,7 @@ with (root / "calls").open("a") as out:
     out.write(json.dumps([tool, *args[:3]]) + "\n")
 if tool != "compose-wrapper":
     user = os.environ["PGUSER"]
-    if os.environ["PGHOST"] != "127.0.0.1" or os.environ["PGPORT"] != {"wasalx": "15432", "keycloak": "15433", "zammad": "15434"}[user]:
+    if os.environ["PGHOST"] != "127.0.0.1" or os.environ["PGPORT"] != {"wasalx": "25432", "keycloak": "25433", "zammad": "25434"}[user]:
         raise SystemExit(44)
     if tool == "pg_dump":
         sys.stdout.buffer.write(user.encode())
@@ -123,11 +123,11 @@ class ContainerInstallerTest(unittest.TestCase):
         self.config = self.root / "config.json"
         env = self.root / "deploy/dev.env"
         env.touch(mode=0o600)
-        portal = "https://dev.example.test:13000"
-        identity = "https://dev.example.test:13001"
+        portal = "https://dev.example.test:24100"
+        identity = "https://dev.example.test:24101"
         env.write_text(
-            "PORTAL_PORT=13000\nIDENTITY_PORT=13001\nWASALX_DEV_POSTGRES_PORT=15432\n"
-            "WASALX_DEV_KEYCLOAK_POSTGRES_PORT=15433\nWASALX_DEV_ZAMMAD_POSTGRES_PORT=15434\n"
+            "PORTAL_PORT=24100\nIDENTITY_PORT=24101\nWASALX_DEV_POSTGRES_PORT=25432\n"
+            "WASALX_DEV_KEYCLOAK_POSTGRES_PORT=25433\nWASALX_DEV_ZAMMAD_POSTGRES_PORT=25434\n"
             "WASALX_ADMIN_PASSWORD='synthetic # value'\nWASALX_FULL_KEYCLOAK_DB_PASSWORD=synthetic\n"
             "WASALX_FULL_ZAMMAD_DB_PASSWORD=synthetic\nWASALX_DEV_CGROUP_PARENT=sandbox.slice\n"
             "WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL=http://keycloak:8080\n"
@@ -135,7 +135,7 @@ class ContainerInstallerTest(unittest.TestCase):
             "WASALX_DEV_REVIEW_ORIGIN_SUFFIX=.example.test\n"
             f"WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN={portal}\n"
             "WASALX_DEV_REVIEW_PORTAL_COOKIE_SECURE=true\n"
-            "WASALX_DEV_REVIEW_VINEXT_TRUSTED_HOSTS=dev.example.test:13000\n"
+            "WASALX_DEV_REVIEW_VINEXT_TRUSTED_HOSTS=dev.example.test:24100\n"
             f"WASALX_DEV_REVIEW_OIDC_ISSUER={identity}/realms/wasalx\n"
             f"WASALX_DEV_REVIEW_OIDC_AUTHORIZATION_ENDPOINT={identity}/realms/wasalx/protocol/openid-connect/auth\n"
             f"WASALX_DEV_REVIEW_OIDC_REDIRECT_URI={portal}/auth/callback\n"
@@ -453,8 +453,8 @@ class ContainerInstallerTest(unittest.TestCase):
         env = self.root / "deploy/dev.env"
         env.write_text(
             env.read_text()
-            .replace("dev.example.test:13000", "app.example.test")
-            .replace("dev.example.test:13001", "identity.example.test")
+            .replace("dev.example.test:24100", "app.example.test")
+            .replace("dev.example.test:24101", "identity.example.test")
         )
         work, _ = self.make_candidate(1, "a" * 40)
         self.expect("prepare", work, "PREPARED")
