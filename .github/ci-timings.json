@@ -633,16 +633,6 @@
         }
       }
     },
-    "full-unit": {
-      "runs": 17,
-      "first_run": 46031300682,
-      "last_run": 46251562624,
-      "p95_minutes": 2.35,
-      "legs": {
-        "Unit 1/2": { "runs": 15, "p95_minutes": 1.9833 },
-        "Unit 2/2": { "runs": 16, "p95_minutes": 2.35 }
-      }
-    },
     "test-coverage": {
       "runs": 10,
       "first_run": 47374687360,
