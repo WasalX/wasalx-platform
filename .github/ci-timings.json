@@ -12,6 +12,29 @@
     "sample_columns": ["run", "desktop_job", "mobile_tablet_job", "desktop_overhead_ms", "mobile_tablet_overhead_ms"],
     "group_columns": ["discovered_cases", "sum_case_ms_by_sample"],
     "unmeasured_case_ms": 45000,
+    "case_budget_basis": "Use a padded budget for a named additional case with a successful hosted observation outside the historical sample. Cases without either measurement use the full unmeasured allowance.",
+    "additional_case_budgets": {
+      "tablet-820/slice-three-access.fixture.ts": {
+        "title": "Workspace Access retains enabled, adopted and reconciled accounts",
+        "budget_ms": 15000,
+        "observations": [[146012162061, 5600], [146012162221, 4700]]
+      },
+      "tablet-820/meta-billing-diagnostic.spec.ts": {
+        "title": "Meta payment diagnostics preserve access boundaries and show only observed setup",
+        "budget_ms": 24000,
+        "observations": [[146012162061, 4800], [146012162221, 4000]]
+      },
+      "mobile-390/privacy-settings.fixture.ts": {
+        "title": "rejects wrong deletion confirmation and blocks deletion under an active legal hold",
+        "budget_ms": 12000,
+        "observations": [[146012161148, 1500], [146012161623, 1400]]
+      },
+      "mobile-390/arabic.spec.ts": {
+        "title": "Arabic delivery timeline is keyboard-scrollable at large text",
+        "budget_ms": 15000,
+        "observations": [[146011878298, 1300]]
+      }
+    },
     "en": {
       "samples": [
         [46746527630, 142999092278, 142999092598, 57286, 53628],

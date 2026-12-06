@@ -418,7 +418,17 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
         return overheadMs + [...counts].reduce((total, [key, group]) => {
           const [measuredCount, durations] = groups[key] ?? [0, Array(samples.length).fill(0)];
           assert(durations.length === samples.length && Number.isFinite(durations[index]), "Missing timing for " + key);
-          return total + durations[index] + Math.max(0, group.length - measuredCount) * timing.unmeasured_case_ms;
+          const additionalCases = Math.max(0, group.length - measuredCount);
+          const budget = timing.additional_case_budgets[key];
+          if (additionalCases > 0 && budget && group.some(({ title }) => title === budget.title)) {
+            assert(Number.isSafeInteger(budget.budget_ms) && budget.budget_ms > 0
+              && budget.budget_ms <= timing.unmeasured_case_ms, "Invalid additional case budget for " + key);
+            assert(budget.observations.length > 0 && budget.observations.every(([job, ms]) =>
+              Number.isSafeInteger(job) && job > 0 && Number.isSafeInteger(ms) && ms > 0 && ms < budget.budget_ms),
+              "Missing qualifying hosted timing for " + key);
+            return total + durations[index] + budget.budget_ms + (additionalCases - 1) * timing.unmeasured_case_ms;
+          }
+          return total + durations[index] + additionalCases * timing.unmeasured_case_ms;
         }, 0);
       });
       return {
@@ -5351,6 +5361,79 @@ test("unit runners fail before launching tests when a staged add-on input is mis
     await stage(missing);
   }
   assert.doesNotThrow(() => validateUnitAddonInputs(directory));
+});
+
+test("hosted unit coverage writes both reports to a new nested directory", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "hosted-unit-coverage-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const coverageDir = join(directory, "reports", "unit");
+  const [fixture] = shardFiles(unitFiles, 1, unitFiles.length);
+  const source = "app/coverage-fixture.mjs";
+  const files = [
+    ...unitAddonSources.map((file) => [file, "fixture"]),
+    ["zammad-addon.json", JSON.stringify({ packageVersion: "1.2.3" })],
+    ["build/zammad/wasalx-1.2.3.zpm", "fixture"],
+    [
+      "tests/helpers/operator-input-fixtures.mjs",
+      await read("tests/helpers/operator-input-fixtures.mjs"),
+    ],
+    [
+      "scripts/unit-coverage-reporter.mjs",
+      await read("scripts/unit-coverage-reporter.mjs"),
+    ],
+    [source, "export const covered = true;\n"],
+    [
+      fixture,
+      `import assert from "node:assert/strict";
+import test from "node:test";
+import { covered } from "${posix.relative(posix.dirname(fixture), source)}";
+test("covers a source module", () => assert.equal(covered, true));
+`,
+    ],
+  ];
+  await Promise.all(
+    files.map(async ([file, contents]) => {
+      await mkdir(join(directory, posix.dirname(file)), { recursive: true });
+      await writeFile(join(directory, file), contents);
+    }),
+  );
+  const env = {
+    ...process.env,
+    GITHUB_ACTIONS: "false",
+    GITHUB_EVENT_NAME: "schedule",
+    GITHUB_STEP_SUMMARY: "",
+    WASALX_UNIT_COVERAGE_DIR: coverageDir,
+  };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.NODE_V8_COVERAGE;
+  const options = {
+    cwd: directory,
+    env,
+    encoding: "utf8",
+    timeout: 10_000,
+    windowsHide: true,
+  };
+  execFileSync("git", ["init", "--quiet"], options);
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(repository, "scripts/hosted-ci.mjs"),
+      "unit",
+      "1",
+      String(unitFiles.length),
+    ],
+    options,
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(
+    await readFile(join(coverageDir, "unit-coverage.md"), "utf8"),
+    /Line coverage: 100\.00%/u,
+  );
+  assert.match(
+    await readFile(join(coverageDir, "lcov.info"), "utf8"),
+    /^SF:.*coverage-fixture\.mjs$/mu,
+  );
 });
 
 test("full unit shards cover the unit inventory, including the add-on fixture consumers", () => {

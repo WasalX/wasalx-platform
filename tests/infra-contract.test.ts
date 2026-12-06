@@ -510,6 +510,7 @@ test("Compose connection hosts resolve in the base file, full override and merge
 test("full Compose exposes bootstrap identity overrides with the public fixture defaults", async () => {
   const [full, example] = await Promise.all([readComposeEnvironments("compose.full.yaml"), read(".env.example")]);
   assert.equal(full["keycloak-bootstrap"].WASALX_KEYCLOAK_BOOTSTRAP_MODE, "${WASALX_KEYCLOAK_BOOTSTRAP_MODE-reconcile}");
+  assert.equal(full["keycloak-bootstrap"].WASALX_PORTAL_PUBLIC_ORIGIN, full.keycloak.WASALX_PORTAL_PUBLIC_ORIGIN);
   const defaults = {
     "keycloak-bootstrap": {
       QUALIFICATION_OWNER_USERNAME: "example.owner",
@@ -530,7 +531,7 @@ test("full Compose exposes bootstrap identity overrides with the public fixture 
   }
 });
 
-test("Keycloak bootstrap preserves existing state in read-only mode and reconciles matching identities in setup mode", async (t) => {
+test("Keycloak bootstrap reconciles public clients in both modes and initializes users in setup mode", async (t) => {
   const ownerId = "10000000-0000-4000-8000-000000000001";
   const isolationId = "isolation-id";
   const operatorId = "10000000-0000-4000-8000-000000000002";
@@ -541,10 +542,14 @@ test("Keycloak bootstrap preserves existing state in read-only mode and reconcil
   const isolationPath = `${tenantUsers}/${isolationId}`;
   const operatorPath = `${platformUsers}/${operatorId}`;
   const preserve = "preserve-existing";
+  const reviewOrigin = "https://review.example.test";
+  const platformClient = "wasalx-platform-portal";
+  const zammadClient = "wasalx-00000000000040008000000000000001";
   const invalidMode = /WASALX_KEYCLOAK_BOOTSTRAP_MODE must be reconcile or preserve-existing/u;
   const scenarios = [
     { name: "the default owner matches and the missing isolation user is created" },
-    { name: "all three overrides are trimmed, lowercased, and used", overrides: true, existingIsolation: "custom.isolation" },
+    { name: "all three overrides are trimmed, lowercased, and used", overrides: true, existingIsolation: "custom.isolation",
+      portalOrigin: reviewOrigin },
     { name: "a seeded owner mismatch prevents every write", existingOwner: "custom.owner", error: "QUALIFICATION_OWNER" },
     { name: "an isolation email match with a different username prevents every write", existingIsolation: "custom.isolation", error: "ISOLATION_OWNER" },
     { name: "platform mismatch prevents every write", existingOperator: "custom.platform", error: "PLATFORM_OPERATOR" },
@@ -558,7 +563,10 @@ test("Keycloak bootstrap preserves existing state in read-only mode and reconcil
       configError: /KEYCLOAK_ADMIN is required/u },
     { name: "preserve requires the administrator password", mode: preserve, missingAdmin: "KEYCLOAK_ADMIN_PASSWORD",
       configError: /KEYCLOAK_ADMIN_PASSWORD is required/u },
-    { name: "preserve verifies both realms, configured users and all clients", mode: preserve, existingIsolation: "example.isolation" },
+    { name: "preserve validates the public origin before login", mode: preserve, portalOrigin: "ftp://127.0.0.1:3000",
+      configError: /^Error: WASALX_PORTAL_PUBLIC_ORIGIN is invalid$/u },
+    { name: "preserve updates existing clients to the review origin without changing users", mode: preserve,
+      existingIsolation: "example.isolation", portalOrigin: reviewOrigin },
     { name: "preserve fails closed on a lookup error", mode: preserve, realmStatus: 503, preserveError: /wasalx realm lookup/u },
     { name: "preserve refuses a missing required isolation owner", mode: preserve, preserveError: /seeded isolation user is missing/u },
     { name: "preserve refuses an ambiguous user lookup", mode: preserve, ambiguousUser: true, preserveError: /user lookup was ambiguous/u },
@@ -570,8 +578,8 @@ test("Keycloak bootstrap preserves existing state in read-only mode and reconcil
       preserveError: /existing user has a different username.*WASALX_QUALIFICATION_OWNER_USERNAME/u },
     { name: "preserve refuses an ambiguous client lookup", mode: preserve, existingIsolation: "example.isolation",
       clientCount: 2, preserveError: /client lookup was ambiguous/u },
-    { name: "preserve refuses a missing client", mode: preserve, existingIsolation: "example.isolation",
-      clientCount: 0, preserveError: /seeded client is missing/u },
+    { name: "preserve refuses a missing platform client before any write", mode: preserve, existingIsolation: "example.isolation",
+      missingClient: platformClient, preserveError: /seeded client is missing for wasalx-platform/u },
     { name: "preserve refuses an unexpected client ID", mode: preserve, existingIsolation: "example.isolation",
       wrongClient: true, preserveError: /client lookup returned an unexpected client/u },
   ];
@@ -629,7 +637,6 @@ test("Keycloak bootstrap preserves existing state in read-only mode and reconcil
           return Response.json({ access_token: "synthetic-token".repeat(3) });
         }
         adminRequests.push({ method, path, clientId: searchParams.get("clientId") });
-        if (scenario.mode && method !== "GET") return new Response(null, { status: 403 });
         if (method !== "GET") {
           const body = JSON.parse(String(init?.body));
           writes.push({ method, path, body });
@@ -642,9 +649,12 @@ test("Keycloak bootstrap preserves existing state in read-only mode and reconcil
             : Response.json({ realm: path.split("/").at(-1) });
         }
         if (path.endsWith("/clients")) {
-          const clientId = scenario.wrongClient ? "unrelated-client" : searchParams.get("clientId");
+          const requestedClient = searchParams.get("clientId");
+          if (requestedClient === scenario.missingClient) return Response.json([]);
+          const clientId = scenario.wrongClient ? "unrelated-client" : requestedClient;
           return Response.json(Array.from({ length: scenario.clientCount ?? (scenario.mode ? 1 : 0) },
-            (_, index) => ({ id: `client-${index}`, clientId })));
+            (_, index) => ({ id: `${clientId}-${index}`, clientId,
+              redirectUris: ["http://127.0.0.1:3000/auth/callback"], webOrigins: ["http://127.0.0.1:3000"] })));
         }
         if (path.endsWith("/credentials")) return Response.json([]);
         if (path === tenantUsers || path === platformUsers) {
@@ -679,19 +689,48 @@ test("Keycloak bootstrap preserves existing state in read-only mode and reconcil
         stderr.mock.restore();
         process.exitCode = previousExitCode;
       }
+      if (!scenario.preserveError && !scenario.error) {
+        const origin = scenario.portalOrigin ?? "http://127.0.0.1:3000";
+        const expected = [
+          { realm: "wasalx", clientId: "wasalx-portal", redirectUris: [`${origin}/auth/callback`, `${origin}/invitations/callback`],
+            webOrigins: [origin], postLogout: `${origin}/*`,
+            backchannel: `${scenario.portalOrigin ?? "http://portal:3000"}/auth/backchannel-logout` },
+          { realm: "wasalx", clientId: zammadClient, redirectUris: [], webOrigins: [], postLogout: "",
+            backchannel: "http://zammad-nginx:8080/auth/openid_connect/backchannel_logout" },
+          { realm: "wasalx-platform", clientId: platformClient, redirectUris: [`${origin}/platform/auth/callback`],
+            webOrigins: [origin], postLogout: `${origin}/*`, backchannel: undefined },
+        ];
+        const clientWrites = writes.filter(({ path }) => path.includes("/clients"));
+        assert.equal(clientWrites.length, expected.length);
+        for (const [index, client] of expected.entries()) {
+          const { method, path, body } = clientWrites[index];
+          const id: string | undefined = scenario.mode ? `${client.clientId}-0` : undefined;
+          assert.equal(method, id ? "PUT" : "POST");
+          assert.equal(path, `/admin/realms/${client.realm}/clients${id ? `/${id}` : ""}`);
+          assert.equal(body.id, id);
+          assert.equal(body.clientId, client.clientId);
+          assert.deepEqual(body.redirectUris, client.redirectUris);
+          assert.deepEqual(body.webOrigins, client.webOrigins);
+          const attributes = body.attributes as Record<string, unknown>;
+          assert.equal(attributes["post.logout.redirect.uris"], client.postLogout);
+          assert.equal(attributes["backchannel.logout.url"], client.backchannel);
+        }
+      }
       if (scenario.mode) {
         assert.ok(adminRequests.length > 0);
-        assert.ok(adminRequests.every(({ method, path }) => method === "GET" && path.startsWith("/admin/realms/")));
+        assert.ok(adminRequests.every(({ path }) => path.startsWith("/admin/realms/")));
         assert.doesNotMatch(errors.join(""), /synthetic private error payload/u);
         if (scenario.preserveError) {
           assert.equal(exitCode, 1);
           assert.match(errors.join(""), scenario.preserveError);
+          assert.ok(adminRequests.every(({ method }) => method === "GET"));
         } else {
           assert.deepEqual(errors, []);
           assert.equal(exitCode, previousExitCode);
-          assert.deepEqual(adminRequests.map(({ path, clientId }) => clientId ?? path).sort(), [
+          assert.equal(writes.length, 3);
+          assert.deepEqual(adminRequests.filter(({ method }) => method === "GET").map(({ path, clientId }) => clientId ?? path).sort(), [
             "/admin/realms/wasalx", "/admin/realms/wasalx-platform", ownerPath, tenantUsers, operatorPath,
-            "wasalx-portal", "wasalx-00000000000040008000000000000001", "wasalx-platform-portal",
+            "wasalx-portal", zammadClient, platformClient,
           ].sort());
         }
         return;

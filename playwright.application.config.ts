@@ -46,6 +46,22 @@ if (ownerPart && (role !== "tenant_owner" || platformUrl || !["desktop", "mobile
 // The timed split puts this desktop spec with mobile and tablet to balance the English halves.
 const desktopTransitionSpec = "meta-account-transition-execution.spec.ts";
 
+// Playwright assigns whole project and spec groups in order. Start with tablet
+// so the weighted owner shards run it alongside desktop, apart from mobile.
+const weightedOwnerShards = role === "tenant_owner" && Boolean(process.env.PWTEST_SHARD_WEIGHTS);
+const tabletProject = {
+  name: "tablet-820",
+  // Cover shell and inbox layouts, the audit table, group drawer, and Arabic RTL.
+  grep: /(?:^|\s)@tablet(?:\s|$)/u,
+  use: {
+    browserName: "chromium" as const,
+    deviceScaleFactor: 1,
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 820, height: 1_180 },
+  },
+};
+
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: platformUrl ? ["meta-cost-operator.spec.ts", "meta-transition-operator.spec.ts", "meta-deletion-operator.spec.ts", "platform-operations.spec.ts", "platform-worker-conflict.spec.ts"] : language === "ar" ? ["arabic.spec.ts", "public-site.spec.ts", "meta-billing-diagnostic.spec.ts", "meta-account-policy.spec.ts", "meta-account-transition.spec.ts", "meta-managed-policy.spec.ts", "meta-cost.spec.ts", "meta-cost-statements.spec.ts", "meta-account-transition-execution.spec.ts", "meta-transition-operator.spec.ts"] : ["application.spec.ts", "public-site.spec.ts", "meta-billing-diagnostic.spec.ts", "meta-account-policy.spec.ts", "meta-account-transition.spec.ts", "meta-managed-policy.spec.ts", "meta-cost.spec.ts", "meta-cost-statements.spec.ts", "meta-account-transition-execution.spec.ts", "meta-transition-operator.spec.ts"],
@@ -90,18 +106,7 @@ export default defineConfig({
       : "retain-on-failure",
   },
   projects: [
-    // Owner shard weights in CI depend on this project order.
-    {
-      name: "mobile-390",
-      grepInvert: /(?:^|\s)@(?:tablet|desktop)-only(?:\s|$)/u,
-      use: {
-        browserName: "chromium" as const,
-        deviceScaleFactor: 1,
-        hasTouch: true,
-        isMobile: true,
-        viewport: { width: 390, height: 844 },
-      },
-    },
+    ...(weightedOwnerShards ? [tabletProject] : []),
     {
       name: "desktop",
       testIgnore: ownerPart === "desktop" ? desktopTransitionSpec : undefined,
@@ -113,17 +118,17 @@ export default defineConfig({
       },
     },
     {
-      name: "tablet-820",
-      // Cover shell and inbox layouts, the audit table, group drawer, and Arabic RTL.
-      grep: /(?:^|\s)@tablet(?:\s|$)/u,
+      name: "mobile-390",
+      grepInvert: /(?:^|\s)@(?:tablet|desktop)-only(?:\s|$)/u,
       use: {
         browserName: "chromium" as const,
         deviceScaleFactor: 1,
         hasTouch: true,
         isMobile: true,
-        viewport: { width: 820, height: 1_180 },
+        viewport: { width: 390, height: 844 },
       },
     },
+    ...(weightedOwnerShards ? [] : [tabletProject]),
   ].filter(project => ownerPart !== "desktop" || project.name === "desktop"),
   webServer: platformUrl ? undefined : {
     command: `"${process.execPath}" --import ./tests/e2e/team-socket-diagnostics.mjs node_modules/vinext/dist/cli.js start -p ${port} -H localhost`,
