@@ -19,12 +19,12 @@ import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mj
 import { assertSignedDataServices } from "./support/signed-data-services.fixture.mjs";
 import { assertSignedRoutingAndAttribution } from "./support/signed-routing-attribution.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
-import { assertSignedMailboxPaging } from "./support/slice-six-mailbox.fixture.mjs";
+import { assertSignedMailboxPaging, assertSignedMailboxTablet } from "./support/slice-six-mailbox.fixture.mjs";
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { getMessages } from "../lib/i18n/messages/index.ts";
-import { languageTag } from "../lib/i18n/locales.ts";
+import { languageTag, textDirection } from "../lib/i18n/locales.ts";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
@@ -1341,6 +1341,28 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
         }
         if (role === "tenant_owner") {
           await assertSignedOwnerPhone(roleTest, { browser, context, identity, origin, read, write, defaults });
+          for (const locale of ["en", "ar"]) {
+            await roleTest.test(
+              `${locale} 820px: signed owner saves settings and mailbox and rejects stale writes`,
+              () =>
+                withSignedTablet(
+                  { browser, context, origin, locale },
+                  async (page, copy) => {
+                    await assertSignedTabletSettings(page, copy, {
+                      origin,
+                      defaults,
+                      read,
+                      write,
+                    });
+                    await assertSignedMailboxTablet(page, copy, {
+                      identity,
+                      origin,
+                      headers,
+                    });
+                  },
+                ),
+            );
+          }
           return;
         }
 
@@ -1388,6 +1410,38 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
                 await phone.close();
               }
             });
+          }
+          for (const locale of ["en", "ar"]) {
+            await roleTest.test(
+              `${locale} 820px: auditor cannot open or read Group Inbox`,
+              () =>
+                withSignedTablet(
+                  { browser, context, origin, locale },
+                  async (page, copy) => {
+                    await page.goto(
+                      origin +
+                        "/app?view=inbox&workspace=groups&group=" +
+                        historyGroup,
+                    );
+                    await expect(page).toHaveURL(origin + "/app");
+                    const overview = await waitForTenantView(page, "overview");
+                    await expect(
+                      overview.getByRole("heading", {
+                        name: copy["tenant.title.overview"],
+                        exact: true,
+                      }),
+                    ).toBeVisible();
+                    const response = await page.request.post(origin + inbox, {
+                      headers,
+                      data: {
+                        operation: "GROUP_MESSAGES",
+                        input: { group_id: historyGroup },
+                      },
+                    });
+                    await deny(response, "GROUP_MESSAGES", "ticket:read");
+                  },
+                ),
+            );
           }
           const target = { group_id: groupId };
           const message = { ...target, message_id: randomUUID() };
@@ -1457,6 +1511,73 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             assert.equal(deniedMailbox.status(), 403);
             assert.match((await deniedMailbox.json()).error, /Customer email administration is unavailable/u);
           });
+          for (const locale of ["en", "ar"]) {
+            await roleTest.test(
+              `${locale} 820px: signed tenant administrator cannot save settings or mailboxes`,
+              () =>
+                withSignedTablet(
+                  { browser, context, origin, locale },
+                  async (page, copy) => {
+                    const before = await read(defaults);
+                    await page.goto(origin + "/app?view=settings");
+                    const settings = await waitForTenantView(page, "settings");
+                    await settings
+                      .getByRole("tab", {
+                        name: copy["tenant.settings.sections.groupHistory"],
+                        exact: true,
+                      })
+                      .click();
+                    const panel = settings.getByRole("tabpanel");
+                    await expect(
+                      panel.locator("#group-history-default-retention"),
+                    ).not.toBeEditable();
+                    await expect(
+                      panel.getByRole("button", {
+                        name: copy["tenant.settings.actions.save"],
+                        exact: true,
+                      }),
+                    ).toBeDisabled();
+                    const deniedSettings = await page.request.put(
+                      origin + defaults,
+                      {
+                        headers: {
+                          ...headers,
+                          "idempotency-key": randomUUID(),
+                        },
+                        data: {
+                          enabled: before.group_workspace_enabled,
+                          visibility: before.group_history_default_visibility,
+                          retentionDays:
+                            before.group_history_default_retention_days + 1,
+                          expectedVersion: before.version,
+                        },
+                      },
+                    );
+                    await deny(deniedSettings, defaults, "settings:write");
+                    assert.deepEqual(await read(defaults), before);
+                    const deniedMailbox = await page.request.post(
+                      origin + inbox,
+                      {
+                        headers,
+                        data: {
+                          operation: "MAILBOX_SAVE",
+                          input: {
+                            mailbox_id: "11",
+                            expected_version: "1",
+                            operation_id: randomUUID(),
+                          },
+                        },
+                      },
+                    );
+                    assert.equal(deniedMailbox.status(), 403);
+                    assert.equal(
+                      (await deniedMailbox.json()).error,
+                      "Customer email administration is unavailable",
+                    );
+                  },
+                ),
+            );
+          }
           await assertSignedGroupProvider(context, admin, meta, origin, session.csrfToken);
           await roleTest.test("signed group invite capability, read and idempotent rotation", async inviteTest => {
             const unsupported = groups + "/" + historyGroup + "/invite-link";
@@ -1574,6 +1695,91 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
       }
     });
   }
+}
+
+async function withSignedTablet({ browser, context, origin, locale }, run) {
+  const viewport = { width: 820, height: 1_180 };
+  const localized = await browser.newContext({
+    viewport,
+    locale: languageTag(locale),
+    timezoneId: "America/New_York",
+    isMobile: true,
+    hasTouch: true,
+    storageState: await context.storageState(),
+  });
+  try {
+    await localized.addCookies([
+      { name: "wasalx_locale", value: locale, url: origin },
+    ]);
+    const page = await localized.newPage();
+    await page.clock.setFixedTime(new Date("2026-11-28T23:30:00.000Z"));
+    await run(page, getMessages(locale));
+    await expect(page.locator("html")).toHaveAttribute("lang", locale);
+    await expect(page.locator("html")).toHaveAttribute(
+      "dir",
+      textDirection(locale),
+    );
+  } finally {
+    await localized.close();
+  }
+}
+
+async function assertSignedTabletSettings(
+  page,
+  copy,
+  { origin, defaults, read, write },
+) {
+  const before = await read(defaults);
+  const days = before.group_history_default_retention_days === 48 ? 49 : 48;
+  await page.goto(origin + "/app?view=settings");
+  const settings = await waitForTenantView(page, "settings");
+  const tab = settings.getByRole("tab", {
+    name: copy["tenant.settings.sections.groupHistory"],
+    exact: true,
+  });
+  await tab.click();
+  const panel = settings.getByRole("tabpanel");
+  const retention = panel.locator("#group-history-default-retention");
+  await expect(retention).toHaveValue(
+    String(before.group_history_default_retention_days),
+  );
+  await retention.fill(String(days));
+  const [accepted] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === defaults &&
+        response.request().method() === "PUT",
+    ),
+    panel
+      .getByRole("button", {
+        name: copy["tenant.settings.actions.save"],
+        exact: true,
+      })
+      .click(),
+  ]);
+  assert.equal(accepted.status(), 200);
+  const input = accepted.request().postDataJSON();
+  assert.equal(input.expectedVersion, before.version);
+  await expect(
+    panel.getByText(copy["tenant.settings.groupHistory.saved"], {
+      exact: true,
+    }),
+  ).toBeVisible();
+  const stale = await write("PUT", defaults, {
+    ...input,
+    retentionDays: days + 1,
+  });
+  assert.equal(stale.status(), 409);
+  assert.match((await stale.json()).error, /settings changed/u);
+  assert.deepEqual(await read(defaults), {
+    ...before,
+    version: before.version + 1,
+    group_history_default_retention_days: days,
+  });
+  await page.reload();
+  await waitForTenantView(page, "settings");
+  await tab.click();
+  await expect(retention).toHaveValue(String(days));
 }
 
 async function assertSignedOwnerPhone(t, { browser, context, identity, origin, read, write, defaults }) {
@@ -1803,6 +2009,57 @@ async function assertSignedGroupHistory({ admin, browser, context, identity, rol
     const granted = await inbox("GROUP_LIST", { scope: "ALL" });
     assert.equal(granted.status(), 200);
     assert.deepEqual((await granted.json()).items.map(({ id, access_scope }) => [id, access_scope]), [[groupId, "MY"]]);
+
+    if (role === "agent") {
+      for (const locale of ["en", "ar"]) {
+        await roleTest.test(
+          `${locale} 820px: agent reads assigned Group Inbox history`,
+          () =>
+            withSignedTablet(
+              { browser, context, origin, locale },
+              async (page, copy) => {
+                await page.goto(origin + "/app?view=inbox&workspace=groups");
+                const inbox = await waitForTenantView(page, "inbox");
+                const group = inbox
+                  .getByRole("button")
+                  .filter({ hasText: "Slice Six History" });
+                await expect(group).toContainText(copy["groups.scope.MY"]);
+                const [response] = await Promise.all([
+                  page.waitForResponse((result) => {
+                    if (
+                      new URL(result.url()).pathname !== "/api/inbox" ||
+                      result.request().method() !== "POST"
+                    )
+                      return false;
+                    const { operation, input } = result
+                      .request()
+                      .postDataJSON();
+                    return (
+                      operation === "GROUP_MESSAGES" &&
+                      input.group_id === groupId
+                    );
+                  }),
+                  group.click(),
+                ]);
+                assert.equal(response.status(), 200);
+                const { items, next_cursor } = await response.json();
+                assert.equal(items.length, 50);
+                assert.equal(items[0].message_text, "Slice Six message 201");
+                assert.equal(next_cursor, items.at(-1).id);
+                const history = inbox.getByRole("region", {
+                  name: copy["groups.history"],
+                  exact: true,
+                });
+                const messages = history.getByRole("listitem");
+                await expect(messages).toHaveCount(50);
+                await expect(messages.last()).toContainText(
+                  items[0].message_text,
+                );
+              },
+            ),
+        );
+      }
+    }
 
     const texts = [];
     let before;
@@ -2396,6 +2653,8 @@ class IdentityServer {
       try {
         return json(response, 200, await this.workspace(message));
       } catch (error) {
+        if (message.operation === "MAILBOX_SAVE" && error.status === 409)
+          return json(response, 409, { code: "CONFLICT" });
         if (error.getStatus?.() !== 404) throw error;
         return json(response, 403, { code: "GROUP_ACCESS_DENIED", group_id: message.input.group_id });
       }

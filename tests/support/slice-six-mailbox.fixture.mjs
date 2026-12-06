@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { languageTag, textDirection } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 
 export async function assertSignedMailboxPaging(
@@ -87,6 +89,100 @@ export async function assertSignedMailboxPaging(
         },
       );
     }
+  } finally {
+    identity.workspace = previousWorkspace;
+  }
+}
+
+export async function assertSignedMailboxTablet(
+  page,
+  copy,
+  { identity, origin, headers },
+) {
+  const fixture = adminFixture();
+  const [mailbox] = fixture.mailboxes;
+  const initialVersion = mailbox.version;
+  const name = "Synthetic tablet mailbox";
+  const previousWorkspace = identity.workspace;
+  identity.workspace = ({ operation, input }) => {
+    if (
+      operation === "MAILBOX_SAVE" &&
+      input.expected_version !== mailbox.version
+    ) {
+      throw Object.assign(new Error("Mailbox version changed"), {
+        status: 409,
+      });
+    }
+    return fixture.execute(operation, input);
+  };
+  const inbox = (operation, input) =>
+    page.request.post(origin + "/api/inbox", {
+      headers,
+      data: { operation, input },
+    });
+  const region = page.getByRole("region", {
+    name: copy["mailboxes.title"],
+    exact: true,
+  });
+  const openMailbox = async () => {
+    const settings = await waitForTenantView(page, "settings");
+    await settings
+      .getByRole("region", { name: copy["mailboxes.title"], exact: true })
+      .getByRole("button")
+      .filter({ hasText: mailbox.config.email })
+      .click();
+  };
+  const editor = region.getByRole("textbox", {
+    name: copy["mailboxes.name"],
+    exact: true,
+  });
+
+  try {
+    await page.goto(origin + "/app?view=settings");
+    await openMailbox();
+    await expect(editor).toHaveValue(mailbox.config.name);
+    await editor.fill(name);
+    const [accepted] = await Promise.all([
+      page.waitForResponse((response) => {
+        const request = response.request();
+        return (
+          new URL(response.url()).pathname === "/api/inbox" &&
+          request.method() === "POST" &&
+          request.postDataJSON()?.operation === "MAILBOX_SAVE"
+        );
+      }),
+      region
+        .getByRole("button", { name: copy["mailboxes.saveDraft"], exact: true })
+        .click(),
+    ]);
+    assert.equal(accepted.status(), 200);
+    await expect(
+      region.getByText(copy["mailboxes.saved"], { exact: true }),
+    ).toBeVisible();
+    const { input } = accepted.request().postDataJSON();
+    assert.equal(input.expected_version, initialVersion);
+    const stale = await inbox("MAILBOX_SAVE", {
+      ...input,
+      operation_id: randomUUID(),
+      config: { ...input.config, name: "Synthetic stale mailbox" },
+    });
+    assert.equal(stale.status(), 409);
+    assert.match((await stale.json()).error, /changed/u);
+    const readback = await inbox("MAILBOX_SHOW", { mailbox_id: mailbox.id });
+    assert.equal(readback.status(), 200);
+    const saved = await readback.json();
+    assert.equal(saved.config.name, name);
+    assert.equal(saved.version, String(Number(initialVersion) + 1));
+    assert.deepEqual(fixture.writes, [
+      {
+        operation: "MAILBOX_SAVE",
+        operation_id: input.operation_id,
+        mailbox_id: mailbox.id,
+      },
+    ]);
+    await page.reload();
+    await openMailbox();
+    await expect(editor).toHaveValue(name);
   } finally {
     identity.workspace = previousWorkspace;
   }
