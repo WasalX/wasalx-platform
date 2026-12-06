@@ -188,12 +188,6 @@
   .deletionActions { flex-direction: column; align-items: stretch; }
 }
 
-@media (any-pointer: coarse) {
-  .operatorCard button,.rowActions button,.textButton,.themeButton,.localeSwitcher button,.dialog header>button,.drawer header>button { min-inline-size: 44px; min-block-size: 44px; }
-  .primaryButton,.secondaryButton,.dangerButton,.navigation a,.toolbar :is(input,select),.formGrid :is(input:not([type="checkbox"],[type="radio"],[type="file"],[type="hidden"]),select),.routingFields label:has(input[type="checkbox"]),.transitionFields :is(input:not([type="checkbox"]),select),.transitionFields .transitionCheck,.transitionSelect select { min-block-size: 44px; }
-  .navigation a { display: flex; align-items: center; }
-}
-
 .routingFields { display: grid; grid-column: 1/-1; gap: var(--wx-space-3); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .routingFields fieldset { display: grid; gap: var(--wx-space-2); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .routingFields legend { padding: 0 0 var(--wx-space-2); font-weight: var(--wx-weight-semibold); }
@@ -228,6 +222,12 @@
 
 /* Only the Latin wordmark keeps Geist; the WX mark follows the locale sans stack. */
 .brand > span:not(.operatorMark) { font-family: var(--font-geist-sans), sans-serif; }
+
+@media (any-pointer: coarse) {
+  .operatorCard button,.rowActions button,.textButton,.themeButton,.localeSwitcher button,.dialog header>button,.drawer header>button { min-inline-size: 44px; min-block-size: 44px; }
+  .primaryButton,.secondaryButton,.dangerButton,.navigation a,.toolbar :is(input,select),.formGrid :is(input:not([type="checkbox"],[type="radio"],[type="file"],[type="hidden"]),select),.routingFields label:has(input[type="checkbox"]),.transitionFields :is(input:not([type="checkbox"]),select),.transitionFields .transitionCheck,.transitionSelect select { min-block-size: 44px; }
+  .navigation a { display: flex; align-items: center; }
+}
 
 @media (forced-colors: active) {
   .navigation a[aria-current="page"] { forced-color-adjust: none; border: 1px solid Highlight; background: Highlight; color: HighlightText; }

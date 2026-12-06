@@ -323,8 +323,10 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
     /\.textButton \{ display: inline-flex; align-items: center; justify-content: center; padding-inline: var\(--wx-space-1\); \}/u,
   );
   assert.doesNotMatch(css, /@media \(pointer: coarse\)/u);
-  const coarseBlock = css.match(/@media \(any-pointer: coarse\) \{([\s\S]*?)\n\}/u)?.[1] ?? "";
-  assert.ok(coarseBlock, "PlatformConsole.module.css defines an @media (any-pointer: coarse) block");
+  const coarseMatches = [...css.matchAll(/@media \(any-pointer: coarse\) \{([\s\S]*?)\n\}/gu)];
+  const mainCoarseMatch = coarseMatches.find((match) => match[1].includes("min-block-size: 44px;"));
+  assert.ok(mainCoarseMatch, "PlatformConsole.module.css defines a 44 px @media (any-pointer: coarse) block");
+  const coarseBlock = mainCoarseMatch[1];
   assert.match(
     coarseBlock,
     /\.operatorCard button,\.rowActions button,\.textButton,\.themeButton,\.localeSwitcher button,\.dialog header>button,\.drawer header>button \{ min-inline-size: 44px; min-block-size: 44px; \}/u,
@@ -333,14 +335,31 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
     ".primaryButton",
     ".secondaryButton",
     ".dangerButton",
+    ".navigation a",
     ".toolbar :is(input,select)",
     '.formGrid :is(input:not([type="checkbox"],[type="radio"],[type="file"],[type="hidden"]),select)',
+    '.routingFields label:has(input[type="checkbox"])',
     '.transitionFields :is(input:not([type="checkbox"]),select)',
+    ".transitionFields .transitionCheck",
     ".transitionSelect select",
   ]) {
     assert.ok(coarseBlock.includes(selector), `PlatformConsole coarse-pointer rule includes ${selector}`);
   }
   assert.match(coarseBlock, /min-block-size: 44px;/u);
+  const routingCheckboxBaseIndex = css.lastIndexOf(
+    '.routingFields label:has(input[type="checkbox"]) { flex-direction: row; align-items: center; min-block-size: var(--wx-control-height); }',
+  );
+  assert.ok(routingCheckboxBaseIndex >= 0, "PlatformConsole defines the base routing checkbox label height rule");
+  assert.ok(
+    mainCoarseMatch.index > routingCheckboxBaseIndex,
+    "PlatformConsole coarse-pointer 44 px block follows base routing checkbox label rule so it is not overwritten",
+  );
+  const deletionBaseIndex = css.lastIndexOf('.deletionForm :is(input:not([type="file"]), select)');
+  assert.ok(deletionBaseIndex >= 0, "PlatformConsole defines base deletionForm control rules");
+  assert.ok(
+    mainCoarseMatch.index > deletionBaseIndex,
+    "PlatformConsole coarse-pointer 44 px block follows all form base rules",
+  );
 
   // MetaDeletionReview wraps form actions in styles.deletionActions and styles feedback/empty/pagination states.
   assert.match(
