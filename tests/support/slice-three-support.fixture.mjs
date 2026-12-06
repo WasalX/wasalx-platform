@@ -117,7 +117,7 @@ export async function assertSignedSupportJourneys(
               reason,
             });
 
-            const item = page.locator("article").filter({ hasText: reason });
+            const item = page.getByRole("article").filter({ hasText: reason });
             await item
               .getByRole("button", {
                 name: copy("platform.support.inspectLabel", {

@@ -122,7 +122,7 @@ test("operator records three explicit local reviews and independently selected m
       const toggleTheme = page.getByRole("button", { name: t(`platform.theme.${themeLabel}`), exact: true });
       if (await toggleTheme.count()) await toggleTheme.click();
       await x.open(false);
-      await expect(page.locator(`.theme-${theme} dialog[open]`)).toBeVisible();
+      await expect(dialog.and(page.locator(`.theme-${theme} dialog[open]`))).toBeVisible();
       await prepare(page, "PREREQUISITES");
       await expect(arrangement).toHaveValue("");
       await expect(arrangement).toHaveJSProperty("required", true);

@@ -17,7 +17,16 @@ import { assertSignedUsageCsv } from "./support/signed-meta-usage-csv.mjs";
 import { assertSignedTransitionPaging } from "./support/signed-transition-paging.fixture.mjs";
 import { ConnectionOperationProcessor } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-processor.js";
 import { ConnectionOperationRepository } from "../services/connector-worker/dist/services/connector-worker/src/connection-operation-repository.js";
-import { expiredInvitationToken, invitationToken, sha256, storedSession, tenantId, withSignedPlatformFixture, withTenantTransaction } from "./support/signed-platform-fixture.mjs";
+import {
+  expiredInvitationToken,
+  invitationToken,
+  platformTenantNavigation,
+  sha256,
+  storedSession,
+  tenantId,
+  withSignedPlatformFixture,
+  withTenantTransaction,
+} from "./support/signed-platform-fixture.mjs";
 
 test("platform and invitation journeys cross signed OIDC, portal, API, Redis, and PostgreSQL", { timeout: 300_000 }, async (t) => {
   await withSignedPlatformFixture(async ({ resources, portalOrigin, signIn, connectorWorkerUrl, freePort, nativeTenantRuntime }) => {
@@ -675,7 +684,7 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
       });
     }, { times: 1 }));
 
-    const tenantNavigation = page.locator('nav a[href="#tenants"]');
+    const tenantNavigation = platformTenantNavigation(page);
     await waitForStep("the tenants hash to change", page.evaluate(() => { window.location.hash = "tenants"; }));
     await expect(tenantNavigation).toHaveAttribute("aria-current", "page");
     await waitForStep("the first focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
