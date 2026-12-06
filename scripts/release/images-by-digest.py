@@ -1,21 +1,25 @@
 """Public-source image builds and inspected, signed digest receipts (linux/amd64)."""
 
 import argparse
-import hashlib
-import json
-import io
 from fnmatch import fnmatchcase
+import hashlib
+import io
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+from time import monotonic, sleep
+import tomllib
 import urllib.request
+import zipfile
 
-from image_registry_retry import last_diagnostic, registry_output
+from image_registry_retry import TRANSIENT, last_diagnostic, registry_output
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,9 +28,16 @@ SOURCE = "https://github.com/" + REPOSITORY
 MAIN_PUBLISHER = SOURCE + "/.github/workflows/branch-image.yml@refs/heads/main"
 CATALOG_PATH = "scripts/release/product-images.json"
 CI_WORKFLOW = ".github/workflows/ci.yml"
+BUILDKIT_CONFIG = ".github/buildkit.toml"
 PR_BASE = "HEAD^1"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SHA = re.compile(r"[0-9a-f]{40}")
+RECEIPT_MAX_BYTES = 1024 * 1024
+# Leave time for process cleanup and error reporting under the workflow's one-minute cap.
+RECEIPT_DOWNLOAD_SECONDS = 55
+RECEIPT_REQUEST_SECONDS = 10
+RECEIPT_RETRY_DELAYS = (0.5, 1)
+GH_HTTP_ERROR = re.compile(r"^gh: (?:[^\n]* \()?HTTP ([45][0-9]{2})\)?$", re.MULTILINE)
 ADDON_STAGED = (
     "zammad-package/",
     "build/zammad/",
@@ -37,6 +48,7 @@ RERUN_ALL = {
     "scripts/release/images-by-digest.py",  # Selects, builds, and inspects images.
     "scripts/release/image_registry_retry.py",  # Shared by image builds and publishing.
     CI_WORKFLOW,  # Configures the PR image build jobs and their inputs.
+    BUILDKIT_CONFIG,
     ".github/actions/ci-buildx/action.yml",
     "scripts/release/prepare-buildx-cache.sh",
     "scripts/release/fetch-verified-asset.sh",
@@ -663,6 +675,39 @@ def inspect_layers(
     return count
 
 
+def inspect_base(reference, directory):
+    registry = reference.split("/", 1)[0]
+    with (ROOT / BUILDKIT_CONFIG).open("rb") as config:
+        mirrored_registries = tomllib.load(config)["registry"]
+    if mirrored_registries.get(registry, {}).get("mirrors"):
+        # Use the same resolver for the inspection baseline as for the build.
+        base_tag = "wasalx/inspection-base:" + reference.rsplit("@sha256:", 1)[1]
+        with tempfile.TemporaryDirectory(dir=directory) as context:
+            (Path(context) / "Dockerfile").write_text(
+                f"FROM {reference}\n", encoding="utf-8"
+            )
+            registry_output(
+                "docker",
+                "buildx",
+                "build",
+                "--progress=plain",
+                "--platform",
+                "linux/amd64",
+                "--load",
+                "--provenance=false",
+                "--sbom=false",
+                "--tag",
+                base_tag,
+                context,
+                capture_stdout=False,
+                stream_stderr=True,
+            )
+        reference = base_tag
+    else:
+        pull(reference)
+    return json.loads(run("docker", "image", "inspect", reference))[0]
+
+
 def inspect_image(reference, row, commit, tree, directory, licenses=None):
     text = (ROOT / row["dockerfile"]).read_text()
     if row["image"] in PUBLIC_KEYS:
@@ -682,8 +727,7 @@ def inspect_image(reference, row, commit, tree, directory, licenses=None):
     base_ref, labels, environment = metadata_contract(text, commit, tree)
     base = {"Config": {}, "RootFS": {"Layers": []}}
     if base_ref != "scratch":
-        pull(base_ref)
-        base = json.loads(run("docker", "image", "inspect", base_ref))[0]
+        base = inspect_base(base_ref, directory)
     inspected = json.loads(run("docker", "image", "inspect", reference))[0]
     validate_metadata(inspected["Config"], base["Config"], labels, environment)
     history = run(
@@ -1176,6 +1220,149 @@ def publish(receipt_path):
     write(receipt_path, receipt)
 
 
+def receipt_api_output(args, *, subject, deadline):
+    deadline_error = f"Receipt download deadline exhausted while fetching {subject}"
+    for attempt, delay in enumerate((*RECEIPT_RETRY_DELAYS, None), start=1):
+        remaining = deadline - monotonic()
+        require(remaining > 0, deadline_error)
+        try:
+            output = subprocess.check_output(
+                ["gh", "api", *args],
+                stderr=subprocess.PIPE,
+                timeout=min(RECEIPT_REQUEST_SECONDS, remaining),
+            )
+        except subprocess.TimeoutExpired:
+            reason, transient = "request timed out", True
+        except subprocess.CalledProcessError as error:
+            # GitHub CLI diagnostics can contain signed storage URLs. Only report a safe reason.
+            diagnostic = (error.stderr or b"").decode("utf-8", errors="replace")
+            status_match = GH_HTTP_ERROR.search(diagnostic)
+            if status_match:
+                status = int(status_match[1])
+                reason = f"HTTP {status}"
+                transient = status in (408, 429) or status >= 500
+            else:
+                last_line = last_diagnostic(error.stderr)
+                reason = "GitHub CLI request failed"
+                transient = bool(TRANSIENT.search(last_line)) or last_line.endswith(
+                    (": EOF", "unexpected EOF")
+                )
+            transient = transient and error.returncode > 0
+        except OSError:
+            raise ValueError(
+                f"Download failed for {subject}: could not start GitHub CLI"
+            ) from None
+        else:
+            require(monotonic() < deadline, deadline_error)
+            return output
+
+        require(monotonic() < deadline, deadline_error)
+        if not transient or delay is None:
+            raise ValueError(
+                f"Download failed for {subject} after {attempt} attempt(s): {reason}"
+            )
+        require(monotonic() + delay < deadline, deadline_error)
+        print(
+            f"Download attempt {attempt} for {subject} failed ({reason}). Retrying in {delay}s.",
+            file=sys.stderr,
+        )
+        sleep(delay)
+
+
+def download_published_receipts(records, run_id):
+    require(re.fullmatch(r"[1-9][0-9]*", run_id), "Invalid GitHub workflow run ID")
+    deadline = monotonic() + RECEIPT_DOWNLOAD_SECONDS
+    prefix = "image-published-"
+    expected = {prefix + row["image"]: row["image"] + ".json" for row in catalog()}
+    api = f"repos/{REPOSITORY}/actions"
+    pages = json.loads(
+        receipt_api_output(
+            ["--paginate", "--slurp", f"{api}/runs/{run_id}/artifacts?per_page=100"],
+            subject=f"artifact list for workflow run {run_id}",
+            deadline=deadline,
+        )
+    )
+    artifacts = [
+        artifact
+        for page in pages
+        for artifact in page["artifacts"]
+        if artifact["name"].startswith(prefix)
+    ]
+    require(
+        len(artifacts) == len(expected)
+        and {artifact["name"] for artifact in artifacts} == expected.keys(),
+        f"Expected exactly one receipt per catalog image in workflow run {run_id}",
+    )
+
+    destination = Path(records)
+    require(
+        not destination.exists() and not destination.is_symlink(),
+        f"Receipt directory already exists: {destination}",
+    )
+    with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+        staged = Path(directory) / "records"
+        staged.mkdir()
+        for artifact in artifacts:
+            name, artifact_id = artifact["name"], artifact["id"]
+            digest = artifact.get("digest")
+            require(
+                artifact.get("expired") is False
+                and type(artifact_id) is int
+                and artifact_id > 0
+                and isinstance(digest, str)
+                and DIGEST.fullmatch(digest),
+                f"Unavailable or invalid metadata for receipt {name}",
+            )
+            size = artifact.get("size_in_bytes")
+            require(
+                type(size) is int and 0 < size <= RECEIPT_MAX_BYTES,
+                f"Invalid archive size metadata for receipt {name}",
+            )
+            archive = receipt_api_output(
+                [f"{api}/artifacts/{artifact_id}/zip"],
+                subject=f"receipt {name} (artifact {artifact_id})",
+                deadline=deadline,
+            )
+            require(
+                len(archive) <= RECEIPT_MAX_BYTES, f"Archive too large for receipt {name}"
+            )
+            require(
+                sha256(archive) == digest, f"Archive digest mismatch for receipt {name}"
+            )
+            member = expected[name]
+            with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+                require(
+                    bundle.namelist() == [member],
+                    f"Unexpected archive members for receipt {name}",
+                )
+                info = bundle.getinfo(member)
+                require(
+                    stat.S_IFMT(info.external_attr >> 16) in (0, stat.S_IFREG)
+                    and not (info.external_attr & 0x10),  # DOS directory flag
+                    f"Non-regular archive member for receipt {name}",
+                )
+                # The artifact uploader uses deflate or stored entries. Other codecs
+                # can inflate beyond the requested read size inside ZipExtFile.
+                require(
+                    info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED),
+                    f"Unsupported archive compression for receipt {name}",
+                )
+                size_error = f"Decompressed member too large for receipt {name}"
+                require(info.file_size <= RECEIPT_MAX_BYTES, size_error)
+                with bundle.open(info) as stream:
+                    contents = stream.read(RECEIPT_MAX_BYTES + 1)
+                require(len(contents) <= RECEIPT_MAX_BYTES, size_error)
+                (staged / member).write_bytes(contents)
+        require(
+            monotonic() < deadline,
+            f"Receipt download deadline exhausted in workflow run {run_id}",
+        )
+        staged.rename(destination)
+    print(
+        f"Downloaded and verified {len(artifacts)} image receipts from workflow run {run_id}"
+    )
+
+
 def assemble(records, *, rows=None):
     rows = catalog() if rows is None else rows
     expected = {row["image"] for row in rows}
@@ -1277,6 +1464,7 @@ if __name__ == "__main__":
             "build",
             "pending",
             "publish",
+            "download-receipts",
             "assemble",
             "verify-publication",
             "loaded-config",
@@ -1313,6 +1501,13 @@ if __name__ == "__main__":
         verify_publication(args.manifest)
     elif args.command == "pending":
         pending(args.image, args.output)
+    elif args.command == "download-receipts":
+        try:
+            download_published_receipts(
+                args.records, os.environ.get("GITHUB_RUN_ID", "")
+            )
+        except (ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
+            sys.exit(str(error))
     else:
         write(
             args.output,

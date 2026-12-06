@@ -166,7 +166,9 @@ class ContainerInstallerTest(unittest.TestCase):
             },
         )
 
-    def make_candidate(self, run, previous, *, pending=False, destructive=False):
+    def make_candidate(
+        self, run, previous, *, pending=False, destructive=False, migration_env=None
+    ):
         work = self.state / f"work-{run}"
         work.mkdir(mode=0o700)
         source = work / "source"
@@ -284,6 +286,8 @@ class ContainerInstallerTest(unittest.TestCase):
         }
         for name, product in products.items():
             services[name]["image"] = images[product]["pullReference"]
+        if migration_env is not None:
+            services["migrate"]["environment"] = migration_env
         services["control-api"]["depends_on"] = {
             "migrate": {"condition": "service_completed_successfully"}
         }
@@ -374,6 +378,24 @@ class ContainerInstallerTest(unittest.TestCase):
         )
         work, _ = self.make_candidate(1, "a" * 40)
         self.expect("prepare", work, "PREPARED")
+
+    def test_prepare_serializes_migration_environment_list_overrides(self):
+        work, _ = self.make_candidate(
+            1,
+            "a" * 40,
+            migration_env=["KEPT=example", "WASALX_DEV_MIGRATION_ATTEMPT"],
+        )
+        self.expect("prepare", work, "PREPARED")
+        publication = json.loads((work / "dev-compose.json").read_bytes())
+        prepared = json.loads((work / "compose.prepared.json").read_bytes())
+        self.assertEqual(
+            prepared["services"]["migrate"]["environment"],
+            [
+                "KEPT=example",
+                f"WASALX_DEV_MIGRATION_ATTEMPT={work.name}",
+                f"WASALX_DEV_MIGRATION_DIGEST={publication['migrationDigest']}",
+            ],
+        )
 
     def test_install_pin_health_and_keep_two_snapshots(self):
         work = self.fixtures()

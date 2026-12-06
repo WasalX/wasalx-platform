@@ -2,6 +2,7 @@ import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import {expect,test,type Route,type Download} from '@playwright/test';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
+import { waitForTenantView } from "./tenant-view-ready";
 
 const role=process.env.WASALX_E2E_ROLE??'tenant_owner',locale=process.env.WASALX_E2E_LOCALE??'en';
 const messages:Readonly<Record<string,string>>=locale==='ar'?arabicTenantMessages:englishTenantMessages,t=(key:string)=>messages[key]!;
@@ -35,10 +36,11 @@ test('published statement history preserves exact amounts, unknown quantity and 
   }
   return route.fulfill({json:{complete:true,selectedCount:0,selectedSha256:'b'.repeat(64),accountId:url.searchParams.get('accountId'),from:statement.periodFrom,to:statement.periodTo,rows:[],totals:[],coverage:[]}});
  });
- await page.goto('/app?view=connections');await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
- const summary=page.locator('summary').filter({hasText:t('cost.title')});
+ await page.goto('/app?view=connections');
+ const workspace = await waitForTenantView(page, "connections");
+ const summary = workspace.locator("summary").filter({ hasText: t("cost.title") });
  if(!['tenant_owner','tenant_admin','auditor'].includes(role)){await expect(summary).toHaveCount(0);expect(statementReads).toBe(0);expect(errors).toEqual([]);return;}
- const disclosure=page.locator('details').filter({has:summary});
+ const disclosure = summary.locator("..");
  // Keep the lazy panel pending while the operator uses the disclosure.
  await expect.poll(()=>Boolean(usageModule)).toBe(true);
  await expect(summary).toBeVisible();await summary.focus();await expect(summary).toBeFocused();
@@ -47,11 +49,11 @@ test('published statement history preserves exact amounts, unknown quantity and 
  await usageModule!.continue();
  const accounts=disclosure.getByRole('combobox',{name:t('cost.account'),exact:true});
  await expect(accounts).toBeVisible();await expect(summary).toBeFocused();await accounts.selectOption(accountA);
- const panel=page.getByRole('region',{name:t('cost.statement.title'),exact:true});
+ const panel=disclosure.getByRole('region',{name:t('cost.statement.title'),exact:true});
  await expect.poll(()=>Boolean(initial)).toBe(true);await expect(panel.getByRole('status')).toContainText(t('cost.loading'));expect(errors).toEqual([]);
  await initial!.fulfill({json:[]});await expect(panel.getByText(t('cost.statement.empty'),{exact:true})).toBeVisible();
- await page.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(accountB);await expect(panel.getByText(t('cost.statement.empty'),{exact:true})).toBeVisible();
- await page.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(accountA);await expect(panel.getByText('USD '+statement.amount,{exact:true})).toBeVisible();
+ await accounts.selectOption(accountB);await expect(panel.getByText(t('cost.statement.empty'),{exact:true})).toBeVisible();
+ await accounts.selectOption(accountA);await expect(panel.getByText('USD '+statement.amount,{exact:true})).toBeVisible();
  await pressWhenReady(panel.getByRole('button',{name:t('cost.statement.details'),exact:true}), 'Enter');
  const detail=panel.getByRole('region',{name:t('cost.statement.details'),exact:true});
  await expect(detail.getByText(t('cost.statement.quantityUnknown'),{exact:false})).toBeVisible();
@@ -74,7 +76,8 @@ test('published statement history preserves exact amounts, unknown quantity and 
   }
   await testInfo.attach(`statement-table-keyboard-${key}-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:"image/png"});
  }
- expect((await (await axeOnReady(page, "details[open]")).analyze()).violations).toEqual([]);
+ await expect(disclosure).toHaveJSProperty("open", true);
+ expect((await (await axeOnReady(page, "#main-content details[open]")).analyze()).violations).toEqual([]);
  const downloaded=page.waitForEvent('download');await panel.getByRole('button',{name:t('cost.statement.export'),exact:true}).click();
  const file=await downloaded;expect(file.suggestedFilename()).toBe('wasalx-cost-statements.csv');expect(await downloadText(file)).toBe(csv);
  await detail.scrollIntoViewIfNeeded();await testInfo.attach(`statement-breakdown-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:'image/png'});
@@ -82,13 +85,15 @@ test('published statement history preserves exact amounts, unknown quantity and 
  // A late detail cannot restore a closed/superseded account selection.
  delayDetail=true;await panel.getByRole('button',{name:t('cost.statement.details'),exact:true}).click();await expect.poll(()=>Boolean(detailRoute)).toBe(true);
  await detail.getByRole('button',{name:t('cost.statement.closeDetails'),exact:true}).click();
- holdOld=true;await page.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(accountB);await expect.poll(()=>Boolean(oldRoute)).toBe(true);
+ holdOld=true;await accounts.selectOption(accountB);await expect.poll(()=>Boolean(oldRoute)).toBe(true);
  await expect(panel.getByText('USD '+statement.amount,{exact:true})).toHaveCount(0);await expect(panel.getByRole('button',{name:t('cost.statement.export'),exact:true})).toBeDisabled();
  await detailRoute!.fulfill({json:{id,statement:{...publication,estimatedAmount:'999.000000000001'}}});await expect(panel.getByText('USD 999.000000000001',{exact:true})).toHaveCount(0);
- await page.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(accountA);await expect(panel.getByText('USD '+statement.amount,{exact:true})).toBeVisible();
+ await accounts.selectOption(accountA);await expect(panel.getByText('USD '+statement.amount,{exact:true})).toBeVisible();
  await oldRoute!.fulfill({json:[]});await expect(panel.getByText('USD '+statement.amount,{exact:true})).toBeVisible();
  delayDetail=false;
- await page.getByLabel(t('cost.from'),{exact:true}).fill('2026-09-01T00:00');await expect(panel.getByRole('region',{name:t('cost.statement.details'),exact:true})).toHaveCount(0);
- expect(errors).toEqual([]);expect((await (await axeOnReady(page, 'details[open]')).analyze()).violations).toEqual([]);
+ await disclosure.getByLabel(t('cost.from'),{exact:true}).fill('2026-09-01T00:00');await expect(panel.getByRole('region',{name:t('cost.statement.details'),exact:true})).toHaveCount(0);
+ expect(errors).toEqual([]);
+ await expect(disclosure).toHaveJSProperty("open", true);
+ expect((await (await axeOnReady(page, "#main-content details[open]")).analyze()).violations).toEqual([]);
  await testInfo.attach(`statement-history-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:'image/png'});
 });

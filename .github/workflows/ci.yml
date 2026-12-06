@@ -184,7 +184,7 @@ jobs:
           fi
           needed=true
           if [[ -n "$BASE" ]] && git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
-            compose.full.yaml .dockerignore infra/docker/Dockerfile.zammad infra/docker/full/zammad/ \
+            compose.yaml compose.full.yaml .dockerignore infra/docker/Dockerfile.zammad infra/docker/full/zammad/ \
             public/fonts/ \
             zammad-addon.json zammad-package/ build/zammad/ release/installer-images.json \
             ':(glob)scripts/*zammad*' ':(glob)scripts/contracts/*mailbox*' scripts/contracts/meta-simulation-server.mjs \
@@ -194,6 +194,7 @@ jobs:
             tests/fixtures/native-compat-cleanup.mjs tests/fixtures/zammad-ticket-template-fixture.mjs \
             tests/helpers/browser-readiness.mjs \
             tests/helpers/meta-simulation-fixture.mjs tests/helpers/operator-input-fixtures.mjs \
+            tests/support/ci-fixture-image.mjs \
             services/control-api/ services/connector-worker/ packages/ lib/domain.ts lib/literal-matcher.ts \
             scripts/build-services.mjs tsconfig.json ':(glob)services/*/tsconfig*.json' .gitattributes \
             tests/outbound-media.test.mjs tests/simulation-portal-reply-browser.test.mjs \
@@ -203,6 +204,7 @@ jobs:
             .github/actions/ci-pnpm/ .github/actions/ci-buildx/ .github/actions/ci-chromium/ \
             .github/actions/zammad-compat-image/ .github/workflows/zammad-compatibility.yml \
             scripts/release/prepare-buildx-cache.sh scripts/release/fetch-verified-asset.sh \
+            scripts/release/installer-mirror-images.py scripts/release/image_registry_retry.py \
             "${workflow_paths[@]}"; then
             needed=false
           fi
@@ -1004,6 +1006,7 @@ jobs:
       (github.event_name != 'pull_request' || needs.changes.result != 'success' ||
       needs.changes.outputs.integration != 'false') }}
     name: Portal integration (${{ matrix.suite }})
+    permissions: {contents: read, packages: read}
     env: *ci-chromium-env
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-portal-browser' || format('non-pr-portal-integration-{0}-{1}', github.run_id, strategy.job-index) }}
@@ -1055,16 +1058,19 @@ jobs:
         name: Restore portal build
         run: tar -xzf portal-browser.tar.gz
       - *install-ci-chromium
-      - name: Prepare browser fixtures
-        env:
-          POSTGRES_IMAGE: postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
+      - &fixture-registry-login
+        name: Log in to the fixture registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - &portal-fixture-images
+        name: Prepare browser fixtures
         run: |
-          docker pull "$POSTGRES_IMAGE"
-          for attempt in 1 2 3; do
-            if docker pull redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483; then break; fi
-            test "$attempt" != 3
-            sleep "$attempt"
-          done
+          postgres=$(python3 -B scripts/release/installer-mirror-images.py fixture portal-postgres --pull)
+          redis=$(python3 -B scripts/release/installer-mirror-images.py fixture portal-redis --pull)
+          printf 'WASALX_CI_POSTGRES_IMAGE=%s\nWASALX_CI_REDIS_IMAGE=%s\n' "$postgres" "$redis" >> "$GITHUB_ENV"
       - name: Test signed tenant sessions
         if: matrix.suite == 'tenant'
         env: &portal-test-ports
@@ -1222,6 +1228,7 @@ jobs:
       (github.event_name != 'pull_request' || needs.changes.result != 'success' ||
       needs.changes.outputs.application-e2e != 'false') }}
     name: Platform Operator E2E (${{ matrix.locale }})
+    permissions: {contents: read, packages: read}
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-platform-operator-e2e' || format('non-pr-platform-operator-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
@@ -1242,6 +1249,8 @@ jobs:
       - *retry-download-portal-browser
       - *extract-portal-browser
       - *install-ci-chromium
+      - *fixture-registry-login
+      - *portal-fixture-images
       - name: Run registered Playwright cases with a seeded signed-in operator
         id: operator-cases
         env:
@@ -1291,11 +1300,18 @@ jobs:
       - *integration-node
       - *integration-pnpm
       - *install-ci-chromium
+      - uses: ./.github/actions/ci-buildx
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.26.3
+          buildkitd-config: .github/buildkit.toml
+          cache-binary: false
+          cleanup: false
       - name: Build the pinned Keycloak image and run the isolated identity cases
         env:
           KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          docker build --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
+          docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
@@ -1368,6 +1384,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
+    permissions: {contents: read, packages: read}
     steps: &image-steps
       - name: Require GitHub-hosted execution
         env:
@@ -1386,6 +1403,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: image=moby/buildkit:v0.26.3
+          buildkitd-config: .github/buildkit.toml
           cache-binary: false
           # The runner is verified as disposable before this builder is created.
           cleanup: false
@@ -1403,6 +1421,13 @@ jobs:
         run: |
           reference=$(jq -er .reference "records/$IMAGE.json")
           bash scripts/release/test-foundation-postgres.sh "$reference"
+      - name: Log in to the fixture registry
+        if: matrix.image == 'foundation-keycloak'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Verify foundation Keycloak libraries, upgrade, and restore
         if: matrix.image == 'foundation-keycloak'
         run: |
@@ -1434,6 +1459,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix: ${{ fromJSON(needs.changes.outputs.pr-image-first) }}
+    permissions: {contents: read, packages: read}
     steps: *image-steps
 
   pr-images-second:
@@ -1449,6 +1475,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix: ${{ fromJSON(needs.changes.outputs.pr-image-second) }}
+    permissions: {contents: read, packages: read}
     steps: *image-steps
 
   pr-image-results:
@@ -1538,6 +1565,7 @@ jobs:
     if: >-
       ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) && (github.event_name != 'pull_request' ||
       needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}
+    permissions: {contents: read, packages: read}
     uses: ./.github/workflows/zammad-compatibility.yml
     with:
       pr-slots: ${{ needs.changes.outputs.zammad-slots || '{"browser":0,"native":1,"source":2}' }}

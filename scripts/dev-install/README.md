@@ -117,11 +117,13 @@ removes the containers.
 
 The publication workflow renders and admits a DEV Compose model for that
 candidate. Its dev-compose.json travels with the image manifest and includes
-the bytes of former bind inputs, addressed by their checksum. The scoped
-Compose wrapper seeds those bytes in a project-owned named volume. Services
-mount only their read-only, content-addressed subpaths. Every published DEV
-service explicitly mounts any image-declared `VOLUME` target via a named
-volume or a bounded `tmpfs` mount (including `/var/lib/postgresql/data` on
+the bytes of former bind inputs, addressed by their checksum. DEV environment
+overrides retain each service's Compose mapping or list form. Admission rejects
+named properties on service lists because JSON serialization would drop them.
+The scoped Compose wrapper seeds those bytes in a project-owned named volume.
+Services mount only their read-only, content-addressed subpaths. Every
+published DEV service explicitly mounts any image-declared `VOLUME` target via
+a named volume or a bounded `tmpfs` mount (including `/var/lib/postgresql/data` on
 `psql`-only one-shot jobs) so Docker creates zero anonymous volumes, and
 `dev-compose.json` declares only top-level volumes mounted by active DEV
 services.

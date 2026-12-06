@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { fixtureNetwork, fixtureNetworkArgs } from "./support/ci-fixture-network.mjs";
+import { fixtureImage } from "./support/ci-fixture-image.mjs";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -28,6 +29,7 @@ import { ZammadGroupWorkspaceController } from "../services/control-api/dist/gro
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
 import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
 import { assertSignedReviewPaging } from "./support/signed-review-paging.fixture.mjs";
+import { assertSignedReviewSummary } from "./support/signed-review-summary.fixture.mjs";
 import { assertSignedWorkspaceAccessPaging } from "./support/signed-workspace-access-paging.fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -36,14 +38,14 @@ import { Client } from "pg";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const notionClientReference = "secret://fixture/notion-client";
 const dataServicesTenant = randomUUID();
-const postgresImage = "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5";
-const redisImage = "redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483";
 const tenantA = "10000000-0000-4000-8000-000000000001";
 const tenantB = "20000000-0000-4000-8000-000000000002";
 const connectionA = "11000000-0000-4000-8000-000000000001";
 const connectionB = "22000000-0000-4000-8000-000000000002";
 
 test("one OIDC subject switches between isolated tenant sessions fail closed", { timeout: 240_000 }, async (t) => {
+  const postgresImage = fixtureImage("WASALX_CI_POSTGRES_IMAGE", "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5");
+  const redisImage = fixtureImage("WASALX_CI_REDIS_IMAGE", "redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483");
   const suffix = `${process.pid}-${Date.now()}`;
   const pgName = `wasalx-mt-pg-${suffix}`;
   const redisName = `wasalx-mt-redis-${suffix}`;
@@ -229,6 +231,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
     await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
       (page, action) => waitForApplication(page, resources, action));
+    await assertSignedReviewSummary(t, resources, portalOrigin, tenantA, connectionA, "30000000-0000-4000-8000-000000000003");
     await assertSignedReviewPaging(t, resources, portalOrigin, tenantA, connectionA);
     await assertSignedWorkspaceAccessPaging(t, resources, portalOrigin, tenantB, "30000000-0000-4000-8000-000000000003");
     await assertWorkspacePaging(resources, portalOrigin);

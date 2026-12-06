@@ -17,13 +17,13 @@ import {
   verifySignIn,
   verifyStack,
 } from "./container-stack.mjs";
-import { admitted, compose, model } from "./test-compose-model.mjs";
+import { admitted, compose, environmentMap, model } from "./test-compose-model.mjs";
 
 test("the full DEV Compose model meets the receiving sandbox rules", () => {
-  const result = admitted();
+  const result = JSON.parse(JSON.stringify(admitted()));
   assert.equal(result.products.migrate, result.products["control-api"]);
   assert.equal(
-    result.model.services["keycloak-bootstrap"].environment
+    environmentMap(result.model.services["keycloak-bootstrap"].environment)
       .WASALX_KEYCLOAK_BOOTSTRAP_MODE,
     "preserve-existing",
   );
@@ -80,6 +80,14 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
   assert.throws(
     () => assertSandbox(unmountedVolume),
     /unmounted top-level volume/u,
+  );
+  const unsafeEnvironment = structuredClone(result.model);
+  const environment = ["KEPT=example"];
+  Object.defineProperty(environment, "DROPPED", { value: "example" });
+  unsafeEnvironment.services.portal.environment = environment;
+  assert.throws(
+    () => assertSandbox(unsafeEnvironment),
+    /portal\.environment has a non-index array property/u,
   );
   assert.equal(
     Object.hasOwn(result.model.volumes ?? {}, "waha-noweb-sessions"),
@@ -157,7 +165,7 @@ test("published DEV services explicitly mount every image-declared volume target
 });
 
 test("published DEV includes an isolated SMTP sink for the invitation mailer", () => {
-  const { model } = admitted();
+  const { model } = JSON.parse(JSON.stringify(admitted()));
   const sink = model.services["alpha-smtp"];
   assert.ok(sink, "DEV must include alpha-smtp");
   assert.match(sink.image, /@sha256:[a-f0-9]{64}$/u);
@@ -179,20 +187,33 @@ test("published DEV includes an isolated SMTP sink for the invitation mailer", (
   }
   const mailer = model.services["invitation-mailer"];
   const trust = model.services["invitation-smtp-trust"];
-  assert.match(
-    mailer.environment.INVITATION_EMAIL_PROVIDER_URL,
-    /^\$\{WASALX_FULL_INVITATION_EMAIL_PROVIDER_URL:\?/u,
+  const environment = environmentMap(mailer.environment);
+  assert.deepEqual(sink.environment, {
+    SMTP_USERNAME: "${WASALX_FULL_INVITATION_EMAIL_FROM:?Required DEV setting}",
+    SMTP_PASSWORD:
+      "${WASALX_FULL_INVITATION_EMAIL_PROVIDER_API_KEY:?Required DEV setting}",
+    SMTP_RECIPIENTS:
+      "${WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST:?Required DEV setting}",
+    SMTP_CERT_PEM: "${WASALX_DEV_SMTP_CERT_PEM:?Required DEV setting}",
+    SMTP_KEY_PEM: "${WASALX_DEV_SMTP_KEY_PEM:?Required DEV setting}",
+  });
+  assert.deepEqual(trust.environment, {
+    SMTP_CA_PEM: "${WASALX_DEV_SMTP_CA_PEM:?Required DEV setting}",
+  });
+  assert.equal(
+    environment.INVITATION_EMAIL_PROVIDER_URL,
+    "${WASALX_FULL_INVITATION_EMAIL_PROVIDER_URL:?Required DEV setting}",
   );
   assert.equal(
-    mailer.environment.INVITATION_EMAIL_FROM,
+    environment.INVITATION_EMAIL_FROM,
     sink.environment.SMTP_USERNAME,
   );
-  assert.match(
-    mailer.environment.INVITATION_EMAIL_TEMPLATE_ID,
-    /^\$\{WASALX_FULL_INVITATION_EMAIL_TEMPLATE_ID:\?/u,
+  assert.equal(
+    environment.INVITATION_EMAIL_TEMPLATE_ID,
+    "${WASALX_FULL_INVITATION_EMAIL_TEMPLATE_ID:?Required DEV setting}",
   );
   assert.equal(
-    mailer.environment.WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST,
+    environment.WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST,
     sink.environment.SMTP_RECIPIENTS,
   );
   assert.deepEqual(mailer.depends_on["alpha-smtp"], {
@@ -207,10 +228,41 @@ test("published DEV includes an isolated SMTP sink for the invitation mailer", (
   );
   assert.deepEqual(trustMount, { ...trust.volumes[0], read_only: true });
   assert.equal(
-    mailer.environment.INVITATION_EMAIL_PROVIDER_CA_FILE,
+    environment.INVITATION_EMAIL_PROVIDER_CA_FILE,
     trustMount.target + "/ca.pem",
   );
-  assert.equal(Object.hasOwn(mailer.environment, "NODE_EXTRA_CA_CERTS"), false);
+  assert.equal(Object.hasOwn(environment, "NODE_EXTRA_CA_CERTS"), false);
+});
+
+test("published DEV preserves ordered environment entries when applying overrides", () => {
+  const source = model();
+  source.services["invitation-mailer"].environment = [
+    "KEPT=first=second",
+    "INVITATION_EMAIL_PROVIDER_URL=original",
+    "INVITATION_EMAIL_FROM",
+    "INHERITED",
+  ];
+  const keycloakSmtpHost =
+    "WASALX_KEYCLOAK_SMTP_HOST=${WASALX_FULL_KEYCLOAK_SMTP_HOST:-}";
+  source.services["keycloak-bootstrap"].environment = [
+    keycloakSmtpHost,
+    "WASALX_KEYCLOAK_BOOTSTRAP_MODE=reconcile",
+  ];
+  const { services } = JSON.parse(JSON.stringify(admitted(source))).model;
+  assert.deepEqual(services["invitation-mailer"].environment, [
+    "KEPT=first=second",
+    "INVITATION_EMAIL_PROVIDER_URL=${WASALX_FULL_INVITATION_EMAIL_PROVIDER_URL:?Required DEV setting}",
+    "INVITATION_EMAIL_FROM=${WASALX_FULL_INVITATION_EMAIL_FROM:?Required DEV setting}",
+    "INHERITED",
+    "INVITATION_EMAIL_PROVIDER_CA_FILE=/run/invitation-smtp-trust/ca.pem",
+    "INVITATION_EMAIL_TEMPLATE_ID=${WASALX_FULL_INVITATION_EMAIL_TEMPLATE_ID:?Required DEV setting}",
+    "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST=${WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST:?Required DEV setting}",
+  ]);
+  assert.deepEqual(services["keycloak-bootstrap"].environment, [
+    keycloakSmtpHost,
+    "WASALX_KEYCLOAK_BOOTSTRAP_MODE=preserve-existing",
+    "KEYCLOAK_BASE_URL=${WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL:?Required DEV setting}",
+  ]);
 });
 
 test("published DEV services declare limits and health checks", () => {
