@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 
 const routing = "/api/client-routing";
@@ -110,7 +111,8 @@ export async function assertSignedDataServices(
               "dir",
               locale === "ar" ? "rtl" : "ltr",
             );
-            const panel = page.locator(".data-connections");
+            const workspace = await waitForTenantView(page, "connections");
+            const panel = workspace.locator(".data-connections");
             const callbackResponse = page.waitForResponse(
               (response) => new URL(response.url()).pathname === callback,
             );

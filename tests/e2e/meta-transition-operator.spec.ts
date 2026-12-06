@@ -269,9 +269,12 @@ async function setup(page: Page) {
     if (navigate)
       await test.step("Navigate to platform tenants", () => page.goto(url!));
     const row = page
-      .locator("#platform-main")
+      .getByRole("main")
+      .locator("#tenants")
       .getByRole("row")
-      .filter({ has: page.getByText(tenantName, { exact: true }) });
+      .filter({
+        has: page.getByRole("cell", { name: tenantName, exact: true }),
+      });
     await test.step("Find tenant row", () => expect(row).toHaveCount(1));
     await test.step("Open transition dialog", async () => {
       await row
@@ -433,7 +436,9 @@ test("operator records three explicit local reviews and independently selected m
       });
       if (await toggleTheme.count()) await toggleTheme.click();
       await x.open(false);
-      await expect(page.locator(`.theme-${theme} dialog[open]`)).toBeVisible();
+      await expect(
+        dialog.and(page.locator(`.theme-${theme} dialog[open]`)),
+      ).toBeVisible();
       await prepare(page, "PREREQUISITES");
       await expect(arrangement).toHaveValue("");
       await expect(arrangement).toHaveJSProperty("required", true);

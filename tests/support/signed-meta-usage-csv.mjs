@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { PrivacyProcessor } from "../../services/connector-worker/dist/services/connector-worker/src/privacy-processor.js";
 import { PrivacyRepository } from "../../services/connector-worker/dist/services/connector-worker/src/privacy-repository.js";
@@ -176,14 +177,12 @@ export async function assertSignedUsageCsv(
               "dir",
               locale === "ar" ? "rtl" : "ltr",
             );
-            await expect(
-              page.locator('[data-application-ready="true"]'),
-            ).toBeVisible();
-            await page
+            const workspace = await waitForTenantView(page, "connections");
+            await workspace
               .locator("summary")
               .filter({ hasText: copy["cost.title"] })
               .click();
-            const accounts = page.getByRole("combobox", {
+            const accounts = workspace.getByRole("combobox", {
               name: copy["cost.account"],
               exact: true,
             });
@@ -191,16 +190,16 @@ export async function assertSignedUsageCsv(
             await expect(
               accounts.locator("option[value='" + other.accountId + "']"),
             ).toHaveCount(0);
-            const fromField = page.getByLabel(copy["cost.from"], {
+            const fromField = workspace.getByLabel(copy["cost.from"], {
               exact: true,
             });
             await expect(fromField).toHaveValue(fixture.from.slice(0, 16));
             await expect(
-              page.getByLabel(copy["cost.to"], { exact: true }),
+              workspace.getByLabel(copy["cost.to"], { exact: true }),
             ).toHaveValue(to.slice(0, 16));
             await fromField.fill(from.slice(0, 16));
             await accounts.selectOption(fixture.accountId);
-            const table = page.getByRole("table", {
+            const table = workspace.getByRole("table", {
               name: copy["cost.tableCaption"],
               exact: true,
             });
@@ -213,7 +212,7 @@ export async function assertSignedUsageCsv(
 
             const [download] = await Promise.all([
               page.waitForEvent("download"),
-              page
+              workspace
                 .getByRole("button", { name: copy["cost.export"], exact: true })
                 .click(),
             ]);

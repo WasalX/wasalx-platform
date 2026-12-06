@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
-import { sha256, tenantName } from "./signed-platform-fixture.mjs";
+import { platformTenantCell, sha256 } from "./signed-platform-fixture.mjs";
 
 const overview = "app.operator_platform_operations_overview(text,text)";
 const platformRole = "wasalx_platform_operations_client";
@@ -34,7 +34,9 @@ export async function assertSignedOperatorEmptyQueue(
           // Fragment navigation keeps the sign-in document and its original locale.
           await page.reload();
           const copy = getMessages(locale);
-          const panel = page.locator("#meta-deletion");
+          const panel = page
+            .locator("#meta-deletion")
+            .filter({ visible: true });
           await expect(page.locator("html")).toHaveAttribute(
             "dir",
             locale === "ar" ? "rtl" : "ltr",
@@ -111,7 +113,7 @@ export async function assertSignedOperatorDeletionReview({
   await page.goto(`${portalOrigin}/platform#meta-deletion`);
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
-  const panel = page.locator("#platform-main #meta-deletion");
+  const panel = page.getByRole("main").locator("#meta-deletion");
   const button = (key) =>
     panel.getByRole("button", {
       name: copy[`platform.deletion.${key}`],
@@ -262,7 +264,9 @@ export async function assertSignedOperatorBoundary(
           await admin.query(
             "REVOKE EXECUTE ON FUNCTION " + overview + " FROM " + platformRole,
           );
-          const boundary = page.locator("main[data-boundary-recovery]");
+          const boundary = page
+            .locator("main[data-boundary-recovery]")
+            .filter({ visible: true });
           try {
             await page.reload();
             await expect(
@@ -289,9 +293,7 @@ export async function assertSignedOperatorBoundary(
             })
             .click();
           await expect(consoleTitle).toBeVisible();
-          await expect(
-            page.getByText(tenantName, { exact: true }).first(),
-          ).toBeVisible();
+          await expect(platformTenantCell(page)).toBeVisible();
           await expect(boundary).toHaveCount(0);
           await expect(page).toHaveURL(portalOrigin + "/platform");
         } finally {

@@ -43,8 +43,11 @@ export async function assertWorkspacePicker(
         const releaseRestart = Promise.withResolvers();
         try {
           const page = await context.newPage();
+          const shell = page
+            .locator("[data-shell-validation]")
+            .filter({ visible: true });
           const ready = page.locator('[data-application-ready="true"]');
-          const picker = page.locator(".workspace-select");
+          const picker = shell.locator(".workspace-select");
           const more = picker.getByRole("button", {
             name: "Load more workspaces",
             exact: true,
@@ -94,12 +97,14 @@ export async function assertWorkspacePicker(
           await more.click();
           // Hold the fresh response so the discarded choices and closed access gate can be observed.
           await expect(
-            page.locator('[data-shell-validation="checking"]'),
+            shell.and(page.locator('[data-shell-validation="checking"]')),
           ).toBeVisible();
           await expect(stale).toHaveCount(0);
           releaseRestart.resolve();
           if (outcome === "revoked") {
-            await expect(page.locator("#session-expired-title")).toBeVisible();
+            await expect(
+              page.locator("#session-expired-title").filter({ visible: true }),
+            ).toBeVisible();
             await expect(ready).toHaveCount(0);
           } else {
             await expect(ready).toBeVisible();
@@ -141,7 +146,7 @@ export async function assertWorkspacePicker(
           ]);
           const page = await context.newPage();
           const ready = page.locator('[data-application-ready="true"]');
-          const details = page.locator(".workspace-select");
+          const details = ready.locator(".workspace-select");
           const more = details.getByRole("button", {
             name:
               locale === "en"
@@ -324,7 +329,9 @@ export async function assertWorkspacePicker(
               } else {
                 await page.reload();
                 await expect(
-                  page.locator("#session-expired-title"),
+                  page
+                    .locator("#session-expired-title")
+                    .filter({ visible: true }),
                 ).toBeVisible();
                 await expect(ready).toHaveCount(0);
               }
@@ -341,7 +348,9 @@ export async function assertWorkspacePicker(
               responseMode = "revoked";
               await more.click();
               await expect(
-                page.locator("#session-expired-title"),
+                page
+                  .locator("#session-expired-title")
+                  .filter({ visible: true }),
               ).toBeVisible();
               await expect(ready).toHaveCount(0);
             }

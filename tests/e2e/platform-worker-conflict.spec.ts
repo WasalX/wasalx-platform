@@ -104,12 +104,16 @@ test("a stale worker write shows a conflict, reloads the worker and retries with
     ]);
     expect(response.status()).toBe(status);
     if (status === 503) {
-      await expect(failed.first()).toBeVisible();
+      await expect(dialog.getByRole("alert")).toHaveText(
+        t("platform.feedback.failed"),
+      );
       await expect(conflict).toHaveCount(0);
       await expect(dialog).toBeVisible();
     }
     if (status === 409) {
-      await expect(conflict.first()).toBeVisible();
+      await expect(dialog.getByRole("alert")).toHaveText(
+        t("platform.feedback.conflict"),
+      );
       await expect(failed).toHaveCount(0);
       await expect
         .poll(() => refreshes[2] ?? 0, {
@@ -118,7 +122,10 @@ test("a stale worker write shows a conflict, reloads the worker and retries with
         .toBeGreaterThan(0);
       const capacity = `${formatNumber(0, locale)}/${formatNumber(12, locale)}`;
       await expect(
-        page.locator("#capacity").getByText(capacity, { exact: true }),
+        page
+          .getByRole("main")
+          .locator("#capacity")
+          .getByText(capacity, { exact: true }),
       ).toBeVisible();
       await expect(accepted).toHaveCount(0);
       await expect(dialog).toBeVisible();
@@ -136,7 +143,11 @@ test("a stale worker write shows a conflict, reloads the worker and retries with
   // A plain failure leaves the overview alone.
   expect(refreshes[1]).toBeUndefined();
   await expect(dialog).toHaveCount(0);
-  await expect(accepted.first()).toBeVisible();
+  await expect(
+    page
+      .getByRole("main")
+      .getByText(t("platform.feedback.accepted"), { exact: true }),
+  ).toBeVisible();
   await expect(conflict).toHaveCount(0);
   await expect(
     page.getByRole("button", {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 
 const teamPath = "/app?view=team";
@@ -65,7 +66,8 @@ export async function assertSignedTeamBrowserJourneys(
                 level: 1,
               }),
             ).toBeVisible();
-            const table = page.locator(".team-members-table");
+            const workspace = await waitForTenantView(page, "team");
+            const table = workspace.locator(".team-members-table");
             const stableMember = table
               .getByRole("row")
               .filter({ hasText: "team-page-5@example.test" });

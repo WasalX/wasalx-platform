@@ -1105,8 +1105,7 @@ jobs:
       max-parallel: ${{ github.event_name == 'schedule' && 2 || 12 }}
       matrix:
         suite:
-          # Playwright assigns whole test groups in project order. Use the case
-          # timing sample to keep tablet with desktop and within the owner job cap.
+          # Playwright assigns whole test groups using these relative shard sizes.
           - &app-owner-1
             roles: tenant_owner
             shard: 1

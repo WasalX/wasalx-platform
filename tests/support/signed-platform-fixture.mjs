@@ -24,6 +24,17 @@ export const exportStorageBucket = "fixture-privacy-exports";
 export const invitationToken = Buffer.alloc(32, 7).toString("base64url");
 export const expiredInvitationToken = Buffer.alloc(32, 8).toString("base64url");
 
+export function platformTenantCell(page) {
+  return page.getByRole("cell", { name: tenantName, exact: true });
+}
+
+export function platformTenantNavigation(page) {
+  // The live sidebar stays visible when the phone menu is closed.
+  return page
+    .getByRole("complementary")
+    .locator('#platform-navigation a[href="#tenants"]');
+}
+
 export async function withSignedPlatformFixture(run) {
   const postgresImage = fixtureImage("WASALX_CI_POSTGRES_IMAGE", "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5");
   const redisImage = fixtureImage("WASALX_CI_REDIS_IMAGE", "redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483");
@@ -326,7 +337,13 @@ export async function assertSignedSliceFiveJourneys(t, resources, origin) {
             await deletion.getByRole("button", { name: copy["tenant.privacy.action.cancel"], exact: true }).click();
             await row.getByRole("button", { name: copy["tenant.privacy.action.release"], exact: true }).click();
             await page.getByRole("dialog").getByRole("button", { name: copy["tenant.privacy.action.releaseHold"], exact: true }).click();
-            await expect(page.getByText(copy["tenant.privacy.notice.holdReleased"], { exact: true })).toBeVisible();
+            await expect(
+              page
+                .getByRole("status")
+                .getByText(copy["tenant.privacy.notice.holdReleased"], {
+                  exact: true,
+                }),
+            ).toBeVisible();
             await expect(row.getByRole("button", { name: copy["tenant.privacy.action.release"], exact: true })).toHaveCount(0);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390));
           } finally {
@@ -477,7 +494,7 @@ async function signInPlatform(resources, portalOrigin, context, page) {
   resources.identity.profile = "platform";
   await page.goto(`${portalOrigin}/platform`);
   await page.getByRole("heading", { name: "Operational control, without tenant data exposure." }).waitFor();
-  await page.getByText(tenantName, { exact: true }).waitFor();
+  await platformTenantCell(page).waitFor();
   const firstPlatform = await storedSession(context, resources.redis, portalOrigin, "wasalx_platform_session", "wasalx:platform-portal:session:");
   assert.equal(firstPlatform.value.subject, "platform-operator-subject");
   const platformRead = await context.request.get(`${portalOrigin}/api/platform-console/operations/tenants?limit=50`);

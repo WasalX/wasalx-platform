@@ -39,12 +39,6 @@ const artifactRoot = resolve("output", "playwright", artifactSuite, language);
 const resultsDir = resolve(artifactRoot, "results", role);
 
 const tabletOnly = /(?:^|\s)@tablet-only(?:\s|$)/u;
-const ownerPart = process.env.WASALX_E2E_OWNER_PART;
-if (ownerPart && (role !== "tenant_owner" || platformUrl || !["desktop", "mobile-tablet"].includes(ownerPart))) {
-  throw new Error("WASALX_E2E_OWNER_PART must select desktop or mobile-tablet for the tenant_owner fixtures.");
-}
-// The timed split puts this desktop spec with mobile and tablet to balance the English halves.
-const desktopTransitionSpec = "meta-account-transition-execution.spec.ts";
 
 // Playwright assigns whole project and spec groups in order. Start with tablet
 // so the weighted owner shards run it alongside desktop, apart from mobile.
@@ -109,8 +103,6 @@ export default defineConfig({
     ...(weightedOwnerShards ? [tabletProject] : []),
     {
       name: "desktop",
-      testIgnore: ownerPart === "desktop" ? desktopTransitionSpec : undefined,
-      testMatch: ownerPart === "mobile-tablet" ? desktopTransitionSpec : undefined,
       grepInvert: tabletOnly,
       use: {
         ...devices["Desktop Chrome"],
@@ -129,7 +121,7 @@ export default defineConfig({
       },
     },
     ...(weightedOwnerShards ? [] : [tabletProject]),
-  ].filter(project => ownerPart !== "desktop" || project.name === "desktop"),
+  ],
   webServer: platformUrl ? undefined : {
     command: `"${process.execPath}" --import ./tests/e2e/team-socket-diagnostics.mjs node_modules/vinext/dist/cli.js start -p ${port} -H localhost`,
     stdout: "pipe",
