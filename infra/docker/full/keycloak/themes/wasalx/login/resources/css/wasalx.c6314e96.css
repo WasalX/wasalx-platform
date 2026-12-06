@@ -220,7 +220,8 @@ a:focus-visible {
   border: 0;
 }
 
-.pf-v5-c-input-group:has([data-password-toggle]) .pf-v5-c-form-control:focus-within {
+.pf-v5-c-input-group:has([data-password-toggle])
+  .pf-v5-c-form-control:focus-within {
   outline: none;
 }
 
@@ -259,7 +260,8 @@ a:focus-visible {
 }
 
 .pf-v5-c-form__group:has([data-password-toggle]) > .pf-v5-c-input-group,
-.pf-v5-c-form__group:has([data-password-toggle]) > [id^="input-error-container"] {
+.pf-v5-c-form__group:has([data-password-toggle])
+  > [id^="input-error-container"] {
   grid-column: 1 / -1;
 }
 
@@ -328,7 +330,9 @@ a:focus-visible {
   --pf-v5-c-button--m-secondary--Color: var(--wx-auth-link);
   --pf-v5-c-button--m-secondary--BorderColor: var(--wx-auth-border);
   --pf-v5-c-button--m-secondary--hover--Color: var(--wx-auth-accent-hover);
-  --pf-v5-c-button--m-secondary--hover--BorderColor: var(--wx-auth-accent-hover);
+  --pf-v5-c-button--m-secondary--hover--BorderColor: var(
+    --wx-auth-accent-hover
+  );
 }
 
 .pf-v5-c-login a {
@@ -369,7 +373,9 @@ a:focus-visible {
   transform: scalex(-1);
 }
 
-.pf-v5-c-form__group:has([data-password-toggle]) > .pf-v5-c-form__helper-text a {
+.pf-v5-c-form__group:has([data-password-toggle])
+  > .pf-v5-c-form__helper-text
+  a {
   display: inline-flex;
   align-items: center;
   min-block-size: 2rem;
