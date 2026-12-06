@@ -184,20 +184,18 @@ python3() {
     [[ "$*" == "scripts/release/images-by-digest.py matrix --ci" ]] || return 1
     "$TEST_PYTHON" -B "$@"
 }
-jq() { "$TEST_PYTHON" -c 'import json, sys; print(json.dumps(bool(json.load(sys.stdin)["include"])))'; }
 '''
-        for event, base in [("merge_group", "HEAD"), ("schedule", ""), ("workflow_dispatch", "")]:
+        for event in ("merge_group", "schedule", "workflow_dispatch"):
             with self.subTest(event=event), tempfile.TemporaryDirectory() as directory:
                 output = Path(directory) / "output"
-                # Comparing HEAD with itself would give the selector an empty diff.
                 subprocess.run(
                     [bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", helpers + script],
                     cwd=ROOT, check=True, timeout=10,
-                    env={**os.environ, "EVENT": event, "BASE": base, "FULL": "true", "PUBLIC_ADDON_SOURCE": "",
+                    env={**os.environ, "GITHUB_EVENT_NAME": event, "PUBLIC_ADDON_SOURCE": "",
                          "TEST_PYTHON": sys.executable, "GITHUB_OUTPUT": output.as_posix()},
                 )
                 values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-                self.assertEqual(values["images"], "true")
+                self.assertEqual(set(values), {"matrix"})
                 selected = json.loads(values["matrix"])["include"]
                 self.assertEqual(len(selected), 22)
                 self.assertIn("production-secret-sidecar", [row["image"] for row in selected])
@@ -494,8 +492,6 @@ jobs:
         workflows = {
             "ci.yml": {
                 "images": "Build and inspect without publication",
-                "pr-images": "Build and inspect without publication",
-                "pr-images-second": "Build and inspect without publication",
                 "keycloak-identity": "Build the pinned Keycloak image and run the isolated identity cases",
             },
             "branch-image.yml": {
@@ -661,7 +657,8 @@ set -- 'example=1.2.3'
                           "tenant-workspace-controller", "foundation-postgres"])
         self.assertEqual(images.matrix(["docs/guide/intro.md", "unmapped/new-file"], pull_request=True),
                          {"include": []})
-        self.assertIn("A PR path that matches no image input selects no image.", (ROOT / "DELIVERY.md").read_text(encoding="utf-8"))
+        runbook = (ROOT / "docs/runbooks/images-by-digest.md").read_text(encoding="utf-8")
+        self.assertIn("A PR path that matches no image input selects no image.", " ".join(runbook.split()))
 
     def test_pull_request_ci_selects_production_sidecar_inputs(self):
         row = {"image": "production-secret-sidecar", "dockerfile": "Dockerfile.production-secret-sidecar",
