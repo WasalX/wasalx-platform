@@ -1,15 +1,16 @@
 # Published product images
 
-The CI workflow requires affected PR image builds and inspects the full build
-matrix in the merge queue, scheduled Tier 3 runs, and manual Tier 3 runs
-(`workflow_dispatch` with `maintenance_only: false`). The matrix includes
+The CI workflow inspects the full 22-image build matrix on both Tier 3
+schedules, in manual Tier 3 runs (`workflow_dispatch` with `maintenance_only: false`),
+and in the merge-group fallback. The matrix includes
 `Dockerfile.production-secret-sidecar` from the
 [installer's production override](../../release/installer-images.json).
-Changes to that Dockerfile or its build context select the production sidecar
-on PRs. These checks use the public source archive, pinned inputs and
-read-only workflow permissions. The build script allows imports of public GHCR
-cache layers for `pull_request`,
-`merge_group`, `schedule` and `workflow_dispatch` checks.
+These jobs use the public source archive, pinned inputs, read-only workflow
+permissions, and public GHCR cache layers.
+
+Use `python3 scripts/release/images-by-digest.py matrix --ci --pull-request`
+from a PR merge checkout to inspect affected image inputs against its first
+parent. A PR path that matches no image input selects no image.
 
 On a push to `main`, CI calls
 [branch-image.yml](../../.github/workflows/branch-image.yml). Publication

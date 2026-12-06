@@ -2,10 +2,6 @@ name: Zammad compatibility
 
 on:
   workflow_call:
-    inputs:
-      pr-slots:
-        type: string
-        required: false
 
 permissions:
   contents: read
@@ -15,8 +11,8 @@ env:
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
 
 concurrency:
-  group: wasalx-run-zammad-compatibility-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: wasalx-run-zammad-compatibility-run-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   compatibility:
@@ -28,7 +24,7 @@ jobs:
       matrix:
         part: [browser, native]
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots)[matrix.part]) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: ${{ format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: &compatibility-timeout 39
@@ -106,7 +102,7 @@ jobs:
 
   source-checks:
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots).source) || format('non-pr-zammad-source-checks-{0}', github.run_id) }}
+      group: ${{ format('non-pr-zammad-source-checks-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -135,7 +131,7 @@ jobs:
       matrix:
         part: [upgrade]
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots).source) || format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: ${{ format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: *compatibility-timeout
