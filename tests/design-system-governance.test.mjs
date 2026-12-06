@@ -827,7 +827,7 @@ test("active tabs, navigation items and selected controls remain distinguishable
   ].map(read));
 
   const forcedBlock = (css, label) => {
-    const block = css.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ?? "";
+    const block = [...css.matchAll(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/gu)].map((match) => match[1]).join("\n");
     assert.ok(block, `${label} defines a @media (forced-colors: active) block`);
     return block;
   };
