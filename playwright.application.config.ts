@@ -28,74 +28,27 @@ if (!Number.isSafeInteger(port) || port < 1024 || port > 65_535) {
 // It never starts the fixture backend, grants a role, or creates a session.
 const platformPage = process.env.WASALX_E2E_PLATFORM_URL;
 const platformUrl = platformPage ? new URL(platformPage) : null;
-if (
-  platformUrl &&
-  (platformUrl.username ||
-    platformUrl.password ||
-    !["http:", "https:"].includes(platformUrl.protocol))
-) {
-  throw new Error(
-    "WASALX_E2E_PLATFORM_URL must be an HTTP(S) page URL without credentials.",
-  );
+if (platformUrl && (platformUrl.username || platformUrl.password || !["http:", "https:"].includes(platformUrl.protocol))) {
+  throw new Error("WASALX_E2E_PLATFORM_URL must be an HTTP(S) page URL without credentials.");
 }
 const baseURL = platformUrl?.origin ?? `http://localhost:${port}`;
 const browserPath = process.env.WASALX_E2E_BROWSER_PATH;
 const nodeBin = dirname(process.execPath);
-const artifactSuite =
-  process.env.WASALX_E2E_LOCALES === "en" ? "application-en" : "application";
+const artifactSuite = process.env.WASALX_E2E_LOCALES === "en" ? "application-en" : "application";
 const artifactRoot = resolve("output", "playwright", artifactSuite, language);
 const resultsDir = resolve(artifactRoot, "results", role);
 
 const tabletOnly = /(?:^|\s)@tablet-only(?:\s|$)/u;
 const ownerPart = process.env.WASALX_E2E_OWNER_PART;
-if (
-  ownerPart &&
-  (role !== "tenant_owner" ||
-    platformUrl ||
-    !["desktop", "mobile-tablet"].includes(ownerPart))
-) {
-  throw new Error(
-    "WASALX_E2E_OWNER_PART must select desktop or mobile-tablet for the tenant_owner fixtures.",
-  );
+if (ownerPart && (role !== "tenant_owner" || platformUrl || !["desktop", "mobile-tablet"].includes(ownerPart))) {
+  throw new Error("WASALX_E2E_OWNER_PART must select desktop or mobile-tablet for the tenant_owner fixtures.");
 }
 // The timed split puts this desktop spec with mobile and tablet to balance the English halves.
 const desktopTransitionSpec = "meta-account-transition-execution.spec.ts";
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: platformUrl
-    ? [
-        "meta-cost-operator.spec.ts",
-        "meta-transition-operator.spec.ts",
-        "meta-deletion-operator.spec.ts",
-        "platform-operations.spec.ts",
-        "platform-worker-conflict.spec.ts",
-      ]
-    : language === "ar"
-      ? [
-          "arabic.spec.ts",
-          "public-site.spec.ts",
-          "meta-billing-diagnostic.spec.ts",
-          "meta-account-policy.spec.ts",
-          "meta-account-transition.spec.ts",
-          "meta-managed-policy.spec.ts",
-          "meta-cost.spec.ts",
-          "meta-cost-statements.spec.ts",
-          "meta-account-transition-execution.spec.ts",
-          "meta-transition-operator.spec.ts",
-        ]
-      : [
-          "application.spec.ts",
-          "public-site.spec.ts",
-          "meta-billing-diagnostic.spec.ts",
-          "meta-account-policy.spec.ts",
-          "meta-account-transition.spec.ts",
-          "meta-managed-policy.spec.ts",
-          "meta-cost.spec.ts",
-          "meta-cost-statements.spec.ts",
-          "meta-account-transition-execution.spec.ts",
-          "meta-transition-operator.spec.ts",
-        ],
+  testMatch: platformUrl ? ["meta-cost-operator.spec.ts", "meta-transition-operator.spec.ts", "meta-deletion-operator.spec.ts", "platform-operations.spec.ts", "platform-worker-conflict.spec.ts"] : language === "ar" ? ["arabic.spec.ts", "public-site.spec.ts", "meta-billing-diagnostic.spec.ts", "meta-account-policy.spec.ts", "meta-account-transition.spec.ts", "meta-managed-policy.spec.ts", "meta-cost.spec.ts", "meta-cost-statements.spec.ts", "meta-account-transition-execution.spec.ts", "meta-transition-operator.spec.ts"] : ["application.spec.ts", "public-site.spec.ts", "meta-billing-diagnostic.spec.ts", "meta-account-policy.spec.ts", "meta-account-transition.spec.ts", "meta-managed-policy.spec.ts", "meta-cost.spec.ts", "meta-cost-statements.spec.ts", "meta-account-transition-execution.spec.ts", "meta-transition-operator.spec.ts"],
   outputDir: resultsDir,
   fullyParallel: false,
   forbidOnly: true,
@@ -105,10 +58,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: [
     ["list"],
-    [
-      "html",
-      { outputFolder: resolve(artifactRoot, "report", role), open: "never" },
-    ],
+    ["html", { outputFolder: resolve(artifactRoot, "report", role), open: "never" }],
     ["./scripts/release/browser-shard-reporter.mjs"],
     ["json", { outputFile: resolve(resultsDir, "report.json") }],
   ],
@@ -121,32 +71,23 @@ export default defineConfig({
     launchOptions: browserPath ? { executablePath: browserPath } : {},
     locale: language === "ar" ? "ar-SA" : "en-US",
     storageState: {
-      cookies: [
-        {
-          name: "wasalx_locale",
-          value: language,
-          domain: "localhost",
-          path: "/",
-          expires: -1,
-          httpOnly: true,
-          secure: false,
-          sameSite: "Lax",
-        },
-      ],
+      cookies: [{
+        name: "wasalx_locale",
+        value: language,
+        domain: "localhost",
+        path: "/",
+        expires: -1,
+        httpOnly: true,
+        secure: false,
+        sameSite: "Lax",
+      }],
       origins: [],
     },
     screenshot: "only-on-failure",
     timezoneId: "Asia/Riyadh",
-    trace:
-      platformUrl && process.env.WASALX_E2E_OPERATOR_FAILURE_DIR
-        ? {
-            mode: "retain-on-failure",
-            attachments: false,
-            screenshots: false,
-            snapshots: false,
-            sources: false,
-          }
-        : "retain-on-failure",
+    trace: platformUrl && process.env.WASALX_E2E_OPERATOR_FAILURE_DIR
+      ? { mode: "retain-on-failure", attachments: false, screenshots: false, snapshots: false, sources: false }
+      : "retain-on-failure",
   },
   projects: [
     // Owner shard weights in CI depend on this project order.
@@ -164,8 +105,7 @@ export default defineConfig({
     {
       name: "desktop",
       testIgnore: ownerPart === "desktop" ? desktopTransitionSpec : undefined,
-      testMatch:
-        ownerPart === "mobile-tablet" ? desktopTransitionSpec : undefined,
+      testMatch: ownerPart === "mobile-tablet" ? desktopTransitionSpec : undefined,
       grepInvert: tabletOnly,
       use: {
         ...devices["Desktop Chrome"],
@@ -184,25 +124,23 @@ export default defineConfig({
         viewport: { width: 820, height: 1_180 },
       },
     },
-  ].filter((project) => ownerPart !== "desktop" || project.name === "desktop"),
-  webServer: platformUrl
-    ? undefined
-    : {
-        command: `"${process.execPath}" --import ./tests/e2e/team-socket-diagnostics.mjs node_modules/vinext/dist/cli.js start -p ${port} -H localhost`,
-        stdout: "pipe",
-        env: {
-          ...process.env,
-          PATH: `${nodeBin}${delimiter}${process.env.PATH ?? ""}`,
-          MINIFLARE_REGISTRY_PATH: `.wrangler/e2e-${language}-${role}-registry`,
-          WASALX_E2E_TEAM_SOCKET_PORT: String(port),
-          PORTAL_DATA_BACKEND: "fixture",
-          PORTAL_COOKIE_SECURE: "false",
-          PORTAL_FIXTURE_ROLE: role,
-          PORTAL_PUBLIC_ORIGIN: baseURL,
-          WRANGLER_LOG_PATH: `.wrangler/e2e-${language}-${role}.log`,
-        },
-        reuseExistingServer: process.env.WASALX_E2E_REUSE_SERVER === "1",
-        timeout: 120_000,
-        url: `${baseURL}/api/health`,
-      },
+  ].filter(project => ownerPart !== "desktop" || project.name === "desktop"),
+  webServer: platformUrl ? undefined : {
+    command: `"${process.execPath}" --import ./tests/e2e/team-socket-diagnostics.mjs node_modules/vinext/dist/cli.js start -p ${port} -H localhost`,
+    stdout: "pipe",
+    env: {
+      ...process.env,
+      PATH: `${nodeBin}${delimiter}${process.env.PATH ?? ""}`,
+      MINIFLARE_REGISTRY_PATH: `.wrangler/e2e-${language}-${role}-registry`,
+      WASALX_E2E_TEAM_SOCKET_PORT: String(port),
+      PORTAL_DATA_BACKEND: "fixture",
+      PORTAL_COOKIE_SECURE: "false",
+      PORTAL_FIXTURE_ROLE: role,
+      PORTAL_PUBLIC_ORIGIN: baseURL,
+      WRANGLER_LOG_PATH: `.wrangler/e2e-${language}-${role}.log`,
+    },
+    reuseExistingServer: process.env.WASALX_E2E_REUSE_SERVER === "1",
+    timeout: 120_000,
+    url: `${baseURL}/api/health`,
+  },
 });
