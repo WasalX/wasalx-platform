@@ -28,7 +28,7 @@ SOURCE = "https://github.com/" + REPOSITORY
 MAIN_PUBLISHER = SOURCE + "/.github/workflows/branch-image.yml@refs/heads/main"
 CATALOG_PATH = "scripts/release/product-images.json"
 INSTALLER_CATALOG_PATH = "release/installer-images.json"
-PRODUCTION_SECRET_SIDECAR = "production-secret-sidecar"
+PRODUCTION_SIDECAR = "production-secret-sidecar"
 CI_WORKFLOW = ".github/workflows/ci.yml"
 BUILDKIT_CONFIG = ".github/buildkit.toml"
 PR_BASE = "HEAD^1"
@@ -166,14 +166,14 @@ def catalog(*, commit=None):
 def ci_catalog():
     rows = catalog()
     installer = json.loads((ROOT / INSTALLER_CATALOG_PATH).read_text())
-    dockerfile = installer["productionSecretSidecar"]["dockerfile"]
+    dockerfile = "Dockerfile." + PRODUCTION_SIDECAR
     require(
-        dockerfile == "Dockerfile." + PRODUCTION_SECRET_SIDECAR
+        installer["productionSecretSidecar"]["dockerfile"] == dockerfile
         and (ROOT / dockerfile).is_file()
-        and all(row["image"] != PRODUCTION_SECRET_SIDECAR for row in rows),
+        and all(row["image"] != PRODUCTION_SIDECAR for row in rows),
         "Invalid productionSecretSidecar build configuration",
     )
-    return [*rows, {"image": PRODUCTION_SECRET_SIDECAR, "dockerfile": dockerfile}]
+    return [*rows, {"image": PRODUCTION_SIDECAR, "dockerfile": dockerfile}]
 
 
 def addon_images(rows):
@@ -362,7 +362,7 @@ def changed_images(rows, paths, *, pull_request=False):
                     "infra/docker/full/keycloak",
                 }
             )
-        if row["image"] == PRODUCTION_SECRET_SIDECAR:
+        if row["image"] == PRODUCTION_SIDECAR:
             sources.add(INSTALLER_CATALOG_PATH)
         inputs[row["image"]] = sources | {dockerfile}
         if row["image"] == "zammad-redis":
