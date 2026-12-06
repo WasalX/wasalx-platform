@@ -1041,7 +1041,7 @@ export const arabicTenantMessages = {
   "tenant.team.member.save": "حفظ الوصول",
   "tenant.setup.defaultName": "خط العمليات",
   "tenant.setup.ariaLabel": "ربط رقم WhatsApp",
-  "tenant.setup.eyebrow": "إعداد الاتصال · {step}/3",
+  "tenant.setup.eyebrow": "إعداد الاتصال · {step}/{total}",
   "tenant.setup.steps.chooseTitle": "ربط رقم WhatsApp",
   "tenant.setup.steps.reviewTitle": "مراجعة طريقة الاتصال",
   "tenant.setup.steps.readyTitle": "راجع الإعداد وابدأه",

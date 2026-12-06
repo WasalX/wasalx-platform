@@ -208,7 +208,7 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   await expect(deadlineAlert).toHaveCount(0);
   await advancePastRequestDeadline();
   await expect(deadlineAlert).toBeVisible();
-  await expect(section()).toHaveAttribute("aria-busy", "false");
+  await expect(section().getByText(t("tenant.metaSignup.loading"), { exact: true })).toHaveCount(0);
   releasePendingLatest();
   await section().getByRole("button", { name: t("tenant.setup.actions.back"), exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();

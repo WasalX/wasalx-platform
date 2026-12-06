@@ -4,7 +4,7 @@ import {useI18n} from './I18nProvider';
 import { ScrollRegion } from "./tenant-ui";
 import {MetaAccountTransitionPreview} from './MetaAccountTransitionPreview';
 import {createLatestRequestFence} from '../lib/operator-ui';
-import {formatDateTime} from '../lib/i18n/format';
+import {formatDateTime,formatNumber} from '../lib/i18n/format';
 import type {Locale} from '../lib/i18n/locales';
 import {localizedUiError,type UiErrorCode} from '../lib/ui-error';
 import {metaTariffQueryString,parseMetaPolicySelection,isMetaPolicyAcceptanceResult,type MetaTariffQuery} from '../packages/core/src/meta-billing-policy-contract';
@@ -78,7 +78,7 @@ function CustomerPaymentPolicySession({tenantId,actorId,connectionId,canConfigur
    {selected||choice?<div className="field"><label htmlFor={`tariff-choice-${connectionId}`}>{t('tenant.connection.paymentPolicy.rates')}</label>
     <select id={`tariff-choice-${connectionId}`} value={tariffId} disabled={reading||locked} onChange={event=>{setTariffId(event.target.value);setAcceptedTerms(false);}}>
      <option value="">{t('tenant.connection.paymentPolicy.noRates')}</option>
-     {shownOffers.map((item,index)=><option key={item.id} value={item.id}>{item.currency} · {formatTariffDate(item.effectiveFrom,item.timezone,locale)} · {index+1}</option>)}
+     {shownOffers.map((item,index)=><option key={item.id} value={item.id}>{item.currency} · {formatTariffDate(item.effectiveFrom,item.timezone,locale)} · {formatNumber(index+1,locale)}</option>)}
     </select>
     {reading?<p role="status">{t('tenant.connection.payment.loading')}</p>:null}
     {view?.tariffOffers?.nextAfter?<button type="button" className="button small secondary" disabled={reading||locked} onClick={()=>{query.current={...query.current!,tariffAfter:view.tariffOffers!.nextAfter!};setPageAfter(view.tariffOffers!.nextAfter!);refresh();}}>{t('tenant.connection.paymentPolicy.moreRates')}</button>:null}
@@ -87,7 +87,7 @@ function CustomerPaymentPolicySession({tenantId,actorId,connectionId,canConfigur
    {tariff?<div className="connection-detail-note">
     <p><strong>{t('tenant.connection.paymentPolicy.ratePeriod')}</strong> {formatTariffDate(tariff.effectiveFrom,tariff.timezone,locale)} – {formatTariffDate(tariff.effectiveTo,tariff.timezone,locale)} ({tariff.timezone})</p>
     <p style={{overflowWrap:'anywhere'}}><time dateTime={tariff.effectiveFrom}><bdi>{tariff.effectiveFrom}</bdi></time> – <time dateTime={tariff.effectiveTo}><bdi>{tariff.effectiveTo}</bdi></time> (UTC)</p>
-    <p>{tariff.currency} · {t('tenant.connection.paymentPolicy.precision')}: {tariff.minorUnits} · {t(tariff.rounding==='PERIOD'?'tenant.connection.paymentPolicy.periodRounding':'tenant.connection.paymentPolicy.lineRounding')}</p>
+    <p>{tariff.currency} · {t('tenant.connection.paymentPolicy.precision')}: {formatNumber(tariff.minorUnits,locale)} · {t(tariff.rounding==='PERIOD'?'tenant.connection.paymentPolicy.periodRounding':'tenant.connection.paymentPolicy.lineRounding')}</p>
     <p>{t('tenant.connection.paymentPolicy.deliveredUnit')}</p>
     {tariff.evidenceMode==='SIMULATED'?<p>{t('tenant.connection.paymentPolicy.developmentRates')}</p>:null}
     <ScrollRegion style={{maxWidth:'100%',overflowX:'auto'}} aria-label={t('tenant.connection.paymentPolicy.rateTable')}>

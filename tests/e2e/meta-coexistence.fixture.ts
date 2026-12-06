@@ -333,8 +333,10 @@ export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", ro
   const beforeFocus = unknownReads();
   await refreshVisible(); await expect.poll(unknownReads).toBeGreaterThan(beforeFocus);
   await expectUnknownHeld();
+  const beforeRefresh = unknownReads();
   await region().getByRole("button", { name: t("tenant.metaCoexistence.refresh"), exact: true }).click();
-  await expect(region()).toHaveAttribute("aria-busy", "false");
+  await expect.poll(unknownReads).toBeGreaterThan(beforeRefresh);
+  await expect(region().getByRole("button", { name: t("tenant.metaCoexistence.refresh"), exact: true })).toBeEnabled();
   await expectUnknownHeld();
   await page.reload(); await expectUnknownHeld();
   await page.goto(`/app?view=connections&connection=${beta}`); await expect(page.locator('[data-application-ready="true"]')).toBeVisible();

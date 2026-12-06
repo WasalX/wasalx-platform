@@ -1082,7 +1082,7 @@ function TenantWasalXApp({
         dir={direction}
       >
       <a className="skip-link" href="#main-content">{t("tenant.accessibility.skipToContent")}</a>
-      {runtime==="CONTROL_PLANE"&&shellValidationState!=="ready"?<div className="shell-validation-mask" role={shellValidationState==="failed"?"alert":"status"} aria-live="polite" aria-busy={shellValidationState==="checking"||undefined}>
+      {runtime==="CONTROL_PLANE"&&shellValidationState!=="ready"?<div className="shell-validation-mask" role={shellValidationState==="failed"?"alert":"status"} aria-live="polite">
         <div><span aria-hidden="true" className="brand-mark">W</span><b>{t(shellValidationState==="failed"?"tenant.workspace.verificationFailed":"tenant.workspace.verifyingAccess")}</b>{shellValidationState==="failed"?<><button ref={shellRetryRef} type="button" className="button primary" onClick={()=>void verifyWorkspaces()}>{t("common.actions.retry")}</button><a className="button secondary" href="/auth/login?prompt=login&return_to=/app">{t("tenant.session.signIn")}</a></>:null}</div>
       </div>:null}
       <div className="app-shell" inert={shellValidationState!=="ready"||undefined} aria-hidden={shellValidationState!=="ready"||undefined} data-sidebar-pinned={sidebarPinned} data-mobile-navigation-open={mobileNavigationOpen}>
@@ -1701,7 +1701,7 @@ function Connections({
                   <tr key={String(row.id)}>
                     <td>
                       <div className="cell-main">
-                        <span className="provider-logo">
+                        <span className="provider-logo" aria-hidden="true">
                           {Array.from(String(row.name))[0]?.toLocaleUpperCase(locale)}
                         </span>
                         <span>

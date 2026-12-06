@@ -1,12 +1,13 @@
 import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import {expect,test} from '@playwright/test';
+import {formatNumber} from '../../lib/i18n/format';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import type {MetaTransitionPreviewView} from '../../packages/core/src/meta-account-transition-contract';
 
 test('Account preview preserves both payer intentions, recovers saved reads and never exposes an apply action',async({page},testInfo)=>{
-  const locale=process.env.WASALX_E2E_LOCALE??'en',role=process.env.WASALX_E2E_ROLE??'tenant_owner';
+  const locale = process.env.WASALX_E2E_LOCALE === 'ar' ? 'ar' : 'en', role = process.env.WASALX_E2E_ROLE ?? 'tenant_owner';
   const copy:Record<string,string>=locale==='ar'?arabicTenantMessages:englishTenantMessages;
   const t=(key:string)=>copy[`tenant.connection.accountPreview.${key}`]!;
   const connection='12000000-0000-4000-8000-000000000091',beta='12000000-0000-4000-8000-000000000092';
@@ -51,7 +52,7 @@ test('Account preview preserves both payer intentions, recovers saved reads and 
     await page.reload();
     const templateCount=section.getByText(t('sourceTemplates'),{exact:true}).locator('xpath=following-sibling::dd[1]');
     const flowCount=section.getByText(t('affectedFlows'),{exact:true}).locator('xpath=following-sibling::dd[1]');
-    await expect(templateCount).toHaveText('3');await expect(flowCount).toHaveText('2');
+    await expect(templateCount).toHaveText(formatNumber(3, locale));await expect(flowCount).toHaveText(formatNumber(2, locale));
     await expect(section.getByText(t('compatibilityNotAssessed'),{exact:true})).toBeVisible();
     loseResponse=true;await section.getByRole('button',{name:t('refresh'),exact:true}).click();await expect(section.getByRole('alert')).toBeVisible();
     const lostCount=writes.length;await section.getByRole('button',{name:t('checkStatus'),exact:true}).click();
@@ -60,7 +61,7 @@ test('Account preview preserves both payer intentions, recovers saved reads and 
     await section.getByRole('combobox',{name:t('payer'),exact:true}).selectOption('WASALX_MANAGED');await section.getByLabel(t('currency'),{exact:true}).fill('EUR');
     await section.getByRole('button',{name:t('prepare'),exact:true}).click();await expect(section.getByText(t('reason.MANAGED_ARRANGEMENT_UNAVAILABLE'),{exact:true})).toBeVisible();
     expect(writes.at(-1)?.body).toMatchObject({requestedMode:'WASALX_MANAGED',targetCurrency:'EUR'});
-    await expect(templateCount).toHaveText(t('unknown'));await expect(flowCount).toHaveText('2');
+    await expect(templateCount).toHaveText(t('unknown'));await expect(flowCount).toHaveText(formatNumber(2, locale));
     await expect(section.getByText(t('compatibilityNotAssessed'),{exact:true})).toBeVisible();
     const count=writes.length;await page.evaluate(id=>{history.pushState({},'',`/app?view=connections&connection=${id}`);dispatchEvent(new PopStateEvent('popstate'));},beta);
     await expect(section.getByText(t('empty'),{exact:true})).toBeVisible();await expect(section.getByLabel(t('currency'),{exact:true})).toHaveValue('');expect(writes).toHaveLength(count);

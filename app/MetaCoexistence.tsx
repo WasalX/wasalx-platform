@@ -160,7 +160,7 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
   const stamp = (value: string) => Number.isFinite(Date.parse(value)) ? formatDateTime(value, locale) : t("tenant.metaCoexistence.unknown");
   const number = (value: number) => formatNumber(value, locale);
   const captureActive = summary && (summary.consent.history || summary.consent.contacts || summary.consent.echoes);
-  return <section className={`connection-detail-section ${styles.section}`} aria-labelledby="meta-coexistence-title" aria-busy={loading || stopping}>
+  return <section className={`connection-detail-section ${styles.section}`} aria-labelledby="meta-coexistence-title">
     <div className="connection-detail-section-head"><div><h3 id="meta-coexistence-title">{t("tenant.metaCoexistence.title")}</h3><p>{t("tenant.metaCoexistence.intro")}</p></div></div>
     {error ? <p role="alert">{error}</p> : null}
     {uncertain ? <p role="status">{t("tenant.metaCoexistence.checkSaved")}</p> : null}

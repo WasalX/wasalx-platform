@@ -984,14 +984,14 @@ export function ConnectionDetail({
           </div>
         ) : loadError && !detail ? (
           <div className="connection-detail-error" role="alert">
-            <span className="warning-box">!</span>
+            <span className="warning-box" aria-hidden="true">!</span>
             <div>
               <b>{t("tenant.connection.unavailable")}</b>
               <p>{loadError}</p>
               {sessionExpired ? (
                 <a className="button small secondary" href={signInHref}>{t("tenant.connection.signInAgain")}</a>
               ) : (
-                <button className="button small" onClick={() => void reload()}>
+                <button type="button" className="button small" onClick={() => void reload()}>
                   {t("common.actions.retry")}
                 </button>
               )}
@@ -1007,7 +1007,7 @@ export function ConnectionDetail({
                 {sessionExpired ? (
                   <a className="button small secondary" href={signInHref}>{t("tenant.connection.signInAgain")}</a>
                 ) : (
-                  <button onClick={() => void refresh()}>{t("tenant.connection.retryRefresh")}</button>
+                  <button type="button" onClick={() => void refresh()}>{t("tenant.connection.retryRefresh")}</button>
                 )}
               </div>
             ) : null}
@@ -1026,7 +1026,7 @@ export function ConnectionDetail({
 
             {detail.action_reason && (detail.state !== "PAUSED" || duplicateIdentity) ? (
               <div className="connection-detail-alert connection-detail-alert-danger" role="alert">
-                <span>!</span>
+                <span aria-hidden="true">!</span>
                 <div>
                   <b>{t(duplicateIdentity ? "tenant.connection.duplicateDetails" : "tenant.connection.actionReason")}</b>
                   <p>{t(duplicateIdentity
@@ -1106,6 +1106,7 @@ export function ConnectionDetail({
                       <b>{t("tenant.connection.authorization.scan.connectedTitle")}</b>
                       <p>{t("tenant.connection.authorization.scan.connectedBody")}</p>
                       <button
+                        type="button"
                         className="button small secondary connection-detail-qr-restart"
                         disabled={authorizationPending}
                         onClick={() => void recordScanComplete()}
@@ -1149,6 +1150,7 @@ export function ConnectionDetail({
                             <small>{t("tenant.connection.authorization.qr.until", { time: exactTimeWithSeconds(qr.expiresAt, locale, t("tenant.time.invalid")) })}</small>
                           </div>
                           <button
+                            type="button"
                             className="button small secondary connection-detail-qr-restart"
                             disabled={authorizationPending || Boolean(detail.onboarding_scan_acknowledged_at)}
                             onClick={() => void recordScanComplete()}
@@ -1165,6 +1167,7 @@ export function ConnectionDetail({
                           <p>{qr.expiresAt ? t("tenant.connection.authorization.qr.expiredAt", { time: exactTimeWithSeconds(qr.expiresAt, locale, t("tenant.time.invalid")) }) : t("tenant.connection.authorization.qr.expiredUnknown")}</p>
                           {canConfigure ? (
                             <button
+                              type="button"
                               className="button small secondary connection-detail-qr-restart"
                               disabled={actionPending || operationPending || sessionExpired}
                               onClick={() => void runAction("restart")}
@@ -1177,6 +1180,7 @@ export function ConnectionDetail({
                     ) : null}
                     <div className="connection-detail-authorization-actions connection-detail-auth-methods">
                       <button
+                        type="button"
                         className="button"
                         aria-pressed={!pairingOpen}
                         disabled={!authorizationReady || authorizationPending}
@@ -1194,6 +1198,7 @@ export function ConnectionDetail({
                               : t("tenant.connection.authorization.qr.show")}
                       </button>
                       <button
+                        type="button"
                         className="button"
                         aria-pressed={pairingOpen}
                         disabled={!authorizationReady || authorizationPending}
@@ -1220,6 +1225,7 @@ export function ConnectionDetail({
                           />
                         </label>
                         <button
+                          type="button"
                           className="button"
                           disabled={!pairingPhone.trim() || authorizationPending}
                           onClick={requestPairingCode}
@@ -1243,6 +1249,7 @@ export function ConnectionDetail({
                     </p>
                     <div className="connection-detail-authorization-actions">
                       <button
+                        type="button"
                         className="button"
                         disabled={!authorizationReady || authorizationPending}
                         onClick={() => void continuePasskey()}
@@ -1270,7 +1277,9 @@ export function ConnectionDetail({
                       {t("tenant.connection.authorization.passkey.extensionBoundary")}
                     </p>
                     <button
+                      type="button"
                       className="text-button connection-detail-advanced-toggle"
+                      aria-expanded={advancedPasskeyOpen}
                       onClick={() => setAdvancedPasskeyOpen((value) => !value)}
                     >
                       {t(advancedPasskeyOpen ? "tenant.connection.authorization.passkey.hideAdvanced" : "tenant.connection.authorization.passkey.showAdvanced")}
@@ -1278,7 +1287,7 @@ export function ConnectionDetail({
                     {advancedPasskeyOpen ? (
                       <div className="connection-detail-passkey-advanced">
                         <div className="connection-detail-alert connection-detail-alert-warning">
-                          <span>!</span>
+                          <span aria-hidden="true">!</span>
                           <div>
                             <b>{t("tenant.connection.authorization.passkey.advancedTitle")}</b>
                             <p>{t("tenant.connection.authorization.passkey.advancedBody")}</p>
@@ -1291,6 +1300,7 @@ export function ConnectionDetail({
                         </ol>
                         <div className="connection-detail-authorization-actions">
                           <button
+                            type="button"
                             className="button secondary"
                             disabled={!passkeyChallenge || authorizationPending}
                             onClick={() => void copyPasskeyChallenge()}
@@ -1309,6 +1319,7 @@ export function ConnectionDetail({
                         {passkeyChallenge ? (
                           <textarea
                             className="connection-detail-challenge"
+                            dir="ltr"
                             value={JSON.stringify(passkeyChallenge, null, 2)}
                             readOnly
                             aria-label={t("tenant.connection.authorization.passkey.challengeLabel")}
@@ -1318,6 +1329,7 @@ export function ConnectionDetail({
                         <label>
                           {t("tenant.connection.authorization.passkey.assertionLabel")}
                           <textarea
+                            dir="ltr"
                             value={manualAssertion}
                             onChange={(event) => {
                               setManualAssertion(event.target.value);
@@ -1329,6 +1341,7 @@ export function ConnectionDetail({
                           />
                         </label>
                         <button
+                          type="button"
                           className="button"
                           disabled={!manualAssertion.trim() || authorizationPending}
                           onClick={submitManualPasskeyAssertion}
@@ -1349,6 +1362,7 @@ export function ConnectionDetail({
                     ) : null}
                     <div className="connection-detail-authorization-actions">
                       <button
+                        type="button"
                         className="button secondary"
                         disabled={!authorizationReady || authorizationPending}
                         onClick={() => void loadPasskeyConfirmation()}
@@ -1356,6 +1370,7 @@ export function ConnectionDetail({
                         {t(passkeyConfirmationCode ? "tenant.connection.authorization.passkey.refreshCode" : "tenant.connection.authorization.passkey.showCode")}
                       </button>
                       <button
+                        type="button"
                         className="button"
                         disabled={!authorizationReady || !passkeyConfirmationCode || authorizationPending}
                         onClick={() => void sendPasskeyConfirmation({ kind: "confirm", key: crypto.randomUUID() })}
@@ -1376,7 +1391,7 @@ export function ConnectionDetail({
                 ) : null}
                 {authorizationNotice ? (
                   <div className="connection-detail-alert connection-detail-alert-success connection-detail-auth-feedback" role="status" aria-live="polite">
-                    <span>✓</span>
+                    <span aria-hidden="true">✓</span>
                     <p>{typeof authorizationNotice === "string" ? authorizationNotice : !qr || qrExpired
                       ? t("tenant.connection.authorization.qr.notReady")
                       : t("tenant.connection.authorization.qr.refreshed", { expiresAt: exactTimeWithSeconds(qr.expiresAt, locale, t("tenant.time.invalid")) })}</p>
@@ -1384,13 +1399,14 @@ export function ConnectionDetail({
                 ) : null}
                 {authorizationError || sessionExpired ? (
                   <div className="connection-detail-alert connection-detail-alert-danger connection-detail-auth-feedback" role="alert">
-                    <span>!</span>
+                    <span aria-hidden="true">!</span>
                     <div>
                       <b>{t("tenant.connection.authorization.failedTitle")}</b>
                       <p>{authorizationError ?? t("tenant.connection.authorization.signInRequired")}</p>
                       <div className="connection-detail-inline-actions">
                         {authorizationRetry ? (
                           <button
+                            type="button"
                             className="button small"
                             disabled={authorizationPending}
                             onClick={retryAuthorization}
@@ -1404,6 +1420,7 @@ export function ConnectionDetail({
                           </a>
                         ) : null}
                         <button
+                          type="button"
                           className="text-button"
                           onClick={() => {
                             setAuthorizationError(null);
@@ -1528,13 +1545,13 @@ export function ConnectionDetail({
 
             {notice ? (
               <div className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite">
-                <span>✓</span>
+                <span aria-hidden="true">✓</span>
                 <p>{notice}</p>
               </div>
             ) : null}
             {actionError ? (
               <div className="connection-detail-alert connection-detail-alert-danger" role="alert">
-                <span>!</span>
+                <span aria-hidden="true">!</span>
                 <div>
                   <b>{t("tenant.connection.requestFailedTitle")}</b>
                   <p>{actionError}</p>
@@ -1546,6 +1563,7 @@ export function ConnectionDetail({
                     ) : null}
                     {retryIntent ? (
                       <button
+                        type="button"
                         className="button small"
                         disabled={actionPending}
                         onClick={() => void runAction(retryIntent.action, retryIntent)}
@@ -1554,6 +1572,7 @@ export function ConnectionDetail({
                       </button>
                     ) : null}
                     <button
+                      type="button"
                       className="text-button"
                       onClick={() => {
                         setActionError(null);
@@ -1586,6 +1605,7 @@ export function ConnectionDetail({
               ) : (
                 <div className="connection-detail-lifecycle-actions">
                   <button
+                    type="button"
                     className="button"
                     disabled={metaReconnectOpen || !canStart || operationPending || actionPending || authorizationPending}
                     onClick={() => void runAction("start")}
@@ -1594,6 +1614,7 @@ export function ConnectionDetail({
                     {t("tenant.connection.lifecycle.action.start")}
                   </button>
                   <button
+                    type="button"
                     className="button"
                     disabled={metaReconnectOpen || !canRestart || operationPending || actionPending || authorizationPending}
                     onClick={() => void runAction("restart")}
@@ -1602,6 +1623,7 @@ export function ConnectionDetail({
                     {t("tenant.connection.lifecycle.action.restart")}
                   </button>
                   <button
+                    type="button"
                     className="button"
                     disabled={metaReconnectOpen || !canPause || operationPending || actionPending || authorizationPending}
                     onClick={() => void runAction("pause")}
@@ -1619,6 +1641,7 @@ export function ConnectionDetail({
                   ) : null}
                   {syncRecoveryNeeded ? (
                     <button
+                      type="button"
                       className="button"
                       disabled={metaReconnectOpen || !canSync || operationPending || actionPending || authorizationPending || (detail.provider === "META" && !detail.disclosure_version && !metaGroupsAccepted)}
                       onClick={() => void runAction("sync")}
@@ -1645,6 +1668,7 @@ export function ConnectionDetail({
                   </div>
                   {!disconnecting ? (
                     <button
+                      type="button"
                       className="button connection-detail-danger-button"
                       disabled={metaReconnectOpen || operationPending || actionPending || authorizationPending}
                       ref={disconnectTrigger}
@@ -1660,6 +1684,7 @@ export function ConnectionDetail({
                       {t("tenant.connection.disconnect.typePrefix")} <code>{t("tenant.connection.disconnect.phrase")}</code> {t("tenant.connection.disconnect.typeSuffix")}
                       <input
                         ref={disconnectInput}
+                        dir="ltr"
                         value={confirmation}
                         onChange={(event) => {
                           setConfirmation(event.target.value);
@@ -1671,6 +1696,7 @@ export function ConnectionDetail({
                     </label>
                     <div>
                       <button
+                        type="button"
                         className="button secondary"
                         onClick={() => {
                           restoreDisconnectFocus.current = true;
@@ -1682,6 +1708,7 @@ export function ConnectionDetail({
                         {t("common.actions.cancel")}
                       </button>
                       <button
+                        type="button"
                         className="button connection-detail-danger-button"
                         disabled={metaReconnectOpen || confirmation !== "DISCONNECT" || actionPending || authorizationPending}
                         onClick={() => void runAction("disconnect")}
@@ -1723,7 +1750,7 @@ function WahaGroupInitiationPolicy({connectionId,canWrite,mutationHeaders,draftC
   const restoreToggleFocus=()=>window.requestAnimationFrame(()=>toggleRef.current?.focus({preventScroll:true}));
   const discard=()=>{setEnabled(policy?.allow_human_group_workspace_initiation??false);setReason("");setError(null);setNotice(null);saveAttempt.current=null;restoreToggleFocus()};
   const save=async(event:React.FormEvent<HTMLFormElement>)=>{event.preventDefault();if(!policy||!dirty||!canWrite||pending||reason.trim().length<3)return;const body={connectionId,expectedVersion:policy.version,enabled:policy.enabled,inboundResponseOnly:policy.inbound_response_only,allowHumanGroupWorkspaceInitiation:enabled,responseWindowSeconds:policy.response_window_seconds,connectionCapacity:policy.connection_capacity,connectionRefillTokens:policy.connection_refill_tokens,connectionRefillSeconds:policy.connection_refill_seconds,numberCapacity:policy.number_capacity,numberRefillTokens:policy.number_refill_tokens,numberRefillSeconds:policy.number_refill_seconds,minimumSpacingSeconds:policy.minimum_spacing_seconds,reason:reason.trim()};const fingerprint=JSON.stringify(body);if(saveAttempt.current?.fingerprint!==fingerprint)saveAttempt.current={fingerprint,key:crypto.randomUUID()};setPending(true);setError(null);setNotice(null);try{const response=await fetch("/api/waha-outbound-safety",{method:"PATCH",headers:{...mutationHeaders,"idempotency-key":saveAttempt.current.key},body:fingerprint});if(!response.ok)throw operatorLocalFailure(await apiError(response));const next=await response.json() as WahaOutboundPolicy;saveAttempt.current=null;setPolicy(next);setEnabled(next.allow_human_group_workspace_initiation);setReason("");setNotice(t("tenant.connection.sendPolicy.saved"));focusAfterSave.current=true}catch(saveError){setError(operatorFailureMessage(saveError, t("tenant.connection.sendPolicy.errors.save")))}finally{setPending(false)}};
-  return <section className="connection-detail-section" aria-labelledby="waha-send-policy-title"><div className="connection-detail-section-head"><div><h3 id="waha-send-policy-title">{t("tenant.connection.sendPolicy.title")}</h3><p>{t("tenant.connection.sendPolicy.body")}</p></div></div>{loading?<p className="connection-detail-note" role="status">{t("tenant.connection.sendPolicy.loading")}</p>:policy?<form data-unsaved={dirty||undefined} onSubmit={save}><div className="setting-row"><span><b>{t("tenant.connection.sendPolicy.initiationTitle")}</b><small id="waha-group-initiation-help">{t("tenant.connection.sendPolicy.initiationBody")}</small></span><button ref={toggleRef} type="button" className={`switch ${enabled?"on":""}`} aria-pressed={enabled} aria-expanded={dirty} aria-controls="waha-send-policy-change" aria-describedby="waha-group-initiation-help" aria-label={t("tenant.connection.sendPolicy.initiationToggle")} disabled={!canWrite||pending} onClick={()=>{setEnabled(value=>!value);setReason("");setError(null);setNotice(null)}}><span/></button></div>{dirty?<div id="waha-send-policy-change" role="status" aria-live="polite"><label htmlFor="waha-send-policy-reason">{t("tenant.connection.sendPolicy.reason")}<input id="waha-send-policy-reason" value={reason} minLength={3} maxLength={500} required dir="auto" aria-describedby="waha-send-policy-reason-help" onChange={event=>setReason(event.target.value)}/><small id="waha-send-policy-reason-help">{t("tenant.connection.sendPolicy.reasonHelp")}</small></label></div>:null}{!canWrite?<p className="connection-detail-note">{t("tenant.connection.sendPolicy.readOnly")}</p>:null}{error?<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span>!</span><p>{error}</p></div>:null}{notice?<div className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite"><span>✓</span><p>{notice}</p></div>:null}{dirty?<div className="connection-detail-inline-actions"><button type="button" className="button secondary" disabled={pending} onClick={discard}>{t("tenant.settings.actions.discard")}</button><button className="button primary" type="submit" disabled={pending||reason.trim().length<3}>{t(pending?"tenant.settings.actions.saving":"tenant.settings.actions.save")}</button></div>:null}</form>:<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span>!</span><div><b>{t("tenant.connection.sendPolicy.unavailableTitle")}</b><p>{error}</p><button className="button small" onClick={()=>void load()}>{t("common.actions.retry")}</button></div></div>}</section>;
+  return <section className="connection-detail-section" aria-labelledby="waha-send-policy-title"><div className="connection-detail-section-head"><div><h3 id="waha-send-policy-title">{t("tenant.connection.sendPolicy.title")}</h3><p>{t("tenant.connection.sendPolicy.body")}</p></div></div>{loading?<p className="connection-detail-note" role="status">{t("tenant.connection.sendPolicy.loading")}</p>:policy?<form data-unsaved={dirty||undefined} onSubmit={save}><div className="setting-row"><span><b>{t("tenant.connection.sendPolicy.initiationTitle")}</b><small id="waha-group-initiation-help">{t("tenant.connection.sendPolicy.initiationBody")}</small></span><button ref={toggleRef} type="button" className={`switch ${enabled?"on":""}`} aria-pressed={enabled} aria-expanded={dirty} aria-controls="waha-send-policy-change" aria-describedby="waha-group-initiation-help" aria-label={t("tenant.connection.sendPolicy.initiationToggle")} disabled={!canWrite||pending} onClick={()=>{setEnabled(value=>!value);setReason("");setError(null);setNotice(null)}}><span/></button></div>{dirty?<div id="waha-send-policy-change" role="status" aria-live="polite"><label htmlFor="waha-send-policy-reason">{t("tenant.connection.sendPolicy.reason")}<input id="waha-send-policy-reason" value={reason} minLength={3} maxLength={500} required dir="auto" aria-describedby="waha-send-policy-reason-help" onChange={event=>setReason(event.target.value)}/><small id="waha-send-policy-reason-help">{t("tenant.connection.sendPolicy.reasonHelp")}</small></label></div>:null}{!canWrite?<p className="connection-detail-note">{t("tenant.connection.sendPolicy.readOnly")}</p>:null}{error?<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><p>{error}</p></div>:null}{notice?<div className="connection-detail-alert connection-detail-alert-success" role="status" aria-live="polite"><span aria-hidden="true">✓</span><p>{notice}</p></div>:null}{dirty?<div className="connection-detail-inline-actions"><button type="button" className="button secondary" disabled={pending} onClick={discard}>{t("tenant.settings.actions.discard")}</button><button className="button primary" type="submit" disabled={pending||reason.trim().length<3}>{t(pending?"tenant.settings.actions.saving":"tenant.settings.actions.save")}</button></div>:null}</form>:<div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span aria-hidden="true">!</span><div><b>{t("tenant.connection.sendPolicy.unavailableTitle")}</b><p>{error}</p><button type="button" className="button small" onClick={()=>void load()}>{t("common.actions.retry")}</button></div></div>}</section>;
 }
 
 function MetaCredentialRotation({
@@ -1851,12 +1878,12 @@ function MetaCredentialRotation({
       )}
       {notice ? (
         <div className="connection-detail-alert connection-detail-alert-success meta-groups-feedback" role="status" aria-live="polite">
-          <span>✓</span><p>{notice}</p>
+          <span aria-hidden="true">✓</span><p>{notice}</p>
         </div>
       ) : null}
       {error ? (
         <div className="connection-detail-alert connection-detail-alert-danger meta-groups-feedback" role="alert">
-          <span>!</span>
+          <span aria-hidden="true">!</span>
           <div>
             <b>{t("tenant.connection.metaCredential.errorTitle")}</b>
             <p>{error}</p>
@@ -2004,11 +2031,11 @@ function MetaOfficialGroups({
         <p className="connection-detail-note" role="status">{t("tenant.connection.officialGroups.verifying")}</p>
       ) : capabilityError ? (
         <div className="connection-detail-alert connection-detail-alert-danger meta-groups-feedback" role="alert">
-          <span>!</span>
+          <span aria-hidden="true">!</span>
           <div>
             <b>{t("tenant.connection.officialGroups.unverifiedTitle")}</b>
             <p>{t("tenant.connection.officialGroups.unverifiedBody", { message: capabilityError })}</p>
-            <button className="button small" onClick={() => void loadCapability()}>
+            <button type="button" className="button small" onClick={() => void loadCapability()}>
               {t("tenant.connection.officialGroups.checkAgain")}
             </button>
           </div>
@@ -2017,11 +2044,11 @@ function MetaOfficialGroups({
         <p className="connection-detail-note">{t("tenant.connection.officialGroups.consentRequired")}</p>
       ) : capability && !capability.eligible ? (
         <div className="connection-detail-alert connection-detail-alert-warning meta-groups-feedback" role="status">
-          <span>!</span>
+          <span aria-hidden="true">!</span>
           <div>
             <b>{t("tenant.connection.officialGroups.unavailableTitle")}</b>
             <p>{t("tenant.connection.officialGroups.unavailableBody")}</p>
-            <button className="button small" onClick={() => void loadCapability()}>
+            <button type="button" className="button small" onClick={() => void loadCapability()}>
               {t("tenant.connection.officialGroups.recheck")}
             </button>
           </div>
@@ -2083,6 +2110,7 @@ function MetaOfficialGroups({
                   {t("tenant.connection.officialGroups.requirements")}
                 </a>
                 <button
+                  type="button"
                   className="button primary"
                   disabled={creating || !subject.trim()}
                   onClick={() => void createGroup()}
@@ -2096,16 +2124,16 @@ function MetaOfficialGroups({
           )}
           {createNotice ? (
             <div className="connection-detail-alert connection-detail-alert-success meta-groups-feedback" role="status">
-              <span>✓</span><p>{createNotice}</p>
+              <span aria-hidden="true">✓</span><p>{createNotice}</p>
             </div>
           ) : null}
           {createError ? (
             <div className="connection-detail-alert connection-detail-alert-danger meta-groups-feedback" role="alert">
-              <span>!</span>
+              <span aria-hidden="true">!</span>
               <div>
                 <b>{t("tenant.connection.officialGroups.requestFailedTitle")}</b>
                 <p>{createError}</p>
-                <button className="button small" disabled={creating} onClick={() => void createGroup()}>
+                <button type="button" className="button small" disabled={creating} onClick={() => void createGroup()}>
                   {t("tenant.actions.retrySameRequest")}
                 </button>
               </div>
@@ -2128,7 +2156,7 @@ export function ConnectionModal({
   dashboardChanged: () => Promise<boolean>;
   created: (id: string) => void;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [provider, setProvider] = useState<"waha" | "meta">("waha");
   const [step, setStep] = useState(1);
   const [creating, setCreating] = useState(false);
@@ -2230,7 +2258,7 @@ export function ConnectionModal({
         <div className="modal-head">
           <div>
             {provider === "meta" && step === 2 && !metaManual ? null : <span className="eyebrow">
-              {t("tenant.setup.eyebrow", { step: Math.min(step, 3) })}
+              {t("tenant.setup.eyebrow", { step: formatNumber(Math.min(step, 3), locale), total: formatNumber(3, locale) })}
             </span>}
             <h2 data-modal-initial-focus tabIndex={-1}>
               {step === 1
@@ -2328,7 +2356,7 @@ export function ConnectionModal({
         ) : step === 2 ? (
           <div className="meta-setup-step">
             <div className="disclosure">
-              <span className="warning-box">!</span>
+              <span className="warning-box" aria-hidden="true">!</span>
               <div>
                 <b>
                   {provider === "waha"
@@ -2436,7 +2464,7 @@ export function ConnectionModal({
         )}
         {error ? (
           <div className="disclosure" role="alert">
-            <span className="warning-box">!</span>
+            <span className="warning-box" aria-hidden="true">!</span>
             <div>
               <b>{t("tenant.setup.errors.title")}</b>
               <p>{error}</p>
@@ -2451,6 +2479,7 @@ export function ConnectionModal({
         {step === 2 && provider === "meta" && !metaManual ? null : <div className="modal-actions">
           {step < 4 && (
             <button
+              type="button"
               className="button secondary"
               onClick={() => { if (step === 1) { closeGuard.requestClose(); return; } if (step === 2) setMetaManual(false); setStep(step - 1); }}
             >
@@ -2458,6 +2487,7 @@ export function ConnectionModal({
             </button>
           )}
           <button
+            type="button"
             className="button primary"
             disabled={
               creating ||
