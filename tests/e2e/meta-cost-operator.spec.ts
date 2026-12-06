@@ -1,4 +1,4 @@
-import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
+import { axeOnReady, pressWhenReady, readStableLayout } from "../helpers/browser-readiness.mjs";
 import {expect,test,type Page,type Route,type Locator} from '@playwright/test';
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -338,3 +338,48 @@ test('operator tariff and selector replacement reads never submit stale imported
  }
  expect(h.errors).toEqual([]);expect(h.expected).toEqual([]);
 });
+
+if (ready) {
+  test(
+    "tablet operator reassesses the final simulated cost effect",
+    { tag: ["@tablet", "@tablet-only"] },
+    async ({ page }) => {
+      const h = await setup(page);
+      expect(page.viewportSize()?.width).toBe(820);
+      await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+      expect((await page.request.get("/api/meta-costs/accounts")).status()).toBe(401);
+
+      const reassess = h.management.getByRole("group", { name: t("cost.manage.reassess"), exact: true });
+      const pager = reassess.getByRole("navigation", { name: t("cost.manage.reassessPages"), exact: true });
+      const submit = (count: number) => reassess.getByRole("button", {
+        name: t("cost.manage.reassessSelected", { count: formatNumber(count, locale) }),
+        exact: true,
+      });
+      await expect(submit(0)).toBeDisabled();
+      await pager.getByRole("button", { name: t("cost.next"), exact: true }).click();
+      await expect(pager.getByRole("button", { name: t("cost.next"), exact: true })).toBeDisabled();
+
+      const last = reassess.getByRole("checkbox", {
+        name: `${t("cost.manage.message", { count: formatNumber(101, locale) })} ·`,
+      });
+      await last.check();
+      await expect(last).toBeChecked();
+      expect(h.writes).toHaveLength(0);
+      await submit(1).click();
+      await expect.poll(() => h.writes.length).toBe(1);
+      const [write] = h.writes;
+      expect(write!.path).toBe(`${root()}/accounts/${account}/reassess`);
+      expect(write!.body).toEqual({
+        purpose: "UPSTREAM_REFERENCE",
+        items: [{ deliveryId: h.rows[100]!.deliveryId, expectedHeadId: h.rows[100]!.id }],
+      });
+      await expect(last).not.toBeChecked();
+      await expect(submit(0)).toBeDisabled();
+      expect(await readStableLayout(page, () => page.evaluate(() =>
+        document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+      ))).toBe(true);
+      expect(h.expected).toEqual([]);
+      expect(h.errors).toEqual([]);
+    },
+  );
+}

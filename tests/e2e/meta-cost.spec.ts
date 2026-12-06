@@ -3,6 +3,7 @@ import { expect,test,type Route } from "@playwright/test";
 import type { MetaCostUsageSnapshot } from "../../packages/core/src/meta-cost";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
+import { registerSliceFiveTabletJourney } from "./slice-five-tablet.fixture";
 import { waitForTenantView } from "./tenant-view-ready";
 
 const role=process.env.WASALX_E2E_ROLE??"tenant_owner",locale=process.env.WASALX_E2E_LOCALE??"en";
@@ -161,3 +162,5 @@ if (role === "auditor") {
     });
   });
 }
+
+registerSliceFiveTabletJourney(result);
