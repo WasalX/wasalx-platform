@@ -92,7 +92,7 @@ export function MetaCostStatementManagement({scope,accountId,window,revision,mut
     {current.verificationSha256?<button type="button" onClick={()=>void submit(`${root}/${current.id}/preview`,{expectedVersion:current.version,expectedVerificationSha256:current.verificationSha256})}>{t("cost.statement.preview")}</button>:null}
    </>:null}
    {current.preview?<><h4>{t("cost.statement.preview")}</h4><p><bdi dir="ltr">{String(current.preview.currency)} {String(current.preview.amount)}</bdi> · {t(`cost.statement.coverage.${String(current.preview.coverage)}`)}</p>
-    <p>{t("cost.statement.difference")}: <bdi dir="ltr">{current.preview.difference===null?t("cost.pending"):String(current.preview.difference)}</bdi></p>
+    <p>{t("cost.statement.difference")}: {current.preview.difference===null?t("cost.pending"):<bdi dir="ltr">{String(current.preview.difference)}</bdi>}</p>
     <p>{t("cost.statement.unresolved",{count:formatNumber(Number(current.preview.unresolvedAssessments)+Number(current.preview.unknownModeAssessments),locale)})}</p>
     <button type="button" disabled={current.state!=="REVIEWED"||!current.previewSha256} onClick={()=>void submit(`${root}/${current.id}/publish`,{expectedVersion:current.version,expectedInputSha256:current.inputSha256,expectedVerificationSha256:current.verificationSha256,expectedPreviewSha256:current.previewSha256,expectedCurrentHeadId:current.preview!.currentHeadId})}>{t("cost.statement.publish")}</button></>:null}
    {current.writeDisposition==="UNKNOWN"||current.writeDisposition==="ADMITTED"||current.privacyReviews.some(target=>target.state==="PENDING")?<details><summary>{t("cost.statement.recovery")}</summary><p>{t("cost.statement.recoveryHelp")}</p>

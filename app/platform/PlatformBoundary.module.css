@@ -33,9 +33,14 @@
 }
 
 .primaryButton {
-  border-color: var(--wx-color-text);
-  background: var(--wx-color-text);
-  color: var(--wx-color-page);
+  border-color: var(--wx-color-accent-solid);
+  background: var(--wx-color-accent-solid);
+  color: var(--wx-color-on-solid);
+}
+
+.primaryButton:hover {
+  border-color: var(--wx-color-accent-solid-hover);
+  background: var(--wx-color-accent-solid-hover);
 }
 
 .secondaryButton {
@@ -48,6 +53,8 @@
   min-height: 100vh;
   place-items: center;
   padding: var(--wx-space-6);
+  background: var(--wx-color-page);
+  color: var(--wx-color-text);
 }
 
 .authPanel {
@@ -131,4 +138,11 @@
   border: 1px solid var(--wx-color-border);
   border-radius: var(--wx-radius-panel);
   background: var(--wx-color-surface-raised);
+}
+
+@media (any-pointer: coarse) {
+  .primaryButton,
+  .secondaryButton {
+    min-block-size: 44px;
+  }
 }

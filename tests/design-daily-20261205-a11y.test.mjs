@@ -189,3 +189,239 @@ test("TicketEventEditor localizes step-index dropdown labels with formatNumber (
     /t\("ticketEvent\.stepLabel", \{ number: formatNumber\(index \+ 1, locale\), type: t\(`ticketEvent\.node\.\$\{node\.type\}`\) \}\)/u,
   );
 });
+
+test("Platform Console keeps live regions free of aria-busy, omits tenant slugs, hides decorative marks, and declares explicit button types (#214)", async () => {
+  const [
+    platformConsole,
+    deletionReview,
+    costManagement,
+    costStatements,
+    transitionOperator,
+    platformLoading,
+    platformError,
+  ] = await Promise.all([
+    read("app/platform/PlatformConsole.tsx"),
+    read("app/platform/MetaDeletionReview.tsx"),
+    read("app/platform/MetaCostManagement.tsx"),
+    read("app/platform/MetaCostStatementManagement.tsx"),
+    read("app/platform/MetaTransitionOperator.tsx"),
+    read("app/platform/PlatformLoading.tsx"),
+    read("app/platform/error.tsx"),
+  ]);
+
+  // WCAG 4.1.3: no live-region ancestor in interactive Platform Console surfaces sets aria-busy.
+  for (const [name, source] of [
+    ["PlatformConsole.tsx", platformConsole],
+    ["MetaDeletionReview.tsx", deletionReview],
+    ["MetaCostManagement.tsx", costManagement],
+    ["MetaCostStatementManagement.tsx", costStatements],
+    ["MetaTransitionOperator.tsx", transitionOperator],
+  ]) {
+    assert.doesNotMatch(source, /\baria-busy\b/u, `${name} must not set aria-busy on live regions or their ancestors`);
+  }
+  assert.match(platformConsole, /<section className=\{styles\.panel\} id="tenants">/u);
+
+  // DESIGN.md #779: SupportDialog never displays tenant slugs alongside workspace names.
+  assert.doesNotMatch(platformConsole, /\{tenant\.name\} · \{tenant\.slug\}/u);
+  assert.match(
+    platformConsole,
+    /<option key=\{tenant\.tenant_id\} value=\{tenant\.tenant_id\}>\{tenant\.name\}<\/option>/u,
+  );
+
+  // RTL hygiene: localized fallback strings are never wrapped inside <bdi dir="ltr">.
+  assert.doesNotMatch(
+    costStatements,
+    /<bdi dir="ltr">\{[^}]*t\("cost\.pending"\)/u,
+    "MetaCostStatementManagement must not wrap localized pending text in dir=ltr",
+  );
+  assert.match(
+    costStatements,
+    /current\.preview\.difference===null\?t\("cost\.pending"\):<bdi dir="ltr">\{String\(current\.preview\.difference\)\}<\/bdi>/u,
+  );
+  assert.doesNotMatch(
+    platformConsole,
+    /<bdi dir="ltr">\{data\.accountId \?\? t\("platform\.metaRouting\.none"\)\}<\/bdi>/u,
+    "PlatformConsole must not wrap localized none fallback in dir=ltr",
+  );
+  assert.match(
+    platformConsole,
+    /\{data\.accountId \? <bdi dir="ltr">\{data\.accountId\}<\/bdi> : t\("platform\.metaRouting\.none"\)\}/u,
+  );
+
+  // Decorative glyphs and marks carry aria-hidden="true".
+  assert.match(platformConsole, /<span className=\{styles\.operatorMark\} aria-hidden="true">WX<\/span>/u);
+  assert.match(platformConsole, /<span className=\{styles\.scopeDot\} aria-hidden="true" \/>/u);
+  assert.match(platformConsole, /<span className=\{styles\.avatar\} aria-hidden="true">/u);
+  assert.match(platformConsole, /<span className=\{styles\.liveDot\} aria-hidden="true" \/>/u);
+  assert.match(platformConsole, /<span className=\{styles\.workerEngine\} aria-hidden="true">/u);
+  assert.match(platformConsole, /<section className=\{styles\.boundaryNote\}><span aria-hidden="true">i<\/span>/u);
+  assert.match(platformConsole, /<div className=\{styles\.consentNote\}><span aria-hidden="true">✓<\/span>/u);
+  assert.match(platformConsole, /<div className=\{styles\.warningBox\}><span aria-hidden="true">!<\/span>/u);
+  assert.equal(
+    platformConsole.match(/<div className=\{styles\.warningBox\}><span aria-hidden="true">i<\/span>/gu)?.length,
+    2,
+  );
+  assert.match(platformConsole, /<span aria-hidden="true"><i style=\{\{ inlineSize: `\$\{progress\}%` \}\} \/><\/span>/u);
+  assert.match(platformConsole, /<i aria-hidden="true" \/>\{label \?\? stateLabel\(value, t\)\}/u);
+  assert.match(platformLoading, /<span className=\{styles\.operatorMark\} aria-hidden="true">WX<\/span>/u);
+
+  // Every <button> across Platform Console and boundary TSX declares an explicit type attribute.
+  const openingTagEnd = (source, start) => {
+    let depth = 0;
+    let quote = "";
+    for (let index = start; index < source.length; index += 1) {
+      const char = source[index];
+      if (quote) {
+        if (char === quote) quote = "";
+      } else if (char === '"' || char === "'" || char === "`") {
+        quote = char;
+      } else if (char === "{") {
+        depth += 1;
+      } else if (char === "}") {
+        depth -= 1;
+      } else if (char === ">" && depth === 0) {
+        return index + 1;
+      }
+    }
+    return source.length;
+  };
+  for (const [name, source] of [
+    ["PlatformConsole.tsx", platformConsole],
+    ["MetaDeletionReview.tsx", deletionReview],
+    ["MetaCostManagement.tsx", costManagement],
+    ["MetaCostStatementManagement.tsx", costStatements],
+    ["MetaTransitionOperator.tsx", transitionOperator],
+    ["PlatformLoading.tsx", platformLoading],
+    ["error.tsx", platformError],
+  ]) {
+    const missingType = [...source.matchAll(/<button\b/gu)]
+      .map((match) => source.slice(match.index, openingTagEnd(source, match.index)))
+      .filter((tag) => !/\btype="(?:button|submit|reset)"/u.test(tag));
+    assert.deepEqual(
+      missingType,
+      [],
+      `${name}: every <button> must declare an explicit type attribute`,
+    );
+  }
+});
+
+test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, and PlatformBoundary tokens hold (#214)", async () => {
+  const [css, deletionReview, boundaryCss] = await Promise.all([
+    read("app/platform/PlatformConsole.module.css"),
+    read("app/platform/MetaDeletionReview.tsx"),
+    read("app/platform/PlatformBoundary.module.css"),
+  ]);
+
+  // WCAG 2.5.8 desktop target floor (>= 24x24 px) and coarse-pointer 44 px floor via any-pointer: coarse.
+  assert.match(
+    css,
+    /\.operatorCard button,\.textButton \{[^}]*min-inline-size: 24px;[^}]*min-block-size: 24px;/u,
+  );
+  assert.match(css, /\.operatorCard button \{ display: inline-grid; place-items: center; \}/u);
+  assert.match(
+    css,
+    /\.textButton \{ display: inline-flex; align-items: center; justify-content: center; padding-inline: var\(--wx-space-1\); \}/u,
+  );
+  assert.doesNotMatch(css, /@media \(pointer: coarse\)/u);
+  const coarseMatches = [...css.matchAll(/@media \(any-pointer: coarse\) \{([\s\S]*?)\n\}/gu)];
+  const mainCoarseMatch = coarseMatches.find((match) => match[1].includes("min-block-size: 44px;"));
+  assert.ok(mainCoarseMatch, "PlatformConsole.module.css defines a 44 px @media (any-pointer: coarse) block");
+  const coarseBlock = mainCoarseMatch[1];
+  assert.match(
+    coarseBlock,
+    /\.operatorCard button,\.rowActions button,\.textButton,\.themeButton,\.localeSwitcher button,\.dialog header>button,\.drawer header>button \{ min-inline-size: 44px; min-block-size: 44px; \}/u,
+  );
+  for (const selector of [
+    ".primaryButton",
+    ".secondaryButton",
+    ".dangerButton",
+    ".navigation a",
+    ".toolbar :is(input,select)",
+    '.formGrid :is(input:not([type="checkbox"],[type="radio"],[type="file"],[type="hidden"]),select)',
+    '.routingFields label:has(input[type="checkbox"])',
+    '.transitionFields :is(input:not([type="checkbox"]),select)',
+    ".transitionFields .transitionCheck",
+    ".transitionSelect select",
+  ]) {
+    assert.ok(coarseBlock.includes(selector), `PlatformConsole coarse-pointer rule includes ${selector}`);
+  }
+  assert.match(coarseBlock, /min-block-size: 44px;/u);
+  const routingCheckboxBaseIndex = css.lastIndexOf(
+    '.routingFields label:has(input[type="checkbox"]) { flex-direction: row; align-items: center; min-block-size: var(--wx-control-height); }',
+  );
+  assert.ok(routingCheckboxBaseIndex >= 0, "PlatformConsole defines the base routing checkbox label height rule");
+  assert.ok(
+    mainCoarseMatch.index > routingCheckboxBaseIndex,
+    "PlatformConsole coarse-pointer 44 px block follows base routing checkbox label rule so it is not overwritten",
+  );
+  const deletionBaseIndex = css.lastIndexOf('.deletionForm :is(input:not([type="file"]), select)');
+  assert.ok(deletionBaseIndex >= 0, "PlatformConsole defines base deletionForm control rules");
+  assert.ok(
+    mainCoarseMatch.index > deletionBaseIndex,
+    "PlatformConsole coarse-pointer 44 px block follows all form base rules",
+  );
+
+  // MetaDeletionReview wraps form actions in styles.deletionActions and styles feedback/empty/pagination states.
+  assert.match(
+    deletionReview,
+    /\{feedback\?<p className=\{styles\.dialogFeedback\} role="alert">\{feedback\}<\/p>:null\}/u,
+  );
+  assert.match(
+    deletionReview,
+    /\{page&&!page\.items\.length\?<p className=\{styles\.empty\}>\{t\("platform\.deletion\.empty"\)\}<\/p>:null\}/u,
+  );
+  assert.match(
+    deletionReview,
+    /\{page\?\.nextCursor\?<div className=\{styles\.pagination\}><button className=\{styles\.secondaryButton\}/u,
+  );
+  assert.equal(
+    deletionReview.match(/<div className=\{styles\.deletionActions\}>/gu)?.length,
+    2,
+    "MetaDeletionReview wraps both lookup and review form buttons in styles.deletionActions",
+  );
+  assert.match(
+    css,
+    /\.deletionActions \{ display: flex; flex-wrap: wrap; align-items: center; gap: var\(--wx-space-2\); \}/u,
+  );
+  assert.match(
+    css,
+    /@media \(max-width: 48rem\) \{[\s\S]*\.deletionActions \{ flex-direction: column; align-items: stretch; \}[\s\S]*\}/u,
+  );
+
+  // WCAG 1.4.11 forced-colors visibility for progress bars, status/live/scope dots, and dialogs/drawers.
+  const forcedBlocks = [...css.matchAll(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/gu)]
+    .map((match) => match[1])
+    .join("\n");
+  assert.match(
+    forcedBlocks,
+    /\.progress > span \{ forced-color-adjust: none; border: 1px solid CanvasText; background: Canvas; \}/u,
+  );
+  assert.match(
+    forcedBlocks,
+    /\.progress i \{ forced-color-adjust: none; background: Highlight; \}/u,
+  );
+  assert.match(
+    forcedBlocks,
+    /\.scopeDot, \.liveDot, \.status i \{ forced-color-adjust: none; border: 1px solid CanvasText; background: CanvasText; box-shadow: none; \}/u,
+  );
+  assert.match(forcedBlocks, /\.dialog, \.drawer \{ border-color: CanvasText; box-shadow: none; \}/u);
+
+  // PlatformBoundary.module.css aligns .primaryButton and .authPage with DESIGN.md tokens and coarse sizing.
+  assert.doesNotMatch(boundaryCss, /background:\s*var\(--wx-color-text\)/u);
+  assert.match(
+    boundaryCss,
+    /\.primaryButton \{\s*border-color: var\(--wx-color-accent-solid\);\s*background: var\(--wx-color-accent-solid\);\s*color: var\(--wx-color-on-solid\);\s*\}/u,
+  );
+  assert.match(
+    boundaryCss,
+    /\.primaryButton:hover \{\s*border-color: var\(--wx-color-accent-solid-hover\);\s*background: var\(--wx-color-accent-solid-hover\);\s*\}/u,
+  );
+  assert.match(
+    boundaryCss,
+    /\.authPage \{[\s\S]*background: var\(--wx-color-page\);\s*color: var\(--wx-color-text\);\s*\}/u,
+  );
+  assert.match(
+    boundaryCss,
+    /@media \(any-pointer: coarse\) \{\s*\.primaryButton,\s*\.secondaryButton \{\s*min-block-size: 44px;\s*\}\s*\}/u,
+  );
+});

@@ -277,8 +277,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     <div className={`theme-${theme} wx-design-system ${styles.shell}`} dir={direction} lang={locale}>
       <a className="skip-link" href="#platform-main">{t("platform.accessibility.skipToContent")}</a>
       <aside className={styles.sidebar} data-mobile-navigation-open={mobileNavigationOpen}>
-        <div className={styles.brand}><span className={styles.operatorMark}>WX</span><span>WasalX</span><small>{t("platform.brand.badge")}</small></div>
-        <div className={styles.scopeCard}><span className={styles.scopeDot} /><span><b>{t("platform.scope.title")}</b><small>{t("platform.scope.description")}</small></span></div>
+        <div className={styles.brand}><span className={styles.operatorMark} aria-hidden="true">WX</span><span>WasalX</span><small>{t("platform.brand.badge")}</small></div>
+        <div className={styles.scopeCard}><span className={styles.scopeDot} aria-hidden="true" /><span><b>{t("platform.scope.title")}</b><small>{t("platform.scope.description")}</small></span></div>
         <button
           ref={mobileNavigationButton}
           type="button"
@@ -297,20 +297,21 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
           <a aria-current={activeSection === "support" ? "page" : undefined} href="#support" onClick={() => closeMobileNavigation(setMobileNavigationOpen, mobileNavigationButton)}>{t("platform.navigation.support")}</a>
         </nav>
         <div className={styles.operatorCard}>
-          <span className={styles.avatar}>{formatInitials(operator.displayName, locale) || "OP"}</span>
+          <span className={styles.avatar} aria-hidden="true">{formatInitials(operator.displayName, locale) || "OP"}</span>
           <span><b dir="auto">{operator.displayName}</b><small>{t("platform.operator.mfaTime", { time: formatDateTime(operator.authenticatedAt * 1_000, locale, { hour: "2-digit", minute: "2-digit" }) })}</small></span>
-          <button aria-label={t("platform.actions.signOut")} disabled={signingOut} onClick={signOut}><MarketingIcon name="signOut" /></button>
+          <button type="button" aria-label={t("platform.actions.signOut")} disabled={signingOut} onClick={signOut}><MarketingIcon name="signOut" /></button>
         </div>
       </aside>
 
       <main className={styles.main} id="platform-main" tabIndex={-1}>
         <header className={styles.topbar}>
-          <div><span className={styles.liveDot} />{t("platform.topbar.managed")}</div>
+          <div><span className={styles.liveDot} aria-hidden="true" />{t("platform.topbar.managed")}</div>
           <span>{t("platform.topbar.expires", { time: formatDateTime(operator.expiresAt * 1_000, locale, { hour: "2-digit", minute: "2-digit" }) })}</span>
           <div className={styles.localeSwitcher}>
             <LocaleSwitcher locale={locale} label={t("common.locale.label")} errorMessage={t("common.errors.generic")} />
           </div>
           <button
+            type="button"
             aria-label={t(theme === "dark" ? "platform.theme.useLightLabel" : "platform.theme.useDarkLabel")}
             className={styles.themeButton}
             onClick={() => {
@@ -324,8 +325,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
           <section className={styles.hero} id="overview">
             <div><p className={styles.eyebrow}>{t("platform.hero.eyebrow")}</p><h1>{t("platform.hero.title")}</h1><p>{t("platform.hero.description")}</p></div>
             <div className={styles.heroActions}>
-              <button className={styles.secondaryButton} onClick={() => setModal({ kind: "support" })}>{t("platform.actions.support")}</button>
-              <button className={styles.primaryButton} onClick={() => setModal({ kind: "workspace" })}>{t("platform.actions.newWorkspace")}</button>
+              <button type="button" className={styles.secondaryButton} onClick={() => setModal({ kind: "support" })}>{t("platform.actions.support")}</button>
+              <button type="button" className={styles.primaryButton} onClick={() => setModal({ kind: "workspace" })}>{t("platform.actions.newWorkspace")}</button>
             </div>
           </section>
           {feedback ? <div className={styles.feedback} role="status">{feedback}</div> : null}
@@ -337,7 +338,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             <Metric label={t("platform.summary.meteringCapture")} value={t(captureState === "HEALTHY" ? "platform.summary.meteringCurrent" : captureState === "STALE" ? "platform.summary.meteringDelayed" : "platform.summary.meteringUnknown")} detail={monthCost} attention={captureState !== "HEALTHY"} />
           </section>
 
-          <section aria-busy={loadingTenants} className={styles.panel} id="tenants">
+          <section className={styles.panel} id="tenants">
             <div className={styles.panelHeader}><div><h2>{t("platform.tenants.title")}</h2><p>{t("platform.tenants.description")}</p></div><span>{t(visibleTenants.length === 1 ? "platform.tenants.count.one" : "platform.tenants.count", { count: formatNumber(visibleTenants.length, locale) })}</span></div>
             <div className={styles.toolbar}>
               <label><span className="wx-visually-hidden">{t("platform.tenants.searchLabel")}</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("platform.tenants.searchPlaceholder")} /></label>
@@ -363,20 +364,20 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                     <td><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></td>
                     <td><div className={styles.rowActions}>
                       <button type="button" disabled={loadingTenants || busy} onClick={() => setModal({ kind: "meta-routing", tenant })}>{t("platform.metaRouting.open")}</button>
-                      <button disabled={loadingTenants || busy} onClick={() => setModal({ kind: "meta-transition", tenant })}>{t("platform.metaTransition.open")}</button>
-                      <button disabled={loadingTenants || loadingUsage === tenant.tenant_id} onClick={() => inspectUsage(tenant)}>{loadingUsage === tenant.tenant_id ? t("platform.actions.loadingUsage") : t("platform.navigation.usage")}</button>
-                      {allowedActions.has("RETRY") ? <button disabled={loadingTenants || busy} onClick={() => void mutate(`tenants/${tenant.tenant_id}/provisioning/retry`, {})}>{t("platform.actions.retryLifecycle")}</button> : null}
-                      {allowedActions.has("SUSPEND") ? <button disabled={loadingTenants || busy} className={styles.dangerAction} onClick={() => setModal({ kind: "suspend", tenant })}>{t("platform.actions.suspendShort")}</button> : null}
-                      {allowedActions.has("RESUME") ? <button disabled={loadingTenants || busy} onClick={() => setModal({ kind: "resume", tenant })}>{t("platform.actions.reactivate")}</button> : null}
-                      <button disabled={loadingTenants || busy} onClick={() => setModal({ kind: "support", tenantId: tenant.tenant_id })}>{t("platform.actions.supportShort")}</button>
+                      <button type="button" disabled={loadingTenants || busy} onClick={() => setModal({ kind: "meta-transition", tenant })}>{t("platform.metaTransition.open")}</button>
+                      <button type="button" disabled={loadingTenants || loadingUsage === tenant.tenant_id} onClick={() => inspectUsage(tenant)}>{loadingUsage === tenant.tenant_id ? t("platform.actions.loadingUsage") : t("platform.navigation.usage")}</button>
+                      {allowedActions.has("RETRY") ? <button type="button" disabled={loadingTenants || busy} onClick={() => void mutate(`tenants/${tenant.tenant_id}/provisioning/retry`, {})}>{t("platform.actions.retryLifecycle")}</button> : null}
+                      {allowedActions.has("SUSPEND") ? <button type="button" disabled={loadingTenants || busy} className={styles.dangerAction} onClick={() => setModal({ kind: "suspend", tenant })}>{t("platform.actions.suspendShort")}</button> : null}
+                      {allowedActions.has("RESUME") ? <button type="button" disabled={loadingTenants || busy} onClick={() => setModal({ kind: "resume", tenant })}>{t("platform.actions.reactivate")}</button> : null}
+                      <button type="button" disabled={loadingTenants || busy} onClick={() => setModal({ kind: "support", tenantId: tenant.tenant_id })}>{t("platform.actions.supportShort")}</button>
                     </div></td>
                   </tr>;
                 })}</tbody>
               </table>
             </ScrollRegion>
             {!visibleTenants.length ? <div className={styles.empty}>{t("platform.tenants.empty")}</div> : null}
-            {tenantFailure ? <div className={styles.pagination} role="alert"><span>{t("platform.tenants.loadFailed")}</span><button className={styles.secondaryButton} disabled={loadingTenants} onClick={() => void retryTenantLoad()}>{t("platform.error.retry")}</button></div> : null}
-            {!tenantFailure && tenants.next_cursor ? <div className={styles.pagination}><button className={styles.secondaryButton} disabled={loadingTenants} onClick={() => void loadMoreTenants()}>{t(loadingTenants ? "platform.tenants.loadingMore" : "platform.tenants.loadMore")}</button></div> : null}
+            {tenantFailure ? <div className={styles.pagination} role="alert"><span>{t("platform.tenants.loadFailed")}</span><button type="button" className={styles.secondaryButton} disabled={loadingTenants} onClick={() => void retryTenantLoad()}>{t("platform.error.retry")}</button></div> : null}
+            {!tenantFailure && tenants.next_cursor ? <div className={styles.pagination}><button type="button" className={styles.secondaryButton} disabled={loadingTenants} onClick={() => void loadMoreTenants()}>{t(loadingTenants ? "platform.tenants.loadingMore" : "platform.tenants.loadMore")}</button></div> : null}
           </section>
 
           <div className={styles.twoColumn}>
@@ -388,12 +389,12 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                   const workerUtilization = worker.capacity ? sessions / worker.capacity : 1;
                   const reactivate = worker.lifecycle_state !== "ACTIVE";
                   return <article key={worker.worker_key}>
-                    <span className={styles.workerEngine}>{worker.engine === "GOWS" ? "G" : "N"}</span>
+                    <span className={styles.workerEngine} aria-hidden="true">{worker.engine === "GOWS" ? "G" : "N"}</span>
                     <span><span className={styles.workerKey}>{t("platform.workers.keyLabel")} <code dir="ltr">{worker.worker_key}</code></span><small><bdi dir="ltr">{worker.engine}</bdi> · {stateLabel(worker.rollout_mode, t)}</small><small>{worker.last_heartbeat_at ? t("platform.workers.lastHeartbeat", { time: formatRelativeTime(worker.last_heartbeat_at, locale, renderedAt) }) : t("platform.workers.noHeartbeat")}</small></span>
                     <span className={styles.workerCapacity}><b>{formatNumber(sessions, locale)}/{formatNumber(worker.capacity, locale)}</b><small>{t("platform.workers.assigned", { percent: formatNumber(workerUtilization, locale, { style: "percent", maximumFractionDigits: 0 }) })}</small></span>
                     <Status value={worker.lifecycle_state} />
                     <Status value={worker.health_state} />
-                    <button aria-label={t(reactivate ? "platform.workers.reactivateLabel" : "platform.workers.drainLabel", { worker: worker.worker_key })} className={styles.textButton} onClick={() => setModal({ kind: "worker", worker })}>{t(reactivate ? "platform.actions.reactivate" : "platform.actions.drain")}</button>
+                    <button type="button" aria-label={t(reactivate ? "platform.workers.reactivateLabel" : "platform.workers.drainLabel", { worker: worker.worker_key })} className={styles.textButton} onClick={() => setModal({ kind: "worker", worker })}>{t(reactivate ? "platform.actions.reactivate" : "platform.actions.drain")}</button>
                   </article>;
                 })}
                 {!overview.workers.length ? <div className={styles.empty}>{t("platform.workers.empty")}</div> : null}
@@ -401,15 +402,15 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             </section>
 
             <section className={styles.panel} id="support">
-              <div className={styles.panelHeader}><div><h2>{t("platform.support.title")}</h2><p>{t("platform.support.description", { active: formatNumber(number(overview.support_summary.active), locale), pending: formatNumber(number(overview.support_summary.pending), locale) })}</p></div><button className={styles.textButton} onClick={() => setModal({ kind: "support" })}>{t("platform.support.newRequest")}</button></div>
+              <div className={styles.panelHeader}><div><h2>{t("platform.support.title")}</h2><p>{t("platform.support.description", { active: formatNumber(number(overview.support_summary.active), locale), pending: formatNumber(number(overview.support_summary.pending), locale) })}</p></div><button type="button" className={styles.textButton} onClick={() => setModal({ kind: "support" })}>{t("platform.support.newRequest")}</button></div>
               <div className={styles.supportList}>
-                {overview.support_requests.map((request) => <article key={request.id}><span><b dir="auto">{request.tenant_name}</b><small dir="auto">{request.reason}</small></span><span><Status value={request.state} /><time dateTime={request.requested_at}>{formatRelativeTime(request.requested_at, locale, renderedAt)}</time></span><button className={styles.textButton} disabled={loadingSupport === request.id} aria-label={t("platform.support.inspectLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request)}>{loadingSupport === request.id ? t("platform.support.loading") : t("platform.support.inspect")}</button></article>)}
+                {overview.support_requests.map((request) => <article key={request.id}><span><b dir="auto">{request.tenant_name}</b><small dir="auto">{request.reason}</small></span><span><Status value={request.state} /><time dateTime={request.requested_at}>{formatRelativeTime(request.requested_at, locale, renderedAt)}</time></span><button type="button" className={styles.textButton} disabled={loadingSupport === request.id} aria-label={t("platform.support.inspectLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request)}>{loadingSupport === request.id ? t("platform.support.loading") : t("platform.support.inspect")}</button></article>)}
                 {!overview.support_requests.length ? <div className={styles.empty}>{t("platform.support.empty")}</div> : null}
               </div>
             </section>
           </div>
           <MetaDeletionReview csrfToken={operator.csrfToken} />
-          <section className={styles.boundaryNote}><span>i</span><p><b>{t("platform.boundary.title")}</b><small>{t("platform.boundary.description")}</small></p></section>
+          <section className={styles.boundaryNote}><span aria-hidden="true">i</span><p><b>{t("platform.boundary.title")}</b><small>{t("platform.boundary.description")}</small></p></section>
         </div>
       </main>
 
@@ -515,14 +516,14 @@ function MetaRoutingReviewDialog({ tenant, operator, close }: { tenant: TenantOp
       <label>{t("platform.metaRouting.connectionReference")}<input dir="ltr" required maxLength={36} value={reference} disabled={busy || held} onChange={event => {
         generation.current++; setReference(event.target.value); setData(null); setFeedback(undefined); setSaved(false); pending.current = null;
       }} /></label>
-      <button className={styles.secondaryButton} disabled={busy || !uuid.test(connectionId)}>{t("platform.metaRouting.resolve")}</button>
+      <button type="submit" className={styles.secondaryButton} disabled={busy || !uuid.test(connectionId)}>{t("platform.metaRouting.resolve")}</button>
     </form>
     {held ? <p role="status">{t("platform.metaRouting.unknown")}</p> : null}
     {saved ? <div className={styles.routingDetails}><div className={styles.feedback} role="status">{t("platform.metaRouting.saved")}</div></div> : null}
     {data ? <>
       <dl className={`${styles.detailGrid} ${styles.routingDetails}`}>
         <div><dt>{t("platform.metaRouting.phone")}</dt><dd><bdi dir="ltr">{data.phoneNumberId}</bdi></dd></div>
-        <div><dt>{t("platform.metaRouting.account")}</dt><dd><bdi dir="ltr">{data.accountId ?? t("platform.metaRouting.none")}</bdi></dd></div>
+        <div><dt>{t("platform.metaRouting.account")}</dt><dd>{data.accountId ? <bdi dir="ltr">{data.accountId}</bdi> : t("platform.metaRouting.none")}</dd></div>
         <div><dt>{t("platform.metaRouting.session")}</dt><dd><bdi dir="ltr">{data.sessionId}</bdi></dd></div>
         <div><dt>{t("platform.metaRouting.declaration")}</dt><dd>{t(data.declaration ? "platform.metaRouting.hold" : "platform.metaRouting.none")}</dd></div>
       </dl>
@@ -541,7 +542,7 @@ function MetaRoutingReviewDialog({ tenant, operator, close }: { tenant: TenantOp
           <label>{t("platform.metaRouting.evidenceHash")}<input name="evidenceSha256" dir="ltr" required pattern="[0-9A-Fa-f]{64}" maxLength={64} autoComplete="off" /></label>
           <label><input type="checkbox" name="personallyObserved" required />{t("platform.metaRouting.personallyObserved")}</label>
         </fieldset>
-        <footer className={`${styles.dialogActions} ${styles.routingActions}`}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={requestClose}>{t("platform.actions.close")}</button><button className={styles.primaryButton} disabled={busy || held}>{t("platform.metaRouting.save")}</button></footer>
+        <footer className={`${styles.dialogActions} ${styles.routingActions}`}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={requestClose}>{t("platform.actions.close")}</button><button type="submit" className={styles.primaryButton} disabled={busy || held}>{t("platform.metaRouting.save")}</button></footer>
       </form>
     </> : <footer className={styles.dialogActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={requestClose}>{t("platform.actions.close")}</button></footer>}
   </>}</Dialog>;
@@ -564,14 +565,14 @@ function Progress({ tenant }: { tenant: TenantOperation }) {
   const { locale, t } = useI18n();
   const progress = Math.min(100, Math.max(0, Number(tenant.progress_percent ?? 0)));
   const step = tenant.current_step ? stateLabel(tenant.current_step, t) : t(progress === 100 ? "platform.states.complete" : "platform.states.queued");
-  return <div className={styles.progress}><span><i style={{ inlineSize: `${progress}%` }} /></span><small>{formatNumber(progress / 100, locale, { style: "percent", maximumFractionDigits: 0 })} · {step}</small>{tenant.safe_error ? <small className={styles.progressError}>{t("platform.tenants.operationFailed")}</small> : null}{tenant.attempts !== undefined && tenant.max_attempts !== undefined ? <small>{t("platform.tenants.attempts", { attempts: formatNumber(tenant.attempts, locale), maximum: formatNumber(tenant.max_attempts, locale) })}</small> : null}</div>;
+  return <div className={styles.progress}><span aria-hidden="true"><i style={{ inlineSize: `${progress}%` }} /></span><small>{formatNumber(progress / 100, locale, { style: "percent", maximumFractionDigits: 0 })} · {step}</small>{tenant.safe_error ? <small className={styles.progressError}>{t("platform.tenants.operationFailed")}</small> : null}{tenant.attempts !== undefined && tenant.max_attempts !== undefined ? <small>{t("platform.tenants.attempts", { attempts: formatNumber(tenant.attempts, locale), maximum: formatNumber(tenant.max_attempts, locale) })}</small> : null}</div>;
 }
 
 function Status({ value, label }: { value: string; label?: string }) {
   const { t } = useI18n();
   const normalized = value.toUpperCase();
   const state = ["FAILED", "UNHEALTHY", "REVOKED", "DENIED"].some((item) => normalized.includes(item)) ? "danger" : ["HEALTHY", "ACTIVE", "WORKING", "COMPLETE", "APPROVED"].some((item) => normalized.includes(item)) ? "success" : "warning";
-  return <span className={`${styles.status} ${styles[state]}`}><i />{label ?? stateLabel(value, t)}</span>;
+  return <span className={`${styles.status} ${styles[state]}`}><i aria-hidden="true" />{label ?? stateLabel(value, t)}</span>;
 }
 
 function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
@@ -594,28 +595,28 @@ function SupportDialog({ busy, close, submit, tenants, tenantId, feedback }: Dia
   const { locale, t } = useI18n();
   function onSubmit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); const data = new FormData(event.currentTarget); submit({ tenantId: String(data.get("tenantId")), reason: String(data.get("reason")), durationSeconds: Number(data.get("durationSeconds")) }); }
   return <Dialog title={t("platform.dialog.support.title")} eyebrow={t("platform.dialog.support.eyebrow")} feedback={feedback} busy={busy} close={close}>{(requestClose) => <form onSubmit={onSubmit}><div className={styles.formGrid}>
-    <label className={styles.wide}>{t("platform.form.workspace")}<select name="tenantId" required defaultValue={tenantId ?? ""}><option value="" disabled>{t("platform.form.selectWorkspace")}</option>{tenants.map((tenant) => <option key={tenant.tenant_id} value={tenant.tenant_id}>{tenant.name} · {tenant.slug}</option>)}</select></label>
+    <label className={styles.wide}>{t("platform.form.workspace")}<select name="tenantId" required defaultValue={tenantId ?? ""}><option value="" disabled>{t("platform.form.selectWorkspace")}</option>{tenants.map((tenant) => <option key={tenant.tenant_id} value={tenant.tenant_id}>{tenant.name}</option>)}</select></label>
     <label className={styles.wide}>{t("platform.form.operationalReason")}<textarea name="reason" required minLength={10} maxLength={500} placeholder={t("platform.form.supportReasonPlaceholder")} /></label>
     <label>{t("platform.form.requestedDuration")}<select name="durationSeconds" defaultValue="900"><option value="300">{formatDuration(300, locale)}</option><option value="900">{formatDuration(900, locale)}</option><option value="1800">{formatDuration(1800, locale)}</option><option value="3600">{formatDuration(3600, locale)}</option></select></label>
-  </div><div className={styles.consentNote}><span>✓</span><p><b>{t("platform.dialog.support.consentTitle")}</b><small>{t("platform.dialog.support.consentDescription")}</small></p></div><DialogActions busy={busy} close={requestClose} action={t("platform.actions.sendRequest")} /></form>}</Dialog>;
+  </div><div className={styles.consentNote}><span aria-hidden="true">✓</span><p><b>{t("platform.dialog.support.consentTitle")}</b><small>{t("platform.dialog.support.consentDescription")}</small></p></div><DialogActions busy={busy} close={requestClose} action={t("platform.actions.sendRequest")} /></form>}</Dialog>;
 }
 
 function SuspendDialog({ busy, close, submit, tenant, feedback }: DialogProps & { tenant: TenantOperation }) {
   const { t } = useI18n();
   function onSubmit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); submit({ reason: String(new FormData(event.currentTarget).get("reason")) }); }
-  return <Dialog title={<>{t("platform.dialog.suspend.titlePrefix")} <bdi dir="auto">{tenant.name}</bdi></>} eyebrow={t("platform.dialog.lifecycle.eyebrow")} feedback={feedback} busy={busy} close={close}>{(requestClose) => <form onSubmit={onSubmit}><div className={styles.warningBox}><span>!</span><p><b>{t("platform.dialog.suspend.warningTitle")}</b><small>{t("platform.dialog.suspend.warningDescription")}</small></p></div><div className={styles.formGrid}><label className={styles.wide}>{t("platform.form.suspensionReason")}<textarea name="reason" required minLength={3} maxLength={500} /></label></div><DialogActions busy={busy} close={requestClose} action={t("platform.actions.requestSuspension")} danger /></form>}</Dialog>;
+  return <Dialog title={<>{t("platform.dialog.suspend.titlePrefix")} <bdi dir="auto">{tenant.name}</bdi></>} eyebrow={t("platform.dialog.lifecycle.eyebrow")} feedback={feedback} busy={busy} close={close}>{(requestClose) => <form onSubmit={onSubmit}><div className={styles.warningBox}><span aria-hidden="true">!</span><p><b>{t("platform.dialog.suspend.warningTitle")}</b><small>{t("platform.dialog.suspend.warningDescription")}</small></p></div><div className={styles.formGrid}><label className={styles.wide}>{t("platform.form.suspensionReason")}<textarea name="reason" required minLength={3} maxLength={500} /></label></div><DialogActions busy={busy} close={requestClose} action={t("platform.actions.requestSuspension")} danger /></form>}</Dialog>;
 }
 
 function ResumeDialog({ busy, close, submit, tenant, feedback }: DialogProps & { tenant: TenantOperation }) {
   const { t } = useI18n();
   function onSubmit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); submit({ reason: String(new FormData(event.currentTarget).get("reason")) }); }
-  return <Dialog title={<>{t("platform.dialog.resume.titlePrefix")} <bdi dir="auto">{tenant.name}</bdi></>} eyebrow={t("platform.dialog.lifecycle.eyebrow")} feedback={feedback} busy={busy} close={close}>{(requestClose) => <form onSubmit={onSubmit}><div className={styles.warningBox}><span>i</span><p><b>{t("platform.dialog.resume.warningTitle")}</b><small>{t("platform.dialog.resume.warningDescription")}</small></p></div><div className={styles.formGrid}><label className={styles.wide}>{t("platform.form.reactivationReason")}<textarea name="reason" required minLength={3} maxLength={500} placeholder={t("platform.form.reactivationPlaceholder")} /></label></div><DialogActions busy={busy} close={requestClose} action={t("platform.actions.requestReactivation")} /></form>}</Dialog>;
+  return <Dialog title={<>{t("platform.dialog.resume.titlePrefix")} <bdi dir="auto">{tenant.name}</bdi></>} eyebrow={t("platform.dialog.lifecycle.eyebrow")} feedback={feedback} busy={busy} close={close}>{(requestClose) => <form onSubmit={onSubmit}><div className={styles.warningBox}><span aria-hidden="true">i</span><p><b>{t("platform.dialog.resume.warningTitle")}</b><small>{t("platform.dialog.resume.warningDescription")}</small></p></div><div className={styles.formGrid}><label className={styles.wide}>{t("platform.form.reactivationReason")}<textarea name="reason" required minLength={3} maxLength={500} placeholder={t("platform.form.reactivationPlaceholder")} /></label></div><DialogActions busy={busy} close={requestClose} action={t("platform.actions.requestReactivation")} /></form>}</Dialog>;
 }
 
 function WorkerModeDialog({ busy, close, submit, worker, feedback }: DialogProps & { worker: PlatformOverview["workers"][number] }) {
   const { t } = useI18n(); const targetState = worker.lifecycle_state === "ACTIVE" ? "DRAINING" : "ACTIVE"; const draining = targetState === "DRAINING";
   function onSubmit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); submit({ version: Number(worker.version), lifecycleState: targetState, rolloutMode: worker.rollout_mode, ...(worker.rollout_mode === "CANARY" ? { canarySessionLimit: worker.canary_session_limit } : {}), reason: String(new FormData(event.currentTarget).get("reason")) }); }
-  return <Dialog title={<>{t(draining ? "platform.dialog.worker.drainPrefix" : "platform.dialog.worker.reactivatePrefix")} <bdi className={styles.identifier} dir="ltr">{worker.worker_key}</bdi></>} eyebrow={t("platform.dialog.worker.eyebrow")} feedback={feedback} busy={busy} close={close}>{(requestClose) => <form onSubmit={onSubmit}><div className={styles.warningBox}><span>i</span><p><b>{t(draining ? "platform.dialog.worker.drainTitle" : "platform.dialog.worker.reactivateTitle")}</b><small>{t("platform.dialog.worker.description")}</small></p></div><div className={styles.formGrid}><label className={styles.wide}>{t("platform.form.operationalReason")}<textarea name="reason" required minLength={3} maxLength={500} placeholder={t(draining ? "platform.form.drainPlaceholder" : "platform.form.workerReactivatePlaceholder")} /></label></div><DialogActions busy={busy} close={requestClose} action={t(draining ? "platform.actions.beginDrain" : "platform.actions.reactivateWorker")} danger={draining} /></form>}</Dialog>;
+  return <Dialog title={<>{t(draining ? "platform.dialog.worker.drainPrefix" : "platform.dialog.worker.reactivatePrefix")} <bdi className={styles.identifier} dir="ltr">{worker.worker_key}</bdi></>} eyebrow={t("platform.dialog.worker.eyebrow")} feedback={feedback} busy={busy} close={close}>{(requestClose) => <form onSubmit={onSubmit}><div className={styles.warningBox}><span aria-hidden="true">i</span><p><b>{t(draining ? "platform.dialog.worker.drainTitle" : "platform.dialog.worker.reactivateTitle")}</b><small>{t("platform.dialog.worker.description")}</small></p></div><div className={styles.formGrid}><label className={styles.wide}>{t("platform.form.operationalReason")}<textarea name="reason" required minLength={3} maxLength={500} placeholder={t(draining ? "platform.form.drainPlaceholder" : "platform.form.workerReactivatePlaceholder")} /></label></div><DialogActions busy={busy} close={requestClose} action={t(draining ? "platform.actions.beginDrain" : "platform.actions.reactivateWorker")} danger={draining} /></form>}</Dialog>;
 }
 
 function Dialog({ title, eyebrow, close, feedback, busy, children }: { title: ReactNode; eyebrow: string; close: () => void; feedback?: string; busy: boolean; children: (requestClose: () => void) => ReactNode }) {
@@ -634,7 +635,7 @@ function Dialog({ title, eyebrow, close, feedback, busy, children }: { title: Re
 type DialogProps = { busy: boolean; feedback?: string; close: () => void; submit: (body: Record<string, unknown>) => void };
 function DialogActions({ busy, close, action, danger = false }: { busy: boolean; close: () => void; action: string; danger?: boolean }) {
   const { t } = useI18n();
-  return <footer className={styles.dialogActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.cancel")}</button><button disabled={busy} className={danger ? styles.dangerButton : styles.primaryButton}>{busy ? t("platform.actions.submitting") : action}</button></footer>;
+  return <footer className={styles.dialogActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.cancel")}</button><button type="submit" disabled={busy} className={danger ? styles.dangerButton : styles.primaryButton}>{busy ? t("platform.actions.submitting") : action}</button></footer>;
 }
 
 function UsageDrawer({ usage, operator, close }: { usage: TenantUsage; operator:Operator; close: () => void }) {
@@ -644,7 +645,7 @@ function UsageDrawer({ usage, operator, close }: { usage: TenantUsage; operator:
     if (row.currency === "UNPRICED") continue;
     estimatedByCurrency.set(row.currency, (estimatedByCurrency.get(row.currency) ?? 0) + number(row.estimated_cost_micros));
   }
-  return <ModalDialog close={close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="usage-title"><aside className={styles.drawer}><header><div><p className={styles.eyebrow}>{t("platform.usage.eyebrow")}</p><h2 id="usage-title" dir="auto">{usage.tenant.name}</h2><p>{formatDateTime(usage.from, locale, { dateStyle: "medium" })} – {formatDateTime(usage.to, locale, { dateStyle: "medium" })}</p></div><button aria-label={t("platform.actions.closeUsage")} onClick={close}>×</button></header><div className={styles.usageSummary}><span><small>{t("platform.usage.estimatedCost")}</small><b className={styles.currencyTotals}>{estimatedByCurrency.size ? [...estimatedByCurrency].map(([currency, estimated]) => <bdi dir="ltr" key={currency}>{formatMicros(estimated, currency, locale)}</bdi>) : t("platform.usage.noPricedCost")}</b></span><span><small>{t("platform.usage.meterFamilies")}</small><b>{formatNumber(usage.usage.length, locale)}</b></span><span><small>{t("platform.usage.advisoryQuotas")}</small><b>{formatNumber(usage.quotas.length, locale)}</b></span></div><div className={styles.usageList}>{usage.usage.map((row) => <article key={`${row.meter}-${row.currency}`}><span><b>{stateLabel(row.meter, t)}</b><small>{t("platform.usage.idempotentEvents", { count: formatNumber(number(row.event_count), locale) })}</small></span><span><b>{formatQuantity(row.quantity, locale)}</b><small>{row.currency === "UNPRICED" ? t("platform.usage.rateMissing") : formatMicros(Number(row.estimated_cost_micros), row.currency, locale)}</small></span></article>)}{!usage.usage.length ? <div className={styles.empty}>{t("platform.usage.empty")}</div> : null}</div><section className={styles.quotaSection}><h3>{t("platform.usage.quotaPosture")}</h3>{usage.quotas.map((quota) => <div key={quota.id}><span><b>{stateLabel(quota.meter, t)}</b><small>{t("platform.usage.observeOnly", { period: stateLabel(quota.period, t) })}</small></span><span><b>{formatQuantity(quota.soft_limit, locale)}</b><small>{quota.hard_limit ? t("platform.usage.hardLimit", { limit: formatQuantity(quota.hard_limit, locale) }) : t("platform.usage.noHardLimit")}</small></span></div>)}{!usage.quotas.length ? <p>{t("platform.usage.noQuotas")}</p> : null}</section><PlatformMetaCosts tenantId={usage.tenant.id} csrfToken={operator.csrfToken}/></aside></ModalDialog>;
+  return <ModalDialog close={close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="usage-title"><aside className={styles.drawer}><header><div><p className={styles.eyebrow}>{t("platform.usage.eyebrow")}</p><h2 id="usage-title" dir="auto">{usage.tenant.name}</h2><p>{formatDateTime(usage.from, locale, { dateStyle: "medium" })} – {formatDateTime(usage.to, locale, { dateStyle: "medium" })}</p></div><button type="button" aria-label={t("platform.actions.closeUsage")} onClick={close}>×</button></header><div className={styles.usageSummary}><span><small>{t("platform.usage.estimatedCost")}</small><b className={styles.currencyTotals}>{estimatedByCurrency.size ? [...estimatedByCurrency].map(([currency, estimated]) => <bdi dir="ltr" key={currency}>{formatMicros(estimated, currency, locale)}</bdi>) : t("platform.usage.noPricedCost")}</b></span><span><small>{t("platform.usage.meterFamilies")}</small><b>{formatNumber(usage.usage.length, locale)}</b></span><span><small>{t("platform.usage.advisoryQuotas")}</small><b>{formatNumber(usage.quotas.length, locale)}</b></span></div><div className={styles.usageList}>{usage.usage.map((row) => <article key={`${row.meter}-${row.currency}`}><span><b>{stateLabel(row.meter, t)}</b><small>{t("platform.usage.idempotentEvents", { count: formatNumber(number(row.event_count), locale) })}</small></span><span><b>{formatQuantity(row.quantity, locale)}</b><small>{row.currency === "UNPRICED" ? t("platform.usage.rateMissing") : formatMicros(Number(row.estimated_cost_micros), row.currency, locale)}</small></span></article>)}{!usage.usage.length ? <div className={styles.empty}>{t("platform.usage.empty")}</div> : null}</div><section className={styles.quotaSection}><h3>{t("platform.usage.quotaPosture")}</h3>{usage.quotas.map((quota) => <div key={quota.id}><span><b>{stateLabel(quota.meter, t)}</b><small>{t("platform.usage.observeOnly", { period: stateLabel(quota.period, t) })}</small></span><span><b>{formatQuantity(quota.soft_limit, locale)}</b><small>{quota.hard_limit ? t("platform.usage.hardLimit", { limit: formatQuantity(quota.hard_limit, locale) }) : t("platform.usage.noHardLimit")}</small></span></div>)}{!usage.quotas.length ? <p>{t("platform.usage.noQuotas")}</p> : null}</section><PlatformMetaCosts tenantId={usage.tenant.id} csrfToken={operator.csrfToken}/></aside></ModalDialog>;
 }
 
 function SupportInspectionDrawer({ inspection, busy, feedback, close, cancel }: { inspection: SupportInspection; busy: boolean; feedback?: string; close: () => void; cancel: () => Promise<void> }) {
@@ -658,7 +659,7 @@ function SupportInspectionDrawer({ inspection, busy, feedback, close, cancel }: 
     await cancel();
     setConfirmCancel(false);
   }
-  return <ModalDialog close={busy ? () => {} : close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="support-inspection-title"><aside className={styles.drawer}><header><div><h2 id="support-inspection-title" dir="auto">{request.tenant_name ?? t("platform.support.workspaceFallback")}</h2><p>{t("platform.support.requested", { time: formatRelativeTime(request.requested_at, locale, renderedAt) })}</p></div><button disabled={busy} aria-label={t("platform.actions.closeSupport")} onClick={close}>×</button></header>{feedback ? <div className={styles.dialogFeedback} role="alert">{feedback}</div> : null}<div className={styles.usageSummary}><span><small>{t("platform.support.state")}</small><Status value={request.state} /></span><span><small>{t("platform.support.duration")}</small><b>{formatDuration(number(request.requested_duration_seconds ?? 0), locale)}</b></span><span><small>{t(request.state === "APPROVED" ? "platform.support.accessExpires" : "platform.support.requestExpires")}</small><b>{formatDateTime(request.state === "APPROVED" && request.access_expires_at ? request.access_expires_at : request.request_expires_at, locale, { dateStyle: "medium", timeStyle: "short" })}</b></span></div><section className={styles.detailSection}><h3>{t("platform.support.reason")}</h3><p dir="auto">{request.reason}</p></section>{overview ? <section className={styles.detailSection}><h3>{t("platform.support.authorizedMetadata")}</h3><dl className={styles.detailGrid}><div><dt>{t("platform.support.tenantState")}</dt><dd><Status value={overview.tenant.state} /></dd></div><div><dt>{t("platform.states.zammad")}</dt><dd><Status value={overview.zammad?.state ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.provisioningState")}</dt><dd><Status value={overview.provisioning?.status ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.connections")}</dt><dd>{formatNumber(overview.connections.length, locale)}</dd></div><div><dt>{t("platform.support.deliveries")}</dt><dd>{formatNumber(recordTotal(overview.delivery_summary), locale)}</dd></div><div><dt>{t("platform.support.inboundEvents")}</dt><dd>{formatNumber(recordTotal(overview.inbound_summary), locale)}</dd></div></dl></section> : request.state === "APPROVED" && inspection.overviewUnavailable ? <div className={styles.dialogFeedback} role="alert">{t("platform.support.overviewUnavailable")}</div> : <section className={styles.detailSection}><h3>{t("platform.support.authorization")}</h3><p>{t(request.state === "PENDING" ? "platform.support.awaitingApproval" : "platform.support.inactive")}</p></section>}{confirmCancel && cancelable ? <InlineConfirmation busy={busy} className={styles.supportConfirmation} aria-labelledby="platform-support-cancel-title" cancel={() => setConfirmCancel(false)}><div><b id="platform-support-cancel-title">{t(request.state === "APPROVED" ? "platform.support.endConfirmTitle" : "platform.support.cancelConfirmTitle")}</b><p>{t(request.state === "APPROVED" ? "platform.support.endConfirmBody" : "platform.support.cancelConfirmBody")}</p></div><div><button type="button" className={styles.secondaryButton} data-inline-confirm-initial-focus disabled={busy} onClick={() => setConfirmCancel(false)}>{t("platform.actions.keepSupport")}</button><button type="button" className={styles.dangerButton} disabled={busy} onClick={() => void submitCancellation()}>{busy ? t("platform.actions.submitting") : t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button></div></InlineConfirmation> : <footer className={styles.drawerActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.close")}</button>{cancelable ? <button type="button" className={styles.dangerButton} disabled={busy} onClick={() => setConfirmCancel(true)}>{t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button> : null}</footer>}</aside></ModalDialog>;
+  return <ModalDialog close={busy ? () => {} : close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="support-inspection-title"><aside className={styles.drawer}><header><div><h2 id="support-inspection-title" dir="auto">{request.tenant_name ?? t("platform.support.workspaceFallback")}</h2><p>{t("platform.support.requested", { time: formatRelativeTime(request.requested_at, locale, renderedAt) })}</p></div><button type="button" disabled={busy} aria-label={t("platform.actions.closeSupport")} onClick={close}>×</button></header>{feedback ? <div className={styles.dialogFeedback} role="alert">{feedback}</div> : null}<div className={styles.usageSummary}><span><small>{t("platform.support.state")}</small><Status value={request.state} /></span><span><small>{t("platform.support.duration")}</small><b>{formatDuration(number(request.requested_duration_seconds ?? 0), locale)}</b></span><span><small>{t(request.state === "APPROVED" ? "platform.support.accessExpires" : "platform.support.requestExpires")}</small><b>{formatDateTime(request.state === "APPROVED" && request.access_expires_at ? request.access_expires_at : request.request_expires_at, locale, { dateStyle: "medium", timeStyle: "short" })}</b></span></div><section className={styles.detailSection}><h3>{t("platform.support.reason")}</h3><p dir="auto">{request.reason}</p></section>{overview ? <section className={styles.detailSection}><h3>{t("platform.support.authorizedMetadata")}</h3><dl className={styles.detailGrid}><div><dt>{t("platform.support.tenantState")}</dt><dd><Status value={overview.tenant.state} /></dd></div><div><dt>{t("platform.states.zammad")}</dt><dd><Status value={overview.zammad?.state ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.provisioningState")}</dt><dd><Status value={overview.provisioning?.status ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.connections")}</dt><dd>{formatNumber(overview.connections.length, locale)}</dd></div><div><dt>{t("platform.support.deliveries")}</dt><dd>{formatNumber(recordTotal(overview.delivery_summary), locale)}</dd></div><div><dt>{t("platform.support.inboundEvents")}</dt><dd>{formatNumber(recordTotal(overview.inbound_summary), locale)}</dd></div></dl></section> : request.state === "APPROVED" && inspection.overviewUnavailable ? <div className={styles.dialogFeedback} role="alert">{t("platform.support.overviewUnavailable")}</div> : <section className={styles.detailSection}><h3>{t("platform.support.authorization")}</h3><p>{t(request.state === "PENDING" ? "platform.support.awaitingApproval" : "platform.support.inactive")}</p></section>}{confirmCancel && cancelable ? <InlineConfirmation busy={busy} className={styles.supportConfirmation} aria-labelledby="platform-support-cancel-title" cancel={() => setConfirmCancel(false)}><div><b id="platform-support-cancel-title">{t(request.state === "APPROVED" ? "platform.support.endConfirmTitle" : "platform.support.cancelConfirmTitle")}</b><p>{t(request.state === "APPROVED" ? "platform.support.endConfirmBody" : "platform.support.cancelConfirmBody")}</p></div><div><button type="button" className={styles.secondaryButton} data-inline-confirm-initial-focus disabled={busy} onClick={() => setConfirmCancel(false)}>{t("platform.actions.keepSupport")}</button><button type="button" className={styles.dangerButton} disabled={busy} onClick={() => void submitCancellation()}>{busy ? t("platform.actions.submitting") : t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button></div></InlineConfirmation> : <footer className={styles.drawerActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.close")}</button>{cancelable ? <button type="button" className={styles.dangerButton} disabled={busy} onClick={() => setConfirmCancel(true)}>{t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button> : null}</footer>}</aside></ModalDialog>;
 }
 
 async function loadTenantPages(operator: Operator, query: string, state: string, pageCount: number, signal?: AbortSignal) {

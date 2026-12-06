@@ -15,7 +15,7 @@ export function PlatformLoading({ locale }: { locale: Locale }) {
       lang={locale}
     >
       <section>
-        <span className={styles.operatorMark}>WX</span>
+        <span className={styles.operatorMark} aria-hidden="true">WX</span>
         <p className={styles.eyebrow}>{t("platform.hero.eyebrow")}</p>
         <h1>{t("platform.loading.state")}</h1>
         <div aria-hidden="true" className={styles.loadingGrid}>

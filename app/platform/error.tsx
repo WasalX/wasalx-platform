@@ -20,7 +20,7 @@ export default function PlatformError({ reset }: { error: Error; reset: () => vo
         <h1>{t("platform.error.heading")}</h1>
         <p>{t("platform.error.description")}</p>
         <div className={styles.recoveryActions}>
-          <button className={styles.primaryButton} onClick={retry}>{t("platform.error.retry")}</button>
+          <button type="button" className={styles.primaryButton} onClick={retry}>{t("platform.error.retry")}</button>
           <a className={styles.secondaryButton} href="/platform/auth/login?return_to=/platform">
             {t("platform.error.signInAgain")}
           </a>
