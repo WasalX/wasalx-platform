@@ -281,39 +281,60 @@ export function devReviewAuthEnvironment(value) {
 export async function verifyDevReviewPublicRedirect(value, { fetch: fetchRequest = globalThis.fetch, timeoutMs = 8000 } = {}) {
   assertDevReviewAuth(value);
   assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 15000, "DEV review redirect timeout is invalid");
-  let response;
-  try {
-  response = await fetchRequest(new URL("/auth/login", value.portalOrigin), {
+  // Run both probes within the installer's stage deadline and close both responses before returning.
+  const [tenant, platform] = await Promise.allSettled([
+    verifyDevReviewLogin(value, {
+      loginPath: "/auth/login", callbackPath: "/auth/callback", realm: "wasalx", clientId: "wasalx-portal",
+      cookiePrefix: "__Host-wasalx_oidc_",
+    }, fetchRequest, timeoutMs),
+    verifyDevReviewLogin(value, {
+      loginPath: "/platform/auth/login", callbackPath: "/platform/auth/callback", realm: "wasalx-platform", clientId: "wasalx-platform-portal",
+      cookiePrefix: "__Host-wasalx_platform_oidc_",
+    }, fetchRequest, timeoutMs),
+  ]);
+  if (tenant.status === "rejected") throw tenant.reason;
+  if (platform.status === "rejected") throw platform.reason;
+  return tenant.value;
+}
+
+async function verifyDevReviewLogin(value, { loginPath, callbackPath, realm, clientId, cookiePrefix }, fetchRequest, timeoutMs) {
+  const authorizationPath = `/realms/${realm}/protocol/openid-connect/auth`;
+  const request = (url) => fetchRequest(url, {
     method: "GET", redirect: "manual", credentials: "omit", signal: AbortSignal.timeout(timeoutMs),
   });
-  assert.equal(response.status, 307, "DEV public login did not produce its authorization redirect");
-  const location = response.headers.get("location");
-  assert.ok(location, "DEV public login redirect is missing");
-  const target = new URL(location);
-  assert.equal(target.origin, value.identityOrigin, "DEV login redirected outside its approved identity origin");
-  assert.equal(target.pathname, "/realms/wasalx/protocol/openid-connect/auth", "DEV login redirected to another identity route");
-  assert.ok(!target.username && !target.password && !target.hash, "DEV login redirect is invalid");
-  for (const [name, expected] of [["client_id", "wasalx-portal"], ["response_type", "code"], ["redirect_uri", value.portal.OIDC_REDIRECT_URI], ["code_challenge_method", "S256"]]) {
-    assert.deepEqual(target.searchParams.getAll(name), [expected], `DEV login ${name} is invalid`);
-  }
-  for (const name of ["state", "nonce", "code_challenge"]) {
-    assert.equal(target.searchParams.getAll(name).length, 1, "DEV login transaction is invalid");
-    assert.match(target.searchParams.get(name), /^[A-Za-z0-9_-]{43}$/u, "DEV login transaction is invalid");
-  }
-  const cookies = response.headers.getSetCookie?.() ?? [response.headers.get("set-cookie") ?? ""];
-  const transactions = cookies.filter((cookie) => cookie.startsWith(`__Host-wasalx_oidc_${target.searchParams.get("state")}=`));
-  assert.equal(transactions.length, 1, "DEV login secure transaction cookie is missing");
-  const attributes = transactions[0].split(";").slice(1).map((part) => part.trim().toLowerCase());
-  assert.ok(["secure", "httponly", "path=/", "samesite=lax"].every((attribute) => attributes.includes(attribute)) &&
-    !attributes.some((attribute) => attribute.startsWith("domain=")), "DEV login transaction cookie protection changed");
-  // No state, nonce, challenge, cookie value or full Location leaves memory.
-  return { portalOrigin: value.portalOrigin, identityOrigin: value.identityOrigin, status: response.status,
-    authorizationPath: target.pathname, callbackPath: "/auth/callback", clientId: "wasalx-portal", pkce: "S256", secureTransactionCookie: true, authenticatedSignInVerified: false };
+  let response;
+  let authResponse;
+  try {
+    response = await request(new URL(loginPath, value.portalOrigin));
+    assert.equal(response.status, 307, "DEV public login did not produce its authorization redirect");
+    const location = response.headers.get("location");
+    assert.ok(location, "DEV public login redirect is missing");
+    const target = new URL(location);
+    assert.equal(target.origin, value.identityOrigin, "DEV login redirected outside its approved identity origin");
+    assert.equal(target.pathname, authorizationPath, "DEV login redirected to another identity route");
+    assert.ok(!target.username && !target.password && !target.hash, "DEV login redirect is invalid");
+    for (const [name, expected] of [["client_id", clientId], ["response_type", "code"], ["redirect_uri", value.portalOrigin + callbackPath], ["code_challenge_method", "S256"]]) {
+      assert.deepEqual(target.searchParams.getAll(name), [expected], `DEV login ${name} is invalid`);
+    }
+    for (const name of ["state", "nonce", "code_challenge"]) {
+      assert.equal(target.searchParams.getAll(name).length, 1, "DEV login transaction is invalid");
+      assert.ok(/^[A-Za-z0-9_-]{43}$/u.test(target.searchParams.get(name)), "DEV login transaction is invalid");
+    }
+    const cookies = response.headers.getSetCookie?.() ?? [response.headers.get("set-cookie") ?? ""];
+    const transactions = cookies.filter((cookie) => cookie.startsWith(`${cookiePrefix}${target.searchParams.get("state")}=`));
+    assert.equal(transactions.length, 1, "DEV login secure transaction cookie is missing");
+    const attributes = transactions[0].split(";").slice(1).map((part) => part.trim().toLowerCase());
+    assert.ok(["secure", "httponly", "path=/", "samesite=lax"].every((attribute) => attributes.includes(attribute)) &&
+      !attributes.some((attribute) => attribute.startsWith("domain=")), "DEV login transaction cookie protection changed");
+    authResponse = await request(target);
   } catch {
-    throw new Error("DEV public authorization redirect failed");
+    throw new Error(`DEV public authorization redirect failed for ${loginPath}`);
   } finally {
-    await response?.body?.cancel().catch(() => {});
+    await Promise.all([response, authResponse].map((result) => result?.body?.cancel().catch(() => {})));
   }
+  assert.equal(authResponse.status, 200, `DEV public authorization redirect failed for ${loginPath}: Keycloak did not return HTTP 200`);
+  return { portalOrigin: value.portalOrigin, identityOrigin: value.identityOrigin, status: response.status,
+    authorizationPath, callbackPath, clientId, pkce: "S256", secureTransactionCookie: true, authenticatedSignInVerified: false };
 }
 
 export function candidateIdForService(service, catalog) {

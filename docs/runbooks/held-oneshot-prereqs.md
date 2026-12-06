@@ -75,11 +75,12 @@ Runtime install/release and provider acceptance require separate evidence.
 ## Verify an existing Keycloak installation
 
 Select `WASALX_KEYCLOAK_BOOTSTRAP_MODE=preserve-existing` when rerunning
-`keycloak-bootstrap` against a populated identity service. After the normal
-administrator token request, the one-shot uses GET only on the Keycloak admin
-API. It checks both realms, the seeded owner and operator, the isolation owner
-when configured by email, and all three bootstrap clients. Failed, missing,
-ambiguous or unexpected lookups cause a nonzero exit.
+`keycloak-bootstrap` against a populated identity service. It checks both
+realms, the seeded owner and operator, the isolation owner when configured by
+email, and all three bootstrap clients. Failed, missing, ambiguous or
+unexpected lookups cause a nonzero exit before any writes. After those checks
+pass, it reconciles the three client configurations using the configured public
+origins and preserves existing user profiles, passwords and TOTP enrollment.
 
 Fresh Compose installations use `WASALX_KEYCLOAK_BOOTSTRAP_MODE=reconcile` by
 default to initialize the identities imported with the realms. Reconciliation
