@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type Response } from "@playwright/test";
 import type {
   InboxArticle,
   InboxDetail,
   InboxTicket,
+  InboxUploadConstraints,
 } from "../../lib/inbox-contract";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
+import { readStableLayout } from "../helpers/browser-readiness.mjs";
 
 const inbox = "/api/inbox";
 const openedAt = "2026-11-25T09:00:00.000Z";
@@ -46,6 +49,12 @@ const file = {
   mime_type: "text/plain",
   size: 12,
 };
+const limits: InboxUploadConstraints = {
+  accepted: null,
+  maximum_file_bytes: 1_024,
+  maximum_files: 2,
+  maximum_total_bytes: 2_048,
+};
 
 function digest(body: string) {
   return createHash("sha256").update(body).digest("hex");
@@ -78,18 +87,34 @@ function isInboxResponse(response: Response, operation: string) {
   );
 }
 
+function observeInboxWrites(page: Page) {
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "POST") return;
+    const path = new URL(request.url()).pathname;
+    if (path === inbox + "/upload") writes.push("TICKET_UPLOAD");
+    if (path === inbox && request.postDataJSON()?.operation === "REPLY")
+      writes.push("REPLY");
+  });
+  return writes;
+}
+
 async function installInbox(
   page: Page,
   expectedFailure: (path: string, status: number) => void,
+  constraints = limits,
 ) {
   await page.clock.setFixedTime(new Date(changedAt));
   let current = { ...first };
   let stagedCache: string | undefined;
+  let stagedBytes: Buffer | undefined;
+  let persistedBytes: Buffer | undefined;
   let conflictedOperation: string | undefined;
   const history = [article("1", "Synthetic incoming message", "Customer")];
   const sends: Array<{ operation_id: string; expected_updated_at: string }> =
     [];
   const pages: string[] = [];
+  const receipts: string[] = [];
 
   await page.route("**/api/inbox/upload", async (route) => {
     const request = route.request();
@@ -113,7 +138,21 @@ async function installInbox(
       upload_cache_id: expect.any(String),
     });
     stagedCache = input.upload_cache_id;
+    stagedBytes = Buffer.from(await upload.arrayBuffer());
     return route.fulfill({ json: { items: [file] } });
+  });
+
+  await page.route("**/api/inbox/attachment", (route) => {
+    expect(route.request().method()).toBe("POST");
+    const saved = history.find(({ id }) => id === "2");
+    expect(saved?.attachments).toEqual([file]);
+    expect(route.request().postDataJSON()).toEqual({
+      ticket_id: first.id,
+      article_id: saved?.id,
+      attachment_id: file.id,
+    });
+    if (!persistedBytes) throw new Error("The reply has no saved attachment");
+    return route.fulfill({ contentType: file.mime_type, body: persistedBytes });
   });
 
   await page.route("**/api/inbox", (route) => {
@@ -166,12 +205,7 @@ async function installInbox(
         owners: [],
         states: [],
         owner_team_id: ticket.team_id,
-        upload_constraints: {
-          accepted: null,
-          maximum_file_bytes: 1_024,
-          maximum_files: 2,
-          maximum_total_bytes: 2_048,
-        },
+        upload_constraints: constraints,
       };
       return route.fulfill({ json: detail });
     }
@@ -219,6 +253,7 @@ async function installInbox(
       history.push(
         article("2", input.body, "Agent", stagedCache ? [file] : []),
       );
+      persistedBytes = stagedBytes;
       return route.fulfill({
         json: {
           state: "APPLIED",
@@ -232,6 +267,7 @@ async function installInbox(
         ticket_id: first.id,
         operation_id: conflictedOperation,
       });
+      receipts.push(input.action);
       return route.fulfill({
         json:
           input.action === "LOOKUP"
@@ -245,7 +281,11 @@ async function installInbox(
   return {
     history,
     pages,
+    receipts,
     sends,
+    get persistedBytes() {
+      return persistedBytes;
+    },
     changeTicket: () => {
       current = { ...current, updated_at: changedAt };
     },
@@ -260,9 +300,11 @@ export function registerSliceOneInboxJourneys(
 ) {
   const t = createTranslator(getMessages(locale));
   if (role === "auditor") {
-    test("direct Inbox URL returns the auditor to Overview", async ({
+    test("direct Inbox URL returns the auditor to Overview", { tag: "@tablet" }, async ({
       page,
+      request,
     }) => {
+      const writes = observeInboxWrites(page);
       await page.clock.setFixedTime(new Date(changedAt));
       await page.goto("/app?view=inbox");
       await expect(
@@ -278,6 +320,37 @@ export function registerSliceOneInboxJourneys(
       await expect(
         page.getByRole("region", { name: t("inbox.title"), exact: true }),
       ).toHaveCount(0);
+      const reply = await request.post(inbox, {
+        data: {
+          operation: "REPLY",
+          input: {
+            ticket_id: first.id,
+            operation_id: "41000000-0000-4000-8000-000000000901",
+            expected_updated_at: openedAt,
+            body: "Synthetic denied reply",
+            internal: false,
+          },
+        },
+      });
+      expect(reply.status()).toBe(403);
+      expect(await reply.json()).toMatchObject({ error: "Role auditor lacks ticket:read" });
+      const upload = await request.post(inbox + "/upload", {
+        multipart: {
+          operation: "TICKET_UPLOAD",
+          input: JSON.stringify({
+            ticket_id: first.id,
+            upload_cache_id: "41000000-0000-4000-8000-000000000902",
+          }),
+          file: {
+            name: file.filename,
+            mimeType: file.mime_type,
+            buffer: Buffer.from("Attachment A"),
+          },
+        },
+      });
+      expect(upload.status()).toBe(403);
+      expect(await upload.json()).toMatchObject({ error: "Role auditor lacks ticket:write" });
+      expect(writes).toEqual([]);
     });
     return;
   }
@@ -307,7 +380,123 @@ export function registerSliceOneInboxJourneys(
       await page.unrouteAll({ behavior: "wait" });
     });
 
-    test("lists and pages open conversations, then opens the filtered conversation", async ({
+    if (role === "agent") {
+      test("rejects Inbox attachment count, size, total and MIME violations before writing", async ({ page }) => {
+        const writes = observeInboxWrites(page);
+        const selectedFile = (size: number, index = 0, mimeType = file.mime_type) => ({
+          name: `synthetic-${index}.txt`,
+          mimeType,
+          buffer: Buffer.alloc(size, 65),
+        });
+        const constraints = {
+          ...limits,
+          accepted: [{ mime_type: file.mime_type, maximum_bytes: 1_025 }],
+        };
+        const fixture = await installInbox(page, (path, status) =>
+          expectFailure(page, path, status),
+          constraints,
+        );
+        const picker = page.locator(".wx-ticket-attachments");
+        const input = page.locator("#inbox-files");
+        const reject = async (files: ReturnType<typeof selectedFile>[]) => {
+          await start(page);
+          await expect(input).toBeEnabled();
+          await expect(input).toHaveAttribute("accept", file.mime_type);
+          await input.setInputFiles(files);
+          await expect(picker.getByRole("alert")).toHaveText(t("ticketExtras.filesRejected"));
+          await expect(picker.getByRole("list")).toHaveCount(0);
+          await expect(send(page)).toBeDisabled();
+          expect(writes).toEqual([]);
+          expect(fixture.sends).toEqual([]);
+          expect(fixture.history).toEqual([article("1", "Synthetic incoming message", "Customer")]);
+          expect(fixture.persistedBytes).toBeUndefined();
+        };
+
+        await test.step("three supported files", () =>
+          reject([selectedFile(1), selectedFile(1, 1), selectedFile(1, 2)]));
+        await test.step("one file of 1,025 bytes", () =>
+          reject([selectedFile(1_025)]));
+        await test.step("unsupported MIME type", () =>
+          reject([selectedFile(1, 0, "application/octet-stream")]));
+        await test.step("two supported files totaling 2,049 bytes", async () => {
+          // With two 1,024-byte files, the aggregate ceiling follows from the per-file ceiling.
+          // Allow 1,025 bytes per file to exercise the same total ceiling independently.
+          constraints.maximum_file_bytes = 1_025;
+          await reject([selectedFile(1_024), selectedFile(1_025, 1)]);
+        });
+      });
+
+      test("keeps the empty Inbox toolbar and list aligned through a 503 and Retry", async ({ page }, testInfo) => {
+        await installInbox(page, (path, status) => expectFailure(page, path, status));
+        let failInitialList!: () => void;
+        let fulfillRetry!: () => void;
+        const initialList = new Promise<void>((resolve) => { failInitialList = resolve; });
+        const retryList = new Promise<void>((resolve) => { fulfillRetry = resolve; });
+        let lists = 0;
+        await page.route("**/api/inbox", async (route) => {
+          const { operation, input } = route.request().postDataJSON();
+          if (operation !== "LIST") return route.fallback();
+          expect(input).toEqual({ limit: 50, state: "open" });
+          lists += 1;
+          if (lists === 1) {
+            await initialList;
+            expectFailure(page, inbox, 503);
+            return route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } });
+          }
+          await retryList;
+          return route.fallback();
+        });
+
+        const workspace = page.getByRole("region", { name: t("inbox.title"), exact: true });
+        const list = workspace.locator("aside").filter({ has: page.locator("#inbox-search") });
+        const alert = list.getByRole("alert");
+        const geometry = () => readStableLayout(page, () => list.evaluate((pane) => {
+          const toolbar = pane.querySelector(":scope > div:has(#inbox-search)")!;
+          const listBox = pane.getBoundingClientRect();
+          const toolbarBox = toolbar.getBoundingClientRect();
+          return {
+            list: { x: listBox.left + scrollX, y: listBox.top + scrollY, width: listBox.width },
+            toolbar: {
+              x: toolbarBox.left + scrollX,
+              y: toolbarBox.top + scrollY,
+              width: toolbarBox.width,
+              height: toolbarBox.height,
+            },
+          };
+        }));
+
+        try {
+          await open(page, "inbox");
+          if (testInfo.project.name === "mobile-390") {
+            expect(await page.evaluate(() => innerWidth)).toBe(390);
+          }
+          await expect(page).toHaveURL(/\/app\?view=inbox$/u);
+          await expect(list.getByText(t("inbox.loading"), { exact: true })).toBeVisible();
+          const before = await geometry();
+          failInitialList();
+          await expect(alert.getByText(t("inbox.failed"), { exact: true })).toBeVisible();
+          await expect(ticket(page)).toHaveCount(0);
+          expect(await geometry()).toEqual(before);
+
+          const retryRequested = page.waitForRequest((request) =>
+            new URL(request.url()).pathname === inbox &&
+            request.postDataJSON()?.operation === "LIST");
+          await alert.getByRole("button", { name: t("inbox.reload"), exact: true }).click();
+          await retryRequested;
+          await expect(alert).toHaveCount(0);
+          expect(await geometry()).toEqual(before);
+          fulfillRetry();
+          await expect(list.getByRole("button").filter({ hasText: first.title })).toBeVisible();
+          expect(await geometry()).toEqual(before);
+          expect(lists).toBe(2);
+        } finally {
+          failInitialList();
+          fulfillRetry();
+        }
+      });
+    }
+
+    test("lists and pages open conversations, then opens the filtered conversation", { tag: "@tablet" }, async ({
       page,
     }) => {
       const fixture = await installInbox(page, (path, status) =>
@@ -380,9 +569,20 @@ export function registerSliceOneInboxJourneys(
       expect(fixture.history.slice(1)).toEqual([
         article("2", reply, "Agent", [file]),
       ]);
+      const pendingDownload = page.waitForEvent("download");
+      await savedArticle
+        .getByRole("button", {
+          name: t("inbox.download", { filename: file.filename }),
+          exact: true,
+        })
+        .click();
+      const download = await pendingDownload;
+      expect(download.suggestedFilename()).toBe(file.filename);
+      expect(fixture.persistedBytes).toEqual(Buffer.from("Attachment A"));
+      expect(await readFile(await download.path())).toEqual(fixture.persistedBytes);
     });
 
-    test("recovers a stale 409 send and saves exactly one message", async ({
+    test("recovers a stale 409 send and saves exactly one message", { tag: "@tablet" }, async ({
       page,
     }) => {
       const fixture = await installInbox(page, (path, status) =>
@@ -415,10 +615,13 @@ export function registerSliceOneInboxJourneys(
       await expect(
         page.getByText(t("inbox.notApplied"), { exact: true }),
       ).toBeVisible();
+      expect(fixture.receipts).toEqual(["LOOKUP", "CANCEL_IF_UNADMITTED"]);
+      await expect(message(page)).toHaveValue(reply);
       await page.goBack();
       await expect(page).toHaveURL(/\/app\?view=inbox$/u);
       await ticket(page).click();
       await expect(message(page)).toHaveValue(reply);
+      await expect(page.getByRole("heading", { name: first.title, exact: true })).toBeFocused();
       await preview(page, reply);
       await send(page).click();
       await expect(page.locator('[data-article-id="2"]')).toContainText(reply);

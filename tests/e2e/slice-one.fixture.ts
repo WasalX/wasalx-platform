@@ -347,7 +347,7 @@ export function registerSliceOneJourneys(
       });
     });
 
-    test("creates and simulates a draft, then activates only after refreshing a stale revision", async ({
+    test("creates and simulates a draft, then activates only after refreshing a stale revision", { tag: "@tablet" }, async ({
       page,
     }, testInfo) => {
       try {
@@ -455,6 +455,7 @@ export function registerSliceOneJourneys(
         const success = page.getByText(t("routing.notice.activated"), {
           exact: true,
         });
+        await review.focus();
         await review.click();
         await confirm.click();
         await expect(dialog.getByRole("alert")).toHaveText(
@@ -464,6 +465,9 @@ export function registerSliceOneJourneys(
         await dialog
           .getByRole("button", { name: t("automation.common.cancel") })
           .click();
+        await expect(dialog).toHaveCount(0);
+        await expect(review).toBeFocused();
+        expect(writes).toHaveLength(1);
         stale = false;
         await page
           .locator(".routing-workspace > [role=alert]")
