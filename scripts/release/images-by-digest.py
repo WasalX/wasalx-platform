@@ -812,7 +812,7 @@ def cache_options(image, mode):
     )
     require(
         mode == "read"
-        and event in {"pull_request", "merge_group"}
+        and event in {"pull_request", "merge_group", "schedule", "workflow_dispatch"}
         or mode == "write"
         and publishing,
         "Cache imports are checks-only and cache exports are main-publish only",
