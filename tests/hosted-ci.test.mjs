@@ -4127,7 +4127,10 @@ test("main publication requires a successful queue or merged PR gate bound to th
     head_sha: sha, head_branch: "gh-readonly-queue/main/pr-1" };
   const pr = { number: 1, state: "closed", draft: false, merged_at: "2026-01-01T00:00:00Z", merge_commit_sha: sha,
     base: { repo: repoIdentity, ref: "main" }, head: { repo: repoIdentity, ref: "feature", sha: head } };
-  const prRun = { ...queueRun, id: 234, run_attempt: 3, event: "pull_request", head_sha: head, head_branch: pr.head.ref };
+  const prWorkflow = { path: `${repo}/.github/workflows/branch-image.yml@${"c".repeat(40)}`, ref: "refs/pull/1/merge" };
+  const prRun = { ...queueRun, id: 234, run_attempt: 3, event: "pull_request", head_sha: head,
+    head_branch: pr.head.ref, referenced_workflows: [prWorkflow], pull_requests: [] };
+  const wrongPrRun = { ...prRun, referenced_workflows: [{ ...prWorkflow, ref: "refs/pull/2/merge" }] };
   const gate = { name: "ci-gate", status: "completed", conclusion: "success" };
   const mock = String.raw`
 gh() {
@@ -4137,6 +4140,7 @@ gh() {
     "api --method GET repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs -f event=pull_request -f head_sha=$PR_HEAD -F per_page=100")
       printf '%s\n' "$PR_RUNS" ;;
     "api --paginate --slurp repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100")
+      printf '%s\n' 'Fixture called the associated PR endpoint.' >&2
       [[ -n "$PR_PAGES" ]] && printf '%s\n' "$PR_PAGES" ;;
     "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/runs/123/attempts/2/jobs?per_page=100")
       printf '%s\n' "$QUEUE_JOBS" ;;
@@ -4152,34 +4156,57 @@ gh() {
   const queuePassed = `Queue ci-gate passed for ${sha} in run 123 (attempt 2).\n`;
   const prPassed = `PR #1 ci-gate passed for head ${head} merged as ${sha} in run 234 (attempt 3).\n`;
   const successfulPr = { prs: [[pr]], prRuns: [prRun] };
+  const queueWithPr = { ...successfulPr, queueRuns: [queueRun], noPrLookup: true };
   const failedGate = { ...gate, conclusion: "failure" };
-  const runList = runs => JSON.stringify({ total_count: runs.length, workflow_runs: runs });
-  const jobPages = pages => JSON.stringify(pages.map(jobs => ({ total_count: pages.flat().length, jobs })));
+  const pendingGate = { ...gate, status: "in_progress", conclusion: null };
+  const cancelledGate = { ...gate, conclusion: "cancelled" };
+  const runList = (runs, count = runs.length) => JSON.stringify({ total_count: count, workflow_runs: runs });
+  const jobPages = (pages, count = pages.flat().length) => JSON.stringify(pages.map(jobs => ({ total_count: count, jobs })));
   for (const [label, overrides, expected = ""] of [
     ["queue qualifies without a PR lookup", { queueRuns: [queueRun], prs: null }, queuePassed],
     ["queue gate on a later page", { queueRuns: [queueRun], queueJobs: [otherJobs, [gate]], prs: null }, queuePassed],
-    ["duplicate queue gates across pages", { queueRuns: [queueRun], queueJobs: [[gate, ...otherJobs.slice(1)], [gate]] }],
-    ["missing queue gate", { queueRuns: [queueRun], queueJobs: [[]] }],
+    ["in-progress queue run with a passing gate", { ...queueWithPr, queueRuns: [{ ...queueRun, status: "in_progress" }] }, queuePassed],
+    ["duplicate queue gates across pages", { ...queueWithPr, queueJobs: [[gate, ...otherJobs.slice(1)], [gate]] }],
+    ["missing queue gate", { ...queueWithPr, queueJobs: [[]] }],
     ["queue run of a different commit", { queueRuns: [{ ...queueRun, head_sha: head }] }],
     ["queue run of a different event", { queueRuns: [{ ...queueRun, event: "pull_request" }] }],
     ["queue run for a non-main queue", { queueRuns: [{ ...queueRun, head_branch: "gh-readonly-queue/other/pr-1" }] }],
-    ["unfinished queue run", { queueRuns: [{ ...queueRun, status: "in_progress" }] }],
-    ["failed queue gate", { queueRuns: [queueRun], queueJobs: [[failedGate]] }],
-    ["unfinished queue gate", { queueRuns: [queueRun], queueJobs: [[{ ...gate, status: "in_progress" }]] }],
+    ["failed queue gate", { ...queueWithPr, queueJobs: [[failedGate]] }],
+    ["unfinished queue gate", { ...queueWithPr, queueRuns: [{ ...queueRun, status: "in_progress" }], queueJobs: [[pendingGate]] }],
+    ["cancelled queue gate", { ...queueWithPr, queueJobs: [[cancelledGate]] }],
+    ["malformed queue branch evidence", { ...queueWithPr, queueRuns: [{ ...queueRun, head_branch: null }] }],
+    ["malformed queue attempt ID", { ...queueWithPr, queueRuns: [{ ...queueRun, run_attempt: "2" }] }],
+    ["duplicate queue run IDs", { ...queueWithPr, queueRuns: [queueRun, { ...queueRun, run_attempt: 3 }] }],
+    ["malformed queue job entry alongside the gate", { ...queueWithPr, queueJobs: [[gate, {}]] }],
+    ["queue jobs response is incomplete", { ...queueWithPr, queueJobCount: 2 }],
+    ["queue runs response exceeds its limit", { ...queueWithPr, queueRunCount: 101 }],
     ["merged PR qualifies without a queue run", successfulPr, prPassed],
-    ["merged PR qualifies after a failed queue gate", { ...successfulPr, queueRuns: [queueRun], queueJobs: [[failedGate]] }, prPassed],
     ["neither path has evidence", {}],
     ["PR merged as a different commit", { ...successfulPr, prs: [[{ ...pr, merge_commit_sha: head }]] }],
     ["PR to a non-main branch", { ...successfulPr, prs: [[{ ...pr, base: { ...pr.base, ref: "dev" } }]] }],
     ["PR to another repository", { ...successfulPr, prs: [[{ ...pr, base: { ...pr.base, repo: { full_name: "example/fork" } } }]] }],
     ["closed PR without a merge", { ...successfulPr, prs: [[{ ...pr, merged_at: null }]] }],
+    ["non-closed PR with merge metadata", { ...successfulPr, prs: [[{ ...pr, state: "open" }]], invalidPr: true }],
     ["draft PR", { ...successfulPr, prs: [[{ ...pr, draft: true }]] }],
+    ["PR head repository is null", { ...successfulPr, prs: [[{ ...pr, head: { ...pr.head, repo: null } }]], invalidPr: true }],
+    ["PR head repository name is empty", { ...successfulPr, prs: [[{ ...pr, head: { ...pr.head, repo: { full_name: "" } } }]], invalidPr: true }],
+    ["PR head ref is not a string", { ...successfulPr, prs: [[{ ...pr, head: { ...pr.head, ref: 1 } }]], invalidPr: true }],
+    ["PR number is not numeric in the API", { ...successfulPr, prs: [[{ ...pr, number: "1" }]], invalidPr: true }],
     ["ambiguous merged PRs across pages", { ...successfulPr, prs: [[pr], [{ ...pr, number: 2 }]] }],
     ["PR run of a different head", { ...successfulPr, prRuns: [{ ...prRun, head_sha: sha }] }],
     ["PR run from a different base repository", { ...successfulPr, prRuns: [{ ...prRun, repository: { full_name: "example/fork" } }] }],
     ["PR run from a different head repository", { ...successfulPr, prRuns: [{ ...prRun, head_repository: { full_name: "example/fork" } }] }],
     ["PR run from a different head branch", { ...successfulPr, prRuns: [{ ...prRun, head_branch: "another-feature" }] }],
-    ["unfinished PR run", { ...successfulPr, prRuns: [{ ...prRun, status: "in_progress" }] }],
+    ["PR run for the same head on a different PR", { ...successfulPr, prRuns: [wrongPrRun] }],
+    ["newer wrong PR run cannot replace the matching run", { ...successfulPr, prRuns: [prRun, { ...wrongPrRun, id: 235 }] }, prPassed],
+    ["PR run lacks reusable workflow evidence", { ...successfulPr, prRuns: [{ ...prRun, referenced_workflows: undefined }] }],
+    ["PR run has malformed reusable workflow evidence", { ...successfulPr, prRuns: [{ ...prRun, referenced_workflows: { 0: prWorkflow } }] }],
+    ["PR run references a noncanonical reusable workflow", { ...successfulPr, prRuns: [{ ...prRun,
+      referenced_workflows: [{ ...prWorkflow, path: prWorkflow.path.replace(repo, "example/fork") }] }] }],
+    ["PR runs response is incomplete", { ...successfulPr, prRunCount: 101 }],
+    ["PR jobs response is incomplete", { ...successfulPr, prJobCount: 2 }],
+    ["in-progress PR run with a passing gate", { ...successfulPr, prRuns: [{ ...prRun, status: "in_progress" }] }, prPassed],
+    ["in-progress PR gate", { ...successfulPr, prRuns: [{ ...prRun, status: "in_progress" }], prJobs: [[pendingGate]] }],
     ["failed latest PR gate with a passing previous attempt", { ...successfulPr, prJobs: [[failedGate]] }],
     ["missing PR gate", { ...successfulPr, prJobs: [[]] }],
     ["duplicate PR gates", { ...successfulPr, prJobs: [[gate, gate]] }],
@@ -4189,15 +4216,18 @@ gh() {
     ["non-push event", { ...successfulPr, event: "workflow_dispatch" }],
   ]) {
     const { queueRuns = [], queueJobs = [[gate]], prs = [[]], prRuns = [], prJobs = [[gate]],
+      queueRunCount, queueJobCount, prRunCount, prJobCount, noPrLookup, invalidPr,
       repository = repo, ref = "refs/heads/main", event = "push" } = overrides;
     await writeFile(summary, "");
     const result = runWorkflowScript(mock + script, {
       GITHUB_SHA: sha, GITHUB_REPOSITORY: repository, GITHUB_REF: ref, GITHUB_EVENT_NAME: event, GITHUB_STEP_SUMMARY: summary,
-      PR_HEAD: head, QUEUE_RUNS: runList(queueRuns), QUEUE_JOBS: jobPages(queueJobs),
-      PR_PAGES: prs === null ? "" : JSON.stringify(prs), PR_RUNS: runList(prRuns), PR_JOBS: jobPages(prJobs),
+      PR_HEAD: head, QUEUE_RUNS: runList(queueRuns, queueRunCount), QUEUE_JOBS: jobPages(queueJobs, queueJobCount),
+      PR_PAGES: prs === null ? "" : JSON.stringify(prs), PR_RUNS: runList(prRuns, prRunCount), PR_JOBS: jobPages(prJobs, prJobCount),
     });
     assert.ifError(result.error);
     assert.equal(result.status === 0, expected !== "", `${label}: ${result.stderr}`);
+    if (noPrLookup) assert.doesNotMatch(result.stderr, /Fixture called the associated PR endpoint/u, label);
+    if (invalidPr) assert.match(result.stderr, /Invalid merged main PR metadata/u, label);
     assert.equal(await readFile(summary, "utf8"), expected, label);
   }
 });

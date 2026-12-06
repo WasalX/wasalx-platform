@@ -14,9 +14,10 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
    those digests without rebuilding them. Promotion hashes each alias's raw
    registry manifest and checks it against the verified digest before publishing.
 2. **Fully tested.** Publication verifies a successful merge-queue `ci-gate`
-   for the exact main commit or a successful Tier 1 `ci-gate` for the exact
-   head of the PR merged into that main commit. `ci.yml` succeeds on that main
-   push. The CI checks include unit tests, type checking, lint, PostgreSQL and
+   for the main commit when a matching queue run exists. With no matching
+   queue run, it verifies a successful Tier 1 `ci-gate` for the exact head of
+   the PR merged into that main commit. `ci.yml` succeeds on that main push.
+   The CI checks include unit tests, type checking, lint, PostgreSQL and
    browser integration, and infrastructure validation for Helm, promtool,
    OpenTofu, migrations, and the secret adapter. Dependency review runs on the
    pull request.

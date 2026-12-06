@@ -7,7 +7,8 @@ workflow permissions.
 
 On a push to `main`, CI calls
 [branch-image.yml](../../.github/workflows/branch-image.yml). Publication
-requires a successful merge-queue `ci-gate` for the exact commit or a successful
+requires a successful merge-queue `ci-gate` for the exact commit when a matching
+queue run exists. With no matching queue run, publication requires a successful
 Tier 1 `ci-gate` for the exact head of the PR merged into that main commit.
 Each publish job builds and inspects its own image from that commit, exports
 GHCR cache layers for heavy images, then publishes, signs, and verifies the
