@@ -35,6 +35,11 @@ import {
   readOverviewAttention,
 } from "./support/signed-review-summary.fixture.mjs";
 import { assertSignedWorkspaceAccessPaging } from "./support/signed-workspace-access-paging.fixture.mjs";
+import {
+  platformTenantCell,
+  platformTenantNavigation,
+  tenantName,
+} from "./support/signed-platform-fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
@@ -46,6 +51,19 @@ const tenantA = "10000000-0000-4000-8000-000000000001";
 const tenantB = "20000000-0000-4000-8000-000000000002";
 const connectionA = "11000000-0000-4000-8000-000000000001";
 const connectionB = "22000000-0000-4000-8000-000000000002";
+
+async function retainStreamingSegment(page, shellSelector) {
+  await page.evaluate((selector) => {
+    const template = document.createElement("div");
+    template.hidden = true;
+    template.id = "S:99";
+    const shell = document.querySelector(selector);
+    for (const child of shell.children) {
+      template.appendChild(child.cloneNode(true));
+    }
+    document.body.appendChild(template);
+  }, shellSelector);
+}
 
 test("Overview attention ignores a retained React streaming segment", async (t) => {
   const browser = await chromium.launch({
@@ -64,16 +82,7 @@ test("Overview attention ignores a retained React streaming segment", async (t) 
       <dialog open aria-label="Connection details"><button>Close</button></dialog>
     </div>
   `);
-  await page.evaluate(() => {
-    const template = document.createElement("div");
-    template.hidden = true;
-    template.id = "S:99";
-    const shell = document.querySelector('[data-application-ready="true"]');
-    for (const child of shell.children) {
-      template.appendChild(child.cloneNode(true));
-    }
-    document.body.appendChild(template);
-  });
+  await retainStreamingSegment(page, '[data-application-ready="true"]');
   assert.equal(await readOverviewAttention(page, needsText), 1234);
   const shell = page.locator('[data-application-ready="true"]');
   await expect(shell.locator(".workspace-select summary")).toHaveText(
@@ -82,6 +91,41 @@ test("Overview attention ignores a retained React streaming segment", async (t) 
   await expect(
     page.getByRole("dialog", { name: "Connection details", exact: true }),
   ).toBeVisible();
+});
+
+test("Platform locators ignore a retained React streaming segment", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: await browserPath(),
+    headless: true,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  await page.setContent(`
+    <style>
+      @media (max-width: 48rem) {
+        aside[data-mobile-navigation-open="false"] nav { display: none; }
+      }
+    </style>
+    <div id="platform-shell">
+      <aside data-mobile-navigation-open="false">
+        <nav id="platform-navigation"><a href="#tenants" aria-current="page">Tenants</a></nav>
+      </aside>
+      <main>
+        <table><tbody><tr><td><b>${tenantName}</b></td></tr></tbody></table>
+      </main>
+    </div>
+  `);
+  await retainStreamingSegment(page, "#platform-shell");
+  await t.test("the workspace cell is visible and unique", async () => {
+    await platformTenantCell(page).waitFor();
+  });
+  await t.test("the active navigation link is unique on desktop and phone", async () => {
+    const link = platformTenantNavigation(page);
+    await expect(link).toHaveAttribute("aria-current", "page");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(link).toBeHidden();
+    await expect(link).toHaveAttribute("aria-current", "page");
+  });
 });
 
 test("one OIDC subject switches between isolated tenant sessions fail closed", { timeout: 240_000 }, async (t) => {

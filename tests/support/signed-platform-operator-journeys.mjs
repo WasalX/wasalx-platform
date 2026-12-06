@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
-import { tenantName } from "./signed-platform-fixture.mjs";
+import { platformTenantCell } from "./signed-platform-fixture.mjs";
 
 const overview = "app.operator_platform_operations_overview(text,text)";
 const platformRole = "wasalx_platform_operations_client";
@@ -137,9 +137,7 @@ export async function assertSignedOperatorBoundary(
             })
             .click();
           await expect(consoleTitle).toBeVisible();
-          await expect(
-            page.getByText(tenantName, { exact: true }).first(),
-          ).toBeVisible();
+          await expect(platformTenantCell(page)).toBeVisible();
           await expect(boundary).toHaveCount(0);
           await expect(page).toHaveURL(portalOrigin + "/platform");
         } finally {
