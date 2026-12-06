@@ -601,7 +601,8 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     assert.equal(jobs[id]["timeout-minutes"], jobs[measured]["timeout-minutes"], id);
     assert.equal(jobs[id].steps, jobs[measured].steps, id);
   }
-  const images = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
+  // The recorded sample covers the published image legs. The CI-only sidecar uses their shared default cap.
+  const measuredImages = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
   const ownerTimeouts = suite.filter(({ roles }) => roles === "tenant_owner").map(({ timeout_minutes }) => timeout_minutes);
   const nonOwnerTimeouts = suite.filter(({ roles }) => roles !== "tenant_owner").map(({ timeout_minutes }) => timeout_minutes);
@@ -614,8 +615,8 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       locale.map(language => [language, roles, shard && "shard " + shard + "/3"]
         .filter(Boolean).join(", "))),
     "platform-operator-e2e": jobs["platform-operator-e2e"].strategy.matrix.locale,
-    images,
-    "pr-images": images,
+    images: measuredImages,
+    "pr-images": measuredImages,
   };
   const measuredP95 = (record, id, options) => {
     const { p95_minutes: p95, runs, samples } = record;
@@ -987,7 +988,9 @@ test("the queue and schedule select the full installer and image matrix", async 
   t.after(() => rm(directory, { recursive: true, force: true }));
   const output = join(directory, "output").replaceAll("\\", "/");
   const base = "a".repeat(40);
-  const catalog = JSON.stringify({ include: [{ image: "portal" }, { image: "zammad" }] });
+  const productionSidecar = { image: "production-secret-sidecar" };
+  const fullMatrix = { include: [{ image: "portal" }, { image: "zammad" }, productionSidecar] };
+  const catalog = JSON.stringify(fullMatrix);
   const mock = String.raw`
 git() {
   case "$*" in
@@ -1000,8 +1003,8 @@ git() {
 }
 python3() {
   case "$*" in
-    "scripts/release/images-by-digest.py matrix --pull-request") printf '%s\n' "$AFFECTED" ;;
-    "scripts/release/images-by-digest.py matrix") printf '%s\n' "$CATALOG" ;;
+    "scripts/release/images-by-digest.py matrix --ci --pull-request") printf '%s\n' "$AFFECTED" ;;
+    "scripts/release/images-by-digest.py matrix --ci") printf '%s\n' "$CATALOG" ;;
     *) exit 99 ;;
   esac
 }
@@ -1038,15 +1041,16 @@ python3() {
   const full = await check(matrixStep.run, {
     EVENT: "pull_request", FULL: "true", DIFF_STATUS: "0", CATALOG: catalog, AFFECTED: '{"include":[]}',
   });
-  assert(full.split("\n").includes('pr-image-first={"include":[{"image":"portal"}]}'));
+  assert(full.split("\n").includes('pr-image-first=' + JSON.stringify({ include: [fullMatrix.include[0], productionSidecar] })));
   assert(full.split("\n").includes('pr-image-second={"include":[{"image":"zammad"}]}'));
   assert(full.split("\n").includes("pr-image-second-needed=true"));
   assert(full.split("\n").includes("installer-portal=true"));
-  for (const include of [[], selected.include.slice(0, 1)]) {
+  for (const include of [[], selected.include.slice(0, 1), [productionSidecar]]) {
     const result = await check(matrixStep.run, {
       EVENT: "pull_request", FULL: "false", DIFF_STATUS: "0", AFFECTED: JSON.stringify({ include }),
     });
     assert(result.split("\n").includes("images=" + (include.length > 0)));
+    assert(result.split("\n").includes("pr-image-first=" + JSON.stringify({ include })));
     assert(result.split("\n").includes("pr-image-second-needed=false"));
     assert(result.split("\n").includes("installer-portal=false"));
   }
@@ -4005,7 +4009,7 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(publish.permissions.actions, "read");
   assert.equal(publish.permissions["pull-requests"], "read");
   const build = images.steps.find(step => step.name === "Build and inspect without publication");
-  assert.equal(build.run, 'python3 scripts/release/images-by-digest.py build --cache read --image "$IMAGE" --output "records/$IMAGE.json"');
+  assert.equal(build.run, 'python3 scripts/release/images-by-digest.py build --ci --cache read --image "$IMAGE" --output "records/$IMAGE.json"');
   assert.equal(publish.if, "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' }}");
   assert.equal(publish.uses, "./.github/workflows/branch-image.yml");
   for (const id of ["workflow-lint", "portal-browser-build", "keycloak-identity", "zammad-compatibility"]) {

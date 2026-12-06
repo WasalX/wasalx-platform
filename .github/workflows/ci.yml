@@ -237,7 +237,7 @@ jobs:
           if [[ "$EVENT" == pull_request && "$FULL" != true ]]; then
             args+=(--pull-request)
           fi
-          matrix=$(python3 scripts/release/images-by-digest.py matrix "${args[@]}")
+          matrix=$(python3 scripts/release/images-by-digest.py matrix --ci "${args[@]}")
           images=$(jq '.include | length > 0' <<< "$matrix")
           if [[ "$EVENT" == pull_request ]]; then
             first=$(jq -c '{include: [.include | to_entries[] | select(.key % 2 == 0) | .value]}' <<< "$matrix")
@@ -1418,7 +1418,7 @@ jobs:
           IMAGE: ${{ matrix.image }}
           PUBLIC_ADDON_SOURCE: ${{ toJSON(matrix.addonSource) }}
           PUBLIC_CONTACT_EMAIL: ${{ matrix.image == 'portal' && vars.PUBLIC_CONTACT_EMAIL || '' }}
-        run: python3 scripts/release/images-by-digest.py build --cache read --image "$IMAGE" --output "records/$IMAGE.json"
+        run: python3 scripts/release/images-by-digest.py build --ci --cache read --image "$IMAGE" --output "records/$IMAGE.json"
       - name: Verify foundation PostgreSQL compatibility
         if: matrix.image == 'foundation-postgres'
         env:

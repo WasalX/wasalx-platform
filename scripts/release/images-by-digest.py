@@ -27,6 +27,8 @@ REPOSITORY = "WasalX/wasalx-platform"
 SOURCE = "https://github.com/" + REPOSITORY
 MAIN_PUBLISHER = SOURCE + "/.github/workflows/branch-image.yml@refs/heads/main"
 CATALOG_PATH = "scripts/release/product-images.json"
+INSTALLER_CATALOG_PATH = "release/installer-images.json"
+PRODUCTION_SIDECAR = "production-secret-sidecar"
 CI_WORKFLOW = ".github/workflows/ci.yml"
 BUILDKIT_CONFIG = ".github/buildkit.toml"
 PR_BASE = "HEAD^1"
@@ -161,6 +163,19 @@ def catalog(*, commit=None):
     return rows
 
 
+def ci_catalog():
+    rows = catalog()
+    installer = json.loads((ROOT / INSTALLER_CATALOG_PATH).read_text())
+    dockerfile = "Dockerfile." + PRODUCTION_SIDECAR
+    require(
+        installer["productionSecretSidecar"]["dockerfile"] == dockerfile
+        and (ROOT / dockerfile).is_file()
+        and all(row["image"] != PRODUCTION_SIDECAR for row in rows),
+        "Invalid productionSecretSidecar build configuration",
+    )
+    return [*rows, {"image": PRODUCTION_SIDECAR, "dockerfile": dockerfile}]
+
+
 def addon_images(rows):
     return {row["image"] for row in rows if row.get("stagesAddon", False)}
 
@@ -193,8 +208,8 @@ def public_addon_source(raw=None):
     return source
 
 
-def matrix(changed_paths=None, *, pull_request=False):
-    rows = catalog()
+def matrix(changed_paths=None, *, pull_request=False, ci=False):
+    rows = ci_catalog() if ci else catalog()
     if changed_paths is not None:
         rows = changed_images(rows, changed_paths, pull_request=pull_request)
     source = public_addon_source() if rows else None
@@ -347,6 +362,8 @@ def changed_images(rows, paths, *, pull_request=False):
                     "infra/docker/full/keycloak",
                 }
             )
+        if row["image"] == PRODUCTION_SIDECAR:
+            sources.add(INSTALLER_CATALOG_PATH)
         inputs[row["image"]] = sources | {dockerfile}
         if row["image"] == "zammad-redis":
             inputs[row["image"]].add("compose.full.yaml")
@@ -833,8 +850,10 @@ def built_image_version(reference, *, entrypoint=None):
                *override, reference, "--version")
 
 
-def build(image, output, cache="off"):
-    row = next(r for r in catalog() if r["image"] == image)
+def build(image, output, cache="off", *, ci=False):
+    rows = ci_catalog() if ci else catalog()
+    row = next((r for r in rows if r["image"] == image), None)
+    require(row is not None, f"Unknown build image: {image}")
     cache_args = cache_options(image, cache)
     portal_args = ["--build-arg", "PUBLIC_CONTACT_EMAIL"] if image == "portal" else []
     commit, tree = coordinates()
@@ -1112,6 +1131,8 @@ def publish(receipt_path):
         (receipt["commit"], receipt["tree"]) == (commit, tree),
         "Stale inspection receipt",
     )
+    row = next((r for r in catalog() if r["image"] == receipt["image"]), None)
+    require(row is not None, "Image is outside the publication catalog")
     repository = "ghcr.io/wasalx/" + receipt["image"]
     require(
         receipt["reference"] == repository + ":" + commit, "Wrong publication reference"
@@ -1206,7 +1227,6 @@ def publish(receipt_path):
     )
     verify_signatures(reference, retry_missing_bundle=True)
     pull(reference)
-    row = next(r for r in catalog() if r["image"] == receipt["image"])
     with tempfile.TemporaryDirectory() as directory:
         final = inspect_image(
             reference,
@@ -1475,6 +1495,7 @@ if __name__ == "__main__":
         ],
     )
     parser.add_argument("--image")
+    parser.add_argument("--ci", action="store_true", help="Include CI-only image builds")
     diff = parser.add_mutually_exclusive_group()
     diff.add_argument("--pull-request", action="store_true")
     diff.add_argument("--base-sha")
@@ -1494,11 +1515,12 @@ if __name__ == "__main__":
         paths = changed_paths(base) if base is not None else None
         print(
             json.dumps(
-                matrix(paths, pull_request=args.pull_request), separators=(",", ":")
+                matrix(paths, pull_request=args.pull_request, ci=args.ci),
+                separators=(",", ":"),
             )
         )
     elif args.command == "build":
-        build(args.image, args.output, args.cache)
+        build(args.image, args.output, args.cache, ci=args.ci)
     elif args.command == "publish":
         publish(args.output)
     elif args.command == "verify-publication":

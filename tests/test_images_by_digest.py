@@ -173,7 +173,7 @@ class ImagePublicationTests(unittest.TestCase):
                     )
                     self.assertEqual(result.splitlines(), args if packaged else args[:2])
 
-    def test_merge_group_workflow_selects_all_21_images(self):
+    def test_merge_group_and_tier3_select_all_ci_images(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         after_matrix_id = workflow.split("      - id: matrix\n", 1)[1]
         step = re.split(r"\n(?= {6}- | {2}\S)", after_matrix_id, maxsplit=1)[0]
@@ -183,20 +183,21 @@ class ImagePublicationTests(unittest.TestCase):
 python3() { "$TEST_PYTHON" -B "$@"; }
 jq() { "$TEST_PYTHON" -c 'import json, sys; print(json.dumps(bool(json.load(sys.stdin)["include"])))'; }
 '''
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "output"
-            # Comparing HEAD with itself would give the selector an empty diff.
-            subprocess.run(
-                [bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", helpers + script],
-                cwd=ROOT, check=True, timeout=10,
-                env={**os.environ, "EVENT": "merge_group", "BASE_SHA": "HEAD", "PUBLIC_ADDON_SOURCE": "",
-                     "TEST_PYTHON": sys.executable, "GITHUB_OUTPUT": output.as_posix()},
-            )
-            values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-        self.assertEqual(values["images"], "true")
-        selected = json.loads(values["matrix"])["include"]
-        self.assertEqual(len(selected), 21)
-        self.assertEqual([row["image"] for row in selected], [row["image"] for row in images.catalog()])
+        for event, base in [("merge_group", "HEAD"), ("schedule", "")]:
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                # Comparing HEAD with itself would give the selector an empty diff.
+                subprocess.run(
+                    [bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", helpers + script],
+                    cwd=ROOT, check=True, timeout=10,
+                    env={**os.environ, "EVENT": event, "BASE": base, "FULL": "true", "PUBLIC_ADDON_SOURCE": "",
+                         "TEST_PYTHON": sys.executable, "GITHUB_OUTPUT": output.as_posix()},
+                )
+                values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(values["images"], "true")
+                selected = json.loads(values["matrix"])["include"]
+                self.assertEqual([row["dockerfile"] for row in selected],
+                                 [row["dockerfile"] for row in images.catalog()] + ["Dockerfile.production-secret-sidecar"])
 
     def test_pr_matrix_ignores_isolated_dev_installer_workflow_edits(self):
         before = """\
@@ -220,7 +221,7 @@ jobs:
             "      - run: python3 -B scripts/dev-install/test_dryrun.py\n"
             "      - run: python3 -B scripts/dev-install/test_guest_safety.py\n",
         )
-        catalog = images.catalog()
+        catalog = images.ci_catalog()
         all_images = [row["image"] for row in catalog]
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
@@ -228,7 +229,7 @@ jobs:
             command = repo / "scripts/release/images-by-digest.py"
             for path in [
                 "scripts/release/images-by-digest.py", "scripts/release/image_registry_retry.py",
-                images.CATALOG_PATH, "zammad-addon.json",
+                images.CATALOG_PATH, images.INSTALLER_CATALOG_PATH, "zammad-addon.json",
                 *(row["dockerfile"] for row in catalog),
             ]:
                 target = repo / path
@@ -266,7 +267,7 @@ jobs:
                     git("add", ".")
                     git("commit", "--quiet", "-m", "Fixture candidate")
                     output = subprocess.check_output(
-                        [sys.executable, "-B", str(command), "matrix", "--pull-request"],
+                        [sys.executable, "-B", str(command), "matrix", "--ci", "--pull-request"],
                         cwd=repo, timeout=10, text=True,
                     )
                     self.assertEqual([row["image"] for row in json.loads(output)["include"]], expected)
@@ -295,22 +296,23 @@ jobs:
             return subprocess.CompletedProcess(args, 0)
 
         for image, contact_email in [("portal", " synthetic-contact "), ("portal", ""),
-                                     ("secret-sidecar", " synthetic-contact ")]:
+                                     ("secret-sidecar", " synthetic-contact "),
+                                     ("production-secret-sidecar", " synthetic-contact ")]:
             row = {"image": image, "dockerfile": "Dockerfile." + image}
             with self.subTest(image=image, empty=not contact_email), tempfile.TemporaryDirectory() as directory, \
-                    patch.object(images, "catalog", return_value=[row]), \
                     patch.object(images, "coordinates", return_value=(commit, tree)), \
                     patch.object(images, "run", return_value=epoch) as git, \
                     patch.object(images.subprocess, "run", side_effect=invoke) as execute, \
                     patch.object(images, "inspect_image", return_value={}), \
                     patch.dict(images.os.environ, {"SOURCE_DATE_EPOCH": "1", "PUBLIC_CONTACT_EMAIL": contact_email}):
                 path = Path(directory) / "receipt.json"
-                images.build(image, path)
+                images.build(image, path, ci=image == "production-secret-sidecar")
                 raw_receipt = path.read_text()
                 git.assert_called_once_with("git", "log", "-1", "--format=%ct", commit, cwd=ROOT)
                 args = execute.call_args.args[0]
                 build_args = [value for flag, value in zip(args, args[1:]) if flag == "--build-arg"]
                 self.assertEqual(args[:3], ("docker", "buildx", "build"))
+                self.assertEqual(Path(args[args.index("--file") + 1]).name, row["dockerfile"])
                 self.assertEqual(args[args.index("--output") + 1], "type=docker,rewrite-timestamp=true")
                 self.assertIn("SOURCE_DATE_EPOCH=" + epoch, build_args)
                 self.assertEqual([arg for arg in build_args if arg.startswith("PUBLIC_CONTACT_EMAIL")],
@@ -654,6 +656,19 @@ set -- 'example=1.2.3'
                          {"include": []})
         self.assertIn("A PR path that matches no image input selects no image.", (ROOT / "DELIVERY.md").read_text(encoding="utf-8"))
 
+    def test_pull_request_ci_selects_production_sidecar_inputs(self):
+        row = {"image": "production-secret-sidecar", "dockerfile": "Dockerfile.production-secret-sidecar",
+               "pending": False, "addonSource": None}
+        for path in ["Dockerfile.production-secret-sidecar", "tools/production-secret-sidecar.mjs",
+                     "release/installer-images.json"]:
+            with self.subTest(path=path):
+                self.assertEqual(images.matrix([path], pull_request=True, ci=True), {"include": [row]})
+        shared = images.matrix([APK_RETRY_HELPER], pull_request=True, ci=True)["include"]
+        self.assertIn(row, shared)
+        self.assertIn("secret-sidecar", {entry["image"] for entry in shared})
+        dev = images.matrix(["tools/dev-secret-sidecar.mjs"], pull_request=True, ci=True)["include"]
+        self.assertEqual([entry["image"] for entry in dev], ["secret-sidecar"])
+
     def test_pull_request_matrix_selects_addon_staging_inputs(self):
         addon_images = {"zammad", "workspace-configurator"}
         for path, expected in {
@@ -704,6 +719,8 @@ set -- 'example=1.2.3'
         for flags, diff_base, diff, expected in [
             (["--pull-request"], "HEAD^1", b"packages/core/src/index.ts\0",
              ["portal", "control-api", "connector-worker", "tenant-provisioner", "tenant-workspace-controller"]),
+            (["--ci", "--pull-request"], "HEAD^1", b"tools/production-secret-sidecar.mjs\0",
+             ["production-secret-sidecar"]),
             (["--base-sha", base], base, b"app/page.tsx\0", ["portal"]),
             (["--base-sha", base], base, b"packages/core/src/index.ts\0", all_images),
             (["--base-sha", base], base, b"unmapped/new-file\0", all_images),
@@ -734,7 +751,7 @@ set -- 'example=1.2.3'
                 self.assertIsNone(images.context_sources(instruction))
 
     def test_all_metadata_contracts_have_exact_source_identity_and_pinned_bases(self):
-        for row in images.catalog():
+        for row in images.ci_catalog():
             with self.subTest(image=row["image"]):
                 base, labels, environment = images.metadata_contract((ROOT / row["dockerfile"]).read_text(), "a" * 40, "b" * 40)
                 self.assertEqual(labels["org.opencontainers.image.revision"], "a" * 40)
@@ -2206,6 +2223,19 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             with self.subTest(event=event, ref=ref), patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref}):
                 with self.assertRaisesRegex(ValueError, "requires a main push"):
                     images.publish("unused")
+
+    def test_publication_rejects_the_ci_sidecar_before_pushing(self):
+        commit, tree = "a" * 40, "b" * 40
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}), \
+                patch.object(images, "coordinates", return_value=(commit, tree)), \
+                patch.object(images, "registry_output") as registry:
+            path = Path(directory) / "receipt.json"
+            images.write(path, {"image": "production-secret-sidecar", "commit": commit, "tree": tree,
+                                "reference": "ghcr.io/wasalx/production-secret-sidecar:" + commit})
+            with self.assertRaisesRegex(ValueError, "outside the publication catalog"):
+                images.publish(path)
+            registry.assert_not_called()
 
     def test_main_alias_advances_to_a_descendant_and_keeps_newer_or_unknown_tags(self):
         raw = b'{"schemaVersion":2}'
