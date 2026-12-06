@@ -37,6 +37,8 @@ The tablet routing journey runs at 820 px in English and Arabic. It verifies the
 
 The synthetic Inbox journey verifies that a recovered conversation receives heading focus when its detail appears and that a slow conversation load preserves focus the operator moved to another control. The journey runs in English and Arabic. [Inbox browser journey](../tests/inbox-browser.mjs)
 
+Slice 1 runs Inbox pagination, stale reply recovery, routing activation cancel and retry, and direct auditor Inbox denial at 820 px in English and Arabic. The Inbox fixture checks rejected attachments before any upload or reply request, compares a downloaded file with the saved upload bytes, and verifies that the 390 px list recovers from an initial 503 with stable toolbar and list positioning. The Arabic ticket workflow fixture checks that a two-digit destination shows Arabic-Indic digits and keeps its step ID through save and reload. [Inbox journey](../tests/e2e/slice-one-inbox.fixture.ts) · [Routing journey](../tests/e2e/slice-one.fixture.ts) · [Ticket workflow journey](../tests/e2e/ticket-event-workflows.fixture.ts)
+
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
 ## Group invite links

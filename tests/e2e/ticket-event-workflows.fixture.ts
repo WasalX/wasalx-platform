@@ -4,9 +4,7 @@ import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.
 import { parseTicketEventFlow } from "../../packages/core/src/ticket-event-flow.ts";
 
 /** Local portal fixture only; every workflow/configuration mutation is intercepted. */
-export async function ticketEventWorkflowJourney(page: Page, testInfo: TestInfo, locale: "en" | "ar") {
-  const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicAutomationMessages : englishAutomationMessages;
-  const t = (key: string) => messages[`ticketEvent.${key}`]!;
+async function installTicketEventWorkflows(page: Page) {
   const versions: Record<string, unknown>[] = [];
   const bindings: Record<string, unknown>[] = [];
   const writes: { path: string; body: Record<string, unknown>; key: string | undefined }[] = [];
@@ -58,6 +56,13 @@ export async function ticketEventWorkflowJourney(page: Page, testInfo: TestInfo,
     }
     throw new Error(`Unexpected mutation in ticket workflow journey: ${pathname}`);
   });
+  return { versions, bindings, writes, groupId };
+}
+
+export async function ticketEventWorkflowJourney(page: Page, testInfo: TestInfo, locale: "en" | "ar") {
+  const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicAutomationMessages : englishAutomationMessages;
+  const t = (key: string) => messages[`ticketEvent.${key}`]!;
+  const { versions, bindings, writes, groupId } = await installTicketEventWorkflows(page);
   await page.goto("/app?view=automation");
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
   const flowsTab = page.getByRole("tab", { name: messages["bot.tabs.flows"], exact: true });
@@ -218,4 +223,54 @@ export async function ticketEventWorkflowJourney(page: Page, testInfo: TestInfo,
   expect(geometry.scroll).toBeLessThanOrEqual(geometry.width + 1);
   expect(geometry.dir).toBe(locale === "ar" ? "rtl" : "ltr");
   await testInfo.attach(`ticket-events-${locale}`, { body: await page.screenshot({ fullPage: false, path: testInfo.outputPath("ticket-event-workflows.png") }), contentType: "image/png" });
+}
+
+export async function arabicTicketEventStepJourney(page: Page) {
+  const { versions, writes } = await installTicketEventWorkflows(page);
+  const messages: Readonly<Record<string, string>> = arabicAutomationMessages;
+  const t = (key: string) => messages[`ticketEvent.${key}`]!;
+  const name = "مسار تجريبي بعشر خطوات";
+  const panel = page.getByRole("tabpanel", { name: t("workspace.tab"), exact: true });
+  const openWorkflows = async () => {
+    await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    await page.getByRole("tab", { name: t("workspace.tab"), exact: true }).click();
+  };
+
+  await page.goto("/app?view=automation");
+  await openWorkflows();
+  await panel.getByRole("button", { name: t("workspace.create"), exact: true }).click();
+  const draft = panel.locator("div.panel.bot-flow-editor");
+  await draft.getByRole("textbox", { name: t("name"), exact: true }).fill(name);
+  await draft.getByRole("combobox", { name: t("stepType"), exact: true }).selectOption("condition");
+  await draft.getByRole("combobox", { name: t("insertBefore"), exact: true }).selectOption("finish");
+  const addStep = draft.getByRole("button", { name: t("addStep"), exact: true });
+  for (let index = 0; index < 8; index += 1) await addStep.click();
+
+  const destination = draft.getByRole("combobox", { name: t("onFalse"), exact: true }).first();
+  const label = t("stepLabel").replace("{number}", "١٠").replace("{type}", t("node.end"));
+  await expect(destination).not.toHaveValue("finish");
+  const option = destination.locator('option[value="finish"]');
+  await expect(option).toHaveText(label);
+  await destination.selectOption({ label });
+  await expect(destination).toHaveValue("finish");
+
+  await draft.getByRole("button", { name: t("workspace.save"), exact: true }).click();
+  await expect(draft).toHaveCount(0);
+  expect(writes.map(({ path }) => path)).toEqual(["/api/bot-flows"]);
+  const payload = parseTicketEventFlow(writes[0]?.body);
+  expect(payload.nodes).toHaveLength(10);
+  expect(payload.nodes[1]).toMatchObject({ type: "condition", onFalse: "finish" });
+  expect(payload.nodes[9]).toEqual({ id: "finish", type: "end" });
+  expect(versions[0]?.definition).toEqual(payload);
+
+  await page.reload();
+  await openWorkflows();
+  await panel.locator(".bot-version-list").getByRole("button", { name }).click();
+  const detail = panel.locator("section.panel.bot-flow-detail");
+  await expect(detail.getByRole("heading", { name, exact: true })).toBeVisible();
+  const savedDestination = detail.getByRole("combobox", { name: t("onFalse"), exact: true }).first();
+  await expect(savedDestination).toHaveValue("finish");
+  await expect(savedDestination.locator('option[value="finish"]:checked')).toHaveText(label);
 }
