@@ -81,7 +81,7 @@ function ConnectionRouting({ connectionId, canConfigure, mutationHeaders }: Conn
     } }
     finally { if (isCurrent()) { writing.current = false; setSaving(false); } }
   }
-  return <section className={`connection-detail-section ${styles.section}`} aria-labelledby="meta-routing-title" aria-busy={loading || saving}>
+  return <section className={`connection-detail-section ${styles.section}`} aria-labelledby="meta-routing-title">
     <div className="connection-detail-section-head"><div><h3 id="meta-routing-title">{t("tenant.metaRouting.title")}</h3><p>{t("tenant.metaRouting.intro")}</p></div></div>
     {error ? <p role="alert">{error}</p> : null}
     {loading ? <p role="status">{t("tenant.metaRouting.loading")}</p> : null}

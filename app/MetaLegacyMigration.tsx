@@ -9,7 +9,7 @@ import { useDeadlineCurrent } from './use-deadline-current';
 import { InlineConfirmation } from './ModalDialog';
 import { useVisibleRefresh } from './use-visible-refresh';
 import { MetaSignup } from './MetaSignup';
-import { formatDateTime } from '../lib/i18n/format';
+import { formatDateTime, formatNumber } from '../lib/i18n/format';
 
 type Props = { connectionId: string; tenantId: string; actorId: string; canWrite: boolean; mutationHeaders: Record<string, string> };
 class RequestFailure extends Error { constructor(readonly status: number) { super('META_MIGRATION_REQUEST_FAILED'); } }
@@ -20,7 +20,7 @@ export function MetaLegacyMigration(props: Props) {
   const titleId = useId(), bodyId = useId();
   return <section className="connection-detail-section meta-legacy-migration" aria-labelledby={titleId}>
     <div className="connection-detail-section-head"><div><h3 id={titleId}>{t('tenant.metaLegacy.title')}</h3><p>{t('tenant.metaLegacy.description')}</p></div>
-      <button className="button small secondary" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(value => !value)}>{t(open ? 'tenant.metaLegacy.hide' : 'tenant.metaLegacy.open')}</button></div>
+      <button type="button" className="button small secondary" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(value => !value)}>{t(open ? 'tenant.metaLegacy.hide' : 'tenant.metaLegacy.open')}</button></div>
     <div id={bodyId}>{open ? <LegacySession key={JSON.stringify([props.connectionId, props.tenantId, props.actorId, props.mutationHeaders['x-wasalx-csrf'] ?? ''])} {...props} /> : null}</div>
   </section>;
 }
@@ -166,19 +166,19 @@ function LegacySession({ connectionId, tenantId, actorId, canWrite, mutationHead
       body: { expectedRevision: view.revision, expectedReviewSha256: view.reviewSha256, ...(kind === 'REGISTER' ? { confirmCutover: true as const } : {}) } };
     if (kind === 'REGISTER') { if (canRegister) setConfirmation(original); } else void run(original);
   };
-  const impact = view ? <><p>{t('tenant.metaLegacy.impact.pause', { count: view.impact.sourceConnections })}</p>
-    <p>{t('tenant.metaLegacy.impact.history', { flows: view.impact.inheritedFlowVersions, templates: view.impact.templates })}</p>
+  const impact = view ? <><p>{t('tenant.metaLegacy.impact.pause', { count: formatNumber(view.impact.sourceConnections, locale) })}</p>
+    <p>{t('tenant.metaLegacy.impact.history', { flows: formatNumber(view.impact.inheritedFlowVersions, locale), templates: formatNumber(view.impact.templates, locale) })}</p>
     <p>{t('tenant.metaLegacy.impact.paused')}</p></> : null;
-  return <div className="meta-legacy-body" aria-busy={loading || writing || undefined}>
+  return <div className="meta-legacy-body">
     <p className="connection-detail-note">{t('tenant.metaLegacy.boundary')}</p>
     {!canWrite ? <p>{t('tenant.metaLegacy.readOnly')}</p> : null}
     {storageReady === false ? <p role="alert">{t('tenant.metaLegacy.error.storage')}</p> : null}
     {error ? <p role="alert">{t(`tenant.metaLegacy.error.${error}`)}</p> : null}
     {notice ? <p role="status">{t(`tenant.metaLegacy.notice.${notice}`)}</p> : null}
     {intent ? <div role="status"><p>{t('tenant.metaLegacy.pending')}</p>
-      <button className="button secondary" disabled={writing || loading || authorizationBusy || !canWrite || authorityLost || !storageReady || (intent.action === 'CANCEL' && (!canFinishCancel || error !== null))} onClick={() => void run(intent, true)}>{t(intent.action === 'CANCEL' ? 'tenant.metaLegacy.finishCancel' : 'tenant.metaLegacy.resolve')}</button></div> : null}
-    <div className="connection-detail-authorization-actions"><button className="button small secondary" disabled={loading || writing || authorizationBusy || Boolean(confirmation)} onClick={() => void refresh()}>{t(loading ? 'tenant.metaLegacy.loading' : 'tenant.metaLegacy.refresh')}</button></div>
-    {canPrepare && canWrite ? <button className="button primary" disabled={blocked} onClick={create}>{t('tenant.metaLegacy.prepare')}</button> : !view && !loading && !error && canWrite ? <p>{t('tenant.metaLegacy.unavailable')}</p> : null}
+      <button type="button" className="button secondary" disabled={writing || loading || authorizationBusy || !canWrite || authorityLost || !storageReady || (intent.action === 'CANCEL' && (!canFinishCancel || error !== null))} onClick={() => void run(intent, true)}>{t(intent.action === 'CANCEL' ? 'tenant.metaLegacy.finishCancel' : 'tenant.metaLegacy.resolve')}</button></div> : null}
+    <div className="connection-detail-authorization-actions"><button type="button" className="button small secondary" disabled={loading || writing || authorizationBusy || Boolean(confirmation)} onClick={() => void refresh()}>{t(loading ? 'tenant.metaLegacy.loading' : 'tenant.metaLegacy.refresh')}</button></div>
+    {canPrepare && canWrite ? <button type="button" className="button primary" disabled={blocked} onClick={create}>{t('tenant.metaLegacy.prepare')}</button> : !view && !loading && !error && canWrite ? <p>{t('tenant.metaLegacy.unavailable')}</p> : null}
     {view ? <div className="meta-legacy-review">
       <dl className="meta-legacy-context"><div><dt>{t('tenant.metaLegacy.source')}</dt><dd><bdi>{name(view.sourceConnection.name)}</bdi></dd></div>
         <div><dt>{t('tenant.metaLegacy.target')}</dt><dd><bdi>{name(view.destinationAccount.label)}</bdi></dd></div></dl>
@@ -191,23 +191,23 @@ function LegacySession({ connectionId, tenantId, actorId, canWrite, mutationHead
       {view.originalRegistration ? <p>{t(`tenant.metaLegacy.outcome.${view.originalRegistration.outcome}`)}</p> : null}
       {view.state === 'RECONCILED_PAUSED' ? <p role="status">{t('tenant.metaLegacy.activation')}</p> : null}
       {view.authorization && canWrite ? <div>
-        <button className="button secondary" disabled={loading || writing || authorityLost || authorizationBusy || Boolean(confirmation)} onClick={() => setAuthorizationOpen(value => !value)}>{t(authorizationOpen ? 'tenant.metaLegacy.authorization.hide' : 'tenant.metaLegacy.authorization.open')}</button>
+        <button type="button" className="button secondary" disabled={loading || writing || authorityLost || authorizationBusy || Boolean(confirmation)} onClick={() => setAuthorizationOpen(value => !value)}>{t(authorizationOpen ? 'tenant.metaLegacy.authorization.hide' : 'tenant.metaLegacy.authorization.open')}</button>
         {authorizationOpen && !authorityLost ? <MetaSignup name={t('tenant.metaLegacy.authorization.name')} mutationHeaders={mutationHeaders} busyChanged={setAuthorizationBusy}
           target={{ connectionId: view.authorization.targetConnectionId, legacyMigrationId: view.authorization.targetLegacyMigrationId, name: name(view.sourceConnection.name), canPrepare: view.authorization.canPrepare, canContinue: view.authorization.canContinue }}
           back={() => { setAuthorizationOpen(false); void refresh(); }} created={() => { setAuthorizationOpen(false); void refresh(); }} /> : null}
       </div> : null}
       <div className="connection-detail-authorization-actions">
-        <button className="button secondary" disabled={blocked || !view.actions.observe} onClick={() => action('OBSERVE')}>{t('tenant.metaLegacy.observe')}</button>
-        <button className="button primary" disabled={!canRegister} onClick={() => action('REGISTER')}>{t('tenant.metaLegacy.reviewRegister')}</button>
-        <button className="button secondary" disabled={blocked || !view.actions.reconcile} onClick={() => action('RECONCILE')}>{t('tenant.metaLegacy.reconcile')}</button>
-        <button className="button secondary" disabled={blocked || !view.actions.cancel || view.originalRegistration !== null} onClick={() => action('CANCEL')}>{t('tenant.metaLegacy.cancel')}</button>
+        <button type="button" className="button secondary" disabled={blocked || !view.actions.observe} onClick={() => action('OBSERVE')}>{t('tenant.metaLegacy.observe')}</button>
+        <button type="button" className="button primary" disabled={!canRegister} onClick={() => action('REGISTER')}>{t('tenant.metaLegacy.reviewRegister')}</button>
+        <button type="button" className="button secondary" disabled={blocked || !view.actions.reconcile} onClick={() => action('RECONCILE')}>{t('tenant.metaLegacy.reconcile')}</button>
+        <button type="button" className="button secondary" disabled={blocked || !view.actions.cancel || view.originalRegistration !== null} onClick={() => action('CANCEL')}>{t('tenant.metaLegacy.cancel')}</button>
       </div>
       {confirmation ? <InlineConfirmation aria-labelledby={confirmationId} cancel={() => setConfirmation(null)} busy={writing}>
         <h4 id={confirmationId}>{t('tenant.metaLegacy.confirmTitle')}</h4><p>{t('tenant.metaLegacy.boundary')}</p>
         <p>{t('tenant.metaLegacy.source')}: <bdi>{name(view.sourceConnection.name)}</bdi></p><p>{t('tenant.metaLegacy.target')}: <bdi>{name(view.destinationAccount.label)}</bdi></p>
         {impact}<p>{t('tenant.metaLegacy.confirmBody')}</p>
-        <div className="connection-detail-authorization-actions"><button className="button secondary" data-inline-confirm-initial-focus disabled={writing} onClick={() => setConfirmation(null)}>{t('tenant.metaLegacy.back')}</button>
-          <button className="button primary" disabled={!canRegister || writing || confirmation.action !== 'REGISTER' || confirmation.body.expectedRevision !== view.revision || confirmation.body.expectedReviewSha256 !== view.reviewSha256} onClick={() => void run(confirmation)}>{t('tenant.metaLegacy.confirmRegister')}</button></div>
+        <div className="connection-detail-authorization-actions"><button type="button" className="button secondary" data-inline-confirm-initial-focus disabled={writing} onClick={() => setConfirmation(null)}>{t('tenant.metaLegacy.back')}</button>
+          <button type="button" className="button primary" disabled={!canRegister || writing || confirmation.action !== 'REGISTER' || confirmation.body.expectedRevision !== view.revision || confirmation.body.expectedReviewSha256 !== view.reviewSha256} onClick={() => void run(confirmation)}>{t('tenant.metaLegacy.confirmRegister')}</button></div>
       </InlineConfirmation> : null}
     </div> : null}
   </div>;

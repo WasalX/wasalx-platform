@@ -5,7 +5,7 @@ import {useI18n} from './I18nProvider';
 import {useDeadlineCurrent} from './use-deadline-current';
 import {useVisibleRefresh} from './use-visible-refresh';
 import {createLatestRequestFence} from '../lib/operator-ui';
-import {formatDateTime} from '../lib/i18n/format';
+import {formatDateTime,formatNumber} from '../lib/i18n/format';
 import {readBoundedJson} from '../lib/bounded-json';
 import {localizedUiError,type UiErrorCode} from '../lib/ui-error';
 import {isMetaTransitionExecutionView,metaTransitionIntentKey,metaTransitionIntentSettled,metaTransitionPendingActionMatches,parseMetaTransitionIntent,type MetaTransitionIntent} from '../lib/meta-transition-intent';
@@ -99,7 +99,7 @@ function Preview({connectionId,canConfigure,mutationHeaders,refreshKey}:Props){
     if(action==='initiate'&&(!managedTermsAccepted||!previewIsCurrent(view.expiresAt)))return;
     if(action==='initiate'||action==='complete'){
       const confirmed=window.confirm(t(`tenant.connection.accountPreview.execution.confirm.${action}`,{
-        count:execution.impactConnectionCount,from:`\u2068${execution.sourceCurrency??label('unknown')}\u2069`,to:`\u2068${execution.targetCurrency}\u2069`,mode:label(`mode.${execution.requestedMode}`)}));
+        count:formatNumber(execution.impactConnectionCount,locale),from:`\u2068${execution.sourceCurrency??label('unknown')}\u2069`,to:`\u2068${execution.targetCurrency}\u2069`,mode:label(`mode.${execution.requestedMode}`)}));
       if(!confirmed)return;
     }
     const frozen:MetaTransitionIntent={schemaVersion:1,action:action.toUpperCase() as MetaTransitionExecutionAction,requestRevision:execution.revision,
@@ -146,11 +146,11 @@ function Preview({connectionId,canConfigure,mutationHeaders,refreshKey}:Props){
       <dl className="connection-detail-note"><dt>{label('current')}</dt><dd>{label(`mode.${view.current.declaredMode}`)} · <bdi>{view.current.currency??label('unknown')}</bdi></dd>
         <dt>{label('requested')}</dt><dd>{label(`mode.${view.requestedMode}`)} · <bdi>{view.targetCurrency}</bdi></dd>
         <dt>{label('actualPayer')}</dt><dd>{label('unknown')}</dd>
-        <dt>{label('sourceTemplates')}</dt><dd><bdi>{view.impact.sourceTemplateCount??label('unknown')}</bdi></dd>
-        <dt>{label('affectedFlows')}</dt><dd><bdi>{view.impact.affectedFlowVersionCount??label('unknown')}</bdi></dd></dl>
+        <dt>{label('sourceTemplates')}</dt><dd><bdi>{view.impact.sourceTemplateCount!==null?formatNumber(view.impact.sourceTemplateCount,locale):label('unknown')}</bdi></dd>
+        <dt>{label('affectedFlows')}</dt><dd><bdi>{view.impact.affectedFlowVersionCount!==null?formatNumber(view.impact.affectedFlowVersionCount,locale):label('unknown')}</bdi></dd></dl>
       <p className="connection-detail-note">{label('compatibilityNotAssessed')}</p>
       <h4>{label('affected')}</h4><ul>{view.impact.connections.map(connection=><li key={connection.id}><bdi>{connection.name??label('unavailableConnection')}</bdi></li>)}</ul>
-      <p className="connection-detail-note">{label(`inventory.${view.impact.phoneInventory}`)}{view.impact.externalPhoneCount!==null?` ${t('tenant.connection.accountPreview.externalCount',{count:view.impact.externalPhoneCount})}`:''}</p>
+      <p className="connection-detail-note">{label(`inventory.${view.impact.phoneInventory}`)}{view.impact.externalPhoneCount!==null?` ${t('tenant.connection.accountPreview.externalCount',{count:formatNumber(view.impact.externalPhoneCount,locale)})}`:''}</p>
       {view.reasons.length?<><h4>{label('prerequisites')}</h4><ul>{view.reasons.map(reason=><li key={reason}>{label(`reason.${reason}`)}</li>)}</ul></>:null}
       <p className="connection-detail-note">{label('snapshot')}</p>
       {execution?<div aria-labelledby={`account-execution-${connectionId}`}>
@@ -180,7 +180,7 @@ function Preview({connectionId,canConfigure,mutationHeaders,refreshKey}:Props){
             disabled={mutationDisabled||!termsKey||providerActionExpired} onChange={event=>setAcceptedTerms(event.target.checked?termsKey:null)}/>
             <span>{label('execution.terms.accept')}</span></label>:null}
         </>:<p className="connection-detail-note">{label('execution.terms.unavailable')}</p>):null}
-        <p className="connection-detail-note">{t('tenant.connection.accountPreview.execution.impact',{count:execution.impactConnectionCount})}</p>
+        <p className="connection-detail-note">{t('tenant.connection.accountPreview.execution.impact',{count:formatNumber(execution.impactConnectionCount,locale)})}</p>
         <dl className="connection-detail-note"><dt>{label('execution.providerStatus')}</dt><dd>{execution.providerStatus?label(`execution.provider.${execution.providerStatus}`):label('unknown')}</dd>
           <dt>{label('execution.observedAt')}</dt><dd>{execution.observedAt?formatDateTime(execution.observedAt,locale):label('unknown')}</dd></dl>
         {execution.reasons.length?<ul>{execution.reasons.map((reason,index)=><li key={`${reason}:${index}`}>{label(`execution.reason.${executionReasons.has(reason)?reason:'UNKNOWN'}`)}</li>)}</ul>:null}

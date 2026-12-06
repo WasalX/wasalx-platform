@@ -302,7 +302,7 @@ function MetaSignupSession({ name, mutationHeaders, busyChanged, created, back, 
   const credentialRecoveryGuidance = canRecoverNumbers ? "tenant.metaSignup.recovery.checkNumbers" : "tenant.metaSignup.recovery.checkStatus";
   const prepareAction = !scopeMismatch && !loading && capability?.enabled && (!attempt || attempt.canStartAgain) ? <button type="button" className={recoveringCredential ? "button secondary" : "button primary"}
     disabled={pending || !sdkReady || uncertain || target?.canPrepare === false || (selectedVariant && !echoesConsent)} onClick={prepare}>{t(pending ? "tenant.metaSignup.preparing" : legacy ? "tenant.metaSignup.legacy.prepare" : readback ? "tenant.metaSignup.readback.prepare" : reconnect ? "tenant.metaSignup.reconnect.prepare" : addingAccess ? "tenant.metaSignup.addAccess.prepare" : "tenant.metaSignup.prepare")}</button> : null;
-  return <section className={styles.setup} aria-labelledby="meta-signup-heading" aria-busy={pending || loading}>
+  return <section className={styles.setup} aria-labelledby="meta-signup-heading">
     <h3 id="meta-signup-heading" ref={heading} tabIndex={-1}>{t(legacy ? "tenant.metaSignup.legacy.title" : readback ? "tenant.metaSignup.readback.title" : reconnect ? "tenant.metaSignup.reconnect.title" : addingAccess ? "tenant.metaSignup.addAccess.title" : "tenant.metaSignup.title")}</h3>
     {target ? <p>{t("tenant.metaSignup.reconnect.target")} <strong><bdi>{attempt?.target?.name ?? target.name}</bdi></strong></p> : null}
     <p>{t(legacy ? "tenant.metaSignup.legacy.body" : readback ? "tenant.metaSignup.readback.body" : reconnect ? "tenant.metaSignup.reconnect.body" : addingAccess ? "tenant.metaSignup.addAccess.body" : "tenant.metaSignup.ownership")}</p>
@@ -358,7 +358,7 @@ function MetaSignupSession({ name, mutationHeaders, busyChanged, created, back, 
       </div>) : null}
       {needsPin ? <div><label htmlFor="meta-signup-registration-pin">{t("tenant.metaSignup.pin")}
         <input id="meta-signup-registration-pin" type="password" inputMode="numeric" autoComplete="new-password" dir="ltr"
-          maxLength={6} value={pin} disabled={pending} onChange={event => setPin(event.target.value)} aria-describedby="meta-signup-pin-help" />
+          maxLength={6} value={pin} disabled={pending} aria-invalid={(Boolean(pin) && !pinValid) || undefined} onChange={event => setPin(event.target.value)} aria-describedby="meta-signup-pin-help" />
       </label>
         <small id="meta-signup-pin-help">{t(resumingSelection ? "tenant.metaSignup.pinResumeHelp" : "tenant.metaSignup.pinHelp")}</small>
       </div> : null}

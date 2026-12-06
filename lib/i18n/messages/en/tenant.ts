@@ -1038,7 +1038,7 @@ export const englishTenantMessages = {
   "tenant.team.member.save": "Save access",
   "tenant.setup.defaultName": "Operations line",
   "tenant.setup.ariaLabel": "Connect a WhatsApp number",
-  "tenant.setup.eyebrow": "CONNECTION SETUP · {step}/3",
+  "tenant.setup.eyebrow": "CONNECTION SETUP · {step}/{total}",
   "tenant.setup.steps.chooseTitle": "Connect a WhatsApp number",
   "tenant.setup.steps.reviewTitle": "Review the connection method",
   "tenant.setup.steps.readyTitle": "Review and start setup",

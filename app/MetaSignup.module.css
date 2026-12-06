@@ -29,9 +29,10 @@
 .readiness dt { color: var(--muted); overflow-wrap: anywhere; }
 .readiness dd { margin: 0; overflow-wrap: anywhere; }
 .actions { display: flex; flex-wrap: wrap; gap: var(--wx-space-2); }
-.actions > button { min-height: 44px; white-space: normal; }
+.actions > button { min-height: var(--wx-control-height); white-space: normal; }
 .actions > button[aria-disabled="true"] { cursor: not-allowed; opacity: .5; }
 @media (max-width: 520px) { .actions > button { flex: 1 1 100%; } }
+@media (any-pointer: coarse) { .actions > button { min-height: 44px; } }
 @media (forced-colors: active) {
   .choice input[type="radio"] { appearance: auto; }
 }

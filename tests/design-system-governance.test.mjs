@@ -874,3 +874,153 @@ test("active tabs, navigation items and selected controls remain distinguishable
   assert.match(forcedMarketing, /\.inbox-views button\[aria-pressed="true"\],\s*\.inbox-sender-switch button\[aria-pressed="true"\],\s*\.inbox-related-filters button\[aria-pressed="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
   assert.match(forcedMarketing, /:is\(\.inbox-views,\s*\.inbox-sender-switch,\s*\.inbox-related-filters\) button\[aria-pressed="true"\]:focus-visible\s*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;\s*\}/u);
 });
+
+test("Slice 2 connections and Meta panels keep live-region, control sizing, Arabic digits, forced-colors, RTL and ARIA invariants (issue 214)", async () => {
+  const [
+    metaSignup,
+    metaSignupCss,
+    metaCoexistence,
+    metaCoexistenceCss,
+    metaRouting,
+    metaRoutingCss,
+    metaLegacy,
+    metaTemplate,
+    metaPayment,
+    metaTransition,
+    metaCostUsage,
+    metaCostStatements,
+    connectionDetail,
+    appShell,
+    globals,
+    enTenant,
+    arTenant,
+  ] = await Promise.all([
+    "app/MetaSignup.tsx",
+    "app/MetaSignup.module.css",
+    "app/MetaCoexistence.tsx",
+    "app/MetaCoexistence.module.css",
+    "app/MetaRouting.tsx",
+    "app/MetaRouting.module.css",
+    "app/MetaLegacyMigration.tsx",
+    "app/MetaTemplatePreparation.tsx",
+    "app/MetaCustomerPaymentPolicy.tsx",
+    "app/MetaAccountTransitionPreview.tsx",
+    "app/MetaCostUsage.tsx",
+    "app/MetaCostStatements.tsx",
+    "app/ConnectionDetail.tsx",
+    "app/WasalXApp.tsx",
+    "app/globals.css",
+    "lib/i18n/messages/en/tenant.ts",
+    "lib/i18n/messages/ar/tenant.ts",
+  ].map(read));
+
+  // H1: Live regions and their ancestors must not set aria-busy.
+  for (const [name, source] of [
+    ["app/MetaSignup.tsx", metaSignup],
+    ["app/MetaCoexistence.tsx", metaCoexistence],
+    ["app/MetaRouting.tsx", metaRouting],
+    ["app/MetaLegacyMigration.tsx", metaLegacy],
+    ["app/MetaTemplatePreparation.tsx", metaTemplate],
+  ]) {
+    assert.doesNotMatch(source, /\baria-busy\b/u, `${name} must not suppress live regions with aria-busy`);
+  }
+  const validationMaskTag = appShell.match(/<div className="shell-validation-mask"[^>]*>/u)?.[0] ?? "";
+  assert.ok(validationMaskTag, "WasalXApp renders .shell-validation-mask");
+  assert.doesNotMatch(validationMaskTag, /\baria-busy\b/u, ".shell-validation-mask live region must not set aria-busy");
+
+  // M3: Arabic select padding-block: 0 and desktop control height (44 px only on coarse pointers).
+  const globalsNoCoarse = globals.replace(/@media\s*\(any-pointer\s*:\s*coarse\)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/gu, "");
+  assert.match(
+    globalsNoCoarse,
+    /\.meta-template-preparation \.meta-template-create select\{[^}]*block-size:var\(--wx-control-height\);[^}]*padding-block:0;/u,
+    "MetaTemplatePreparation select uses --wx-control-height and padding-block: 0 on desktop",
+  );
+  assert.doesNotMatch(
+    globalsNoCoarse,
+    /\.meta-template-preparation \.meta-template-create select\{[^}]*44px/u,
+    "MetaTemplatePreparation select must not force 44 px outside coarse pointers",
+  );
+  assert.match(
+    globals,
+    /@media\s*\(any-pointer\s*:\s*coarse\)\s*\{\s*\.meta-template-preparation \.meta-template-create select\s*\{\s*min-block-size:\s*44px\s*;?\s*\}\s*\}/u,
+    "MetaTemplatePreparation select keeps 44 px touch target on coarse pointers",
+  );
+  for (const [name, css, selector] of [
+    ["app/MetaSignup.module.css", metaSignupCss, /\.actions > button/u],
+    ["app/MetaCoexistence.module.css", metaCoexistenceCss, /\.section button/u],
+    ["app/MetaRouting.module.css", metaRoutingCss, /\.section :global\(\.button\)/u],
+  ]) {
+    const desktop = css.replace(/@media\s*\(any-pointer\s*:\s*coarse\)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/gu, "");
+    assert.doesNotMatch(desktop, /44px/u, `${name} must not force 44 px controls on desktop`);
+    assert.match(desktop, new RegExp(`${selector.source}\\s*\\{[^}]*min-height:\\s*var\\(--wx-control-height\\)`, "u"), `${name} desktop buttons use --wx-control-height`);
+    assert.match(css, new RegExp(`@media\\s*\\(any-pointer:\\s*coarse\\)\\s*\\{\\s*${selector.source}\\s*\\{\\s*min-height:\\s*44px;\\s*\\}\\s*\\}`, "u"), `${name} keeps 44 px buttons on coarse pointers`);
+  }
+  assert.doesNotMatch(metaRoutingCss, /\.section button\s*\{/u, "MetaRouting.module.css excludes .modal-head > button by scoping action buttons to :global(.button)");
+
+  // M4: Localized Arabic digits via formatNumber.
+  assert.match(enTenant, /"tenant\.setup\.eyebrow": "CONNECTION SETUP · \{step\}\/\{total\}"/u);
+  assert.match(arTenant, /"tenant\.setup\.eyebrow": "إعداد الاتصال · \{step\}\/\{total\}"/u);
+  assert.match(
+    connectionDetail,
+    /t\("tenant\.setup\.eyebrow",\s*\{\s*step:\s*formatNumber\(Math\.min\(step,\s*3\),\s*locale\),\s*total:\s*formatNumber\(3,\s*locale\)\s*\}\)/u,
+  );
+  assert.match(metaPayment, /formatNumber\(index\s*\+\s*1,\s*locale\)/u);
+  assert.match(metaPayment, /formatNumber\(tariff\.minorUnits,\s*locale\)/u);
+  assert.match(metaLegacy, /count:\s*formatNumber\(view\.impact\.sourceConnections,\s*locale\)/u);
+  assert.match(metaLegacy, /flows:\s*formatNumber\(view\.impact\.inheritedFlowVersions,\s*locale\)/u);
+  assert.match(metaLegacy, /templates:\s*formatNumber\(view\.impact\.templates,\s*locale\)/u);
+  assert.equal((metaTransition.match(/formatNumber\(execution\.impactConnectionCount,\s*locale\)/gu) ?? []).length, 2);
+  assert.match(metaTransition, /formatNumber\(view\.impact\.sourceTemplateCount,\s*locale\)/u);
+  assert.match(metaTransition, /formatNumber\(view\.impact\.affectedFlowVersionCount,\s*locale\)/u);
+  assert.match(metaTransition, /formatNumber\(view\.impact\.externalPhoneCount,\s*locale\)/u);
+
+  // M5: Provider card selection and focus remain visible in forced-colors mode.
+  const forcedGlobals = globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ?? "";
+  assert.match(forcedGlobals, /\.provider-options > label:has\(input:checked\)\s*\{\s*forced-color-adjust:\s*none;\s*border-color:\s*Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGlobals, /\.provider-options > label:has\(input:checked\) :is\(small, em, i\)\s*\{\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGlobals, /\.provider-options > label:has\(input:checked\) \.provider-big\s*\{\s*border:\s*1px solid HighlightText;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGlobals, /\.provider-options > label:has\(input:focus-visible\)\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
+
+  // M6: RTL dir="ltr" on JSON/ASCII inputs and not around localized cost fallback copy.
+  assert.match(connectionDetail, /<textarea[^>]*className="connection-detail-challenge"[^>]*dir="ltr"/u);
+  assert.match(connectionDetail, /<textarea[^>]*dir="ltr"[^>]*value=\{manualAssertion\}/u);
+  assert.match(connectionDetail, /<input[^>]*ref=\{disconnectInput\}[^>]*dir="ltr"/u);
+  assert.doesNotMatch(metaCostUsage, /<bdi dir="ltr">[^<]*t\("cost\.(?:partialPeriod|pending)"\)/u);
+  assert.doesNotMatch(metaCostStatements, /<bdi dir="ltr">[^<]*t\("cost\.pending"\)/u);
+  assert.match(metaCostUsage, /item\.amount===null\?t\("cost\.partialPeriod"\):<bdi dir="ltr">/u);
+  assert.match(metaCostUsage, /row\.amount===null\?t\("cost\.pending"\):<bdi dir="ltr">/u);
+  assert.match(metaCostStatements, /currentDetail\.estimatedAmount==null\?t\("cost\.pending"\):<bdi dir="ltr">/u);
+  assert.match(metaCostStatements, /currentDetail\.difference===null\?t\("cost\.pending"\):<bdi dir="ltr">/u);
+
+  // L1: Disclosure aria-expanded, decorative glyphs aria-hidden, PIN aria-invalid, and explicit button types.
+  assert.match(connectionDetail, /<button[^>]*type="button"[^>]*className="text-button connection-detail-advanced-toggle"[^>]*aria-expanded=\{advancedPasskeyOpen\}/su);
+  assert.doesNotMatch(connectionDetail, /<span(?![^>]*aria-hidden="true")[^>]*>[!✓]<\/span>/u, "ConnectionDetail decorative alert/status glyphs must set aria-hidden=\"true\"");
+  assert.match(appShell, /<span className="provider-logo" aria-hidden="true">/u);
+  assert.match(metaSignup, /id="meta-signup-registration-pin"[^>]*aria-invalid=\{\(Boolean\(pin\) && !pinValid\) \|\| undefined\}/su);
+  const readTagEnd = (source, start) => {
+    let depth = 0, quote = "";
+    for (let index = start; index < source.length; index++) {
+      const char = source[index];
+      if (quote) { if (char === quote) quote = ""; } else if (`"'\``.includes(char)) quote = char;
+      else if (char === "{") depth++; else if (char === "}") depth--; else if (char === ">" && !depth) return index + 1;
+    }
+    return source.length;
+  };
+  for (const [name, source] of [
+    ["app/ConnectionDetail.tsx", connectionDetail],
+    ["app/MetaLegacyMigration.tsx", metaLegacy],
+    ["app/MetaTemplatePreparation.tsx", metaTemplate],
+    ["app/MetaSignup.tsx", metaSignup],
+    ["app/MetaCoexistence.tsx", metaCoexistence],
+    ["app/MetaRouting.tsx", metaRouting],
+    ["app/MetaCostUsage.tsx", metaCostUsage],
+    ["app/MetaCostStatements.tsx", metaCostStatements],
+    ["app/MetaCustomerPaymentPolicy.tsx", metaPayment],
+    ["app/MetaAccountTransitionPreview.tsx", metaTransition],
+  ]) {
+    const missingType = [...source.matchAll(/<button\b/gu)]
+      .map((match) => source.slice(match.index, readTagEnd(source, match.index)))
+      .filter((tag) => !/\btype="(?:button|submit|reset)"/u.test(tag));
+    assert.deepEqual(missingType, [], `${name}: every <button> must declare an explicit type attribute`);
+  }
+});

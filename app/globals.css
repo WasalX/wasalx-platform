@@ -295,7 +295,7 @@ th,td,td small,.status,.timeline :where(p,small),.audit-note small,.support-layo
 .meta-template-preparation .meta-template-body{display:grid;gap:var(--wx-space-4);padding:var(--wx-space-4);min-inline-size:0}
 .meta-template-preparation .meta-template-body p{margin:0;line-height:1.6}
 .meta-template-preparation .meta-template-create,.meta-template-preparation .meta-template-review{display:grid;gap:var(--wx-space-3);min-inline-size:0}
-.meta-template-preparation .meta-template-create select{inline-size:100%;min-inline-size:0;min-block-size:44px;border:1px solid var(--border-strong);border-radius:var(--wx-radius-control);padding:var(--wx-space-2);background:var(--surface);color:var(--text);font:inherit}
+.meta-template-preparation .meta-template-create select{inline-size:100%;min-inline-size:0;block-size:var(--wx-control-height);border:1px solid var(--border-strong);border-radius:var(--wx-radius-control);padding-block:0;padding-inline:var(--wx-space-2);background:var(--surface);color:var(--text);font:inherit}
 .meta-template-preparation .meta-template-context{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--wx-space-4);margin:0}
 .meta-template-preparation .meta-template-context dd{margin:var(--wx-space-1) 0 0;overflow-wrap:anywhere}
 .meta-template-preparation .meta-template-context dt,.meta-template-preparation .meta-template-choices small{color:var(--muted)}
@@ -310,6 +310,7 @@ th,td,td small,.status,.timeline :where(p,small),.audit-note small,.support-layo
 .meta-template-preparation [role="alertdialog"]{padding:var(--wx-space-4);border:1px solid var(--border-strong);border-radius:var(--wx-radius-panel);background:var(--surface)}
 .meta-template-preparation [role="alertdialog"] h4{margin-block:0 var(--wx-space-3)}
 @media(max-width:600px){.meta-template-preparation .meta-template-context{grid-template-columns:minmax(0,1fr)}.meta-template-preparation .connection-detail-section-head{flex-wrap:wrap}.meta-template-preparation .connection-detail-authorization-actions .button{flex:1 1 auto}}
+@media(any-pointer:coarse){.meta-template-preparation .meta-template-create select{min-block-size:44px}}
 
 /* Legacy review uses the existing connection detail and confirmation controls. */
 .meta-legacy-migration .meta-legacy-body,.meta-legacy-migration .meta-legacy-review{display:grid;gap:var(--wx-space-4);min-inline-size:0;padding:var(--wx-space-4)}
@@ -362,6 +363,10 @@ th,td,td small,.status,.timeline :where(p,small),.audit-note small,.support-layo
   .bot-version-list > div:last-child > button:is(.selected, [aria-pressed="true"]) .status i { background: HighlightText; }
   .tabs button:is(.active, [aria-selected="true"], [aria-pressed="true"]):focus-visible, .settings-nav:not(.settings-skeleton-nav) button:is(.active, [aria-selected="true"]):focus-visible, .delivery-workspace-switch button:is(.active, [aria-pressed="true"]):focus-visible, .workspace-options button[aria-current="true"]:focus-visible, .routing-combobox-options > button[aria-selected="true"]:focus-visible, .bot-version-list > div:last-child > button:is(.selected, [aria-pressed="true"]):focus-visible { outline: 2px solid HighlightText; outline-offset: -4px; }
   .sidebar nav :is(button, a):is(.active, [aria-current="page"]):focus-visible, .connection-detail-auth-methods .button[aria-pressed="true"]:focus-visible, .sidebar-pin[aria-pressed="true"]:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  .provider-options > label:has(input:checked) { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
+  .provider-options > label:has(input:checked) :is(small, em, i) { color: HighlightText; }
+  .provider-options > label:has(input:checked) .provider-big { border: 1px solid HighlightText; background: Highlight; color: HighlightText; }
+  .provider-options > label:has(input:focus-visible) { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 @media (any-pointer: coarse) {
   .breadcrumb { min-inline-size: 44px; }
