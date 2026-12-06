@@ -3907,6 +3907,7 @@ test("main publication requires a successful queue or merged PR gate bound to th
   const directory = await mkdtemp(join(tmpdir(), "ci-main-publication-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const summary = join(directory, "summary.md").replaceAll("\\", "/");
+  const callLog = join(directory, "calls").replaceAll("\\", "/");
   const sha = "a".repeat(40);
   const head = "b".repeat(40);
   const repo = "WasalX/wasalx-platform";
@@ -3922,23 +3923,40 @@ test("main publication requires a successful queue or merged PR gate bound to th
   const wrongPrRun = { ...prRun, referenced_workflows: [{ ...prWorkflow, ref: "refs/pull/2/merge" }] };
   const gate = { name: "ci-gate", status: "completed", conclusion: "success" };
   const mock = String.raw`
+timeout() {
+  [[ "$1 $2 $3 $4" == '--kill-after=1s 20s gh api' ]] || return 98
+  shift 2
+  TIMED=1 "$@"
+}
+sleep() {
+  printf 'sleep %s\n' "$1" >> "$CALL_LOG"
+  SECONDS=$((SECONDS + FAKE_BACKOFF_SECONDS))
+}
 gh() {
+  local endpoint response
   case "$*" in
     "api --method GET repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs -f event=merge_group -f head_sha=$GITHUB_SHA -F per_page=100")
-      printf '%s\n' "$QUEUE_RUNS" ;;
+      endpoint=queue-runs response=$QUEUE_RUNS ;;
     "api --method GET repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs -f event=pull_request -f head_sha=$PR_HEAD -F per_page=100")
-      printf '%s\n' "$PR_RUNS" ;;
+      endpoint=pr-runs response=$PR_RUNS ;;
     "api --paginate --slurp repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100")
-      printf '%s\n' 'Fixture called the associated PR endpoint.' >&2
-      [[ -n "$PR_PAGES" ]] && printf '%s\n' "$PR_PAGES" ;;
+      endpoint=associated-prs response=$PR_PAGES ;;
     "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/runs/123/attempts/2/jobs?per_page=100")
-      printf '%s\n' "$QUEUE_JOBS" ;;
+      endpoint=queue-jobs response=$QUEUE_JOBS ;;
     "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/runs/234/attempts/3/jobs?per_page=100")
-      printf '%s\n' "$PR_JOBS" ;;
+      endpoint=pr-jobs response=$PR_JOBS ;;
     "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/runs/234/attempts/2/jobs?per_page=100")
-      printf '%s\n' "$QUEUE_JOBS" ;;
+      endpoint=previous-pr-jobs response=$QUEUE_JOBS ;;
     *) return 99 ;;
   esac
+  [[ "$TIMED" == 1 ]] || printf 'missing timeout\n' >> "$CALL_LOG"
+  printf '%s\n' "$endpoint" >> "$CALL_LOG"
+  if [[ "$endpoint" == "$FAILURE_ENDPOINT" ]] && (( $(grep -Fxc -- "$endpoint" "$CALL_LOG") <= FAILURE_COUNT )); then
+    printf '%s\n' "$FAILURE_DIAGNOSTIC" >&2
+    printf '%s\n' "$FAILURE_BODY"
+    return "$FAILURE_STATUS"
+  fi
+  [[ -n "$response" ]] && printf '%s\n' "$response"
 }
 `;
   const otherJobs = Array.from({ length: 100 }, (_, index) => ({ name: `Build image ${index}` }));
@@ -3951,6 +3969,25 @@ gh() {
   const cancelledGate = { ...gate, conclusion: "cancelled" };
   const runList = (runs, count = runs.length) => JSON.stringify({ total_count: count, workflow_runs: runs });
   const jobPages = (pages, count = pages.flat().length) => JSON.stringify(pages.map(jobs => ({ total_count: count, jobs })));
+  async function runAdmission(overrides, failureEnv = {}) {
+    const { queueRuns = [], queueJobs = [[gate]], prs = [[]], prRuns = [], prJobs = [[gate]],
+      queueRunCount, queueJobCount, prRunCount, prJobCount,
+      repository = repo, ref = "refs/heads/main", event = "push" } = overrides;
+    await writeFile(summary, "");
+    await writeFile(callLog, "");
+    const result = runWorkflowScript(mock + script, {
+      GITHUB_SHA: sha, GITHUB_REPOSITORY: repository, GITHUB_REF: ref, GITHUB_EVENT_NAME: event, GITHUB_STEP_SUMMARY: summary,
+      PR_HEAD: head, QUEUE_RUNS: runList(queueRuns, queueRunCount), QUEUE_JOBS: jobPages(queueJobs, queueJobCount),
+      PR_PAGES: prs === null ? "" : JSON.stringify(prs), PR_RUNS: runList(prRuns, prRunCount), PR_JOBS: jobPages(prJobs, prJobCount),
+      CALL_LOG: callLog, TIMED: "", FAILURE_ENDPOINT: "", FAKE_BACKOFF_SECONDS: "0", ...failureEnv,
+    });
+    assert.ifError(result.error);
+    return {
+      ...result,
+      writtenSummary: await readFile(summary, "utf8"),
+      calls: (await readFile(callLog, "utf8")).trim().split("\n").filter(Boolean),
+    };
+  }
   for (const [label, overrides, expected = ""] of [
     ["queue qualifies without a PR lookup", { queueRuns: [queueRun], prs: null }, queuePassed],
     ["queue gate on a later page", { queueRuns: [queueRun], queueJobs: [otherJobs, [gate]], prs: null }, queuePassed],
@@ -4004,20 +4041,55 @@ gh() {
     ["non-main push", { ...successfulPr, ref: "refs/heads/dev" }],
     ["non-push event", { ...successfulPr, event: "workflow_dispatch" }],
   ]) {
-    const { queueRuns = [], queueJobs = [[gate]], prs = [[]], prRuns = [], prJobs = [[gate]],
-      queueRunCount, queueJobCount, prRunCount, prJobCount, noPrLookup, invalidPr,
-      repository = repo, ref = "refs/heads/main", event = "push" } = overrides;
-    await writeFile(summary, "");
-    const result = runWorkflowScript(mock + script, {
-      GITHUB_SHA: sha, GITHUB_REPOSITORY: repository, GITHUB_REF: ref, GITHUB_EVENT_NAME: event, GITHUB_STEP_SUMMARY: summary,
-      PR_HEAD: head, QUEUE_RUNS: runList(queueRuns, queueRunCount), QUEUE_JOBS: jobPages(queueJobs, queueJobCount),
-      PR_PAGES: prs === null ? "" : JSON.stringify(prs), PR_RUNS: runList(prRuns, prRunCount), PR_JOBS: jobPages(prJobs, prJobCount),
-    });
-    assert.ifError(result.error);
+    const result = await runAdmission(overrides);
     assert.equal(result.status === 0, expected !== "", `${label}: ${result.stderr}`);
-    if (noPrLookup) assert.doesNotMatch(result.stderr, /Fixture called the associated PR endpoint/u, label);
-    if (invalidPr) assert.match(result.stderr, /Invalid merged main PR metadata/u, label);
-    assert.equal(await readFile(summary, "utf8"), expected, label);
+    if (overrides.noPrLookup) assert(!result.calls.includes("associated-prs"), label);
+    if (overrides.invalidPr) assert.match(result.stderr, /Invalid merged main PR metadata/u, label);
+    assert.equal(result.writtenSummary, expected, label);
+  }
+
+  const serverError = "gh: Server Error (HTTP 502)";
+  const transportError = 'Get "https://api.github.com/example": net/http: TLS handshake timeout';
+  const queuePath = ["queue-runs", "queue-jobs"];
+  const prPath = ["queue-runs", "associated-prs", "pr-runs", "pr-jobs"];
+  for (const [endpoint, diagnostic, overrides, path, expected] of [
+    ["queue-runs", serverError, queueWithPr, queuePath, queuePassed],
+    ["queue-jobs", serverError, queueWithPr, queuePath, queuePassed],
+    ["associated-prs", serverError, successfulPr, prPath, prPassed],
+    ["pr-runs", transportError, successfulPr, prPath, prPassed],
+    ["pr-jobs", serverError, successfulPr, prPath, prPassed],
+  ]) {
+    await t.test(`recovers from a transient error on ${endpoint}`, async () => {
+      const result = await runAdmission(overrides, {
+        FAILURE_ENDPOINT: endpoint, FAILURE_STATUS: "1", FAILURE_COUNT: "1",
+        FAILURE_DIAGNOSTIC: diagnostic, FAILURE_BODY: "synthetic failed response body",
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.writtenSummary, expected);
+      assert.deepEqual(result.calls, path.flatMap(call => call === endpoint ? [call, "sleep 2", call] : [call]));
+      assert.doesNotMatch(result.stdout + result.stderr, /synthetic failed response body|Server Error|api\.github\.com/u);
+    });
+  }
+
+  for (const [label, status, diagnostic, backoffs, body, fakeBackoffSeconds = "0"] of [
+    ["exhausted HTTP 502", "1", serverError, [2, 4]],
+    ["exhausted timeouts", "124", "", [2, 4]],
+    ["remaining job budget is too short", "124", "", [2], "", "80"],
+    ["HTTP 403 even with a transport diagnostic", "1", `gh: Forbidden (HTTP 403)\n${transportError}`, []],
+    ["HTTP 404", "1", "gh: Not Found (HTTP 404)", []],
+    ["unknown CLI error", "1", "gh: invalid option", []],
+    ["invalid JSON", "0", "", [], "{invalid"],
+    ["incomplete JSON evidence", "0", "", [], runList([], 1)],
+  ]) {
+    await t.test(`fails closed on ${label}`, async () => {
+      const result = await runAdmission(queueWithPr, {
+        FAILURE_ENDPOINT: "queue-runs", FAILURE_STATUS: status, FAILURE_COUNT: "3",
+        FAILURE_DIAGNOSTIC: diagnostic, FAILURE_BODY: body ?? "", FAKE_BACKOFF_SECONDS: fakeBackoffSeconds,
+      });
+      assert.notEqual(result.status, 0);
+      assert.equal(result.writtenSummary, "");
+      assert.deepEqual(result.calls, ["queue-runs", ...backoffs.flatMap(delay => [`sleep ${delay}`, "queue-runs"])]);
+    });
   }
 });
 
