@@ -83,11 +83,6 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     ],
     "zammad-compatibility.yml:source-checks": [["zammad-2"], "zammad-source-checks", "format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots).source)"],
     "zammad-compatibility.yml:database-upgrade": [["zammad-2"], "zammad-upgrade", "format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots).source)"],
-    "codeql.yml:analyze": [
-      ["codeql-a", "codeql-b", "codeql-a", "codeql-b", "codeql-a"], "codeql",
-      `format('wasalx-pr-codeql-{0}', contains(fromJSON('["actions","javascript-typescript","ruby"]'), matrix.language) && 'a' || 'b')`,
-      5,
-    ],
     "clamav-runtime.yml:clamav-runtime": [["clamav"], "clamav"],
     "privacy.yml:privacy-scan": [["app-9"]],
   }));
@@ -140,7 +135,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     }
   }
   assert.deepEqual([...queues.keys()], []);
-  assert.equal(slotUsers.size, 23);
+  assert.equal(slotUsers.size, 21);
   const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
   const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
@@ -154,12 +149,10 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
 });
 
-test("CodeQL covers all configured languages within its measured budget", async () => {
+test("CodeQL covers main pushes and Tier 3 within its measured budget", async () => {
   const { on, jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
-  assert(Object.hasOwn(on, "merge_group"));
-  assert.match(analyze.concurrency.group, /matrix\.language/u);
-  assert.deepEqual(Object.keys(on).sort(), ["merge_group", "pull_request", "push", "workflow_call"]);
-  assert.equal(analyze.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 1 || github.event_name == 'schedule' && 1 || 5 }}");
+  assert.deepEqual(on, { push: { branches: ["main"] }, workflow_call: null });
+  assert.equal(analyze.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 1 || 5 }}");
   assert.deepEqual(analyze.strategy.matrix.language, [
     "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
   ]);
@@ -176,6 +169,10 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     if (Object.hasOwn(on, "pull_request")) pullRequestWorkflows.push(file);
     if (file === "main-fast.yml") {
       assert.deepEqual(concurrency, { group: "wasalx-tier-2-main", "cancel-in-progress": true });
+      continue;
+    }
+    if (file === "codeql.yml") {
+      assert.deepEqual(concurrency, { group: "wasalx-run-codeql-run-${{ github.run_id }}", "cancel-in-progress": false });
       continue;
     }
     if (file === "privacy.yml") {
@@ -200,7 +197,7 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     }, file);
   }
   assert.deepEqual(pullRequestWorkflows.sort(), [
-    "ci.yml", "clamav-runtime.yml", "codeql.yml", "control-plane-restore.yml", "privacy.yml",
+    "ci.yml", "clamav-runtime.yml", "control-plane-restore.yml", "privacy.yml",
   ]);
 });
 
@@ -3345,9 +3342,10 @@ test("full dispatch selects the same Tier 3 suite without a diff", async () => {
   assert.equal(jobs["installer-portal"].if, "${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || " +
     fullDispatch + ") && needs.changes.outputs.installer-portal == 'true' }}");
   for (const id of ["clamav-runtime", "codeql"]) {
-    const called = parse(await read(".github/workflows/" + id + ".yml"));
+    const path = ".github/workflows/" + id + ".yml";
+    assert.equal(jobs[id].uses, "./" + path, id);
+    const called = parse(await read(path));
     assert(Object.hasOwn(called.on, "workflow_call"), id);
-    assert.match(called.concurrency.group, /format\('run-\{0\}', github\.run_id\)/u, id);
     const [checkout] = Object.values(called.jobs)[0].steps;
     assert.match(checkout.uses, /^actions\/checkout@/u, id);
     assert.deepEqual(checkout.with, { "persist-credentials": false }, id);
