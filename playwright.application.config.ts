@@ -40,9 +40,12 @@ const resultsDir = resolve(artifactRoot, "results", role);
 
 const tabletOnly = /(?:^|\s)@tablet-only(?:\s|$)/u;
 
-// Playwright assigns whole project and spec groups in order. Start with tablet
-// so the weighted owner shards run it alongside desktop, apart from mobile.
-const weightedOwnerShards = role === "tenant_owner" && Boolean(process.env.PWTEST_SHARD_WEIGHTS);
+// Playwright assigns whole spec groups in project order. Starting with phone
+// puts the large desktop group on shard 2 and leaves tablet for shard 3.
+const firstProject =
+  role === "tenant_owner" && process.env.PWTEST_SHARD_WEIGHTS
+    ? "mobile-390"
+    : "desktop";
 const tabletProject = {
   name: "tablet-820",
   // Cover shell and inbox layouts, the audit table, group drawer, and Arabic RTL.
@@ -100,7 +103,6 @@ export default defineConfig({
       : "retain-on-failure",
   },
   projects: [
-    ...(weightedOwnerShards ? [tabletProject] : []),
     {
       name: "desktop",
       grepInvert: tabletOnly,
@@ -120,8 +122,11 @@ export default defineConfig({
         viewport: { width: 390, height: 844 },
       },
     },
-    ...(weightedOwnerShards ? [] : [tabletProject]),
-  ],
+    tabletProject,
+  ].sort(
+    (left, right) =>
+      Number(right.name === firstProject) - Number(left.name === firstProject),
+  ),
   webServer: platformUrl ? undefined : {
     command: `"${process.execPath}" --import ./tests/e2e/team-socket-diagnostics.mjs node_modules/vinext/dist/cli.js start -p ${port} -H localhost`,
     stdout: "pipe",
