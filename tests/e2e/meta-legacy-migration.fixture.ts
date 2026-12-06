@@ -4,6 +4,7 @@ import type { MetaLegacyMigrationView } from '../../packages/core/src/meta-legac
 import type { MetaSignupAttemptView } from '../../lib/meta-signup-contract';
 import { englishTenantMessages } from '../../lib/i18n/messages/en/tenant';
 import { arabicTenantMessages } from '../../lib/i18n/messages/ar/tenant';
+import { expectArabicMobileFit, expectTouchTarget, keyboardFocus } from './ui-regression.fixture';
 const expected = new WeakMap<Page, { url: string; status: number }[]>();
 export function consumeExpectedLegacyDenial(page: Page, message: ConsoleMessage) {
   if (!message.text().startsWith('Failed to load resource:')) return false;
@@ -101,6 +102,12 @@ export async function metaLegacyMigrationJourney(page: Page, locale: 'en' | 'ar'
     for (const key of ['observe', 'reconcile', 'cancel']) await expect(button(key)).toBeDisabled();
     await expect(section().getByText(t('readOnly'), { exact: true })).toBeVisible(); expect(writes).toEqual([]); expect((await (await axeOnReady(page, '.meta-legacy-migration')).analyze()).violations).toEqual([]); await capture('legacy-read-only'); return; }
   await capture('legacy-live-unavailable');
+  const checkMobileLayout = locale === 'ar' && role === 'tenant_admin' && info.project.name === 'mobile-390';
+  if (checkMobileLayout) {
+    await expectArabicMobileFit(section());
+    await expectTouchTarget(button('refresh'));
+    await keyboardFocus(button('refresh'));
+  }
   // Scoped storage faults exercise the actual mounted component, never the provider.
   const storageFault = async (method: 'getItem' | 'setItem' | 'removeItem' | null) => page.evaluate(({ key, method }) => {
     const own = window as unknown as { restoreLegacyStorage?: () => void };
@@ -168,7 +175,18 @@ export async function metaLegacyMigrationJourney(page: Page, locale: 'en' | 'ar'
   view = { ...current(), authorization: { ...current().authorization!, canPrepare: true, canContinue: true } }; await button('refresh').click();
   await section().getByRole('button', { name: signup('legacy.prepare'), exact: true }).click(); await section().getByRole('button', { name: signup('connect'), exact: true }).click();
   await page.evaluate(() => (window as unknown as { legacyCallbacks: ((value: unknown) => void)[] }).legacyCallbacks.at(-1)!({ authResponse: { code: 'synthetic-one-use-code' } }));
-  await section().getByRole('radio', { name: /Exact destination/u }).check(); await expect(section().locator('input[type="password"]')).toHaveCount(0); await section().getByRole('button', { name: signup('legacy.select'), exact: true }).click();
+  const signupForm = section().locator('section[aria-labelledby="meta-signup-heading"]');
+  const number = signupForm.getByRole('radio', { name: /Exact destination/u });
+  const verifyAccess = signupForm.getByRole('button', { name: signup('legacy.select'), exact: true });
+  if (checkMobileLayout) {
+    await expectArabicMobileFit(signupForm);
+    await expectTouchTarget(number.locator('xpath=ancestor::label[1]'));
+    await keyboardFocus(number);
+  }
+  await number.check();
+  if (checkMobileLayout) await expectTouchTarget(verifyAccess);
+  await expect(section().locator('input[type="password"]')).toHaveCount(0);
+  await verifyAccess.click();
   await expect(section().getByText(signup('legacy.status.COMPLETED'), { exact: true })).toBeVisible(); expect(writes.filter(item => /register|observe|reconcile/u.test(item.suffix))).toHaveLength(0);
   await section().getByRole('button', { name: signup('legacy.back'), exact: true }).first().click(); await button('observe').click(); await expect(button('reviewRegister')).toBeEnabled();
   await pressWhenReady(button('reviewRegister'), 'Enter'); await expect(section().getByRole('alertdialog')).toBeVisible(); await expect(section().getByText(t('impact.paused'), { exact: true }).last()).toBeVisible(); await button('confirmRegister').click(); await expect(button('resolve')).toBeEnabled();

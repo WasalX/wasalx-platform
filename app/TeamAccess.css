@@ -19,3 +19,10 @@
     min-block-size: 7.5rem;
   }
 }
+
+@media (width <= 480px) {
+  .team-skeleton {
+    /* The stacked summary, member card and invitation wrap on narrow phones. */
+    min-block-size: 74rem;
+  }
+}

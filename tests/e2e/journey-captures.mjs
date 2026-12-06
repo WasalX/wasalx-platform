@@ -10,46 +10,81 @@ const standardCapture = { themes, viewports: standardViewports };
 export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
 
+const tenantDesign = {
+  ...standardCapture,
+  title: () => "owner captures tenant surfaces in light and dark",
+};
+const connections = {
+  ...standardCapture,
+  file: "connection-list.fixture.ts",
+  title: (theme) => `Owner captures connections and Meta signup in ${theme}`,
+};
+const operations = (area) => ({
+  ...standardCapture,
+  file: "operations-screenshots.fixture.ts",
+  title: (theme) => `Owner captures ${area} in ${theme}`,
+});
+const platformCapture = {
+  ...standardCapture,
+  file: "platform-operations.spec.ts",
+  title: (theme) => `a stale tenant suspension in ${theme} shows a conflict, reloads and retries under a new key`,
+};
+const adminCapture = {
+  ...standardCapture,
+  file: "team-actions.fixture.ts",
+  title: (theme) => `${adminCaptureTitle} in ${theme}`,
+};
+
 const applicationCaptures = {
-  "workspace-access-ready": standardCapture,
-  "tenant-shell": standardCapture,
-  "tenant-shell-menu-open": { themes, viewports: { desktop: "mobile-390" } },
-  "tenant-shell-collapsed-rail": { themes, viewports: { desktop: "tablet-820" } },
-  "tenant-inbox": standardCapture,
-  "tenant-cases": standardCapture,
-  "tenant-settings": standardCapture,
-  "tenant-settings-privacy": standardCapture,
-  "tenant-groups": standardCapture,
-  "tenant-groups-paused": { themes, viewports: { "mobile-390": "mobile-390" } },
+  "workspace-access-ready": {
+    ...standardCapture,
+    title: () => "workspace membership linking preserves explicit review and access boundaries",
+  },
+  "tenant-shell": tenantDesign,
+  "tenant-shell-menu-open": { ...tenantDesign, viewports: { desktop: "mobile-390" } },
+  "tenant-shell-collapsed-rail": { ...tenantDesign, viewports: { desktop: "tablet-820" } },
+  "tenant-inbox": tenantDesign,
+  "tenant-cases": tenantDesign,
+  "tenant-settings": tenantDesign,
+  "tenant-settings-privacy": tenantDesign,
+  "tenant-groups": tenantDesign,
+  "tenant-groups-paused": { ...tenantDesign, viewports: { "mobile-390": "mobile-390" } },
   "invitation-incomplete": {
     ...standardCapture,
     themes: ["light", "dark-preview"],
+    file: "public-site.spec.ts",
+    title: () => "public access pages keep safe invitation fallbacks and keyboard navigation",
   },
-  "workflow-automation-list": standardCapture,
-  "workflow-automation-edit": standardCapture,
-  "client-routing-list": standardCapture,
-  "client-routing-edit": standardCapture,
-  "message-delivery-list": standardCapture,
-  "message-delivery-detail": standardCapture,
-  "connections-list": standardCapture,
-  "connection-detail": standardCapture,
-  "connection-authorization": standardCapture,
-  "meta-signup-start": standardCapture,
-  "meta-signup-return": standardCapture,
+  "workflow-automation-list": operations("workflow-automation"),
+  "workflow-automation-edit": operations("workflow-automation"),
+  "client-routing-list": operations("client-routing"),
+  "client-routing-edit": operations("client-routing"),
+  "message-delivery-list": operations("message-delivery"),
+  "message-delivery-detail": operations("message-delivery"),
+  "connections-list": connections,
+  "connection-detail": connections,
+  "connection-authorization": connections,
+  "meta-signup-start": connections,
+  "meta-signup-return": connections,
 };
 const platformCaptures = {
-  "platform-console": standardCapture,
-  "platform-stale-write": standardCapture,
+  "platform-console": platformCapture,
+  "platform-stale-write": platformCapture,
 };
 const adminCaptures = {
-  "support-access": standardCapture,
-  "support-access-review": standardCapture,
-  "support-teams": standardCapture,
-  "team-access-members": standardCapture,
-  "team-access-invite": standardCapture,
-  "team-access-invite-email-rejected": standardCapture,
+  "support-access": adminCapture,
+  "support-access-review": adminCapture,
+  "support-teams": adminCapture,
+  "team-access-members": adminCapture,
+  "team-access-invite": adminCapture,
+  "team-access-invite-email-rejected": adminCapture,
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
+const captureSets = {
+  "tenant-owner": applicationCaptures,
+  "tenant-admin": adminCaptures,
+  platform: platformCaptures,
+};
 
 export function journeyCapturePath(capture, viewport, theme, locale) {
   const entry = Object.hasOwn(captures, capture) ? captures[capture] : undefined;
@@ -63,6 +98,20 @@ export function journeyCapturePath(capture, viewport, theme, locale) {
     );
   }
   return `output/playwright/journey-captures/${capture}-${viewport}-${theme}-${locale}.png`;
+}
+
+export function journeyCaptureProducers(locale, shard) {
+  const applicationSpec = locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
+  return Object.entries(captureSets[shard]).flatMap(([capture, entry]) =>
+    Object.entries(entry.viewports).flatMap(([project, viewport]) =>
+      entry.themes.map((theme) => ({
+        path: journeyCapturePath(capture, viewport, theme, locale),
+        file: entry.file ?? applicationSpec,
+        project,
+        title: entry.title(theme),
+      })),
+    ),
+  );
 }
 
 export function journeyCapturePaths(locale, shard, cases = []) {

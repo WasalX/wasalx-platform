@@ -1,7 +1,7 @@
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { parsePrivateMail } from '../../scripts/release/simulation-private-mail.mjs';
 
 // Run against an isolated Keycloak realm, using synthetic credentials supplied privately.
@@ -10,6 +10,62 @@ if (base && !['127.0.0.1', 'localhost'].includes(new URL(base).hostname)) throw 
 const callbackUrl = new URL('http://127.0.0.1:4173/');
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 test.skip(!base || !process.env.WASALX_AUTH_TEST_FIXTURES, 'An isolated native identity runtime is required.');
+
+async function expectPaintedMask(
+  button: Locator,
+  mask: 'password' | 'preference',
+) {
+  const properties = await button.evaluate((element, kind) => {
+    const style = kind === 'password'
+      ? getComputedStyle(element.querySelector('i')!)
+      : getComputedStyle(element, '::after');
+    return { adjust: style.forcedColorAdjust, image: style.maskImage };
+  }, mask);
+  expect(properties.adjust).toBe('none');
+  expect(properties.image).toContain('data:image/svg+xml');
+  const options = { animations: 'disabled', caret: 'hide' } as const;
+  const painted = await button.screenshot(options);
+  const selector = mask === 'password'
+    ? '[data-password-toggle] i'
+    : '.wasalx-preference-panel button[aria-pressed="true"]::after';
+  const hidden = await button.screenshot({
+    ...options,
+    style: `${selector} { visibility: hidden !important; }`,
+  });
+  expect(painted.equals(hidden), `The ${mask} mask must change the painted pixels`).toBe(false);
+}
+
+async function verifyForcedColorIcons(page: Page, menus: Locator[], state: string) {
+  await page.emulateMedia({ forcedColors: 'active' });
+  try {
+    expect(await page.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
+    const href = await page.evaluate(() =>
+      Array.from(document.styleSheets, sheet => sheet.href).find(url =>
+        url && /\/css\/wasalx\.[0-9a-f]{8}\.css$/u.test(url),
+      ),
+    );
+    expect(href, 'the hashed WasalX theme is an active stylesheet').toBeTruthy();
+    const response = await page.request.get(href!);
+    expect(response.ok()).toBe(true);
+    const hash = createHash('sha256').update(await response.body()).digest('hex').slice(0, 8);
+    expect(new URL(href!).pathname).toMatch(new RegExp(`/wasalx\\.${hash}\\.css$`, 'u'));
+
+    if (state === 'signin' || state === 'error') {
+      await expectPaintedMask(page.locator('#password-show-password'), 'password');
+    }
+    for (const menu of menus) {
+      const toggle = menu.locator('summary');
+      await toggle.click();
+      const selected = menu.getByRole('button', { pressed: true });
+      await expect(selected).toBeVisible();
+      await expectPaintedMask(selected, 'preference');
+      await toggle.press('Escape');
+      await expect(menu).not.toHaveAttribute('open');
+    }
+  } finally {
+    await page.emulateMedia({ forcedColors: 'none' });
+  }
+}
 
 for (const locale of ['en', 'ar']) {
   test(`native ${locale} sign-in supports themes, autofill, recovery and MFA`, async ({ page }, info) => {
@@ -199,6 +255,7 @@ for (const locale of ['en', 'ar']) {
           }
         }
       }
+      await verifyForcedColorIcons(page, [appearanceMenu, languageMenu], state);
     }
     // Use each fixture identity once for a rejection so rate limiting does not mask the MFA check.
     const otpAt = (step: number) => {

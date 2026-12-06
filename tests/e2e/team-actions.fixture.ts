@@ -19,6 +19,7 @@ import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
+import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalForcedColors } from "./ui-regression.fixture";
 
 const now = "2026-11-28T12:00:00.000Z";
 
@@ -199,6 +200,129 @@ export function registerTeamActionJourneys(
   }
 
   if (role !== "tenant_admin") return;
+
+  if (locale === "en") {
+    test("portal navigation, tabs, switches and dialogs stay visible in forced colors", {
+      tag: "@desktop-only",
+    }, async ({ page }) => {
+      await verifyPortalForcedColors(page, open);
+    });
+  }
+
+  if (locale === "ar") {
+    for (const width of [390, 820]) {
+      test(`Team panels stay anchored through loading at ${width} px`, {
+        tag: ["@tablet", "@tablet-only"],
+      }, async ({ page }) => {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 1180 });
+        await page.clock.setFixedTime(new Date(now));
+        const teamRead = Promise.withResolvers<void>();
+        const supportRead = Promise.withResolvers<void>();
+        const accessRead = Promise.withResolvers<void>();
+        const teams = adminFixture();
+        await page.route("**/api/team", async (route) => {
+          await teamRead.promise;
+          await route.fulfill({ json: teamData(true) });
+        });
+        await page.route("**/api/team/workspace-access", async (route) => {
+          await accessRead.promise;
+          await route.fulfill({ json: { enabled: false, members: [] } });
+        });
+        await page.route("**/api/inbox", async (route) => {
+          const { operation, input } = route.request().postDataJSON() ?? {};
+          if (operation !== "TEAM_LIST") return route.fallback();
+          await supportRead.promise;
+          await route.fulfill({ json: teams.execute(operation, input) });
+        });
+
+        const team = page.locator(".team-layout");
+        const skeleton = team.locator('.team-skeleton[aria-busy="true"]');
+        const summary = team.getByRole("region", { name: t("tenant.team.summary.label") });
+        const members = team.locator(".team-panel").filter({
+          has: page.getByRole("heading", { name: t("tenant.team.members.title"), exact: true }),
+        });
+        const invitations = team.locator(".team-panel").filter({
+          has: page.getByRole("heading", { name: t("tenant.team.invitations.title"), exact: true }),
+        });
+        const support = team.getByRole("region", { name: t("teamsAdmin.title"), exact: true });
+        const accounts = team.getByRole("region", { name: t("tenant.workspaceAccess.title"), exact: true });
+        const top = (target: Locator) => target.evaluate((element) =>
+          element.getBoundingClientRect().top + window.scrollY,
+        );
+        const anchors = () => Promise.all([summary, members, invitations, support].map(top));
+        const expectAnchored = async (before: number[]) => {
+          const after = await anchors();
+          for (const [index, position] of before.entries()) {
+            expect(Math.abs(after[index]! - position)).toBeLessThanOrEqual(1);
+          }
+        };
+
+        try {
+          await open(page, "team");
+          await expect(skeleton).toHaveCSS("min-block-size", width === 390 ? "1184px" : "736px");
+          const supportLoading = support.getByRole("status").filter({ hasText: t("teamsAdmin.loading") });
+          await expect(supportLoading).toBeVisible();
+          await page.evaluate(() => document.fonts.ready);
+          const skeletonTop = await top(skeleton);
+          const supportTop = await top(support);
+          teamRead.resolve();
+          await expect(skeleton).toHaveCount(0);
+          await expect(memberRow(page)).toBeVisible();
+          await expect(invitationRow(page, invitation.email)).toBeVisible();
+          const accessLoading = accounts.getByRole("status").filter({ hasText: t("tenant.team.loading") });
+          await expect(accessLoading).toHaveCSS("min-block-size", width === 390 ? "120px" : "88px");
+          expect(Math.abs(await top(summary) - skeletonTop)).toBeLessThanOrEqual(1);
+          expect(await top(support) - supportTop).toBeLessThanOrEqual(1);
+          const loading = await anchors();
+
+          supportRead.resolve();
+          await expect(support.getByRole("button", {
+            name: `Synthetic customer support · ${t("teamsAdmin.active")}`,
+            exact: true,
+          })).toBeVisible();
+          await expect(supportLoading).toHaveCount(0);
+          await expect(accessLoading).toBeVisible();
+          await expectAnchored(loading);
+          const accountsTop = await top(accounts);
+          accessRead.resolve();
+          await expect(accounts.getByText(t("tenant.workspaceAccess.disabled"), { exact: true })).toBeVisible();
+          await expect(accessLoading).toHaveCount(0);
+          await expectAnchored(loading);
+          expect(Math.abs(await top(accounts) - accountsTop)).toBeLessThanOrEqual(1);
+          expect(accountsTop).toBeGreaterThan(loading[3]!);
+        } finally {
+          teamRead.resolve();
+          supportRead.resolve();
+          accessRead.resolve();
+        }
+
+        if (width === 390) {
+          await expectArabicMobileFit(team);
+          for (const control of [
+            page.locator('button[aria-controls="primary-navigation"]'),
+            page.locator('button[aria-controls="operational-notifications"]'),
+          ]) {
+            await expectTouchTarget(control);
+            await keyboardFocus(control);
+            await page.keyboard.press("Enter");
+            await expect(control).toHaveAttribute("aria-expanded", "true");
+            await page.keyboard.press("Escape");
+            await expect(control).toHaveAttribute("aria-expanded", "false");
+            await expect(control).toBeFocused();
+          }
+
+          await team.getByRole("button", { name: t("tenant.team.actions.invite"), exact: true }).click();
+          const dialog = page.getByRole("dialog");
+          const close = dialog.getByRole("button", { name: t("tenant.team.invite.close"), exact: true });
+          await expectArabicMobileFit(dialog.locator(".modal"));
+          await expectTouchTarget(close);
+          await keyboardFocus(close);
+          await page.keyboard.press("Escape");
+          await expect(dialog).toBeHidden();
+        }
+      });
+    }
+  }
 
   for (const theme of ["dark", "light"] as const) {
     test(`${adminCaptureTitle} in ${theme}`, async ({ page }, testInfo) => {

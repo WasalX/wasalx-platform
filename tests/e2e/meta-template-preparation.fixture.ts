@@ -3,6 +3,7 @@ import { expect, type ConsoleMessage, type Page, type TestInfo } from '@playwrig
 import type { MetaTemplatePreparationView, MetaTemplatePreparationRequest } from '../../packages/core/src/meta-template-preparation-contract';
 import { englishTenantMessages } from '../../lib/i18n/messages/en/tenant';
 import { arabicTenantMessages } from '../../lib/i18n/messages/ar/tenant';
+import { expectArabicMobileFit, expectTouchTarget, keyboardFocus } from './ui-regression.fixture';
 
 const expectedDenials = new WeakMap<Page, { url: string; status: number }[]>();
 export function consumeExpectedTemplateDenial(page: Page, message: ConsoleMessage) {
@@ -153,6 +154,13 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
     await capture('template-read-only', 'refresh'); return;
   }
   const choose = () => section().getByLabel(t('target'), { exact: true });
+  const checkMobileLayout = locale === 'ar' && role === 'tenant_admin' && info.project.name === 'mobile-390';
+  if (checkMobileLayout) {
+    await expectArabicMobileFit(section().locator('.meta-template-create'));
+    await expectTouchTarget(choose());
+    await keyboardFocus(choose());
+    await expectTouchTarget(button('prepare'));
+  }
   await expect(choose()).toHaveValue(''); await expect(button('prepare')).toBeDisabled();
   await expect(choose().locator(`option[value="${target}"]`)).toHaveCount(0);
   await section().getByRole('button', { name: messages['tenant.metaCoexistence.more'], exact: true }).click();
@@ -197,6 +205,12 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
   await expect(section().getByText(t('notice.superseded'), { exact: true })).toBeVisible(); await expect(button('finishCancel')).toHaveCount(0);
   await button('observe').click();
   const check = section().getByRole('checkbox', { name: /order_update/u });
+  if (checkMobileLayout) {
+    await expectArabicMobileFit(section().locator('.meta-template-review'));
+    await expectTouchTarget(check.locator('xpath=ancestor::label[1]'));
+    await keyboardFocus(check);
+    await expectTouchTarget(button('reviewCopy'));
+  }
   await expect(check).toBeEnabled(); await check.focus(); await expect(check).toBeFocused();
   await page.keyboard.press('Space'); await expect(check).toBeChecked();
   const bounds = await readyBoundingBox(check); expect(bounds!.width).toBeGreaterThanOrEqual(16); expect(bounds!.width).toBeLessThanOrEqual(24);
