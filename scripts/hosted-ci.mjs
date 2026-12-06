@@ -1,7 +1,7 @@
 import "../tests/helpers/operator-input-fixtures.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { matchesGlob, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -76,6 +76,7 @@ async function main() {
       "--test-reporter-destination=stdout", "--test-reporter-destination=stdout",
     ] : [];
     const coverageDir = process.env.WASALX_UNIT_COVERAGE_DIR;
+    if (coverageDir) mkdirSync(coverageDir, { recursive: true });
     const coverage = coverageDir ? [
       "--experimental-test-coverage",
       "--test-coverage-include=app/**",
