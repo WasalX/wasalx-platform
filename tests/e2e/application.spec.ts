@@ -25,6 +25,7 @@ import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fi
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
+import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
@@ -951,35 +952,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await expect(page.getByRole("heading", { level: 1, name: "Workflows" })).toBeVisible();
 
   await open(page, "deliveries");
-  await page.locator("html").evaluate((element) => { element.style.fontSize = "200%"; });
-  await page.route("**/api/deliveries/*", async (route) => {
-    const response = await route.fetch();
-    expect(response.ok()).toBe(true);
-    const detail = await response.json();
-    await route.fulfill({ response, json: { ...detail, delivery_attempts: Array.from({ length: 8 }, (_, index) => ({
-      ...detail.delivery_attempts[0], id: `fixture-attempt-${index + 1}`, attempt_number: index + 1,
-    })) } });
-  });
-  await page.getByRole("button", { name: "Inspect" }).first().click();
-  const drawer = page.getByRole("dialog", { name: "Delivery timeline" });
-  const body = drawer.getByRole("region", { name: "Delivery timeline", exact: true });
-  await expect(body).toBeVisible();
-  const geometry = await body.evaluate((element) => ({
-    clientWidth: element.clientWidth, scrollWidth: element.scrollWidth,
-    clientHeight: element.clientHeight, scrollHeight: element.scrollHeight,
-  }));
-  expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
-  expect(geometry.scrollHeight).toBeGreaterThan(geometry.clientHeight);
-  const close = drawer.getByRole("button", { name: "Close delivery details" });
-  await expect(close).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(body).toBeFocused();
-  const top = await body.evaluate((element) => element.scrollTop);
-  await page.keyboard.press("ArrowDown");
-  await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBeGreaterThan(top);
-  await page.keyboard.press("End");
-  await expect(body.locator(":scope > section").last()).toBeInViewport();
-  await testInfo.attach("delivery-timeline-keyboard", { body: await page.screenshot(), contentType: "image/png" });
+  await verifyDeliveryTimelineKeyboardScroll(page, testInfo, "en");
   await expectAxeClean(page);
 });
 
