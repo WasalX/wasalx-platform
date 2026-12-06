@@ -3,9 +3,25 @@ import { expect } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { languageTag, textDirection } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 import { withFixtureTenant } from "../meta-routing-fixture.mjs";
 
 const seeded = 101;
+
+function overviewAttention(scope, needsText) {
+  return scope
+    .locator(".metric")
+    .filter({ hasText: needsText })
+    .locator("strong");
+}
+
+export async function readOverviewAttention(page, needsText) {
+  const workspace = await waitForTenantView(page, "overview");
+  const text = await overviewAttention(workspace, needsText).textContent();
+  const count = Number((text ?? "").replaceAll(",", "").trim());
+  assert.ok(Number.isSafeInteger(count), `unexpected count: ${text}`);
+  return count;
+}
 
 // The Overview and the review badge must count every open review, not only the first queue page.
 export async function assertSignedReviewSummary(
@@ -39,7 +55,7 @@ export async function assertSignedReviewSummary(
     assert.equal(response.headers()["cache-control"], "private, no-store");
     return response.json();
   };
-  const readOverviewAttention = async (context) => {
+  const readEnglishOverview = async (context) => {
     const enCopy = getMessages("en");
     const cookie = { name: "wasalx_locale", value: "en", url: origin };
     await context.addCookies([cookie]);
@@ -59,12 +75,10 @@ export async function assertSignedReviewSummary(
           requestAnimationFrame(() => requestAnimationFrame(done));
         });
       });
-      const needsText = enCopy["tenant.overview.needsAttention"];
-      const card = page.locator(".metric").filter({ hasText: needsText });
-      const text = await card.locator("strong").textContent();
-      const count = Number((text ?? "").replaceAll(",", "").trim());
-      assert.ok(Number.isSafeInteger(count), `unexpected count: ${text}`);
-      return count;
+      return await readOverviewAttention(
+        page,
+        enCopy["tenant.overview.needsAttention"],
+      );
     } finally {
       await page.close();
     }
@@ -73,7 +87,7 @@ export async function assertSignedReviewSummary(
   const owner = await signIn();
   try {
     const before = await readSummary(owner);
-    const beforeAttention = await readOverviewAttention(owner);
+    const beforeAttention = await readEnglishOverview(owner);
     assert.ok(beforeAttention >= before.attention);
     await withFixtureTenant(admin, tenantId, async () => {
       await admin.query(
@@ -119,23 +133,32 @@ export async function assertSignedReviewSummary(
           await localized.addCookies([cookie]);
           const view = await localized.newPage();
           await view.goto(`${origin}/app`);
-          const ready = view.locator('[data-application-ready="true"]');
-          await expect(ready).toBeVisible();
+          const overview = await waitForTenantView(view, "overview");
           await expect(view.locator("html")).toHaveAttribute("lang", locale);
           const dir = textDirection(locale);
           await expect(view.locator("html")).toHaveAttribute("dir", dir);
           const needsText = copy["tenant.overview.needsAttention"];
-          const card = view.locator(".metric").filter({ hasText: needsText });
-          const attention = card.locator("strong");
+          const attention = overviewAttention(overview, needsText);
           const expectedAttention = formatNumber(expectedTotal, locale);
           await expect(attention).toHaveText(expectedAttention);
 
           await view.goto(`${origin}/app?view=deliveries&workspace=review`);
-          await expect(view.locator(".review-table tbody tr")).toHaveCount(100);
+          const deliveries = await waitForTenantView(view, "deliveries");
+          const rows = deliveries.locator(".review-table tbody tr");
+          await rows.first().waitFor();
+          await view.evaluate(() => {
+            const template = document.createElement("div");
+            template.hidden = true;
+            template.id = "S:99";
+            const table = document.querySelector("#main-content .review-table");
+            template.appendChild(table.cloneNode(true));
+            document.body.appendChild(template);
+          });
+          await expect(rows).toHaveCount(100);
           const groupOpts = { name: copy["tenant.deliveries.workspaceLabel"] };
           const reviewLabel = copy["tenant.deliveries.operatorReview"];
           const reviewPattern = new RegExp(reviewLabel, "u");
-          const group = view.getByRole("group", groupOpts);
+          const group = deliveries.getByRole("group", groupOpts);
           const button = group.getByRole("button", { name: reviewPattern });
           const badge = button.locator("em");
           await expect(badge).toHaveText(formatNumber(summary.open, locale));

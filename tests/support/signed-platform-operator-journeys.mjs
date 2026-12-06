@@ -33,7 +33,9 @@ export async function assertSignedOperatorEmptyQueue(
           // Fragment navigation keeps the sign-in document and its original locale.
           await page.reload();
           const copy = getMessages(locale);
-          const panel = page.locator("#meta-deletion");
+          const panel = page
+            .locator("#meta-deletion")
+            .filter({ visible: true });
           await expect(page.locator("html")).toHaveAttribute(
             "dir",
             locale === "ar" ? "rtl" : "ltr",
@@ -106,7 +108,9 @@ export async function assertSignedOperatorBoundary(
           await admin.query(
             "REVOKE EXECUTE ON FUNCTION " + overview + " FROM " + platformRole,
           );
-          const boundary = page.locator("main[data-boundary-recovery]");
+          const boundary = page
+            .locator("main[data-boundary-recovery]")
+            .filter({ visible: true });
           try {
             await page.reload();
             await expect(

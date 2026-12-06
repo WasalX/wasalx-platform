@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 import { languageTag, textDirection } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { withFixtureTenant } from "../meta-routing-fixture.mjs";
@@ -137,7 +138,8 @@ export async function assertSignedReviewPaging(
           await expect(page.locator("html")).toHaveAttribute("lang", locale);
           const dir = textDirection(locale);
           await expect(page.locator("html")).toHaveAttribute("dir", dir);
-          const rows = page.locator(".review-table tbody tr");
+          const workspace = await waitForTenantView(page, "deliveries");
+          const rows = workspace.locator(".review-table tbody tr");
           await expect(rows).toHaveCount(pageSize);
           const findByCursor = (value) => {
             return responses.find((entry) => entry.cursor === value);
@@ -150,7 +152,7 @@ export async function assertSignedReviewPaging(
 
           const moreLabel = copy["tenant.metaCoexistence.more"];
           const moreOpts = { name: moreLabel, exact: true };
-          const more = page.getByRole("button", moreOpts);
+          const more = workspace.getByRole("button", moreOpts);
           const chain = [first];
           while (chain.at(-1).next) {
             const cursor = chain.at(-1).next;

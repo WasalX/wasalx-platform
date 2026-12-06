@@ -13,6 +13,7 @@ import { createServer as createNetServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { boundedCommand, waitForChildExit } from "./support/bounded-command.mjs";
+import { waitForTenantView } from "./e2e/tenant-view-ready.ts";
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
 import { assertSignedDataServices } from "./support/signed-data-services.fixture.mjs";
@@ -29,7 +30,10 @@ import { ZammadGroupWorkspaceController } from "../services/control-api/dist/gro
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
 import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
 import { assertSignedReviewPaging } from "./support/signed-review-paging.fixture.mjs";
-import { assertSignedReviewSummary } from "./support/signed-review-summary.fixture.mjs";
+import {
+  assertSignedReviewSummary,
+  readOverviewAttention,
+} from "./support/signed-review-summary.fixture.mjs";
 import { assertSignedWorkspaceAccessPaging } from "./support/signed-workspace-access-paging.fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -42,6 +46,43 @@ const tenantA = "10000000-0000-4000-8000-000000000001";
 const tenantB = "20000000-0000-4000-8000-000000000002";
 const connectionA = "11000000-0000-4000-8000-000000000001";
 const connectionB = "22000000-0000-4000-8000-000000000002";
+
+test("Overview attention ignores a retained React streaming segment", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: await browserPath(),
+    headless: true,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const needsText = getMessages("en")["tenant.overview.needsAttention"];
+  await page.setContent(`
+    <div data-application-ready="true">
+      <aside><details class="workspace-select"><summary>Switch workspace</summary></details></aside>
+      <main id="main-content" data-workspace-view-ready="overview">
+        <button class="metric">${needsText} <strong>1,234</strong></button>
+      </main>
+      <dialog open aria-label="Connection details"><button>Close</button></dialog>
+    </div>
+  `);
+  await page.evaluate(() => {
+    const template = document.createElement("div");
+    template.hidden = true;
+    template.id = "S:99";
+    const shell = document.querySelector('[data-application-ready="true"]');
+    for (const child of shell.children) {
+      template.appendChild(child.cloneNode(true));
+    }
+    document.body.appendChild(template);
+  });
+  assert.equal(await readOverviewAttention(page, needsText), 1234);
+  const shell = page.locator('[data-application-ready="true"]');
+  await expect(shell.locator(".workspace-select summary")).toHaveText(
+    "Switch workspace",
+  );
+  await expect(
+    page.getByRole("dialog", { name: "Connection details", exact: true }),
+  ).toBeVisible();
+});
 
 test("one OIDC subject switches between isolated tenant sessions fail closed", { timeout: 240_000 }, async (t) => {
   const postgresImage = fixtureImage("WASALX_CI_POSTGRES_IMAGE", "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5");
@@ -143,9 +184,14 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
 
     await page.setViewportSize({width:390,height:844});
     await page.getByRole("button",{name:"Menu"}).click();
-    const workspaceSwitch=page.getByLabel("Switch workspace");
-    const workspaceDetails=page.locator(".workspace-select");
-    const betaWorkspace=page.locator(".workspace-options").getByRole("button", { name: "Tenant Beta", exact: true });
+    const shell = page.locator('[data-application-ready="true"]');
+    const workspaceSwitcher = shell.locator(".workspace-switcher");
+    const workspaceSwitch = workspaceSwitcher.getByLabel("Switch workspace");
+    const workspaceDetails = workspaceSwitcher.locator(".workspace-select");
+    const betaWorkspace = workspaceDetails.getByRole("button", {
+      name: "Tenant Beta",
+      exact: true,
+    });
     await workspaceSwitch.focus();
     await page.keyboard.press("Enter");
     assert.notEqual(await workspaceDetails.getAttribute("open"),null);
@@ -156,11 +202,14 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     assert.equal(await workspaceDetails.getAttribute("open"),null);
     assert.equal(await workspaceSwitch.evaluate(element=>element===document.activeElement),true);
     await page.keyboard.press("Enter");
-    const workspaceGeometry=await page.locator(".workspace-switcher").evaluate(element=>({right:element.getBoundingClientRect().right,viewport:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth}));
+    const workspaceGeometry = await workspaceSwitcher.evaluate((element) => ({
+      right: element.getBoundingClientRect().right,
+      viewport: document.documentElement.clientWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+    }));
     assert.ok(workspaceGeometry.right<=workspaceGeometry.viewport);assert.equal(workspaceGeometry.scrollWidth,workspaceGeometry.viewport);
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
-    await page.waitForFunction((name) => document.body.textContent?.includes(name), "BETA-ONLY-CONNECTION");
     await assertWorkspace(page, "Tenant Beta", "BETA-ONLY-CONNECTION", "ALPHA-ONLY-CONNECTION");
     const sessionB = await portalSession(context, resources.redis, portalOrigin);
     assert.notEqual(sessionB.id, sessionA.id);
@@ -298,7 +347,11 @@ async function waitForApplication(page, resources, start) {
     // A retry can rescue a transient shell check; print it anyway so the cause stays on record.
     if (transient) process.stderr.write(`SHELL_CHECK_TRANSIENT ${report({})}\n`);
   } catch (error) {
-    const shell = await page.locator("[data-shell-validation]").first().getAttribute("data-shell-validation", { timeout: 1_000 }).catch(() => "absent");
+    const shell = await page
+      .locator("[data-shell-validation]")
+      .filter({ visible: true })
+      .getAttribute("data-shell-validation", { timeout: 1_000 })
+      .catch(() => "absent");
     process.stderr.write(`SHELL_READINESS_TIMEOUT ${report({ shellValidation: shell })}\n`);
     process.stderr.write(`control-api:\n${resources.control.logs()}\nportal:\n${resources.portal.logs()}\n`);
     throw error;
@@ -308,8 +361,16 @@ async function waitForApplication(page, resources, start) {
 }
 
 async function assertWorkspace(page, workspace, visible, hidden) {
-  await assert.doesNotReject(() => page.getByText(workspace, { exact: true }).first().waitFor());
-  await assert.doesNotReject(() => page.getByText(visible, { exact: true }).first().waitFor());
+  const connections = await waitForTenantView(page, "connections");
+  const identity = page.locator(
+    '[data-application-ready="true"] .workspace-identity',
+  );
+  await assert.doesNotReject(() =>
+    identity.getByText(workspace, { exact: true }).waitFor(),
+  );
+  await assert.doesNotReject(() =>
+    connections.getByText(visible, { exact: true }).first().waitFor(),
+  );
   assert.equal(await page.getByText(hidden, { exact: true }).count(), 0);
 }
 
@@ -1513,13 +1574,14 @@ async function assertSignedOwnerPhone(t, { browser, context, identity, origin, r
       try {
         await page.goto(origin + "/app?view=inbox");
         await expect(page.locator("html")).toHaveAttribute("lang", locale);
-        const row = page.getByRole("button").filter({ hasText: ticket.title });
+        const inbox = await waitForTenantView(page, "inbox");
+        const row = inbox.getByRole("button").filter({ hasText: ticket.title });
         await expect(row).toContainText(team.name);
         await expect(row).toContainText(copy["inbox.channel.email"]);
         await row.click();
-        await expect(page.getByRole("heading", { name: ticket.title, exact: true })).toBeVisible();
-        await expect(page.locator("#inbox-team")).toHaveValue(team.id);
-        await expect(page.getByText(body, { exact: true })).toBeVisible();
+        await expect(inbox.getByRole("heading", { name: ticket.title, exact: true })).toBeVisible();
+        await expect(inbox.locator("#inbox-team")).toHaveValue(team.id);
+        await expect(inbox.getByText(body, { exact: true })).toBeVisible();
       } finally {
         identity.workspace = undefined;
       }
@@ -1630,16 +1692,17 @@ async function assertSignedGroupHistory({ admin, browser, context, identity, rol
           const assignedList = groupList("MY");
           await page.goto(inboxUrl);
           await expect(page.locator("html")).toHaveAttribute("lang", locale);
+          const inbox = await waitForTenantView(page, "inbox");
           assert.equal((await assignedList).status(), 200);
           const ungranted = groupList("ALL");
-          await page.locator("#wx-group-scope").selectOption("ALL");
+          await inbox.locator("#wx-group-scope").selectOption("ALL");
           const zero = await ungranted;
           assert.equal(zero.status(), 200);
           assert.deepEqual((await zero.json()).items.map(({ id, access_scope }) => [id, access_scope]),
             groupAdmin ? [[groupId, "UNASSIGNED"]] : []);
           const group = page.getByRole("button").filter({ hasText: "Slice Six History" });
           if (groupAdmin) await expect(group).toContainText(copy["groups.scope.UNASSIGNED"]);
-          else await expect(page.getByText(copy["groups.empty"], { exact: true })).toBeVisible();
+          else await expect(inbox.getByText(copy["groups.empty"], { exact: true })).toBeVisible();
 
           ({ rows: [mobileGrant] } = await withTenant(tenantB, client => client.query(`
             INSERT INTO group_workspace_grants (tenant_id,whatsapp_group_id,subject_type,subject_external_id,created_by)
