@@ -3,6 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { createDemoWorkspace } from "../../app/marketing-workspace.ts";
 import { englishMarketingMessages } from "../../lib/i18n/messages/en/marketing.ts";
 import { arabicMarketingMessages } from "../../lib/i18n/messages/ar/marketing.ts";
+import { englishInvitationMessages } from "../../lib/i18n/messages/en/invitation.ts";
+import { arabicInvitationMessages } from "../../lib/i18n/messages/ar/invitation.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
 
@@ -106,6 +108,58 @@ test("landing theme is accessible, remembered and rendered before hydration", as
   await expect(shell).toHaveClass(/theme-light/u);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe("light");
 });
+
+test(
+  "tablet keeps the landing theme through invitation fallback navigation",
+  { tag: ["@tablet", "@tablet-only"] },
+  async ({ page }) => {
+    const copy = arabic ? arabicInvitationMessages : englishInvitationMessages;
+    await page.goto("/");
+    const shell = page.locator(".marketing-shell");
+    await expect(page.locator("html")).toHaveAttribute("lang", locale);
+    await expect(page.locator("html")).toHaveAttribute(
+      "dir",
+      arabic ? "rtl" : "ltr",
+    );
+    await expect(shell).toHaveClass(/theme-light/u);
+    await page
+      .getByRole("button", {
+        name: arabic ? "التبديل إلى المظهر الداكن" : "Switch to dark theme",
+        exact: true,
+      })
+      .click();
+    await expect(shell).toHaveClass(/theme-dark/u);
+    expect(
+      await page.evaluate(() => localStorage.getItem("wasalx.theme")),
+    ).toBe("dark");
+    await page.reload();
+    await expect(shell).toHaveClass(/theme-dark/u);
+    const landing = await page.request.get("/");
+    expect(landing.ok()).toBeTruthy();
+    expect(await landing.text()).toContain(
+      'class="marketing-shell theme-dark"',
+    );
+
+    const result = await page.goto("/invitations/result?state=constructor");
+    expect(result?.status()).toBe(200);
+    const main = page.getByRole("main");
+    await expect(
+      main.getByRole("heading", {
+        name: copy["invitation.result.failed.title"],
+        exact: true,
+      }),
+    ).toBeVisible();
+    const fallback = main.getByRole("link", {
+      name: copy["invitation.result.failed.action"],
+      exact: true,
+    });
+    await expect(fallback).toHaveAttribute("href", "/");
+    await fallback.click();
+    await expect(page).toHaveURL("/");
+    await expect(page.locator("html")).toHaveAttribute("lang", locale);
+    await expect(shell).toHaveClass(/theme-dark/u);
+  },
+);
 
 test("public shared inbox explains channels, ownership and pricing in both languages", async ({ page }) => {
   await page.goto("/");

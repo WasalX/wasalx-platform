@@ -1,6 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { localeMetadata } from "../../lib/i18n/locales";
+import { waitForTenantView } from "./tenant-view-ready";
 import { getMessages, type MessageKey } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
@@ -54,10 +55,7 @@ export function registerSliceSixJourneys(
 
   if (role === "tenant_admin") {
     test.describe("Group business hours", () => {
-      test("saved New York calendar opens at local Sunday midnight @desktop-only", async ({
-        page,
-        request,
-      }) => {
+      const saveCalendar = async ({ page, request }: { page: Page; request: APIRequestContext }) => {
         const initial = await request.get(bindingPath);
         expect(initial.ok()).toBeTruthy();
         const binding = await initial.json();
@@ -80,13 +78,14 @@ export function registerSliceSixJourneys(
         await page.clock.setFixedTime(beforeMidnight);
         await open(page, "groups");
         await expect(page.locator("html")).toHaveAttribute("lang", locale);
-        await page.getByRole("button", {
-          name: t("tenant.group.configureNamed", {
-            name: binding.display_name || binding.provider_display_name,
-          }),
+        await expect(page.locator("html")).toHaveAttribute("dir", localeMetadata[locale].direction);
+        const workspace = await waitForTenantView(page, "groups");
+        const groupName = binding.display_name || binding.provider_display_name;
+        await workspace.getByRole("button", {
+          name: t("tenant.group.configureNamed", { name: groupName }),
           exact: true,
         }).click();
-        const dialog = page.getByRole("dialog");
+        const dialog = page.getByRole("dialog", { name: groupName, exact: true });
         await dialog.locator("#group-business-hours").selectOption("ZAMMAD_CALENDAR");
         await dialog.locator("#group-business-hours-calendar").fill(calendar.name);
         const option = dialog.getByRole("option").filter({ hasText: calendar.name });
@@ -138,8 +137,174 @@ export function registerSliceSixJourneys(
           });
           expect(restore.ok()).toBeTruthy();
         }
+      };
+      test("saved New York calendar opens at local Sunday midnight @desktop-only", saveCalendar);
+      test("touch calendar", { tag: "@tablet" }, async ({ page, request }, testInfo) => {
+        test.skip(testInfo.project.name === "desktop");
+        await saveCalendar({ page, request });
       });
     });
+
+    test(
+      "Managed Groups grant drawer adds and removes history access",
+      { tag: ["@tablet", "@tablet-only"] },
+      async ({ page, request }) => {
+        const grantsPath = `${historyPath}/grants`;
+        const headers = () => ({ "idempotency-key": crypto.randomUUID() });
+        const readHistory = async () => {
+          const response = await request.get(historyPath);
+          expect(response.ok()).toBeTruthy();
+          return response.json();
+        };
+        const initial = await readHistory();
+        const initialBinding = await request.get(bindingPath);
+        expect(initialBinding.ok()).toBeTruthy();
+        const binding = await initialBinding.json();
+        const groupName = binding.display_name || binding.provider_display_name;
+        const teamName = "Riyadh Operations";
+        const team = { subject_type: "TEAM", subject_external_id: "2" };
+        expect(initial.grants).not.toContainEqual(
+          expect.objectContaining(team),
+        );
+        const pressure = Array.from({ length: 20 }, (_, index) => ({
+          id: `synthetic-grant-${index}`,
+          subject_type: "TEAM",
+          subject_external_id: "1",
+        }));
+        // Exercise the scroll container with display-only grants while writes and
+        // readback pass through the fixture API.
+        await page.route(`**${historyPath}`, async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const response = await route.fetch();
+          const history = await response.json();
+          await route.fulfill({
+            response,
+            json: {
+              ...history,
+              visibility: "RESTRICTED",
+              grants: [...pressure, ...history.grants],
+            },
+          });
+        });
+
+        await open(page, "groups");
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        await expect(page.locator("html")).toHaveAttribute(
+          "dir",
+          localeMetadata[locale].direction,
+        );
+        const workspace = await waitForTenantView(page, "groups");
+        await workspace
+          .getByRole("button", {
+            name: t("tenant.group.configureNamed", { name: groupName }),
+            exact: true,
+          })
+          .click();
+        const dialog = page.getByRole("dialog", {
+          name: groupName,
+          exact: true,
+        });
+        const history = dialog.getByRole("region", {
+          name: t("tenant.group.history.title"),
+          exact: true,
+        });
+        const picker = history.getByRole("combobox", {
+          name: t("tenant.group.history.access.team"),
+          exact: true,
+        });
+        const grants = history.locator(".group-history-grants > div");
+        const remove = history.getByRole("button", {
+          name: `${t("common.actions.remove")}: ${teamName}`,
+          exact: true,
+        });
+        const footer = dialog.locator(".group-drawer-footer");
+        const save = footer.locator('button[type="submit"]');
+
+        try {
+          await expect(grants).toHaveCount(
+            pressure.length + initial.grants.length,
+          );
+          await picker.click();
+          await expect(picker).toBeFocused();
+          await picker.fill(teamName);
+          await history
+            .getByRole("option", { name: new RegExp(teamName, "u") })
+            .click();
+          const [added] = await Promise.all([
+            page.waitForResponse(
+              (result) =>
+                new URL(result.url()).pathname === grantsPath &&
+                result.request().method() === "POST",
+            ),
+            history
+              .getByRole("button", {
+                name: t("tenant.group.history.access.add"),
+                exact: true,
+              })
+              .click(),
+          ]);
+          expect(added.ok()).toBeTruthy();
+          expect(added.request().postDataJSON()).toEqual({
+            subjectType: team.subject_type,
+            subjectExternalId: team.subject_external_id,
+          });
+          await expect(
+            history.getByText(t("tenant.group.history.access.granted"), {
+              exact: true,
+            }),
+          ).toBeVisible();
+          const stored = (await readHistory()).grants;
+          expect(stored).toEqual([
+            ...initial.grants,
+            { id: expect.any(String), ...team },
+          ]);
+          const grant = stored.at(-1);
+          await expect(grants).toHaveCount(
+            pressure.length + initial.grants.length + 1,
+          );
+          await remove.click({ trial: true });
+          const [revoked] = await Promise.all([
+            page.waitForResponse(
+              (result) =>
+                new URL(result.url()).pathname ===
+                  `${grantsPath}/${grant.id}` &&
+                result.request().method() === "DELETE",
+            ),
+            remove.click(),
+          ]);
+          expect(revoked.ok()).toBeTruthy();
+          await expect(grants).toHaveCount(
+            pressure.length + initial.grants.length,
+          );
+          await expect(remove).toHaveCount(0);
+          expect((await readHistory()).grants).toEqual(initial.grants);
+          await dialog
+            .locator("#group-wasalx-name")
+            .fill("Synthetic tablet draft");
+          await save.click({ trial: true });
+          await footer
+            .getByRole("button", {
+              name: t("common.actions.close"),
+              exact: true,
+            })
+            .click({ trial: true });
+        } finally {
+          const { grants: currentGrants } = await readHistory();
+          const remaining = currentGrants.find(
+            (grant: { subject_type: string; subject_external_id: string }) =>
+              grant.subject_type === team.subject_type &&
+              grant.subject_external_id === team.subject_external_id,
+          );
+          if (remaining) {
+            const cleanup = await request.delete(
+              `${grantsPath}/${remaining.id}`,
+              { headers: headers() },
+            );
+            expect(cleanup.ok()).toBeTruthy();
+          }
+        }
+      },
+    );
 
     test("auth errors keep the correct sign-in links and a failed language change can be retried", async ({
       page,
