@@ -9,6 +9,7 @@ import { formatNumber } from "../../lib/i18n/format.ts";
 import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
+import { waitForTenantView } from "./tenant-view-ready";
 
 const requestsPath = "/api/privacy/requests";
 const holdsPath = "/api/privacy/holds";
@@ -491,160 +492,178 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         await expect(save).toBeDisabled();
       });
 
-      test(
-        "rejects wrong deletion confirmation and blocks deletion under an active legal hold",
-        { tag: "@desktop-only" },
-        async ({ page }, info) => {
-          const reference = `PRIVACY-HOLD-${info.project.name}`;
-          const reason = "Preserve synthetic case evidence";
-          const submitted: unknown[] = [];
-          page.on("request", (request) => {
-            if (
-              request.method() === "POST" &&
-              new URL(request.url()).pathname === requestsPath
-            ) {
-              submitted.push(request.postDataJSON());
-            }
-          });
+      test("rejects wrong deletion confirmation and blocks deletion under an active legal hold", async ({
+        page,
+      }, info) => {
+        const reference = `PRIVACY-HOLD-${info.project.name}`;
+        const reason = "Preserve synthetic case evidence";
+        const submitted: unknown[] = [];
+        page.on("request", (request) => {
+          if (
+            request.method() === "POST" &&
+            new URL(request.url()).pathname === requestsPath
+          ) {
+            submitted.push(request.postDataJSON());
+          }
+        });
 
-          await page.goto("/app?view=settings");
-          await expect(
-            page.locator('[data-application-ready="true"]'),
-          ).toBeVisible();
-          await page
-            .getByRole("tab", {
-              name: t("tenant.settings.sections.privacy"),
-              exact: true,
-            })
-            .click();
-          await page
-            .getByRole("button", {
-              name: t("tenant.privacy.action.createHold"),
-            })
-            .click();
-          const hold = page.getByRole("dialog", {
-            name: t("tenant.privacy.holdDialog.title"),
-          });
-          await hold.getByRole("combobox").selectOption("REFERENCE");
-          await hold.locator("#privacy-hold-target").fill(reference);
-          await hold
-            .getByRole("textbox", { name: t("tenant.privacy.table.reason") })
-            .fill(reason);
-          await hold
-            .getByRole("button", {
-              name: t("tenant.privacy.action.createHold"),
-              exact: true,
-            })
-            .click();
-          await expect(
-            page.getByText(t("tenant.privacy.notice.holdCreated"), {
-              exact: true,
-            }),
-          ).toBeVisible();
-          const holdRow = page.getByRole("row").filter({ hasText: reference });
-          await expect(
-            holdRow.getByText(reason, { exact: true }),
-          ).toBeVisible();
-
-          await page
-            .getByRole("button", {
-              name: t("tenant.privacy.action.requestDeletion"),
-              exact: true,
-            })
-            .click();
-          const deletion = page.getByRole("dialog", {
-            name: t("tenant.privacy.requestDialog.deleteTitle"),
-          });
-          await deletion.locator("#privacy-request-target").fill(reference);
-          const confirmation = deletion.getByRole("textbox", {
-            name: t("tenant.privacy.requestDialog.confirmationAria", {
-              phrase: "DELETE",
-            }),
-          });
-          const submit = deletion.getByRole("button", {
-            name: t("tenant.privacy.action.permanentDelete"),
+        await page.goto("/app?view=settings");
+        const workspace = await waitForTenantView(page, "settings");
+        await expect(page.locator("html")).toHaveAttribute(
+          "dir",
+          locale === "ar" ? "rtl" : "ltr",
+        );
+        await workspace
+          .getByRole("tab", {
+            name: t("tenant.settings.sections.privacy"),
             exact: true,
-          });
-          await confirmation.fill("DELETE");
-          await expect(submit).toBeEnabled();
-          await confirmation.fill("DELETE ");
-          await confirmation.press("Enter");
-          await expect(submit).toBeDisabled();
-          expect(submitted).toEqual([]);
+          })
+          .click();
+        const panel = workspace.getByRole("tabpanel", {
+          name: t("tenant.settings.sections.privacy"),
+        });
+        await panel
+          .getByRole("button", {
+            name: t("tenant.privacy.action.createHold"),
+          })
+          .click();
+        const hold = panel.getByRole("dialog", {
+          name: t("tenant.privacy.holdDialog.title"),
+        });
+        await hold.getByRole("combobox").selectOption("REFERENCE");
+        await hold.locator("#privacy-hold-target").fill(reference);
+        await hold
+          .getByRole("textbox", { name: t("tenant.privacy.table.reason") })
+          .fill(reason);
+        await hold
+          .getByRole("button", {
+            name: t("tenant.privacy.action.createHold"),
+            exact: true,
+          })
+          .click();
+        await expect(
+          panel.getByText(t("tenant.privacy.notice.holdCreated"), {
+            exact: true,
+          }),
+        ).toBeVisible();
+        const holdRow = panel.getByRole("row").filter({ hasText: reference });
+        await expect(holdRow.getByText(reason, { exact: true })).toBeVisible();
 
-          await page.route(`**${requestsPath}`, async (route) => {
-            const request = route.request();
-            if (request.method() !== "POST") return route.fallback();
-            const response = await route.fetch();
-            if (response.status() === 409)
-              expectedPrivacyResponses.set(page, {
-                request,
-                status: 409,
-                matches: 0,
-              });
-            await route.fulfill({ response });
-          });
-          await confirmation.fill("DELETE");
-          const blocked = page.waitForResponse(
-            (response) =>
-              response.request().method() === "POST" &&
-              new URL(response.url()).pathname === requestsPath,
-          );
-          await submit.click();
-          expect((await blocked).status()).toBe(409);
-          await expect(deletion.getByRole("alert")).toBeVisible();
-          await expect
-            .poll(() => expectedPrivacyResponses.get(page)?.matches)
-            .toBe(1);
-          expect(submitted).toEqual([
-            {
-              requestType: "DELETE",
-              scopeType: "REFERENCE",
-              scopeValue: reference,
-              confirmation: "DELETE",
-            },
-          ]);
-          await deletion
-            .getByRole("button", {
-              name: t("tenant.privacy.action.cancel"),
-              exact: true,
-            })
-            .click();
+        await panel
+          .getByRole("button", {
+            name: t("tenant.privacy.action.requestDeletion"),
+            exact: true,
+          })
+          .click();
+        const deletion = panel.getByRole("dialog", {
+          name: t("tenant.privacy.requestDialog.deleteTitle"),
+        });
+        await deletion.locator("#privacy-request-target").fill(reference);
+        const confirmation = deletion.getByRole("textbox", {
+          name: t("tenant.privacy.requestDialog.confirmationAria", {
+            phrase: "DELETE",
+          }),
+        });
+        const submit = deletion.getByRole("button", {
+          name: t("tenant.privacy.action.permanentDelete"),
+          exact: true,
+        });
+        await confirmation.fill("DELETE");
+        await expect(submit).toBeEnabled();
+        await confirmation.fill("DELETE ");
+        await confirmation.press("Enter");
+        await expect(submit).toBeDisabled();
+        expect(submitted).toEqual([]);
 
-          await holdRow
-            .getByRole("button", {
-              name: t("tenant.privacy.action.release"),
-              exact: true,
-            })
-            .click();
-          const release = page.getByRole("dialog", {
-            name: t("tenant.privacy.release.title"),
-          });
-          await release
-            .getByRole("button", {
-              name: t("tenant.privacy.action.releaseHold"),
-              exact: true,
-            })
-            .click();
-          await expect(
-            page.getByText(t("tenant.privacy.notice.holdReleased"), {
+        await page.route(`**${requestsPath}`, async (route) => {
+          const request = route.request();
+          if (request.method() !== "POST") return route.fallback();
+          const response = await route.fetch();
+          if (response.status() === 409)
+            expectedPrivacyResponses.set(page, {
+              request,
+              status: 409,
+              matches: 0,
+            });
+          await route.fulfill({ response });
+        });
+        await confirmation.fill("DELETE");
+        const blocked = page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" &&
+            new URL(response.url()).pathname === requestsPath,
+        );
+        await submit.click();
+        const refusal = await blocked;
+        expect(refusal.status()).toBe(409);
+        expect(await refusal.json()).toMatchObject({
+          code: "LEGAL_HOLD_ACTIVE",
+        });
+        await expect(
+          deletion
+            .getByRole("alert")
+            .getByText(t("tenant.privacy.error.holdBlocksDeletion"), {
               exact: true,
             }),
-          ).toBeVisible();
-          await expect(
-            holdRow.getByRole("button", {
-              name: t("tenant.privacy.action.release"),
-              exact: true,
-            }),
-          ).toHaveCount(0);
-          const requests = (await (
-            await page.request.get(requestsPath)
-          ).json()) as { scope_value: string }[];
-          expect(
-            requests.filter((row) => row.scope_value === reference),
-          ).toEqual([]);
-        },
-      );
+        ).toBeVisible();
+        await expect
+          .poll(() => expectedPrivacyResponses.get(page)?.matches)
+          .toBe(1);
+        expect(submitted).toEqual([
+          {
+            requestType: "DELETE",
+            scopeType: "REFERENCE",
+            scopeValue: reference,
+            confirmation: "DELETE",
+          },
+        ]);
+        await deletion
+          .getByRole("button", {
+            name: t("tenant.privacy.action.cancel"),
+            exact: true,
+          })
+          .click();
+
+        await holdRow
+          .getByRole("button", {
+            name: t("tenant.privacy.action.release"),
+            exact: true,
+          })
+          .click();
+        const release = panel.getByRole("dialog", {
+          name: t("tenant.privacy.release.title"),
+        });
+        await release
+          .getByRole("button", {
+            name: t("tenant.privacy.action.releaseHold"),
+            exact: true,
+          })
+          .click();
+        await expect(
+          panel.getByText(t("tenant.privacy.notice.holdReleased"), {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expect(
+          holdRow.getByRole("button", {
+            name: t("tenant.privacy.action.release"),
+            exact: true,
+          }),
+        ).toHaveCount(0);
+        const holds = (await (await page.request.get(holdsPath)).json()) as {
+          scope_value: string;
+          state: string;
+        }[];
+        expect(holds.filter((row) => row.scope_value === reference)).toEqual([
+          expect.objectContaining({ state: "RELEASED" }),
+        ]);
+        const requests = (await (
+          await page.request.get(requestsPath)
+        ).json()) as { scope_value: string }[];
+        expect(requests.filter((row) => row.scope_value === reference)).toEqual(
+          [],
+        );
+      });
     }
 
     if (canExport) {
