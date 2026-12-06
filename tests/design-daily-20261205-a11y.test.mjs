@@ -136,11 +136,11 @@ test("TeamAccess keeps WorkspaceAccess below primary panels and reserves loading
     workspaceAccess,
     /<p className="workspace-access-state workspace-access-loading" role="status">\{t\("tenant\.team\.loading"\)\}<\/p>/u,
   );
-  assert.match(css, /\.team-skeleton \{ min-block-size: 46rem; \}/u);
-  assert.match(css, /\.workspace-access-loading \{ min-block-size: 5\.5rem; \}/u);
+  assert.match(css, /\.team-skeleton \{\s*min-block-size: 46rem;\s*\}/u);
+  assert.match(css, /\.workspace-access-loading \{\s*min-block-size: 5\.5rem;\s*\}/u);
   assert.match(
     css,
-    /@media \(max-width: 760px\) \{\s*\.team-skeleton \{ min-block-size: 54rem; \}\s*\.workspace-access-loading \{ min-block-size: 7\.5rem; \}\s*\}/u,
+    /@media \(width <= 760px\) \{\s*\.team-skeleton \{\s*min-block-size: 54rem;\s*\}\s*\.workspace-access-loading \{\s*min-block-size: 7\.5rem;\s*\}\s*\}/u,
   );
 });
 
