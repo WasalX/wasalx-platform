@@ -704,7 +704,7 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
         assert.equal(clientWrites.length, expected.length);
         for (const [index, client] of expected.entries()) {
           const { method, path, body } = clientWrites[index];
-          const id = scenario.mode ? `${client.clientId}-0` : undefined;
+          const id: string | undefined = scenario.mode ? `${client.clientId}-0` : undefined;
           assert.equal(method, id ? "PUT" : "POST");
           assert.equal(path, `/admin/realms/${client.realm}/clients${id ? `/${id}` : ""}`);
           assert.equal(body.id, id);
