@@ -26,7 +26,8 @@ MISSING_MANIFEST = re.compile(
     r"([^@\s]+)/manifests/(sha256:[0-9a-f]{64}) not found: not found"
 )
 MISSING_BUNDLE = re.compile(
-    r"(?:error(?: during command execution)?: )?no valid bundles exist in registry",
+    r"(?:error(?: during command execution)?: )?"
+    r"(?:no valid bundles exist in registry|no signatures found|no attestations found)",
     re.IGNORECASE,
 )
 ACTIONS_OIDC_STATUS = re.compile(
@@ -214,7 +215,7 @@ def registry_output(
                 elif missing_manifest:
                     failure = "Published image manifest is not yet visible"
                 elif missing_bundle:
-                    failure = "Cosign registry lookup returned no valid bundles"
+                    failure = "Cosign registry lookup reported missing verification material"
                 elif oidc_status:
                     failure = "Transient Actions OIDC identity token failure"
                 elif go_proxy:
