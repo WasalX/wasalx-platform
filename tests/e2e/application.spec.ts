@@ -36,7 +36,8 @@ import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } from "./slice-three-access.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
-import { registerSliceSevenJourneys } from "./slice-seven-tablet.fixture";
+import { assertTabletOwnerSettings, registerSliceSevenJourneys } from "./slice-seven-tablet.fixture";
+import { registerSliceSevenPublicJourney } from "./slice-seven-public.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -345,9 +346,8 @@ registerSliceFourJourneys("en", role, open, (page, path) =>
 registerSliceSixJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
-registerSliceSevenJourneys("en", role, open, (page, path) =>
-  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
-);
+registerSliceSevenJourneys("en", role, open);
+if (role === "supervisor") registerSliceSevenPublicJourney("en");
 if (role === "tenant_owner") {
   registerConnectionListJourneys("en", open);
   test("owner captures tenant surfaces in light and dark", async ({ page }, testInfo) => {
@@ -872,7 +872,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test("mobile and tablet navigation keep content bounded and role-appropriate", { tag: "@tablet" }, async ({ page }, testInfo) => {
+test("mobile and tablet navigation keep content bounded and role-appropriate", { tag: "@tablet" }, async ({ page, request }, testInfo) => {
   test.skip(testInfo.project.name === "desktop", "responsive projects own this transaction");
   await open(page);
   const viewport = testInfo.project.name === "mobile-390" ? 390 : 820;
@@ -937,6 +937,11 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
     await expect(navigationLink(page, "Overview").locator(".nav-label")).toBeVisible();
   }
   await expectAxeClean(page);
+  if (role === "tenant_owner" && testInfo.project.name === "tablet-820") {
+    await test.step("Persist workspace and mailbox settings and reject stale writes", () =>
+      assertTabletOwnerSettings(page, request, "en", open, () => expectNetworkFailure(page, /\/api\/inbox$/u)),
+    );
+  }
 });
 
 (role === "tenant_owner" ? test : test.skip)("mobile loading and delivery drawers expose state without clipping at large text", async ({ page }, testInfo) => {

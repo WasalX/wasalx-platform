@@ -36,7 +36,8 @@ import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } from "./slice-three-access.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
-import { registerSliceSevenJourneys } from "./slice-seven-tablet.fixture";
+import { assertTabletOwnerSettings, registerSliceSevenJourneys } from "./slice-seven-tablet.fixture";
+import { registerSliceSevenPublicJourney } from "./slice-seven-public.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -189,9 +190,8 @@ registerSliceFourJourneys("ar", role, open, (page, path, status) =>
 registerSliceSixJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
-registerSliceSevenJourneys("ar", role, open, (page, path, status) =>
-  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
-);
+registerSliceSevenJourneys("ar", role, open);
+if (role === "supervisor") registerSliceSevenPublicJourney("ar");
 // Issue 820: code and data fields stay left-to-right and Arabic fields keep DESIGN.md's 34 to 38 px.
 (role === "tenant_admin" ? test : test.skip)("Arabic client routing keeps code fields left-to-right at the field height", async ({ page }, testInfo) => {
   const fieldHeights = (target: Page) => target.locator(".routing-workspace").locator('input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]), select').evaluateAll(fields => fields.filter(field => field.getClientRects().length).map(field => Math.round(field.getBoundingClientRect().height)));
@@ -291,7 +291,7 @@ test("all authorized tenant routes render public Arabic copy and RTL", async ({ 
   await expectAxeClean(page);
 });
 
-test("Arabic mobile and tablet layouts remain bounded with tenant context visible", { tag: "@tablet" }, async ({ page }, testInfo) => {
+test("Arabic mobile and tablet layouts remain bounded with tenant context visible", { tag: "@tablet" }, async ({ page, request }, testInfo) => {
   test.skip(testInfo.project.name === "desktop", "responsive projects own this pass");
   await open(page, role === "agent" ? "deliveries" : "settings");
   await expect(page.locator(".workspace-switcher")).toBeVisible();
@@ -301,6 +301,11 @@ test("Arabic mobile and tablet layouts remain bounded with tenant context visibl
   const width = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));
   expect(width.document).toBeLessThanOrEqual(width.viewport);
   await expectAxeClean(page);
+  if (role === "tenant_owner" && testInfo.project.name === "tablet-820") {
+    await test.step("Persist workspace and mailbox settings and reject stale writes", () =>
+      assertTabletOwnerSettings(page, request, "ar", open, () => expectedBackendErrors.get(page)?.push({ url: new URL("/api/inbox", page.url()).href, status: 409 })),
+    );
+  }
 });
 
 test("Arabic data-service connections keep recovery and read-only states clear", async ({ page }, testInfo) => {

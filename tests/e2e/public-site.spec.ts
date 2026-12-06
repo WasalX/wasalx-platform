@@ -4,8 +4,8 @@ import { createDemoWorkspace } from "../../app/marketing-workspace.ts";
 import { englishMarketingMessages } from "../../lib/i18n/messages/en/marketing.ts";
 import { arabicMarketingMessages } from "../../lib/i18n/messages/ar/marketing.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
-import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
+import { followInvitationHome } from "./slice-seven-public.fixture";
 
 const locale = process.env.WASALX_E2E_LOCALE ?? "en";
 const arabic = locale === "ar";
@@ -865,6 +865,7 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
     const href = state === "expired_or_used" || state === "membership_conflict" ? "/auth/login?return_to=/app" : "/";
     await expect(page.locator("main .wx-button")).toHaveAttribute("href", href);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    if (state === "constructor") await followInvitationHome(page, arabic ? "ar" : "en");
   }
   await page.goto("/invitations/accept#token=invalid");
   await expect(page).toHaveURL(/\/invitations\/accept$/u);
@@ -892,43 +893,4 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
   await page.goto("/auth/error?reason=expired");
   await expect(page.locator("main h1")).toHaveText(arabic ? "انتهت صلاحية تسجيل دخولك" : "Your sign-in expired");
   expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
-});
-
-test("tablet landing remembers its theme and follows a safe invitation fallback", {
-  tag: ["@tablet", "@tablet-only"],
-}, async ({ page }) => {
-  const copy = getMessages(arabic ? "ar" : "en");
-  expect(page.viewportSize()?.width, "The public journey uses the tablet viewport").toBe(820);
-  await page.goto("/");
-  await expect(page.locator("html"), "The public shell uses the selected locale and direction")
-    .toHaveAttribute("dir", arabic ? "rtl" : "ltr");
-  await page.getByRole("button", { name: arabic ? "التبديل إلى المظهر الداكن" : "Switch to dark theme" }).click();
-  const shell = page.locator(".marketing-shell");
-  await expect(shell, "The theme toggle applies dark mode").toHaveClass(/theme-dark/u);
-  expect(await page.evaluate(() => localStorage.getItem("wasalx.theme")), "Dark mode survives navigation").toBe("dark");
-  await page.reload();
-  await expect(shell, "The landing page reads back dark mode after reload").toHaveClass(/theme-dark/u);
-  const landing = await page.request.get("/");
-  expect(landing.status(), "The server renders the remembered landing theme").toBe(200);
-  expect(await landing.text(), "The dark theme is present before hydration").toContain('class="marketing-shell theme-dark"');
-
-  await page.goto("/invitations/accept#token=invalid");
-  await expect(page, "The malformed invitation fragment is removed").toHaveURL(/\/invitations\/accept$/u);
-  const main = page.getByRole("main");
-  await expect(main.getByRole("heading", { name: copy["invitation.accept.invalid"], exact: true }),
-    "The incomplete invitation shows the localized fallback").toBeVisible();
-  await expect(main.getByRole("link", { name: copy["invitation.accept.signInInstead"], exact: true }),
-    "The fallback sign-in link stays within the portal").toHaveAttribute("href", "/auth/login?return_to=/app");
-
-  const result = await page.goto("/invitations/result?state=constructor&return_to=%2Fapp");
-  expect(result?.status(), "An unknown result state has a safe public response").toBe(200);
-  await expect(main.getByRole("heading", { name: copy["invitation.result.failed.title"], exact: true }),
-    "Unknown invitation state renders the localized failure").toBeVisible();
-  const home = main.getByRole("link", { name: copy["invitation.result.failed.action"], exact: true });
-  await expect(home, "The invitation cannot choose its own return destination").toHaveAttribute("href", "/");
-  await home.click();
-  await expect(page, "The recovery link returns to the same landing page").toHaveURL(new URL("/", result!.url()).href);
-  await expect(page.locator("html"), "The fallback navigation preserves the visitor's locale")
-    .toHaveAttribute("lang", locale);
-  await expect(shell, "The landing theme survives the invitation round trip").toHaveClass(/theme-dark/u);
 });

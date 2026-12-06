@@ -1,4 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
 import { textDirection, type Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
@@ -24,7 +29,6 @@ export function registerSliceSevenJourneys(
   locale: Locale,
   role: string,
   open: (page: Page, view: string) => Promise<void>,
-  expectFailure: (page: Page, path: string, status: number) => void,
 ) {
   const t = createTranslator(getMessages(locale));
   const openDrawer = async (page: Page, name: string) => {
@@ -372,240 +376,239 @@ export function registerSliceSevenJourneys(
       },
     );
   }
+}
 
-  if (role === "tenant_owner") {
-    test(
-      "tablet owner persists workspace and mailbox settings and rejects stale writes",
-      tablet,
-      async ({ page, request }) => {
-        expect(
-          page.viewportSize()?.width,
-          "The owner edits settings on the tablet viewport",
-        ).toBe(820);
-        const fixture = adminFixture();
-        const mailbox = fixture.mailboxes[0]!;
-        await page.route("**/api/inbox", async (route) => {
-          const { operation, input } = route.request().postDataJSON();
-          if (!(
-            operation.startsWith("MAILBOX_") ||
-            (operation === "TEAM_LIST" && input.limit === 100)
-          )) {
-            return route.fallback();
-          }
-          if (
-            operation === "MAILBOX_SAVE" &&
-            input.expected_version !== mailbox.version
-          ) {
-            return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
-          }
-          return route.fulfill({ json: fixture.execute(operation, input) });
-        });
+export async function assertTabletOwnerSettings(
+  page: Page,
+  request: APIRequestContext,
+  locale: Locale,
+  open: (page: Page, view: string) => Promise<void>,
+  expectMailboxConflict: () => void,
+) {
+  const t = createTranslator(getMessages(locale));
+  expect(
+    page.viewportSize()?.width,
+    "The owner edits settings on the tablet viewport",
+  ).toBe(820);
+  const fixture = adminFixture();
+  const mailbox = fixture.mailboxes[0]!;
+  await page.route("**/api/inbox", async (route) => {
+    const { operation, input } = route.request().postDataJSON();
+    if (!(
+      operation.startsWith("MAILBOX_") ||
+      (operation === "TEAM_LIST" && input.limit === 100)
+    )) {
+      return route.fallback();
+    }
+    if (
+      operation === "MAILBOX_SAVE" &&
+      input.expected_version !== mailbox.version
+    ) {
+      return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
+    }
+    return route.fulfill({ json: fixture.execute(operation, input) });
+  });
 
-        const initial = await request.get(settingsPath);
-        expect(
-          initial.status(),
-          "Read workspace settings before changing the profile",
-        ).toBe(200);
-        const profile = await initial.json();
-        await open(page, "settings");
-        const workspaceName = page.locator("#workspace-name");
-        await expect(
-          workspaceName,
-          "The profile renders its saved workspace name",
-        ).toHaveValue(profile.name);
-        const updatedName = "Tablet workspace settings";
-        await workspaceName.fill(updatedName);
-        const [saved] = await Promise.all([
-          waitForWrite(page, settingsPath, "PUT"),
-          page
-            .getByRole("tabpanel")
-            .getByRole("button", {
-              name: t("tenant.settings.actions.save"),
-              exact: true,
-            })
-            .click(),
-        ]);
-        expect(
-          saved.status(),
-          "The owner saves workspace settings at tablet width",
-        ).toBe(200);
-        const input = saved.request().postDataJSON();
-        try {
-          await expect(
-            page.getByText(t("tenant.settings.notice.saved"), { exact: true }),
-            "The settings form confirms the save",
-          ).toBeVisible();
-          expect(
-            input.expectedVersion,
-            "The browser submits the version it read",
-          ).toBe(profile.version);
-          const stale = await request.put(settingsPath, {
-            data: { ...input, name: "Stale tablet workspace name" },
-          });
-          expect(
-            stale.status(),
-            "The settings API rejects the previous version",
-          ).toBe(409);
-          const current = await request.get(settingsPath);
-          expect(
-            current.status(),
-            "Read the workspace after the stale write",
-          ).toBe(200);
-          expect(
-            await current.json(),
-            "The stale writer cannot replace the saved profile",
-          ).toMatchObject({
-            name: updatedName,
-            version: profile.version + 1,
-          });
-          await page.reload();
-          await expect(
-            workspaceName,
-            "The new workspace name survives a reload",
-          ).toHaveValue(updatedName);
-        } finally {
-          const restored = await request.put(settingsPath, {
-            data: {
-              ...input,
-              name: profile.name,
-              expectedVersion: (await saved.json()).version,
-            },
-          });
-          expect(
-            restored.status(),
-            "Restore the original fixture workspace name",
-          ).toBe(200);
-        }
-
-        const region = page.getByRole("region", {
-          name: t("mailboxes.title"),
-          exact: true,
-        });
-        const openMailbox = region
-          .getByRole("button")
-          .filter({ hasText: mailbox.config.email });
-        const name = region.getByRole("textbox", {
-          name: t("mailboxes.name"),
-          exact: true,
-        });
-        const save = region.getByRole("button", {
-          name: t("mailboxes.saveDraft"),
-          exact: true,
-        });
-        const waitForMailbox = (operation: string) =>
-          page.waitForResponse(
-            (response) =>
-              new URL(response.url()).pathname === "/api/inbox" &&
-              response.request().method() === "POST" &&
-              response.request().postDataJSON()?.operation === operation,
-          );
-        await expect(
-          region.getByRole("listitem"),
-          "The initial mailbox page contains two drafts",
-        ).toHaveCount(2);
-        await openMailbox.click();
-        await expect(
-          name,
-          "The editor reads the persisted mailbox name",
-        ).toHaveValue(mailbox.config.name);
-
-        const originalVersion = mailbox.version;
-        const otherName = "Mailbox saved by another operator";
-        fixture.execute("MAILBOX_SAVE", {
-          operation_id: crypto.randomUUID(),
-          mailbox_id: mailbox.id,
-          expected_version: originalVersion,
-          config: { ...mailbox.config, name: otherName },
-          credentials: {},
-        });
-        const currentVersion = mailbox.version;
-        const draftName = "Tablet support mailbox";
-        await name.fill(draftName);
-        expectFailure(page, "/api/inbox", 409);
-        const [conflict] = await Promise.all([
-          waitForMailbox("MAILBOX_SAVE"),
-          save.click(),
-        ]);
-        expect(
-          conflict.status(),
-          "The simulated mailbox API rejects the stale version",
-        ).toBe(409);
-        expect(
-          conflict.request().postDataJSON().input.expected_version,
-          "The rejected draft used the original version",
-        ).toBe(originalVersion);
-        await expect(
-          region.getByRole("alert").filter({ hasText: t("mailboxes.unknown") }),
-          "The stale mailbox attempt requires receipt reconciliation",
-        ).toBeVisible();
-        await expect(
-          save,
-          "A mailbox save is fenced while the receipt is unresolved",
-        ).toBeDisabled();
-        expect(
-          fixture.writes,
-          "Only the competing mailbox update applied",
-        ).toHaveLength(1);
-        expect(
-          mailbox.config.name,
-          "The stale request did not overwrite the competing draft",
-        ).toBe(otherName);
-        await region
-          .getByRole("button", {
-            name: t("mailboxes.cancelMissing"),
-            exact: true,
-          })
-          .click();
-        await expect(
-          region.getByText(t("mailboxes.cancelled"), { exact: true }),
-          "The fixture confirms the missing receipt was cancelled",
-        ).toBeVisible();
-
-        page.once("dialog", (confirmation) => void confirmation.accept());
-        await openMailbox.click();
-        await expect(
-          name,
-          "Reopening the mailbox shows the competing operator's draft",
-        ).toHaveValue(otherName);
-        await name.fill(draftName);
-        const [accepted, readback] = await Promise.all([
-          waitForMailbox("MAILBOX_SAVE"),
-          waitForMailbox("MAILBOX_SHOW"),
-          save.click(),
-        ]);
-        expect(
-          accepted.status(),
-          "The current mailbox version saves successfully",
-        ).toBe(200);
-        expect(
-          accepted.request().postDataJSON().input.expected_version,
-          "The reconciled write uses the current version",
-        ).toBe(currentVersion);
-        expect(
-          readback.status(),
-          "The browser reads the saved mailbox from the simulated API",
-        ).toBe(200);
-        expect(
-          await readback.json(),
-          "Read back the same mailbox with the new name and version",
-        ).toMatchObject({
-          id: mailbox.id,
-          version: String(Number(currentVersion) + 1),
-          config: { name: draftName },
-        });
-        await expect(
-          region.getByRole("status").filter({ hasText: t("mailboxes.saved") }),
-          "The mailbox editor confirms the accepted save",
-        ).toBeVisible();
-        expect(
-          fixture.writes,
-          "Only the competing and reconciled mailbox writes applied",
-        ).toHaveLength(2);
-        expect(
-          fixture.mailboxes,
-          "Editing a mailbox creates no extra records",
-        ).toHaveLength(3);
-      },
+  const initial = await request.get(settingsPath);
+  expect(
+    initial.status(),
+    "Read workspace settings before changing the profile",
+  ).toBe(200);
+  const profile = await initial.json();
+  await open(page, "settings");
+  const workspaceName = page.locator("#workspace-name");
+  await expect(
+    workspaceName,
+    "The profile renders its saved workspace name",
+  ).toHaveValue(profile.name);
+  const updatedName = "Tablet workspace settings";
+  await workspaceName.fill(updatedName);
+  const [saved] = await Promise.all([
+    waitForWrite(page, settingsPath, "PUT"),
+    page
+      .getByRole("tabpanel")
+      .getByRole("button", {
+        name: t("tenant.settings.actions.save"),
+        exact: true,
+      })
+      .click(),
+  ]);
+  expect(
+    saved.status(),
+    "The owner saves workspace settings at tablet width",
+  ).toBe(200);
+  const input = saved.request().postDataJSON();
+  try {
+    await expect(
+      page.getByText(t("tenant.settings.notice.saved"), { exact: true }),
+      "The settings form confirms the save",
+    ).toBeVisible();
+    expect(
+      input.expectedVersion,
+      "The browser submits the version it read",
+    ).toBe(profile.version);
+    const stale = await request.put(settingsPath, {
+      data: { ...input, name: "Stale tablet workspace name" },
+    });
+    expect(
+      stale.status(),
+      "The settings API rejects the previous version",
+    ).toBe(409);
+    const current = await request.get(settingsPath);
+    expect(current.status(), "Read the workspace after the stale write").toBe(
+      200,
     );
+    expect(
+      await current.json(),
+      "The stale writer cannot replace the saved profile",
+    ).toMatchObject({
+      name: updatedName,
+      version: profile.version + 1,
+    });
+    await page.reload();
+    await expect(
+      workspaceName,
+      "The new workspace name survives a reload",
+    ).toHaveValue(updatedName);
+  } finally {
+    const restored = await request.put(settingsPath, {
+      data: {
+        ...input,
+        name: profile.name,
+        expectedVersion: (await saved.json()).version,
+      },
+    });
+    expect(
+      restored.status(),
+      "Restore the original fixture workspace name",
+    ).toBe(200);
   }
+
+  const region = page.getByRole("region", {
+    name: t("mailboxes.title"),
+    exact: true,
+  });
+  const openMailbox = region
+    .getByRole("button")
+    .filter({ hasText: mailbox.config.email });
+  const name = region.getByRole("textbox", {
+    name: t("mailboxes.name"),
+    exact: true,
+  });
+  const save = region.getByRole("button", {
+    name: t("mailboxes.saveDraft"),
+    exact: true,
+  });
+  const waitForMailbox = (operation: string) =>
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/inbox" &&
+        response.request().method() === "POST" &&
+        response.request().postDataJSON()?.operation === operation,
+    );
+  await expect(
+    region.getByRole("listitem"),
+    "The initial mailbox page contains two drafts",
+  ).toHaveCount(2);
+  await openMailbox.click();
+  await expect(name, "The editor reads the persisted mailbox name").toHaveValue(
+    mailbox.config.name,
+  );
+
+  const originalVersion = mailbox.version;
+  const otherName = "Mailbox saved by another operator";
+  fixture.execute("MAILBOX_SAVE", {
+    operation_id: crypto.randomUUID(),
+    mailbox_id: mailbox.id,
+    expected_version: originalVersion,
+    config: { ...mailbox.config, name: otherName },
+    credentials: {},
+  });
+  const currentVersion = mailbox.version;
+  const draftName = "Tablet support mailbox";
+  await name.fill(draftName);
+  expectMailboxConflict();
+  const [conflict] = await Promise.all([
+    waitForMailbox("MAILBOX_SAVE"),
+    save.click(),
+  ]);
+  expect(
+    conflict.status(),
+    "The simulated mailbox API rejects the stale version",
+  ).toBe(409);
+  expect(
+    conflict.request().postDataJSON().input.expected_version,
+    "The rejected draft used the original version",
+  ).toBe(originalVersion);
+  await expect(
+    region.getByRole("alert").filter({ hasText: t("mailboxes.unknown") }),
+    "The stale mailbox attempt requires receipt reconciliation",
+  ).toBeVisible();
+  await expect(
+    save,
+    "A mailbox save is fenced while the receipt is unresolved",
+  ).toBeDisabled();
+  expect(
+    fixture.writes,
+    "Only the competing mailbox update applied",
+  ).toHaveLength(1);
+  expect(
+    mailbox.config.name,
+    "The stale request did not overwrite the competing draft",
+  ).toBe(otherName);
+  await region
+    .getByRole("button", {
+      name: t("mailboxes.cancelMissing"),
+      exact: true,
+    })
+    .click();
+  await expect(
+    region.getByText(t("mailboxes.cancelled"), { exact: true }),
+    "The fixture confirms the missing receipt was cancelled",
+  ).toBeVisible();
+
+  page.once("dialog", (confirmation) => void confirmation.accept());
+  await openMailbox.click();
+  await expect(
+    name,
+    "Reopening the mailbox shows the competing operator's draft",
+  ).toHaveValue(otherName);
+  await name.fill(draftName);
+  const [accepted, readback] = await Promise.all([
+    waitForMailbox("MAILBOX_SAVE"),
+    waitForMailbox("MAILBOX_SHOW"),
+    save.click(),
+  ]);
+  expect(
+    accepted.status(),
+    "The current mailbox version saves successfully",
+  ).toBe(200);
+  expect(
+    accepted.request().postDataJSON().input.expected_version,
+    "The reconciled write uses the current version",
+  ).toBe(currentVersion);
+  expect(
+    readback.status(),
+    "The browser reads the saved mailbox from the simulated API",
+  ).toBe(200);
+  expect(
+    await readback.json(),
+    "Read back the same mailbox with the new name and version",
+  ).toMatchObject({
+    id: mailbox.id,
+    version: String(Number(currentVersion) + 1),
+    config: { name: draftName },
+  });
+  await expect(
+    region.getByRole("status").filter({ hasText: t("mailboxes.saved") }),
+    "The mailbox editor confirms the accepted save",
+  ).toBeVisible();
+  expect(
+    fixture.writes,
+    "Only the competing and reconciled mailbox writes applied",
+  ).toHaveLength(2);
+  expect(
+    fixture.mailboxes,
+    "Editing a mailbox creates no extra records",
+  ).toHaveLength(3);
 }
