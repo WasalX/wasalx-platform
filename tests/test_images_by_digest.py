@@ -1216,7 +1216,11 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
     def test_registry_cache_roles_are_disjoint(self):
         self.assertEqual(len(images.CACHED_IMAGES), 12)
         self.assertLessEqual(images.CACHED_IMAGES, {row["image"] for row in images.catalog()})
-        main = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_REPOSITORY": images.REPOSITORY}
+        main = {
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_REPOSITORY": images.REPOSITORY,
+        }
         ref = "type=registry,ref=ghcr.io/wasalx/buildcache:"
         with mock.patch.dict(os.environ, main, clear=True):
             for image in ("production-prometheus", "production-alertmanager"):
@@ -1225,12 +1229,23 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             self.assertEqual(images.cache_options("postgres", "write"), [])
             with self.assertRaises(ValueError):
                 images.cache_options("portal", "read")
-        for event in ["pull_request", "merge_group"]:
-            with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}, clear=True):
+        for event in ("pull_request", "merge_group", "schedule", "workflow_dispatch"):
+            environment = {**main, "GITHUB_EVENT_NAME": event}
+            with self.subTest(event=event), mock.patch.dict(os.environ, environment, clear=True):
                 for image in ("production-prometheus", "production-alertmanager"):
                     self.assertEqual(images.cache_options(image, "read"), ["--cache-from", ref + image])
+                self.assertEqual(images.cache_options("foundation-postgres", "read"), [])
                 with self.assertRaises(ValueError):
                     images.cache_options("portal", "write")
+        for environment in (
+            {**main, "GITHUB_REF": "refs/heads/feature"},
+            {**main, "GITHUB_REPOSITORY": "example/wasalx-platform"},
+            {**main, "GITHUB_EVENT_NAME": "issues"},
+        ):
+            with mock.patch.dict(os.environ, environment, clear=True):
+                for mode in ("read", "write"):
+                    with self.subTest(environment=environment, mode=mode), self.assertRaises(ValueError):
+                        images.cache_options("portal", mode)
 
     def test_docker_pull_retries_only_the_pull(self):
         command = ("docker", "pull", "--platform", "linux/amd64", "base")
@@ -2635,7 +2650,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             blocks = re.split(r"(?m)^  ([\w-]+):\n", jobs)
             bodies.update(zip(blocks[1::2], blocks[2::2]))
         grants = {
-            "queue": ["actions: read"],
+            "queue": ["actions: read", "contents: read", "pull-requests: read"],
             "publish": ["contents: read", "packages: write", "id-token: write"],
             "manifest": ["actions: read", "contents: read", "id-token: write", "attestations: write"],
             "aliases": ["actions: read", "contents: read", "packages: write"],

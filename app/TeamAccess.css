@@ -1,0 +1,21 @@
+.team-layout > .panel {
+  margin-block-start: 0;
+}
+
+.team-skeleton {
+  min-block-size: 46rem;
+}
+
+.workspace-access-loading {
+  min-block-size: 5.5rem;
+}
+
+@media (width <= 760px) {
+  .team-skeleton {
+    min-block-size: 54rem;
+  }
+
+  .workspace-access-loading {
+    min-block-size: 7.5rem;
+  }
+}

@@ -475,9 +475,8 @@ export function registerConnectionRecoveryJourneys(
   test("connection lifecycle polling reconciles stale provider health and surfaces QR automatically", async ({
     page,
   }) => {
-    test.setTimeout(20_000);
     const now = "2026-11-29T00:30:00.000Z";
-    await page.clock.setFixedTime(new Date(now));
+    await page.clock.install({ time: Date.parse(now) - 60_000 });
     const png =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     let detailRequests = 0;
@@ -539,6 +538,7 @@ export function registerConnectionRecoveryJourneys(
     });
 
     await open(page, "connections");
+    await page.clock.pauseAt(now);
     await page
       .getByRole("button", {
         name: t("tenant.connections.viewNamed", { name: "Returns desk" }),
@@ -547,9 +547,28 @@ export function registerConnectionRecoveryJourneys(
     const dialog = page.getByRole("dialog", {
       name: t("tenant.connection.detailsLabel"),
     });
+    await expect
+      .poll(async () => {
+        // Let the lazy dialog finish its Suspense retry while the clock is paused.
+        await page.clock.runFor(300);
+        return dialog.isVisible();
+      }, { message: "Connection details should open" })
+      .toBe(true);
     await expect(
       dialog.getByText(t("tenant.status.needsAttention"), { exact: true }),
     ).toHaveCount(0);
+
+    // Run the two-second detail poll and the animation frame that dispatches it.
+    await page.clock.runFor(2_032);
+    // The first QR response must be handled before advancing its retry timer.
+    await expect(
+      dialog.getByRole("button", {
+        name: t("tenant.actions.retrySameRequest"),
+        exact: true,
+      }),
+    ).toBeEnabled();
+    await page.clock.runFor(2_000);
+
     await expect(
       dialog.getByRole("img", {
         name: t("tenant.connection.authorization.qr.alt"),
@@ -567,6 +586,7 @@ export function registerConnectionRecoveryJourneys(
         name: t("tenant.connection.guidance.connecting.title"),
       }),
     ).toHaveCount(0);
+    await page.clock.resume();
     await expectAxeClean(page);
   });
 

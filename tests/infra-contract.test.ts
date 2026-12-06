@@ -1498,6 +1498,106 @@ test("Dockerfiles pin the Node base image at most once", async () => {
   }
 });
 
+function assertSharedNodeDigests(
+  files: ReadonlyMap<string, string>,
+  expectedFilesByTag: Readonly<Record<string, readonly string[]>>,
+): void {
+  const nodeImage = /(?<![\w.-])(?:\$\{\w+:?-)?node:([\w.-]+)(?:@(sha256:[a-f0-9]{64})(?![\w.-]))?/giu;
+  const pinsByTag = new Map<string, { digest: string; firstFile: string; files: Set<string> }>();
+  for (const [file, contents] of files) {
+    const uncommented = contents.replace(/^[ \t]*(?:#|\/\/).*$/gm, "");
+    for (const [, tag, digest] of uncommented.matchAll(nodeImage)) {
+      // Require pins for numeric tags while allowing node: imports in fixture scripts.
+      if (!digest && !/^\d/u.test(tag)) continue;
+      assert.ok(digest, `${file} must pin node:${tag} by SHA-256 digest`);
+      const pin = pinsByTag.get(tag) ?? { digest, firstFile: file, files: new Set<string>() };
+      assert.equal(digest, pin.digest, `node:${tag} must use the same digest in ${file} and ${pin.firstFile}`);
+      pin.files.add(file);
+      pinsByTag.set(tag, pin);
+    }
+  }
+  for (const [tag, expectedFiles] of Object.entries(expectedFilesByTag)) {
+    for (const file of expectedFiles) {
+      assert.ok(pinsByTag.get(tag)?.files.has(file), `${file} must contain a pinned node:${tag} reference`);
+    }
+  }
+}
+
+test("tracked Node base image pins share one digest per tag", async () => {
+  // scripts/dev-install/test_dryrun.py uses a separate image string as Python test input.
+  const files = spawnSync("git", [
+    "ls-files", "-z", "--",
+    ":(glob)**/Dockerfile*",
+    ":(glob)**/compose*.yaml",
+    ":(glob)scripts/release/*.compose.yaml",
+    ":(glob)scripts/contracts/*.mjs",
+  ], { cwd: new URL("../", import.meta.url), encoding: "utf8" });
+  assert.ifError(files.error);
+  assert.equal(files.status, 0, files.stderr);
+  const paths = files.stdout.split("\0").filter(Boolean);
+  const contents = await Promise.all(paths.map(async (file) => [file, await read(file)] as const));
+  assertSharedNodeDigests(new Map(contents), {
+    "22-bookworm-slim": [
+      "Dockerfile.connector-worker",
+      "Dockerfile.control-api",
+      "Dockerfile.identity-policy-activator",
+      "Dockerfile.invitation-mailer",
+      "Dockerfile.portal",
+      "Dockerfile.production-secret-sidecar",
+      "Dockerfile.secret-sidecar",
+      "Dockerfile.tenant-provisioner",
+      "Dockerfile.tenant-workspace-controller",
+      "Dockerfile.workspace-configurator",
+      "Dockerfile.workspace-provider",
+      "compose.full.yaml",
+      "scripts/release/installer-dev-simulator.compose.yaml",
+    ],
+    "24-trixie-slim": [
+      "compose.full.yaml",
+      "infra/docker/Dockerfile.zammad",
+      "scripts/contracts/prepare-mailbox-tls-fixture.mjs",
+    ],
+  });
+});
+
+test("Node digest parity detects drift in Compose and Dockerfiles", () => {
+  const node22 = `node:22-bookworm-slim@sha256:${"a".repeat(64)}`;
+  const node24 = `node:24-trixie-slim@sha256:${"b".repeat(64)}`;
+  const drifted = `node:22-bookworm-slim@sha256:${"c".repeat(64)}`;
+  const dockerfile = `FROM ${node22}`;
+  const compose = `services:
+  app:
+    image: docker.io/library/${node22}
+  worker:
+    image: ${node24}`;
+  const expectedFiles = {
+    "22-bookworm-slim": ["Dockerfile.example", "compose.example.yaml"],
+    "24-trixie-slim": ["compose.example.yaml"],
+  };
+  const matching = new Map([["Dockerfile.example", dockerfile], ["compose.example.yaml", compose]]);
+  assert.doesNotThrow(() => assertSharedNodeDigests(matching, expectedFiles));
+  const extraService = (image: string) => `${compose}\n  extra:\n    image: ${image}`;
+  for (const [file, contents] of [
+    ["compose.example.yaml", extraService(`\${NODE_IMAGE:-${drifted}}`)],
+    ["Dockerfile.example", `FROM ${drifted}`],
+  ]) {
+    const files = new Map(matching);
+    files.set(file, contents);
+    assert.throws(() => assertSharedNodeDigests(files, expectedFiles), /node:22-bookworm-slim must use the same digest/u);
+  }
+  assert.throws(
+    () => assertSharedNodeDigests(new Map([["compose.example.yaml", compose]]), expectedFiles),
+    /Dockerfile\.example must contain a pinned node:22-bookworm-slim reference/u,
+  );
+  assert.throws(
+    () => assertSharedNodeDigests(
+      new Map(matching).set("compose.example.yaml", extraService("node:22-bookworm-slim")),
+      expectedFiles,
+    ),
+    /compose\.example\.yaml must pin node:22-bookworm-slim by SHA-256 digest/u,
+  );
+});
+
 test("image deployment bundles external workspace links with their runtime dependencies", async t => {
   const directory = await mkdtemp(join(tmpdir(), "wasalx-image-deploy-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

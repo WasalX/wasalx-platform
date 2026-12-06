@@ -345,6 +345,46 @@ class Installation:
             self.compose("exec", service, "health")
         self.stage("verify-sign-in", {"envFile": str(self.env_file)})
 
+    def prune_assets(self, current, old):
+        active = self.config["state_dir"] / "active.json"
+        reason = "active_candidate"
+        try:
+            if active.exists() or active.is_symlink():
+                require(
+                    not active.is_symlink()
+                    and active.is_file()
+                    and json.loads(active.read_bytes())["id"] == self.offer["id"],
+                    "another deployment may reference assets",
+                )
+            reason = "asset_keys"
+            keys = self.stage(
+                "asset-keys", {"current": current, "previous": old}, source=self.work
+            )
+        except (OSError, KeyError, TypeError, ValueError):
+            print(
+                f"DEV_ASSET_PRUNE_SKIPPED candidate={self.offer['id']} reason={reason}",
+                file=sys.stderr,
+            )
+            return
+
+        try:
+            result = json.loads(self.compose("prune-assets", *keys, seconds=30))
+            removed, deferred = result["removed"], result["deferred"]
+            require(
+                type(removed) is int and removed >= 0 and type(deferred) is bool,
+                "invalid asset prune result",
+            )
+        except (KeyError, TypeError, ValueError):
+            print(
+                f"DEV_ASSET_PRUNE_FAILED candidate={self.offer['id']}", file=sys.stderr
+            )
+            return
+        print(
+            f"DEV_ASSET_PRUNE_COMPLETE candidate={self.offer['id']} "
+            f"removed={removed} deferred={str(deferred).lower()}",
+            file=sys.stderr,
+        )
+
     def up(self, model):
         self.activate(model)
         self.compose("up", "-d", "--wait", seconds=720)
@@ -522,6 +562,7 @@ class Installation:
         self.up(current)
         self.health(current)
         record(self.journal, {**state, "phase": "healthy"})
+        self.prune_assets(current, old)
         return "HEALTHY"
 
     def recover(self, current, old, state):

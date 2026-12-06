@@ -1,13 +1,16 @@
 # Published product images
 
 The CI workflow requires affected PR image builds and inspects every catalog
-entry in the merge queue. Queue and PR builds use the public source archive
-and pinned inputs. They can import public GHCR cache layers and have read-only
-workflow permissions.
+entry in the merge queue and scheduled Tier 3 runs. These checks use the public
+source archive, pinned inputs and read-only workflow permissions. The build
+script allows imports of public GHCR cache layers for `pull_request`,
+`merge_group`, `schedule` and `workflow_dispatch` checks.
 
 On a push to `main`, CI calls
 [branch-image.yml](../../.github/workflows/branch-image.yml). Publication
-requires a successful merge-queue `ci-gate` for the exact commit and tree.
+requires a successful merge-queue `ci-gate` for the exact commit when a matching
+queue run exists. With no matching queue run, publication requires a successful
+Tier 1 `ci-gate` for the exact head of the PR merged into that main commit.
 Each publish job builds and inspects its own image from that commit, exports
 GHCR cache layers for heavy images, then publishes, signs, and verifies the
 image digest. DEV admission uses the successful publish run and complete

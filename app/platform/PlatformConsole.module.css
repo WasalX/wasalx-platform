@@ -108,7 +108,7 @@
 .dialog,.drawer { overflow: auto; overscroll-behavior: contain; width: min(520px,100%); max-height: 100%; border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-dialog); background: var(--wx-color-surface); box-shadow: var(--wx-shadow-dialog); }
 .dialog>header,.drawer>header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--wx-space-4); border-bottom: 1px solid var(--wx-color-border); padding: var(--wx-space-4); }
 .dialog h2,.drawer h2 { margin: 0; font-size: var(--wx-font-size-5); letter-spacing: -.03em; }
-.dialog header>button,.drawer header>button { border: 0; background: transparent; color: var(--wx-color-text-muted); font-size: var(--wx-font-size-6); }
+.dialog header>button,.drawer header>button { min-inline-size: 24px; min-block-size: 24px; flex: 0 0 auto; border: 0; background: transparent; color: var(--wx-color-text-muted); font-size: var(--wx-font-size-6); }
 .formGrid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--wx-space-3); padding: var(--wx-space-4); }
 .formGrid label { display: flex; min-width: 0; flex-direction: column; gap: var(--wx-space-2); color: var(--wx-color-text-muted); font-size: var(--wx-font-size-1); }
 .formGrid textarea { min-height: 6rem; resize: vertical; }
@@ -175,7 +175,7 @@
   .tableScrollCue { display: block; }
   .workerList article { grid-template-columns: auto minmax(0,1fr) auto; }
   .supportList article { grid-template-columns: minmax(0,1fr) auto; }
-  .formGrid,.usageSummary,.detailGrid { grid-template-columns: 1fr; }
+  .formGrid,.usageSummary,.detailGrid { grid-template-columns: minmax(0,1fr); }
   .formGrid .wide { grid-column: auto; }
   .usageSummary>span { border-inline-end: 0; border-bottom: 1px solid var(--wx-color-border); }
   .usageSummary>span:last-child { border-bottom: 0; }
@@ -222,3 +222,8 @@
 
 /* Only the Latin wordmark keeps Geist; the WX mark follows the locale sans stack. */
 .brand > span:not(.operatorMark) { font-family: var(--font-geist-sans), sans-serif; }
+
+@media (forced-colors: active) {
+  .navigation a[aria-current="page"] { forced-color-adjust: none; border: 1px solid Highlight; background: Highlight; color: HighlightText; }
+  .navigation a[aria-current="page"]:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}

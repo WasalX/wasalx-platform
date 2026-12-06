@@ -82,8 +82,20 @@ Provision the private paths before starting the agent. The installer's whole-run
 lock lives under `state_dir`. The Compose wrapper takes its own lock for each
 command. The driver writes the complete pinned model to `deploy/compose.yaml`
 and refuses a separate `deploy/compose.digest.yaml`. Its only wrapper commands
-are `config`, `pull`, `up -d --wait`, `down`, `ps`, `logs` and
-`exec SERVICE health`. Recovery keeps the project's named volumes.
+are `config`, `pull`, `up -d --wait`, `down`, `ps`, `logs`,
+`exec SERVICE health` and `prune-assets CURRENT_KEY PREVIOUS_KEY`. Recovery
+keeps the project's named volumes.
+
+When updating the private wrapper, admit `prune-assets` only with two
+64-character lowercase hexadecimal keys. Under the wrapper lock, load and
+validate the active model as usual. Run the installed kit's
+`container-stack.mjs asset-prune-model` with the validated model and the two
+keys as JSON on stdin (`model`, `currentKey`, `previousKey`). Pass only its
+generated model to the scoped Compose runner with fixed arguments
+`run --rm --no-deps -T dev-assets`. Forward the job's stdout and exit status.
+The generated job uses the already-pulled seed image, has no network, and
+mounts the existing `wasalx-dev_dev-assets` volume. It runs without editing
+the active model or restarting its services.
 
 Set the app and identity listener ports with PORTAL_PORT and IDENTITY_PORT.
 Give control, Keycloak and Zammad distinct loopback PostgreSQL ports via
@@ -134,13 +146,26 @@ the aggregate limit. Every service has a Compose health check. One-shot jobs
 check that their main process is alive while they run. Compose 2.40.3 uses
 `service_completed_successfully` during `up -d --wait` to accept their clean
 exit. The container sandbox CI test checks the rendered model and exercises
-this startup path with that Compose version.
+this startup path with that Compose version. It also renders the shared Compose
+files with synthetic settings and no DEV overrides, using only `config`. A
+second render verifies that Compose rejects an unprovided required setting.
 
 The pull agent checks the publication attempt, source identity, manifest and
 Compose checksums. The driver prepares the exact model and writes
 compose.prepared.json plus its binding in the candidate directory. Recovery
 reads the last-good candidate's prepared model, even after a topology or
-asset change. A pre-cutover registry or PostgreSQL connection failure reports
+asset change. After the new stack passes health and public sign-in checks and
+the installer records a healthy cutover, the installer compares the current
+and previous seed keys with every `dev-assets` mount in the two bound models.
+Pruning proceeds only when both models identify their retained set, both
+directories exist, and any active candidate record matches this install.
+Each pass removes up to 64 superseded directories with 64-character lowercase
+hexadecimal names. Other names, files and volume-root symlinks are kept.
+Failed cutovers and rollback leave the asset sets in place. An unavailable
+cleanup is reported without changing the healthy result. Later successful
+cutovers can remove any remaining superseded sets.
+
+A pre-cutover registry or PostgreSQL connection failure reports
 `DEPLOY_FAILED`. The agent allows three attempts per publication, then writes
 a terminal receipt for the relay. Counts are persisted by commit, run and run
 attempt. If interrupted after journaling a confirmed pre-cutover failure, the

@@ -38,9 +38,11 @@ done
 if release=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName 2>&1); then
   gh release upload "$GITHUB_REF_NAME" "$manifest" --repo "$GITHUB_REPOSITORY" --clobber
 elif [[ "$release" == 'release not found' ]]; then
+  notes="$directory/release-notes.md"
+  generate_release_notes "$manifest" "$GITHUB_REF_NAME" "$commit" "$GITHUB_REPOSITORY" >"$notes"
   flags=()
   if [[ "$GITHUB_REF_NAME" == v*-rc.* ]]; then flags+=(--prerelease); fi
-  gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}" "$GITHUB_REF_NAME" "$manifest"
+  gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file "$notes" "${flags[@]}" "$GITHUB_REF_NAME" "$manifest"
 else
   printf '%s\n' "$release" >&2
   exit 1

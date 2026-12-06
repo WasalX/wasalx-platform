@@ -1399,19 +1399,17 @@ function TenantWasalXApp({
               </WorkspaceView>
             )}
             {view === "team" && (
-              <>
               <WorkspaceView view={view}>
               <TeamAccess
                 role={role}
                 currentUserId={user.userId}
                 canManage={canManageTeam}
                 mutationHeaders={mutationHeaders}
+                supportTeams={canManageTeam ? <Suspense fallback={<SectionLoading />}>
+                  <SupportTeams key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} owner={role === "tenant_owner"} />
+                </Suspense> : null}
               />
               </WorkspaceView>
-              {canManageTeam ? <Suspense fallback={<SectionLoading />}>
-                <SupportTeams key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} owner={role === "tenant_owner"} />
-              </Suspense> : null}
-              </>
             )}
             {view === "support" && (
               <WorkspaceView view={view}>

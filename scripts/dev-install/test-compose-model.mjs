@@ -3,11 +3,12 @@ import { readFileSync } from "node:fs";
 import { profiles, render } from "./container-stack.mjs";
 
 const binary = process.env.WASALX_TEST_COMPOSE;
-export const compose = (args) =>
+export const compose = (args, options = {}) =>
   execFileSync(binary ?? "docker", binary ? args : ["compose", ...args], {
     encoding: "utf8",
     timeout: 30_000,
     maxBuffer: 8 * 1024 * 1024,
+    ...options,
   });
 export const model = () =>
   JSON.parse(

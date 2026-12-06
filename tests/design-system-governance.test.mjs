@@ -771,3 +771,106 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
     );
   }
 });
+
+test("mobile form grids avoid RTL overflow, disclosures share focus rings, switches stay visible in forced colors, and targets meet WCAG 2.5.8 (issues 1252-1255)", async () => {
+  const [primitives, globals, metaSignup, platformConsole] = await Promise.all([
+    "app/design-system/primitives.css",
+    "app/globals.css",
+    "app/MetaSignup.module.css",
+    "app/platform/PlatformConsole.module.css",
+  ].map(read));
+
+  // #1252: mobile single-column form grids use minmax(0, 1fr) and allow fieldsets/rows to shrink without RTL overflow.
+  assert.match(globals, /\.bot-form-grid>\*,\.bot-form-grid fieldset,\.bot-form-grid fieldset>div\{min-inline-size:0;max-inline-size:100%\}/u);
+  assert.match(globals, /\.bot-form-grid fieldset>legend\{max-inline-size:100%;overflow-wrap:anywhere\}/u);
+  assert.match(globals, /\.bot-form-grid,\.bot-node-fields,\.bot-choice-row,\.bot-action-inputs>div\{grid-template-columns:minmax\(0,1fr\)\}/u);
+  assert.match(globals, /\.routing-simulator-fields,\.routing-editor-grid,\.routing-source-list dl\{grid-template-columns:minmax\(0,1fr\)\}/u);
+  assert.match(globals, /\.rule-command-input>\*\{min-inline-size:0\}@media\(max-width:640px\)\{\.rule-command-input\{grid-template-columns:minmax\(0,1fr\)\}/u);
+  assert.match(globals, /\.settings-fields\{grid-template-columns:minmax\(0,1fr\);/u);
+  assert.match(globals, /\.privacy-policy-fields,\.privacy-dialog-fields,\.privacy-confirm-facts,\.privacy-detail-facts,\.privacy-detail-summary dl\{grid-template-columns:minmax\(0,1fr\)\}/u);
+  assert.match(platformConsole, /\.formGrid,\.usageSummary,\.detailGrid\s*\{\s*grid-template-columns:\s*minmax\(0,1fr\);/u);
+
+  // #1253: <summary>, links, and focusable targets share the 2 px accent and Highlight :focus-visible ring in primitives.css.
+  assert.match(primitives, /:where\(a\[href\], summary, \[tabindex\]:not\(\[tabindex="-1"\]\)\):focus-visible,\s*:where\(button, input, select, textarea\):focus-visible\s*\{\s*outline:\s*2px solid var\(--wx-color-accent\);\s*outline-offset:\s*2px;\s*\}/u);
+  assert.match(primitives, /@media \(forced-colors: active\)\s*\{\s*:where\(a\[href\], summary, \[tabindex\]:not\(\[tabindex="-1"\]\)\):focus-visible,\s*:where\(button, input, select, textarea\):focus-visible\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
+
+  // #1254: .switch track, thumb, checked, disabled and focus states stay visible in forced-colors mode, and drawn radios revert cleanly.
+  const forcedGlobals = globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ?? "";
+  assert.ok(forcedGlobals, "app/globals.css defines a forced-colors block for switches and disclosure focus");
+  assert.match(forcedGlobals, /\.switch\s*\{[^}]*forced-color-adjust:\s*none;[^}]*border:\s*1px solid ButtonBorder;[^}]*background:\s*Canvas;/u);
+  assert.match(forcedGlobals, /\.switch span\s*\{[^}]*border:\s*1px solid ButtonText;[^}]*background:\s*ButtonText;/u);
+  assert.match(forcedGlobals, /\.switch\.on\s*\{[^}]*border-color:\s*Highlight;[^}]*background:\s*Highlight;/u);
+  assert.match(forcedGlobals, /\.switch\.on span\s*\{[^}]*border-color:\s*HighlightText;[^}]*background:\s*HighlightText;/u);
+  assert.match(forcedGlobals, /\.switch:disabled\s*\{[^}]*border-color:\s*GrayText;/u);
+  assert.match(forcedGlobals, /\.switch:focus-visible,\s*\.workspace-select summary:focus-visible\s*\{[^}]*outline:\s*2px solid Highlight;/u);
+  assert.match(metaSignup, /@media \(forced-colors: active\)\s*\{\s*\.choice input\[type="radio"\]\s*\{\s*appearance:\s*auto;\s*\}\s*\}/u);
+
+  // #1255: WCAG 2.5.8 >= 24x24 px desktop target floor (and coarse-pointer 44 px rules) for disclosures, modal close buttons, and topbar breadcrumb.
+  assert.match(primitives, /:where\(summary\)\s*\{\s*min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*\}/u);
+  assert.match(globals, /\.routing-raw summary\{[^}]*min-inline-size:24px;min-block-size:24px;padding-block:var\(--wx-space-1\)/u);
+  assert.match(globals, /\.bot-conversation-list summary\{[^}]*min-inline-size:24px;min-block-size:24px;padding-block:var\(--wx-space-1\)/u);
+  assert.match(globals, /\.modal-head>button\{min-inline-size:24px;min-block-size:24px;flex:0 0 auto;/u);
+  assert.match(globals, /\.toast-dismiss\{min-inline-size:24px;min-block-size:24px;/u);
+  assert.match(globals, /\.breadcrumb\s*\{\s*min-inline-size:24px;\s*min-block-size:24px;/u);
+  assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}/u);
+  assert.match(globals, /@media \(any-pointer: coarse\)\s*\{\s*\.breadcrumb\s*\{\s*min-inline-size:\s*44px;\s*\}\s*\}/u);
+  assert.match(platformConsole, /\.dialog header>button,\.drawer header>button\s*\{\s*min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*flex:\s*0 0 auto;/u);
+});
+
+test("active tabs, navigation items and selected controls remain distinguishable with distinct focus rings in forced colors (issue 214)", async () => {
+  const [globals, platformConsole, groupInbox, supportTeams, marketing] = await Promise.all([
+    "app/globals.css",
+    "app/platform/PlatformConsole.module.css",
+    "app/GroupInbox.css",
+    "app/SupportTeams.module.css",
+    "app/marketing.css",
+  ].map(read));
+
+  const forcedBlock = (css, label) => {
+    const block = [...css.matchAll(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/gu)].map((match) => match[1]).join("\n");
+    assert.ok(block, `${label} defines a @media (forced-colors: active) block`);
+    return block;
+  };
+
+  const forcedGlobals = forcedBlock(globals, "app/globals.css");
+  assert.match(forcedGlobals, /\.tabs button,\s*\.settings-nav:not\(\.settings-skeleton-nav\) button\s*\{\s*border-block-end-color:\s*transparent;\s*padding-inline:\s*var\(--wx-space-2\);\s*\}/u);
+  const activeRule = forcedGlobals.match(/([^{}]+)\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u)?.[1] ?? "";
+  for (const selector of [
+    '.tabs button:is(.active, [aria-selected="true"], [aria-pressed="true"])',
+    '.sidebar nav :is(button, a):is(.active, [aria-current="page"])',
+    '.settings-nav:not(.settings-skeleton-nav) button:is(.active, [aria-selected="true"])',
+    '.delivery-workspace-switch button:is(.active, [aria-pressed="true"])',
+    '.connection-detail-auth-methods .button[aria-pressed="true"]',
+    '.sidebar-pin[aria-pressed="true"]',
+    '.workspace-options button[aria-current="true"]',
+    '.routing-combobox-options > button[aria-selected="true"]',
+    '.bot-version-list > div:last-child > button:is(.selected, [aria-pressed="true"])',
+  ]) {
+    assert.ok(activeRule.includes(selector), `app/globals.css forced-colors active rule includes ${selector}`);
+  }
+  assert.match(forcedGlobals, /\.tabs button:is\(\.active,\s*\[aria-selected="true"\],\s*\[aria-pressed="true"\]\)\s*\{\s*border-block-end:\s*2px solid Highlight;\s*\}/u);
+  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\) \.nav-icon[^{]*\{\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\) em[^{]*\{\s*border:\s*1px solid HighlightText;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGlobals, /\.tabs button:is\(\.active,\s*\[aria-selected="true"\],\s*\[aria-pressed="true"\]\):focus-visible[^{]*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;\s*\}/u);
+  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\):focus-visible[^{]*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
+
+  const forcedPlatform = forcedBlock(platformConsole, "app/platform/PlatformConsole.module.css");
+  assert.match(forcedPlatform, /\.navigation a\[aria-current="page"\]\s*\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedPlatform, /\.navigation a\[aria-current="page"\]:focus-visible\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
+
+  const forcedGroupInbox = forcedBlock(groupInbox, "app/GroupInbox.css");
+  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\] span\s*\{\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\]:focus-visible\s*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;\s*\}/u);
+
+  const forcedSupportTeams = forcedBlock(supportTeams, "app/SupportTeams.module.css");
+  assert.match(forcedSupportTeams, /\.list button\[aria-current="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border-color:\s*Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedSupportTeams, /\.list button\[aria-current="true"\]:focus-visible\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
+
+  const forcedMarketing = forcedBlock(marketing, "app/marketing.css");
+  assert.match(forcedMarketing, /\.inbox-row\[aria-pressed="true"\]\s*\{\s*border-color:\s*Highlight;\s*\}/u);
+  assert.match(forcedMarketing, /\.inbox-status\s*\{\s*border:\s*1px solid CanvasText;\s*\}/u);
+  assert.match(forcedMarketing, /\.inbox-views button\s*\{\s*border-block-end-color:\s*transparent;\s*\}/u);
+  assert.match(forcedMarketing, /\.inbox-views button\[aria-pressed="true"\],\s*\.inbox-sender-switch button\[aria-pressed="true"\],\s*\.inbox-related-filters button\[aria-pressed="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedMarketing, /:is\(\.inbox-views,\s*\.inbox-sender-switch,\s*\.inbox-related-filters\) button\[aria-pressed="true"\]:focus-visible\s*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;\s*\}/u);
+});

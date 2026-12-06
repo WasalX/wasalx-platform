@@ -5,15 +5,18 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { parseEnv } from "node:util";
 import { oneShotServiceNames } from "../release/installer-stack.mjs";
 import {
+  assetPruneModel,
   assertSandbox,
+  profiles,
   verifySignIn,
   verifyStack,
 } from "./container-stack.mjs";
@@ -463,12 +466,81 @@ esac
 });
 
 test("shared Compose files require no DEV-only setting", () => {
-  for (const file of ["compose.yaml", "compose.full.yaml"])
+  const files = ["compose.yaml", "compose.full.yaml"];
+  for (const file of files)
     assert.deepEqual(
       readFileSync(file, "utf8").match(/\$\{WASALX_DEV_[A-Z0-9_]*:\?/gu) ?? [],
       [],
       file,
     );
+
+  // Keep the fixture independent of the variables requested by Compose.
+  const example = parseEnv(readFileSync(".env.example", "utf8"));
+  const env = {
+    ...Object.fromEntries(
+      Object.entries(example).filter(([name]) => !name.startsWith("WASALX_DEV_")),
+    ),
+    WASALX_FULL_GRAFANA_ADMIN_PASSWORD: "synthetic",
+    WASALX_FULL_INVITATION_EMAIL_PROVIDER_API_KEY: "synthetic",
+    WASALX_FULL_INVITATION_PRIVATE_KEY_PEM_JSON: JSON.stringify("synthetic"),
+    WASALX_FULL_ISOLATION_OWNER_PASSWORD: "synthetic",
+    WASALX_FULL_KEYCLOAK_ADMIN_PASSWORD: "synthetic",
+    WASALX_FULL_KEYCLOAK_DB_PASSWORD: "synthetic",
+    WASALX_FULL_META_APP_SECRET: "synthetic",
+    WASALX_FULL_MINIO_ROOT_PASSWORD: "synthetic",
+    WASALX_FULL_MINIO_ROOT_USER: "synthetic",
+    WASALX_FULL_PLATFORM_OPERATOR_PASSWORD: "synthetic",
+    WASALX_FULL_PLATFORM_PORTAL_SESSION_SECRET: "synthetic",
+    WASALX_FULL_PORTAL_SESSION_SECRET: "synthetic",
+    WASALX_FULL_QUALIFICATION_OWNER_PASSWORD: "synthetic",
+    WASALX_FULL_WAHA_API_KEY: "synthetic",
+    WASALX_FULL_WAHA_DASHBOARD_PASSWORD: "synthetic",
+    WASALX_FULL_WAHA_SWAGGER_PASSWORD: "synthetic",
+    WASALX_FULL_ZAMMAD_AGENT_PASSWORD: "synthetic",
+    WASALX_FULL_ZAMMAD_BOOTSTRAP_ADMIN_PASSWORD: "synthetic",
+    WASALX_FULL_ZAMMAD_DB_PASSWORD: "synthetic",
+    WASALX_INVITATION_TOKEN_PUBLIC_KEY: "synthetic",
+    COMPOSE_DISABLE_ENV_FILE: "1",
+    DOCKER_HOST: "tcp://127.0.0.1:0",
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot,
+  };
+  const args = [
+    "--project-name",
+    "wasalx-shared-test",
+    ...files.flatMap((file) => ["--file", file]),
+    ...profiles.flatMap((profile) => ["--profile", profile]),
+  ];
+  const config = ["config", "--format", "json"];
+  const options = { env, stdio: "pipe" };
+  const { services } = JSON.parse(compose([...args, ...config], options));
+  assert.ok(services.portal);
+  assert.ok(services.keycloak);
+  assert.equal(
+    services["public-webhook-preflight"].environment.PUBLIC_WEBHOOK_BASE_URL,
+    env.PUBLIC_WEBHOOK_BASE_URL,
+  );
+
+  assert.throws(
+    () =>
+      compose([...args, "--file", "-", ...config], {
+        ...options,
+        input: JSON.stringify({
+          services: {
+            portal: {
+              environment: {
+                UNPROVIDED_SHARED_SETTING:
+                  "${UNPROVIDED_SHARED_SETTING:?Set the synthetic test setting}",
+              },
+            },
+          },
+        }),
+      }),
+    {
+      status: 1,
+      stderr: /required variable UNPROVIDED_SHARED_SETTING is missing a value/u,
+    },
+  );
 });
 
 const unknownWebhookRoute = {
@@ -640,11 +712,22 @@ test("Compose 2.40.3 waits for tunnel health before webhook preflight and verifi
   );
   const { model } = admitted();
   const seed = model.services["dev-assets"];
+  const currentKey = seed.command[1];
+  const previousKey = "a".repeat(64);
+  const stale = "b".repeat(64);
+  const makeSets = `
+for (const name of ${JSON.stringify([previousKey, stale])}) {
+  const directory = "/seed/" + name;
+  fs.mkdirSync(directory);
+  fs.writeFileSync(directory + "/fixture", name);
+}`;
+  seed.command[0] += makeSets;
   const preflight = model.services["public-webhook-preflight"];
   const mount = model.services.postgres.volumes.find(
     (volume) => volume.source === "dev-assets",
   );
   const temp = mkdtempSync(join(tmpdir(), "wasalx-compose-fixture-"));
+  const project = basename(temp).toLowerCase();
   const file = join(temp, "compose.json");
   const probe =
     "require('node:fs').accessSync(" + JSON.stringify(mount.target) + ")";
@@ -717,7 +800,7 @@ test("Compose 2.40.3 waits for tunnel health before webhook preflight and verifi
     },
   };
   writeFileSync(file, JSON.stringify(fixture));
-  const args = ["-p", "wasalx-dev-compose-fixture", "-f", file];
+  const args = ["-p", project, "-f", file];
   try {
     compose([...args, "up", "-d", "--wait", "--wait-timeout", "15"]);
     const output = compose([...args, "ps", "--all"]);
@@ -726,12 +809,83 @@ test("Compose 2.40.3 waits for tunnel health before webhook preflight and verifi
     const logs = compose([...args, "logs", "--no-color", "dev-tunnel"]);
     assert.match(logs, /health starting[\s\S]*health ready[\s\S]*webhook ready/u);
     assert.doesNotMatch(logs, /webhook premature/u);
+
+    const pruneFile = join(temp, "prune.json");
+    const job = assetPruneModel({
+      model: {
+        ...fixture,
+        name: "wasalx-dev",
+        volumes: { "dev-assets": { name: "wasalx-dev_dev-assets" } },
+      },
+      currentKey,
+      previousKey,
+    });
+    job.volumes["dev-assets"].name = project + "_dev-assets";
+    writeFileSync(pruneFile, JSON.stringify(job));
+    const pruneArgs = ["-p", project, "-f", pruneFile, "run"];
+    pruneArgs.push("--rm", "--no-deps", "-T", "dev-assets");
+    assert.deepEqual(JSON.parse(compose(pruneArgs)), {
+      removed: 1,
+      deferred: false,
+    });
+    assert.deepEqual(JSON.parse(compose(pruneArgs)), {
+      removed: 0,
+      deferred: false,
+    });
+    assert.equal(
+      verifyStack({
+        model: fixture,
+        output: compose([...args, "ps", "--all"]),
+      }),
+      true,
+    );
   } finally {
     try {
       compose([...args, "down", "-v"]);
     } finally {
       rmSync(temp, { recursive: true, force: true });
     }
+  }
+});
+
+test("DEV asset pruning bounds each pass and requires real directories for retained keys", (t) => {
+  const { model } = admitted();
+  model.name = "wasalx-dev";
+  model.volumes["dev-assets"].name = "wasalx-dev_dev-assets";
+  const currentKey = model.services["dev-assets"].command[1];
+  const previousKey = "a".repeat(64);
+  const job = assetPruneModel({ model, currentKey, previousKey });
+  const root = mkdtempSync(join(tmpdir(), "wasalx-asset-prune-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { command } = job.services["dev-assets"];
+  const run = () =>
+    spawnSync(process.execPath, ["-e", ...command], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+  mkdirSync(join(root, currentKey));
+  for (let index = 0; index < 65; index++)
+    mkdirSync(join(root, index.toString(16).padStart(64, "0")));
+
+  for (const missing of [true, false]) {
+    if (!missing) symlinkSync(currentKey, join(root, previousKey));
+    const unverified = run();
+    assert.equal(unverified.status, 1);
+    assert.equal(
+      unverified.stderr.trim(),
+      "DEV_ASSET_PRUNE_RETAINED_SET_UNVERIFIED",
+    );
+  }
+  rmSync(join(root, previousKey));
+  mkdirSync(join(root, previousKey));
+  for (const [removed, deferred] of [
+    [64, true],
+    [1, false],
+  ]) {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { removed, deferred });
   }
 });
 

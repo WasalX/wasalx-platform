@@ -213,16 +213,38 @@ verify_published_subject() {
   return 65
 }
 
+release_manifest_references() {
+  local manifest=$1 commit=$2
+  jq -ers --arg commit "$commit" '
+    if length == 1 and (.[0] | .commit == $commit and .publicationComplete == true
+        and (.images | type == "object" and length > 0))
+    then .[0].images else error("invalid release manifest") end
+    | [to_entries[] | if (.key | test("\\A[a-z0-9]+(-[a-z0-9]+)*\\z"))
+        and (.value.digest | type == "string" and test("\\Asha256:[a-f0-9]{64}\\z"))
+        and .value.pullReference == ("ghcr.io/wasalx/" + .key + "@" + .value.digest)
+      then .value.pullReference else error("invalid image reference") end]
+    | sort[]
+  ' "$manifest"
+}
+
+generate_release_notes() {
+  local manifest=$1 tag=$2 commit=$3 repository=$4 refs ref kind=Release
+  [[ "$tag" =~ ^v[A-Za-z0-9_.-]{0,127}$ && "$commit" =~ ^[0-9a-f]{40}$ && "$repository" == WasalX/wasalx-platform ]] || {
+    printf '::error::Invalid release notes source identity\n' >&2
+    return 1
+  }
+  refs=$(release_manifest_references "$manifest" "$commit") || return
+  if [[ "$tag" == v*-rc.* ]]; then kind='Release candidate'; fi
+  printf '# %s `%s`\n\nSource commit `%s` in `%s`.\n\n## Verified image digests\n\n' "$kind" "$tag" "$commit" "$repository"
+  while IFS= read -r ref; do
+    printf -- '- `%s`\n' "$ref"
+  done <<< "$refs"
+}
+
 # Verify the canonical publication, then bind a complete list to the RC manifest.
 attest_release_manifest() {
   local manifest=$1 commit=$2 refs ref status
-  refs=$(jq -er --arg commit "$commit" '
-    select(.commit == $commit and .publicationComplete == true)
-    | .images | to_entries[]
-    | if (.key | test("\\A[a-z0-9]+(-[a-z0-9]+)*\\z")) and (.value.digest | test("\\Asha256:[a-f0-9]{64}\\z"))
-        and .value.pullReference == ("ghcr.io/wasalx/" + .key + "@" + .value.digest)
-      then .value.pullReference else error("invalid image reference") end
-  ' "$manifest") || {
+  refs=$(release_manifest_references "$manifest" "$commit") || {
     status=$?
     case $status in
       1|4|5) return 65 ;;
