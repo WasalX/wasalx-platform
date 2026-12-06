@@ -425,6 +425,16 @@ async function followNativeRoute(page, matches, activate) {
   ]);
 }
 
+async function openNativeMobileTicketInfo(page, informationPath) {
+  await page.getByRole("button", { name: "Show ticket actions", exact: true }).click();
+  const actions = page.getByRole("dialog", { name: "Ticket actions", exact: true });
+  // Zammad fades and slides the sheet into place. Its buttons can be visible during entry.
+  await expect(actions).toHaveCSS("opacity", "1");
+  await followNativeRoute(page, (url) => url.pathname === informationPath,
+    () => actions.getByRole("button", { name: "Ticket info", exact: true }).click());
+  await expect(actions).toBeHidden();
+}
+
 async function readNativeDiagnostic(pending) {
   let timer;
   try {
@@ -2530,6 +2540,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     });
     const mobilePage = await mobileContext.newPage();
     capturePageErrors(mobilePage);
+    const mobileTicketPath = `/mobile/tickets/${state.ticketId}`;
+    const mobileInformationPath = `${mobileTicketPath}/information`;
     const mobileRoutePaths = [];
     mobilePage.on("framenavigated", (frame) => {
       if (frame !== mobilePage.mainFrame()) return;
@@ -2726,14 +2738,18 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
           mobileFailures.push({ surface: "groups", check: "outer document scroll containment", sample });
       }
 
-      mobilePhase = "ticket-navigation-and-operations";
+      mobilePhase = "ticket-navigation";
       assert.match(await nativeMobileTicket.getAttribute("href") ?? "", new RegExp(`^/mobile/tickets/${state.ticketId}(?:[?#]|$)`, "u"));
       // The wheel checks above cover pointer reachability. Activate the link without sharing their pointer state.
-      await followNativeRoute(mobilePage, (url) => url.pathname === `/mobile/tickets/${state.ticketId}`,
+      await followNativeRoute(mobilePage, (url) => url.pathname === mobileTicketPath,
         () => nativeMobileTicket.press("Enter"));
-      await mobilePage.getByRole("button", { name: "Show ticket actions", exact: true }).click();
-      await mobilePage.getByRole("button", { name: "Ticket info", exact: true }).click();
-      await mobilePage.getByRole("tab", { name: "WasalX operations", exact: true }).click();
+      mobilePhase = "ticket-information-navigation";
+      await openNativeMobileTicketInfo(mobilePage, mobileInformationPath);
+      mobilePhase = "ticket-operations";
+      const operationsTab = mobilePage.getByRole("tab", { name: "WasalX operations", exact: true });
+      await followNativeRoute(mobilePage, (url) => url.pathname === `${mobileInformationPath}/whatsapp-groups`,
+        () => operationsTab.click());
+      await expect(operationsTab).toHaveAttribute("aria-selected", "true");
       const operations = mobilePage.getByRole("region", { name: "WasalX operations", exact: true });
       await operations.getByRole("region", { name: "Riyadh Operations", exact: true }).waitFor();
       assert.equal(await operations.locator('[data-test-id="wasalx-delivery-retry"]').count(), 0);
@@ -2751,7 +2767,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         (url) => url.pathname === "/mobile/wasalx/groups" && url.searchParams.get("message") === existingMessageId,
         () => trigger.click());
       await mobilePage.locator(`[data-message-id="${existingMessageId}"]`).waitFor();
-      await mobilePage.goto(`${zammadOrigin}/mobile/tickets/${state.ticketId}`, { waitUntil: "domcontentloaded" });
+      await mobilePage.goto(`${zammadOrigin}${mobileTicketPath}`, { waitUntil: "domcontentloaded" });
       mobilePhase = "reply-channel-chooser";
       await mobilePage.getByRole("button", { name: "Add reply", exact: true }).click();
       const reply = mobilePage.getByRole("dialog", { name: "Add reply", exact: true });
@@ -2827,8 +2843,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await reply.waitFor({ state: "hidden" });
       assert.equal(await mobilePage.getByRole("button", { name: "Edit reply", exact: true }).count(), 0);
       mobilePhase = "state-chooser";
-      await mobilePage.getByRole("button", { name: "Show ticket actions", exact: true }).click();
-      await mobilePage.getByRole("button", { name: "Ticket info", exact: true }).click();
+      await openNativeMobileTicketInfo(mobilePage, mobileInformationPath);
       const stateField = mobilePage.getByRole("combobox", { name: "State", exact: true });
       const originalStateLabel = await stateField.innerText();
       await stateField.click();
