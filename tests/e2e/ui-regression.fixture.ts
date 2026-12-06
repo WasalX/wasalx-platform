@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 
 export async function keyboardFocus(target: Locator) {
   // Select keyboard modality before focusing controls that are far apart.
@@ -22,8 +23,7 @@ export async function keyboardFocus(target: Locator) {
 }
 
 export async function expectTouchTarget(target: Locator) {
-  await expect(target).toBeVisible();
-  const box = await target.boundingBox();
+  const box = await readyBoundingBox(target);
   expect(box).not.toBeNull();
   const { x, width, height } = box!;
   expect(width).toBeGreaterThanOrEqual(24);

@@ -259,7 +259,7 @@ export function registerTeamActionJourneys(
 
         try {
           await open(page, "team");
-          await expect(skeleton).toHaveCSS("min-block-size", width === 390 ? "864px" : "736px");
+          await expect(skeleton).toHaveCSS("min-block-size", width === 390 ? "1184px" : "736px");
           const supportLoading = support.getByRole("status").filter({ hasText: t("teamsAdmin.loading") });
           await expect(supportLoading).toBeVisible();
           await page.evaluate(() => document.fonts.ready);
@@ -276,7 +276,10 @@ export function registerTeamActionJourneys(
           const loading = await anchors();
 
           supportRead.resolve();
-          await expect(support.getByRole("button", { name: "Synthetic customer support", exact: true })).toBeVisible();
+          await expect(support.getByRole("button", {
+            name: `Synthetic customer support · ${t("teamsAdmin.active")}`,
+            exact: true,
+          })).toBeVisible();
           await expect(supportLoading).toHaveCount(0);
           await expect(accessLoading).toBeVisible();
           await expectAnchored(loading);

@@ -175,15 +175,18 @@ export async function metaLegacyMigrationJourney(page: Page, locale: 'en' | 'ar'
   view = { ...current(), authorization: { ...current().authorization!, canPrepare: true, canContinue: true } }; await button('refresh').click();
   await section().getByRole('button', { name: signup('legacy.prepare'), exact: true }).click(); await section().getByRole('button', { name: signup('connect'), exact: true }).click();
   await page.evaluate(() => (window as unknown as { legacyCallbacks: ((value: unknown) => void)[] }).legacyCallbacks.at(-1)!({ authResponse: { code: 'synthetic-one-use-code' } }));
+  const signupForm = section().locator('section[aria-labelledby="meta-signup-heading"]');
+  const number = signupForm.getByRole('radio', { name: /Exact destination/u });
+  const verifyAccess = signupForm.getByRole('button', { name: signup('legacy.select'), exact: true });
   if (checkMobileLayout) {
-    const signupForm = section().locator('section[aria-labelledby="meta-signup-heading"]');
-    const number = signupForm.getByRole('radio', { name: /Exact destination/u });
     await expectArabicMobileFit(signupForm);
     await expectTouchTarget(number.locator('xpath=ancestor::label[1]'));
     await keyboardFocus(number);
-    await expectTouchTarget(signupForm.getByRole('button', { name: signup('legacy.select'), exact: true }));
   }
-  await section().getByRole('radio', { name: /Exact destination/u }).check(); await expect(section().locator('input[type="password"]')).toHaveCount(0); await section().getByRole('button', { name: signup('legacy.select'), exact: true }).click();
+  await number.check();
+  if (checkMobileLayout) await expectTouchTarget(verifyAccess);
+  await expect(section().locator('input[type="password"]')).toHaveCount(0);
+  await verifyAccess.click();
   await expect(section().getByText(signup('legacy.status.COMPLETED'), { exact: true })).toBeVisible(); expect(writes.filter(item => /register|observe|reconcile/u.test(item.suffix))).toHaveLength(0);
   await section().getByRole('button', { name: signup('legacy.back'), exact: true }).first().click(); await button('observe').click(); await expect(button('reviewRegister')).toBeEnabled();
   await pressWhenReady(button('reviewRegister'), 'Enter'); await expect(section().getByRole('alertdialog')).toBeVisible(); await expect(section().getByText(t('impact.paused'), { exact: true }).last()).toBeVisible(); await button('confirmRegister').click(); await expect(button('resolve')).toBeEnabled();

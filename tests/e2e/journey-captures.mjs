@@ -16,10 +16,12 @@ const tenantDesign = {
 };
 const connections = {
   ...standardCapture,
+  file: "connection-list.fixture.ts",
   title: (theme) => `Owner captures connections and Meta signup in ${theme}`,
 };
 const operations = (area) => ({
   ...standardCapture,
+  file: "operations-screenshots.fixture.ts",
   title: (theme) => `Owner captures ${area} in ${theme}`,
 });
 const platformCapture = {
@@ -29,6 +31,7 @@ const platformCapture = {
 };
 const adminCapture = {
   ...standardCapture,
+  file: "team-actions.fixture.ts",
   title: (theme) => `${adminCaptureTitle} in ${theme}`,
 };
 
