@@ -98,7 +98,8 @@ leading dot. `WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN` and
 under that suffix. Separate tunnel hostnames can both use the default HTTPS
 port. Enter those origins without a port, trailing slash, path, query, fragment
 or userinfo. Both OIDC issuers and authorization endpoints use the identity
-origin, and all callback URLs use the portal origin. Set
+origin, and all callback URLs use the portal origin. Keycloak bootstrap uses
+the same portal origin to reconcile the allowed client redirects. Set
 `WASALX_DEV_REVIEW_VINEXT_TRUSTED_HOSTS` to the portal hostname for default
 HTTPS and `WASALX_DEV_REVIEW_PORTAL_COOKIE_SECURE` to `true`.
 
@@ -159,8 +160,9 @@ prints the prepared candidate directory name and leaves the stack untouched.
 Bring up that model through the scoped wrapper with the initial reviewed
 Keycloak bootstrap settings. After returning to preserve-existing, use
 verify <candidate-dir> --target dev to prove the running digests, services
-and public sign-in redirect. Record the healthy candidate as last-good before
-enabling unattended updates.
+and public sign-in redirects. The sign-in check follows the tenant and platform
+authorization URLs and requires HTTP 200 from Keycloak for each. Record the
+healthy candidate as last-good before enabling unattended updates.
 
 ## DEV invitation email
 
@@ -461,8 +463,11 @@ the same version.
 
 Keep `WASALX_KEYCLOAK_BOOTSTRAP_MODE=preserve-existing` in the existing DEV
 project's private Compose environment for every later Compose run. Portal and
-Zammad can start the bootstrap as a dependency. The wrapper also passes the
-mode to the signed guest runner, which must forward it to Compose.
+Zammad can start the bootstrap as a dependency. In this mode the one-shot
+checks the seeded realms, users and clients before updating the public OIDC
+clients. It preserves existing user profiles, passwords and TOTP enrollment.
+The wrapper also passes the mode to the signed guest runner, which must forward
+it to Compose.
 
 Use a finite time limit for creation and execution. Create only the replacement
 one-shot with `--no-start --no-deps --no-build --pull never`. Never force-recreate

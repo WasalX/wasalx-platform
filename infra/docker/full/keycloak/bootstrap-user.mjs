@@ -194,24 +194,37 @@ async function lookupClient(token, realm, clientId) {
   return client.id;
 }
 
-async function reconcilePublicClient(token, realm, desired) {
-  const existingId = await lookupClient(token, realm, desired.clientId);
+async function reconcilePublicClient(token, realm, desired, existingId) {
   stage = `${realm} client reconciliation`;
-  const response = await fetch(
-    existingId
-      ? `${baseUrl}/admin/realms/${encodeURIComponent(realm)}/clients/${encodeURIComponent(existingId)}`
-      : `${baseUrl}/admin/realms/${encodeURIComponent(realm)}/clients`,
-    {
-      method: existingId ? "PUT" : "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(existingId ? { ...desired, id: existingId } : desired),
-      signal: AbortSignal.timeout(10_000),
-    },
+  const response = await adminRequest(
+    baseUrl, token, realm,
+    existingId ? `/clients/${encodeURIComponent(existingId)}` : "/clients",
+    existingId ? "PUT" : "POST",
+    existingId ? { ...desired, id: existingId } : desired,
   );
   if (response.status !== (existingId ? 204 : 201)) throw new Error(`Keycloak client reconciliation failed for ${realm}`);
+}
+
+function readClientOrigins() {
+  const publicOrigin = (name, fallback) => {
+    let url;
+    try {
+      url = new URL(process.env[name] ?? fallback);
+    } catch {
+      throw new Error(`${name} is invalid`);
+    }
+    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
+        (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1"))) throw new Error(`${name} is invalid`);
+    return url.origin;
+  };
+  const portalOrigin = publicOrigin("WASALX_PORTAL_PUBLIC_ORIGIN", "http://127.0.0.1:3000");
+  // Local full shares the existing edge network; browser loopback is not the IdP host.
+  const portalBackchannelOrigin = new URL(portalOrigin).hostname === "127.0.0.1" ? "http://portal:3000" : portalOrigin;
+  const zammadOrigin = publicOrigin("WASALX_ZAMMAD_PUBLIC_ORIGIN", "http://127.0.0.1:8081");
+  // Browser loopback belongs to the host; logout originates in Keycloak's network.
+  const zammadBackchannelOrigin = new URL(zammadOrigin).hostname === "127.0.0.1"
+    ? "http://zammad-nginx:8080" : zammadOrigin;
+  return { portalOrigin, portalBackchannelOrigin, zammadBackchannelOrigin };
 }
 
 function readReconciliationConfig() {
@@ -225,25 +238,6 @@ function readReconciliationConfig() {
     user: (process.env.WASALX_KEYCLOAK_SMTP_USER ?? "").trim(),
     password: process.env.WASALX_KEYCLOAK_SMTP_PASSWORD ?? "",
   };
-  const publicOrigin = (name, fallback) => {
-    const value = (process.env[name] ?? fallback).replace(/\/$/u, "");
-    let url;
-    try {
-      url = new URL(value);
-    } catch {
-      throw new Error(`${name} is invalid`);
-    }
-    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
-        (url.protocol !== "https:" && url.hostname !== "127.0.0.1")) throw new Error(`${name} is invalid`);
-    return value;
-  };
-  const portalOrigin = publicOrigin("WASALX_PORTAL_PUBLIC_ORIGIN", "http://127.0.0.1:3000");
-  // Local full shares the existing edge network; browser loopback is not the IdP host.
-  const portalBackchannelOrigin = new URL(portalOrigin).hostname === "127.0.0.1" ? "http://portal:3000" : portalOrigin;
-  const zammadOrigin = publicOrigin("WASALX_ZAMMAD_PUBLIC_ORIGIN", "http://127.0.0.1:8081");
-  // Browser loopback belongs to the host; logout originates in Keycloak's network.
-  const zammadBackchannelOrigin = new URL(zammadOrigin).hostname === "127.0.0.1"
-    ? "http://zammad-nginx:8080" : zammadOrigin;
   const smtpConfigured = Object.values(smtp).every(Boolean);
   const passwordResetEnabled = process.env.WASALX_KEYCLOAK_PASSWORD_RESET_ENABLED === "true";
   const routableEmail = value => {
@@ -277,15 +271,13 @@ function readReconciliationConfig() {
 
   return {
     qualificationOwnerPassword, isolationOwnerPassword, platformPassword,
-    portalOrigin, portalBackchannelOrigin, zammadBackchannelOrigin,
     presentation: { smtp, smtpConfigured, passwordResetEnabled },
   };
 }
 
 async function reconcile(token, qualificationOwner, qualificationOwnerId, isolationOwner, isolationOwnerId, config) {
   const {
-    qualificationOwnerPassword, isolationOwnerPassword, platformPassword,
-    portalOrigin, portalBackchannelOrigin, zammadBackchannelOrigin, presentation,
+    qualificationOwnerPassword, isolationOwnerPassword, platformPassword, presentation,
   } = config;
   await reconcileRealmPresentation(token, "wasalx", presentation);
   await reconcileRealmPresentation(token, "wasalx-platform", presentation);
@@ -301,7 +293,15 @@ async function reconcile(token, qualificationOwner, qualificationOwnerId, isolat
     await resetPassword(token, "wasalx", isolationOwnerUsername, isolationOwnerPassword);
     await reconcileTotpEnrollment(token, "wasalx", isolationOwnerUsername);
   }
-  await reconcilePublicClient(token, "wasalx", {
+  await reconcilePublicClients(token, config);
+  stage = "platform password reset";
+  await resetPassword(token, "wasalx-platform", platformOperatorUsername, platformPassword);
+  await reconcileTotpEnrollment(token, "wasalx-platform", platformOperatorUsername);
+  process.stdout.write("Keycloak local users initialized.\n");
+}
+
+async function reconcilePublicClients(token, { portalOrigin, portalBackchannelOrigin, zammadBackchannelOrigin }, { requireExisting = false } = {}) {
+  const portal = {
     clientId: portalClientId,
     name: "WasalX Portal",
     enabled: true,
@@ -335,8 +335,8 @@ async function reconcile(token, qualificationOwner, qualificationOwnerId, isolat
     }],
     defaultClientScopes: ["basic", "web-origins", "acr", "roles", "profile", "email"],
     optionalClientScopes: ["address", "phone", "offline_access", "microprofile-jwt"],
-  });
-  await reconcilePublicClient(token, "wasalx", {
+  };
+  const qualificationZammad = {
     clientId: qualificationZammadClientId,
     name: "WasalX Qualification Zammad",
     enabled: false,
@@ -358,8 +358,8 @@ async function reconcile(token, qualificationOwner, qualificationOwnerId, isolat
       "backchannel.logout.session.required": "true",
     },
     defaultClientScopes: ["basic", "web-origins", "acr", "roles", "profile", "email"],
-  });
-  await reconcilePublicClient(token, "wasalx-platform", {
+  };
+  const platform = {
     "clientId": platformClientId,
     "name": "WasalX Platform Operations Portal",
     "enabled": true,
@@ -415,14 +415,23 @@ async function reconcile(token, qualificationOwner, qualificationOwnerId, isolat
       "email"
     ],
     "optionalClientScopes": []
-  });
-  stage = "platform password reset";
-  await resetPassword(token, "wasalx-platform", platformOperatorUsername, platformPassword);
-  await reconcileTotpEnrollment(token, "wasalx-platform", platformOperatorUsername);
-  process.stdout.write("Keycloak local users initialized.\n");
+  };
+  const clients = [["wasalx", portal], ["wasalx", qualificationZammad], ["wasalx-platform", platform]];
+  const updates = [];
+  for (const [realm, client] of clients) {
+    const id = await lookupClient(token, realm, client.clientId);
+    if (requireExisting && !id) {
+      throw new BootstrapLookupError(`Keycloak seeded client is missing for ${realm} (${client.clientId})`);
+    }
+    updates.push({ realm, client, id });
+  }
+  for (const { realm, client, id } of updates) {
+    await reconcilePublicClient(token, realm, client, id);
+  }
 }
 
-const reconciliationConfig = mode === "reconcile" ? readReconciliationConfig() : undefined;
+const clientOrigins = readClientOrigins();
+const reconciliationConfig = mode === "reconcile" ? { ...readReconciliationConfig(), ...clientOrigins } : undefined;
 let stage = "administrator authentication";
 try {
   const token = await login(baseUrl, { username: adminUsername, password: adminPassword }, mode === "preserve-existing" ? 1 : 12);
@@ -466,16 +475,8 @@ try {
     if (isolationOwnerEmail && !isolationOwnerId) {
       throw new BootstrapLookupError("Keycloak seeded isolation user is missing for wasalx");
     }
-    for (const [realm, clientId] of [
-      ["wasalx", portalClientId],
-      ["wasalx", qualificationZammadClientId],
-      ["wasalx-platform", platformClientId],
-    ]) {
-      if (!await lookupClient(token, realm, clientId)) {
-        throw new BootstrapLookupError(`Keycloak seeded client is missing for ${realm} (${clientId})`);
-      }
-    }
-    process.stdout.write("Keycloak existing realms, users and clients verified.\n");
+    await reconcilePublicClients(token, clientOrigins, { requireExisting: true });
+    process.stdout.write("Keycloak existing realms and users verified. Public clients reconciled.\n");
   } else {
     await reconcile(token, qualificationOwner, qualificationOwnerId, isolationOwner, isolationOwnerId, reconciliationConfig);
   }

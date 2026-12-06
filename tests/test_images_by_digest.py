@@ -1412,46 +1412,62 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 self.assertEqual(builds, [builds[0]] * (failures + int(recovered)))
                 self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in (10, 20)[:len(builds) - 1]])
 
-    def test_publication_verification_retries_missing_cosign_bundles(self):
+    def test_publication_verification_retries_missing_cosign_artifacts(self):
         reference = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
         common = ("--certificate-identity", images.MAIN_PUBLISHER,
                   "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com")
         verify = ("cosign", "verify", *common, reference)
         attest = ("cosign", "verify-attestation", *common, "--type", "slsaprovenance", reference)
-        diagnostic = (b"Error: no valid bundles exist in registry\n"
-                      b"error during command execution: no valid bundles exist in registry\n")
-        results = [
-            subprocess.CalledProcessError(1, verify, stderr=diagnostic),
-            subprocess.CompletedProcess(verify, 0, stdout=b""),
-            subprocess.CalledProcessError(1, attest, stderr=diagnostic),
-            subprocess.CompletedProcess(attest, 0, stdout=b""),
-        ]
-        with (patch.object(subprocess, "run", side_effect=results) as run,
-              patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
-            images.verify_signatures(reference, retry_missing_bundle=True)
-        self.assertEqual([call.args[0] for call in run.call_args_list], [verify, verify, attest, attest])
-        self.assertEqual(sleep.call_args_list, [mock.call(10), mock.call(10)])
+        missing_bundle = "no valid bundles exist in registry"
+        for command, reason in (
+            (verify, missing_bundle),
+            (attest, missing_bundle),
+            (verify, "no signatures found"),
+            (attest, "no attestations found"),
+        ):
+            diagnostic = f"Error: {reason}\nerror during command execution: {reason}\n".encode()
+            commands = [verify, attest]
+            failed_attempt = commands.index(command)
+            results = [subprocess.CompletedProcess(args, 0, stdout=b"") for args in commands]
+            results.insert(failed_attempt, subprocess.CalledProcessError(1, command, stderr=diagnostic))
+            commands.insert(failed_attempt, command)
+            with (self.subTest(action=command[1], reason=reason),
+                  patch.object(subprocess, "run", side_effect=results) as run,
+                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
+                images.verify_signatures(reference, retry_missing_bundle=True)
+                self.assertEqual([call.args[0] for call in run.call_args_list], commands)
+                sleep.assert_called_once_with(10)
 
     def test_verification_failure_identifies_the_image_and_expected_signer(self):
         reference = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
         missing = "no valid bundles exist in registry"
-        for reason, retry_missing_bundle, delays in [
-            (missing, True, [10, 20]),
-            (missing, False, []),
-            ("certificate identity mismatch", True, []),
+        for action, reason, retry_missing_bundle, delays in [
+            ("verify", missing, True, [10, 20]),
+            ("verify", missing, False, []),
+            ("verify", "certificate identity mismatch", True, []),
+            ("verify", "no signatures found", False, []),
+            ("verify-attestation", "no attestations found", False, []),
+            ("verify", "no matching signatures", True, []),
+            ("verify-attestation", "no matching attestations", True, []),
         ]:
             diagnostic = f"Error: {reason}\n".encode()
-            failure = subprocess.CalledProcessError(1, ("cosign", "verify"), stderr=diagnostic)
-            with (self.subTest(reason=reason, retry_missing_bundle=retry_missing_bundle),
-                  patch.object(subprocess, "run", side_effect=failure) as run,
-                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO()),
-                  self.assertRaises(RuntimeError) as raised):
-                images.verify_signatures(reference, retry_missing_bundle=retry_missing_bundle)
-            self.assertIn(reference, str(raised.exception))
-            self.assertIn(images.MAIN_PUBLISHER, str(raised.exception))
-            self.assertIn(reason, str(raised.exception))
-            self.assertEqual([call.args[0][1] for call in run.call_args_list], ["verify"] * (len(delays) + 1))
-            self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
+            failure = subprocess.CalledProcessError(1, ("cosign", action), stderr=diagnostic)
+            attempts = len(delays) + 1
+            results = [failure] * attempts
+            expected_actions = [action] * attempts
+            if action == "verify-attestation":
+                results.insert(0, subprocess.CompletedProcess(("cosign", "verify"), 0, stdout=b""))
+                expected_actions.insert(0, "verify")
+            with (self.subTest(action=action, reason=reason, retry_missing_bundle=retry_missing_bundle),
+                  patch.object(subprocess, "run", side_effect=results) as run,
+                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
+                with self.assertRaises(RuntimeError) as raised:
+                    images.verify_signatures(reference, retry_missing_bundle=retry_missing_bundle)
+                self.assertIn(reference, str(raised.exception))
+                self.assertIn(images.MAIN_PUBLISHER, str(raised.exception))
+                self.assertIn(reason, str(raised.exception))
+                self.assertEqual([call.args[0][1] for call in run.call_args_list], expected_actions)
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
 
     def test_publication_retries_push_blob_and_exact_digest_read_back_failures(self):
         commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64

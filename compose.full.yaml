@@ -571,6 +571,7 @@ services:
       WASALX_KEYCLOAK_SMTP_USER: ${WASALX_FULL_KEYCLOAK_SMTP_USER:-}
       WASALX_KEYCLOAK_SMTP_PASSWORD: ${WASALX_FULL_KEYCLOAK_SMTP_PASSWORD:-}
       WASALX_KEYCLOAK_PASSWORD_RESET_ENABLED: ${WASALX_KEYCLOAK_PASSWORD_RESET_ENABLED:-false}
+      WASALX_PORTAL_PUBLIC_ORIGIN: ${WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN:-${PORTAL_PUBLIC_ORIGIN:-http://127.0.0.1:3000}}
       HOME: /tmp/keycloak-bootstrap
     volumes:
       - ./infra/docker/full/keycloak/bootstrap-user.mjs:/bootstrap/bootstrap-user.mjs:ro

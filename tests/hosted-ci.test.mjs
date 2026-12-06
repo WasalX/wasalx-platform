@@ -5352,6 +5352,79 @@ test("unit runners fail before launching tests when a staged add-on input is mis
   assert.doesNotThrow(() => validateUnitAddonInputs(directory));
 });
 
+test("hosted unit coverage writes both reports to a new nested directory", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "hosted-unit-coverage-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const coverageDir = join(directory, "reports", "unit");
+  const [fixture] = shardFiles(unitFiles, 1, unitFiles.length);
+  const source = "app/coverage-fixture.mjs";
+  const files = [
+    ...unitAddonSources.map((file) => [file, "fixture"]),
+    ["zammad-addon.json", JSON.stringify({ packageVersion: "1.2.3" })],
+    ["build/zammad/wasalx-1.2.3.zpm", "fixture"],
+    [
+      "tests/helpers/operator-input-fixtures.mjs",
+      await read("tests/helpers/operator-input-fixtures.mjs"),
+    ],
+    [
+      "scripts/unit-coverage-reporter.mjs",
+      await read("scripts/unit-coverage-reporter.mjs"),
+    ],
+    [source, "export const covered = true;\n"],
+    [
+      fixture,
+      `import assert from "node:assert/strict";
+import test from "node:test";
+import { covered } from "${posix.relative(posix.dirname(fixture), source)}";
+test("covers a source module", () => assert.equal(covered, true));
+`,
+    ],
+  ];
+  await Promise.all(
+    files.map(async ([file, contents]) => {
+      await mkdir(join(directory, posix.dirname(file)), { recursive: true });
+      await writeFile(join(directory, file), contents);
+    }),
+  );
+  const env = {
+    ...process.env,
+    GITHUB_ACTIONS: "false",
+    GITHUB_EVENT_NAME: "schedule",
+    GITHUB_STEP_SUMMARY: "",
+    WASALX_UNIT_COVERAGE_DIR: coverageDir,
+  };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.NODE_V8_COVERAGE;
+  const options = {
+    cwd: directory,
+    env,
+    encoding: "utf8",
+    timeout: 10_000,
+    windowsHide: true,
+  };
+  execFileSync("git", ["init", "--quiet"], options);
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(repository, "scripts/hosted-ci.mjs"),
+      "unit",
+      "1",
+      String(unitFiles.length),
+    ],
+    options,
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(
+    await readFile(join(coverageDir, "unit-coverage.md"), "utf8"),
+    /Line coverage: 100\.00%/u,
+  );
+  assert.match(
+    await readFile(join(coverageDir, "lcov.info"), "utf8"),
+    /^SF:.*coverage-fixture\.mjs$/mu,
+  );
+});
+
 test("full unit shards cover the unit inventory, including the add-on fixture consumers", () => {
   const covered = [1, 2].flatMap(shard => shardFiles(unitFiles, shard, 2));
   assert.deepEqual(covered.sort(), [...new Set(unitFiles)].sort());

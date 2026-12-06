@@ -27,6 +27,12 @@ test("the full DEV Compose model meets the receiving sandbox rules", () => {
       .WASALX_KEYCLOAK_BOOTSTRAP_MODE,
     "preserve-existing",
   );
+  assert.equal(
+    environmentMap(result.model.services["keycloak-bootstrap"].environment)
+      .WASALX_PORTAL_PUBLIC_ORIGIN,
+    environmentMap(result.model.services.keycloak.environment)
+      .WASALX_PORTAL_PUBLIC_ORIGIN,
+  );
   assert.ok(result.model.services["dev-assets"]);
   const tunnel = result.model.services["dev-tunnel"];
   assert.equal(result.products["dev-tunnel"], "production-cloudflared");
@@ -244,8 +250,11 @@ test("published DEV preserves ordered environment entries when applying override
   ];
   const keycloakSmtpHost =
     "WASALX_KEYCLOAK_SMTP_HOST=${WASALX_FULL_KEYCLOAK_SMTP_HOST:-}";
+  const keycloakPortalOrigin =
+    "WASALX_PORTAL_PUBLIC_ORIGIN=${WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN:-${PORTAL_PUBLIC_ORIGIN:-http://127.0.0.1:3000}}";
   source.services["keycloak-bootstrap"].environment = [
     keycloakSmtpHost,
+    keycloakPortalOrigin,
     "WASALX_KEYCLOAK_BOOTSTRAP_MODE=reconcile",
   ];
   const { services } = JSON.parse(JSON.stringify(admitted(source))).model;
@@ -260,6 +269,7 @@ test("published DEV preserves ordered environment entries when applying override
   ]);
   assert.deepEqual(services["keycloak-bootstrap"].environment, [
     keycloakSmtpHost,
+    keycloakPortalOrigin,
     "WASALX_KEYCLOAK_BOOTSTRAP_MODE=preserve-existing",
     "KEYCLOAK_BASE_URL=${WASALX_DEV_KEYCLOAK_BOOTSTRAP_URL:?Required DEV setting}",
   ]);
@@ -742,39 +752,101 @@ const access = parseEnv(
   ].join("\n"),
 );
 
-test("DEV health rejects discovery from the wrong issuer before accepting the redirect", async () => {
+test("DEV health rejects discovery from the wrong issuer before checking login", async () => {
   await assert.rejects(
     verifySignIn(access, async () =>
       Response.json({ issuer: "https://other.example.test/realms/wasalx" }),
     ),
     /issuer does not match/u,
   );
-  const transaction = "a".repeat(43);
-  const expected = new URL(
-    access.WASALX_DEV_REVIEW_OIDC_AUTHORIZATION_ENDPOINT,
-  );
-  expected.search = new URLSearchParams({
-    client_id: "wasalx-portal",
+});
+
+const transaction = { state: "a".repeat(43), nonce: "b".repeat(43), code_challenge: "c".repeat(43) };
+const cookieValue = "synthetic-transaction-cookie";
+const loginRoutes = [
+  ["/auth/login", "OIDC", "wasalx-portal", "__Host-wasalx_oidc_"],
+  ["/platform/auth/login", "PLATFORM_OPERATOR_OIDC", "wasalx-platform-portal", "__Host-wasalx_platform_oidc_"],
+].map(([loginPath, setting, clientId, cookiePrefix]) => {
+  const target = new URL(access[`WASALX_DEV_REVIEW_${setting}_AUTHORIZATION_ENDPOINT`]);
+  target.search = new URLSearchParams({
+    client_id: clientId,
     response_type: "code",
-    redirect_uri: access.WASALX_DEV_REVIEW_OIDC_REDIRECT_URI,
+    redirect_uri: access[`WASALX_DEV_REVIEW_${setting}_REDIRECT_URI`],
     code_challenge_method: "S256",
-    code_challenge: transaction,
-    nonce: transaction,
-    state: transaction,
+    ...transaction,
   }).toString();
-  const evidence = await verifySignIn(access, async (url) =>
-    url.pathname.endsWith("openid-configuration")
-      ? Response.json({ issuer: access.WASALX_DEV_REVIEW_OIDC_ISSUER })
-      : new Response(null, {
-          status: 307,
-          headers: {
-            location: expected.href,
-            "set-cookie":
-              "__Host-wasalx_oidc_" +
-              transaction +
-              "=fixture; Secure; HttpOnly; Path=/; SameSite=Lax",
-          },
-        }),
-  );
-  assert.equal(evidence.pkce, "S256");
+  return { loginPath, target, cookiePrefix };
+});
+
+function signInProbe(rejectLogin) {
+  const authorizationRequests = [];
+  const responses = [];
+  async function request(url, options) {
+    if (url.pathname.endsWith("openid-configuration")) {
+      return Response.json({ issuer: access.WASALX_DEV_REVIEW_OIDC_ISSUER });
+    }
+    const login = loginRoutes.find(({ loginPath }) => loginPath === url.pathname);
+    if (login) {
+      const response = new Response("synthetic redirect", {
+        status: 307,
+        headers: {
+          location: login.target.href,
+          "set-cookie": `${login.cookiePrefix}${transaction.state}=${cookieValue}; Secure; HttpOnly; Path=/; SameSite=Lax`,
+        },
+      });
+      responses.push(response);
+      return response;
+    }
+    const authorization = loginRoutes.find(({ target }) => target.href === url.href);
+    assert.ok(authorization, "probe must follow the original authorization URL");
+    authorizationRequests.push(authorization.loginPath);
+    assert.equal(options.method, "GET");
+    assert.equal(options.redirect, "manual");
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.headers, undefined);
+    assert.ok(options.signal instanceof AbortSignal);
+    const response = authorization.loginPath === rejectLogin
+      ? new Response("Invalid parameter: redirect_uri", { status: 400 })
+      : new Response("synthetic Keycloak login page", { status: 200 });
+    responses.push(response);
+    return response;
+  }
+  return { request, authorizationRequests, responses };
+}
+
+test("DEV health requires Keycloak to accept both login redirects", async () => {
+  const probe = signInProbe();
+  const evidence = await verifySignIn(access, probe.request);
+  assert.deepEqual(probe.authorizationRequests.sort(), ["/auth/login", "/platform/auth/login"]);
+  assert.ok(probe.responses.every((response) => response.bodyUsed));
+  assert.deepEqual(evidence, {
+    portalOrigin: access.WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN,
+    identityOrigin: access.WASALX_DEV_REVIEW_IDENTITY_ORIGIN,
+    status: 307,
+    authorizationPath: loginRoutes[0].target.pathname,
+    callbackPath: "/auth/callback",
+    clientId: "wasalx-portal",
+    pkce: "S256",
+    secureTransactionCookie: true,
+    authenticatedSignInVerified: false,
+  });
+});
+
+test("DEV health fails when Keycloak rejects either redirect URI", async (t) => {
+  for (const { loginPath } of loginRoutes) {
+    await t.test(loginPath, async () => {
+      const probe = signInProbe(loginPath);
+      await assert.rejects(verifySignIn(access, probe.request), (error) => {
+        assert.match(error.message, /Keycloak did not return HTTP 200/u);
+        assert.ok(error.message.includes(loginPath));
+        assert.equal(error.actual, 400);
+        for (const value of [...Object.values(transaction), cookieValue, "redirect_uri"]) {
+          assert.ok(!error.message.includes(value), "probe error disclosed transaction data");
+        }
+        return true;
+      });
+      assert.deepEqual(probe.authorizationRequests.sort(), ["/auth/login", "/platform/auth/login"]);
+      assert.ok(probe.responses.every((response) => response.bodyUsed));
+    });
+  }
 });
