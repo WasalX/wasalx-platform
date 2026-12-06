@@ -71,6 +71,8 @@ export function unmatchedReviewItems(
   });
 }
 
+export type ReviewSummary = { open: number; attention: number };
+
 export function createLatestRequestFence() {
   let current = 0;
   return {
@@ -85,6 +87,69 @@ export function createLatestRequestFence() {
       return request === current;
     },
   };
+}
+
+export type LatestRequestFence = ReturnType<typeof createLatestRequestFence>;
+
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function parseReviewSummary(value: unknown): ReviewSummary | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const candidate = value as Record<string, unknown>;
+  if (!isNonNegativeSafeInteger(candidate.open) || !isNonNegativeSafeInteger(candidate.attention)) {
+    return null;
+  }
+  return { open: candidate.open + 0, attention: candidate.attention + 0 };
+}
+
+export type ReviewSummaryResponse = { ok: boolean; json(): Promise<unknown> };
+
+export type ReviewSummaryFetcher = (
+  input: string,
+  init?: { cache?: "no-store"; signal?: AbortSignal },
+) => Promise<ReviewSummaryResponse>;
+
+export async function readReviewSummaryResponse(
+  response: ReviewSummaryResponse,
+): Promise<ReviewSummary | null> {
+  if (!response.ok) return null;
+  try {
+    return parseReviewSummary(await response.json());
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshReviewSummary(options: {
+  fence: LatestRequestFence;
+  apply: (summary: ReviewSummary | null) => void;
+  fetcher?: ReviewSummaryFetcher;
+  signal?: AbortSignal;
+}): Promise<ReviewSummary | null | undefined> {
+  const {
+    fence,
+    apply,
+    fetcher = (input, init) => fetch(input, init),
+    signal,
+  } = options;
+  const request = fence.begin();
+  const isCurrent = () => !signal?.aborted && fence.isCurrent(request);
+  try {
+    const response = await fetcher("/api/reviews/summary", { cache: "no-store", signal });
+    const summary = await readReviewSummaryResponse(response);
+    if (!isCurrent()) return undefined;
+    apply(summary);
+    return summary;
+  } catch (problem) {
+    if ((problem instanceof DOMException || problem instanceof Error) && problem.name === "AbortError") {
+      return undefined;
+    }
+    if (!isCurrent()) return undefined;
+    apply(null);
+    return null;
+  }
 }
 
 export function confirmUnsavedNavigation(

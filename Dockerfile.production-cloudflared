@@ -4,7 +4,10 @@ ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ENV GOPROXY=https://proxy.golang.org,direct
 ENV GODEBUG=http2client=0
-ADD https://github.com/cloudflare/cloudflared.git#f11dea9cb7079e90a982c1a2d5548ab40847fdcf /src
+RUN apk add --no-cache curl tar
+COPY infra/docker/fetch-source-archive.sh /usr/local/bin/fetch-source-archive
+RUN sh /usr/local/bin/fetch-source-archive cloudflare/cloudflared f11dea9cb7079e90a982c1a2d5548ab40847fdcf \
+    5802775588be800e2c5e82f2f1bfe33ddee69d898bc50eec08f283d93bd792f5 /src
 WORKDIR /src
 RUN go get google.golang.org/grpc@v1.83.2 && \
     CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -mod=mod -trimpath \

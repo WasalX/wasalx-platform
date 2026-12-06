@@ -7,6 +7,18 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Resolve Zammad build inputs
+      id: build-inputs
+      shell: bash
+      run: |
+        node --input-type=module <<'NODE'
+        import { appendFileSync, readFileSync } from 'node:fs';
+        import { zammadBuildConfig, zammadBuildFingerprint } from './scripts/zammad-compat-image.mjs';
+
+        const config = zammadBuildConfig(readFileSync('compose.full.yaml', 'utf8'));
+        appendFileSync(process.env.GITHUB_OUTPUT, 'config=' + JSON.stringify(config) + '\n'
+          + 'digest=' + zammadBuildFingerprint(config) + '\n');
+        NODE
     - name: Restore Zammad image layers
       id: layers
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -16,11 +28,14 @@ runs:
         lookup-only: ${{ inputs.seed == 'true' }}
         path: ${{ runner.temp }}/zammad-build-cache
         key: >-
-          zammad-compat-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(
-          '.github/actions/zammad-compat-image/action.yml', '.dockerignore', 'compose.full.yaml',
-          'infra/docker/Dockerfile.zammad', 'infra/docker/full/zammad/**', 'scripts/*zammad*.mjs',
-          'public/fonts/**', 'tests/zammad-*.test.rb', 'zammad-addon.json') }}
-        restore-keys: zammad-compat-v1-${{ runner.os }}-${{ runner.arch }}-
+          zammad-compat-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.build-inputs.outputs.digest }}-${{ hashFiles(
+          '.dockerignore', 'infra/docker/fetch-source-archive.sh', fromJSON(steps.build-inputs.outputs.config).dockerfile,
+          'infra/docker/full/keycloak/apk-add-with-retry.sh',
+          'infra/docker/full/zammad/*.rb', 'infra/docker/full/zammad/*.sh', 'infra/docker/full/zammad/typecheck-upstream.json',
+          'infra/docker/full/zammad/unpack-zpm.mjs', 'scripts/build-zammad-package.mjs', 'scripts/prepare-zammad-typecheck.mjs',
+          'public/fonts/**',
+          'tests/zammad-database-entrypoint.test.rb', 'tests/zammad-redis-tls.test.rb', 'tests/zammad-mailbox-inflection.test.rb') }}
+        restore-keys: zammad-compat-v2-${{ runner.os }}-${{ runner.arch }}-
     - if: inputs.seed != 'true' || steps.layers.outputs.cache-hit != 'true'
       uses: ./.github/actions/ci-buildx
     - if: inputs.seed != 'true' || steps.layers.outputs.cache-hit != 'true'
@@ -32,23 +47,20 @@ runs:
       if: inputs.seed != 'true' || steps.layers.outputs.cache-hit != 'true'
       env:
         SEED: ${{ inputs.seed }}
+        BUILD_CONFIG: ${{ steps.build-inputs.outputs.config }}
       shell: bash
       run: |
         node --input-type=module <<'NODE'
         import assert from 'node:assert/strict';
         import { execFileSync } from 'node:child_process';
-        import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+        import { appendFileSync, existsSync } from 'node:fs';
         import { join } from 'node:path';
-        import { parse } from 'yaml';
 
-        const { services } = parse(readFileSync('compose.full.yaml', 'utf8'), { merge: true, logLevel: 'error' });
-        const { image, build } = services['zammad-railsserver'];
-        assert.match(image, /^[a-z0-9][a-z0-9._/:@-]{1,255}$/u);
-        assert.match(build.args.ZAMMAD_BASE_IMAGE, /@sha256:[a-f0-9]{64}$/u);
+        const { image, context, dockerfile, args: buildArgs } = JSON.parse(process.env.BUILD_CONFIG);
         const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
         assert.equal(commit, process.env.GITHUB_SHA);
         const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
-        const args = { ...build.args, COMMIT_SHA: commit, WASALX_CANDIDATE_TREE: tree };
+        const args = { ...buildArgs, COMMIT_SHA: commit, WASALX_CANDIDATE_TREE: tree };
         const cache = join(process.env.RUNNER_TEMP, 'zammad-build-cache');
         const seed = process.env.SEED === 'true';
         if (seed) {
@@ -62,8 +74,8 @@ runs:
         if (!seed && existsSync(join(cache, 'index.json'))) {
           output.push('--cache-from', 'type=local,src=' + cache);
         }
-        execFileSync('docker', ['buildx', 'build', '--file', build.dockerfile, '--tag', image, ...output,
-          ...Object.entries(args).flatMap(([key, value]) => ['--build-arg', key + '=' + value]), build.context],
+        execFileSync('docker', ['buildx', 'build', '--file', dockerfile, '--tag', image, ...output,
+          ...Object.entries(args).flatMap(([key, value]) => ['--build-arg', key + '=' + value]), context],
           { stdio: 'inherit' });
         if (!seed) appendFileSync(process.env.GITHUB_ENV, 'WASALX_ZAMMAD_TEST_IMAGE=' + image + '\n');
         NODE

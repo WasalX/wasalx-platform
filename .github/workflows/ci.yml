@@ -33,7 +33,7 @@ env:
 
 jobs:
   changes:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event.schedule == '43 */6 * * *'
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-changes-{0}', github.run_id) }}
       queue: max
@@ -64,6 +64,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
           persist-credentials: false
       - id: selector-base
+        if: github.event_name != 'schedule'
         env:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
         run: |
@@ -185,6 +186,7 @@ jobs:
           needed=true
           if [[ -n "$BASE" ]] && git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
             compose.yaml compose.full.yaml .dockerignore infra/docker/Dockerfile.zammad infra/docker/full/zammad/ \
+            infra/docker/fetch-source-archive.sh infra/docker/full/keycloak/apk-add-with-retry.sh \
             public/fonts/ \
             zammad-addon.json zammad-package/ build/zammad/ release/installer-images.json \
             ':(glob)scripts/*zammad*' ':(glob)scripts/contracts/*mailbox*' scripts/contracts/meta-simulation-server.mjs \
@@ -256,6 +258,7 @@ jobs:
         if: steps.selection.outputs.full == 'true'
         run: node --test scripts/ci-selection.test.mjs
       - name: Require additive service migrations
+        if: github.event_name != 'schedule'
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
         run: |
@@ -267,11 +270,13 @@ jobs:
             exit 1
           fi
       - name: Require contiguous service migration numbers
+        if: github.event_name != 'schedule'
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ steps.selector-base.outputs.sha }}
         run: node .github/check-migration-numbers.mjs "$EVENT" "$BASE"
       - name: Verify active installer object-storage mirrors
+        if: github.event_name != 'schedule'
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
           DOCKER_CONFIG: ${{ runner.temp }}/public-mirror-docker
@@ -286,7 +291,7 @@ jobs:
           fi
 
   workflow-lint:
-    if: github.event_name != 'push' && (github.event_name != 'schedule' || github.event.schedule == '43 23 * * *') && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
+    if: github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-3' || format('non-pr-workflow-lint-{0}', github.run_id) }}
       queue: max
@@ -373,7 +378,7 @@ jobs:
   storybook:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'schedule' || github.event.schedule == '43 23 * * *') && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) && (github.event_name != 'pull_request' ||
       needs.changes.result != 'success' || needs.changes.outputs.storybook != 'false') }}
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-6' || format('non-pr-storybook-{0}', github.run_id) }}
@@ -437,7 +442,7 @@ jobs:
 
   dev-install-dryrun:
     needs: [changes, infra-validate]
-    if: ${{ !cancelled() && (github.event.schedule == '43 23 * * *' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.dev-install != 'false')) }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.dev-install != 'false')) }}
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-8' || format('non-pr-dev-install-dryrun-{0}', github.run_id) }}
       queue: max
@@ -560,7 +565,7 @@ jobs:
 
   checks:
     needs: changes
-    if: ${{ !cancelled() && (github.event.schedule == '43 23 * * *' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.checks != 'false')) }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.checks != 'false')) }}
     name: ${{ matrix.name }}
     concurrency:
       group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-app-{0}', fromJSON('[0,4,2,5,1]')[strategy.job-index]) || format('non-pr-core-checks-{0}-{1}', github.run_id, strategy.job-index) }}
@@ -571,7 +576,7 @@ jobs:
     timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 5 }}
+      max-parallel: ${{ github.event_name == 'pull_request' && 2 || github.event_name == 'schedule' && 2 || 5 }}
       matrix:
         include:
           - {name: Lint, mode: lint}
@@ -582,7 +587,7 @@ jobs:
     steps: &check-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && matrix.mode == 'unit' && '2' || matrix.mode == 'lint' && (github.event_name == 'pull_request' && '2' || '0') || '1' }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && matrix.mode == 'unit' && '2' || matrix.mode == 'lint' && (github.event_name == 'merge_group' && '0' || '2') || '1' }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -901,7 +906,7 @@ jobs:
   integration:
     needs: changes
     if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) || github.event.schedule == '43 23 * * *' ||
+      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
       (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.integration != 'false'))) }}
     name: PostgreSQL ${{ matrix.shard }}/4
     concurrency:
@@ -914,7 +919,7 @@ jobs:
       packages: read
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 4 }}
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || github.event_name == 'schedule' && 1 || 4 }}
       matrix:
         shard: [1, 2, 3, 4]
     services:
@@ -976,7 +981,7 @@ jobs:
   portal-browser-build:
     needs: [changes, dependency-review]
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'schedule' || github.event.schedule == '43 23 * * *') && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) && (github.event_name != 'pull_request' ||
       needs.changes.result != 'success' || needs.changes.outputs.integration != 'false' ||
       needs.changes.outputs.application-e2e != 'false') }}
     concurrency:
@@ -1015,7 +1020,7 @@ jobs:
     timeout-minutes: 6
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || github.event_name == 'schedule' && 1 || 2 }}
       matrix:
         suite: [tenant, platform]
     steps:
@@ -1097,7 +1102,7 @@ jobs:
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: 12
+      max-parallel: ${{ github.event_name == 'schedule' && 2 || 12 }}
       matrix:
         suite:
           # Playwright assigns whole test groups using these relative shard sizes.
@@ -1237,7 +1242,7 @@ jobs:
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || github.event_name == 'schedule' && 1 || 2 }}
       matrix:
         locale: [en, ar]
     steps:
@@ -1287,7 +1292,7 @@ jobs:
   keycloak-identity:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'schedule' || github.event.schedule == '43 23 * * *') && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) && (github.event_name != 'pull_request' ||
       needs.changes.result != 'success' || needs.changes.outputs.keycloak-identity != 'false') }}
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-7' || format('non-pr-keycloak-identity-{0}', github.run_id) }}
@@ -1349,7 +1354,7 @@ jobs:
   infra-validate:
     needs: changes
     if: >-
-      ${{ !cancelled() && (github.event.schedule == '43 23 * * *' ||
+      ${{ !cancelled() && (github.event_name == 'schedule' ||
       ((github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
       (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}
     concurrency:
@@ -1376,13 +1381,13 @@ jobs:
 
   images:
     needs: [changes]
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.outputs.images == 'true' }}
+    if: ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule') && needs.changes.outputs.images == 'true' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: &image-timeout ${{ matrix.image == 'zammad' && 9 || 7 }}
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: ${{ github.event_name == 'schedule' && 2 || 8 }}
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     permissions: {contents: read, packages: read}
     steps: &image-steps
@@ -1507,7 +1512,7 @@ jobs:
   installer-portal:
     name: Build portal with the installer
     needs: changes
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.outputs.installer-portal == 'true' }}
+    if: ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule') && needs.changes.outputs.installer-portal == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: &installer-portal-timeout 5
     steps: &installer-portal-steps
@@ -1563,12 +1568,23 @@ jobs:
   zammad-compatibility:
     needs: changes
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && github.event_name != 'push' && github.event.schedule != '43 23 * * *' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) && (github.event_name != 'pull_request' ||
       needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}
     permissions: {contents: read, packages: read}
     uses: ./.github/workflows/zammad-compatibility.yml
     with:
       pr-slots: ${{ needs.changes.outputs.zammad-slots || '{"browser":0,"native":1,"source":2}' }}
+
+  clamav-runtime:
+    if: &tier3-schedule ${{ github.event.schedule == '43 */6 * * *' }}
+    uses: ./.github/workflows/clamav-runtime.yml
+
+  codeql:
+    if: *tier3-schedule
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
 
   test-coverage:
     if: >-
@@ -1627,8 +1643,8 @@ jobs:
           retention-days: 7
 
   ci-gate:
-    if: always() && (github.event_name != 'schedule' || github.event.schedule == '43 23 * * *') && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
-    needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, pr-images-second, installer-portal, pr-installer-portal, integration, portal-browser-build, portal-integration, application-e2e, pr-application-e2e, pr-application-tail, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility, publish]
+    if: always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
+    needs: [changes, workflow-lint, storybook, privacy, dependency-review, checks, full-unit, images, pr-images, pr-images-second, installer-portal, pr-installer-portal, integration, portal-browser-build, portal-integration, application-e2e, pr-application-e2e, pr-application-tail, platform-operator-e2e, keycloak-identity, integration-coverage, infra-validate, dev-install-dryrun, zammad-compatibility, clamav-runtime, codeql, publish]
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-ci-gate-{0}', github.run_id) }}
       queue: max
@@ -1641,6 +1657,7 @@ jobs:
       - name: Require checks and the applicable image lane
         env:
           EVENT: ${{ github.event_name }}
+          TIER3: *tier3-schedule
           PUBLICATION_EXPECTED: ${{ github.repository == 'WasalX/wasalx-platform' }}
           PUBLICATION: ${{ needs.publish.result }}
           REQUIRED_JOBS: ${{ toJSON(needs) }}
@@ -1683,6 +1700,20 @@ jobs:
               true:success|false:skipped) exit 0 ;;
               *) echo "::error::Main image publication result: expected=$PUBLICATION_EXPECTED result=$PUBLICATION"; exit 1 ;;
             esac
+          fi
+          if [[ "$EVENT" == schedule && "$TIER3" == true ]]; then
+            jq -er '
+              ["dependency-review", "full-unit", "pr-images", "pr-images-second", "pr-installer-portal",
+               "pr-application-e2e", "pr-application-tail", "privacy", "publish"] as $other_events
+              | if has("changes") then . else error("Missing scheduled selection result") end
+              | to_entries
+              | map(.key as $job
+                | (if $other_events | index($job) then "skipped" else "success" end) as $expected
+                | select(.value.result != $expected)
+                | "\($job): expected \($expected), got \(.value.result)")
+              | if length == 0 then "Scheduled Tier 3 checks passed." else error(join("\n")) end
+            ' <<< "$REQUIRED_JOBS" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           jq -e 'has("changes") and all(to_entries[]; .value.result == "success" or .value.result == "skipped" or (.key == "dependency-review" and .value.result == "cancelled"))' <<< "$REQUIRED_JOBS" >/dev/null
           test "$WORKFLOW_LINT" = success || exit 1

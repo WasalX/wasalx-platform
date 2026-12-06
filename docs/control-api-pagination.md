@@ -59,6 +59,13 @@ priority if it is resolved between requests. Review states remain live, so
 consumers can use review IDs to reconcile an item that moves to the resolved
 section. Clients can restart from the first page to refresh the ordering.
 
+`GET /v1/reviews/summary` (and `GET /api/reviews/summary` in the portal)
+returns `{ open, attention }` from a single tenant-scoped SQL aggregate under
+row-level security. `open` counts every open review in the workspace, and
+`attention` counts open reviews whose own delivery is not already in a failed
+or unknown state. Overview attention totals and the Operator review badge use
+this aggregate instead of counting the first page of `/v1/reviews`.
+
 `GET /platform/v1/operations/tenants/:tenantId/meta/account-transitions`
 returns up to 50 currency-transition plans, newest first and then by plan ID,
 with `nextCursor` in the JSON body when more exist. Pass it as `cursor` on the

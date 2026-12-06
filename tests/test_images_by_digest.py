@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import runpy
 import shlex
+import stat
 import sys
 import tarfile
 import tempfile
@@ -22,6 +23,7 @@ import unittest
 from unittest.mock import patch
 import urllib.error
 from urllib.parse import parse_qs, urlsplit
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "scripts/release"
@@ -98,6 +100,20 @@ def write_alias_manifest(path, manifest, *, attempt="2", **binding):
     path.write_bytes(raw)
     images.write(path.with_name("images-manifest-attempt.json"),
                  {"runId": "123", "runAttempt": attempt, "manifestSha256": images.sha256(raw), **binding})
+
+
+def receipt_zip(member, contents=b"{}", *, mode=0, compression=zipfile.ZIP_STORED):
+    output = io.BytesIO()
+    info = zipfile.ZipInfo(member)
+    info.external_attr = mode << 16
+    with zipfile.ZipFile(output, "w") as bundle:
+        bundle.writestr(info, contents, compress_type=compression)
+    return output.getvalue()
+
+
+def receipt_metadata(image, artifact_id, payload):
+    return {"name": f"image-published-{image}", "id": artifact_id, "expired": False,
+            "digest": images.sha256(payload), "size_in_bytes": len(payload)}
 
 
 class ImagePublicationTests(unittest.TestCase):
@@ -812,6 +828,195 @@ set -- 'example=1.2.3'
                         images.zammad_public_contract()
                     self.assertIsNone(images._zammad_public_contract)
 
+    def test_receipt_download_reads_exact_run_and_exposes_only_the_verified_set(self):
+        api = f"repos/{images.REPOSITORY}/actions"
+        list_command = ["gh", "api", "--paginate", "--slurp", f"{api}/runs/123/artifacts?per_page=100"]
+        names = ["portal", "control-api"]
+        files = {f"{name}.json": json.dumps({"image": name}).encode() for name in names}
+
+        expected_archives = [
+            receipt_zip("portal.json", files["portal.json"]),
+            receipt_zip("control-api.json", files["control-api.json"],
+                        mode=stat.S_IFREG | 0o644, compression=zipfile.ZIP_DEFLATED),
+        ]
+        expected_metadata = [
+            receipt_metadata(name, artifact_id, payload)
+            for artifact_id, (name, payload) in enumerate(zip(names, expected_archives), start=1)
+        ]
+        oversized = b"x" * (images.RECEIPT_MAX_BYTES + 1)
+        special_modes = {"symlink": stat.S_IFLNK, "fifo": stat.S_IFIFO,
+                         "device": stat.S_IFCHR, "directory": stat.S_IFDIR}
+        for failure, message in [
+            (None, None),
+            ("missing", "Expected exactly one receipt per catalog image"),
+            ("duplicate", "Expected exactly one receipt per catalog image"),
+            ("expired", "Unavailable or invalid metadata"),
+            ("metadata-size", "Invalid archive size metadata"),
+            ("archive-size", "Archive too large"),
+            ("digest", "Archive digest mismatch"),
+            ("member", "Unexpected archive members"),
+            ("member-size", "Decompressed member too large"),
+            ("compression", "Unsupported archive compression"),
+            *((kind, "Non-regular archive member") for kind in special_modes),
+            ("transport", "Download failed for receipt image-published-control-api"),
+        ]:
+            metadata = copy.deepcopy(expected_metadata)
+            archives = expected_archives.copy()
+            if failure == "missing":
+                metadata.pop()
+            elif failure == "duplicate":
+                metadata.append(metadata[0])
+            elif failure == "expired":
+                metadata[1]["expired"] = True
+            elif failure == "metadata-size":
+                metadata[1]["size_in_bytes"] = len(oversized)
+            elif failure == "archive-size":
+                archives[1] = oversized
+            elif failure == "digest":
+                metadata[1]["digest"] = images.sha256(b"other archive")
+            elif failure == "member":
+                archives[1] = receipt_zip("wrong.json")
+            elif failure == "member-size":
+                archives[1] = receipt_zip("control-api.json", oversized, compression=zipfile.ZIP_DEFLATED)
+            elif failure == "compression":
+                archives[1] = receipt_zip("control-api.json", compression=zipfile.ZIP_BZIP2)
+            elif failure in special_modes:
+                archives[1] = receipt_zip("control-api.json", mode=special_modes[failure] | 0o644)
+            elif failure == "transport":
+                archives[1] = subprocess.CalledProcessError(1, "gh")
+            if isinstance(archives[1], bytes) and archives[1] != expected_archives[1]:
+                metadata[1]["digest"] = images.sha256(archives[1])
+
+            pages = [{"artifacts": [{"name": "unrelated"}, *metadata[:1]]}, {"artifacts": metadata[1:]}]
+            responses = [json.dumps(pages).encode(), *archives]
+            with (self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory,
+                  patch.object(images, "catalog", return_value=[{"image": name} for name in names]),
+                  patch.object(images, "monotonic", return_value=0),
+                  patch.object(images, "sleep") as sleep,
+                  patch.object(images.subprocess, "check_output", side_effect=responses) as gh,
+                  redirect_stdout(io.StringIO())):
+                records = Path(directory) / "records"
+                if message:
+                    with self.assertRaisesRegex(ValueError, message):
+                        images.download_published_receipts(records, "123")
+                    self.assertFalse(records.exists())
+                else:
+                    images.download_published_receipts(records, "123")
+                    self.assertEqual({path.name: path.read_bytes() for path in records.iterdir()}, files)
+                sleep.assert_not_called()
+                self.assertEqual(gh.call_args_list[0], mock.call(list_command, stderr=subprocess.PIPE, timeout=10))
+                expected_ids = {
+                    "missing": [],
+                    "duplicate": [],
+                    "expired": [1],
+                    "metadata-size": [1],
+                }.get(failure, [1, 2])
+                self.assertEqual(gh.call_args_list[1:], [
+                    mock.call(["gh", "api", f"{api}/artifacts/{artifact_id}/zip"],
+                              stderr=subprocess.PIPE, timeout=10)
+                    for artifact_id in expected_ids
+                ])
+
+    def test_receipt_download_retries_transient_list_and_zip_failures_without_logging_redirects(self):
+        archive = receipt_zip("portal.json")
+        pages = json.dumps([{"artifacts": [receipt_metadata("portal", 1, archive)]}]).encode()
+        redirect = b"https://storage.example.test/receipt.zip?sig=fictional-redirect"
+
+        def http_failure(status):
+            return subprocess.CalledProcessError(
+                1, "gh", output=redirect, stderr=b"gh: " + redirect + f" (HTTP {status})".encode()
+            )
+
+        list_timeout = subprocess.TimeoutExpired("gh", 10, output=redirect, stderr=redirect)
+        network_failure = subprocess.CalledProcessError(
+            1, "gh", stderr=b'Get "' + redirect + b'": unexpected EOF'
+        )
+        for result, responses, delays, request_kinds, error_message in [
+            ("recovered", [list_timeout, pages, http_failure(503), network_failure, archive],
+             [0.5, 0.5, 1], ["list", "list", "zip", "zip", "zip"], None),
+            ("zip-exhausted", [pages, http_failure(429), network_failure, http_failure(502)],
+             [0.5, 1], ["list", "zip", "zip", "zip"], "after 3 attempt.*HTTP 502"),
+            ("list-exhausted", [http_failure(503), list_timeout, http_failure(429)],
+             [0.5, 1], ["list", "list", "list"], "artifact list.*after 3 attempt"),
+            ("terminal", [pages, http_failure(403)], [], ["list", "zip"], "after 1 attempt.*HTTP 403"),
+        ]:
+            with (self.subTest(result=result), tempfile.TemporaryDirectory() as directory,
+                  patch.object(images, "catalog", return_value=[{"image": "portal"}]),
+                  patch.object(images, "monotonic", return_value=0),
+                  patch.object(images, "sleep") as sleep,
+                  patch.object(images.subprocess, "check_output", side_effect=responses) as gh,
+                  redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr):
+                records = Path(directory) / "records"
+                error_text = ""
+                if error_message:
+                    with self.assertRaisesRegex(ValueError, error_message) as failure:
+                        images.download_published_receipts(records, "123")
+                    error_text = "".join(traceback.format_exception(failure.exception))
+                    self.assertFalse(records.exists())
+                else:
+                    images.download_published_receipts(records, "123")
+                    self.assertEqual((records / "portal.json").read_bytes(), b"{}")
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
+                self.assertEqual(
+                    ["list" if "/runs/" in call.args[0][-1] else "zip" for call in gh.call_args_list],
+                    request_kinds,
+                )
+                self.assertTrue(all(call.kwargs["stderr"] == subprocess.PIPE for call in gh.call_args_list))
+                self.assertNotIn(redirect.decode(), stdout.getvalue() + stderr.getvalue() + error_text)
+
+    def test_receipt_download_shares_deadline_across_list_and_archives(self):
+        names = ["portal", "control-api"]
+        archives = [receipt_zip(f"{name}.json") for name in names]
+        pages = json.dumps([{"artifacts": [
+            receipt_metadata(name, artifact_id, archive)
+            for artifact_id, (name, archive) in enumerate(zip(names, archives), start=1)
+        ]}]).encode()
+        for remaining_after_failure in (0, 0.25):
+            elapsed = 0
+            responses = iter([(3, pages), (8, archives[0])])
+
+            def request(command, *, stderr, timeout):
+                nonlocal elapsed
+                response = next(responses, None)
+                if response is None:
+                    elapsed += timeout - remaining_after_failure
+                    raise subprocess.TimeoutExpired(command, timeout)
+                duration, output = response
+                elapsed += duration
+                return output
+
+            with (self.subTest(remaining_after_failure=remaining_after_failure),
+                  tempfile.TemporaryDirectory() as directory,
+                  patch.object(images, "catalog", return_value=[{"image": name} for name in names]),
+                  patch.object(images, "RECEIPT_DOWNLOAD_SECONDS", 12),
+                  patch.object(images, "monotonic", side_effect=lambda: elapsed),
+                  patch.object(images, "sleep") as sleep,
+                  patch.object(images.subprocess, "check_output", side_effect=request) as gh):
+                records = Path(directory) / "records"
+                with self.assertRaisesRegex(ValueError, "deadline exhausted.*image-published-control-api"):
+                    images.download_published_receipts(records, "123")
+                self.assertEqual([call.kwargs["timeout"] for call in gh.call_args_list], [10, 9, 1])
+                sleep.assert_not_called()
+                self.assertFalse(records.exists())
+
+    def test_receipt_download_bounds_the_member_read_independently_of_declared_size(self):
+        archive = receipt_zip("portal.json")
+        pages = json.dumps([{"artifacts": [receipt_metadata("portal", 1, archive)]}]).encode()
+        limit = images.RECEIPT_MAX_BYTES
+        stream = mock.MagicMock()
+        stream.__enter__.return_value = stream
+        stream.read.return_value = b"x" * (limit + 1)
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(images, "catalog", return_value=[{"image": "portal"}]),
+              patch.object(images, "monotonic", return_value=0),
+              patch.object(images.subprocess, "check_output", side_effect=[pages, archive]),
+              patch.object(zipfile.ZipFile, "open", return_value=stream)):
+            records = Path(directory) / "records"
+            with self.assertRaisesRegex(ValueError, "Decompressed member too large"):
+                images.download_published_receipts(records, "123")
+            stream.read.assert_called_once_with(limit + 1)
+            self.assertFalse(records.exists())
+
     def test_manifest_requires_complete_verified_uniform_source_receipts(self):
         records = [{"image": r["image"], "commit": "a" * 40, "tree": "b" * 40,
                     "digest": "sha256:" + "1" * 64, "configDigest": "sha256:" + "2" * 64,
@@ -840,7 +1045,7 @@ set -- 'example=1.2.3'
             with self.subTest(key=key), self.assertRaises(ValueError):
                 images.assemble(bad)
 
-    def test_dockerfiles_do_not_fetch_github_generated_archives(self):
+    def test_dockerfiles_require_verified_github_source_archives(self):
         tracked = subprocess.check_output(
             ["git", "ls-files", "-z", "--", ":(glob)**/Dockerfile*"],
             cwd=ROOT, timeout=10,
@@ -855,15 +1060,82 @@ set -- 'example=1.2.3'
             with self.subTest(dockerfile=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
                 self.assertIsNone(generated_archive.search(source),
-                                  "Use a commit-pinned Git source or a checksum-pinned release asset")
+                                  "Route generated archives through the bounded, verified downloader")
+                self.assertNotRegex(source, r"(?im)^\s*ADD\s+[^\n]*https://[^\s]+\.git(?:#|\s)")
+                for line in images.instructions(source):
+                    if line.startswith("RUN sh /usr/local/bin/fetch-source-archive"):
+                        self.assertRegex(" ".join(line.split()),
+                                         r"^RUN sh /usr/local/bin/fetch-source-archive "
+                                         r"[\w.-]+/[\w.-]+ [a-f0-9]{40} [a-f0-9]{64} /\S+(?: \S+)?$")
+                        self.assertIn("COPY infra/docker/fetch-source-archive.sh ", source)
+
+    def test_source_archive_download_verifies_before_extraction_without_retry(self):
+        revision = "a" * 40
+        repo_root = f"repo-{revision}"
+        source_tar = io.BytesIO()
+        with tarfile.open(fileobj=source_tar, mode="w") as archive:
+            subtree = tarfile.TarInfo(f"{repo_root}/frontend")
+            subtree.type = tarfile.DIRTYPE
+            archive.addfile(subtree)
+            contents = b"synthetic source\n"
+            entry = tarfile.TarInfo(f"{subtree.name}/fixture")
+            entry.size = len(contents)
+            archive.addfile(entry, io.BytesIO(contents))
+        raw = source_tar.getvalue()
+        expected = images.sha256(raw).removeprefix("sha256:")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload = root / "source.tar.gz"
+            payload.write_bytes(gzip.compress(raw, mtime=0))
+            trace = root / "curl-args"
+            curl = root / "curl"
+            curl.write_text(
+                '''#!/bin/sh
+printf '%s\n' "$@" >> "$TRACE"
+while [ "$1" != --output ]; do shift; done
+cp "$PAYLOAD" "$2"
+exit "$FETCH_STATUS"
+''',
+                encoding="utf-8",
+                newline="\n",
+            )
+            curl.chmod(0o755)
+            for label, digest, fetch_status, failure in [
+                ("ok", expected, "0", None),
+                ("mismatch", "0" * 64, "0", "SHA-256 mismatch"),
+                ("timeout", expected, "28", "120s deadline"),
+            ]:
+                with self.subTest(result=label):
+                    dest = root / label
+                    trace.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["sh", str(ROOT / "infra/docker/fetch-source-archive.sh"),
+                         "owner/repo", revision, digest, str(dest), "frontend"],
+                        capture_output=True, text=True, timeout=10,
+                        env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+                             "TRACE": str(trace), "PAYLOAD": str(payload), "FETCH_STATUS": fetch_status},
+                    )
+                    args = trace.read_text().splitlines()
+                    self.assertEqual(args.count("--max-time"), 1)
+                    self.assertEqual(args[args.index("--max-time") + 1], "120")
+                    self.assertEqual(args[args.index("--retry") + 1], "0")
+                    if failure:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(failure, result.stderr)
+                        self.assertIn(args[-1], result.stderr)
+                        self.assertIn(revision, result.stderr)
+                        self.assertFalse(dest.exists())
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual((dest / "fixture").read_bytes(), contents)
 
     def test_production_observability_source_versions_match_compose(self):
         services = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())["services"]
         # Offline CI checks against the peeled upstream tag commits recorded at update time.
         sources = (
-            ("otel", "otel-collector", "open-telemetry/opentelemetry-collector", ":cmd/builder",
+            ("otel", "otel-collector", "open-telemetry/opentelemetry-collector", "/src/collector-builder cmd/builder",
              {"0.166.0": "4b5ae43f8998fedf783b52917ff0ffb7cad1ed48"}),
-            ("alertmanager", "alertmanager", "prometheus/alertmanager", "",
+            ("alertmanager", "alertmanager", "prometheus/alertmanager", "/src",
              {"0.35.1": "cc2a702d3833dcdb115465827b2820cdef8a0a38"}),
         )
         for image, service, repository, subdir, tag_commits in sources:
@@ -873,8 +1145,13 @@ set -- 'example=1.2.3'
                 dockerfile = (ROOT / f"Dockerfile.production-{image}").read_text(encoding="utf-8")
                 self.assertIn(version, tag_commits, f"Record the peeled commit for {repository} v{version}")
                 commit = tag_commits[version]
-                git_adds = re.findall(r"(?m)^ADD\s+(https://\S+\.git#\S+)\s+\S+$", dockerfile)
-                self.assertEqual(git_adds, [f"https://github.com/{repository}.git#{commit}{subdir}"])
+                archives = [
+                    " ".join(line.split()) for line in images.instructions(dockerfile)
+                    if line.startswith("RUN sh /usr/local/bin/fetch-source-archive ")
+                ]
+                self.assertEqual(len(archives), 1)
+                self.assertRegex(archives[0],
+                                 rf" {re.escape(repository)} {commit} [a-f0-9]{{64}} {re.escape(subdir)}$")
                 if image == "otel":
                     self.assertIn(f"\n  version: {version}\n", dockerfile)
                     self.assertIn(f"\n  otelcol_version: {version}\n", dockerfile)
@@ -2342,7 +2619,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         grants = {
             "queue": ["actions: read"],
             "publish": ["contents: read", "packages: write", "id-token: write"],
-            "manifest": ["contents: read", "id-token: write", "attestations: write"],
+            "manifest": ["actions: read", "contents: read", "id-token: write", "attestations: write"],
             "aliases": ["actions: read", "contents: read", "packages: write"],
         }
         self.assertEqual(bodies.keys(), grants.keys())
