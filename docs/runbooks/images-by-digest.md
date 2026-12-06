@@ -64,7 +64,11 @@ publisher reports the digest reference and expected signer and records no
 successful publication receipt. Signer, issuer, provenance, authorization,
 digest and unclassified failures stop immediately. Release tool and
 infrastructure downloads use curl's standard transient retry set with a time
-budget. Verification failures stop before the downloaded bytes are used.
+budget. Image source archives use a full upstream commit, a single download
+attempt with a 120-second total deadline, and a SHA-256 check of the
+uncompressed tar before extraction. Zammad also checks the restored files
+against its existing fixture manifest. Verification failures stop before
+the downloaded bytes are used.
 
 Each package is `ghcr.io/wasalx/<image>`, tagged with the full public commit SHA.
 Each main commit publishes independently. The [main image aliases workflow](../../.github/workflows/main-image-aliases.yml)

@@ -3,7 +3,10 @@ FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6
 ENV GOPROXY=https://proxy.golang.org,direct
 ENV GODEBUG=http2client=0
 WORKDIR /src
-ADD https://github.com/open-telemetry/opentelemetry-collector.git#4b5ae43f8998fedf783b52917ff0ffb7cad1ed48:cmd/builder /src/collector-builder
+RUN apk add --no-cache curl tar
+COPY infra/docker/fetch-source-archive.sh /usr/local/bin/fetch-source-archive
+RUN sh /usr/local/bin/fetch-source-archive open-telemetry/opentelemetry-collector 4b5ae43f8998fedf783b52917ff0ffb7cad1ed48 \
+    b35591ee64a781154d4ee073f56ad1b90bb20d85b736e6805ea7ae6efbe8b6a6 /src/collector-builder cmd/builder
 RUN cat > builder.yaml <<'EOF'
 dist:
   name: otelcol-wasalx

@@ -296,6 +296,7 @@
       "scripts/validate-*.rb",
       "scripts/validate-infra.sh",
       "scripts/verify-braces-patch.mjs",
+      "scripts/zammad-compat-image.mjs",
       "security/**",
       "stylelint.config.*",
       "tests/app-first-load-js-budget.json",
