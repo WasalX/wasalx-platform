@@ -1,9 +1,6 @@
 name: CodeQL
 
 on:
-  pull_request:
-    branches: [main]
-  merge_group:
   push:
     branches: [main]
   workflow_call:
@@ -11,14 +8,11 @@ on:
 permissions: {}
 
 concurrency:
-  group: wasalx-run-codeql-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: wasalx-run-codeql-run-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   analyze:
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-codeql-{0}', contains(fromJSON('["actions","javascript-typescript","ruby"]'), matrix.language) && 'a' || 'b') || format('non-pr-codeql-{0}-{1}', github.run_id, strategy.job-index) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions:
@@ -26,7 +20,7 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || github.event_name == 'schedule' && 1 || 5 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 1 || 5 }}
       matrix:
         language: [actions, java-kotlin, javascript-typescript, python, ruby]
     steps:
