@@ -180,10 +180,13 @@ class ImagePublicationTests(unittest.TestCase):
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
         bash = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "bash"
         helpers = '''\
-python3() { "$TEST_PYTHON" -B "$@"; }
+python3() {
+    [[ "$*" == "scripts/release/images-by-digest.py matrix --ci" ]] || return 1
+    "$TEST_PYTHON" -B "$@"
+}
 jq() { "$TEST_PYTHON" -c 'import json, sys; print(json.dumps(bool(json.load(sys.stdin)["include"])))'; }
 '''
-        for event, base in [("merge_group", "HEAD"), ("schedule", "")]:
+        for event, base in [("merge_group", "HEAD"), ("schedule", ""), ("workflow_dispatch", "")]:
             with self.subTest(event=event), tempfile.TemporaryDirectory() as directory:
                 output = Path(directory) / "output"
                 # Comparing HEAD with itself would give the selector an empty diff.
@@ -196,6 +199,8 @@ jq() { "$TEST_PYTHON" -c 'import json, sys; print(json.dumps(bool(json.load(sys.
                 values = dict(line.split("=", 1) for line in output.read_text().splitlines())
                 self.assertEqual(values["images"], "true")
                 selected = json.loads(values["matrix"])["include"]
+                self.assertEqual(len(selected), 22)
+                self.assertIn("production-secret-sidecar", [row["image"] for row in selected])
                 self.assertEqual([row["dockerfile"] for row in selected],
                                  [row["dockerfile"] for row in images.catalog()] + ["Dockerfile.production-secret-sidecar"])
 
