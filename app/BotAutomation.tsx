@@ -3789,7 +3789,7 @@ function BotNodeEditor({
               {node.bodyParameters.map((parameter, index) => (
                 <div key={index}>
                   <label htmlFor={`${id}-template-parameter-${index}`}>
-                    {t("bot.node.templateParameter", { number: String(index + 1) })}
+                    {t("bot.node.templateParameter", { number: formatNumber(index + 1, locale) })}
                     <input id={`${id}-template-parameter-${index}`} required maxLength={1024} dir="auto" value={parameter} onChange={(event) => replace({ ...node, bodyParameters: node.bodyParameters.map((value, itemIndex) => itemIndex === index ? event.target.value : value) })} />
                   </label>
                   <button type="button" className="button secondary small" onClick={() => replace({ ...node, bodyParameters: node.bodyParameters.filter((_, itemIndex) => itemIndex !== index) })}>{t("bot.node.removeValue")}</button>

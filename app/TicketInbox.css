@@ -3,6 +3,7 @@
 .wx-ticket-create form, .wx-ticket-attachments { display: grid; gap: var(--wx-space-3); }
 .wx-ticket-create label { display: grid; gap: var(--wx-space-2); font-size: var(--wx-font-size-2); }
 .wx-ticket-create :is(input, select, textarea) { inline-size: 100%; min-inline-size: 0; min-block-size: var(--wx-control-height); padding: var(--wx-space-2) var(--wx-space-3); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-control); background: var(--wx-color-surface); color: inherit; font: inherit; }
+.wx-ticket-create select { padding-block: 0; }
 .wx-ticket-create textarea { resize: vertical; font-size: var(--wx-font-size-4); }
 .wx-ticket-create :focus-visible, .wx-ticket-attachments :focus-visible, .wx-ticket-full-article :focus-visible { outline: 2px solid var(--wx-color-accent); outline-offset: 2px; }
 .wx-ticket-create :disabled { opacity: .6; cursor: not-allowed; }

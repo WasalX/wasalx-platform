@@ -794,6 +794,8 @@ test("large tenant workspaces load only when their route is selected", async () 
   }
   assert.doesNotMatch(source, /import \{ CaseLifecycle \} from "\.\/CaseLifecycle"/u);
   assert.doesNotMatch(source, /import \{ BotAutomation, PluginCatalog \} from "\.\/BotAutomation"/u);
+  assert.match(source, /const SupportAccess = lazy\(async \(\) => \(\{ default: \(await import\("\.\/TeamAccess"\)\)\.SupportAccess \}\)\);/u);
+  assert.doesNotMatch(source, /^import [^;]* from "\.\/(?:ModalDialog|list-paging)";/mu);
   assert.match(source, /<Suspense fallback=\{<WorkspaceLoading \/>\}>/u);
 });
 
@@ -1062,7 +1064,8 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
   assert.match(skeletons, /className="panel bot-loading" aria-busy="true">\s*<p className="sr-only" role="status" aria-label=\{t\("routing\.loading"\)\}>\{t\("routing\.loading"\)\}<\/p>/u);
   assert.match(skeletons, /className=\{styles\.skeleton\} aria-busy="true"><p className="sr-only" role="status" aria-label=\{t\("cases\.loading"\)\}>\{t\("cases\.loading"\)\}<\/p>/u);
   assert.match(skeletons, /className="data-connections-loading" role="status">\{t\("routing\.integrations\.loading"\)\}/u);
-  assert.match(skeletons, /aria-labelledby=\{titleId\} aria-busy=\{loading \|\| busy\}>/u);
+  assert.match(skeletons, /aria-labelledby=\{titleId\}>/u);
+  assert.doesNotMatch(await read("app/NativeRoutingSync.tsx"), /aria-busy/u, "NativeRoutingSync announces via role=status without wrapping it in aria-busy");
   assert.match(skeletons, /<div role="status">\s*<b>\{t\(displayState \? `nativeRouting\.state/u);
   // Release simulations wait for the busy container, never a busy live region (#338).
   for (const simulation of ["simulation-remaining-quality", "simulation-shared-readonly", "simulation-routing-quality"]) {

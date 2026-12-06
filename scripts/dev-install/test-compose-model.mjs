@@ -25,10 +25,22 @@ export const model = () =>
     ]),
   );
 
-export function admitted() {
-  return render(model(), {
+export function admitted(source = model()) {
+  return render(source, {
     repository: process.cwd(),
     catalog: JSON.parse(readFileSync("release/installer-images.json", "utf8")),
     smoke: readFileSync("scripts/release/docker-smoke-http.mjs", "utf8"),
   });
+}
+
+export function environmentMap(environment) {
+  if (!Array.isArray(environment)) return environment;
+  return Object.fromEntries(
+    environment.map((entry) => {
+      const separator = entry.indexOf("=");
+      return separator === -1
+        ? [entry, null]
+        : [entry.slice(0, separator), entry.slice(separator + 1)];
+    }),
+  );
 }

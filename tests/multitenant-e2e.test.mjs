@@ -29,6 +29,7 @@ import { ZammadGroupWorkspaceController } from "../services/control-api/dist/gro
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
 import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
 import { assertSignedReviewPaging } from "./support/signed-review-paging.fixture.mjs";
+import { assertSignedReviewSummary } from "./support/signed-review-summary.fixture.mjs";
 import { assertSignedWorkspaceAccessPaging } from "./support/signed-workspace-access-paging.fixture.mjs";
 import Redis from "ioredis";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -230,6 +231,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
     await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
       (page, action) => waitForApplication(page, resources, action));
+    await assertSignedReviewSummary(t, resources, portalOrigin, tenantA, connectionA, "30000000-0000-4000-8000-000000000003");
     await assertSignedReviewPaging(t, resources, portalOrigin, tenantA, connectionA);
     await assertSignedWorkspaceAccessPaging(t, resources, portalOrigin, tenantB, "30000000-0000-4000-8000-000000000003");
     await assertWorkspacePaging(resources, portalOrigin);
