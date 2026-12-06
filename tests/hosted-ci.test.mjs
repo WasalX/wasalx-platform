@@ -6,7 +6,6 @@ import { join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles } from "../scripts/hosted-ci.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
@@ -29,6 +28,18 @@ const read = file => readFile(join(repository, file), "utf8");
 const cosignAction = "./.github/actions/cosign";
 const fullDispatch = "(github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)";
 const ciDiffEvents = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
+const tier3Events = "github.event_name == 'schedule' || " + fullDispatch;
+const fullSuiteEvents = "(github.event_name == 'merge_group' || " + tier3Events + ")";
+const fullSuiteCondition = "${{ !cancelled() && " + fullSuiteEvents + " }}";
+const requiredPrJobs = ["changes", "workflow-lint", "privacy", "dependency-review"];
+const selectedPrJobs = ["checks", "infra-validate"];
+const fullSuiteJobs = [
+  "storybook", "dev-install-dryrun", "integration", "portal-browser-build", "portal-integration",
+  "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
+  "images", "installer-portal", "zammad-compatibility",
+];
+const qualificationJobs = ["clamav-runtime", "codeql"];
+const gateJobs = [...requiredPrJobs, ...selectedPrJobs, ...fullSuiteJobs, ...qualificationJobs, "publish"];
 const applicationCapturePart = "${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}";
 const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
@@ -39,52 +50,33 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const ci = parse(await read(directory + "/ci.yml")).jobs;
   const locks = new Set(["ci.yml:publish", "main-image-aliases.yml:aliases", "nightly-install.yml:nightly-guard"]);
-  const app = ci["pr-application-e2e"].strategy;
-  const tail = ci["pr-application-tail"].strategy;
-  assert.deepEqual(Object.keys(app.matrix), ["suite", "locale"]);
-  assert.deepEqual(Object.keys(tail.matrix), ["suite", "locale"]);
   const coreOrder = [0, 4, 2, 5, 1];
-  const appOrder = [0, 1, 2, 3, 4, 5, 9, 7, 8, 6];
-  const tailOrder = [8, 9, 0, 1];
   assert.equal(coreOrder.length, ci.checks.strategy.matrix.include.length);
-  assert.equal(appOrder.length, app.matrix.suite.length * app.matrix.locale.length);
-  assert.equal(tailOrder.length, tail.matrix.suite.length * tail.matrix.locale.length);
   const appSlots = order => order.map(slot => "app-" + slot);
   const index = "format('wasalx-pr-app-{0}', fromJSON('" + JSON.stringify(coreOrder) + "')[strategy.job-index])";
   const queues = new Map(Object.entries({
     "ci.yml:checks": [appSlots(coreOrder), "core-checks", index],
-    "ci.yml:pr-application-e2e": [
-      appSlots(appOrder), null, "wasalx-pr-app-${{ fromJSON('" + JSON.stringify(appOrder) + "')[strategy.job-index] }}",
-    ],
-    "ci.yml:pr-application-tail": [
-      appSlots(tailOrder), null, "wasalx-pr-app-${{ fromJSON('" + JSON.stringify(tailOrder) + "')[strategy.job-index] }}",
-    ],
     "ci.yml:changes": [["control"], "changes"],
-    "ci.yml:integration": [["postgres"], "postgres", null, 4],
-    "ci.yml:integration-coverage": [["postgres"], "integration-coverage"],
-    "ci.yml:portal-browser-build": [["control"], "portal-browser-build"],
-    "ci.yml:portal-integration": [["portal-browser"], "portal-integration", null, 2],
-    "ci.yml:platform-operator-e2e": [["platform-operator-e2e"], "platform-operator-e2e", null, 2],
     "ci.yml:workflow-lint": [["app-3"], "workflow-lint"],
-    "ci.yml:storybook": [["app-6"], "storybook"],
-    "ci.yml:keycloak-identity": [["app-7"], "keycloak-identity"],
-    "ci.yml:pr-installer-portal": [["app-7"]],
     "ci.yml:infra-validate": [["app-8"], "infra-validate"],
-    "ci.yml:dev-install-dryrun": [["app-8"], "dev-install-dryrun"],
     "ci.yml:dependency-review": [["control"]],
     "ci.yml:ci-gate": [["control"], "ci-gate"],
     "ci.yml:typescript-comparison": [["typescript-comparison"]],
-    "ci.yml:pr-images": [["images-0"], null, null, 1],
-    "ci.yml:pr-images-second": [["images-1"], null, null, 1],
-    "ci.yml:pr-image-results": [["images-0"]],
-    "zammad-compatibility.yml:compatibility": [
-      ["zammad-0", "zammad-1"], "zammad-compatibility",
-      "format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots)[matrix.part])",
-    ],
-    "zammad-compatibility.yml:source-checks": [["zammad-2"], "zammad-source-checks", "format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots).source)"],
-    "zammad-compatibility.yml:database-upgrade": [["zammad-2"], "zammad-upgrade", "format('wasalx-pr-zammad-{0}', fromJSON(inputs.pr-slots).source)"],
     "clamav-runtime.yml:clamav-runtime": [["clamav"], "clamav"],
     "privacy.yml:privacy-scan": [["app-9"]],
+  }));
+  const fullSuiteQueues = new Map(Object.entries({
+    "ci.yml:integration": "postgres",
+    "ci.yml:integration-coverage": "integration-coverage",
+    "ci.yml:portal-browser-build": "portal-browser-build",
+    "ci.yml:portal-integration": "portal-integration",
+    "ci.yml:platform-operator-e2e": "platform-operator-e2e",
+    "ci.yml:storybook": "storybook",
+    "ci.yml:keycloak-identity": "keycloak-identity",
+    "ci.yml:dev-install-dryrun": "dev-install-dryrun",
+    "zammad-compatibility.yml:compatibility": "zammad-compatibility",
+    "zammad-compatibility.yml:source-checks": "zammad-source-checks",
+    "zammad-compatibility.yml:database-upgrade": "zammad-upgrade",
   }));
   const slotUsers = new Map();
   const jobDependencies = new Map();
@@ -96,11 +88,18 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       if (job.uses) assert.equal(job["runs-on"], undefined, name);
       else assert(job["runs-on"], name + " must run on a runner or call a reusable workflow");
       if (locks.has(name)) continue;
+      if (fullSuiteQueues.has(name)) {
+        const suffix = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
+        const group = "${{ format('non-pr-" + fullSuiteQueues.get(name) + "-" + suffix + ") }}";
+        assert.deepEqual(job.concurrency, { group, queue: "max" }, name);
+        fullSuiteQueues.delete(name);
+        continue;
+      }
       if (!queues.has(name)) {
         assert.equal(job.concurrency, undefined, name);
         continue;
       }
-      const [slots, nonPr, route, nonPrCap] = queues.get(name);
+      const [slots, nonPr, route] = queues.get(name);
       const slot = "wasalx-pr-" + slots[0];
       let group = route ?? slot;
       if (name === "privacy.yml:privacy-scan") {
@@ -112,10 +111,6 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
           + " || format('non-pr-" + nonPr + "-" + fallback + ") }}";
       } else {
         assert(job.if?.includes("github.event_name == 'pull_request'") || Object.keys(on).every(event => event === "pull_request"), name);
-      }
-      if (nonPrCap) {
-        assert.equal(job.strategy["max-parallel"], nonPr
-          ? "${{ github.event_name == 'pull_request' && 1 || github.event_name == 'schedule' && 1 || " + nonPrCap + " }}" : 1, name);
       }
       assert.deepEqual(job.concurrency, { group, queue: "max" }, name);
       const strategy = job.strategy;
@@ -135,7 +130,8 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     }
   }
   assert.deepEqual([...queues.keys()], []);
-  assert.equal(slotUsers.size, 21);
+  assert.deepEqual([...fullSuiteQueues.keys()], []);
+  assert.equal(slotUsers.size, 11);
   const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
   const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
@@ -171,8 +167,11 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       assert.deepEqual(concurrency, { group: "wasalx-tier-2-main", "cancel-in-progress": true });
       continue;
     }
-    if (file === "codeql.yml") {
-      assert.deepEqual(concurrency, { group: "wasalx-run-codeql-run-${{ github.run_id }}", "cancel-in-progress": false });
+    if (file === "codeql.yml" || file === "zammad-compatibility.yml") {
+      assert.deepEqual(concurrency, {
+        group: "wasalx-run-" + file.replace(/\.yml$/u, "") + "-run-${{ github.run_id }}",
+        "cancel-in-progress": false,
+      });
       continue;
     }
     if (file === "privacy.yml") {
@@ -582,24 +581,13 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const { jobs } = parse(await read(workflow));
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
-  const sharedTiming = {
-    "pr-images-second": "pr-images",
-    "pr-application-e2e": "application-e2e",
-    "pr-application-tail": "application-e2e",
-    "pr-installer-portal": "installer-portal",
-  };
-  const measuredJobId = id => Object.hasOwn(sharedTiming, id) ? sharedTiming[id] : id;
   const scheduledCalls = {
     "clamav-runtime": ["clamav-runtime.yml", "clamav-runtime", 3],
     codeql: ["codeql.yml", "analyze", Math.ceil(timing.codeql.p95_minutes * 1.25)],
   };
-  const requiredTimings = new Set(Object.keys(jobs)
-    .filter(id => !Object.hasOwn(scheduledCalls, id)).map(measuredJobId));
-  assert.deepEqual(Object.keys(timing.jobs).sort(), [...requiredTimings].sort());
-  for (const [id, measured] of Object.entries(sharedTiming)) {
-    assert.equal(jobs[id]["timeout-minutes"], jobs[measured]["timeout-minutes"], id);
-    assert.equal(jobs[id].steps, jobs[measured].steps, id);
-  }
+  const requiredTimings = Object.keys(jobs).filter(id => !Object.hasOwn(scheduledCalls, id));
+  const retiredTimings = new Set(["pr-images", "pr-image-results"]);
+  assert.deepEqual(Object.keys(timing.jobs).filter(id => !retiredTimings.has(id)).sort(), requiredTimings.sort());
   // The recorded sample covers the published image legs. The CI-only sidecar uses their shared default cap.
   const measuredImages = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
@@ -614,7 +602,6 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
         .filter(Boolean).join(", "))),
     "platform-operator-e2e": jobs["platform-operator-e2e"].strategy.matrix.locale,
     images: measuredImages,
-    "pr-images": measuredImages,
   };
   const measuredP95 = (record, id, options) => {
     const { p95_minutes: p95, runs, samples } = record;
@@ -755,7 +742,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
         downloadMinutes += attempts * timeout;
         index += attempts;
       }
-      const timingLabel = path === workflow ? file + "/" + measuredJobId(id) : label;
+      const timingLabel = path === workflow ? file + "/" + id : label;
       const work = downloads.job_work[timingLabel];
       assert.equal(Boolean(work), downloadMinutes > 0, label);
       if (work) {
@@ -776,16 +763,15 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   validateJobSamples(zammadUpgradeJobs, "images/zammad base upgrade");
   const observedZammadSeconds = zammadUpgradeJobs.map(({ seconds }) => seconds);
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
-  for (const [jobId, job] of Object.entries(jobs)) {
-    if (Object.hasOwn(scheduledCalls, jobId)) {
-      const [file, calledJob, timeout] = scheduledCalls[jobId];
-      assert.equal(job.uses, "./" + workflowDir + "/" + file, jobId);
+  for (const [id, job] of Object.entries(jobs)) {
+    if (Object.hasOwn(scheduledCalls, id)) {
+      const [file, calledJob, timeout] = scheduledCalls[id];
+      assert.equal(job.uses, "./" + workflowDir + "/" + file, id);
       const called = parse(await read(workflowDir + "/" + file));
-      assert(Object.hasOwn(called.on, "workflow_call"), jobId);
-      assert.equal(called.jobs[calledJob]["timeout-minutes"], timeout, jobId);
+      assert(Object.hasOwn(called.on, "workflow_call"), id);
+      assert.equal(called.jobs[calledJob]["timeout-minutes"], timeout, id);
       continue;
     }
-    const id = measuredJobId(jobId);
     const record = timing.jobs[id];
     checkRunRange(record, id);
     const p95 = measuredP95(record, id);
@@ -812,7 +798,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     const legs = matrixLegs[id];
     assert.equal(Boolean(job.strategy?.matrix), Boolean(legs), id);
     if (legs) matrixP95(record, legs, id);
-    const separateZammad = id === "images" || id === "pr-images";
+    const separateZammad = id === "images";
     const defaultP95 = separateZammad
       ? Math.max(...legs.filter(leg => leg !== "zammad").map(leg => record.legs[leg].p95_minutes))
       : p95;
@@ -821,8 +807,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     // The review step can make two shell API calls and twelve bounded Python calls.
     const reviewBudget = id === "ci-gate" ? 5 : 0;
     const floor = Math.max(timeout, retryBudget, reviewBudget);
-    // PR and merge-queue image jobs share the same caps and census job names.
-    const evidenceLegs = id === "pr-images" ? timing.jobs.images.legs : record.legs ?? {};
+    const evidenceLegs = record.legs ?? {};
     const defaultLegs = Object.entries(evidenceLegs)
       .filter(([leg]) => id === "checks" ? leg === "Collection" || leg === "Typecheck" : !separateZammad || leg !== "zammad");
     const limit = Math.max(floor, timeoutFromRunEvidence(record), ...defaultLegs.map(([, sample]) => timeoutFromRunEvidence(sample)));
@@ -856,7 +841,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       assert.deepEqual(ownerTimeouts, [ownerLimit, ownerLimit, ownerLimit], id + " owner caps");
       const nonOwnerLimit = limitForLegs(otherLegs);
       assert.deepEqual(nonOwnerTimeouts, [nonOwnerLimit, nonOwnerLimit, nonOwnerLimit, nonOwnerLimit], id + " non-owner caps");
-      assert.equal(job["timeout-minutes"], "${{ matrix.suite.timeout_minutes }}", jobId);
+      assert.equal(job["timeout-minutes"], "${{ matrix.suite.timeout_minutes }}", id);
       continue;
     }
     if (id === "dev-install-dryrun") {
@@ -924,137 +909,47 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   assert.match(timeoutDeviation, /main image publication matrix/u);
 });
 
-test("Storybook selects UI changes and unknown diffs", async (t) => {
+test("Storybook runs the static and visual browser coverage in the full suite", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const selection = jobs.changes.steps.find(step => step.id === "storybook");
-  assert.equal(selection.if, undefined);
-  assert.equal(selection.env.BASE, "${{ steps.selector-base.outputs.sha }}");
   assert.equal(jobs.storybook.needs, "changes");
-  assert.match(jobs.storybook.if, /github\.event_name != 'push'/u);
-  assert.match(jobs.storybook.if, /github\.event_name != 'pull_request'/u);
-  assert.match(jobs.storybook.if, /needs\.changes\.result != 'success' \|\| needs\.changes\.outputs\.storybook != 'false'/u);
+  assert.equal(jobs.storybook.if, fullSuiteCondition);
   assert(jobs.storybook.steps.some(({ run }) =>
     run && runsFile(run, "scripts/storybook-visual-regression.mjs", "--update-snapshots=none")
     && words(run).includes("tests/visual/storybook-ci.spec.ts")
     && words(run).includes("tests/visual/design-system.spec.ts")));
   assert(jobs["ci-gate"].needs.includes("storybook"));
-  const [gateStep] = jobs["ci-gate"].steps;
-  assert.equal(gateStep.env.STORYBOOK_NEEDED, "${{ needs.changes.outputs.storybook }}");
-  assert.equal(gateStep.env.STORYBOOK, "${{ needs.storybook.result }}");
-
-  const directory = await mkdtemp(join(tmpdir(), "storybook-selection-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const output = join(directory, "output");
-
-  const base = "a".repeat(40);
-  for (const [baseRef, status, expected] of [[base, 0, "false"], [base, 1, "true"], [base, 128, "true"], ["", 0, "true"]]) {
-    await writeFile(output, "");
-    const result = runWorkflowScript(
-      `git() { case " $* " in *" app/ "*) return "$DIFF_STATUS";; *) return 0;; esac; }\n${selection.run}`,
-      { BASE: baseRef, DIFF_STATUS: String(status), GITHUB_OUTPUT: output.replaceAll("\\", "/") },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal((await readFile(output, "utf8")).trim(), `needed=${expected}`);
-  }
-
-  const route = "app/api/team/route.ts";
-  const git = (...args) => execFileSync("git", ["-c", "user.name=Fixture", "-c",
-    "user.email=fixture@example.invalid", ...args], { cwd: directory, encoding: "utf8", windowsHide: true }).trim();
-  await mkdir(join(directory, posix.dirname(route)), { recursive: true });
-  await writeFile(join(directory, route), "export const GET = () => new Response();\n");
-  git("init", "--quiet");
-  git("add", "--", route);
-  git("commit", "--quiet", "-m", "Base");
-  const routeBase = git("rev-parse", "HEAD");
-  await writeFile(join(directory, route), "export const GET = () => Response.json([]);\n");
-  git("commit", "--quiet", "-am", "Change the server route");
-  await writeFile(output, "");
-  const routeResult = runWorkflowScript(selection.run,
-    { BASE: routeBase, GITHUB_OUTPUT: output.replaceAll("\\", "/") }, directory);
-  assert.equal(routeResult.status, 0, routeResult.stderr);
-  assert.equal((await readFile(output, "utf8")).trim(), "needed=false");
 });
 
-test("the queue, schedule and full dispatch select the full installer and image matrix", async t => {
-  const { jobs: { changes } } = parse(await read(".github/workflows/ci.yml"));
+test("the queue, both schedules and full dispatch select the full image matrix", async t => {
+  const { on, jobs: { changes } } = parse(await read(".github/workflows/ci.yml"));
   const baseStep = changes.steps.find(step => step.id === "selector-base");
   const matrixStep = changes.steps.find(step => step.id === "matrix");
   assert.equal(baseStep.env.BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}");
-  assert.equal(matrixStep.env.BASE, "${{ steps.selector-base.outputs.sha }}");
-  assert.equal(matrixStep.env.FULL, "${{ steps.selection.outputs.full != 'false' }}");
+  assert.equal(matrixStep.if, "github.event_name != 'pull_request'");
+  assert.equal(changes.outputs.matrix, "${{ steps.matrix.outputs.matrix }}");
   const directory = await mkdtemp(join(tmpdir(), "queue-installer-selection-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const output = join(directory, "output").replaceAll("\\", "/");
   const base = "a".repeat(40);
-  const productionSidecar = { image: "production-secret-sidecar" };
-  const fullMatrix = { include: [{ image: "portal" }, { image: "zammad" }, productionSidecar] };
-  const catalog = JSON.stringify(fullMatrix);
-  const mock = String.raw`
-git() {
-  case "$*" in
-    "merge-base --is-ancestor $BASE HEAD") return "$ANCESTOR_STATUS" ;;
-    "diff --quiet --no-ext-diff --no-renames $BASE HEAD -- "*)
-      [[ "$*" == *"scripts/release/installer-stages.mjs"* ]] || exit 99
-      return "$DIFF_STATUS" ;;
-    *) exit 99 ;;
-  esac
-}
-python3() {
-  case "$*" in
-    "scripts/release/images-by-digest.py matrix --ci --pull-request") printf '%s\n' "$AFFECTED" ;;
-    "scripts/release/images-by-digest.py matrix --ci") printf '%s\n' "$CATALOG" ;;
-    *) exit 99 ;;
-  esac
-}
-`;
   const check = async (run, env) => {
     await writeFile(output, "");
-    const result = runWorkflowScript(mock + run, { BASE: base, GITHUB_OUTPUT: output, ...env });
+    const result = runWorkflowScript(run, { BASE: base, GITHUB_OUTPUT: output, ...env }, repository);
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     return await readFile(output, "utf8");
   };
-  assert.equal(await check(baseStep.run, { ANCESTOR_STATUS: "0" }), "sha=" + base + "\n");
-  assert.equal(await check(baseStep.run, { ANCESTOR_STATUS: "1" }), "");
-  for (const [diff, baseRef] of [["0", base], ["1", base], ["128", base], ["0", ""]]) {
-    const result = await check(matrixStep.run, {
-      EVENT: "merge_group", BASE: baseRef, DIFF_STATUS: diff, CATALOG: catalog,
-    });
-    assert(result.split("\n").includes("matrix=" + catalog));
-    assert(result.split("\n").includes("images=true"));
-    assert(result.split("\n").includes("installer-portal=true"));
-  }
-  const scheduled = await check(matrixStep.run, {
-    EVENT: "schedule", BASE: "", FULL: "true", CATALOG: catalog,
-  });
-  assert.deepEqual(scheduled.trim().split("\n"), ["matrix=" + catalog, "images=true", "installer-portal=true"]);
-  const dispatched = await check(matrixStep.run, {
-    EVENT: "workflow_dispatch", BASE: "", FULL: "true", CATALOG: catalog, AFFECTED: '{"include":[]}',
-  });
-  assert.equal(dispatched, scheduled);
-  const selected = { include: ["zammad", "portal", "control-api", "secret-sidecar"].map(image => ({ image })) };
-  const pr = await check(matrixStep.run, {
-    EVENT: "pull_request", FULL: "false", DIFF_STATUS: "0", AFFECTED: JSON.stringify(selected),
-  });
-  const outputs = Object.fromEntries(pr.trim().split("\n").map(line => [line.split("=")[0], line.slice(line.indexOf("=") + 1)]));
-  assert.deepEqual(JSON.parse(outputs["pr-image-first"]).include, [selected.include[0], selected.include[2]]);
-  assert.deepEqual(JSON.parse(outputs["pr-image-second"]).include, [selected.include[1], selected.include[3]]);
-  assert.equal(outputs["pr-image-second-needed"], "true");
-  assert.equal(outputs["installer-portal"], "true");
-  const full = await check(matrixStep.run, {
-    EVENT: "pull_request", FULL: "true", DIFF_STATUS: "0", CATALOG: catalog, AFFECTED: '{"include":[]}',
-  });
-  assert(full.split("\n").includes('pr-image-first=' + JSON.stringify({ include: [fullMatrix.include[0], productionSidecar] })));
-  assert(full.split("\n").includes('pr-image-second={"include":[{"image":"zammad"}]}'));
-  assert(full.split("\n").includes("pr-image-second-needed=true"));
-  assert(full.split("\n").includes("installer-portal=true"));
-  for (const include of [[], selected.include.slice(0, 1), [productionSidecar]]) {
-    const result = await check(matrixStep.run, {
-      EVENT: "pull_request", FULL: "false", DIFF_STATUS: "0", AFFECTED: JSON.stringify({ include }),
-    });
-    assert(result.split("\n").includes("images=" + (include.length > 0)));
-    assert(result.split("\n").includes("pr-image-first=" + JSON.stringify({ include })));
-    assert(result.split("\n").includes("pr-image-second-needed=false"));
-    assert(result.split("\n").includes("installer-portal=false"));
+  const selector = 'git() { [[ "$*" == "merge-base --is-ancestor $BASE HEAD" ]] || exit 99; return "$ANCESTOR_STATUS"; }\n';
+  assert.equal(await check(selector + baseStep.run, { ANCESTOR_STATUS: "0" }), "sha=" + base + "\n");
+  assert.equal(await check(selector + baseStep.run, { ANCESTOR_STATUS: "1" }), "");
+
+  const catalog = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
+  const expected = [...catalog, "production-secret-sidecar"].sort();
+  assert.equal(expected.length, 22);
+  for (const [event, cron] of [
+    ["merge_group", ""], ...on.schedule.map(({ cron }) => ["schedule", cron]), ["workflow_dispatch", ""],
+  ]) {
+    const result = await check(matrixStep.run, { GITHUB_EVENT_NAME: event, SCHEDULE: cron });
+    assert.match(result, /^matrix=[^\n]+\n$/u);
+    assert.deepEqual(JSON.parse(result.slice("matrix=".length)).include.map(({ image }) => image).sort(), expected);
   }
 });
 
@@ -1751,7 +1646,7 @@ test("hosted fixture consumers authenticate to private GHCR packages before pull
     }
   }
 
-  for (const name of ["ci.yml:images", "ci.yml:pr-images", "ci.yml:pr-images-second", "ci.yml:portal-integration", "ci.yml:platform-operator-e2e",
+  for (const name of ["ci.yml:images", "ci.yml:portal-integration", "ci.yml:platform-operator-e2e",
     "nightly-install.yml:nightly-install", "zammad-compatibility.yml:compatibility", "zammad-compatibility.yml:database-upgrade"]) {
     assert.ok(consumers.includes(name), name + " fixture pull missing");
   }
@@ -1991,13 +1886,12 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert(Object.hasOwn(on, "merge_group"));
   assert.deepEqual(on.push.branches, ["main"]);
   assert.equal(integration.needs, "changes");
-  assert.equal(integration.if, "${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.integration != 'false'))) }}");
-  assert.deepEqual(portal.needs, ["changes", "portal-browser-build"]);
+  assert.equal(integration.if, fullSuiteCondition);
+  assert.equal(portal.needs, "portal-browser-build");
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
-  assert.match(portal.if, /needs\.changes\.outputs\.integration != 'false'/u);
   assert.deepEqual(portal.strategy, {
     "fail-fast": false,
-    "max-parallel": "${{ github.event_name == 'pull_request' && 1 || github.event_name == 'schedule' && 1 || 2 }}",
+    "max-parallel": "${{ github.event_name == 'schedule' && 1 || 2 }}",
     matrix: { suite: ["tenant", "platform"] },
   });
   const portalTiming = JSON.parse(await read(".github/ci-timings.json")).jobs["portal-integration"];
@@ -2006,7 +1900,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, {
     "fail-fast": false,
-    "max-parallel": "${{ github.event_name == 'pull_request' && 1 || github.event_name == 'schedule' && 1 || 4 }}",
+    "max-parallel": "${{ github.event_name == 'schedule' && 1 || 4 }}",
     matrix: { shard: [1, 2, 3, 4] },
   });
   assert.match(integration.services.postgres.options, /--tmpfs /u);
@@ -2036,7 +1930,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   const portalInstaller = portal.steps.find(step => step.name === "dev-install-dryrun");
   assert(runsFile(portalInstaller?.run ?? "", dryrunFile, "--container"));
   for (const name of ["Test disk proof and lease inputs", "dev-install-dryrun", "Test container DEV install and recovery"]) {
-    assert.equal(portal.steps.find(step => step.name === name)?.if, `${platformOnly} && github.event_name != 'pull_request'`);
+    assert.equal(portal.steps.find(step => step.name === name)?.if, platformOnly);
   }
   assert.equal(portal.steps.find(step => runsFile(step.run ?? "", "tests/installer-preimage.test.mjs"))?.if, platformOnly);
   assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", dryrunFile, "--container")));
@@ -2048,8 +1942,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.match(devCompose.run, /WASALX_TEST_COMPOSE=%s\\nWASALX_DEV_COMPOSE_BINARY=%s/u);
   assert.equal(portal.steps.find(step => step.name === devCompose.name)?.run, devCompose.run);
   assert.deepEqual(dryrun.needs, ["changes", "infra-validate"]);
-  assert.equal(dryrun.if, "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch +
-    " || ((" + ciDiffEvents + ") && needs.changes.outputs.dev-install != 'false')) }}");
+  assert.equal(dryrun.if, fullSuiteCondition);
   const portalInstall = portal.steps.find(step => step.id === "pnpm");
   assert.equal(portalInstall?.uses, "./.github/actions/ci-pnpm");
   assert.equal(portalInstall.if, undefined);
@@ -2064,7 +1957,6 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   }
   for (const job of ["integration", "portal-integration", "integration-coverage"]) assert(gate.needs.includes(job));
   assert(gate.needs.includes("dev-install-dryrun"));
-  const [gateStep] = gate.steps;
   assert(gate.needs.includes("workflow-lint"));
   assert(gate.needs.includes("privacy"));
   assert(!on.pull_request.types.includes("edited"));
@@ -2075,23 +1967,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
     "cancel-in-progress": false,
   });
   assert.equal(jobs.privacy.uses, "./.github/workflows/privacy.yml");
-  assert.equal(gateStep.env.PRIVACY, "${{ needs.privacy.result }}");
-  assert.equal(gateStep.env.WORKFLOW_LINT, "${{ needs.workflow-lint.result }}");
-  assert.equal(gateStep.env.INTEGRATION_NEEDED, "${{ needs.changes.outputs.integration }}");
-  assert.equal(gateStep.env.INTEGRATION, "${{ needs.integration.result }}");
-  assert.equal(gateStep.env.PORTAL_INTEGRATION, "${{ needs.portal-integration.result }}");
-  assert.equal(gateStep.env.APPLICATION_NEEDED, "${{ needs.changes.outputs.application-e2e }}");
-  assert.equal(gateStep.env.APPLICATION_E2E, "${{ github.event_name == 'pull_request' && needs.pr-application-e2e.result || needs.application-e2e.result }}");
-  assert.equal(gateStep.env.PR_APPLICATION_TAIL, "${{ needs.pr-application-tail.result }}");
-  assert.equal(gateStep.env.PLATFORM_OPERATOR_E2E, "${{ needs.platform-operator-e2e.result }}");
-  assert.equal(gateStep.env.INTEGRATION_COVERAGE, "${{ needs.integration-coverage.result }}");
-  assert.equal(gateStep.env.DEV_INSTALL_NEEDED, "${{ needs.changes.outputs.dev-install }}");
-  assert.equal(gateStep.env.DEV_INSTALL, "${{ needs.dev-install-dryrun.result }}");
   assert(gate.needs.includes("installer-portal"));
-  assert.equal(gateStep.env.INSTALLER_PORTAL_NEEDED, "${{ needs.changes.outputs.installer-portal }}");
-  assert.equal(gateStep.env.INSTALLER_PORTAL, "${{ github.event_name == 'pull_request' && needs.pr-installer-portal.result || needs.installer-portal.result }}");
-  assert(gate.needs.includes("pr-installer-portal"));
-  assert.equal(jobs["pr-installer-portal"].if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.installer-portal == 'true' }}");
   assert.equal(jobs.checks.needs, "changes");
   assert.equal(jobs.checks.if, "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch +
     " || ((" + ciDiffEvents + ") && needs.changes.outputs.checks != 'false')) }}");
@@ -2131,20 +2007,18 @@ test("privacy CI enforces the PR opener rule with redacted output", async (t) =>
   }
 });
 
-test("Application browser CI shards roles and locales and reuses the portal build", async (t) => {
+test("Application browser CI shards roles and locales and reuses the portal build", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const application = jobs["application-e2e"];
   const portal = jobs["portal-integration"];
   const build = jobs["portal-browser-build"];
-  const selection = jobs.changes.steps.find(step => step.id === "application-e2e");
   const operator = jobs["platform-operator-e2e"];
   assert(jobs["ci-gate"].needs.includes("application-e2e"));
   assert(jobs["ci-gate"].needs.includes("platform-operator-e2e"));
-  assert.deepEqual(operator.needs, ["changes", "portal-browser-build"]);
-  assert.match(operator.if, /needs\.changes\.outputs\.application-e2e != 'false'/u);
-  assert.deepEqual(build.needs, ["changes", "dependency-review"]);
+  assert.equal(operator.needs, "portal-browser-build");
+  assert.equal(build.needs, "changes");
   assert.match(jobs["dependency-review"].if, /github\.event_name == 'pull_request'/u);
-  assert.equal(operator.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 1 || github.event_name == 'schedule' && 1 || 2 }}");
+  assert.equal(operator.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 1 || 2 }}");
   assert.deepEqual(operator.strategy.matrix.locale, application.strategy.matrix.locale);
   const operatorRun = operator.steps.find(step => runsFile(step.run ?? "", "tests/hosted-platform-operator.mjs"));
   const operatorCapture = operator.steps.find(step => step.id === "journey-captures");
@@ -2174,24 +2048,8 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorFailureUpload));
   assert.equal(operatorFailureUpload.with["if-no-files-found"], "warn");
   assert.equal(operatorFailureUpload.with["retention-days"], 7);
-  assert.equal(selection.if, "github.event_name == 'pull_request'");
-  assert.equal(jobs.changes.outputs["application-e2e"], "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.application-e2e == 'true') && 'true' || steps.application-e2e.outputs.needed }}");
-  const pr = jobs["pr-application-e2e"];
-  const tail = jobs["pr-application-tail"];
-  for (const id of ["pr-application-e2e", "pr-application-tail"]) assert(jobs["ci-gate"].needs.includes(id));
-  assert.match(application.if, /github\.event_name != 'pull_request'/u);
-  assert.deepEqual(application.needs, ["portal-browser-build"]);
+  assert.equal(application.needs, "portal-browser-build");
   assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 12 }}");
-  assert.match(pr.if, /github\.event_name == 'pull_request'/u);
-  assert.match(pr.if, /needs\.changes\.result != 'success' \|\| needs\.changes\.outputs\.application-e2e != 'false'/u);
-  assert.equal(tail.if, pr.if);
-  assert.deepEqual(tail.needs, ["changes", "portal-browser-build", "pr-application-e2e"]);
-  assert.equal(pr.strategy["max-parallel"], 6);
-  assert.equal(tail.strategy["max-parallel"], 2);
-  assert.deepEqual(pr.strategy.matrix.locale, application.strategy.matrix.locale);
-  assert.deepEqual(tail.strategy.matrix.locale, application.strategy.matrix.locale);
-  const selected = [...pr.strategy.matrix.suite, ...tail.strategy.matrix.suite].map(row => JSON.stringify(row)).sort();
-  assert.deepEqual(selected, application.strategy.matrix.suite.map(row => JSON.stringify(row)).sort());
   const { locale, suite } = application.strategy.matrix;
   assert.deepEqual(locale, ["en", "ar"]);
   const [{ shard_weights: ownerWeights, timeout_minutes: ownerTimeout }] = suite;
@@ -2206,8 +2064,6 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   ]);
   assert.equal(application["runs-on"], "ubuntu-24.04");
   assert.equal(application.concurrency, undefined);
-  assert.deepEqual(pr.strategy.matrix.suite, [suite[0], suite[1], suite[3], suite[4], suite[2]]);
-  assert.deepEqual(tail.strategy.matrix.suite, suite.slice(5));
   assert(build.steps.some(step => step.run === "pnpm run build"));
   const run = application.steps.find(step => runsFile(step.run ?? "", "scripts/run-application-e2e.mjs"));
   assert.deepEqual(run.env, {
@@ -2238,18 +2094,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
     assert.deepEqual(job.steps[restore + 1], chromium);
   }
 
-  const directory = await mkdtemp(join(tmpdir(), "application-selection-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const output = join(directory, "output");
-  for (const [status, expected] of [[0, "false"], [1, "true"], [128, "true"]]) {
-    await writeFile(output, "");
-    const result = runWorkflowScript(
-      `git() { case " $* " in *" app/ "*|*" tests/e2e/ "*) return "$DIFF_STATUS";; *) return 99;; esac; }\n${selection.run}`,
-      { DIFF_STATUS: String(status), GITHUB_OUTPUT: output },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal((await readFile(output, "utf8")).trim(), `needed=${expected}`);
-  }
+
 });
 
 test("Hosted operator diagnostics retain only allowed step labels and bounded observations", () => {
@@ -2288,15 +2133,12 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const job = jobs["keycloak-identity"];
   assert.equal(job.needs, "changes");
-  assert.match(job.if, /needs\.changes\.outputs\.keycloak-identity != 'false'/u);
-  assert.equal(jobs.changes.outputs["keycloak-identity"], "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.keycloak-identity == 'true') && 'true' || steps.keycloak-identity.outputs.needed }}");
+  assert.equal(job.if, fullSuiteCondition);
   const run = job.steps.find(step => runsFile(step.run ?? "", "tests/hosted-keycloak-identity.mjs"));
   assert.match(run.run, /^docker buildx build --load --file Dockerfile\.foundation-keycloak /u);
   assert(!job.steps.some(step => step.uses?.startsWith("actions/upload-artifact@")));
   const gate = jobs["ci-gate"];
   assert(gate.needs.includes("keycloak-identity"));
-  assert.equal(gate.steps[0].env.KEYCLOAK_IDENTITY, "${{ needs.keycloak-identity.result }}");
-  assert.equal(gate.steps[0].env.KEYCLOAK_IDENTITY_NEEDED, "${{ needs.changes.outputs.keycloak-identity }}");
 });
 
 test("Foundation Keycloak compiles the mail fence offline with a digest-pinned JDK", async () => {
@@ -3102,17 +2944,6 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   });
 });
 
-function runGate(script, env) {
-  return runWorkflowScript(script, {
-    REQUIRED_JOBS: '{"changes":{"result":"success"}}',
-    SELECTION_REASON: "verified diff and dependency graph",
-    CHECKS_NEEDED: "true",
-    PORTAL_BUILD: env.EVENT === "pull_request" && env.INTEGRATION_NEEDED === "false" && env.APPLICATION_NEEDED === "false"
-      ? "skipped" : "success",
-    ...env,
-  });
-}
-
 test("the delivery tiers table accounts for every job in its workflows", async () => {
   const delivery = await read("DELIVERY.md");
   const tiers = delivery.split("\n### CI/CD tiers\n")[1]?.split("\n### ")[0];
@@ -3142,27 +2973,50 @@ test("the delivery tiers table accounts for every job in its workflows", async (
   }
 });
 
-test("CI gate requires each event's jobs and rejects unplanned skips, failures, and cancellations", async t => {
+test("the CI workflow reserves the full suite for schedules, full dispatches and the merge-group fallback", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  assert.deepEqual(Object.keys(jobs).sort(),
+    [...gateJobs, "typescript-comparison", "seed-caches", "seed-zammad-cache", "test-coverage", "ci-gate"].sort());
+  assert.deepEqual([...jobs["ci-gate"].needs].sort(), [...gateJobs].sort());
+  for (const id of fullSuiteJobs) {
+    const dependency = {
+      images: "needs.changes.result == 'success'",
+      "integration-coverage": "needs.integration.result != 'skipped'",
+      "portal-integration": "needs.portal-browser-build.result == 'success'",
+      "application-e2e": "needs.portal-browser-build.result == 'success'",
+      "platform-operator-e2e": "needs.portal-browser-build.result == 'success'",
+    }[id];
+    const condition = dependency ? fullSuiteCondition.replace(" }}", " && " + dependency + " }}") : fullSuiteCondition;
+    assert.equal(jobs[id].if, condition, id);
+    assert.equal(jobs[id]["continue-on-error"], undefined, id);
+  }
+  for (const id of qualificationJobs) {
+    assert.equal(jobs[id].if, "${{ " + tier3Events + " }}", id);
+    assert.equal(jobs[id]["continue-on-error"], undefined, id);
+  }
+  assert.equal(jobs.changes.if, ciDiffEvents + " || " + tier3Events);
+  assert.equal(jobs["workflow-lint"].if, "github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)");
+  assert.equal(jobs.privacy.if, ciDiffEvents);
+  assert.equal(jobs["dependency-review"].if, "${{ !cancelled() && github.event_name == 'pull_request' }}");
+  assert.equal(jobs["ci-gate"].steps[0].env.REQUIRED_JOBS, "${{ toJSON(needs) }}");
+});
+
+test("Tier 1 and the merge-group fallback fail closed on every required result", async t => {
   const { jobs, on } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(on.schedule, [{ cron: "43 */6 * * *" }, { cron: "43 23 * * *" }]);
   const delivery = await read("DELIVERY.md");
-  const scheduled = [...delivery.matchAll(/^The (?:\[six-hour Tier 3 schedule\]\([^)]*\)|nightly source schedule) \(`([^`]+)`\)/gmu)];
-  assert.deepEqual(scheduled.map(([, cron]) => cron), on.schedule.map(({ cron }) => cron));
+  for (const { cron } of on.schedule) assert(delivery.includes("`" + cron + "`"), cron);
   const bothSchedules = "both [main CI schedules](#cicd-tiers)";
   for (const job of ["[Docker stack smoke preflight]", "[`dev-install-dryrun`]"]) {
     const description = delivery.split("\n").find(line => line.startsWith("- ") && line.includes(job));
     assert(description?.includes(bothSchedules), `${job} must document both main CI schedules`);
   }
   const { "ci-gate": gate, checks } = jobs;
-  const [{ run, env }] = gate.steps;
+  const [{ run }] = gate.steps;
   const lint = checks.steps.find(step => step.name === "Lint");
   const privacyTests = checks.steps.find(step => runsFile(step.run ?? "", "tests/test_public_privacy.py"));
   assert.equal(privacyTests?.if, "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'");
   assert.equal(privacyTests["continue-on-error"], undefined);
-  assert(gate.needs.includes("checks"));
-  assert.equal(env.CHECKS, "${{ needs.checks.result }}");
-  assert.match(checks.if, /needs\.changes\.outputs\.checks != 'false'/u);
-  assert(checks.strategy.matrix.include.some(row => row.mode === "lint"));
   assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 2 || github.event_name == 'schedule' && 2 || 5 }}");
   assert.deepEqual(checks.strategy.matrix.include.map(row => row.name),
     ["Lint", "Unit 1/2", "Typecheck", "Unit 2/2", "Collection"]);
@@ -3180,123 +3034,75 @@ ${lint.run}`, {});
 
   const directory = await mkdtemp(join(tmpdir(), "ci-gate-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const summary = join(directory, "summary.md");
-  const pr = {
-    EVENT: "pull_request", CHANGES: "success", PRIVACY: "success", WORKFLOW_LINT: "success", CHECKS: "success", REVIEW: "success", IMAGES_NEEDED: "false", IMAGES: "skipped", PR_IMAGES_SECOND_NEEDED: "false", PR_IMAGES_SECOND: "skipped",
-    INTEGRATION_NEEDED: "true", INTEGRATION: "success", PORTAL_INTEGRATION: "success",
-    INTEGRATION_COVERAGE: "success", INFRA_NEEDED: "true", INFRA: "success",
-    DEV_INSTALL_NEEDED: "true", DEV_INSTALL: "success", STORYBOOK_NEEDED: "true", STORYBOOK: "success",
-    ZAMMAD_NEEDED: "true", ZAMMAD_COMPATIBILITY: "success",
-    INSTALLER_PORTAL_NEEDED: "true", INSTALLER_PORTAL: "success",
-    APPLICATION_NEEDED: "true", APPLICATION_E2E: "success", PR_APPLICATION_TAIL: "success", PLATFORM_OPERATOR_E2E: "success", KEYCLOAK_IDENTITY: "success",
-  };
-  const unselected = {
-    ...pr, INTEGRATION_NEEDED: "false", INTEGRATION: "skipped", PORTAL_INTEGRATION: "skipped",
-    INTEGRATION_COVERAGE: "skipped", INFRA_NEEDED: "false", INFRA: "skipped",
-    DEV_INSTALL_NEEDED: "false", DEV_INSTALL: "skipped", STORYBOOK_NEEDED: "false", STORYBOOK: "skipped",
-    ZAMMAD_NEEDED: "false", ZAMMAD_COMPATIBILITY: "skipped",
-    INSTALLER_PORTAL_NEEDED: "false", INSTALLER_PORTAL: "skipped",
-    APPLICATION_NEEDED: "false", APPLICATION_E2E: "skipped", PR_APPLICATION_TAIL: "skipped", PLATFORM_OPERATOR_E2E: "skipped", KEYCLOAK_IDENTITY_NEEDED: "false", KEYCLOAK_IDENTITY: "skipped",
-  };
-  const queue = {
-    ...pr, EVENT: "merge_group", REVIEW: "skipped", IMAGES_NEEDED: "true", IMAGES: "success", PR_IMAGES_SECOND_NEEDED: "",
-    INTEGRATION_NEEDED: "", INFRA_NEEDED: "", STORYBOOK_NEEDED: "", APPLICATION_NEEDED: "",
-    ZAMMAD_NEEDED: "", DEV_INSTALL_NEEDED: "true", DEV_INSTALL: "success", PR_APPLICATION_TAIL: "skipped",
-  };
-  const nightlySource = {
-    ...queue, EVENT: "schedule", TIER3: "false", CHANGES: "skipped", IMAGES: "skipped", INSTALLER_PORTAL: "skipped",
-    INSTALLER_PORTAL_NEEDED: "", PRIVACY: "skipped", ZAMMAD_COMPATIBILITY: "skipped",
+  const summary = join(directory, "summary.md").replaceAll("\\", "/");
+  const expectations = required => Object.fromEntries(gateJobs.map(id => [id, {
+    result: required.includes(id) ? "success" : "skipped",
+  }]));
+  const selection = { full: "false", checks: "true", infra: "true", reason: "verified diff and dependency graph" };
+  const prRequired = [...requiredPrJobs, ...selectedPrJobs];
+  const pr = expectations(prRequired);
+  pr.changes.outputs = selection;
+  const runResults = (event, needs, prelude = "curl() { return 1; }\n", env = {}) =>
+    runWorkflowScript(prelude + run, {
+      EVENT: event, TIER3: "false", REQUIRED_JOBS: JSON.stringify(needs), GITHUB_STEP_SUMMARY: summary, ...env,
+    });
+  const verify = (event, needs, status, diagnostic) => {
+    const outcome = runResults(event, needs);
+    assert.ifError(outcome.error);
+    assert.equal(outcome.status, status, outcome.stderr);
+    if (diagnostic) assert(outcome.stderr.includes(diagnostic), outcome.stderr);
   };
 
-  const operatorOnly = { ...pr, KEYCLOAK_IDENTITY_NEEDED: "false", KEYCLOAK_IDENTITY: "skipped" };
-  const keycloakOnly = { ...unselected, KEYCLOAK_IDENTITY_NEEDED: "true", KEYCLOAK_IDENTITY: "success" };
-
-  for (const [lane, result, override, expected] of [
-    ["PR with selected jobs", pr, {}, 0],
-    ["PR with unselected unit matrix", unselected, { CHECKS_NEEDED: "false", CHECKS: "skipped" }, 0],
-    ["PR with unrecorded skip reason", unselected, { SELECTION_REASON: "" }, 1],
-    ["PR with cancelled browser build", pr, { REQUIRED_JOBS: '{"changes":{"result":"success"},"portal-browser-build":{"result":"cancelled"}}' }, 1],
-    ["PR with unselected jobs", unselected, {}, 0],
-    ["PR with Keycloak unselected and operator selected", operatorOnly, {}, 0],
-    ["PR with Keycloak unselected and operator failing", operatorOnly, { PLATFORM_OPERATOR_E2E: "failure" }, 1],
-    ["PR with Keycloak unselected and operator result missing", operatorOnly, { PLATFORM_OPERATOR_E2E: "" }, 1],
-    ["PR with operator unselected and Keycloak selected", keycloakOnly, {}, 0],
-    ["PR with operator unselected and Keycloak failing", keycloakOnly, { KEYCLOAK_IDENTITY: "failure" }, 1],
-    ["PR with operator unselected and Keycloak result missing", keycloakOnly, { KEYCLOAK_IDENTITY: "" }, 1],
-    ["PR with a failed signed-in operator shard", pr, { PLATFORM_OPERATOR_E2E: "failure" }, 1],
-    ["PR with selected signed-in operator skipped", pr, { PLATFORM_OPERATOR_E2E: "skipped" }, 1],
-    ["PR with a failed Keycloak identity job", pr, { KEYCLOAK_IDENTITY: "failure" }, 1],
-    ["PR with Keycloak identity skipped without selection evidence", unselected, { KEYCLOAK_IDENTITY_NEEDED: "" }, 1],
-    ["merge queue with Keycloak identity skipped", queue, { KEYCLOAK_IDENTITY: "skipped" }, 1],
-    ["PR with a failed application shard", pr, { APPLICATION_E2E: "failure" }, 1],
-    ["PR with a failed second application lane", pr, { PR_APPLICATION_TAIL: "failure" }, 1],
-    ["PR with a cancelled second application lane", pr, { PR_APPLICATION_TAIL: "cancelled" }, 1],
-    ["PR with an unplanned second application skip", pr, { PR_APPLICATION_TAIL: "skipped" }, 1],
-    ["PR with a cancelled application shard", pr, { APPLICATION_E2E: "cancelled" }, 1],
-    ["PR with application skipped without selection evidence", unselected, { APPLICATION_NEEDED: "" }, 1],
-    ["merge queue with application skipped", queue, { APPLICATION_E2E: "skipped" }, 1],
-    ["PR with a failed Storybook audit", pr, { STORYBOOK: "failure" }, 1],
-    ["PR with selected Storybook skipped", pr, { STORYBOOK: "skipped" }, 1],
-    ["PR with a cancelled Storybook audit", unselected, { STORYBOOK: "cancelled" }, 1],
-    ["PR with Storybook skipped without selection evidence", unselected, { STORYBOOK_NEEDED: "" }, 1],
-    ["PR without a recorded skip reason", unselected, { INTEGRATION_NEEDED: "" }, 1],
-    ["PR with selected images passing", pr, { IMAGES_NEEDED: "true", IMAGES: "success" }, 0],
-    ...["success", "failure", "cancelled", "skipped"].map(second => [
-      "PR with selected second image lane " + second, pr,
-      { IMAGES_NEEDED: "true", IMAGES: "success", PR_IMAGES_SECOND_NEEDED: "true", PR_IMAGES_SECOND: second },
-      second === "success" ? 0 : 1,
-    ]),
-    ["PR with selected images failing", pr, { IMAGES_NEEDED: "true", IMAGES: "failure" }, 1],
-    ["PR with selected images cancelled", pr, { IMAGES_NEEDED: "true", IMAGES: "cancelled" }, 1],
-    ["PR with selected images skipped", pr, { IMAGES_NEEDED: "true", IMAGES: "skipped" }, 1],
-    ["PR with missing image selection", pr, { IMAGES_NEEDED: "", IMAGES: "skipped" }, 1],
-    ["PR with failed unselected images", pr, { IMAGES: "failure" }, 1],
-    ["PR with failed Zammad compatibility", pr, { ZAMMAD_COMPATIBILITY: "failure" }, 1],
-    ["PR with cancelled Zammad compatibility", pr, { ZAMMAD_COMPATIBILITY: "cancelled" }, 1],
-    ["PR with missing Zammad selection", unselected, { ZAMMAD_NEEDED: "" }, 1],
-    ["PR with a selected Zammad job skipped", pr, { ZAMMAD_COMPATIBILITY: "skipped" }, 1],
-    ["PR with a privacy finding", pr, { PRIVACY: "failure" }, 1],
-    ["PR with a skipped privacy scan", pr, { PRIVACY: "skipped" }, 1],
-    ["merge queue with a cancelled privacy scan", queue, { PRIVACY: "cancelled" }, 1],
-    ["merge queue with a failed privacy scan", queue, { PRIVACY: "failure" }, 1],
-    ["PR with new workflow lint findings", pr, { WORKFLOW_LINT: "failure" }, 1],
-    ["PR with workflow lint skipped", pr, { WORKFLOW_LINT: "skipped" }, 1],
-    ["PR with installer portal build failing", pr, { INSTALLER_PORTAL: "failure" }, 1],
-    ["PR with installer portal build skipped despite selection", pr, { INSTALLER_PORTAL: "skipped" }, 1],
-    ["PR with no installer portal selection evidence", unselected, { INSTALLER_PORTAL_NEEDED: "" }, 1],
-    ["merge queue", queue, {}, 0],
-    ["merge queue with Storybook skipped", queue, { STORYBOOK: "skipped" }, 1],
-    ["merge queue with failed images", queue, { IMAGES: "failure" }, 1],
-    ["merge queue with an injected lint failure", queue, { CHECKS: injectedLint.status === 0 ? "success" : "failure" }, 1],
-    ["merge queue with cancelled checks", queue, { CHECKS: "cancelled" }, 1],
-    ["merge queue with skipped checks", queue, { CHECKS: "skipped" }, 1],
-    ["merge queue with missing checks result", queue, { CHECKS: "" }, 1],
-    ["merge queue with failed integration", queue, { INTEGRATION: "failure" }, 1],
-    ["merge queue with failed Zammad compatibility", queue, { ZAMMAD_COMPATIBILITY: "failure" }, 1],
-    ["merge queue with skipped infrastructure", queue, { INFRA: "skipped" }, 1],
-    ["merge queue with cancelled selection", queue, { CHANGES: "cancelled" }, 1],
-    ["merge queue with Zammad compatibility skipped without an applicable diff", queue, { ZAMMAD_COMPATIBILITY: "skipped" }, 1],
-    ["merge queue with selected Zammad compatibility skipped", queue, { ZAMMAD_NEEDED: "true", ZAMMAD_COMPATIBILITY: "skipped" }, 1],
-    ["merge queue without affected Zammad paths", queue, { ZAMMAD_NEEDED: "false", ZAMMAD_COMPATIBILITY: "skipped" }, 1],
-    ["merge queue missing the installer portal build", queue, { INSTALLER_PORTAL_NEEDED: "true", INSTALLER_PORTAL: "skipped" }, 1],
-    ["merge queue with missing installer selection", queue, { INSTALLER_PORTAL_NEEDED: "", INSTALLER_PORTAL: "skipped" }, 1],
-    ["merge queue rejects selection for checks outside the diff", queue, {
-      INSTALLER_PORTAL_NEEDED: "false", INSTALLER_PORTAL: "skipped",
-      STORYBOOK_NEEDED: "false", STORYBOOK: "skipped", INFRA_NEEDED: "false", INFRA: "skipped",
-    }, 1],
-    ["scheduled source suite", nightlySource, {}, 0],
-    ["scheduled source suite with skipped checks", nightlySource, { CHECKS: "skipped" }, 1],
-    ["scheduled source suite with skipped DEV dry-run", nightlySource, { DEV_INSTALL: "skipped" }, 1],
-    ["scheduled source suite with failed DEV dry-run", nightlySource, { DEV_INSTALL: "failure" }, 1],
-    ["scheduled source suite with failed infrastructure", nightlySource, { INFRA: "failure" }, 1],
-    ["scheduled source suite with cancelled browser jobs", nightlySource, { APPLICATION_E2E: "cancelled" }, 1],
-    ["scheduled source suite with failed Zammad compatibility", nightlySource, { ZAMMAD_COMPATIBILITY: "failure" }, 1],
-  ]) {
-    const execution = runGate(run, { ...result, ...override, GITHUB_STEP_SUMMARY: summary });
-    assert.ifError(execution.error);
-    assert.equal(execution.status, expected, `${lane}: ${execution.stderr}`);
+  verify("pull_request", pr, 0);
+  verify("pull_request", { ...pr, changes: { ...pr.changes, outputs: { ...selection, full: "true" } } }, 0);
+  const optional = expectations(requiredPrJobs);
+  optional.changes.outputs = { ...selection, checks: "false", infra: "false" };
+  verify("pull_request", optional, 0);
+  assert.match(await readFile(summary, "utf8"), /Tier 1 checks passed \(PR selection: verified diff and dependency graph\)/u);
+  for (const [id, key] of [["checks", "checks"], ["infra-validate", "infra"]]) {
+    verify("pull_request", {
+      ...optional,
+      changes: { ...optional.changes, outputs: { ...optional.changes.outputs, [key]: "true" } },
+      [id]: { result: "success" },
+    }, 0);
+    for (const result of ["success", "failure", "cancelled"]) {
+      verify("pull_request", { ...optional, [id]: { result } }, 5, `${id}: expected skipped, got ${result}`);
+    }
   }
-  assert.match(await readFile(summary, "utf8"), /Event schedule ran both full unit shards/u);
+  for (const outputs of [
+    {}, { ...selection, reason: "" }, { ...selection, checks: "" }, { ...selection, infra: "unknown" },
+    { ...selection, full: "" }, { ...optional.changes.outputs, full: "true" },
+  ]) {
+    verify("pull_request", { ...optional, changes: { ...optional.changes, outputs } }, 5, "selection");
+  }
+
+  const queueRequired = [...prRequired.filter(id => id !== "dependency-review"), ...fullSuiteJobs];
+  const queue = expectations(queueRequired);
+  verify("merge_group", queue, 0);
+  for (const [event, expected, required] of [["pull_request", pr, prRequired], ["merge_group", queue, queueRequired]]) {
+    for (const id of required) {
+      for (const result of ["skipped", "failure", "cancelled"]) {
+        const needs = { ...expected, [id]: { ...expected[id], result } };
+        if (id === "dependency-review" && result === "cancelled") {
+          verify(event, needs, 1);
+        } else {
+          verify(event, needs, 5, `${id}: expected success, got ${result}`);
+        }
+      }
+      const remaining = { ...expected };
+      delete remaining[id];
+      verify(event, remaining, 5, id === "changes" && event === "pull_request"
+        ? "selection" : `${id}: expected success, got missing`);
+    }
+    for (const id of gateJobs.filter(id => !required.includes(id))) {
+      for (const result of ["success", "failure", "cancelled"]) {
+        verify(event, { ...expected, [id]: { result } }, 5, `${id}: expected skipped, got ${result}`);
+      }
+      const remaining = { ...expected };
+      delete remaining[id];
+      verify(event, remaining, 5, `${id}: expected skipped, got missing`);
+    }
+  }
 
   await t.test("ci-gate identifies a dependency review cancelled at its time limit", () => {
     const metadata = `
@@ -3315,9 +3121,7 @@ curl() {
       [[annotation], "::error::Dependency review was cancelled at its time limit."],
       [[{ ...annotation, message: "The operation was canceled." }], "::error::Dependency review was cancelled."],
     ]) {
-      const execution = runGate(metadata + run, {
-        ...unselected, REVIEW: "cancelled", GITHUB_STEP_SUMMARY: summary,
-        REQUIRED_JOBS: '{"changes":{"result":"success"},"dependency-review":{"result":"cancelled"}}',
+      const execution = runResults("pull_request", { ...pr, "dependency-review": { result: "cancelled" } }, metadata, {
         GITHUB_API_URL: "https://example.invalid", GITHUB_REPOSITORY: "Example/platform",
         GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2", REVIEW_ANNOTATIONS: JSON.stringify(annotations),
       });
@@ -3338,9 +3142,8 @@ test("full dispatch selects the same Tier 3 suite without a diff", async () => {
   });
   assert.equal(jobs.images.strategy.matrix, "${{ fromJSON(needs.changes.outputs.matrix) }}");
   const [, imageQualification] = (await read("docs/runbooks/images-by-digest.md")).split("\n\n", 2);
-  assert.match(imageQualification, /manual Tier 3 runs\s+\(`workflow_dispatch` with `maintenance_only: false`\)/u);
-  assert.equal(jobs["installer-portal"].if, "${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || " +
-    fullDispatch + ") && needs.changes.outputs.installer-portal == 'true' }}");
+  assert.match(imageQualification, /manual Tier 3 runs \(`workflow_dispatch` with `maintenance_only: false`\)/u);
+  assert.equal(jobs["installer-portal"].if, fullSuiteCondition);
   for (const id of ["clamav-runtime", "codeql"]) {
     const path = ".github/workflows/" + id + ".yml";
     assert.equal(jobs[id].uses, "./" + path, id);
@@ -3356,9 +3159,8 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
   const [step] = gate.steps;
-  const [tier3Schedule] = on.schedule;
-  const tier3Condition = "github.event.schedule == '" + tier3Schedule.cron + "' || " + fullDispatch;
-  assert.equal(jobs.changes.if, ciDiffEvents + " || " + tier3Condition);
+  assert.equal(on.schedule.length, 2);
+  assert.equal(jobs.changes.if, ciDiffEvents + " || " + tier3Events);
   assert.equal(gate.if, "always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)");
   assert.deepEqual(planSelection("schedule", ""), {
     full: true, checks: true, lanes: {}, reason: "full suite for schedule",
@@ -3374,7 +3176,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
     assert.equal(jobs.changes.steps.find(step => step.name === name).if, ciDiffEvents);
   }
   assert.equal(jobs.changes.steps.find(step => step.id === "selector-base").if, ciDiffEvents);
-  assert.equal(step.env.TIER3, "${{ " + tier3Condition + " }}");
+  assert.equal(step.env.TIER3, "${{ " + tier3Events + " }}");
   assert.equal(jobs["clamav-runtime"].if, step.env.TIER3);
   assert.equal(jobs.codeql.if, step.env.TIER3);
   assert.deepEqual(jobs.codeql.permissions, { contents: "read", "security-events": "write" });
@@ -3386,8 +3188,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
     "zammad-compatibility", "clamav-runtime", "codeql",
   ];
   const inapplicable = [
-    "privacy", "dependency-review", "pr-images", "pr-images-second", "pr-installer-portal",
-    "pr-application-e2e", "pr-application-tail", "publish",
+    "privacy", "dependency-review", "publish",
   ];
   assert.deepEqual([...gate.needs].sort(), [...required, ...inapplicable].sort());
   const results = Object.fromEntries(gate.needs.map(id => [id, {
@@ -3408,25 +3209,20 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
   check("schedule", results, 0);
   check("workflow_dispatch", results, 0);
   assert.equal(await readFile(summary, "utf8"), "Scheduled Tier 3 checks passed.\nManual Tier 3 checks passed.\n");
-  for (const [id, result] of [
-    ...required.map(id => [id, "skipped"]),
-    ["integration", "cancelled"], ["application-e2e", "failure"], ["codeql", "failure"],
-  ]) {
-    check("schedule", { ...results, [id]: { result } }, 5, id + ": expected success, got " + result);
-  }
-  check("schedule", {}, 5, "changes: expected success, got missing");
-  for (const id of required) {
-    for (const result of ["skipped", "cancelled", "failure"]) {
-      check("workflow_dispatch", { ...results, [id]: { result } }, 5, id + ": expected success, got " + result);
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    for (const id of required) {
+      for (const result of ["skipped", "cancelled", "failure"]) {
+        check(event, { ...results, [id]: { result } }, 5, id + ": expected success, got " + result);
+      }
+      const missing = { ...results };
+      delete missing[id];
+      check(event, missing, 5, id + ": expected success, got missing");
     }
-    const missing = { ...results };
-    delete missing[id];
-    check("workflow_dispatch", missing, 5, id + ": expected success, got missing");
+    for (const id of inapplicable) {
+      check(event, { ...results, [id]: { result: "success" } }, 5, id + ": expected skipped, got success");
+    }
+    assert.notEqual(run(event, results, "false").status, 0);
   }
-  for (const id of inapplicable) {
-    check("workflow_dispatch", { ...results, [id]: { result: "success" } }, 5, id + ": expected skipped, got success");
-  }
-  assert.notEqual(run("workflow_dispatch", results, "false").status, 0);
 });
 
 test("browser jobs share the pinned Chromium archive installer and only main seeds the caches", async () => {
@@ -3620,8 +3416,6 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     "application-e2e": "needs.portal-browser-build.result == 'success'",
     "platform-operator-e2e": "needs.portal-browser-build.result == 'success'",
     "integration-coverage": "needs.integration.result != 'skipped'",
-    "installer-portal": "needs.changes.outputs.installer-portal == 'true'",
-    "pr-installer-portal": "needs.changes.outputs.installer-portal == 'true'",
   };
   for (const [id, job] of Object.entries(jobs)) {
     if (pushJobs.includes(id) || maintenanceJobs.includes(id) || ["ci-gate", "test-coverage"].includes(id)) continue;
@@ -3656,7 +3450,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   const imageSeed = jobs["seed-zammad-cache"];
   assert.equal(imageSeed.if, mainMaintenance);
   assert.equal(imageSeed["continue-on-error"], true);
-  const zammadBuildLimit = jobs["pr-images"]["timeout-minutes"].match(/matrix\.image == 'zammad' && (\d+)/u)?.[1];
+  const zammadBuildLimit = jobs.images["timeout-minutes"].match(/matrix\.image == 'zammad' && (\d+)/u)?.[1];
   assert(imageSeed["timeout-minutes"] > Number(zammadBuildLimit),
     "The Zammad cache seed needs time beyond the cold build allowance to export and save layers");
   assert.equal(imageSeed.needs, undefined);
@@ -3990,32 +3784,15 @@ test("signing, promotion and nightly workflows use the same Cosign pin", async (
     /assert\.equal\(hash\.digest\("hex"\), cosignPin\.linuxAmd64Sha256/u);
 });
 
-test("PR image results gate affected changes while the merge queue requires the full image matrix", async t => {
+test("the full image matrix and main publication share pinned build tools", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const branch = parse(await read(".github/workflows/branch-image.yml")).jobs;
-  const { images, "pr-images": prImages, "pr-image-results": report, "ci-gate": gate, publish } = jobs;
+  const { images, "ci-gate": gate, publish } = jobs;
   assert(gate.needs.includes("images"));
-  assert(gate.needs.includes("pr-images"));
-  assert(gate.needs.includes("pr-images-second"));
-  assert(!gate.needs.includes("pr-image-results"));
   assert.deepEqual(images.needs, ["changes"]);
-  assert.deepEqual(prImages.needs, images.needs);
-  assert.equal(images.if, "${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || " +
-    fullDispatch + ") && needs.changes.outputs.images == 'true' }}");
-  assert.equal(prImages.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' }}");
+  assert.equal(images.if, "${{ !cancelled() && " + fullSuiteEvents + " && needs.changes.result == 'success' }}");
   assert.equal(images.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 8 }}");
-  const extra = jobs["pr-images-second"];
-  for (const [lane, output, slot] of [[prImages, "pr-image-first", 0], [extra, "pr-image-second", 1]]) {
-    assert.deepEqual(lane.strategy, {
-      "fail-fast": false, "max-parallel": 1,
-      matrix: "${{ fromJSON(needs.changes.outputs." + output + ") }}",
-    });
-    assert.equal(lane.concurrency.group, "wasalx-pr-images-" + slot);
-    assert.equal(jobs.changes.outputs[output], "${{ steps.matrix.outputs." + output + " }}");
-    assert.equal(lane["timeout-minutes"], prImages["timeout-minutes"]);
-    assert.equal(lane.steps, images.steps);
-  }
-  assert.equal(extra.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' && needs.changes.outputs.pr-image-second-needed == 'true' }}");
+  assert.equal(images.strategy["fail-fast"], false);
   const imageBuilder = images.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   const publisherBuilder = branch.publish.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   assert.equal(imageBuilder.uses, publisherBuilder.uses);
@@ -4043,14 +3820,6 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(publisherBuilder.with["cache-binary"], false);
   assert.equal(imageBuilder.with.cleanup, false);
   assert.equal(images["continue-on-error"], undefined);
-  assert.equal(prImages["continue-on-error"], undefined);
-  assert.equal(report.if, "${{ !cancelled() && github.event_name == 'pull_request' }}");
-  assert.deepEqual(report.needs, ["pr-images", "pr-images-second"]);
-  assert.equal(report.steps[0].env.IMAGES, "${{ needs.pr-images.result }}");
-  assert.equal(gate.steps[0].env.IMAGES, "${{ github.event_name == 'pull_request' && needs.pr-images.result || needs.images.result }}");
-  assert.equal(gate.steps[0].env.IMAGES_NEEDED, "${{ needs.changes.outputs.images }}");
-  assert.equal(gate.steps[0].env.PR_IMAGES_SECOND, "${{ needs.pr-images-second.result }}");
-  assert.equal(gate.steps[0].env.PR_IMAGES_SECOND_NEEDED, "${{ needs.changes.outputs.pr-image-second-needed }}");
   assert.equal(publish.needs, undefined);
   assert.equal(branch.publish.needs, "queue");
   assert.deepEqual(branch.queue.permissions, { actions: "read", contents: "read", "pull-requests": "read" });
@@ -4060,10 +3829,6 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(build.run, 'python3 scripts/release/images-by-digest.py build --ci --cache read --image "$IMAGE" --output "records/$IMAGE.json"');
   assert.equal(publish.if, "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' }}");
   assert.equal(publish.uses, "./.github/workflows/branch-image.yml");
-  for (const id of ["workflow-lint", "portal-browser-build", "keycloak-identity", "zammad-compatibility"]) {
-    assert.match(jobs[id].if, /github\.event_name != 'push'/u, id);
-    if (id !== "workflow-lint") assert.match(jobs[id].if, /github\.event_name != 'pull_request'/u, id);
-  }
   assert.equal(jobs.privacy.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
   assert.deepEqual(publish.concurrency, { group: "release-${{ github.sha }}", "cancel-in-progress": false });
   assert.equal(branch.publish.strategy["max-parallel"], 8);
@@ -4071,40 +3836,12 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(branch.manifest.concurrency, undefined);
   assert.equal(branch.aliases, undefined);
 
-  const directory = await mkdtemp(join(tmpdir(), "wasalx-ci-image-results-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  for (const imageResult of ["success", "failure", "skipped", "cancelled"]) {
-    const summary = join(directory, imageResult).replaceAll("\\", "/");
-    const reportResult = runWorkflowScript(report.steps[0].run, { IMAGES: imageResult, IMAGES_SECOND: "skipped", GITHUB_STEP_SUMMARY: summary });
-    assert.equal(reportResult.status, ["success", "skipped"].includes(imageResult) ? 0 : 1, reportResult.stderr);
-    assert.equal((await readFile(summary, "utf8")).trim(), `PR image builds: ${imageResult}`);
-    if (imageResult === "failure") assert.match(reportResult.stdout, /::error::PR image builds: failure/u);
 
-    const result = runGate(gate.steps[0].run, {
-      EVENT: "merge_group", CHANGES: "success", PRIVACY: "success", WORKFLOW_LINT: "success", STORYBOOK: "success", APPLICATION_E2E: "success", PR_APPLICATION_TAIL: "skipped", PLATFORM_OPERATOR_E2E: "success", KEYCLOAK_IDENTITY: "success", CHECKS: "success", REVIEW: "skipped",
-      IMAGES_NEEDED: "true", IMAGES: imageResult, PR_IMAGES_SECOND_NEEDED: "", PR_IMAGES_SECOND: "skipped", INTEGRATION: "success", PORTAL_INTEGRATION: "success",
-      INTEGRATION_COVERAGE: "success", DEV_INSTALL: "success", DEV_INSTALL_NEEDED: "true", INFRA: "success",
-      ZAMMAD_COMPATIBILITY: "success",
-      INSTALLER_PORTAL_NEEDED: "true", INSTALLER_PORTAL: "success",
-    });
-    assert.equal(result.status, imageResult === "success" ? 0 : 1, `merge_group/${imageResult}: ${result.stderr}`);
-  }
-  const summary = join(directory, "gate").replaceAll("\\", "/");
-  const result = runGate(gate.steps[0].run, {
-    EVENT: "pull_request", CHANGES: "success", PRIVACY: "success", WORKFLOW_LINT: "success", STORYBOOK: "success", APPLICATION_E2E: "success", PR_APPLICATION_TAIL: "success", PLATFORM_OPERATOR_E2E: "success", KEYCLOAK_IDENTITY: "success", CHECKS: "success", REVIEW: "success",
-    IMAGES_NEEDED: "false", IMAGES: "skipped", PR_IMAGES_SECOND_NEEDED: "false", PR_IMAGES_SECOND: "skipped", INTEGRATION_NEEDED: "false", INTEGRATION: "skipped",
-    PORTAL_INTEGRATION: "skipped", INTEGRATION_COVERAGE: "skipped", DEV_INSTALL_NEEDED: "false", DEV_INSTALL: "skipped",
-    INSTALLER_PORTAL_NEEDED: "false", INSTALLER_PORTAL: "skipped",
-    INFRA_NEEDED: "false", INFRA: "skipped", GITHUB_STEP_SUMMARY: summary,
-    ZAMMAD_COMPATIBILITY: "success",
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert((await readFile(summary, "utf8")).includes(report.name));
 });
 
 test("main checks the rebuilt foundation PostgreSQL image before publishing it", async () => {
   const { publish } = parse(await read(".github/workflows/branch-image.yml")).jobs;
-  const { "pr-images": prImages } = parse(await read(".github/workflows/ci.yml")).jobs;
+  const { images } = parse(await read(".github/workflows/ci.yml")).jobs;
   const name = "Verify foundation PostgreSQL compatibility";
   const build = publish.steps.findIndex(step => step.name === "Build without cache imports, export layers and inspect");
   const compatibility = publish.steps.findIndex(step => step.name === name);
@@ -4114,7 +3851,7 @@ test("main checks the rebuilt foundation PostgreSQL image before publishing it",
   const step = publish.steps[compatibility];
   assert.equal(step.if, "matrix.image == 'foundation-postgres' && steps.image.outputs.pending == 'false'");
   assert.equal(step["continue-on-error"], undefined);
-  assert.equal(step.run, prImages.steps.find(step => step.name === name).run);
+  assert.equal(step.run, images.steps.find(step => step.name === name).run);
 });
 
 test("Prometheus build and publication share one deadline", async t => {
@@ -4461,10 +4198,9 @@ test("main alias updates report independently and use the exact successful CI at
   }
 });
 
-test("optional PR lanes run on diff errors and gate their applicable checks", async t => {
+test("PR infrastructure validation selects affected paths and runs on diff errors", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const { "infra-validate": job, "ci-gate": gate, changes } = jobs;
-  const [gateStep] = gate.steps;
   assert(!Object.hasOwn(jobs, "terraform-test"));
   assert.equal(job.needs, "changes");
   assert.equal(job.if, "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch +
@@ -4476,12 +4212,7 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
     ["bash scripts/validate-infra.sh --terraform-test-only", undefined],
   ]);
   assert(gate.needs.includes("infra-validate"));
-  assert.equal(gateStep.env.INFRA, "${{ needs.infra-validate.result }}");
-  assert.equal(gateStep.env.INFRA_NEEDED, "${{ needs.changes.outputs.infra }}");
   assert.equal(changes.outputs.infra, "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}");
-  assert.equal(changes.outputs["dev-install"], "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.dev-install == 'true') && 'true' || steps.dev-install.outputs.needed }}");
-  assert.equal(changes.outputs.integration, "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.integration == 'true') && 'true' || steps.integration.outputs.needed }}");
-  assert.equal(changes.outputs.zammad, "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.zammad == 'true') && 'true' || steps.zammad.outputs.needed }}");
   const paths = [
     "infra/helm/", "infra/terraform/", ":(glob)scripts/validate-*", "scripts/release/fetch-verified-asset.sh",
     "compose.full.yaml", "tests/fixtures/production-backup-alerts.yaml", "tests/secret-adapter-readiness.test.rb",
@@ -4489,283 +4220,72 @@ test("optional PR lanes run on diff errors and gate their applicable checks", as
   ].join(" ");
   const directory = await mkdtemp(join(tmpdir(), "wasalx-infra-validate-changes-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const summary = join(directory, "gate-summary").replaceAll("\\", "/");
-  for (const [id, diffPaths] of [
-    ["infra", paths],
-    ["dev-install", [
-      "scripts/dev-install/", "scripts/test-docker-stack.sh", "tests/installer-dev-recreatability.test.mjs",
-      "scripts/contracts/smtp-simulation-server.mjs", "scripts/contracts/prepare-smtp-test-tls.mjs",
-      "services/invitation-mailer/", "packages/observability/", "scripts/release/fetch-verified-asset.sh",
-      ".github/actions/ci-pnpm/bootstrap.sh", "pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", "tsconfig.json", ".npmrc", "patches/",
-      "scripts/release/installer-stages.mjs", "scripts/release/installer-stack.mjs", ".github/workflows/branch-image.yml",
-      "compose.yaml", "compose.full.yaml", "scripts/release/compose-stage-lock.mjs",
-      "scripts/release/compose-stage-config.json", "scripts/release/image_registry_retry.py",
-      ".github/workflows/ci.yml"].join(" ")],
-    ["integration", [".github/workflows/ci.yml", ".github/actions/ci-pnpm/", ".github/actions/ci-chromium/", "scripts/release/fetch-verified-asset.sh",
-      "scripts/test-postgres-integration.mjs",
-      "scripts/postgres-scenario-registry.mjs", "services/control-api/", "services/connector-worker/", "packages/", "infra/docker/postgres/",
-      "infra/docker/full/postgres/", ":(glob)tests/*postgres*.mjs", "tests/meta-routing-fixture.mjs",
-      "tests/group-designation-evidence.mjs", "tests/fixtures/", "tests/helpers/", "tests/support/",
-      "app/auth/", "app/platform/auth/", "app/api/health/", "app/WasalXApp.tsx", "lib/request-auth.ts",
-      ":(glob)lib/*portal-session*.ts", ":(glob)lib/*oidc*.ts", "infra/docker/full/keycloak/bootstrap-user.mjs",
-      "scripts/run-application-e2e.mjs", "scripts/release/ci-browser-runtime.mjs", "playwright.application.config.ts",
-      "tests/multitenant-e2e.test.mjs", "tests/platform-invitation-e2e.test.mjs", "tests/portal-security-headers.test.mjs",
-      "tests/rendered-html.test.mjs", "tests/app-first-load-js-budget.json", "tests/installer-preimage.test.mjs"].join(" ")],
-    ["zammad", [
-      "compose.yaml", "compose.full.yaml", ".dockerignore", "infra/docker/Dockerfile.zammad", "infra/docker/full/zammad/",
-      "infra/docker/fetch-source-archive.sh", "infra/docker/full/keycloak/apk-add-with-retry.sh",
-      "public/fonts/",
-      "zammad-addon.json", "zammad-package/", "build/zammad/", "release/installer-images.json",
-      ":(glob)scripts/*zammad*", ":(glob)scripts/contracts/*mailbox*", "scripts/contracts/meta-simulation-server.mjs",
-      "scripts/release/operator-input.mjs", "scripts/release/simulation-meta-input.mjs",
-      "app/AttachmentFilePicker.tsx", "app/Inbox.tsx", "app/TicketInbox.tsx", "app/GroupInbox.tsx", "app/api/inbox/attachment/", "lib/i18n/",
-      "tests/zammad-image-browser-compat.test.mjs", "tests/meta-routing-fixture.mjs", ":(glob)tests/**/*.rb",
-      ...await zammadFixtureDependencies(),
-      "services/control-api/", "services/connector-worker/", "packages/", "lib/domain.ts", "lib/literal-matcher.ts",
-      "scripts/build-services.mjs", "tsconfig.json", ":(glob)services/*/tsconfig*.json", ".gitattributes",
-      "tests/outbound-media.test.mjs", "tests/simulation-portal-reply-browser.test.mjs",
-      "tests/zammad-sidebar-component-harness.test.mjs",
-      "scripts/release/simulation-portal-reply-browser.mjs",
-      ":(glob)**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", "patches/",
-      ".github/actions/ci-pnpm/", ".github/actions/ci-buildx/", ".github/actions/ci-chromium/",
-      ".github/actions/zammad-compat-image/", ".github/workflows/zammad-compatibility.yml",
-      "scripts/release/prepare-buildx-cache.sh", "scripts/release/fetch-verified-asset.sh",
-      "scripts/release/installer-mirror-images.py", "scripts/release/image_registry_retry.py", ".github/workflows/ci.yml",
-    ].join(" ")],
-  ]) {
-    const detector = changes.steps.find(step => step.id === id);
-    assert.equal(detector.if, id === "infra" || id === "zammad" ? undefined : "github.event_name == 'pull_request'");
-    const usesSharedBase = id === "infra" || id === "zammad";
-    if (usesSharedBase) assert.equal(detector.env.BASE, "${{ steps.selector-base.outputs.sha }}");
-    const cases = [["HEAD^1", 0, false], ["HEAD^1", 1, true], ["HEAD^1", 128, true]];
-    if (usesSharedBase) cases.push(["", 0, true]);
-    for (const [baseRef, status, needed] of cases) {
-      const outputFile = join(directory, `${id}-${baseRef ? status : "empty"}`);
-      const result = runWorkflowScript(`git() {
+  const detector = changes.steps.find(step => step.id === "infra");
+  assert.equal(detector.env.BASE, "${{ steps.selector-base.outputs.sha }}");
+  for (const [base, status, needed] of [["HEAD^1", 0, false], ["HEAD^1", 1, true], ["HEAD^1", 128, true], ["", 0, true]]) {
+    const outputFile = join(directory, `infra-${base ? status : "empty"}`);
+    const result = runWorkflowScript(`git() {
   test "$*" = "diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- $DIFF_PATHS" || exit 99
   return "$DIFF_STATUS"
 }
 ${detector.run}`, {
-        GITHUB_OUTPUT: outputFile.replaceAll("\\", "/"), DIFF_PATHS: diffPaths, DIFF_STATUS: String(status), BASE: baseRef,
-        EVENT: "merge_group",
-      });
-      assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-      assert.equal((await readFile(outputFile, "utf8")).trim(), `needed=${needed}`);
-    }
-  }
-  for (const [event, needed, jobResult, status] of [
-    ["pull_request", "true", "success", 0],
-    ["pull_request", "false", "skipped", 0],
-    ["pull_request", "", "skipped", 1],
-    ["pull_request", "true", "skipped", 1],
-    ["pull_request", "false", "failure", 1],
-    ["pull_request", "false", "cancelled", 1],
-    ["merge_group", "", "success", 0],
-    ["merge_group", "false", "skipped", 1],
-    ["merge_group", "true", "skipped", 1],
-    ["merge_group", "", "skipped", 1],
-    ["merge_group", "", "failure", 1],
-  ]) {
-    const pr = event === "pull_request";
-    const result = runGate(gateStep.run, {
-      EVENT: event, CHANGES: "success", PRIVACY: "success", WORKFLOW_LINT: "success", STORYBOOK: "success", APPLICATION_E2E: "success", PR_APPLICATION_TAIL: pr ? "success" : "skipped", PLATFORM_OPERATOR_E2E: "success", KEYCLOAK_IDENTITY: "success", CHECKS: "success", REVIEW: pr ? "success" : "skipped",
-      IMAGES_NEEDED: pr ? "false" : "true", IMAGES: pr ? "skipped" : "success", PR_IMAGES_SECOND_NEEDED: pr ? "false" : "", PR_IMAGES_SECOND: "skipped", INTEGRATION_NEEDED: "false",
-      INTEGRATION: pr ? "skipped" : "success", PORTAL_INTEGRATION: pr ? "skipped" : "success",
-      INTEGRATION_COVERAGE: pr ? "skipped" : "success",
-      DEV_INSTALL_NEEDED: pr ? "false" : "true", DEV_INSTALL: pr ? "skipped" : "success",
-      INSTALLER_PORTAL_NEEDED: pr ? "false" : "true", INSTALLER_PORTAL: pr ? "skipped" : "success",
-      INFRA_NEEDED: needed, INFRA: jobResult, GITHUB_STEP_SUMMARY: summary,
-      ZAMMAD_COMPATIBILITY: "success",
+      GITHUB_OUTPUT: outputFile.replaceAll("\\", "/"), DIFF_PATHS: paths, DIFF_STATUS: String(status), BASE: base,
     });
-    assert.equal(result.status, status, `${event}/${needed}/${jobResult}: ${result.error?.message ?? result.stderr}`);
-  }
-  for (const [needed, jobResult, status] of [
-    ["true", "success", 0], ["false", "skipped", 0], ["true", "skipped", 1], ["", "skipped", 1],
-    ["true", "failure", 1], ["true", "cancelled", 1],
-  ]) {
-    const result = runGate(gateStep.run, {
-      EVENT: "pull_request", CHANGES: "success", PRIVACY: "success", WORKFLOW_LINT: "success", STORYBOOK: "success", APPLICATION_E2E: "success", PR_APPLICATION_TAIL: "success", PLATFORM_OPERATOR_E2E: "success", KEYCLOAK_IDENTITY: "success", CHECKS: "success", REVIEW: "success",
-      IMAGES_NEEDED: "false", IMAGES: "skipped", PR_IMAGES_SECOND_NEEDED: "false", PR_IMAGES_SECOND: "skipped", INTEGRATION_NEEDED: "false",
-      INTEGRATION: "skipped", PORTAL_INTEGRATION: "skipped", INTEGRATION_COVERAGE: "skipped",
-      DEV_INSTALL_NEEDED: needed, DEV_INSTALL: jobResult, INFRA_NEEDED: "false", INFRA: "skipped",
-      ZAMMAD_COMPATIBILITY: "success",
-      INSTALLER_PORTAL_NEEDED: "false", INSTALLER_PORTAL: "skipped",
-      GITHUB_STEP_SUMMARY: summary,
-    });
-    assert.equal(result.status, status, `dev-install/${needed}/${jobResult}: ${result.error?.message ?? result.stderr}`);
-  }
-  for (const [event, needed, postgres, portal, coverage, status] of [
-    ["pull_request", "true", "success", "success", "success", 0],
-    ["pull_request", "true", "skipped", "skipped", "skipped", 1],
-    ["pull_request", "", "skipped", "skipped", "skipped", 1],
-    ["pull_request", "true", "success", "failure", "success", 1],
-    ["pull_request", "true", "success", "cancelled", "success", 1],
-    ["merge_group", "", "success", "success", "success", 0],
-    ["merge_group", "", "failure", "success", "success", 1],
-    ["merge_group", "", "success", "skipped", "success", 1],
-    ["merge_group", "", "success", "success", "skipped", 1],
-  ]) {
-    const pr = event === "pull_request";
-    const result = runGate(gateStep.run, {
-      EVENT: event, CHANGES: "success", PRIVACY: "success", WORKFLOW_LINT: "success", STORYBOOK: "success", APPLICATION_E2E: "success", PR_APPLICATION_TAIL: pr ? "success" : "skipped", PLATFORM_OPERATOR_E2E: "success", KEYCLOAK_IDENTITY: "success", CHECKS: "success", REVIEW: pr ? "success" : "skipped",
-      IMAGES_NEEDED: pr ? "false" : "true", IMAGES: pr ? "skipped" : "success", PR_IMAGES_SECOND_NEEDED: pr ? "false" : "", PR_IMAGES_SECOND: "skipped", DEV_INSTALL_NEEDED: pr ? "false" : "true", DEV_INSTALL: pr ? "skipped" : "success",
-      INSTALLER_PORTAL_NEEDED: pr ? "false" : "true", INSTALLER_PORTAL: pr ? "skipped" : "success",
-      INFRA_NEEDED: "true", INFRA: "success", INTEGRATION_NEEDED: needed, GITHUB_STEP_SUMMARY: summary,
-      INTEGRATION: postgres, PORTAL_INTEGRATION: portal, INTEGRATION_COVERAGE: coverage,
-      ZAMMAD_COMPATIBILITY: "success",
-    });
-    assert.equal(result.status, status, [event, needed, postgres, portal, coverage].join("/"));
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    assert.equal((await readFile(outputFile, "utf8")).trim(), `needed=${needed}`);
   }
 });
 
-async function zammadFixtureDependencies() {
-  const tracked = new Set(execFileSync("git", ["ls-files", "-z"], {
-    cwd: repository, encoding: "utf8", windowsHide: true,
-  }).split("\0"));
-  const sources = new Set([
-    "tests/zammad-image-browser-compat.test.mjs",
-    "tests/outbound-media.test.mjs",
-    "tests/helpers/operator-input-fixtures.mjs", // The source-checks Node preload.
-    "tests/simulation-portal-reply-browser.test.mjs",
-    "tests/zammad-sidebar-component-harness.test.mjs",
-    "scripts/release/simulation-portal-reply-browser.mjs", // Read as text by its unit test.
-    "scripts/build-services.mjs",
-    ...[...tracked].filter(file => /^scripts\/(?:[^/]*zammad[^/]*|contracts\/[^/]*mailbox[^/]*)\.mjs$/u.test(file)),
-  ]);
-  for (const file of sources) {
-    if (!/\.[cm]?[jt]sx?$/u.test(file)) continue;
-    const { importedFiles } = ts.preProcessFile(await read(file), true, true);
-    for (const { fileName } of importedFiles) {
-      if (!fileName.startsWith(".")) continue;
-      const dependency = posix.join(posix.dirname(file), fileName);
-      if (tracked.has(dependency)) sources.add(dependency);
-    }
-  }
-  return [...sources].filter(file => /^tests\/(?:fixtures|helpers|support)\//u.test(file)).sort();
-}
-
-test("Zammad compatibility selects changes to outbound dependencies and service build inputs", async t => {
-  const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const { run, env } = jobs.changes.steps.find(step => step.id === "zammad");
-  const selector = jobs.changes.steps.find(step => step.id === "selector-base");
-  assert.equal(env.EVENT, "${{ github.event_name }}");
-  assert.equal(env.BASE, "${{ steps.selector-base.outputs.sha }}");
-  assert.equal(selector.env.BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}");
-  const directory = await mkdtemp(join(tmpdir(), "zammad-compatibility-selection-"));
+test("fixture-only PRs select dependency lanes and fail closed on an unmapped helper", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "ci-selection-fixtures-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], {
     cwd: directory, encoding: "utf8", windowsHide: true,
-  });
+  }).trim();
   git("init", "--quiet");
-  git("commit", "--quiet", "--allow-empty", "-m", "Base");
-  const base = git("rev-parse", "HEAD").trim();
-  const output = join(directory, "selection");
-  const runSelector = async (script, baseRef, event) => {
-    await writeFile(output, "");
-    const result = runWorkflowScript(script, { BASE: baseRef, EVENT: event, GITHUB_OUTPUT: output.replaceAll("\\", "/") }, directory);
-    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-    return (await readFile(output, "utf8")).trim();
-  };
-  const selected = async (baseRef, event = "pull_request") => {
-    const resolved = await runSelector(selector.run, baseRef, event);
-    return runSelector(run, resolved.replace(/^sha=/u, ""), event);
-  };
-  for (const [path, expected] of [
-    ["services/control-api/src/ticket-reply-target.ts", true],
-    ["services/connector-worker/src/media-runtime.ts", true],
-    ["packages/core/src/outbound-text.ts", true],
-    ["lib/domain.ts", true],
-    ["lib/literal-matcher.ts", true],
-    ["scripts/build-services.mjs", true],
-    ["tsconfig.json", true],
-    ["services/invitation-mailer/tsconfig.json", true],
-    ["app/AttachmentFilePicker.tsx", true],
-    ["app/TicketInbox.tsx", true],
-    ["app/api/inbox/attachment/route.ts", true],
-    ["lib/i18n/messages/ar/cases.ts", true],
-    ["public/fonts/NotoSansArabic-Variable.woff2", true],
-    ["public/fonts/NotoSansArabic-OFL.txt", true],
-    ["infra/docker/fetch-source-archive.sh", true],
-    ["infra/docker/full/keycloak/apk-add-with-retry.sh", true],
-    ["tests/simulation-portal-reply-browser.test.mjs", true],
-    ["tests/zammad-sidebar-component-harness.test.mjs", true],
-    [".github/actions/zammad-compat-image/action.yml", true],
-    [".github/actions/ci-chromium/action.yml", true],
-    [".github/actions/ci-buildx/action.yml", true],
-    ["scripts/release/prepare-buildx-cache.sh", true],
-    ["scripts/release/fetch-verified-asset.sh", true],
-    ["compose.yaml", true],
-    ["scripts/release/installer-mirror-images.py", true],
-    ["scripts/release/image_registry_retry.py", true],
-    ...(await zammadFixtureDependencies()).map(path => [path, true]),
-    ["tests/support/workspace-picker.fixture.mjs", false],
-    ["scripts/contracts/meta-simulation-server.mjs", true],
-    ["scripts/release/simulation-meta-input.mjs", true],
-    ["tests/meta-routing-fixture.mjs", true],
-    ["tests/support/ci-fixture-network.mjs", false],
-    [".github/workflows/zammad-compatibility.yml", true],
-    [".github/workflows/ci.yml", false],
-    ["docs/release.md", false],
-  ]) {
+  const portal = "tests/support/workspace-picker.fixture.mjs";
+  const zammad = "tests/fixtures/zammad-ticket-template-fixture.mjs";
+  const preload = "tests/helpers/operator-input-fixtures.mjs";
+  const unmapped = "tests/helpers/unmapped.fixture.mjs";
+  const workflow = ".github/workflows/zammad-compatibility.yml";
+  for (const [path, contents] of Object.entries({
+    "package.json": await read("package.json"),
+    [workflow]: await read(workflow),
+    "tests/multitenant-e2e.test.mjs": 'import "./support/workspace-picker.fixture.mjs";\n',
+    "tests/zammad-image-browser-compat.test.mjs": 'import "./fixtures/zammad-ticket-template-fixture.mjs";\n',
+    [portal]: "export const fixture = true;\n",
+    [zammad]: "export const fixture = true;\n",
+    [preload]: "export const fixture = true;\n",
+    [unmapped]: "export const fixture = true;\n",
+  })) {
     await mkdir(join(directory, posix.dirname(path)), { recursive: true });
-    await writeFile(join(directory, path), "fixture\n");
+    await writeFile(join(directory, path), contents);
     git("add", "--", path);
-    git("commit", "--quiet", "-m", "Change one input");
-    assert.equal(await selected("HEAD^1"), 'needed=' + expected, path);
-    assert.equal(await selected("HEAD^1", "merge_group"), 'needed=' + (expected || path === ".github/workflows/ci.yml"), path);
   }
-  assert.equal(await selected(base, "merge_group"), "needed=true", "the group includes affected changes before its final commit");
-  assert.equal(await selected(git("rev-parse", "HEAD^1").trim(), "merge_group"), "needed=false", "the path filter reports false for a docs-only group");
-  assert.equal(await selected(""), "needed=true", "a missing base cannot skip compatibility");
-  assert.equal(await selected("0".repeat(40)), "needed=true", "an unresolvable base cannot skip compatibility");
-  const nonAncestor = git("commit-tree", git("rev-parse", "HEAD^{tree}").trim(), "-p", base, "-m", "Other branch").trim();
-  git("diff", "--quiet", nonAncestor, "HEAD");
-  assert.equal(await selected(nonAncestor), "needed=true", "a clean diff against a non-ancestor cannot skip compatibility");
+  git("commit", "--quiet", "-m", "Seed the fixture dependencies");
 
-  await t.test("fixture-only PRs select lanes by dependency and fail closed on an unmapped helper", async t => {
-    const portal = "tests/support/workspace-picker.fixture.mjs";
-    const zammad = "tests/fixtures/zammad-ticket-template-fixture.mjs";
-    const preload = "tests/helpers/operator-input-fixtures.mjs";
-    const unmapped = "tests/helpers/unmapped.fixture.mjs";
-    const workflow = ".github/workflows/zammad-compatibility.yml";
-    for (const [path, contents] of Object.entries({
-      "package.json": await read("package.json"),
-      [workflow]: await read(workflow),
-      "tests/multitenant-e2e.test.mjs": 'import "./support/workspace-picker.fixture.mjs";\n',
-      "tests/zammad-image-browser-compat.test.mjs": 'import "./fixtures/zammad-ticket-template-fixture.mjs";\n',
-      [unmapped]: "export const fixture = true;\n",
-    })) {
-      await mkdir(join(directory, posix.dirname(path)), { recursive: true });
-      await writeFile(join(directory, path), contents);
-      git("add", "--", path);
-    }
-    git("commit", "--quiet", "-m", "Seed the fixture dependencies");
-    assert.equal(jobs.changes.outputs.zammad, "${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.zammad == 'true') && 'true' || steps.zammad.outputs.needed }}");
+  for (const [fixture, lanes] of [
+    [portal, ["integration"]],
+    [zammad, ["zammad"]],
+    [preload, ["integration", "zammad"]],
+    [unmapped, []],
+  ]) {
+    await t.test(fixture, async () => {
+      const base = git("rev-parse", "HEAD");
+      await writeFile(join(directory, fixture), "updated fixture\n");
+      git("add", "--", fixture);
+      const tree = git("write-tree");
+      const feature = git("commit-tree", tree, "-p", base, "-m", "Modify the fixture");
+      git("update-ref", "HEAD", git("commit-tree", tree, "-p", base, "-p", feature, "-m", "PR test merge"));
+      assert.equal(git("diff", "--name-status", base, "HEAD"), "M\t" + fixture);
 
-    for (const [fixture, lanes] of [
-      [portal, ["integration"]],
-      [zammad, ["zammad"]],
-      [preload, ["integration", "zammad"]],
-      [unmapped, []],
-    ]) {
-      await t.test(fixture, async () => {
-        const fixtureBase = git("rev-parse", "HEAD").trim();
-        await writeFile(join(directory, fixture), "updated fixture\n");
-        git("add", "--", fixture);
-        const tree = git("write-tree").trim();
-        const feature = git("commit-tree", tree, "-p", fixtureBase, "-m", "Modify the fixture").trim();
-        git("update-ref", "HEAD", git("commit-tree", tree, "-p", fixtureBase, "-p", feature, "-m", "PR test merge").trim());
-        assert.equal(git("diff", "--name-status", fixtureBase, "HEAD").trim(), "M\t" + fixture);
-
-        const selection = planSelection("pull_request", fixtureBase, directory);
-        assert.equal(selection.full, lanes.length === 0, selection.reason);
-        assert.equal(selection.checks, true);
-        assert.deepEqual(Object.keys(selection.lanes).filter(key => selection.lanes[key]), lanes);
-        if (lanes.length === 0) assert.equal(selection.reason, "unmapped input (" + fixture + ")");
-        assert.equal(await selected(fixtureBase), "needed=" + lanes.includes("zammad"));
-      });
-    }
-  });
+      const selection = planSelection("pull_request", base, directory);
+      assert.equal(selection.full, lanes.length === 0, selection.reason);
+      assert.equal(selection.checks, true);
+      assert.deepEqual(Object.keys(selection.lanes).filter(key => selection.lanes[key]), lanes);
+      if (lanes.length === 0) assert.equal(selection.reason, "unmapped input (" + fixture + ")");
+    });
+  }
 });
 
 function assertRequiredZammadStep(step) {
@@ -4786,11 +4306,9 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   const compatibility = parse(await read(workflow));
   const job = jobs["zammad-compatibility"];
   assert.equal(job.needs, "changes");
-  assert.equal(job.if, "${{ !cancelled() && github.event_name != 'push' && github.event.schedule != '43 23 * * *' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.zammad != 'false') }}");
+  assert.equal(job.if, fullSuiteCondition);
   assert.equal(job.uses, `./${workflow}`);
   assert(jobs["ci-gate"].needs.includes("zammad-compatibility"));
-  assert.equal(jobs["ci-gate"].steps[0].env.ZAMMAD_COMPATIBILITY, "${{ needs.zammad-compatibility.result }}");
-  assert.equal(jobs["ci-gate"].steps[0].env.ZAMMAD_NEEDED, "${{ needs.changes.outputs.zammad }}");
   assert(nightly.on.schedule.length > 0);
   assert.equal(nightly.jobs["zammad-compatibility"].uses, job.uses);
   assert.match(nightly.jobs["zammad-compatibility"].if, /github\.event_name == 'schedule'/u);
@@ -4876,21 +4394,8 @@ pnpm() {
 ` + bootstrap.replace("/tmp/zammad-package.json", '"$PIN_MANIFEST"');
   const directory = await mkdtemp(join(tmpdir(), "zammad-toolchain-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const route = jobs.changes.steps.find(step => step.id === "zammad-slots");
-  assert.equal(route.if, "github.event_name == 'pull_request'");
-  assert.equal(route.env.PR_NUMBER, "${{ github.event.pull_request.number }}");
-  assert.equal(jobs.changes.outputs["zammad-slots"], "${{ steps.zammad-slots.outputs.slots }}");
-  assert.equal(compatibility.on.workflow_call.inputs["pr-slots"].type, "string");
-  assert.equal(job.with["pr-slots"],
-    `\${{ needs.changes.outputs.zammad-slots || '{"browser":0,"native":1,"source":2}' }}`);
-  const routes = join(directory, "routes");
-  for (const [number, slots] of [[300, [0, 1, 2]], [301, [1, 2, 0]], [302, [2, 0, 1]]]) {
-    await writeFile(routes, "");
-    const result = runWorkflowScript(route.run, { PR_NUMBER: String(number), GITHUB_OUTPUT: routes });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse((await readFile(routes, "utf8")).trim().slice("slots=".length)),
-      { browser: slots[0], native: slots[1], source: slots[2] });
-  }
+  assert.equal(job.with, undefined);
+  assert.deepEqual(compatibility.on, { workflow_call: null });
   const pinManifest = join(directory, "package.json").replaceAll("\\", "/");
   const version = "11.21.0";
   for (const packageManager of [undefined, "yarn@1.0.0", "pnpm@latest", "pnpm@11.21.0+sha512.00"]) {
