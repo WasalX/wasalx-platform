@@ -4,8 +4,8 @@ import { expect } from "@playwright/test";
 import { languageTag, textDirection } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import {
+  platformTenantCell,
   tenantId,
-  tenantName,
   withTenantTransaction,
 } from "./signed-platform-fixture.mjs";
 
@@ -60,7 +60,7 @@ export async function assertSignedTransitionPaging(t, resources, origin) {
 
     const signIn = await operator.newPage();
     await signIn.goto(`${origin}/platform`);
-    await signIn.getByText(tenantName, { exact: true }).waitFor();
+    await platformTenantCell(signIn).waitFor();
     await signIn.close();
     let scope;
     const listPath = `/operations/tenants/${tenantId}/meta/account-transitions`;
@@ -88,8 +88,9 @@ export async function assertSignedTransitionPaging(t, resources, origin) {
           await expect(page.locator("html")).toHaveAttribute("lang", locale);
           const dir = textDirection(locale);
           await expect(page.locator("html")).toHaveAttribute("dir", dir);
-          const tenantText = page.getByText(tenantName, { exact: true });
-          const row = page.getByRole("row").filter({ has: tenantText });
+          const row = page
+            .getByRole("row")
+            .filter({ has: platformTenantCell(page) });
           const openOpts = {
             name: copy["platform.metaTransition.open"],
             exact: true,

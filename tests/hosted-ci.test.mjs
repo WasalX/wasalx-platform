@@ -376,12 +376,11 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   const fixtureSpecs = new Map(applicationMatrix.locale.map(locale => {
     const argv = ["pnpm", "test:e2e"];
     const env = { WASALX_E2E_LOCALES: locale, WASALX_E2E_ROLES: "tenant_owner",
-      WASALX_E2E_PLATFORM_URL: "", WASALX_E2E_OWNER_PART: "" };
+      WASALX_E2E_PLATFORM_URL: "" };
     const cases = discoverBrowserCases({ argv, env });
     const splitCases = ownerSuites.flatMap(suite => {
       const cases = discoverBrowserCases({
-        argv, env: { ...env, WASALX_E2E_OWNER_PART: suite.owner_part,
-          PWTEST_SHARD_WEIGHTS: suite.shard_weights ?? "" },
+        argv, env: { ...env, PWTEST_SHARD_WEIGHTS: suite.shard_weights },
       }, suite.shard);
       ownerPlans.push({ locale, suite, cases });
       return cases;
@@ -405,24 +404,34 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
   await t.test("owner fixture shards reserve two minutes of planned job time", async () => {
-    const { application_owner_planning: timing } = JSON.parse(await read(".github/ci-timings.json"));
+    const { application_owner_planning: timing, jobs: measurements } = JSON.parse(await read(".github/ci-timings.json"));
     const plans = ownerPlans.map(({ locale, suite, cases }) => {
       assert(Number.isSafeInteger(suite.timeout_minutes) && suite.timeout_minutes > 0, "Missing owner shard timeout");
       const limitMs = suite.timeout_minutes * 60_000;
       const { samples, groups } = timing[locale];
       assert(samples.length >= 5, "Missing owner timing samples for " + locale);
+      const shardIndex = suite.shard - 1;
+      const leg = `${locale}, tenant_owner, shard ${suite.shard}/3`;
+      const wallTimes = measurements["application-e2e"].legs[leg].samples;
+      assert.deepEqual(samples.map(([run, jobs]) => [run, jobs[shardIndex]]),
+        wallTimes.map(({ run, job }) => [run, job]), "Planning and wall-time samples differ for " + leg);
       const counts = Map.groupBy(cases, ({ project, file }) => project + "/" + file);
-      const plannedMs = samples.map(([, , , desktopMs, mobileMs], index) => {
-        const overheadMs = suite.owner_part === "desktop" ? desktopMs
-          : suite.owner_part === "mobile-tablet" ? mobileMs : Math.max(desktopMs, mobileMs);
+      const plannedMs = samples.map(([, , overhead], index) => {
+        const overheadMs = overhead[shardIndex];
+        assert(Number.isSafeInteger(overheadMs) && overheadMs >= 0 && overheadMs <= wallTimes[index].seconds * 1_000,
+          "Invalid job overhead for " + leg);
         return overheadMs + [...counts].reduce((total, [key, group]) => {
-          const [measuredCount, durations] = groups[key] ?? [0, Array(samples.length).fill(0)];
-          assert(durations.length === samples.length && Number.isFinite(durations[index]), "Missing timing for " + key);
-          return total + durations[index] + Math.max(0, group.length - measuredCount) * timing.unmeasured_case_ms;
+          const observations = groups[key];
+          const [measuredCount, durationMs] = observations?.[index] ?? [0, 0];
+          assert(observations === undefined || (observations.length === samples.length && observations[index]),
+            "Missing timing for " + key);
+          assert([measuredCount, durationMs].every(value => Number.isSafeInteger(value) && value >= 0),
+            "Invalid timing for " + key);
+          return total + durationMs + Math.max(0, group.length - measuredCount) * timing.unmeasured_case_ms;
         }, 0);
       });
       return {
-        locale, shard: suite.owner_part ?? suite.shard, cases: cases.length,
+        locale, shard: suite.shard, cases: cases.length,
         plannedSeconds: plannedMs.map(ms => Math.ceil(ms / 1_000)),
         spareSeconds: Math.floor((limitMs - Math.max(...plannedMs)) / 1_000),
       };
@@ -596,20 +605,13 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const { locale, suite } = jobs["application-e2e"].strategy.matrix;
   const ownerTimeouts = suite.filter(({ roles }) => roles === "tenant_owner").map(({ timeout_minutes }) => timeout_minutes);
   const nonOwnerTimeouts = suite.filter(({ roles }) => roles !== "tenant_owner").map(({ timeout_minutes }) => timeout_minutes);
-  const applicationTiming = timing.jobs["application-e2e"];
-  const archivedApplicationTiming = applicationTiming.first_run === 46132757022
-    && applicationTiming.last_run === 46281013917 && applicationTiming.runs === 180;
-  const timedApplicationSuites = archivedApplicationTiming
-    ? [...suite.filter(({ roles }) => roles !== "tenant_owner"),
-      ...["desktop", "mobile-tablet"].map(owner_part => ({ roles: "tenant_owner", owner_part }))]
-    : suite;
   const matrixLegs = {
     checks: jobs.checks.strategy.matrix.include.map(({ name }) => name),
     "full-unit": jobs["full-unit"].strategy.matrix.include.map(({ name }) => name),
     integration: jobs.integration.strategy.matrix.shard.map(String),
     "portal-integration": jobs["portal-integration"].strategy.matrix.suite,
-    "application-e2e": timedApplicationSuites.flatMap(({ roles, owner_part, shard }) =>
-      locale.map(language => [language, roles, owner_part, shard && "shard " + shard + "/3"]
+    "application-e2e": suite.flatMap(({ roles, shard }) =>
+      locale.map(language => [language, roles, shard && "shard " + shard + "/3"]
         .filter(Boolean).join(", "))),
     "platform-operator-e2e": jobs["platform-operator-e2e"].strategy.matrix.locale,
     images,
@@ -851,10 +853,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
         Math.ceil(record.legs[leg].p95_minutes * 1.25),
         timeoutFromRunEvidence(record.legs[leg]),
       )));
-      // Archived wall times refer to a different owner partition.
-      const ownerLimit = archivedApplicationTiming
-        ? Math.max(retryBudget, Math.ceil(Math.max(...ownerLegs.map(leg => record.legs[leg].p95_minutes)) * 1.25))
-        : limitForLegs(ownerLegs);
+      const ownerLimit = limitForLegs(ownerLegs);
       assert.deepEqual(ownerTimeouts, [ownerLimit, ownerLimit, ownerLimit], id + " owner caps");
       const nonOwnerLimit = limitForLegs(otherLegs);
       assert.deepEqual(nonOwnerTimeouts, [nonOwnerLimit, nonOwnerLimit, nonOwnerLimit, nonOwnerLimit], id + " non-owner caps");

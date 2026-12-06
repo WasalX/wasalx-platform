@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import {
   storedSession,
@@ -93,8 +94,9 @@ export async function assertSignedAuditDownloads(
             "dir",
             locale === "ar" ? "rtl" : "ltr",
           );
-          const entries = page.locator(".audit-row");
-          const loadOlder = page.getByRole("button", {
+          const workspace = await waitForTenantView(page, "audit");
+          const entries = workspace.locator(".audit-row");
+          const loadOlder = workspace.getByRole("button", {
             name: copy["tenant.audit.loadOlder"],
             exact: true,
           });

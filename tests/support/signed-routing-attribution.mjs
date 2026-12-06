@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
@@ -56,16 +57,14 @@ export async function assertSignedRoutingAndAttribution(
                 "dir",
                 locale === "ar" ? "rtl" : "ltr",
               );
-              await expect(
-                page.locator('[data-application-ready="true"]'),
-              ).toBeVisible();
-              await page
+              const workspace = await waitForTenantView(page, "routing");
+              await workspace
                 .getByRole("button", {
                   name: copy("routing.versions.new"),
                   exact: true,
                 })
                 .click();
-              const editor = page.locator("form.routing-editor");
+              const editor = workspace.locator("form.routing-editor");
               await editor
                 .getByLabel(copy("routing.editor.versionName"), { exact: true })
                 .fill(name);
@@ -77,7 +76,9 @@ export async function assertSignedRoutingAndAttribution(
                 .click();
               await expect(editor).toHaveCount(0);
               await expect(
-                page.getByText(copy("routing.notice.created"), { exact: true }),
+                workspace.getByText(copy("routing.notice.created"), {
+                  exact: true,
+                }),
               ).toBeVisible();
 
               const draftRows = (await json(await get(catalogPath))).items;
@@ -94,11 +95,11 @@ export async function assertSignedRoutingAndAttribution(
               const versionLabel = copy("routing.versions.version", {
                 version,
               });
-              const versionButton = page.getByRole("button").filter({
+              const versionButton = workspace.getByRole("button").filter({
                 has: page.getByText(versionLabel, { exact: true }),
               });
               await versionButton.click();
-              await page
+              await workspace
                 .getByRole("button", {
                   name: copy("routing.detail.review"),
                   exact: true,
@@ -116,7 +117,7 @@ export async function assertSignedRoutingAndAttribution(
                 .click();
               await expect(confirmation).toHaveCount(0);
               await expect(
-                page.getByText(copy("routing.notice.activated"), {
+                workspace.getByText(copy("routing.notice.activated"), {
                   exact: true,
                 }),
               ).toBeVisible();
@@ -145,8 +146,9 @@ export async function assertSignedRoutingAndAttribution(
                 assert.equal(events[0].actor_id, actor);
               }
               await page.reload();
+              await waitForTenantView(page, "routing");
               await expect(
-                page.locator(".routing-detail").getByRole("heading", {
+                workspace.locator(".routing-detail").getByRole("heading", {
                   name: copy("routing.detail.title", { version, name }),
                   exact: true,
                 }),
@@ -184,16 +186,14 @@ export async function assertSignedRoutingAndAttribution(
                   "lang",
                   locale,
                 );
-                await expect(
-                  page.locator('[data-application-ready="true"]'),
-                ).toBeVisible();
-                await page
+                const workspace = await waitForTenantView(page, "automation");
+                await workspace
                   .getByRole("tab", {
                     name: copy("bot.tabs.assignments"),
                     exact: true,
                   })
                   .click();
-                await page
+                await workspace
                   .locator(".bot-assignment-list article")
                   .filter({ hasText: before.connection_name })
                   .getByRole("button", {

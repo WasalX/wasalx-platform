@@ -125,7 +125,7 @@ for (const scenario of [
       "dir",
       locale === "ar" ? "rtl" : "ltr",
     );
-    const panel = page.locator("#meta-deletion");
+    const panel = page.getByRole("main").locator("#meta-deletion");
     await expect(
       panel.getByRole("heading", {
         name: copy["platform.deletion.reviewTitle"],

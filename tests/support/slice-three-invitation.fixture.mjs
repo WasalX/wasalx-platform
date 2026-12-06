@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import {
   expiredInvitationToken,
@@ -128,7 +129,8 @@ export async function assertSignedInvitationBrowserJourneys(
             );
             phase("verify-created-invitation-in-team");
             await expect(dialog).toHaveCount(0);
-            const invite = page
+            const workspace = await waitForTenantView(page, "team");
+            const invite = workspace
               .locator(".team-invitations article")
               .filter({ hasText: email });
             await expect(
