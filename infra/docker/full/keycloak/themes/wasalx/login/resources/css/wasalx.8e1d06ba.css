@@ -370,7 +370,7 @@ a:focus-visible {
 }
 
 [dir="rtl"] .wasalx-auth-footer a svg {
-  transform: scalex(-1);
+  transform: scaleX(-1);
 }
 
 .pf-v5-c-form__group:has([data-password-toggle])
