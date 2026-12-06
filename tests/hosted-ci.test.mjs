@@ -843,12 +843,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       assert(lintTails.every(seconds => Number.isSafeInteger(seconds) && seconds > 0), "Lint setup and tail must be timed");
       const coldLintSeconds = lintTails[Math.ceil(lintTails.length * 0.95) - 1] + record.unit_cold_install.pnpm_setup_seconds;
       const lintLimit = Math.max(floor, Math.ceil((coldLintSeconds / 60) * 1.25), timeoutFromRunEvidence(evidenceLegs.Lint));
-      const dispatchUnit = record.dispatch_unit;
-      checkRunRange(dispatchUnit, "checks/dispatch_unit");
-      const dispatchUnitLegs = job.strategy.matrix.include.filter(row => row.mode === "unit").map(({ name }) => name);
-      const dispatchUnitLimit = Math.ceil(matrixP95(dispatchUnit, dispatchUnitLegs, "checks/dispatch_unit") * 1.25);
-      assert.equal(job["timeout-minutes"], "${{ matrix.mode == 'unit' && (github.event_name == 'workflow_dispatch' && " +
-        dispatchUnitLimit + " || " + unitLimit + ")" +
+      assert.equal(job["timeout-minutes"], "${{ matrix.mode == 'unit' && " + unitLimit +
         " || matrix.mode == 'lint' && " + lintLimit + " || " + limit + " }}",
         `Unit and Lint caps must cover the ${coldUnitSeconds}s and ${coldLintSeconds}s cold-install estimates with margin`);
       continue;
@@ -3345,6 +3340,8 @@ test("full dispatch selects the same Tier 3 suite without a diff", async () => {
     full: true, checks: true, lanes: {}, reason: "full suite for workflow_dispatch",
   });
   assert.equal(jobs.images.strategy.matrix, "${{ fromJSON(needs.changes.outputs.matrix) }}");
+  const [, imageQualification] = (await read("docs/runbooks/images-by-digest.md")).split("\n\n", 2);
+  assert.match(imageQualification, /manual Tier 3 runs\s+\(`workflow_dispatch` with `maintenance_only: false`\)/u);
   assert.equal(jobs["installer-portal"].if, "${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || " +
     fullDispatch + ") && needs.changes.outputs.installer-portal == 'true' }}");
   for (const id of ["clamav-runtime", "codeql"]) {
@@ -3587,6 +3584,10 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     "(github.event.schedule == '43 */6 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))");
   const maintenanceJobs = Object.keys(jobs).filter(id => jobs[id].if === mainMaintenance);
   assert.deepEqual(maintenanceJobs.sort(), ["seed-caches", "seed-zammad-cache"]);
+  const cacheWriters = Object.keys(jobs).filter(id => jobs[id].steps?.some(step =>
+    /^actions\/cache(?:\/save)?@/u.test(step.uses ?? "") ||
+    step.with?.seed === "true" || step.with?.["seed-dependencies"] === "true" || step.with?.task === "save-build"));
+  assert.deepEqual(cacheWriters.sort(), maintenanceJobs);
   const coverage = jobs["test-coverage"];
   assert.equal(coverage.if, mainMaintenance.replace("(github.event.schedule",
     "(github.event_name == 'push' || github.event.schedule"));
@@ -3738,6 +3739,9 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   assert.match(eslintRestore.uses, /^actions\/cache\/restore@/u);
   assert.equal(eslintRestore.with["fail-on-cache-miss"], undefined);
   const modules = action.runs.steps.find(step => step.id === "modules");
+  const restoreEvents = ["pull_request", "merge_group", "push", "schedule", "workflow_dispatch"];
+  assert.equal(modules.if, "inputs.task == 'install' && (" +
+    restoreEvents.map(event => `github.event_name == '${event}'`).join(" || ") + ")");
   const store = action.runs.steps.find(step => step.id === "store");
   const comparisonStore = jobs["typescript-comparison"].steps.find(step => step.with?.path === "${{ env.PNPM_STORE_PATH }}");
   for (const step of [modules, store, comparisonStore]) {
@@ -3831,6 +3835,8 @@ node() { echo "$NODE_VERSION"; }
   assert.equal(saveSteps.length, 3);
   assert.equal(saveSteps.find(step => step.with.key === modules.with.key)?.with.path, modules.with.path);
   for (const step of saveSteps) {
+    assert(step.if.startsWith(step.with.key === "${{ steps.build-key.outputs.key }}"
+      ? "inputs.task == 'save-build' && " : "inputs.task == 'install' && inputs.seed-dependencies == 'true' && "));
     assert(step.if.includes(mainOnly));
     assert(step.if.includes("github.repository == 'WasalX/wasalx-platform'"));
   }

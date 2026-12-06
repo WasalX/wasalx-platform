@@ -1,7 +1,8 @@
 # Published product images
 
 The CI workflow requires affected PR image builds and inspects the full build
-matrix in the merge queue and scheduled Tier 3 runs. The matrix includes
+matrix in the merge queue, scheduled Tier 3 runs, and manual Tier 3 runs
+(`workflow_dispatch` with `maintenance_only: false`). The matrix includes
 `Dockerfile.production-secret-sidecar` from the
 [installer's production override](../../release/installer-images.json).
 Changes to that Dockerfile or its build context select the production sidecar
