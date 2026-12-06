@@ -1105,11 +1105,12 @@ jobs:
       max-parallel: ${{ github.event_name == 'schedule' && 2 || 12 }}
       matrix:
         suite:
-          # Playwright assigns whole test groups using these relative shard sizes.
+          # Playwright assigns whole test groups in project order. These weights
+          # balance the mobile-first inventory within the owner job cap.
           - &app-owner-1
             roles: tenant_owner
             shard: 1
-            shard_weights: &owner-shard-weights '25:25:50'
+            shard_weights: &owner-shard-weights '42:40:18'
             timeout_minutes: &owner-shard-timeout 11
           - &app-owner-2
             roles: tenant_owner
