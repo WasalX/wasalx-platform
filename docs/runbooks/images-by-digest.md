@@ -58,11 +58,11 @@ at the first job step. The deadline allows 505 seconds for work and five seconds
 for termination, leaving 30 seconds of the nine-minute job cap for runner
 startup, receipt upload and cleanup.
 Immediately after uploading the Cosign signature and attestation, verification
-uses the same backoff for Cosign's
-`no valid bundles exist in registry` response. If verification fails, the
-publisher reports the digest reference and expected signer and records no
-successful publication receipt. Signer, issuer, provenance, authorization,
-digest and unclassified failures stop immediately. Release tool and
+uses the same backoff for Cosign's `no valid bundles exist in registry`,
+`no signatures found`, and `no attestations found` responses. If verification
+fails, the publisher reports the digest reference and expected signer and
+records no successful publication receipt. Signer, issuer, provenance,
+authorization, digest and unclassified failures stop immediately. Release tool and
 infrastructure downloads use curl's standard transient retry set with a time
 budget. Image source archives use a full upstream commit, a single download
 attempt with a 120-second total deadline, and a SHA-256 check of the
