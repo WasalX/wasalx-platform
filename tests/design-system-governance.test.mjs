@@ -771,3 +771,48 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
     );
   }
 });
+
+test("mobile form grids avoid RTL overflow, disclosures share focus rings, switches stay visible in forced colors, and targets meet WCAG 2.5.8 (issues 1252-1255)", async () => {
+  const [primitives, globals, metaSignup, platformConsole] = await Promise.all([
+    "app/design-system/primitives.css",
+    "app/globals.css",
+    "app/MetaSignup.module.css",
+    "app/platform/PlatformConsole.module.css",
+  ].map(read));
+
+  // #1252: mobile single-column form grids use minmax(0, 1fr) and allow fieldsets/rows to shrink without RTL overflow.
+  assert.match(globals, /\.bot-form-grid>\*,\.bot-form-grid fieldset,\.bot-form-grid fieldset>div\{min-inline-size:0;max-inline-size:100%\}/u);
+  assert.match(globals, /\.bot-form-grid fieldset>legend\{max-inline-size:100%;overflow-wrap:anywhere\}/u);
+  assert.match(globals, /\.bot-form-grid,\.bot-node-fields,\.bot-choice-row,\.bot-action-inputs>div\{grid-template-columns:minmax\(0,1fr\)\}/u);
+  assert.match(globals, /\.routing-simulator-fields,\.routing-editor-grid,\.routing-source-list dl\{grid-template-columns:minmax\(0,1fr\)\}/u);
+  assert.match(globals, /\.rule-command-input>\*\{min-inline-size:0\}@media\(max-width:640px\)\{\.rule-command-input\{grid-template-columns:minmax\(0,1fr\)\}/u);
+  assert.match(globals, /\.settings-fields\{grid-template-columns:minmax\(0,1fr\);/u);
+  assert.match(globals, /\.privacy-policy-fields,\.privacy-dialog-fields,\.privacy-confirm-facts,\.privacy-detail-facts,\.privacy-detail-summary dl\{grid-template-columns:minmax\(0,1fr\)\}/u);
+  assert.match(platformConsole, /\.formGrid,\.usageSummary,\.detailGrid\s*\{\s*grid-template-columns:\s*minmax\(0,1fr\);/u);
+
+  // #1253: <summary>, links, and focusable targets share the 2 px accent and Highlight :focus-visible ring in primitives.css.
+  assert.match(primitives, /:where\(a\[href\], summary, \[tabindex\]:not\(\[tabindex="-1"\]\)\):focus-visible,\s*:where\(button, input, select, textarea\):focus-visible\s*\{\s*outline:\s*2px solid var\(--wx-color-accent\);\s*outline-offset:\s*2px;\s*\}/u);
+  assert.match(primitives, /@media \(forced-colors: active\)\s*\{\s*:where\(a\[href\], summary, \[tabindex\]:not\(\[tabindex="-1"\]\)\):focus-visible,\s*:where\(button, input, select, textarea\):focus-visible\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
+
+  // #1254: .switch track, thumb, checked, disabled and focus states stay visible in forced-colors mode, and drawn radios revert cleanly.
+  const forcedGlobals = globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ?? "";
+  assert.ok(forcedGlobals, "app/globals.css defines a forced-colors block for switches and disclosure focus");
+  assert.match(forcedGlobals, /\.switch\s*\{[^}]*forced-color-adjust:\s*none;[^}]*border:\s*1px solid ButtonBorder;[^}]*background:\s*Canvas;/u);
+  assert.match(forcedGlobals, /\.switch span\s*\{[^}]*border:\s*1px solid ButtonText;[^}]*background:\s*ButtonText;/u);
+  assert.match(forcedGlobals, /\.switch\.on\s*\{[^}]*border-color:\s*Highlight;[^}]*background:\s*Highlight;/u);
+  assert.match(forcedGlobals, /\.switch\.on span\s*\{[^}]*border-color:\s*HighlightText;[^}]*background:\s*HighlightText;/u);
+  assert.match(forcedGlobals, /\.switch:disabled\s*\{[^}]*border-color:\s*GrayText;/u);
+  assert.match(forcedGlobals, /\.switch:focus-visible,\s*\.workspace-select summary:focus-visible\s*\{[^}]*outline:\s*2px solid Highlight;/u);
+  assert.match(metaSignup, /@media \(forced-colors: active\)\s*\{\s*\.choice input\[type="radio"\]\s*\{\s*appearance:\s*auto;\s*\}\s*\}/u);
+
+  // #1255: WCAG 2.5.8 >= 24x24 px desktop target floor (and coarse-pointer 44 px rules) for disclosures, modal close buttons, and topbar breadcrumb.
+  assert.match(primitives, /:where\(summary\)\s*\{\s*min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*\}/u);
+  assert.match(globals, /\.routing-raw summary\{[^}]*min-inline-size:24px;min-block-size:24px;padding-block:var\(--wx-space-1\)/u);
+  assert.match(globals, /\.bot-conversation-list summary\{[^}]*min-inline-size:24px;min-block-size:24px;padding-block:var\(--wx-space-1\)/u);
+  assert.match(globals, /\.modal-head>button\{min-inline-size:24px;min-block-size:24px;flex:0 0 auto;/u);
+  assert.match(globals, /\.toast-dismiss\{min-inline-size:24px;min-block-size:24px;/u);
+  assert.match(globals, /\.breadcrumb\s*\{\s*min-inline-size:24px;\s*min-block-size:24px;/u);
+  assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}/u);
+  assert.match(globals, /@media \(any-pointer: coarse\)\s*\{\s*\.breadcrumb\s*\{\s*min-inline-size:\s*44px;\s*\}\s*\}/u);
+  assert.match(platformConsole, /\.dialog header>button,\.drawer header>button\s*\{\s*min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*flex:\s*0 0 auto;/u);
+});
