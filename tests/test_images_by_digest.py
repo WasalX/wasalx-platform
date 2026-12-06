@@ -2648,7 +2648,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             blocks = re.split(r"(?m)^  ([\w-]+):\n", jobs)
             bodies.update(zip(blocks[1::2], blocks[2::2]))
         grants = {
-            "queue": ["actions: read"],
+            "queue": ["actions: read", "contents: read", "pull-requests: read"],
             "publish": ["contents: read", "packages: write", "id-token: write"],
             "manifest": ["actions: read", "contents: read", "id-token: write", "attestations: write"],
             "aliases": ["actions: read", "contents: read", "packages: write"],

@@ -7,17 +7,20 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
 `vX.Y.Z` tag on the qualified RC commit once it meets all six criteria below.
 
 1. **Published by CI.** The successful `main` push builds and inspects the
-   21 catalog images from the queue-qualified commit, signs them with keyless
+   21 catalog images from the admitted commit, signs them with keyless
    Cosign, and records their digests.
    [`release.yml`](../.github/workflows/release.yml) calls
    [`promote-tag.sh`](../scripts/release/promote-tag.sh) to verify and retag
    those digests without rebuilding them. Promotion hashes each alias's raw
    registry manifest and checks it against the verified digest before publishing.
-2. **Fully tested.** The merge queue passes `ci-gate` for the exact commit
-   admitted to `main`, and `ci.yml` succeeds on that main push. The CI checks
-   include unit tests, type checking, lint, PostgreSQL and browser integration,
-   and infrastructure validation for Helm, promtool, OpenTofu, migrations, and
-   the secret adapter. Dependency review runs on the pull request.
+2. **Fully tested.** Publication verifies a successful merge-queue `ci-gate`
+   for the main commit when a matching queue run exists. With no matching
+   queue run, it verifies a successful Tier 1 `ci-gate` for the exact head of
+   the PR merged into that main commit. `ci.yml` succeeds on that main push.
+   The CI checks include unit tests, type checking, lint, PostgreSQL and
+   browser integration, and infrastructure validation for Helm, promtool,
+   OpenTofu, migrations, and the secret adapter. Dependency review runs on the
+   pull request.
 3. **Clean security state.** This platform repository and its Zammad add-on
    repository each have zero open high or critical CodeQL and Dependabot alerts.
 4. **Proven as an RC.** After [RC publication](../.github/workflows/release.yml),

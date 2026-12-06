@@ -15,37 +15,113 @@ concurrency:
 
 jobs:
   queue:
-    name: Verify merge-queue qualification
+    name: Verify main image admission
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions:
       actions: read
+      contents: read
+      pull-requests: read
     steps:
       - name: Require GitHub-hosted execution
         env:
           HOSTED_KIND: ${{ runner.environment }}
         run: test "$HOSTED_KIND" = github-hosted
-      - name: Require the release commit's successful queue gate
+      - name: Require a successful CI gate for the release commit
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f event=merge_group -f head_sha="$GITHUB_SHA" -F per_page=100)
-          read -r run attempt < <(jq -ber --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
-            select(.total_count <= 100) | [.workflow_runs[] |
-              select(.event == "merge_group" and .path == ".github/workflows/ci.yml" and
-                .head_sha == $sha and .head_repository.full_name == $repo and
-                (.head_branch | startswith("gh-readonly-queue/main/")))]
-            | sort_by(.id) | last | [.id, .run_attempt] | @tsv' <<< "$runs")
-          [[ "$run" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]]
-          jobs=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt/jobs?per_page=100")
-          jq -e '[.[].jobs[] | select(.name == "ci-gate")] |
-            length == 1 and .[0].status == "completed" and .[0].conclusion == "success"' <<< "$jobs" >/dev/null
-          # The exact commit SHA binds the Git tree built by both workflows.
-          printf 'Queue ci-gate passed for %s in run %s (attempt %s).\n' "$GITHUB_SHA" "$run" "$attempt" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$GITHUB_REPOSITORY" == WasalX/wasalx-platform && "$GITHUB_REF" == refs/heads/main &&
+            "$GITHUB_EVENT_NAME" == push && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+
+          # Use the latest matching run and its current attempt for each source.
+          passing_gate() {
+            local event=$1 sha=$2 head_repo=$3 head_branch=$4 pr_number=${5:-}
+            local runs selected run attempt jobs
+            runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+              -f event="$event" -f head_sha="$sha" -F per_page=100) || return 1
+            selected=$(jq -ber --arg repo "$GITHUB_REPOSITORY" --arg event "$event" --arg sha "$sha" \
+              --arg head_repo "$head_repo" --arg head_branch "$head_branch" --arg pr "$pr_number" '
+              def nonempty_string: type == "string" and length > 0;
+              def positive_integer: type == "number" and . > 0 and . == floor;
+              def queue_metadata:
+                [.event, .path, .repository.full_name, .head_sha, .head_repository.full_name, .head_branch]
+                | all(.[]; nonempty_string);
+              def binds_pr:
+                (.referenced_workflows | type == "array") and any(.referenced_workflows[]?;
+                  .ref == "refs/pull/\($pr)/merge" and
+                  (.path | strings | startswith("\($repo)/.github/workflows/branch-image.yml@")));
+              if (.workflow_runs | type) != "array" or .total_count != (.workflow_runs | length) or .total_count > 100
+              then error("Incomplete CI run list") else .workflow_runs end
+              | if $event == "merge_group" and any(.[]; queue_metadata | not)
+                then error("Invalid merge-queue CI run metadata") else . end
+              | map(select(.event == $event and .path == ".github/workflows/ci.yml" and
+                  .repository.full_name == $repo and .head_sha == $sha and .head_repository.full_name == $head_repo and
+                  (if $event == "merge_group" then (.head_branch | startswith("gh-readonly-queue/main/"))
+                   else .head_branch == $head_branch and binds_pr end)))
+              | if any(.[]; ((.id | positive_integer) and (.run_attempt | positive_integer)) | not) or
+                  (unique_by(.id) | length) != length
+                then error("Invalid or duplicate CI run or attempt ID") else max_by(.id) end
+              | if . == null then "none" else [.id, .run_attempt] | @tsv end
+            ' <<< "$runs") || return 1
+            if [[ "$selected" == none ]]; then
+              printf '%s\n' none
+              return
+            fi
+            read -r run attempt <<< "$selected"
+            [[ "$run" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || return 1
+            # Advisory jobs can still be running after ci-gate passes.
+            jobs=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt/jobs?per_page=100") || return 1
+            jq -ber --arg selected "$selected" '
+              if type != "array" or length == 0 or any(.[]; (.jobs | type) != "array")
+              then error("Invalid CI job pages") else . end
+              | [.[].jobs[]] as $jobs
+              | if any(.[]; .total_count != ($jobs | length))
+                then error("Incomplete CI job pages") else $jobs end
+              | if any(.[]; (.name | type) != "string")
+                then error("Invalid CI job name") else . end
+              | map(select(.name == "ci-gate"))
+              | if length == 1 and .[0].status == "completed" and .[0].conclusion == "success"
+                then $selected else error("Expected one completed, successful ci-gate in the selected CI attempt") end
+            ' <<< "$jobs"
+          }
+
+          qualification=$(passing_gate merge_group "$GITHUB_SHA" "$GITHUB_REPOSITORY" "")
+          if [[ "$qualification" != none ]]; then
+            read -r run attempt <<< "$qualification"
+            printf 'Queue ci-gate passed for %s in run %s (attempt %s).\n' "$GITHUB_SHA" "$run" "$attempt" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Only commits with no queue run can qualify through a squash-merged PR.
+          prs=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100")
+          pr=$(jq -ber --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
+            if type != "array" or length == 0 or any(.[]; type != "array")
+            then error("Invalid associated pull request pages") else add end
+            | map(select(.base.repo.full_name == $repo and .base.ref == "main" and
+                .merge_commit_sha == $sha and (.merged_at | type == "string" and length > 0)))
+            | if length == 1 then .[0] else error("Expected exactly one merged main PR for the release commit") end
+            | if .state == "closed" and .draft == false and
+                (.number | type == "number" and . > 0 and . == floor) and
+                (.head.sha | type == "string" and test("\\A[0-9a-f]{40}\\z")) and
+                (.head.repo.full_name | type == "string" and length > 0) and
+                (.head.ref | type == "string" and length > 0)
+              then . else error("Invalid merged main PR metadata") end
+            | [.number, .head.sha, .head.repo.full_name, .head.ref] | @tsv
+          ' <<< "$prs")
+          IFS=$'\t' read -r pr_number head_sha head_repo head_branch <<< "$pr"
+          [[ "$pr_number" =~ ^[1-9][0-9]*$ && "$head_sha" =~ ^[0-9a-f]{40}$ && -n "$head_repo" && -n "$head_branch" ]]
+          qualification=$(passing_gate pull_request "$head_sha" "$head_repo" "$head_branch" "$pr_number")
+          if [[ "$qualification" == none ]]; then
+            echo '::error::No CI run matches the merged main PR and its exact head.'
+            exit 1
+          fi
+          read -r run attempt <<< "$qualification"
+          printf 'PR #%s ci-gate passed for head %s merged as %s in run %s (attempt %s).\n' \
+            "$pr_number" "$head_sha" "$GITHUB_SHA" "$run" "$attempt" >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     needs: queue
