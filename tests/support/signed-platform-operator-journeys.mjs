@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
-import { platformTenantCell } from "./signed-platform-fixture.mjs";
+import { platformTenantCell, sha256 } from "./signed-platform-fixture.mjs";
 
 const overview = "app.operator_platform_operations_overview(text,text)";
 const platformRole = "wasalx_platform_operations_client";
@@ -74,6 +75,161 @@ export async function assertSignedOperatorEmptyQueue(
       },
     );
   }
+}
+
+export async function assertSignedOperatorDeletionReview({
+  admin,
+  context,
+  page,
+  portalOrigin,
+  session,
+  locale,
+}) {
+  const fixtureId = randomUUID();
+  const locator = sha256(`fixture-locator:${fixtureId}`);
+  await admin.query(
+    `SELECT app.accept_meta_deletion_receipt(
+       $1, $2, $3, $4, $5, floor(extract(epoch FROM clock_timestamp()))::bigint, 0, 300, 30
+     )`,
+    [
+      "900000000000001",
+      sha256(`fixture-subject:${fixtureId}`),
+      sha256(`fixture-payload:${fixtureId}`),
+      sha256("fixture-deletion-key-fingerprint"),
+      locator,
+    ],
+  );
+  const {
+    rows: [{ id }],
+  } = await admin.query(
+    "SELECT id FROM public.meta_deletion_receipts WHERE locator = $1",
+    [locator],
+  );
+
+  const copy = getMessages(locale);
+  await context.addCookies([
+    { name: "wasalx_locale", value: locale, url: portalOrigin },
+  ]);
+  await page.goto(`${portalOrigin}/platform#meta-deletion`);
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", locale);
+  const panel = page.getByRole("main").locator("#meta-deletion");
+  const button = (key) =>
+    panel.getByRole("button", {
+      name: copy[`platform.deletion.${key}`],
+      exact: true,
+    });
+  const listUrl = `${portalOrigin}/api/platform-console/meta-deletion`;
+  const [listed] = await Promise.all([
+    page.waitForResponse((response) => response.url() === listUrl),
+    button("refresh").click(),
+  ]);
+  assert.equal(listed.status(), 200);
+  const { items } = await listed.json();
+  assert.deepEqual(
+    items.map(({ id, state, version }) => ({ id, state, version })),
+    [{ id, state: "SCOPE_REVIEW_REQUIRED", version: 1 }],
+  );
+  const receipt = panel.locator("article");
+  await expect(receipt).toContainText(
+    copy["platform.deletion.state.SCOPE_REVIEW_REQUIRED"],
+  );
+  await button("review").click();
+  await panel
+    .getByRole("combobox", { name: copy["platform.deletion.disposition"] })
+    .selectOption("HELD");
+  const evidence = Buffer.from("Synthetic signed deletion review evidence");
+  await panel
+    .getByLabel(copy["platform.deletion.evidence"], { exact: true })
+    .setInputFiles({
+      name: "synthetic-review.txt",
+      mimeType: "text/plain",
+      buffer: evidence,
+    });
+
+  const reviewUrl = `${listUrl}/${id}/review`;
+  const [applied] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url() === reviewUrl && response.request().method() === "POST",
+    ),
+    button("saveReview").click(),
+  ]);
+  assert.equal(applied.status(), 201);
+  const result = {
+    id,
+    state: "HELD",
+    reason: "OUTCOME_UNRESOLVED",
+    version: 2,
+    refusalPolicyUrl: null,
+  };
+  assert.deepEqual(await applied.json(), result);
+  await expect(receipt).toContainText(copy["platform.deletion.state.HELD"]);
+
+  const request = applied.request();
+  const key = request.headers()["idempotency-key"];
+  const body = request.postDataJSON();
+  const evidenceSha256 = sha256(evidence);
+  assert.match(key, /^[0-9a-f-]{36}$/u);
+  assert.deepEqual(body, {
+    expectedVersion: 1,
+    state: result.state,
+    reason: result.reason,
+    evidenceSha256,
+  });
+
+  const replay = await context.request.post(reviewUrl, {
+    data: body,
+    headers: {
+      origin: portalOrigin,
+      "x-wasalx-platform-csrf": session.value.csrfToken,
+      "idempotency-key": key,
+    },
+  });
+  assert.equal(replay.status(), 201);
+  assert.deepEqual(await replay.json(), result);
+
+  const persisted = await admin.query(
+    `SELECT state, version::integer, review_reason, review_evidence_sha256,
+            reviewed_at IS NOT NULL AS reviewed
+       FROM public.meta_deletion_receipts WHERE id = $1`,
+    [id],
+  );
+  assert.deepEqual(persisted.rows, [
+    {
+      state: result.state,
+      version: result.version,
+      review_reason: result.reason,
+      review_evidence_sha256: evidenceSha256,
+      reviewed: true,
+    },
+  ]);
+  const operations = await admin.query(
+    `SELECT operator_subject, idempotency_key, result
+       FROM public.meta_deletion_review_operations WHERE receipt_id = $1`,
+    [id],
+  );
+  const operator = session.value.subject;
+  assert.deepEqual(operations.rows, [
+    { operator_subject: operator, idempotency_key: key, result },
+  ]);
+  const audit = await admin.query(
+    `SELECT operator_subject, target_type, safe_metadata
+       FROM public.platform_operations_audit_events
+      WHERE target_id = $1 AND action = 'meta.deletion.review'`,
+    [id],
+  );
+  assert.deepEqual(audit.rows, [
+    {
+      operator_subject: operator,
+      target_type: "meta.deletion.receipt",
+      safe_metadata: {
+        state: result.state,
+        reason: result.reason,
+        version: result.version,
+      },
+    },
+  ]);
 }
 
 export async function assertSignedOperatorBoundary(

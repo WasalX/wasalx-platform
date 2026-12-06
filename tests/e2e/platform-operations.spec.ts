@@ -267,112 +267,120 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
   }
 });
 
-test("worker drain and reactivate send current versions and keep a rejected write open", async ({
-  page,
-}) => {
-  const overviewResponse = await page.request.get(`${api}/operations/overview`);
-  expect(overviewResponse.ok()).toBe(true);
-  const overview = (await overviewResponse.json()) as PlatformOverview;
-  const seeded = overview.workers.find(
-    ({ worker_key }) => worker_key === worker,
-  )!;
-  let current = seeded;
-  const writes: unknown[] = [];
-  await page.route(`**${api}/operations/overview`, (route) =>
-    route.fulfill({ json: { ...overview, workers: [current] } }),
-  );
-  await page.route(`**${api}/waha-workers/${worker}/mode`, (route) => {
-    if (route.request().method() !== "PATCH") return route.fallback();
-    writes.push(route.request().postDataJSON());
-    if (writes.length === 3) {
-      current = { ...current, lifecycle_state: "DRAINING", version: 10 };
-      return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
-    }
-    current = {
-      ...current,
-      lifecycle_state: writes.length === 1 ? "DRAINING" : "ACTIVE",
-      version: Number(current.version) + 1,
-    };
-    return route.fulfill({ json: { ok: true } });
-  });
+test(
+  "worker drain and reactivate send current versions and keep a rejected write open",
+  { tag: "@tablet" },
+  async ({ page }) => {
+    const overviewResponse = await page.request.get(
+      `${api}/operations/overview`,
+    );
+    expect(overviewResponse.ok()).toBe(true);
+    const overview = (await overviewResponse.json()) as PlatformOverview;
+    const seeded = overview.workers.find(
+      ({ worker_key }) => worker_key === worker,
+    )!;
+    let current = seeded;
+    const writes: unknown[] = [];
+    await page.route(`**${api}/operations/overview`, (route) =>
+      route.fulfill({ json: { ...overview, workers: [current] } }),
+    );
+    await page.route(`**${api}/waha-workers/${worker}/mode`, (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      writes.push(route.request().postDataJSON());
+      if (writes.length === 3) {
+        current = { ...current, lifecycle_state: "DRAINING", version: 10 };
+        return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
+      }
+      current = {
+        ...current,
+        lifecycle_state: writes.length === 1 ? "DRAINING" : "ACTIVE",
+        version: Number(current.version) + 1,
+      };
+      return route.fulfill({ json: { ok: true } });
+    });
 
-  const drain = page.getByRole("button", {
-    name: t("platform.workers.drainLabel", { worker }),
-    exact: true,
-  });
-  const reactivate = page.getByRole("button", {
-    name: t("platform.workers.reactivateLabel", { worker }),
-    exact: true,
-  });
-  const dialog = page.getByRole("dialog");
-  const reason = "Fixture worker maintenance";
-  for (const [action, status] of [
-    ["drain", 200],
-    ["reactivate", 200],
-    ["drain", 409],
-  ] as const) {
-    await (action === "drain" ? drain : reactivate).click();
-    await dialog
-      .getByRole("textbox", {
-        name: t("platform.form.operationalReason"),
-        exact: true,
-      })
-      .fill(reason);
-    const [response] = await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname ===
-          `${api}/waha-workers/${worker}/mode`,
-      ),
-      dialog
-        .getByRole("button", {
-          name: t(
-            action === "drain"
-              ? "platform.actions.beginDrain"
-              : "platform.actions.reactivateWorker",
-          ),
+    const main = page.getByRole("main");
+    const capacity = main.locator("#capacity");
+    const drain = capacity.getByRole("button", {
+      name: t("platform.workers.drainLabel", { worker }),
+      exact: true,
+    });
+    const reactivate = capacity.getByRole("button", {
+      name: t("platform.workers.reactivateLabel", { worker }),
+      exact: true,
+    });
+    const dialog = page.getByRole("dialog");
+    const reason = "Fixture worker maintenance";
+    for (const [action, status] of [
+      ["drain", 200],
+      ["reactivate", 200],
+      ["drain", 409],
+    ] as const) {
+      await (action === "drain" ? drain : reactivate).click();
+      await dialog
+        .getByRole("textbox", {
+          name: t("platform.form.operationalReason"),
           exact: true,
         })
-        .click(),
-    ]);
-    expect(response.status()).toBe(status);
-    // Successful writes close the dialog once and display the new action after refresh.
-    if (status === 200) {
-      await expect(dialog).toHaveCount(0);
-      await expect(action === "drain" ? reactivate : drain).toBeVisible();
+        .fill(reason);
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+            `${api}/waha-workers/${worker}/mode`,
+        ),
+        dialog
+          .getByRole("button", {
+            name: t(
+              action === "drain"
+                ? "platform.actions.beginDrain"
+                : "platform.actions.reactivateWorker",
+            ),
+            exact: true,
+          })
+          .click(),
+      ]);
+      expect(response.status()).toBe(status);
+      // Successful writes close the dialog once and display the new action after refresh.
+      if (status === 200) {
+        await expect(dialog).toHaveCount(0);
+        await expect(action === "drain" ? reactivate : drain).toBeVisible();
+      }
     }
-  }
-  expect(writes).toEqual([
-    { version: 7, lifecycleState: "DRAINING", rolloutMode: "STABLE", reason },
-    { version: 8, lifecycleState: "ACTIVE", rolloutMode: "STABLE", reason },
-    { version: 9, lifecycleState: "DRAINING", rolloutMode: "STABLE", reason },
-  ]);
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("alert")).toHaveText(
-    t("platform.feedback.conflict"),
-  );
-  await expect(
-    dialog.getByRole("button", {
-      name: t("platform.actions.beginDrain"),
-      exact: true,
-    }),
-  ).toBeEnabled();
-  // The reload shows the concurrent drain, but the open dialog never turns into Reactivate.
-  await expect(
-    dialog.getByRole("button", {
-      name: t("platform.actions.reactivateWorker"),
-      exact: true,
-    }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByText(t("platform.feedback.accepted"), { exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByText(t("platform.feedback.acceptedRefreshFailed"), {
-      exact: true,
-    }),
-  ).toHaveCount(0);
-});
+    expect(writes).toEqual([
+      { version: 7, lifecycleState: "DRAINING", rolloutMode: "STABLE", reason },
+      { version: 8, lifecycleState: "ACTIVE", rolloutMode: "STABLE", reason },
+      { version: 9, lifecycleState: "DRAINING", rolloutMode: "STABLE", reason },
+    ]);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("alert")).toHaveText(
+      t("platform.feedback.conflict"),
+    );
+    await expect(
+      dialog.getByRole("button", {
+        name: t("platform.actions.beginDrain"),
+        exact: true,
+      }),
+    ).toBeEnabled();
+    // The reload shows the concurrent drain, but the open dialog never turns into Reactivate.
+    await expect(
+      dialog.getByRole("button", {
+        name: t("platform.actions.reactivateWorker"),
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      main
+        .or(dialog)
+        .getByText(t("platform.feedback.accepted"), { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      main.or(dialog).getByText(t("platform.feedback.acceptedRefreshFailed"), {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+  },
+);
 
 test("a support creation conflict directs the operator to review existing access", async ({
   page,

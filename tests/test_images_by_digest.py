@@ -248,11 +248,13 @@ jobs:
             git("add", ".")
             git("commit", "--quiet", "-m", "Fixture base")
             base = git("rev-parse", "HEAD")
+            image_step = dev_only.replace("docker --version", "docker version")
             cases = [
                 ("dev step", dev_only, False, []),
                 ("dev step with Docker input", dev_only, True, ["portal"]),
                 ("shared anchor", dev_only.replace("git --version", "git version"), False, all_images),
-                ("image step", dev_only.replace("docker --version", "docker version"), False, all_images),
+                ("image step", image_step, False, all_images),
+                ("image step with Docker input", image_step, True, all_images),
                 ("workflow scope", dev_only.replace("name: ci", "name: changed"), False, all_images),
                 ("unreadable workflow", dev_only + "invalid: [", False, all_images),
             ]
@@ -672,7 +674,7 @@ set -- 'example=1.2.3'
     def test_pull_request_matrix_reruns_all_for_shared_build_inputs(self):
         rows = images.matrix()["include"]
         for path in ["scripts/release/images-by-digest.py", "scripts/release/image_registry_retry.py",
-                     ".github/workflows/ci.yml", ".github/buildkit.toml",
+                     ".github/buildkit.toml",
                      ".github/actions/ci-buildx/action.yml",
                      "scripts/release/prepare-buildx-cache.sh",
                      "scripts/release/fetch-verified-asset.sh",
