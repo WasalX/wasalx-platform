@@ -18,7 +18,7 @@ import { zammadBuildConfig, zammadBuildFingerprint } from "../scripts/zammad-com
 import { reportTimingsWithQuarantine, validateQuarantine } from "../scripts/hosted-ci-timing-reporter.mjs";
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
 import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
-import { adminCaptureTitle, journeyCapturePaths } from "./e2e/journey-captures.mjs";
+import { adminCaptureTitle, journeyCapturePaths, journeyCaptureProducers } from "./e2e/journey-captures.mjs";
 import { operatorAssertionMessage, operatorCaseProgress } from "./support/operator-case-progress.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
@@ -373,6 +373,13 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   const ownerSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_owner");
   const adminSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_admin,supervisor");
   const ownerPlans = [];
+  const assertCaptureProducers = (locale, shard, cases) => {
+    const active = cases.filter(row => row.expectedStatus === "passed");
+    const missing = journeyCaptureProducers(locale, shard).filter(producer =>
+      !active.some(row => row.file === producer.file &&
+        row.project === producer.project && row.title === producer.title));
+    assert.deepEqual(missing, [], `Captures without active Playwright producers for ${locale} / ${shard}`);
+  };
   const fixtureSpecs = new Map(applicationMatrix.locale.map(locale => {
     const argv = ["pnpm", "test:e2e"];
     const env = { WASALX_E2E_LOCALES: locale, WASALX_E2E_ROLES: "tenant_owner",
@@ -401,8 +408,28 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     assert.equal(new Set(adminCaptures).size, 24, `Missing ${locale} administrator captures`);
     assert.deepEqual(journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/supervisor/`))), []);
+    assertCaptureProducers(locale, "tenant-owner", splitCases);
+    assertCaptureProducers(locale, "tenant-admin",
+      adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
     return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
+  await t.test("platform captures have active cases in every hosted locale", () => {
+    for (const locale of jobs["platform-operator-e2e"].strategy.matrix.locale) {
+      const cases = discoverBrowserCases({
+        argv: ["pnpm", "test:e2e"],
+        env: {
+          WASALX_E2E_LOCALES: locale,
+          WASALX_E2E_ROLES: "tenant_owner",
+          WASALX_E2E_PLATFORM_URL: "http://127.0.0.1/platform",
+          WASALX_E2E_PLATFORM_STORAGE_STATE: "fixture-state.json",
+          WASALX_E2E_PLATFORM_TENANT_NAME: "Synthetic workspace",
+          WASALX_E2E_PLATFORM_WORKER_KEY: "fixture-operations-worker",
+          WASALX_E2E_REUSE_SERVER: "1",
+        },
+      });
+      assertCaptureProducers(locale, "platform", cases);
+    }
+  });
   await t.test("owner fixture shards reserve two minutes of planned job time", async () => {
     const { application_owner_planning: timing, jobs: measurements } = JSON.parse(await read(".github/ci-timings.json"));
     const plans = ownerPlans.map(({ locale, suite, cases }) => {
