@@ -222,3 +222,8 @@
 
 /* Only the Latin wordmark keeps Geist; the WX mark follows the locale sans stack. */
 .brand > span:not(.operatorMark) { font-family: var(--font-geist-sans), sans-serif; }
+
+@media (forced-colors: active) {
+  .navigation a[aria-current="page"] { forced-color-adjust: none; border: 1px solid Highlight; background: Highlight; color: HighlightText; }
+  .navigation a[aria-current="page"]:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}

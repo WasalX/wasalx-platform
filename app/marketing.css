@@ -417,10 +417,6 @@ html:has(.marketing-shell) { scroll-padding-block-start: 5.5rem; }
   .marketing-shell *, .marketing-shell *::before, .marketing-shell *::after { animation: none !important; transition: none !important; }
   .marketing-motion-toggle { display: none; }
 }
-@media (forced-colors: active) {
-  .inbox-row[aria-pressed="true"] { border-color: Highlight; }
-  .inbox-status { border: 1px solid CanvasText; }
-}
 
 .inbox-trigger-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--wx-space-2); }
 .inbox-trigger-fields > label:only-child { grid-column: 1 / -1; }
@@ -454,3 +450,12 @@ html:has(.marketing-shell) { scroll-padding-block-start: 5.5rem; }
 .inbox-ticket-state { display: inline-flex; align-items: center; gap: var(--wx-space-1); color: var(--accent); font-size: var(--wx-font-size-1); white-space: nowrap; }
 .inbox-ticket-state::before { content: ""; inline-size: .35rem; block-size: .35rem; border-radius: 50%; background: currentColor; }
 .inbox-ticket-state[data-state="closed"] { color: var(--muted); }
+@media (forced-colors: active) {
+  .inbox-row[aria-pressed="true"] { border-color: Highlight; }
+  .inbox-status { border: 1px solid CanvasText; }
+  .inbox-views button { border-block-end-color: transparent; }
+  .inbox-views button[aria-pressed="true"], .inbox-sender-switch button[aria-pressed="true"], .inbox-related-filters button[aria-pressed="true"] { forced-color-adjust: none; border: 1px solid Highlight; background: Highlight; color: HighlightText; }
+  .inbox-views button[aria-pressed="true"] { border-block-end: 2px solid Highlight; }
+  .inbox-views button[aria-pressed="true"] > span { color: HighlightText; }
+  :is(.inbox-views, .inbox-sender-switch, .inbox-related-filters) button[aria-pressed="true"]:focus-visible { outline: 2px solid HighlightText; outline-offset: -4px; }
+}
