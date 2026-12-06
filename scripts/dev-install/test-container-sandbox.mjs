@@ -16,6 +16,7 @@ import { oneShotServiceNames } from "../release/installer-stack.mjs";
 import {
   assetPruneModel,
   assertSandbox,
+  profiles,
   verifySignIn,
   verifyStack,
 } from "./container-stack.mjs";
@@ -465,12 +466,81 @@ esac
 });
 
 test("shared Compose files require no DEV-only setting", () => {
-  for (const file of ["compose.yaml", "compose.full.yaml"])
+  const files = ["compose.yaml", "compose.full.yaml"];
+  for (const file of files)
     assert.deepEqual(
       readFileSync(file, "utf8").match(/\$\{WASALX_DEV_[A-Z0-9_]*:\?/gu) ?? [],
       [],
       file,
     );
+
+  // Keep the fixture independent of the variables requested by Compose.
+  const example = parseEnv(readFileSync(".env.example", "utf8"));
+  const env = {
+    ...Object.fromEntries(
+      Object.entries(example).filter(([name]) => !name.startsWith("WASALX_DEV_")),
+    ),
+    WASALX_FULL_GRAFANA_ADMIN_PASSWORD: "synthetic",
+    WASALX_FULL_INVITATION_EMAIL_PROVIDER_API_KEY: "synthetic",
+    WASALX_FULL_INVITATION_PRIVATE_KEY_PEM_JSON: JSON.stringify("synthetic"),
+    WASALX_FULL_ISOLATION_OWNER_PASSWORD: "synthetic",
+    WASALX_FULL_KEYCLOAK_ADMIN_PASSWORD: "synthetic",
+    WASALX_FULL_KEYCLOAK_DB_PASSWORD: "synthetic",
+    WASALX_FULL_META_APP_SECRET: "synthetic",
+    WASALX_FULL_MINIO_ROOT_PASSWORD: "synthetic",
+    WASALX_FULL_MINIO_ROOT_USER: "synthetic",
+    WASALX_FULL_PLATFORM_OPERATOR_PASSWORD: "synthetic",
+    WASALX_FULL_PLATFORM_PORTAL_SESSION_SECRET: "synthetic",
+    WASALX_FULL_PORTAL_SESSION_SECRET: "synthetic",
+    WASALX_FULL_QUALIFICATION_OWNER_PASSWORD: "synthetic",
+    WASALX_FULL_WAHA_API_KEY: "synthetic",
+    WASALX_FULL_WAHA_DASHBOARD_PASSWORD: "synthetic",
+    WASALX_FULL_WAHA_SWAGGER_PASSWORD: "synthetic",
+    WASALX_FULL_ZAMMAD_AGENT_PASSWORD: "synthetic",
+    WASALX_FULL_ZAMMAD_BOOTSTRAP_ADMIN_PASSWORD: "synthetic",
+    WASALX_FULL_ZAMMAD_DB_PASSWORD: "synthetic",
+    WASALX_INVITATION_TOKEN_PUBLIC_KEY: "synthetic",
+    COMPOSE_DISABLE_ENV_FILE: "1",
+    DOCKER_HOST: "tcp://127.0.0.1:0",
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot,
+  };
+  const args = [
+    "--project-name",
+    "wasalx-shared-test",
+    ...files.flatMap((file) => ["--file", file]),
+    ...profiles.flatMap((profile) => ["--profile", profile]),
+  ];
+  const config = ["config", "--format", "json"];
+  const options = { env, stdio: "pipe" };
+  const { services } = JSON.parse(compose([...args, ...config], options));
+  assert.ok(services.portal);
+  assert.ok(services.keycloak);
+  assert.equal(
+    services["public-webhook-preflight"].environment.PUBLIC_WEBHOOK_BASE_URL,
+    env.PUBLIC_WEBHOOK_BASE_URL,
+  );
+
+  assert.throws(
+    () =>
+      compose([...args, "--file", "-", ...config], {
+        ...options,
+        input: JSON.stringify({
+          services: {
+            portal: {
+              environment: {
+                UNPROVIDED_SHARED_SETTING:
+                  "${UNPROVIDED_SHARED_SETTING:?Set the synthetic test setting}",
+              },
+            },
+          },
+        }),
+      }),
+    {
+      status: 1,
+      stderr: /required variable UNPROVIDED_SHARED_SETTING is missing a value/u,
+    },
+  );
 });
 
 const unknownWebhookRoute = {

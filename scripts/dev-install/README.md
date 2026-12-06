@@ -146,7 +146,9 @@ the aggregate limit. Every service has a Compose health check. One-shot jobs
 check that their main process is alive while they run. Compose 2.40.3 uses
 `service_completed_successfully` during `up -d --wait` to accept their clean
 exit. The container sandbox CI test checks the rendered model and exercises
-this startup path with that Compose version.
+this startup path with that Compose version. It also renders the shared Compose
+files with synthetic settings and no DEV overrides, using only `config`. A
+second render verifies that Compose rejects an unprovided required setting.
 
 The pull agent checks the publication attempt, source identity, manifest and
 Compose checksums. The driver prepares the exact model and writes
