@@ -1,9 +1,13 @@
 # Published product images
 
-The CI workflow requires affected PR image builds and inspects every catalog
-entry in the merge queue and scheduled Tier 3 runs. These checks use the public
-source archive, pinned inputs and read-only workflow permissions. The build
-script allows imports of public GHCR cache layers for `pull_request`,
+The CI workflow requires affected PR image builds and inspects the full build
+matrix in the merge queue and scheduled Tier 3 runs. The matrix includes
+`Dockerfile.production-secret-sidecar` from the
+[installer's production override](../../release/installer-images.json).
+Changes to that Dockerfile or its build context select the production sidecar
+on PRs. These checks use the public source archive, pinned inputs and
+read-only workflow permissions. The build script allows imports of public GHCR
+cache layers for `pull_request`,
 `merge_group`, `schedule` and `workflow_dispatch` checks.
 
 On a push to `main`, CI calls
@@ -13,7 +17,9 @@ queue run exists. With no matching queue run, publication requires a successful
 Tier 1 `ci-gate` for the exact head of the PR merged into that main commit.
 Each publish job builds and inspects its own image from that commit, exports
 GHCR cache layers for heavy images, then publishes, signs, and verifies the
-image digest. DEV admission uses the successful publish run and complete
+image digest. Publication and DEV admission use the 21 entries in the
+[product image catalog](../../scripts/release/product-images.json), including
+the DEV `secret-sidecar`. DEV requires a successful publish run and complete
 `images-manifest` for the exact commit.
 
 The [shared BuildKit configuration](../../.github/buildkit.toml) resolves
