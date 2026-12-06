@@ -4001,8 +4001,9 @@ test("PR image results gate affected changes while the merge queue requires the 
   assert.equal(gate.steps[0].env.PR_IMAGES_SECOND_NEEDED, "${{ needs.changes.outputs.pr-image-second-needed }}");
   assert.equal(publish.needs, undefined);
   assert.equal(branch.publish.needs, "queue");
-  assert.equal(branch.queue.permissions.actions, "read");
+  assert.deepEqual(branch.queue.permissions, { actions: "read", contents: "read", "pull-requests": "read" });
   assert.equal(publish.permissions.actions, "read");
+  assert.equal(publish.permissions["pull-requests"], "read");
   const build = images.steps.find(step => step.name === "Build and inspect without publication");
   assert.equal(build.run, 'python3 scripts/release/images-by-digest.py build --cache read --image "$IMAGE" --output "records/$IMAGE.json"');
   assert.equal(publish.if, "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' }}");
@@ -4111,51 +4112,93 @@ export -f read timeout
   assert.equal(other.stdout, "unchanged");
 });
 
-test("main publication requires a successful queue gate for the exact commit", async t => {
+test("main publication requires a successful queue or merged PR gate bound to the exact commit", async t => {
   const { jobs } = parse(await read(".github/workflows/branch-image.yml"));
   const script = jobs.queue.steps.find(step => step.id === "source").run;
-  const directory = await mkdtemp(join(tmpdir(), "ci-queue-publication-"));
+  const directory = await mkdtemp(join(tmpdir(), "ci-main-publication-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const summary = join(directory, "summary.md").replaceAll("\\", "/");
   const sha = "a".repeat(40);
+  const head = "b".repeat(40);
   const repo = "WasalX/wasalx-platform";
-  const row = { id: 123, run_attempt: 2, event: "merge_group", path: ".github/workflows/ci.yml",
-    head_sha: sha, head_repository: { full_name: repo }, head_branch: "gh-readonly-queue/main/pr-1" };
+  const repoIdentity = { full_name: repo };
+  const queueRun = { id: 123, run_attempt: 2, event: "merge_group", status: "completed",
+    path: ".github/workflows/ci.yml", repository: repoIdentity, head_repository: repoIdentity,
+    head_sha: sha, head_branch: "gh-readonly-queue/main/pr-1" };
+  const pr = { number: 1, state: "closed", draft: false, merged_at: "2026-01-01T00:00:00Z", merge_commit_sha: sha,
+    base: { repo: repoIdentity, ref: "main" }, head: { repo: repoIdentity, ref: "feature", sha: head } };
+  const prRun = { ...queueRun, id: 234, run_attempt: 3, event: "pull_request", head_sha: head, head_branch: pr.head.ref };
   const gate = { name: "ci-gate", status: "completed", conclusion: "success" };
   const mock = String.raw`
 gh() {
   case "$*" in
-    *"/actions/workflows/ci.yml/runs -f event=merge_group -f head_sha=$GITHUB_SHA "*) printf '%s\n' "$RUNS" ;;
+    "api --method GET repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs -f event=merge_group -f head_sha=$GITHUB_SHA -F per_page=100")
+      printf '%s\n' "$QUEUE_RUNS" ;;
+    "api --method GET repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs -f event=pull_request -f head_sha=$PR_HEAD -F per_page=100")
+      printf '%s\n' "$PR_RUNS" ;;
+    "api --paginate --slurp repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100")
+      [[ -n "$PR_PAGES" ]] && printf '%s\n' "$PR_PAGES" ;;
     "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/runs/123/attempts/2/jobs?per_page=100")
-      printf '%s\n' "$JOB_PAGES" ;;
-    "api repos/$GITHUB_REPOSITORY/actions/runs/123/attempts/2/jobs?per_page=100")
-      jq '.[0]' <<< "$JOB_PAGES" ;;
+      printf '%s\n' "$QUEUE_JOBS" ;;
+    "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/runs/234/attempts/3/jobs?per_page=100")
+      printf '%s\n' "$PR_JOBS" ;;
+    "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/runs/234/attempts/2/jobs?per_page=100")
+      printf '%s\n' "$QUEUE_JOBS" ;;
     *) return 99 ;;
   esac
 }
 `;
   const otherJobs = Array.from({ length: 100 }, (_, index) => ({ name: `Build image ${index}` }));
-  for (const [candidate, pages, expected] of [
-    [row, [[gate]], true],
-    [row, [otherJobs, [gate]], true],
-    [row, [[gate, ...otherJobs.slice(1)], [gate]], false],
-    [null, [[gate]], false],
-    [row, [[]], false],
-    [{ ...row, head_sha: "b".repeat(40) }, [[gate]], false],
-    [{ ...row, event: "pull_request" }, [[gate]], false],
-    [{ ...row, head_branch: "gh-readonly-queue/other/pr-1" }, [[gate]], false],
-    [row, [[{ ...gate, conclusion: "failure" }]], false],
-    [row, [[{ ...gate, status: "in_progress" }]], false],
+  const queuePassed = `Queue ci-gate passed for ${sha} in run 123 (attempt 2).\n`;
+  const prPassed = `PR #1 ci-gate passed for head ${head} merged as ${sha} in run 234 (attempt 3).\n`;
+  const successfulPr = { prs: [[pr]], prRuns: [prRun] };
+  const failedGate = { ...gate, conclusion: "failure" };
+  const runList = runs => JSON.stringify({ total_count: runs.length, workflow_runs: runs });
+  const jobPages = pages => JSON.stringify(pages.map(jobs => ({ total_count: pages.flat().length, jobs })));
+  for (const [label, overrides, expected = ""] of [
+    ["queue qualifies without a PR lookup", { queueRuns: [queueRun], prs: null }, queuePassed],
+    ["queue gate on a later page", { queueRuns: [queueRun], queueJobs: [otherJobs, [gate]], prs: null }, queuePassed],
+    ["duplicate queue gates across pages", { queueRuns: [queueRun], queueJobs: [[gate, ...otherJobs.slice(1)], [gate]] }],
+    ["missing queue gate", { queueRuns: [queueRun], queueJobs: [[]] }],
+    ["queue run of a different commit", { queueRuns: [{ ...queueRun, head_sha: head }] }],
+    ["queue run of a different event", { queueRuns: [{ ...queueRun, event: "pull_request" }] }],
+    ["queue run for a non-main queue", { queueRuns: [{ ...queueRun, head_branch: "gh-readonly-queue/other/pr-1" }] }],
+    ["unfinished queue run", { queueRuns: [{ ...queueRun, status: "in_progress" }] }],
+    ["failed queue gate", { queueRuns: [queueRun], queueJobs: [[failedGate]] }],
+    ["unfinished queue gate", { queueRuns: [queueRun], queueJobs: [[{ ...gate, status: "in_progress" }]] }],
+    ["merged PR qualifies without a queue run", successfulPr, prPassed],
+    ["merged PR qualifies after a failed queue gate", { ...successfulPr, queueRuns: [queueRun], queueJobs: [[failedGate]] }, prPassed],
+    ["neither path has evidence", {}],
+    ["PR merged as a different commit", { ...successfulPr, prs: [[{ ...pr, merge_commit_sha: head }]] }],
+    ["PR to a non-main branch", { ...successfulPr, prs: [[{ ...pr, base: { ...pr.base, ref: "dev" } }]] }],
+    ["PR to another repository", { ...successfulPr, prs: [[{ ...pr, base: { ...pr.base, repo: { full_name: "example/fork" } } }]] }],
+    ["closed PR without a merge", { ...successfulPr, prs: [[{ ...pr, merged_at: null }]] }],
+    ["draft PR", { ...successfulPr, prs: [[{ ...pr, draft: true }]] }],
+    ["ambiguous merged PRs across pages", { ...successfulPr, prs: [[pr], [{ ...pr, number: 2 }]] }],
+    ["PR run of a different head", { ...successfulPr, prRuns: [{ ...prRun, head_sha: sha }] }],
+    ["PR run from a different base repository", { ...successfulPr, prRuns: [{ ...prRun, repository: { full_name: "example/fork" } }] }],
+    ["PR run from a different head repository", { ...successfulPr, prRuns: [{ ...prRun, head_repository: { full_name: "example/fork" } }] }],
+    ["PR run from a different head branch", { ...successfulPr, prRuns: [{ ...prRun, head_branch: "another-feature" }] }],
+    ["unfinished PR run", { ...successfulPr, prRuns: [{ ...prRun, status: "in_progress" }] }],
+    ["failed latest PR gate with a passing previous attempt", { ...successfulPr, prJobs: [[failedGate]] }],
+    ["missing PR gate", { ...successfulPr, prJobs: [[]] }],
+    ["duplicate PR gates", { ...successfulPr, prJobs: [[gate, gate]] }],
+    ["PR lookup fails", { ...successfulPr, prs: null }],
+    ["non-canonical execution repository", { ...successfulPr, repository: "example/fork" }],
+    ["non-main push", { ...successfulPr, ref: "refs/heads/dev" }],
+    ["non-push event", { ...successfulPr, event: "workflow_dispatch" }],
   ]) {
+    const { queueRuns = [], queueJobs = [[gate]], prs = [[]], prRuns = [], prJobs = [[gate]],
+      repository = repo, ref = "refs/heads/main", event = "push" } = overrides;
     await writeFile(summary, "");
     const result = runWorkflowScript(mock + script, {
-      GITHUB_SHA: sha, GITHUB_REPOSITORY: repo, GITHUB_STEP_SUMMARY: summary,
-      RUNS: JSON.stringify({ total_count: candidate ? 1 : 0, workflow_runs: candidate ? [candidate] : [] }),
-      JOB_PAGES: JSON.stringify(pages.map(jobs => ({ total_count: pages.flat().length, jobs }))),
+      GITHUB_SHA: sha, GITHUB_REPOSITORY: repository, GITHUB_REF: ref, GITHUB_EVENT_NAME: event, GITHUB_STEP_SUMMARY: summary,
+      PR_HEAD: head, QUEUE_RUNS: runList(queueRuns), QUEUE_JOBS: jobPages(queueJobs),
+      PR_PAGES: prs === null ? "" : JSON.stringify(prs), PR_RUNS: runList(prRuns), PR_JOBS: jobPages(prJobs),
     });
     assert.ifError(result.error);
-    assert.equal(result.status === 0, expected, result.stderr);
-    assert.equal(await readFile(summary, "utf8"), expected ? `Queue ci-gate passed for ${sha} in run 123 (attempt 2).\n` : "");
+    assert.equal(result.status === 0, expected !== "", `${label}: ${result.stderr}`);
+    assert.equal(await readFile(summary, "utf8"), expected, label);
   }
 });
 
