@@ -547,7 +547,13 @@ export function registerConnectionRecoveryJourneys(
     const dialog = page.getByRole("dialog", {
       name: t("tenant.connection.detailsLabel"),
     });
-    await expect(dialog).toBeVisible();
+    await expect
+      .poll(async () => {
+        // Let the lazy dialog finish its Suspense retry while the clock is paused.
+        await page.clock.runFor(300);
+        return dialog.isVisible();
+      }, { message: "Connection details should open" })
+      .toBe(true);
     await expect(
       dialog.getByText(t("tenant.status.needsAttention"), { exact: true }),
     ).toHaveCount(0);
