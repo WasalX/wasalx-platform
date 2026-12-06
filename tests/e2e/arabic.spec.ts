@@ -36,6 +36,7 @@ import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } from "./slice-three-access.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
+import { registerSliceSevenJourneys } from "./slice-seven-tablet.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -186,6 +187,9 @@ registerSliceFourJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
 registerSliceSixJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);
+registerSliceSevenJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
 // Issue 820: code and data fields stay left-to-right and Arabic fields keep DESIGN.md's 34 to 38 px.

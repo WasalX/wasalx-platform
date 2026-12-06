@@ -36,6 +36,7 @@ import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } from "./slice-three-access.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
+import { registerSliceSevenJourneys } from "./slice-seven-tablet.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -342,6 +343,9 @@ registerSliceFourJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
 registerSliceSixJourneys("en", role, open, (page, path) =>
+  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+);
+registerSliceSevenJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
 if (role === "tenant_owner") {

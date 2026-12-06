@@ -23,7 +23,7 @@ import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { getMessages } from "../lib/i18n/messages/index.ts";
-import { languageTag } from "../lib/i18n/locales.ts";
+import { languageTag, textDirection } from "../lib/i18n/locales.ts";
 import { chromium, expect } from "@playwright/test";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
@@ -1060,6 +1060,23 @@ async function assertSignedGroupProvider(context, admin, meta, origin, csrfToken
   }
 }
 
+async function withSliceSevenTablet(browser, context, origin, locale, run) {
+  const tablet = await browser.newContext({
+    locale: languageTag(locale), timezoneId: "America/New_York",
+    viewport: { width: 820, height: 1180 }, isMobile: true, hasTouch: true,
+    storageState: await context.storageState(),
+  });
+  try {
+    await tablet.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+    const page = await tablet.newPage();
+    page.setDefaultTimeout(8_000);
+    await page.clock.setFixedTime(new Date("2026-11-28T23:30:00.000Z"));
+    await run(page, getMessages(locale));
+  } finally {
+    await tablet.close();
+  }
+}
+
 async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, redis }, origin) {
   const actor = "30000000-0000-4000-8000-000000000003";
   const groups = "/api/groups";
@@ -1243,6 +1260,46 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             ["POST", reset, {}],
           ]) {
             await deny(await write(method, path, data), path, "group:write");
+          }
+        }
+        if (role === "supervisor" || role === "auditor") {
+          for (const locale of ["en", "ar"]) {
+            const label = role === "auditor" ? "auditor cannot open or read Group Inbox" : "supervisor cannot write mailbox drafts";
+            await roleTest.test(`${locale} 820px: ${label}`, async () => {
+              await withSliceSevenTablet(browser, context, origin, locale, async (page, copy) => {
+                const target = role === "auditor"
+                  ? "/app?view=inbox&workspace=groups&group=" + historyGroup
+                  : "/app?view=settings";
+                await page.goto(origin + target);
+                await expect(page.locator("html"), "The signed tablet uses the selected locale").toHaveAttribute("lang", locale);
+                await expect(page.locator("html"), "The signed tablet uses the selected reading direction")
+                  .toHaveAttribute("dir", textDirection(locale));
+                if (role === "auditor") {
+                  await expect(page.locator('[data-application-ready="true"]'), "Wait for signed access to settle").toBeVisible();
+                  await expect(page, "The auditor lands in the authorized overview").toHaveURL(origin + "/app");
+                  await expect(page.getByRole("heading", { name: copy["tenant.title.overview"], exact: true }),
+                    "The overview replaces the denied Group Inbox").toBeVisible();
+                  await expect(page.getByRole("region", { name: copy["groups.history"], exact: true }),
+                    "The tablet displays no group history to the auditor").toHaveCount(0);
+                  const response = await page.request.post(origin + inbox, {
+                    headers, data: { operation: "GROUP_MESSAGES", input: { group_id: historyGroup } },
+                  });
+                  await deny(response, "tablet GROUP_MESSAGES", "ticket:read");
+                } else {
+                  await expect(page.getByText(copy["tenant.settings.readOnly.title"], { exact: true }),
+                    "The supervisor sees read-only workspace settings").toBeVisible();
+                  await expect(page.getByRole("region", { name: copy["mailboxes.title"], exact: true }),
+                    "The supervisor cannot open mailbox administration").toHaveCount(0);
+                  const response = await page.request.post(origin + inbox, {
+                    headers,
+                    data: { operation: "MAILBOX_SAVE", input: { mailbox_id: "11", operation_id: randomUUID(), expected_version: "1" } },
+                  });
+                  assert.equal(response.status(), 403, `${locale} tablet supervisor mailbox write`);
+                  assert.match((await response.json()).error, /Customer email administration is unavailable/u,
+                    "The signed server applies the mailbox write permission");
+                }
+              });
+            });
           }
         }
         if (role === "auditor") {
@@ -1714,6 +1771,40 @@ async function assertSignedGroupHistory({ admin, browser, context, identity, rol
     }
 
     if (role === "agent") {
+      for (const locale of ["en", "ar"]) {
+        await roleTest.test(`${locale} 820px: assigned agent reads saved Group Inbox history`, async () => {
+          await withSliceSevenTablet(browser, context, origin, locale, async (page, copy) => {
+            const assigned = await inbox("GROUP_LIST", { scope: "MY" });
+            assert.equal(assigned.status(), 200, "The signed agent can read assigned groups");
+            assert.deepEqual((await assigned.json()).items.map(({ id, access_scope }) => [id, access_scope]),
+              [[groupId, "MY"]], "The applied grant exposes exactly the assigned group");
+            await page.goto(origin + "/app?view=inbox&workspace=groups");
+            await expect(page.locator("html"), "The signed Group Inbox uses the selected locale").toHaveAttribute("lang", locale);
+            await expect(page.locator("html"), "Group history uses the selected reading direction")
+              .toHaveAttribute("dir", textDirection(locale));
+            const group = page.getByRole("button").filter({ hasText: "Slice Six History" });
+            await expect(group, "The tablet displays the granted group as assigned").toContainText(copy["groups.scope.MY"]);
+            const [response] = await Promise.all([
+              page.waitForResponse(result =>
+                new URL(result.url()).pathname === "/api/inbox" && result.request().method() === "POST" &&
+                result.request().postDataJSON()?.operation === "GROUP_MESSAGES" &&
+                result.request().postDataJSON()?.input?.group_id === groupId),
+              group.click(),
+            ]);
+            assert.equal(response.status(), 200, "The signed browser reads history for its assigned group");
+            const { items, next_cursor: cursor } = await response.json();
+            assert.equal(items.length, 50, "Read exactly one page of stored history");
+            assert.equal(cursor, items.at(-1).id, "The next cursor points at the oldest returned record");
+            assert.equal(items[0].message_text, "Slice Six message 201", "The API returns the newest stored message");
+            const history = page.getByRole("region", { name: copy["groups.history"], exact: true });
+            const messages = history.getByRole("listitem");
+            await expect(messages, "The tablet renders the same page in reading order").toHaveCount(items.length);
+            await expect(messages.last(), "The newest saved message is visible to its assigned agent")
+              .toContainText(items[0].message_text);
+          });
+        });
+      }
+
       const readEffects = () => tenantWriteEvidence(admin, ["delivery_outbox", "group_workspace_operation_receipts"]);
       const before = await readEffects();
       const prepared = { group_id: groupId, request_token: randomUUID(), message: "Prepared before revocation" };
