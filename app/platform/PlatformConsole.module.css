@@ -208,6 +208,8 @@
 .transitionFields input:focus-visible, .transitionFields select:focus-visible, .transitionFields textarea:focus-visible, .transitionSelect select:focus-visible { outline: 2px solid var(--wx-color-accent); outline-offset: 2px; }
 @media (forced-colors: active) {
   .transitionFields input:focus-visible, .transitionFields select:focus-visible, .transitionFields textarea:focus-visible, .transitionSelect select:focus-visible { outline-color: Highlight; }
+  .navigation a[aria-current="page"] { forced-color-adjust: none; border: 1px solid Highlight; background: Highlight; color: HighlightText; }
+  .navigation a[aria-current="page"]:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 
 .deletionForm { display: grid; gap: var(--wx-space-4); margin: var(--wx-space-4); max-inline-size: 42rem; }

@@ -11,3 +11,7 @@
 .member label { display: flex; align-items: center; gap: var(--wx-space-2); min-block-size: 2.75rem; }
 .member p { inline-size: 100%; margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .workspace { grid-template-columns: minmax(0, 1fr); } }
+@media (forced-colors: active) {
+  .list button[aria-current="true"] { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
+  .list button[aria-current="true"]:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}
