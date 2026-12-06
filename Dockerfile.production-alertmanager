@@ -5,7 +5,10 @@ ARG TARGETARCH=amd64
 ENV GOPROXY=https://proxy.golang.org,direct
 # The module proxy can reset HTTP/2 streams during a cold build.
 ENV GODEBUG=http2client=0
-ADD https://github.com/prometheus/alertmanager.git#cc2a702d3833dcdb115465827b2820cdef8a0a38 /src
+RUN apk add --no-cache curl tar
+COPY infra/docker/fetch-source-archive.sh /usr/local/bin/fetch-source-archive
+RUN sh /usr/local/bin/fetch-source-archive prometheus/alertmanager cc2a702d3833dcdb115465827b2820cdef8a0a38 \
+    2ffef585378c921a682ce2fdc48d1ca0b4692c54f4dc299ff67a653d68ff82d6 /src
 ADD --checksum=sha256:c1d5fc13bcfe8acac52993ce77378f60507c04a933182feb99524f948d6b1dd4 \
   https://github.com/prometheus/alertmanager/releases/download/v0.35.1/alertmanager-web-ui-0.35.1.tar.gz /tmp/ui.tar.gz
 RUN tar -xzf /tmp/ui.tar.gz -C /src/ui/app

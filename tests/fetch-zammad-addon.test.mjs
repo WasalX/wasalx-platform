@@ -13,7 +13,7 @@ test("installer and deployment package pins agree with the public add-on source"
  const catalog=JSON.parse(await read("release/installer-images.json"));
  assert.deepEqual(catalog.tenantProvisioning.package,{version:pin.packageVersion,sha256:pin.packageSha256});
  const dockerfile=await read("infra/docker/Dockerfile.zammad");
- assert.equal(dockerfile.match(/^ADD (https:\/\/github\.com\/\S+\.git#[a-f0-9]{40}) \/src$/mu)?.[1],"https://github.com/"+pin.repository+".git#"+pin.commit);
+ assert.equal(dockerfile.match(/^RUN sh \/usr\/local\/bin\/fetch-source-archive (WasalX\/wasalx-zammad-addon [a-f0-9]{40}) \\/mu)?.[1],pin.repository+" "+pin.commit);
  for(const [file,pattern] of [
   ["infra/docker/Dockerfile.zammad",/^ARG WASALX_PACKAGE_SHA256=([a-f0-9]{64})$/gmu],
   ["Dockerfile.workspace-configurator",/['"]([a-f0-9]{64})['"]/gu],

@@ -78,7 +78,10 @@ PEM = re.compile(
     rb"(?:[A-Za-z0-9+/=]+\r?\n)+-----END \1-----"
 )
 # Public built-in hello-world TLS key: cloudflared 2026.9.1, tlsconfig/hello_ca.go.
-CLOUDFLARED_SOURCE = "https://github.com/cloudflare/cloudflared.git#f11dea9cb7079e90a982c1a2d5548ab40847fdcf"
+CLOUDFLARED_SOURCE = (
+    "cloudflare/cloudflared f11dea9cb7079e90a982c1a2d5548ab40847fdcf "
+    "5802775588be800e2c5e82f2f1bfe33ddee69d898bc50eec08f283d93bd792f5"
+)
 PUBLIC_KEYS = {
     "production-cloudflared": {
         "usr/local/bin/cloudflared": {
@@ -712,7 +715,8 @@ def inspect_image(reference, row, commit, tree, directory, licenses=None):
     text = (ROOT / row["dockerfile"]).read_text()
     if row["image"] in PUBLIC_KEYS:
         require(
-            f"ADD {CLOUDFLARED_SOURCE} /src" in instructions(text),
+            f"RUN sh /usr/local/bin/fetch-source-archive {CLOUDFLARED_SOURCE} /src"
+            in (" ".join(line.split()) for line in instructions(text)),
             "Public key-content allowance requires the reviewed source commit",
         )
     public_keys = PUBLIC_KEYS.get(row["image"], {})
@@ -867,16 +871,16 @@ def build(image, output, cache="off"):
         if image == "zammad":
             pin = json.loads((context / "zammad-addon.json").read_text())
             dockerfile = context / row["dockerfile"]
-            original = (
-                "https://github.com/" + pin["repository"] + ".git#" + pin["commit"]
+            source = (
+                f"RUN sh /usr/local/bin/fetch-source-archive {pin['repository']} {pin['commit']} "
             )
-            text = dockerfile.read_text()
             require(
-                text.count(original) == 1,
+                sum(
+                    line.startswith(source)
+                    for line in instructions(dockerfile.read_text())
+                )
+                == 1,
                 "Zammad source pin differs from source contract",
-            )
-            dockerfile.write_text(
-                text.replace(original, addon["repository"] + ".git#" + addon["commit"])
             )
         if addon:
             dockerfile = context / row["dockerfile"]

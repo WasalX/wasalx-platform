@@ -4,8 +4,10 @@ ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ENV GOPROXY=https://proxy.golang.org,direct \
     GOWORK=off
-RUN apk add --no-cache bash gzip
-ADD https://github.com/prometheus/prometheus.git#d7598b7141418fa35be2b5ec5d0fefb634199610 /src
+RUN apk add --no-cache bash curl gzip tar
+COPY infra/docker/fetch-source-archive.sh /usr/local/bin/fetch-source-archive
+RUN sh /usr/local/bin/fetch-source-archive prometheus/prometheus d7598b7141418fa35be2b5ec5d0fefb634199610 \
+    06e15b40544d3c82b51a0488543faf9d6db24afdc4a47f5488cc93f178d8e973 /src
 ADD --checksum=sha256:be18623c5891d32572998070de0d48522c966b737d9204aa41e0e88d6318e029 \
   https://github.com/prometheus/prometheus/releases/download/v3.14.0/prometheus-web-ui-3.14.0.tar.gz /tmp/ui.tar.gz
 RUN tar -xzf /tmp/ui.tar.gz -C /src/web/ui
