@@ -9,7 +9,10 @@ import { formatNumber } from "../../lib/i18n/format";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
-import { ticketEventWorkflowJourney } from "./ticket-event-workflows.fixture";
+import {
+  arabicTicketEventStepJourney,
+  ticketEventWorkflowJourney,
+} from "./ticket-event-workflows.fixture";
 
 const now = new Date("2026-11-29T00:00:00.000Z");
 const routing = "/api/client-routing";
@@ -427,4 +430,10 @@ export function registerSliceOneAdminAndAccessJourneys(
     await page.clock.setFixedTime(now);
     await ticketEventWorkflowJourney(page, testInfo, locale);
   });
+
+  if (locale === "ar") {
+    test("localizes a two-digit ticket workflow destination and saves its step ID", async ({ page }) => {
+      await arabicTicketEventStepJourney(page);
+    });
+  }
 }
