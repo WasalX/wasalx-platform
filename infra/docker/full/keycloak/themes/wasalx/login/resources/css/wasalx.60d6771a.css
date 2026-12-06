@@ -66,6 +66,10 @@
   font-family: "Noto Sans Arabic", "Geist Sans", sans-serif;
 }
 
+.pf-v5-c-login :is(h1, input, button, select, label) {
+  font-family: inherit;
+}
+
 .pf-v5-c-login__container {
   grid-template-columns: minmax(0, 1fr);
   inline-size: min(calc(100% - 3rem), 28rem);
@@ -157,6 +161,11 @@
   font: inherit;
 }
 
+.pf-v5-c-form-control > input,
+#login-select-toggle {
+  block-size: 100%;
+}
+
 .pf-v5-c-form-control > input:focus {
   outline: none;
 }
@@ -170,11 +179,6 @@
   background: var(--wx-auth-surface);
 }
 
-.pf-v5-c-form-control > input,
-#login-select-toggle {
-  block-size: 100%;
-}
-
 .pf-v5-c-form-control:focus-within {
   outline: 3px solid color-mix(in srgb, var(--wx-auth-accent) 32%, transparent);
   outline-offset: 2px;
@@ -182,6 +186,12 @@
 
 .pf-v5-c-login__main-header-utilities .pf-v5-c-form-control {
   border-radius: 0.5rem;
+}
+
+.pf-v5-c-button:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--wx-auth-accent);
+  outline-offset: 3px;
 }
 
 .pf-v5-c-input-group .pf-v5-c-button.pf-m-control {
@@ -200,6 +210,10 @@
   border: 1px solid var(--wx-auth-border-strong);
   border-radius: 0.5rem;
   background: var(--wx-auth-bg);
+}
+
+.pf-v5-c-input-group:has(.pf-m-error) {
+  border-color: var(--pf-v5-global--danger-color--100);
 }
 
 .pf-v5-c-input-group:has([data-password-toggle]) .pf-v5-c-form-control {
@@ -221,10 +235,6 @@
 
 .pf-v5-c-input-group:has([data-password-toggle]) .pf-v5-c-button::after {
   border: 0;
-}
-
-.pf-v5-c-input-group:has(.pf-m-error) {
-  border-color: var(--pf-v5-global--danger-color--100);
 }
 
 .pf-v5-c-form {
@@ -251,6 +261,11 @@
 .pf-v5-c-form__group:has([data-password-toggle]) > .pf-v5-c-input-group,
 .pf-v5-c-form__group:has([data-password-toggle]) > [id^="input-error-container"] {
   grid-column: 1 / -1;
+}
+
+.pf-v5-c-login__main-footer,
+.pf-v5-c-helper-text__item-text {
+  color: var(--wx-auth-muted);
 }
 
 .pf-v5-c-login__main-footer:not(:has(*)) {
@@ -309,10 +324,6 @@
   cursor: wait;
 }
 
-.pf-v5-c-login :is(h1, input, button, select, label) {
-  font-family: inherit;
-}
-
 .pf-v5-c-button.pf-m-secondary {
   --pf-v5-c-button--m-secondary--Color: var(--wx-auth-link);
   --pf-v5-c-button--m-secondary--BorderColor: var(--wx-auth-border);
@@ -320,21 +331,10 @@
   --pf-v5-c-button--m-secondary--hover--BorderColor: var(--wx-auth-accent-hover);
 }
 
-.pf-v5-c-button:focus-visible,
-a:focus-visible {
-  outline: 3px solid var(--wx-auth-accent);
-  outline-offset: 3px;
-}
-
 .pf-v5-c-login a {
   color: var(--wx-auth-link);
   font-weight: 550;
   text-underline-offset: 0.18em;
-}
-
-.pf-v5-c-login__main-footer,
-.pf-v5-c-helper-text__item-text {
-  color: var(--wx-auth-muted);
 }
 
 .wasalx-brand-accent {
@@ -366,7 +366,7 @@ a:focus-visible {
 }
 
 [dir="rtl"] .wasalx-auth-footer a svg {
-  transform: scaleX(-1);
+  transform: scalex(-1);
 }
 
 .pf-v5-c-form__group:has([data-password-toggle]) > .pf-v5-c-form__helper-text a {
@@ -442,11 +442,6 @@ a:focus-visible {
   color: var(--wx-auth-link);
 }
 
-.wasalx-preference :is(summary, button):focus-visible {
-  outline: 3px solid var(--wx-auth-accent);
-  outline-offset: 3px;
-}
-
 .wasalx-appearance-icon {
   flex: 0 0 auto;
   pointer-events: none;
@@ -508,6 +503,11 @@ a:focus-visible {
   color: var(--wx-auth-link);
   background: color-mix(in srgb, var(--wx-auth-accent) 12%, transparent);
   font-weight: 600;
+}
+
+.wasalx-preference :is(summary, button):focus-visible {
+  outline: 3px solid var(--wx-auth-accent);
+  outline-offset: 3px;
 }
 
 .wasalx-preference-panel button::after {
