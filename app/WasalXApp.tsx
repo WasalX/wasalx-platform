@@ -14,25 +14,23 @@ import {
 import type { ChatGPTUser } from "./chatgpt-auth";
 import { LocaleSwitcher } from "./LocaleSwitcher";
 import { MetaCostDisclosure } from "./MetaCostDisclosure";
-import { InlineConfirmation, ModalDialog } from "./ModalDialog";
 import type { TriggerRule } from "../lib/domain";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
-import { formatDuration, formatInitials, formatNumber } from "../lib/i18n/format.ts";
+import { formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { readBoundedJson } from "../lib/bounded-json.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
-import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, shouldPauseAutomaticRefresh, unmatchedReviewItems } from "../lib/operator-ui.ts";
+import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, unmatchedReviewItems, type ReviewSummary } from "../lib/operator-ui.ts";
 import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
-import { ListPagingControl, useListPaging } from "./list-paging";
-import { listAccessDenied, listPagePath } from "../lib/list-page.ts";
+import { listPagePath } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
 import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
-import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, duration, exactTime, connectionMethod, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, statusPresentation, Status, Empty, WorkspaceLoading, SectionLoading, WideTable, ScrollRegion, Toolbar, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
+import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, duration, connectionMethod, apiError, statusPresentation, Status, Empty, WorkspaceLoading, SectionLoading, WideTable, Toolbar, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
 
 const InboxWorkspace = lazy(async () => ({ default: (await import("./InboxWorkspace")).InboxWorkspace }));
 const SupportTeams = lazy(async () => ({ default: (await import("./SupportTeams")).SupportTeams }));
@@ -60,6 +58,7 @@ const Rules = lazy(async () => ({ default: (await import("./Rules")).Rules }));
 const Deliveries = lazy(async () => ({ default: (await import("./Deliveries")).Deliveries }));
 const Audit = lazy(async () => ({ default: (await import("./Audit")).Audit }));
 const TeamAccess = lazy(async () => ({ default: (await import("./TeamAccess")).TeamAccess }));
+const SupportAccess = lazy(async () => ({ default: (await import("./TeamAccess")).SupportAccess }));
 
 type NavigationTarget = {
   connection?: string;
@@ -83,6 +82,7 @@ type DashboardData = {
   deliveries: RecordRow[];
   audit: RecordRow[];
   reviews?: RecordRow[];
+  reviewSummary?: ReviewSummary | null;
   reviewQueueAvailable?: boolean;
   health?: RecordRow;
 };
@@ -464,6 +464,7 @@ function TenantWasalXApp({
   const dashboardLoadFence=useRef(createLatestRequestFence());
   const [expiredSessionReturnTo, setExpiredSessionReturnTo] = useState<string | null>(null);
   const [openReviews, setOpenReviews] = useState<RecordRow[]>([]);
+  const [reviewSummary, setReviewSummary] = useState<ReviewSummary | null>(null);
   const [reviewQueueAvailable, setReviewQueueAvailable] = useState<boolean | undefined>();
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
@@ -723,18 +724,45 @@ function TenantWasalXApp({
     const request=openReviewsLoadFence.current.begin();
     const isCurrent=()=>!signal?.aborted&&openReviewsLoadFence.current.isCurrent(request);
     try {
-      const response = await fetch("/api/reviews", { cache: "no-store", signal });
+      const [response, summary] = await Promise.all([
+        fetch("/api/reviews", { cache: "no-store", signal }),
+        fetch("/api/reviews/summary", { cache: "no-store", signal })
+          .then((summaryResponse) => readReviewSummaryResponse(summaryResponse))
+          .catch((problem) => {
+            if (isAbortError(problem)) throw problem;
+            return null;
+          }),
+      ]);
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const rows = await response.json() as RecordRow[];
-      if(isCurrent()){setOpenReviews(rows.filter((row) => String(row.state) === "OPEN"));setReviewQueueAvailable(true)}
+      if (isCurrent()) {
+        setOpenReviews(rows.filter((row) => String(row.state) === "OPEN"));
+        setReviewSummary(summary);
+        setReviewQueueAvailable(true);
+      }
     } catch (problem) {
-      if (problem instanceof DOMException && problem.name === "AbortError") return;
-      if(isCurrent()){setOpenReviews([]);setReviewQueueAvailable(false)}
+      if (isAbortError(problem)) return;
+      if (isCurrent()) { setOpenReviews([]); setReviewSummary(null); setReviewQueueAvailable(false); }
     }
   }, [canReadReview, runtime]);
   const handleReviewsLoaded = useCallback((rows: RecordRow[]) => {
     setOpenReviews(rows.filter((row) => String(row.state) === "OPEN"));
     setReviewQueueAvailable(true);
+    if (runtime !== "D1" && canReadReview) {
+      void refreshReviewSummary({
+        fence: openReviewsLoadFence.current,
+        apply: setReviewSummary,
+      });
+    } else {
+      openReviewsLoadFence.current.invalidate();
+      setReviewSummary(null);
+    }
+  }, [canReadReview, runtime]);
+  const handleReviewsDenied = useCallback(() => {
+    openReviewsLoadFence.current.invalidate();
+    setOpenReviews([]);
+    setReviewSummary(null);
+    setReviewQueueAvailable(false);
   }, []);
   useEffect(() => {
     if (runtime === "D1" || !canReadReview) return;
@@ -918,7 +946,7 @@ function TenantWasalXApp({
   ];
   const connectionActionCount = connections.filter((c) => c.state === "ACTION_REQUIRED" && !isDuplicateIdentityRejection(c.action_reason)).length;
   const assignableConnections = connections.filter((connection) => String(connection.state).toUpperCase() !== "REVOKED");
-  const dashboardData = { ...liveData, connections, reviews: openReviews, reviewQueueAvailable };
+  const dashboardData = { ...liveData, connections, reviews: openReviews, reviewSummary, reviewQueueAvailable };
   const reconcileConnection = useCallback((detail: ConnectionDetailRow) => {
     dashboardLoadFence.current.invalidate();
     setConnectionOverrides((current) => ({
@@ -1347,7 +1375,9 @@ function TenantWasalXApp({
                 canInspect={!isPrivateDemo}
                 canReadContent={canReadDeliveryContent}
                 showDiagnostics={role === "auditor"}
+                openReviewCount={reviewSummary?.open ?? null}
                 reviewsLoaded={handleReviewsLoaded}
+                reviewsDenied={handleReviewsDenied}
                 mutationHeaders={mutationHeaders}
                 selectedDeliveryId={selectedDeliveryId}
                 selectDelivery={(id) => navigate("deliveries", id ? { delivery: id } : {})}
@@ -1475,14 +1505,11 @@ function Overview({
   const working = data.connections.filter((connection) => connectionIsReady(connection)).length;
   const noneWorking = data.connections.length > 0 && working === 0;
   const activeGroups = data.groups.filter((g) => Boolean(g.enabled)).length;
-  const failed = data.deliveries.filter((d) =>
-    String(d.state).includes("FAILED"),
-  ).length;
-  const deliveryIssues = issueDeliveries(data).length;
+  const health=data.health??{};const deliveryHealth=(health.deliveries as RecordRow|undefined)??{};const inboxHealth=(health.inbox as RecordRow|undefined)??{};const zammadHealth=(health.zammad as RecordRow|undefined)??{};
+  const deliveryIssues = Math.max(issueDeliveries(data).length, Number(deliveryHealth.terminal ?? 0) + Number(deliveryHealth.outcome_unknown ?? 0));
   const successful=data.deliveries.filter((d)=>["SENT","DELIVERED","READ"].includes(String(d.state))).length;
   const success=data.deliveries.length?Math.round(successful/data.deliveries.length*1000)/10:null;
-  const health=data.health??{};const deliveryHealth=(health.deliveries as RecordRow|undefined)??{};const inboxHealth=(health.inbox as RecordRow|undefined)??{};const zammadHealth=(health.zammad as RecordRow|undefined)??{};
-  const reviewIssues=unmatchedReviews(data).length;const connectionIssues=data.connections.filter(row=>connectionNeedsAttention(row)&&!isDuplicateIdentityRejection(row.action_reason)).length;const zammadState=String(zammadHealth.state??"").toUpperCase();const zammadIssue=Boolean(zammadState)&&zammadState!=="WORKING";const attention=deliveryIssues+reviewIssues+connectionIssues+(zammadIssue?1:0);
+  const reviewIssues=data.reviewSummary?data.reviewSummary.attention:unmatchedReviews(data).length;const connectionIssues=data.connections.filter(row=>connectionNeedsAttention(row)&&!isDuplicateIdentityRejection(row.action_reason)).length;const zammadState=String(zammadHealth.state??"").toUpperCase();const zammadIssue=Boolean(zammadState)&&zammadState!=="WORKING";const attention=deliveryIssues+reviewIssues+connectionIssues+(zammadIssue?1:0);
   const openAttention = () => {
     const delivery = data.deliveries.find((row) => String(row.state).includes("FAILED") || String(row.state) === "OUTCOME_UNKNOWN");
     const connection = data.connections.find((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
@@ -1552,7 +1579,7 @@ function Overview({
               <p>{t("tenant.overview.deliveryWindowDescription")}</p>
             </div>
           </div>
-          <div className="health-list"><Health name={t("tenant.status.successful")} value={formatNumber(Number(deliveryHealth.successful??successful),locale)} detail={t("tenant.status.sentDeliveredRead")}/><Health name={t("tenant.status.needsReview")} value={formatNumber(Math.max(Number(deliveryHealth.terminal??failed),deliveryIssues)+reviewIssues,locale)} detail={t("tenant.status.supervisorAction")} warn={Math.max(Number(deliveryHealth.terminal??failed),deliveryIssues)+reviewIssues>0}/><Health name={t("tenant.overview.oldestPendingDelivery")} value={duration(deliveryHealth.queue_age_seconds, locale)} detail={t("tenant.status.pendingSendingRetrying")}/><Health name={t("tenant.overview.totalRetained")} value={formatNumber(Number(deliveryHealth.total??data.deliveries.length),locale)} detail={t("tenant.overview.currentWindow")}/></div>
+          <div className="health-list"><Health name={t("tenant.status.successful")} value={formatNumber(Number(deliveryHealth.successful??successful),locale)} detail={t("tenant.status.sentDeliveredRead")}/><Health name={t("tenant.status.needsReview")} value={formatNumber(deliveryIssues+reviewIssues,locale)} detail={t("tenant.status.supervisorAction")} warn={deliveryIssues+reviewIssues>0}/><Health name={t("tenant.overview.oldestPendingDelivery")} value={duration(deliveryHealth.queue_age_seconds, locale)} detail={t("tenant.status.pendingSendingRetrying")}/><Health name={t("tenant.overview.totalRetained")} value={formatNumber(Number(deliveryHealth.total??data.deliveries.length),locale)} detail={t("tenant.overview.currentWindow")}/></div>
         </section>
         <section className="panel" id="system-health">
           <div className="panel-heading">
@@ -1733,160 +1760,5 @@ function Connections({
       </Suspense>
     </div>
   );
-}
-
-type SupportAccessRequest = RecordRow & {
-  id: string;
-  operator_email: string;
-  operator_display_name: string;
-  reason: string;
-  scope: string;
-  requested_duration_seconds: number;
-  state: string;
-  requested_at: string;
-  request_expires_at: string;
-  access_expires_at?: string | null;
-  decision_reason?: string | null;
-  version: number;
-};
-
-function SupportAccess({
-  canApprove,
-  mutationHeaders,
-}: {
-  canApprove: boolean;
-  mutationHeaders: Record<string, string>;
-}) {
-  const { locale, t } = useI18n();
-  const pages = useListPaging<SupportAccessRequest>("/api/support-access", t("tenant.support.errors.load"));
-  const { read, replace, pending: paginationPending, clear } = pages;
-  const [loaded, setLoaded] = useState(false);
-  const rows = loaded ? pages.items : null;
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<SupportAccessRequest | null>(null);
-  const loadFence = useRef(createLatestRequestFence());
-  const accessDenied = useCallback((problem: unknown) => {
-    loadFence.current.invalidate();
-    clear();
-    setSelected(null);
-    setLoaded(false);
-    setLoading(false);
-    setError(operatorFailureMessage(problem, t("tenant.support.errors.load")));
-  }, [clear, t]);
-  const load = useCallback(async (background = false, signal?: AbortSignal) => {
-    if (paginationPending()) return;
-    const request = loadFence.current.begin();
-    const isCurrent = () => !signal?.aborted && loadFence.current.isCurrent(request);
-    if (!background) setLoading(true);
-    setError(null);
-    try {
-      const page = await read(signal);
-      if (!isCurrent()) return;
-      replace(page);
-      setLoaded(true);
-      setSelected((current) => current ? page.items.find((item) => item.id === current.id) ?? null : null);
-    } catch (problem) {
-      if (!isCurrent() || isAbortError(problem)) return;
-      if (listAccessDenied(problem)) accessDenied(problem);
-      else setError(operatorFailureMessage(problem, t("tenant.support.errors.load")));
-    } finally {
-      if (!background && isCurrent()) setLoading(false);
-    }
-  }, [accessDenied, paginationPending, read, replace, t]);
-  useEffect(() => {
-    const fence = loadFence.current;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => void load(false, controller.signal), 0);
-    return () => { controller.abort(); window.clearTimeout(timer); fence.invalidate(); };
-  }, [load]);
-  useVisibleRefresh((signal) => load(true, signal), selected === null);
-  const requests = rows ?? [];
-  const pending = requests.filter((item) => item.state === "PENDING").length;
-  const approved = requests.filter((item) => item.state === "APPROVED").length;
-  return (
-    <div className="support-layout">
-      <section className="support-summary" aria-label={t("tenant.support.summaryLabel")}>
-        <div><small>{t("tenant.support.pendingDecision")}</small><strong>{formatNumber(pending,locale)}</strong><span>{t(pages.cursor ? "tenant.list.loadedRecords" : pending ? "tenant.support.accessBlocked" : "tenant.support.noneWaiting")}</span></div>
-        <div><small>{t("tenant.support.activeSessions")}</small><strong>{formatNumber(approved,locale)}</strong><span>{t(pages.cursor ? "tenant.list.loadedRecords" : "tenant.support.maxOneHour")}</span></div>
-        <div><small>{t("tenant.support.authorizedScope")}</small><strong className="support-scope-value">{t("tenant.support.operationalMetadata")}</strong><span>{t("tenant.support.noMessageContent")}</span></div>
-      </section>
-      <section className="panel support-boundary" aria-labelledby="support-boundary-title">
-        <div className="panel-heading"><div><h2 id="support-boundary-title">{t("tenant.support.boundaryTitle")}</h2><p>{t("tenant.support.boundaryBody")}</p></div><span className="status status-success"><i />{t("tenant.support.metadataOnly")}</span></div>
-        <div className="support-boundary-grid">
-          <div><b>{t("tenant.support.visibleTitle")}</b><ul><li>{t("tenant.support.visibleConnections")}</li><li>{t("tenant.support.visibleDeliveries")}</li><li>{t("tenant.support.visibleRouting")}</li></ul></div>
-          <div><b>{t("tenant.support.neverVisibleTitle")}</b><ul><li>{t("tenant.support.neverMessages")}</li><li>{t("tenant.support.neverDetails")}</li><li>{t("tenant.support.neverCredentials")}</li></ul></div>
-        </div>
-        <p className="support-origin-note"><span>i</span>{t("tenant.support.originNote")}</p>
-      </section>
-      <section className="panel table-panel support-requests">
-        <div className="panel-heading"><div><h2>{t("tenant.support.requestsTitle")}</h2><p>{t("tenant.support.requestsBody")}</p></div></div>
-        {loading && rows === null ? <div className="review-loading" role="status"><span /><span /><b>{t("tenant.support.loading")}</b></div>
-          : error && rows === null ? <div className="connection-detail-error" role="alert"><span>!</span><div><b>{t("tenant.support.unavailable")}</b><p>{error}</p><button className="button small" onClick={() => void load()}>{t("tenant.support.actions.retry")}</button></div></div>
-            : requests.length ? <WideTable><table className="stacked-table support-requests-table"><thead><tr><th>{t("tenant.support.operator")}</th><th>{t("tenant.support.reason")}</th><th>{t("tenant.support.requested")}</th><th>{t("tenant.support.status")}</th><th>{t("tenant.support.requestedAt")}</th><th><span className="sr-only">{t("tenant.support.action")}</span></th></tr></thead><tbody>{requests.map((item) => <tr key={item.id}><td><div className="cell-main"><span className="avatar small">{formatInitials(item.operator_display_name, locale) || "OP"}</span><span><b><bdi>{item.operator_display_name}</bdi></b><small><bdi>{item.operator_email}</bdi></small></span></div></td><td data-label={t("tenant.support.reason")}><span className="support-reason"><bdi>{item.reason}</bdi></span></td><td data-label={t("tenant.support.requested")}>{formatDuration(Number(item.requested_duration_seconds),locale)}</td><td><Status value={item.state} /></td><td data-label={t("tenant.support.requestedAt")}><RelativeTime value={item.requested_at} pastOnly/></td><td><button className="button small secondary" onClick={() => setSelected(item)}>{t("tenant.support.actions.review")}</button></td></tr>)}</tbody></table></WideTable>
-              : error ? null : <Empty title={t("tenant.support.emptyTitle")} body={t("tenant.support.emptyBody")} />}
-        <ListPagingControl {...pages} onLoad={() => void pages.loadMore(() => {
-          loadFence.current.invalidate();
-          setLoading(false);
-        }, accessDenied)} />
-        {error && rows !== null ? <div className="review-inline-error" role="alert"><span>{t("tenant.data.refreshFailed")}</span><button className="text-button" onClick={() => void load()}>{t("tenant.support.actions.retry")}</button></div> : null}
-      </section>
-      {selected ? <SupportAccessDrawer request={selected} canApprove={canApprove} mutationHeaders={mutationHeaders} close={() => setSelected(null)} changed={async (value) => { setSelected(value); await load(); }} /> : null}
-    </div>
-  );
-}
-
-function SupportAccessDrawer({
-  request,
-  canApprove,
-  mutationHeaders,
-  close,
-  changed,
-}: {
-  request: SupportAccessRequest;
-  canApprove: boolean;
-  mutationHeaders: Record<string, string>;
-  close: () => void;
-  changed: (value: SupportAccessRequest) => Promise<void>;
-}) {
-  const { locale, t } = useI18n();
-  const [action, setAction] = useState<"approve" | "deny" | "revoke" | null>(null);
-  const [minutes, setMinutes] = useState(String(Math.max(5, Math.floor(Number(request.requested_duration_seconds) / 60))));
-  const [reason, setReason] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const decide = async () => {
-    if (!action || pending) return;
-    setPending(true);
-    setError(null);
-    try {
-      const response = await fetch(`/api/support-access/${encodeURIComponent(request.id)}/${action}`, {
-        method: "POST",
-        headers: mutationHeaders,
-        body: JSON.stringify({
-          expectedVersion: Number(request.version),
-          ...(action === "approve" ? { durationSeconds: Number(minutes) * 60 } : { reason: reason.trim() }),
-        }),
-      });
-      if (!response.ok) throw operatorLocalFailure(await apiError(response));
-      await changed(await response.json() as SupportAccessRequest);
-      setAction(null);
-    } catch (problem) {
-      setError(operatorFailureMessage(problem, t("tenant.support.errors.decision")));
-    } finally {
-      setPending(false);
-    }
-  };
-  const active = request.state === "APPROVED";
-  return <ModalDialog close={pending ? () => {} : close} className="modal-backdrop group-drawer-backdrop" aria-labelledby="support-access-title" onMouseDown={(event) => { if (!pending && event.target === event.currentTarget) close(); }}><div className="modal group-drawer operational-drawer"><div className="modal-head group-drawer-head"><div><span className="eyebrow">{t("tenant.support.drawer.eyebrow")}</span><h2 id="support-access-title"><bdi>{request.operator_display_name}</bdi></h2><p><bdi>{request.operator_email}</bdi></p></div><button disabled={pending} aria-label={t("tenant.support.drawer.close")} onClick={close}>×</button></div><ScrollRegion className="operational-drawer-body" aria-labelledby="support-access-title">
-    {!canApprove ? <div className="group-config-readonly"><span>i</span><p><b>{t("tenant.support.drawer.readOnly")}</b>{t("tenant.support.drawer.readOnlyBody")}</p></div> : null}
-    {error ? <div className="connection-detail-alert connection-detail-alert-danger" role="alert"><span>!</span><div><b>{t("tenant.support.drawer.decisionUnconfirmed")}</b><p>{error}</p>{requiresPrivilegedReauthentication(error)?<a className="button small secondary" href={privilegedStepUpHref("/app?view=support")}>{t("tenant.support.actions.reauthenticate")}</a>:null}</div></div> : null}
-    <section className="connection-detail-section"><div className="connection-detail-section-head"><div><h3>{t("tenant.support.drawer.investigation")}</h3><p><bdi>{request.reason}</bdi></p></div><Status value={request.state} /></div><dl className="support-request-facts"><div><dt>{t("tenant.support.drawer.scope")}</dt><dd>{t(`tenant.support.scope.${request.scope.toLowerCase()}`)}</dd></div><div><dt>{t("tenant.support.drawer.requestedDuration")}</dt><dd>{formatDuration(Number(request.requested_duration_seconds),locale)}</dd></div><div><dt>{t("tenant.support.drawer.requestExpires")}</dt><dd>{exactTime(request.request_expires_at, locale, t("tenant.time.invalid"))}</dd></div>{active ? <div><dt>{t("tenant.support.drawer.accessExpires")}</dt><dd>{exactTime(request.access_expires_at, locale, t("tenant.time.invalid"))}</dd></div> : null}</dl></section>
-    <section className="connection-detail-section"><div className="connection-detail-section-head"><div><h3>{t("tenant.support.drawer.evidenceTitle")}</h3><p>{t("tenant.support.drawer.evidenceBody")}</p></div></div><div className="support-metadata-preview"><span><b>{t("tenant.support.drawer.connectionHealth")}</b><small>{t("tenant.support.drawer.connectionHealthBody")}</small></span><span><b>{t("tenant.support.drawer.deliveryHealth")}</b><small>{t("tenant.support.drawer.deliveryHealthBody")}</small></span><span><b>{t("tenant.support.drawer.auditMetadata")}</b><small>{t("tenant.support.drawer.auditMetadataBody")}</small></span></div></section>
-    {request.decision_reason ? <section className="connection-detail-section"><div className="connection-detail-section-head"><div><h3>{t("tenant.support.drawer.decisionReason")}</h3><p><bdi>{request.decision_reason}</bdi></p></div></div></section> : null}
-    {canApprove && request.state === "PENDING" && !action ? <div className="support-decision-actions"><button className="button secondary" onClick={() => setAction("deny")}>{t("tenant.support.actions.denyEllipsis")}</button><button className="button primary" onClick={() => setAction("approve")}>{t("tenant.support.actions.approveEllipsis")}</button></div> : null}
-    {canApprove && active && !action ? <div className="support-decision-actions"><button className="button connection-detail-danger-button" onClick={() => setAction("revoke")}>{t("tenant.support.actions.revokeEllipsis")}</button></div> : null}
-    {action ? <InlineConfirmation busy={pending} className={`support-decision-confirm ${action === "approve" ? "approve" : "danger"}`} aria-labelledby="support-decision-title" cancel={() => { setAction(null); setError(null); }}><div><h3 id="support-decision-title">{t(action === "approve" ? "tenant.support.drawer.approveTitle" : action === "deny" ? "tenant.support.drawer.denyTitle" : "tenant.support.drawer.revokeTitle")}</h3><p>{t(action === "approve" ? "tenant.support.drawer.approveBody" : "tenant.support.drawer.reasonBody")}</p></div>{action === "approve" ? <label>{t("tenant.support.drawer.grantedMinutes")}<input type="number" min={5} max={Math.floor(Number(request.requested_duration_seconds) / 60)} value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label> : <label>{t("tenant.support.drawer.decisionReason")}<textarea value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} placeholder={t("tenant.support.drawer.reasonPlaceholder")} /></label>}<div><button className="button secondary" data-inline-confirm-initial-focus disabled={pending} onClick={() => { setAction(null); setError(null); }}>{t("tenant.support.actions.cancel")}</button><button className={action === "approve" ? "button primary" : "button connection-detail-danger-button"} disabled={pending || (action !== "approve" && reason.trim().length < 3) || (action === "approve" && (Number(minutes) < 5 || Number(minutes) * 60 > Number(request.requested_duration_seconds)))} onClick={() => void decide()}>{t(pending ? "tenant.support.actions.recording" : action === "approve" ? "tenant.support.actions.approve" : action === "deny" ? "tenant.support.actions.deny" : "tenant.support.actions.revoke")}</button></div></InlineConfirmation> : null}
-  </ScrollRegion></div></ModalDialog>;
 }
 

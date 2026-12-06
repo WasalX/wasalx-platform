@@ -2,6 +2,7 @@ import { chromium, expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import assert from "node:assert/strict";
 import { fixtureNetwork, fixtureNetworkArgs } from "./ci-fixture-network.mjs";
+import { fixtureImage } from "./ci-fixture-image.mjs";
 import { waitForChildExit } from "./bounded-command.mjs";
 import { pollFor } from "./poll-for.mjs";
 import { createHash, createHmac, generateKeyPairSync, randomUUID } from "node:crypto";
@@ -16,8 +17,6 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "pg";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const postgresImage = "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5";
-const redisImage = "redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483";
 export const tenantId = "10000000-0000-4000-8000-000000000001";
 export const tenantName = "Invitation Proof Workspace";
 export const exportStorageOrigin = "https://privacy-exports.example.test";
@@ -26,6 +25,8 @@ export const invitationToken = Buffer.alloc(32, 7).toString("base64url");
 export const expiredInvitationToken = Buffer.alloc(32, 8).toString("base64url");
 
 export async function withSignedPlatformFixture(run) {
+  const postgresImage = fixtureImage("WASALX_CI_POSTGRES_IMAGE", "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5");
+  const redisImage = fixtureImage("WASALX_CI_REDIS_IMAGE", "redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483");
   const suffix = `${process.pid}-${Date.now()}`;
   const pgName = `wasalx-platform-pg-${suffix}`;
   const redisName = `wasalx-platform-redis-${suffix}`;

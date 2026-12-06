@@ -106,14 +106,11 @@ export function registerSliceFiveTabletJourney(
       });
 
       await page.goto("/app?view=connections");
-      await waitForTenantView(page, "connections");
+      const main = await waitForTenantView(page, "connections");
       expect(page.viewportSize()?.width).toBe(820);
       await expect(page.locator("html")).toHaveAttribute(
         "dir",
         locale === "ar" ? "rtl" : "ltr",
-      );
-      const main = page.locator(
-        '[data-application-ready="true"] #main-content[data-workspace-view-ready="connections"]',
       );
       const panel = main.locator("details").filter({
         has: page.getByText(t("cost.title"), { exact: true }),

@@ -4,11 +4,6 @@ set -euo pipefail
 candidate=$1
 # WasalX v0.1.0-rc.2 published this image with the patched Keycloak distribution.
 previous=ghcr.io/wasalx/foundation-keycloak@sha256:5439d6f046412a31dc1ff58a44fa45baeb19d167b9e6489c57844bc0e424e7fe
-compose_image() {
-  ruby -ryaml -e 'puts YAML.safe_load_file("compose.full.yaml", aliases: true).fetch("services").fetch(ARGV.fetch(0)).fetch("image")' "$1"
-}
-postgres=$(compose_image keycloak-postgresql)
-bootstrap=$(compose_image keycloak-bootstrap)
 realm_dir=$PWD/infra/docker/full/keycloak
 scratch=$(mktemp -d)
 fixture=keycloak-compat-${scratch##*/}
@@ -150,9 +145,9 @@ check_jar $'/fixture/io.netty.netty-handler-4.1.139.Final.jar\n/fixture/io.netty
   /fixture io.netty.netty-handler 4.1.137.Final >/dev/null
 
 phase="pull pinned fixtures"
-for image in "$previous" "$postgres" "$bootstrap"; do
-  docker pull "$image" >/dev/null
-done
+docker pull "$previous" >/dev/null
+postgres=$(python3 -B scripts/release/installer-mirror-images.py fixture keycloak-postgres --pull)
+bootstrap=$(python3 -B scripts/release/installer-mirror-images.py fixture keycloak-bootstrap --pull)
 docker network create --internal "$network" >/dev/null
 docker run --detach --pull never --name "$database" --network "$network" --network-alias keycloak-postgresql \
   --env POSTGRES_USER=keycloak --env "POSTGRES_PASSWORD=$database_password" --env POSTGRES_DB=keycloak \

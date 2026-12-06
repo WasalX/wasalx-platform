@@ -510,9 +510,13 @@ export async function revealDeliveryContent(id:string){return call<{body:string;
 export async function getCases(input:{before?:string;limit?:number;ticket?:string}={}){const query=new URLSearchParams();if(input.before)query.set("before",input.before);if(input.limit!==undefined)query.set("limit",String(input.limit));if(input.ticket)query.set("ticket",input.ticket);return call<CaseCorrelation[]>(await currentPortalSession(),`/v1/cases${query.size?`?${query}`:""}`)}
 export async function getCaseAgentDestination(id:string){return call<{ticket_number:string}>(await currentPortalSession(),`/v1/cases/${encodeURIComponent(id)}/workspace-ticket`)}
 export async function detachCase(id:string,expectedVersion:number,idempotencyKey:string){return call<Row>(await currentPortalSession(),`/v1/cases/${encodeURIComponent(id)}/detach`,{method:"POST",headers:{"idempotency-key":idempotencyKey},body:JSON.stringify({expectedVersion,confirmation:"START_NEW_CASE"})})}
+export type ReviewSummary = { open: number; attention: number };
 export async function getReviewItems(query: ListQuery, state?: string) {
   const path = state ? `/v1/reviews?state=${encodeURIComponent(state)}` : "/v1/reviews";
   return callListPage<Row>(await currentPortalSession(), path, query);
+}
+export async function getReviewSummary() {
+  return call<ReviewSummary>(await currentPortalSession(), "/v1/reviews/summary");
 }
 export async function getReviewItem(id:string){return call<Row>(await currentPortalSession(),`/v1/reviews/${encodeURIComponent(id)}`)}
 export async function reviewAction(id:string,action:"resolve"|"discard"|"reprocess",input:Record<string,unknown>,idempotencyKey:string){return call<Row>(await currentPortalSession(),`/v1/reviews/${encodeURIComponent(id)}/${action}`,{method:"POST",headers:{"idempotency-key":idempotencyKey},body:JSON.stringify(input)})}

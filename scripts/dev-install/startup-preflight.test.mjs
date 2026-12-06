@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { prepareSmtpTestTls } from "../contracts/prepare-smtp-test-tls.mjs";
-import { admitted } from "./test-compose-model.mjs";
+import { admitted, environmentMap } from "./test-compose-model.mjs";
 
 const mailerFailure = (setting, cause) =>
   "invitation-mailer readiness (providerConnection): " +
@@ -79,7 +79,7 @@ const webhookStandIn = `
 `;
 
 test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t) => {
-  const { model } = admitted();
+  const { model } = JSON.parse(JSON.stringify(admitted()));
   const { services } = model;
   for (const name of smtpServices) {
     assert.ok(
@@ -93,8 +93,15 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
   const image = services["dev-assets"].image;
   const mailer = services["invitation-mailer"];
   const webhook = services["public-webhook-preflight"];
+  const {
+    INVITATION_EMAIL_PROVIDER_CA_FILE,
+    INVITATION_EMAIL_PROVIDER_URL,
+    INVITATION_EMAIL_FROM,
+    INVITATION_EMAIL_TEMPLATE_ID,
+    WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST,
+  } = environmentMap(mailer.environment);
   assert.ok(
-    webhook?.environment?.PUBLIC_WEBHOOK_BASE_URL,
+    environmentMap(webhook?.environment)?.PUBLIC_WEBHOOK_BASE_URL,
     webhookFailure + " (setting missing from the DEV model)",
   );
   assert.ok(
@@ -106,11 +113,11 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
     mailerFailure(providerUrl, "mailer is not on the SMTP network"),
   );
   assert.ok(
-    mailer.environment?.INVITATION_EMAIL_PROVIDER_CA_FILE,
+    INVITATION_EMAIL_PROVIDER_CA_FILE,
     mailerFailure(smtpCa, "CA trust missing"),
   );
   assert.ok(
-    mailer.environment?.INVITATION_EMAIL_PROVIDER_URL?.includes(providerUrl),
+    INVITATION_EMAIL_PROVIDER_URL?.includes(providerUrl),
     mailerFailure(providerUrl, "setting missing from the DEV model"),
   );
 
@@ -143,15 +150,11 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
         ],
         command: ["/workspace/services/invitation-mailer/dist/main.js"],
         environment: {
-          ...Object.fromEntries(
-            [
-              "INVITATION_EMAIL_PROVIDER_CA_FILE",
-              "INVITATION_EMAIL_PROVIDER_URL",
-              "INVITATION_EMAIL_FROM",
-              "INVITATION_EMAIL_TEMPLATE_ID",
-              "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST",
-            ].map((name) => [name, mailer.environment[name]]),
-          ),
+          INVITATION_EMAIL_PROVIDER_CA_FILE,
+          INVITATION_EMAIL_PROVIDER_URL,
+          INVITATION_EMAIL_FROM,
+          INVITATION_EMAIL_TEMPLATE_ID,
+          WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST,
           // The sidecar and HTTP listener use fixture-owned settings.
           PORT: "8085",
           INVITATION_MAILER_DATABASE_URL: "postgresql://fixture/fixture",

@@ -309,20 +309,24 @@ test("Arabic data-service connections keep recovery and read-only states clear",
     await route.fulfill({ json: integrations });
   });
   await open(page, "connections");
-  await expect(page.getByRole("heading", { level: 2, name: arabicMessages["routing.integrations.title"] })).toBeVisible();
+  const connections = page.locator("#main-content").getByRole("region", {
+    name: arabicMessages["routing.integrations.title"],
+    exact: true,
+  });
+  await expect(connections.getByRole("heading", { level: 2, name: arabicMessages["routing.integrations.title"] })).toBeVisible();
   if (canWrite) {
-    await expect(page.locator("ul.data-connection-list")).toBeVisible();
-    await expect(page.locator(".data-connection-list bdi").first()).toHaveText("Northstar المالية");
-    await expect(page.getByText(arabicMessages["tenant.status.connecting"], { exact: true })).toBeVisible();
-    await expect(page.getByText(arabicMessages["tenant.status.revoked"], { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "إعادة ربط مراجعة العمليات" })).toBeVisible();
+    await expect(connections.locator("ul.data-connection-list")).toBeVisible();
+    await expect(connections.locator(".data-connection-list bdi").first()).toHaveText("Northstar المالية");
+    await expect(connections.getByText(arabicMessages["tenant.status.connecting"], { exact: true })).toBeVisible();
+    await expect(connections.getByText(arabicMessages["tenant.status.revoked"], { exact: true })).toBeVisible();
+    await expect(connections.getByRole("button", { name: "إعادة ربط مراجعة العمليات" })).toBeVisible();
   } else {
-    await expect(page.getByText(arabicMessages["routing.integrations.emptyReadOnly"], { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: arabicMessages["routing.integrations.connectNotion"] })).toHaveCount(0);
+    await expect(connections.getByText(arabicMessages["routing.integrations.emptyReadOnly"], { exact: true })).toBeVisible();
+    await expect(connections.getByRole("button", { name: arabicMessages["routing.integrations.connectNotion"] })).toHaveCount(0);
   }
   if (testInfo.project.name === "mobile-390") {
     await page.locator("html").evaluate((element) => { element.style.fontSize = "200%"; });
-    const overflow = await page.locator(".data-connections").evaluate((element) => element.scrollWidth - element.clientWidth);
+    const overflow = await connections.evaluate((element) => element.scrollWidth - element.clientWidth);
     expect(overflow, "Arabic data services must remain bounded at narrow 200% zoom").toBeLessThanOrEqual(1);
   }
   await expectAxeClean(page);

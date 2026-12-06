@@ -654,3 +654,120 @@ test("the platform console keeps the primary, full-value, heading and Arabic tra
     for (const selector of selectors) assert.ok(resetSelectors.includes(selector), `${selector} is tracked, so Arabic resets it`);
   }
 });
+
+test("fixed-height selects zero block padding, circular marks stay non-shrinking, GroupInvite keeps desktop sizing and aria-disabled styling, and radius tokens stay defined (issue 214)", async () => {
+  const [tokens, globals, groupInbox, ticketInbox, metaCost, platformConsole, caseLifecycle, primitives] = await Promise.all([
+    "app/design-system/tokens.css",
+    "app/globals.css",
+    "app/GroupInbox.css",
+    "app/TicketInbox.css",
+    "app/MetaCostUsage.module.css",
+    "app/platform/PlatformConsole.module.css",
+    "app/CaseLifecycle.module.css",
+    "app/design-system/primitives.css",
+  ].map(read));
+  const parseRules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({
+    selectors: selector.split(",").map((part) => part.trim()),
+    body: body.trim(),
+  }));
+  const sheets = new Map([
+    ["app/globals.css", parseRules(globals)],
+    ["app/GroupInbox.css", parseRules(groupInbox)],
+    ["app/TicketInbox.css", parseRules(ticketInbox)],
+    ["app/MetaCostUsage.module.css", parseRules(metaCost)],
+    ["app/platform/PlatformConsole.module.css", parseRules(platformConsole)],
+    ["app/CaseLifecycle.module.css", parseRules(caseLifecycle)],
+    ["app/design-system/primitives.css", parseRules(primitives)],
+  ]);
+
+  const fixedHeightSelects = [
+    ["app/globals.css", ".modal select"],
+    ["app/globals.css", ".settings-form > fieldset > label > select:not([multiple]):not([size])"],
+    ["app/globals.css", ".meta-group-form select"],
+    ["app/globals.css", ".group-config-grid select"],
+    ["app/globals.css", ".review-reprocess-form select"],
+    ["app/globals.css", ".review-resolution select"],
+    ["app/globals.css", ".settings-fields select"],
+    ["app/globals.css", ".team-dialog-grid select"],
+    ["app/globals.css", ".audit-export-fields select"],
+    ["app/globals.css", ".rule-compare-selectors select"],
+    ["app/globals.css", ".privacy-policy-fields select"],
+    ["app/globals.css", ".privacy-dialog-fields select"],
+    ["app/globals.css", ".data-credential-form select"],
+    ["app/GroupInbox.css", ".wx-group-modal select"],
+    ["app/TicketInbox.css", ".wx-ticket-create select"],
+    ["app/MetaCostUsage.module.css", ".fieldset select"],
+    ["app/platform/PlatformConsole.module.css", ".dialog .formGrid select"],
+  ];
+  for (const [path, selector] of fixedHeightSelects) {
+    assert.ok(
+      sheets.get(path).some((rule) => rule.selectors.includes(selector) && /(?:^|;)\s*padding-block\s*:\s*0(?:\s*;|\s*$)/u.test(rule.body)),
+      `${path}: ${selector} must zero padding-block so Arabic text is not clipped`,
+    );
+  }
+
+  const circularMarks = [
+    ["app/globals.css", ".pulse"],
+    ["app/globals.css", ".settings-load-error>span"],
+    ["app/globals.css", ".rule-test-required>span"],
+    ["app/globals.css", ".rule-readiness>span"],
+    ["app/globals.css", ".environment i"],
+    ["app/globals.css", ".dot-violet"],
+    ["app/globals.css", ".status i"],
+    ["app/platform/PlatformConsole.module.css", ".scopeDot"],
+    ["app/platform/PlatformConsole.module.css", ".liveDot"],
+    ["app/platform/PlatformConsole.module.css", ".status i"],
+    ["app/CaseLifecycle.module.css", ".state i"],
+    ["app/design-system/primitives.css", ".wx-spinner"],
+    ["app/design-system/primitives.css", ".wx-status::before"],
+    ["app/design-system/primitives.css", ".wx-state-icon"],
+  ];
+  for (const [path, selector] of circularMarks) {
+    assert.ok(
+      sheets.get(path).some((rule) => rule.selectors.includes(selector) && /(?:^|;)\s*flex\s*:\s*(?:none|0 0 auto)(?:\s*;|\s*$)/u.test(rule.body)),
+      `${path}: circular mark ${selector} must declare flex: none or flex: 0 0 auto`,
+    );
+  }
+  assert.doesNotMatch(globals, /\.connection-detail-section \.setting-row>\.switch\{flex:none\}/u, "redundant switch flex override stays removed because .switch already sets flex:0 0 auto");
+
+  const withoutCoarse = globals.replace(/@media\s*\(any-pointer\s*:\s*coarse\)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/gu, "");
+  assert.doesNotMatch(withoutCoarse, /\.group-invite[^{]*\{[^}]*44px/u, "GroupInvite must not force 44 px controls outside @media (any-pointer: coarse)");
+  assert.match(globals, /@media\s*\(any-pointer\s*:\s*coarse\)\s*\{[^{}]*\.group-invite :is\(button,\s*input\)\s*\{[^}]*min-block-size\s*:\s*44px/u, "GroupInvite keeps 44 px touch targets on coarse pointers");
+  assert.ok(
+    sheets.get("app/globals.css").some((rule) => rule.selectors.includes(".group-invite button") && /min-block-size\s*:\s*var\(--wx-control-height\)/u.test(rule.body)),
+    "GroupInvite desktop buttons use --wx-control-height",
+  );
+  assert.ok(
+    sheets.get("app/globals.css").some((rule) => rule.selectors.includes(".group-invite input") && /block-size\s*:\s*var\(--wx-control-height\)/u.test(rule.body) && /font-family\s*:\s*var\(--font-mono\)/u.test(rule.body)),
+    "GroupInvite URL input uses --wx-control-height and --font-mono",
+  );
+  assert.ok(
+    sheets.get("app/globals.css").some((rule) => rule.selectors.includes('.button[aria-disabled="true"]') && /cursor\s*:\s*not-allowed/u.test(rule.body) && /opacity\s*:/u.test(rule.body)),
+    'app/globals.css styles .button[aria-disabled="true"] to match disabled buttons',
+  );
+  assert.ok(
+    sheets.get("app/design-system/primitives.css").some((rule) => rule.selectors.includes('.wx-button[aria-disabled="true"]') && /cursor\s*:\s*not-allowed/u.test(rule.body) && /opacity\s*:/u.test(rule.body)),
+    'app/design-system/primitives.css styles .wx-button[aria-disabled="true"] to match disabled buttons',
+  );
+
+  for (const file of await readdir(new URL("app/", root), { recursive: true })) {
+    const path = `app/${file.replaceAll("\\", "/")}`;
+    if (!path.endsWith(".css") || path === "app/design-system/tokens.css") continue;
+    const css = (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "");
+    assert.deepEqual(
+      [...css.matchAll(/--wx-radius-[\w-]+/gu)].map((match) => match[0]).filter((token) => !tokens.includes(`${token}:`)),
+      [],
+      `${path}: radius tokens must be defined in tokens.css`,
+    );
+  }
+  assert.ok(
+    sheets.get("app/MetaCostUsage.module.css").some((rule) => rule.selectors.includes(".section") && /border-radius\s*:\s*var\(--wx-radius-panel\)/u.test(rule.body)),
+    "MetaCostUsage .section uses --wx-radius-panel",
+  );
+  for (const selector of [".filters input", ".filters select", ".section button", ".fieldset select"]) {
+    assert.ok(
+      sheets.get("app/MetaCostUsage.module.css").some((rule) => rule.selectors.includes(selector) && /border-radius\s*:\s*var\(--wx-radius-control\)/u.test(rule.body)),
+      `MetaCostUsage ${selector} uses --wx-radius-control`,
+    );
+  }
+});
