@@ -84,3 +84,25 @@ test('presentation changes preserve inherited login forms, autofill and session 
     assert.equal(realm.ssoSessionMaxLifespan, max);
   }
 });
+
+test('masked sign-in icons and focus rings stay visible in forced-colors mode', async () => {
+  const stylesheetPath = properties.match(/css\/wasalx\.[0-9a-f]{8}\.css/u)?.[0];
+  assert.ok(stylesheetPath, 'theme.properties lists the versioned wasalx login stylesheet');
+  const css = await readFile(new URL(`resources/${stylesheetPath}`, root), 'utf8');
+  const maskedSelectors = [...css.matchAll(/([^\n{}]+)\{[^}]*\b(?:-webkit-)?mask(?:-image)?\s*:/gu)].map(match => match[1].trim());
+  assert.deepEqual(maskedSelectors, [
+    '[data-password-toggle] i',
+    '[data-password-toggle] i.fa-eye-slash',
+    '.wasalx-preference-panel button[aria-pressed="true"]::after',
+  ]);
+  const forcedBlock = css.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ?? '';
+  assert.ok(forcedBlock, 'wasalx login stylesheet defines a forced-colors: active block');
+  const maskedRule = forcedBlock.match(/\[data-password-toggle\] i,\s*\.wasalx-preference-panel button\[aria-pressed="true"\]::after\s*\{([^}]*)\}/u)?.[1] ?? '';
+  assert.ok(maskedRule, 'forced-colors block styles both password-toggle and preference checkmark masked icons');
+  assert.match(maskedRule, /forced-color-adjust:\s*none;/u);
+  assert.match(maskedRule, /background:\s*ButtonText;/iu);
+  assert.match(
+    forcedBlock,
+    /\.pf-v5-c-form-control:focus-within,\s*\.pf-v5-c-input-group:has\(\[data-password-toggle\]\):focus-within,\s*\.pf-v5-c-button:focus-visible,\s*a:focus-visible,\s*\.wasalx-preference :is\(summary, button\):focus-visible\s*\{[^}]*outline-color:\s*Highlight;/iu,
+  );
+});
