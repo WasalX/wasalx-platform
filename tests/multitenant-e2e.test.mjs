@@ -108,16 +108,29 @@ test("Platform locators ignore a retained React streaming segment", async (t) =>
     </style>
     <div id="platform-shell">
       <aside data-mobile-navigation-open="false">
+        <span>WX</span>
         <nav id="platform-navigation"><a href="#tenants" aria-current="page">Tenants</a></nav>
       </aside>
-      <main>
-        <table><tbody><tr><td><b>${tenantName}</b></td></tr></tbody></table>
+      <main id="platform-main">
+        <header>Platform console</header>
+        <section id="tenants">
+          <table><tbody><tr><td><b>${tenantName}</b></td></tr></tbody></table>
+        </section>
+        <section id="capacity"><code>Fixture worker</code></section>
       </main>
     </div>
   `);
   await retainStreamingSegment(page, "#platform-shell");
   await t.test("the workspace cell is visible and unique", async () => {
     await platformTenantCell(page).waitFor();
+  });
+  await t.test("main and sidebar content exclude the streamed copy", async () => {
+    const main = page.getByRole("main");
+    await expect(main.locator(":scope > header")).toHaveText("Platform console");
+    await expect(main.locator("#capacity code")).toHaveCount(1);
+    await expect(
+      page.getByRole("complementary").getByText("WX", { exact: true }),
+    ).toBeVisible();
   });
   await t.test("the active navigation link is unique on desktop and phone", async () => {
     const link = platformTenantNavigation(page);

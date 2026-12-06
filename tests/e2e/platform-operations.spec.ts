@@ -47,7 +47,9 @@ test.beforeEach(async ({ page }) => {
   // The hosted fixture seeds rows at the real time, so the page clock starts there too.
   await page.clock.install();
   await page.goto(platformUrl!);
-  await expect(page.getByText(tenantName!, { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("cell", { name: tenantName!, exact: true }),
+  ).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
   await expect(page.locator("html")).toHaveAttribute(
     "dir",
@@ -109,7 +111,7 @@ test("tenant search retries a failed cursor and reaches workspace 201 without du
     },
   );
 
-  const section = page.locator("#tenants");
+  const section = page.getByRole("main").locator("#tenants");
   const rows = section.getByRole("table").getByRole("row");
   const search = section.getByRole("textbox", {
     name: t("platform.tenants.searchLabel"),
@@ -537,8 +539,9 @@ test("a worker conflict followed by a failed reload shows no success notice", as
 
 // #771: the console layout, ids and sign-out read from computed values, never screenshots.
 async function verifyConsolePolish(page: Page) {
-  const topbarGap = await page
-    .locator("#platform-main > header")
+  const main = page.getByRole("main");
+  const topbarGap = await main
+    .locator(":scope > header")
     .evaluate((bar) => parseFloat(getComputedStyle(bar).columnGap) || 0);
   expect(topbarGap, "Top bar items keep a gap").toBeGreaterThan(0);
 
@@ -549,7 +552,7 @@ async function verifyConsolePolish(page: Page) {
   await expect(signOut.locator("svg")).toHaveCount(1);
   await expect(signOut).toHaveText("");
 
-  const table = page.locator("#tenants").getByRole("table");
+  const table = main.locator("#tenants").getByRole("table");
   expect(
     await table.innerText(),
     "No raw UUID in the workspace table",
@@ -569,9 +572,9 @@ async function verifyConsolePolish(page: Page) {
     "The actions column header is visible",
   ).toBe(true);
 
-  const seeded = table
-    .locator("tr")
-    .filter({ has: page.getByText(tenantName!, { exact: true }) });
+  const seeded = table.getByRole("row").filter({
+    has: page.getByRole("cell", { name: tenantName!, exact: true }),
+  });
   const usage = seeded.getByRole("button", {
     name: t("platform.navigation.usage"),
     exact: true,
@@ -600,7 +603,7 @@ async function verifyConsolePolish(page: Page) {
   ).toBeLessThanOrEqual(await page.evaluate(() => Date.now()));
   // DESIGN.md Content: the platform console shows a worker key only as a labelled mono reference.
   expect(worker, "The hosted fixture names its worker key").not.toBe("");
-  const capacity = page.locator("#capacity");
+  const capacity = main.locator("#capacity");
   const reference = capacity.locator("code", { hasText: worker });
   await expect(reference, "The worker key is one code reference").toHaveCount(
     1,
@@ -683,7 +686,9 @@ async function verifyConsolePolish(page: Page) {
     await expectNoTracking({
       heading,
       metrics: metrics.locator("strong"),
-      "brand badge": page.getByText(t("platform.brand.badge"), { exact: true }),
+      "brand badge": page
+        .getByRole("complementary")
+        .getByText(t("platform.brand.badge"), { exact: true }),
     });
   }
 }
@@ -774,12 +779,16 @@ async function verifyStaleSuspension(
       caret: "hide",
       scale: "css",
     });
-  await expect(page.locator(`.theme-${theme} #platform-main`)).toBeVisible();
+  const main = page.getByRole("main");
+  const sidebar = page.getByRole("complementary");
+  await expect(
+    main.and(page.locator(`.theme-${theme} #platform-main`)),
+  ).toBeVisible();
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await expect(
     page.getByRole("heading", { name: t("platform.hero.title"), exact: true }),
   ).toBeInViewport();
-  const topbar = page.locator("#platform-main > header");
+  const topbar = main.locator(":scope > header");
   await expectInterfaceFont(locale, {
     "theme button": page.getByRole("button", {
       name: t(
@@ -790,11 +799,11 @@ async function verifyStaleSuspension(
       exact: true,
     }),
     "top bar": topbar.or(topbar.locator("*")),
-    "brand chip": page.getByText(t("platform.brand.badge"), { exact: true }),
-    "brand mark": page.locator("aside").getByText("WX", { exact: true }),
-    avatar: page.locator("aside > div:last-of-type > span:first-child"),
-    eyebrow: page.getByText(t("platform.hero.eyebrow"), { exact: true }),
-    "note mark": page
+    "brand chip": sidebar.getByText(t("platform.brand.badge"), { exact: true }),
+    "brand mark": sidebar.getByText("WX", { exact: true }),
+    avatar: sidebar.locator(":scope > div:last-of-type > span:first-child"),
+    eyebrow: main.getByText(t("platform.hero.eyebrow"), { exact: true }),
+    "note mark": main
       .getByText(t("platform.boundary.title"), { exact: true })
       .locator("xpath=../../span"),
   });
@@ -837,18 +846,18 @@ async function verifyStaleSuspension(
       ? route.fulfill({ status: 409, json: { code: "CONFLICT" } })
       : route.fulfill({ status: 202, json: { ok: true } });
   });
-  const section = page.locator("#tenants");
+  const section = main.locator("#tenants");
   await section
     .getByRole("textbox", { name: t("platform.tenants.searchLabel") })
     .fill(tenant.name);
   await page.clock.runFor(300);
-  const row = section
-    .locator("tr")
-    .filter({ has: page.getByText(tenant.name, { exact: true }) });
+  const row = section.getByRole("row").filter({
+    has: page.getByRole("cell", { name: tenant.name, exact: true }),
+  });
   const updated = row.locator("time");
   await expect(updated).toHaveAttribute("datetime", tenant.updated_at);
   // One workspace reads as singular; Arabic uses the count-label form for every count.
-  await expect(page.locator("#tenants > div:first-child > span")).toHaveText(
+  await expect(section.locator(":scope > div:first-child > span")).toHaveText(
     locale === "en"
       ? "1 workspace"
       : t("platform.tenants.count", { count: formatNumber(1, locale) }),
