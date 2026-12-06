@@ -116,3 +116,68 @@ test("BotAutomation formats template parameter numbers by locale", async () => {
     /t\("bot\.node\.templateParameter", \{ number: formatNumber\(index \+ 1, locale\) \}\)/u,
   );
 });
+
+test("TeamAccess keeps WorkspaceAccess below primary panels and reserves loading space to prevent CLS (#183)", async () => {
+  const [team, workspaceAccess, css] = await Promise.all([
+    read("app/TeamAccess.tsx"),
+    read("app/WorkspaceAccess.tsx"),
+    read("app/TeamAccess.css"),
+  ]);
+  assert.match(team, /import "\.\/TeamAccess\.css";/u);
+  const summaryIndex = team.indexOf('<section className="team-summary"');
+  const invitationsIndex = team.indexOf('t("tenant.team.invitations.title")');
+  const workspaceIndex = team.indexOf("<Suspense fallback={<SectionLoading />}><WorkspaceAccess");
+  assert.ok(summaryIndex > 0 && invitationsIndex > summaryIndex, "TeamAccess renders summary before invitations");
+  assert.ok(
+    workspaceIndex > invitationsIndex,
+    "WorkspaceAccess must render below team-summary and primary team panels so async expansion cannot shift them",
+  );
+  assert.match(
+    workspaceAccess,
+    /<p className="workspace-access-state workspace-access-loading" role="status">\{t\("tenant\.team\.loading"\)\}<\/p>/u,
+  );
+  assert.match(css, /\.team-skeleton \{ min-block-size: 46rem; \}/u);
+  assert.match(css, /\.workspace-access-loading \{ min-block-size: 5\.5rem; \}/u);
+  assert.match(
+    css,
+    /@media \(max-width: 760px\) \{\s*\.team-skeleton \{ min-block-size: 54rem; \}\s*\.workspace-access-loading \{ min-block-size: 7\.5rem; \}\s*\}/u,
+  );
+});
+
+test("Inbox renders empty-list access/load alerts inside the list pane without shifting layout (#183)", async () => {
+  const [inbox, css] = await Promise.all([
+    read("app/Inbox.tsx"),
+    read("app/Inbox.module.css"),
+  ]);
+  assert.match(
+    inbox,
+    /const inlineListError = Boolean\(error && !unknown && !rows\.length && !selectedNumber\);/u,
+  );
+  assert.match(
+    inbox,
+    /\{\(error \|\| unknown\) && !inlineListError \? <div className=\{styles\.feedback\} role="alert">/u,
+  );
+  const listStart = inbox.indexOf("<aside className={styles.list}>");
+  const listEnd = inbox.indexOf("</aside>", listStart);
+  assert.ok(listStart > 0 && listEnd > listStart);
+  const listPane = inbox.slice(listStart, listEnd);
+  assert.match(
+    listPane,
+    /inlineListError \? <div className=\{`\$\{styles\.feedback\} \$\{styles\.inlineFeedback\}`\} role="alert"><p>\{error\}<\/p><button type="button" className="wx-button wx-button-secondary"/u,
+  );
+  assert.match(
+    css,
+    /\.inlineFeedback \{ flex-direction: column; align-items: flex-start; gap: var\(--wx-space-3\); margin: var\(--wx-space-4\); \}/u,
+  );
+  assert.match(css, /\.inlineFeedback p \{ margin: 0; \}/u);
+});
+
+test("TicketEventEditor localizes step-index dropdown labels with formatNumber (#214)", async () => {
+  const editor = await read("app/TicketEventEditor.tsx");
+  assert.match(editor, /import \{ formatNumber \} from "\.\.\/lib\/i18n\/format\.ts";/u);
+  assert.doesNotMatch(editor, /t\("ticketEvent\.stepLabel", \{ number: index \+ 1,/u);
+  assert.match(
+    editor,
+    /t\("ticketEvent\.stepLabel", \{ number: formatNumber\(index \+ 1, locale\), type: t\(`ticketEvent\.node\.\$\{node\.type\}`\) \}\)/u,
+  );
+});

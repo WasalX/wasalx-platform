@@ -473,8 +473,9 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     <button type="button" className="wx-button wx-button-secondary" disabled={createBusy} onClick={() => void reconcileCreate("LOOKUP")}>{t("inbox.checkSubmission")}</button>
     <button type="button" className="wx-button wx-button-secondary" disabled={createBusy || !canWrite || denied} onClick={() => void reconcileCreate("CANCEL_IF_UNADMITTED")}>{t("ticketExtras.cancelUnstarted")}</button>
   </div>;
+  const inlineListError = Boolean(error && !unknown && !rows.length && !selectedNumber);
   return <section className={styles.workspace} data-unsaved={dirty || Boolean(unknown) || Boolean(pendingCreate) || undefined} aria-label={t("inbox.title")}>
-    {error || unknown ? <div className={styles.feedback} role="alert"><p>{error || t("inbox.unknown")}</p>{unknown ?
+    {(error || unknown) && !inlineListError ? <div className={styles.feedback} role="alert"><p>{error || t("inbox.unknown")}</p>{unknown ?
       <><button className="wx-button wx-button-secondary" disabled={busy} onClick={() => void reconcile()}>{t("inbox.checkSubmission")}</button>
       <button className="wx-button wx-button-secondary" disabled={busy || !canWrite || denied} onClick={() => void reconcile("CANCEL_IF_UNADMITTED")}>{t("ticketExtras.cancelUnstarted")}</button></> :
       <button className="wx-button wx-button-secondary" disabled={busy} onClick={() => void reload()}>{t("inbox.reload")}</button>}</div> : null}
@@ -490,6 +491,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
           </select></label>
         </div>
         {loading ? <p className={styles.empty} aria-busy="true">{t("inbox.loading")}</p> :
+          inlineListError ? <div className={`${styles.feedback} ${styles.inlineFeedback}`} role="alert"><p>{error}</p><button type="button" className="wx-button wx-button-secondary" disabled={busy} onClick={() => void reload()}>{t("inbox.reload")}</button></div> :
           rows.length ? <ul className={styles.tickets}>{rows.map(row => <li key={row.id}>
             <button className={styles.ticket} aria-current={row.number === selectedNumber ? "true" : undefined}
               onClick={() => { setInternal(false); selectTicket(row.number); }}>

@@ -7,6 +7,7 @@ import {
   parseTicketEventFlow, planTicketEvent, ticketEvents, ticketEventVariables,
   type TicketEvent, type TicketEventDefinition, type TicketEventNode, type TicketQuote,
 } from "../packages/core/src/ticket-event-flow.ts";
+import { formatNumber } from "../lib/i18n/format.ts";
 import { useI18n } from "./I18nProvider.tsx";
 
 type Translate = ReturnType<typeof useI18n>["t"];
@@ -103,7 +104,7 @@ function TemplateField({ node, event, id, replace }: {
 }
 
 export function TicketEventEditor({ definition, onChange, disabled = false, memberOptions = [] }: Props) {
-  const { t, direction } = useI18n();
+  const { t, locale, direction } = useI18n();
   const id = useId();
   const [starter, setStarter] = useState<TicketEvent>(definition.event);
   const [newType, setNewType] = useState<NodeType>("condition");
@@ -115,7 +116,7 @@ export function TicketEventEditor({ definition, onChange, disabled = false, memb
   const vars = ticketEventVariables[definition.event];
   const stepLabel = (key: string) => {
     const index = definition.nodes.findIndex(node => node.id === key), node = definition.nodes[index];
-    return node ? t("ticketEvent.stepLabel", { number: index + 1, type: t(`ticketEvent.node.${node.type}`) }) : t("ticketEvent.missingStep");
+    return node ? t("ticketEvent.stepLabel", { number: formatNumber(index + 1, locale), type: t(`ticketEvent.node.${node.type}`) }) : t("ticketEvent.missingStep");
   };
   const change = (next: TicketEventDefinition) => { setChecked(false); onChange(next); };
   const replace = (node: TicketEventNode) => change({ ...definition, nodes: definition.nodes.map(item => item.id === node.id ? node : item) });
