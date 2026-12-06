@@ -34,8 +34,11 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
    deployment as the `prod` GitHub environment's required reviewer. That
    approval gives GO for the deployment. See [Deploys](../DELIVERY.md#deploys).
 6. **Immutable.** GitHub release immutability is enabled and the `v*` tag
-   ruleset blocks updates and deletions. Release notes must list the image
-   digests. The release workflow attaches `images-manifest.json` with the
+   ruleset blocks updates and deletions. For each new release, promotion
+   writes deterministic notes with the release type, tag, verified source
+   repository and commit, and a sorted list of verified image digests. The
+   notes omit contributor handles, author and committer names, and contributor
+   sections. The workflow also attaches `images-manifest.json` with the
    verified digests.
 
 Before requesting `prod` approval, the release workflow checks for a successful,

@@ -11,6 +11,7 @@ const bash =
   process.platform === "win32" && process.env.ProgramFiles
     ? join(process.env.ProgramFiles, "Git", "bin", "bash.exe")
     : "bash";
+const repository = fileURLToPath(new URL("../", import.meta.url));
 
 test("dev deployment receipts retain exact digests and reject invalid identities and inputs", () => {
   const commit = "a".repeat(40);
@@ -63,6 +64,7 @@ test("release promotion uses existing tags and the intended environment protecti
   const releaseCommands = shell.match(/\bgh release (?:create|new)\b[^\n]*/gu) ?? [];
   assert.equal(releaseCommands.length, 1);
   assert.match(releaseCommands[0], /\s--verify-tag\s/u);
+  assert.match(releaseCommands[0], /\s--notes-file "\$notes"\s/u);
   assert.match(script, /^ {2}gh release upload "\$GITHUB_REF_NAME" "\$manifest" --repo "\$GITHUB_REPOSITORY" --clobber$/mu);
 
   const lines = script.replace(/[ \t]*\\\r?\n[ \t]*/gu, " ").split(/\r?\n/u);
@@ -79,6 +81,69 @@ test("release promotion uses existing tags and the intended environment protecti
   assert.match(preflight.steps[0].run, /^\[\[ "\$\{GITHUB_REF_NAME,,\}" != \*-rc\.\* \]\] \|\| \{ [^\n]*; exit 1; \}$/mu);
 });
 
+test("workflows and scripts never request GitHub-generated release notes", () => {
+  const result = spawnSync("git", ["grep", "-nE", "-e",
+    "--generate[-]notes|generate[_-]release[_-]notes[\"']?[[:space:]]*[:=]|releases/generate[-]notes", "--", ".github", "scripts",
+  ], { cwd: repository, encoding: "utf8", timeout: 10_000, windowsHide: true });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+});
+
+test("release notes are deterministic, contain only release metadata and reject invalid manifests", () => {
+  const commit = "a".repeat(40);
+  const source = "WasalX/wasalx-platform";
+  const image = (name, hex) => {
+    const digest = `sha256:${hex.repeat(64)}`;
+    return { digest, pullReference: `ghcr.io/wasalx/${name}@${digest}` };
+  };
+  const portal = image("portal", "b");
+  const worker = image("connector-worker", "c");
+  const manifest = {
+    commit, publicationComplete: true, images: { portal, "connector-worker": worker },
+    author: "Fixture Author", committer: "Fixture Committer",
+  };
+  const fixture = String.raw`
+source scripts/release/image-manifest.sh
+manifest=$(mktemp)
+trap 'rm -f -- "$manifest"' EXIT
+printf '%s' "$FIXTURE_MANIFEST" > "$manifest"
+generate_release_notes "$manifest" "$FIXTURE_TAG" "$FIXTURE_COMMIT" "$GITHUB_REPOSITORY"
+`;
+  const invoke = (data, tag = "v1.2.3-rc.1", identity = {}) =>
+    spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", fixture], {
+      cwd: repository, encoding: "utf8", timeout: 10_000, windowsHide: true,
+      env: { ...process.env, FIXTURE_MANIFEST: JSON.stringify(data), FIXTURE_TAG: tag,
+        FIXTURE_COMMIT: commit, GITHUB_REPOSITORY: source, ...identity },
+    });
+
+  for (const [tag, kind] of [["v1.2.3-rc.1", "Release candidate"], ["v1.2.3", "Release"]]) {
+    const result = invoke(manifest, tag);
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, [
+      `# ${kind} \`${tag}\``, "", `Source commit \`${commit}\` in \`${source}\`.`, "",
+      "## Verified image digests", "", `- \`${worker.pullReference}\``, `- \`${portal.pullReference}\``, "",
+    ].join("\n"));
+    assert.doesNotMatch(result.stdout.replaceAll("@sha256:", ""), /@|New Contributors|Fixture Author|Fixture Committer/u);
+  }
+
+  for (const invalid of [
+    invoke({ ...manifest, images: { ...manifest.images, portal: { ...portal, pullReference: `${portal.pullReference}\n@fixture-user` } } }),
+    invoke({ ...manifest, images: { portal: image("portal", "B") } }),
+    invoke({ ...manifest, images: { "portal\n": image("portal\n", "b") } }),
+    invoke({ ...manifest, images: {} }),
+    invoke({ ...manifest, commit: "c".repeat(40) }),
+    invoke({ ...manifest, publicationComplete: false }),
+    invoke(manifest, "v1.2.3@fixture-user"),
+    invoke(manifest, undefined, { GITHUB_REPOSITORY: "WasalX/@fixture-user" }),
+    invoke(manifest, undefined, { FIXTURE_COMMIT: "@fixture-user" }),
+  ]) {
+    assert.ifError(invalid.error);
+    assert.ok(invalid.status > 0, invalid.stderr);
+    assert.equal(invalid.stdout, "");
+  }
+});
+
 test("release promotion verifies the registry's exact manifest bytes", () => {
   const image = "registry.example/fixture/worker";
   const tag = "v1.2.3-rc.1";
@@ -91,6 +156,7 @@ git() { printf 'fixture-commit\n'; }
 require_tag_commit() { :; }
 download_main_image_manifest() { :; }
 attest_release_manifest() { [[ "$2" == fixture-commit ]]; }
+generate_release_notes() { printf 'Fixture release notes\n'; }
 cosign() { :; }
 python3() { :; }
 jq() {
@@ -117,7 +183,10 @@ docker() {
 gh() {
   case "$1 $2" in
     'release view') printf 'release not found\n'; return 1 ;;
-    'release create') printf 'prerelease created\n' ;;
+    'release create')
+      [[ "$6" == --notes-file && "$7" == "$directory/release-notes.md" && "$(cat -- "$7")" == 'Fixture release notes' ]] || return 2
+      printf 'prerelease created\n'
+      ;;
     *) return 2 ;;
   esac
 }
