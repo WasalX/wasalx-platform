@@ -529,6 +529,11 @@ test("full Compose exposes bootstrap identity overrides with the public fixture 
       assert.ok(example.split(/\r?\n/u).includes(`# WASALX_FULL_${key}=${fallback}`));
     }
   }
+  assert.equal(
+    full["zammad-runtime-bootstrap"].WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT,
+    "${WASALX_FULL_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT:-}",
+  );
+  assert.ok(example.split(/\r?\n/u).includes("# WASALX_FULL_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT="));
 });
 
 test("Keycloak bootstrap reconciles public clients in both modes and initializes users in setup mode", async (t) => {

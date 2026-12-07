@@ -11,6 +11,17 @@ def required_environment(name, minimum: 1, maximum: 4096)
   value
 end
 
+def optional_oidc_subject
+  return nil if ENV.fetch('WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT', '').empty?
+
+  value = required_environment('WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT', maximum: 250)
+  if value != value.strip || value.match?(/[\p{Cc}\p{Cf}]/)
+    abort('WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT')
+  end
+
+  value
+end
+
 def external_authority!
   value = required_environment('ZAMMAD_FQDN', maximum: 259)
   abort('WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:ZAMMAD_FQDN') if value.match?(/[\s\/?#@\\]/)
@@ -87,7 +98,7 @@ if !handover_path.empty? || service_identity.handover_evidence?
 end
 service_identity.legacy_bootstrap_allowed!
 
-oidc_subject = required_environment('WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT', maximum: 250) if ENV.key?('WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT')
+oidc_subject = optional_oidc_subject
 bootstrap_email = required_environment('WASALX_ZAMMAD_BOOTSTRAP_EMAIL', maximum: 320)
 bootstrap_name = required_environment('WASALX_ZAMMAD_BOOTSTRAP_NAME', maximum: 120)
 bootstrap_password = required_environment('WASALX_ZAMMAD_BOOTSTRAP_PASSWORD', minimum: 16)
