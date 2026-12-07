@@ -129,6 +129,7 @@ const unitInventory = ["tests/operator-input.test.mjs","tests/no-agent-instructi
   "tests/secret-sidecar.test.mjs",
   "tests/alpha-applicability-review.test.mjs",
   "tests/design-daily-20261205-a11y.test.mjs",
+  "tests/design-1314-quick-jump.test.mjs",
 ];
 export const unitFiles = unitInventory.map(entry => typeof entry === "string" ? entry : entry[0]);
 export const unitFileTimings = Object.fromEntries(unitInventory.filter(Array.isArray));

@@ -15,6 +15,7 @@ export const arabicCommonMessages = {
   "common.actions.refresh": "تحديث",
   "common.actions.remove": "إزالة",
   "common.shortcut.search": "Ctrl K",
+  "common.shortcut.filter": "/",
   "common.actions.signIn": "تسجيل الدخول",
   "common.actions.goHome": "الانتقال إلى الصفحة الرئيسية",
   "common.actions.save": "حفظ",

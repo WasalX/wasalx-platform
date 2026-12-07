@@ -30,6 +30,8 @@ import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts
 import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
+import { canAccessTenantView, hasOpenModalDialog } from "./quick-jump-commands.ts";
+import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, duration, connectionMethod, apiError, statusPresentation, Status, Empty, WorkspaceLoading, SectionLoading, WideTable, Toolbar, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
 
 const InboxWorkspace = lazy(async () => ({ default: (await import("./InboxWorkspace")).InboxWorkspace }));
@@ -59,6 +61,7 @@ const Deliveries = lazy(async () => ({ default: (await import("./Deliveries")).D
 const Audit = lazy(async () => ({ default: (await import("./Audit")).Audit }));
 const TeamAccess = lazy(async () => ({ default: (await import("./TeamAccess")).TeamAccess }));
 const SupportAccess = lazy(async () => ({ default: (await import("./TeamAccess")).SupportAccess }));
+const QuickJumpDialog = lazy(async () => ({ default: (await import("./QuickJumpDialog")).QuickJumpDialog }));
 
 type NavigationTarget = {
   connection?: string;
@@ -398,14 +401,7 @@ function TenantWasalXApp({
   const canManageTeam = can(role, "team:write");
   const canReadSupport = !isPrivateDemo && can(role, "support:read");
   const canApproveSupport = can(role, "support:approve");
-  const visibleNavigation = NAV.filter(([id]) =>
-    (id !== "audit" || canAudit) &&
-    (id !== "settings" || canReadSettings) &&
-    (id !== "team" || canReadTeam) &&
-    (id !== "support" || canReadSupport) &&
-    (id !== "cases" || canReadCases) &&
-    (id !== "inbox" || !isPrivateDemo && can(role, "ticket:read"))
-  );
+  const visibleNavigation = NAV.filter(([id]) => canAccessTenantView(id, role, isPrivateDemo));
   const [liveData, setLiveData] = useState(initialData);
   const [dashboardFreshness, setDashboardFreshness] = useState<"confirmed" | "stale">("confirmed");
   const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView : "overview");
@@ -424,6 +420,7 @@ function TenantWasalXApp({
   const leavingConfirmed = useRef(false);
   const toastTimer = useRef<number | null>(null);
   const [connectionModal, setConnectionModal] = useState(false);
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
   const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(
     null,
   );
@@ -1058,6 +1055,33 @@ function TenantWasalXApp({
     void attempt();
   };
 
+  const canOpenQuickJump = shellValidationState === "ready" && expiredSessionReturnTo === null && !signingOut;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.shiftKey) return;
+      if (!(event.metaKey || event.ctrlKey)) return;
+      if (event.key.toLocaleLowerCase("en") !== "k") return;
+      if (!canOpenQuickJump) return;
+      if (quickJumpOpen) {
+        event.preventDefault();
+        setQuickJumpOpen(false);
+        return;
+      }
+      if (
+        connectionModal ||
+        selectedConnectionId !== null ||
+        mobileNavigationOpen ||
+        hasOpenModalDialog(document)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setQuickJumpOpen(true);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canOpenQuickJump, connectionModal, mobileNavigationOpen, quickJumpOpen, selectedConnectionId]);
+
   const title = TENANT_VIEW_TITLES[view] ?? TENANT_VIEW_TITLES.overview!;
   const localizedTitle = [t(title[0]), t(title[1])] as const;
   const pageTitle = localizedTitle[0];
@@ -1194,6 +1218,20 @@ function TenantWasalXApp({
               <bdi>{String(liveData.tenant.name)}</bdi> <span>/</span> {localizedTitle[0]}
             </button>
             <div className="top-actions">
+              <button
+                type="button"
+                className={quickJumpTriggerStyles.trigger}
+                aria-label={t("tenant.quickJump.triggerLabel")}
+                aria-haspopup="dialog"
+                aria-expanded={quickJumpOpen}
+                aria-keyshortcuts="Control+K Meta+K"
+                title={t("tenant.quickJump.triggerLabel")}
+                onClick={() => setQuickJumpOpen(true)}
+              >
+                <MarketingIcon name="search" />
+                <span className={quickJumpTriggerStyles.label}>{t("tenant.quickJump.trigger")}</span>
+                <kbd className={quickJumpTriggerStyles.shortcut} aria-hidden="true">{t("common.shortcut.search")}</kbd>
+              </button>
               <div onClickCapture={() => {
                 try { window.sessionStorage.setItem(LOCALE_FOCUS_KEY, "true"); }
                 catch { /* The language change still works when session storage is blocked. */ }
@@ -1344,7 +1382,7 @@ function TenantWasalXApp({
                 />
               </WorkspaceView>
             )}
-            {view === "inbox" && (
+            {view === "inbox" && !isPrivateDemo && can(role, "ticket:read") && (
               <WorkspaceView view={view}>
                 <InboxWorkspace key={inboxScope} mutationHeaders={mutationHeaders} selectedTicket={targetTicketNumber}
                   mode={inboxMode} selectedGroup={targetGroupId} selectedMessage={targetGroupMessageId}
@@ -1354,7 +1392,7 @@ function TenantWasalXApp({
                   canWrite={can(role, "ticket:write")} scope={inboxScope} recoveryScope={inboxRecoveryScope} owner={role === "tenant_owner"} signingOut={signingOut} />
               </WorkspaceView>
             )}
-            {view === "cases" && (
+            {view === "cases" && canReadCases && (
               <WorkspaceView view={view}>
                 <CaseLifecycle
                   key={targetTicketNumber ?? "all-cases"}
@@ -1398,7 +1436,7 @@ function TenantWasalXApp({
               />
               </WorkspaceView>
             )}
-            {view === "team" && (
+            {view === "team" && canReadTeam && (
               <WorkspaceView view={view}>
               <TeamAccess
                 role={role}
@@ -1411,7 +1449,7 @@ function TenantWasalXApp({
               />
               </WorkspaceView>
             )}
-            {view === "support" && (
+            {view === "support" && canReadSupport && (
               <WorkspaceView view={view}>
                 <SupportAccess
                   canApprove={canApproveSupport}
@@ -1419,7 +1457,7 @@ function TenantWasalXApp({
                 />
               </WorkspaceView>
             )}
-            {view === "audit" && (
+            {view === "audit" && canAudit && (
               <WorkspaceView view={view}>
                 <Audit
                   rows={liveData.audit}
@@ -1428,7 +1466,7 @@ function TenantWasalXApp({
                 />
               </WorkspaceView>
             )}
-            {view === "settings" && (
+            {view === "settings" && canReadSettings && (
               <>
               <WorkspaceView view={view}>
               <Settings key={inboxScope} recoveryScope={inboxRecoveryScope}
@@ -1455,6 +1493,23 @@ function TenantWasalXApp({
           </div>
         )}
         {/* Overlays load their module on open; an inline fallback would shift the shell layout. */}
+        {quickJumpOpen && canOpenQuickJump && (
+          <Suspense fallback={null}>
+            <QuickJumpDialog
+              role={role}
+              isPrivateDemo={isPrivateDemo}
+              currentView={view}
+              navigation={visibleNavigation}
+              workspaces={workspaces}
+              canSwitchWorkspace={Boolean(workspacePage && !signingOut && shellValidationState === "ready")}
+              attentionDeliveryCount={issueDeliveries(dashboardData).length}
+              openReviewCount={reviewSummary?.open ?? openReviews.length}
+              onNavigate={(targetView, target) => navigate(targetView, target)}
+              onSwitchWorkspace={switchWorkspace}
+              close={() => setQuickJumpOpen(false)}
+            />
+          </Suspense>
+        )}
         {connectionModal && (
           <Suspense fallback={null}>
           <ConnectionModal
