@@ -1309,6 +1309,7 @@ jobs:
         run: |
           source scripts/release/image-manifest.sh
           require_clean_code_scanning
+          require_addon_tier3_lkgr
 
   test-coverage:
     if: >-

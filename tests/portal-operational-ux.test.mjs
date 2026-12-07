@@ -27,27 +27,28 @@ test("operator data refreshes automatically while visible and preserves manual r
     read("lib/i18n/messages/ar/platform.ts"),
     read("lib/operator-ui.ts"),
   ]);
-  assert.match(hook, /document\.visibilityState !== "visible"/u);
-  assert.match(hook, /intervalMs = 30_000/u);
-  assert.match(hook, /window\.setInterval\(schedule, intervalMs\)/u);
-  assert.match(hook, /document\.addEventListener\("visibilitychange", schedule\)/u);
-  assert.match(hook, /window\.addEventListener\("focus",schedule\)/u);
-  assert.match(hook, /window\.addEventListener\("pageshow",restore\)/u);
+  assert.match(hook, /document\s*\.visibilityState\s*!==\s*"visible"/u);
+  assert.match(hook, /\bintervalMs\s*=\s*30_000\b/u);
+  assert.match(hook, /window\s*\.setInterval\(\s*schedule\s*,\s*intervalMs\s*,?\s*\)/u);
+  assert.match(hook, /document\s*\.addEventListener\(\s*"visibilitychange"\s*,\s*schedule\s*,?\s*\)/u);
+  assert.match(hook, /window\s*\.addEventListener\(\s*"focus"\s*,\s*schedule\s*,?\s*\)/u);
+  assert.match(hook, /window\s*\.addEventListener\(\s*"pageshow"\s*,\s*restore\s*,?\s*\)/u);
   assert.match(hook, /requestAnimationFrame\(run\)/u);
   assert.match(hook, /const controller = new AbortController\(\)/u);
   assert.match(hook, /latest\.current\(controller\.signal\)/u);
   assert.match(hook, /active\?\.abort\(\)/u);
   assert.match(hook, /window\.clearInterval\(timer\)/u);
-  assert.match(hook, /document\.removeEventListener\("visibilitychange", schedule\)/u);
-  assert.match(hook, /window\.removeEventListener\("pageshow",restore\)/u);
-  assert.match(hook, /\[enabled, intervalMs\]/u);
-  assert.match(cases, /useVisibleRefresh\(\(signal\) => load\(true, signal\)/u);
-  assert.match(cases, /fetch\("\/api\/cases\?limit=200", \{ cache: "no-store", signal \}\)/u);
+  assert.match(hook, /document\s*\.removeEventListener\(\s*"visibilitychange"\s*,\s*schedule\s*,?\s*\)/u);
+  assert.match(hook, /window\s*\.removeEventListener\(\s*"focus"\s*,\s*schedule\s*,?\s*\)/u);
+  assert.match(hook, /window\s*\.removeEventListener\(\s*"pageshow"\s*,\s*restore\s*,?\s*\)/u);
+  assert.match(hook, /\[\s*enabled\s*,\s*intervalMs\s*,?\s*\]/u);
+  assert.match(cases, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)/u);
+  assert.match(cases, /fetch\(\s*"\/api\/cases\?limit=200"\s*,\s*\{\s*cache:\s*"no-store"\s*,\s*signal\s*,?\s*\}\s*,?\s*\)/u);
   assert.match(cases, /loadFence\.current\.isCurrent\(request\)/u);
-  assert.match(bots, /useVisibleRefresh\(\(signal\) => load\(true, signal\), !saving\)/u);
-  assert.match(bots, /fetch\("\/api\/bot-flows\/actions\/catalog\?limit=50", \{ cache: "no-store", signal \}\)/u);
+  assert.match(bots, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!saving\s*,?\s*\)/u);
+  assert.match(bots, /fetch\(\s*"\/api\/bot-flows\/actions\/catalog\?limit=50"\s*,\s*\{\s*cache:\s*"no-store"\s*,\s*signal\s*,?\s*\}\s*,?\s*\)/u);
   assert.match(bots, /loadFence\.current\.isCurrent\(request\)/u);
-  assert.match(routing, /useVisibleRefresh\(\(signal\) => load\(true, signal\), !loading && !busy/u);
+  assert.match(routing, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!loading\s*&&\s*!busy/u);
   for(const helper of ["routingData","routingSourceData","routingCatalogData","routingIntegrationData"]){assert.match(routing,new RegExp(`${helper}[\\s\\S]*signal\\?: AbortSignal`))}
   assert.match(routing, /refreshFence\.current\.isCurrent\(request\)/u);
   assert.match(routing, /current === previous \? activeId : current/u);
@@ -58,10 +59,12 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(routing, /connected: "common\.status\.connected"/u);
   assert.match(dashboard, /authenticatePortalRequest\(request\)/u);
   assert.match(dashboard, /"cache-control": "private, no-store"/u);
-  assert.equal(shell.match(/useVisibleRefresh\(/gu)?.length, 12);
+  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 12);
   assert.match(shell, /const loadDashboard = useCallback\(async \(signal\?: AbortSignal\)[\s\S]{0,300}fetch\("\/api\/dashboard", \{ cache: "no-store", signal \}\)/u);
   assert.match(shell, /shouldPauseAutomaticRefresh\(\)[\s\S]{0,200}loadDashboard\(signal\)/u);
-  for(const fence of ["workspaceLoadFence","openReviewsLoadFence","dashboardLoadFence"])assert.match(shell,new RegExp(`const ${fence}=useRef\\(createLatestRequestFence\\(\\)\\)`));
+  for (const fence of ["workspaceLoadFence", "openReviewsLoadFence", "dashboardLoadFence"]) {
+    assert.match(shell, new RegExp(String.raw`\bconst\s+${fence}\s*=\s*useRef\(\s*createLatestRequestFence\(\s*\)\s*,?\s*\)`, "u"));
+  }
   assert.match(shell,/installShellFetch\(window, \{\s*tenantId: String\(initialData\.tenant\.id\),\s*role,/u);
   assert.match(shell,/result\.data\.tenant\?\.id/u);
   assert.match(shell,/tenant\.workspace\.loadFailed/u);
@@ -70,31 +73,31 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.doesNotMatch(operatorUi, /querySelector\("form,/u);
   assert.doesNotMatch(shell, /useVisibleRefresh\(async \(signal\) => \{[\s\S]{0,500}router\.refresh\(\)/u);
   assert.doesNotMatch(shell, /router\.refresh\(\)/u);
-  assert.match(shell, /useVisibleRefresh\(\(signal\) => loadCatalog\(signal, true\)\)/u);
-  assert.match(shell, /useVisibleRefresh\(\s*\(signal\) => refresh\(signal\),\s*!actionPending && !authorizationPending && !metaReconnectPending && !metaNumberReleasePending && !disconnecting\s*&& \(dirtyDrafts\.size === 0 \|\| \(dirtyDrafts\.size === 1 && dirtyDrafts\.has\("reconnect"\)\)\)/u);
+  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*loadCatalog\(\s*signal\s*,\s*true\s*,?\s*\)\s*,?\s*\)/u);
+  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*refresh\(\s*signal\s*,?\s*\)\s*,\s*!actionPending\s*&&\s*!authorizationPending\s*&&\s*!metaReconnectPending\s*&&\s*!metaNumberReleasePending\s*&&\s*!disconnecting\s*&&\s*\(\s*dirtyDrafts\.size\s*===\s*0\s*\|\|\s*\(\s*dirtyDrafts\.size\s*===\s*1\s*&&\s*dirtyDrafts\.has\(\s*"reconnect"\s*,?\s*\)\s*\)\s*\)/u);
   assert.match(shell, /lifecycleTransitionPending \? 2_000 : 30_000/u);
   assert.match(shell, /authorizationState\(authorizationHealthState, t\)/u);
   assert.doesNotMatch(shell, /setInterval\(\(\) => void refresh\(\), 5_000\)/u);
-  assert.match(shell, /useVisibleRefresh\(\(signal\) => loadReviews\(signal\), mode === "review" && canReadReview && selectedReviewId === null\)/u);
-  assert.match(shell, /useVisibleRefresh\(\(signal\) => load\(true, signal\), selected === null\)/u);
-  assert.match(shell, /useVisibleRefresh\(\(signal\) => load\(true, signal\), !inviteOpen && editing === null && busyId === null\)/u);
+  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*loadReviews\(\s*signal\s*,?\s*\)\s*,\s*mode\s*===\s*"review"\s*&&\s*canReadReview\s*&&\s*selectedReviewId\s*===\s*null\s*,?\s*\)/u);
+  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*selected\s*===\s*null\s*,?\s*\)/u);
+  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!inviteOpen\s*&&\s*editing\s*===\s*null\s*&&\s*busyId\s*===\s*null\s*,?\s*\)/u);
   assert.match(shell, /reviewLoadFence\.current\.isCurrent\(request\)/u);
   assert.match(shell, /!isPrivateDemo && !dirty && !saving/u);
-  assert.match(shell, /!isPrivateDemo&&!dirty&&busy===null&&!holdOpen&&!requestType&&!releaseHold&&!retryRequest&&!detailId/u);
+  assert.match(shell, /!isPrivateDemo\s*&&\s*!dirty\s*&&\s*busy\s*===\s*null\s*&&\s*!holdOpen\s*&&\s*!requestType\s*&&\s*!releaseHold\s*&&\s*!retryRequest\s*&&\s*!detailId/u);
   assert.match(operatorUi, /root\.querySelector\('\[data-unsaved="true"\]'\)/u);
-  assert.match(shell, /data-unsaved=\{dirty\|\|undefined\}/u);
-  assert.match(routing, /data-unsaved=\{dirty \|\| undefined\}/u);
-  assert.match(bots, /data-unsaved=\{dirty \|\| undefined\}/u);
+  assert.match(shell, /data-unsaved=\{\s*dirty\s*\|\|\s*undefined\s*\}/u);
+  assert.match(routing, /data-unsaved=\{\s*dirty\s*\|\|\s*undefined\s*\}/u);
+  assert.match(bots, /data-unsaved=\{\s*dirty\s*\|\|\s*undefined\s*\}/u);
   assert.match(shell, /next !== view && !confirmUnsavedNavigation/u);
-  assert.match(shell, /useVisibleRefresh\(\(signal\) => loadHistory\(true, signal\), !historyDirty && !historySaving\)/u);
-  assert.match(shell, /useVisibleRefresh\(signal=>load\(true,signal\),!dirty&&!saving\)/u);
-  assert.match(shell, /fetch\("\/api\/group-workspace\/settings",\{cache:"no-store",signal\}\)/u);
-  assert.match(shell, /loadError instanceof DOMException&&loadError\.name==="AbortError"/u);
+  assert.match(shell, /useVisibleRefresh\(\s*\(signal\)\s*=>\s*loadHistory\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!historyDirty\s*&&\s*!historySaving\s*,?\s*\)/u);
+  assert.match(shell, /useVisibleRefresh\(\s*(?:signal|\(\s*signal\s*\))\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!dirty\s*&&\s*!saving\s*,?\s*\)/u);
+  assert.match(shell, /fetch\(\s*"\/api\/group-workspace\/settings"\s*,\s*\{\s*cache:\s*"no-store"\s*,\s*signal\s*,?\s*\}\s*,?\s*\)/u);
+  assert.match(shell, /loadError\s+instanceof\s+DOMException\s*&&\s*loadError\.name\s*===\s*"AbortError"/u);
   assert.match(shell, /const SETTINGS_SECTION_STORAGE_KEY = "wasalx:settings-section"/u);
   assert.match(shell, /stored === "general" \|\| stored === "identity" \|\| stored === "security" \|\| stored === "groupHistory" \|\| stored === "privacy"/u);
   assert.match(shell, /stored !== "privacy" \|\| canReadPrivacy/u);
-  assert.match(shell, /function InviteMemberDialog[\s\S]*?useDialogCloseGuard\(close,saving\)[\s\S]*?onChangeCapture=\{closeGuard\.markDirty\}/u);
-  assert.match(shell, /function MemberAccessDialog[\s\S]*?useDialogCloseGuard\(close,saving\)[\s\S]*?onChangeCapture=\{closeGuard\.markDirty\}/u);
+  assert.match(shell, /function\s+InviteMemberDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
+  assert.match(shell, /function\s+MemberAccessDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
   assert.match(shell, /states\.map\(\(value\) => <option key=\{value\} value=\{value\}>\{t\(statusPresentation\(value\)\[0\]\)\}/u);
   assert.match(platform, /useVisibleRefresh\(async \(signal\) =>/u);
   assertLocalizedCopy(platform, english, "platform.feedback.refreshFailed", "Background refresh failed. WasalX will retry automatically.");
@@ -189,17 +192,17 @@ test("group searches and routing qualification status fence superseded requests"
   const [groups, routing] = await Promise.all([readTenantPortalSource(), read("app/ClientRouting.tsx")]);
   assert.match(groups, /const connectionIds = connections\.map/u);
   assert.match(groups, /!controller\.signal\.aborted && filterFence\.isCurrent\(request\)/u);
-  assert.match(groups, /pageFence\.invalidate\(\);pageController\.current\?\.abort\(\)/u);
+  assert.match(groups, /pageFence\.invalidate\(\s*\);\s*pageController\s*\.current\s*\?\.abort\(\s*\)/u);
   assert.match(groups, /!controller\.signal\.aborted && groupPageFence\.current\.isCurrent\(request\)/u);
   assert.match(groups, /const bulkSelectionTooLarge = selected\.size > 100/u);
   assert.match(groups, /disabled=\{bulkSelectionTooLarge\} onClick=\{\(\) => setBulkAction\(false\)\}/u);
-  assert.match(groups, /disabled=\{bulkSelectionTooLarge\|\|selectedActivationCodes\.length>0\}/u);
+  assert.match(groups, /disabled=\{\s*bulkSelectionTooLarge\s*\|\|\s*selectedActivationCodes\.length\s*>\s*0\s*\}/u);
   assert.match(groups, /t\("tenant\.group\.bulk\.limit", \{ count: formatNumber\(100, locale\) \}\)/u);
   assert.match(routing, /if \(qualificationVersion\.current !== versionId \|\| signal\?\.aborted\) return/u);
   assert.match(routing, /qualificationVersion\.current === versionId && qualificationFence\.current\.isCurrent\(request\)/u);
   assert.match(routing, /useVisibleRefresh\(\(signal\) => loadSources\(signal\), sourceStates\.length > 0, sourceJobsPending \? 3_000 : 30_000\)/u);
   assert.match(routing, /selected\?\.state === "DRAFT", qualificationJobsPending \? 3_000 : 30_000/u);
-  assert.doesNotMatch(routing, /if\(document\.visibilityState==="visible"\)void loadQualifications/u);
+  assert.doesNotMatch(routing, /\bif\s*\(\s*document\s*\.visibilityState\s*===\s*"visible"\s*\)\s*void\s+loadQualifications/u);
 });
 
 test("a group page settling after a filter change cannot alter the new rows, errors, or loading state", async () => {
@@ -266,7 +269,7 @@ test("stale tenant data is labeled without claiming an empty workspace", async (
   ]);
   assertLocalizedCopy(source, english, "tenant.data.refreshFailed", "Refresh failed. The last confirmed information remains visible.");
   assertDictionaryCopy(arabic, "tenant.data.refreshFailed", "تعذر التحديث. تظل آخر معلومات مؤكدة ظاهرة.");
-  assert.match(source, /items\.length\?<WideTable>[\s\S]{0,2000}:error\?null:<Empty title=\{t\("tenant\.deliveries\.review\.emptyTitle"\)\}/u);
+  assert.match(source, /items\.length\s*\?\s*\(?\s*<WideTable>[\s\S]{0,2000}:\s*error\s*\?\s*null\s*:\s*\(?\s*<Empty\s+title=\{\s*t\(\s*"tenant\.deliveries\.review\.emptyTitle"\s*,?\s*\)\s*\}/u);
   assert.match(source, /requests\.length \? <WideTable>[\s\S]{0,3000}: error \? null : <Empty title=\{t\("tenant\.support\.emptyTitle"\)\}/u);
   assert.match(source, /error && versions === null \? null : items\.length/u);
 });
@@ -279,7 +282,7 @@ test("primary navigation exposes bypass and current-page semantics", async () =>
   ]);
   assert.match(source, /href="#main-content">\{t\("tenant\.accessibility\.skipToContent"\)\}<\/a>/u);
   assertDictionaryCopy(messages, "tenant.accessibility.skipToContent", "Skip to main content");
-  assert.match(source, /<main id="main-content" tabIndex=\{-1\} inert=\{mobileNavigationOpen\|\|undefined\}>/u);
+  assert.match(source, /<main\s+id="main-content"\s+tabIndex=\{\s*-1\s*\}\s+inert=\{\s*mobileNavigationOpen\s*\|\|\s*undefined\s*\}\s*>/u);
   assert.match(source, /aria-current=\{view === id \? "page" : undefined\}/u);
   assert.match(styles, /\.skip-link:focus \{ transform:none; \}/u);
   assert.match(styles, /\.audit-row small\{display:block;margin-block-start:var\(--wx-space-1\)\}/u);
@@ -295,12 +298,12 @@ test("tenant shell fails closed on expiry and adapts its persisted sidebar witho
 
   assert.match(source, /onUnauthorized: \(\) => window\.dispatchEvent\(new CustomEvent\(SESSION_EXPIRED_EVENT/u);
   assert.match(source, /if \(expiredSessionReturnTo\) \{[\s\S]*<SessionExpired/u);
-  assert.match(source, /window\.addEventListener\("pagehide",maskShell\)/u);
-  assert.match(source, /window\.addEventListener\("pageshow",restore\)/u);
+  assert.match(source, /window\s*\.addEventListener\(\s*"pagehide"\s*,\s*maskShell\s*,?\s*\)/u);
+  assert.match(source, /window\s*\.addEventListener\(\s*"pageshow"\s*,\s*restore\s*,?\s*\)/u);
   assert.match(source, /workspaceLoadFence\.current\.invalidate\(\)/u);
-  assert.match(source, /if\(!await verifyWorkspaces\(signal\)\)return;[\s\S]{0,100}if\(await loadDashboard\(signal\)\)/u);
+  assert.match(source, /\bif\s*\(\s*!\s*\(?\s*await\s+verifyWorkspaces\(\s*signal\s*,?\s*\)\s*\)?\s*\)\s*return;[\s\S]{0,100}\bif\s*\(\s*await\s+loadDashboard\(\s*signal\s*,?\s*\)\s*\)/u);
   assert.match(source, /data-shell-validation=\{shellValidationState\}/u);
-  assert.match(source, /inert=\{shellValidationState!=="ready"\|\|undefined\}/u);
+  assert.match(source, /inert=\{\s*shellValidationState\s*!==\s*"ready"\s*\|\|\s*undefined\s*\}/u);
   assert.match(styles, /\[data-shell-validation="checking"\]>\.app-shell/u);
   assert.match(source, /href=\{`\/auth\/login\?return_to=\$\{encodeURIComponent\(returnTo\)\}`\}/u);
   assert.match(source, /localStorage\.setItem\(SIDEBAR_PIN_KEY, String\(next\)\)/u);
@@ -321,10 +324,10 @@ test("operator attention stays deduplicated and diagnostics remain role restrict
   const [source, operatorUi] = await Promise.all([readTenantPortalSource(), read("lib/operator-ui.ts")]);
   assert.match(source, /function unmatchedReviews\(data: DashboardData\)/u);
   assert.match(source, /\.\.\.unmatchedReviews\(data\)\.map/u);
-  assert.match(source, /const attention=deliveryIssues\+reviewIssues\+connectionIssues/u);
+  assert.match(source, /\bconst\s+attention\s*=\s*deliveryIssues\s*\+\s*reviewIssues\s*\+\s*connectionIssues\b/u);
   assert.match(source, /String\(connection\.state\)\.toUpperCase\(\) !== "REVOKED"/u);
   assert.match(source, /showDiagnostics=\{role === "auditor"\}/u);
-  assert.match(source, /visibleReviewMetadata\(detail\?\.safe_metadata,showDiagnostics,detail\?\.state\)/u);
+  assert.match(source, /visibleReviewMetadata\(\s*detail\?\.safe_metadata\s*,\s*showDiagnostics\s*,\s*detail\?\.state\s*,?\s*\)/u);
   assert.match(operatorUi, /PUBLIC_REVIEW_METADATA_KEYS\.has\(key\)/u);
   assert.match(source, /groupDestination\(row\.zammad_group, t\)/u);
   assert.match(source, /String\(row\.rule_name\) === "Not configured" \? t\("tenant\.group\.destinationNotConfigured"\)/u);
@@ -353,8 +356,8 @@ test("operational BFF routes are authorized, bounded, and recover partial work",
   assert.match(decision, /"approve" \| "deny" \| "revoke"/u);
   assert.match(bulk, /Promise\.allSettled/u);
   assert.doesNotMatch(bulk,/result\.reason(?:\?\.)?\.message|result\.reason\.message/u);
-  assert.match(bulk,/code:"VALIDATION_ERROR"/u);
-  assert.match(bulk,/code:"CONFLICT"/u);
+  assert.match(bulk, /\bcode\s*:\s*"VALIDATION_ERROR"/u);
+  assert.match(bulk, /\bcode\s*:\s*"CONFLICT"/u);
   assert.match(bulk,/SAFE_GROUP_CODES\.has\(result\.reason\.code\)[\s\S]*"SERVICE_UNAVAILABLE"/u);
   assert.match(bulk, /status: succeeded === ids\.length \? 200 : 207/u);
   assert.match(bulk, /body\.ids\.length > 100/u);
@@ -583,20 +586,20 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.doesNotMatch(app, /row\.excerpt/u);
   assertLocalizedCopy(app, messages, "tenant.deliveries.contentRedacted", "Message content redacted");
   assertDictionaryCopy(messages, "tenant.deliveries.automaticRetry", "WasalX will retry automatically when it is safe to send.");
-  assert.match(app,/deliveryRetriesAutomatically\(row\.state\)\?"tenant\.deliveries\.automaticRetry":"tenant\.errors\.deliveryReview"/u);
-  assert.match(app,/deliveryRetriesAutomatically\(detail\.state\)\?"tenant\.deliveries\.automaticRetry":"tenant\.errors\.deliveryReview"/u);
-  assert.match(app,/\[\["disconnected", "stopped", "logged_out"\], "common\.status\.disconnected"/u);
-  assert.match(app,/\[\["awaiting_auth", "scan_qr_code", "pairing_code_required", "passkey_required", "passkey_confirmation_required", "action"\], "tenant\.status\.actionRequired"/u);
-  assert.match(app,/\[\["connecting", "starting"\], "tenant\.status\.connecting"/u);
-  assert.match(app,/\[\["degraded"\], "tenant\.status\.degraded"/u);
-  assert.match(app, /purpose: "OPERATIONAL_REVIEW", confirmation: "REVEAL"/u);
+  assert.match(app, /deliveryRetriesAutomatically\(\s*row\.state\s*,?\s*\)\s*\?\s*"tenant\.deliveries\.automaticRetry"\s*:\s*"tenant\.errors\.deliveryReview"/u);
+  assert.match(app, /deliveryRetriesAutomatically\(\s*detail\.state\s*,?\s*\)\s*\?\s*"tenant\.deliveries\.automaticRetry"\s*:\s*"tenant\.errors\.deliveryReview"/u);
+  assert.match(app, /\[\s*\[\s*"disconnected"\s*,\s*"stopped"\s*,\s*"logged_out"\s*,?\s*\]\s*,\s*"common\.status\.disconnected"/u);
+  assert.match(app, /\[\s*\[\s*"awaiting_auth"\s*,\s*"scan_qr_code"\s*,\s*"pairing_code_required"\s*,\s*"passkey_required"\s*,\s*"passkey_confirmation_required"\s*,\s*"action"\s*,?\s*\]\s*,\s*"tenant\.status\.actionRequired"/u);
+  assert.match(app, /\[\s*\[\s*"connecting"\s*,\s*"starting"\s*,?\s*\]\s*,\s*"tenant\.status\.connecting"/u);
+  assert.match(app, /\[\s*\[\s*"degraded"\s*,?\s*\]\s*,\s*"tenant\.status\.degraded"/u);
+  assert.match(app, /\bpurpose:\s*"OPERATIONAL_REVIEW"\s*,\s*confirmation:\s*"REVEAL"/u);
   assert.match(app, /String\(row\.state\) === "FAILED_TERMINAL" && row\.manual_retry_allowed === true/u);
   assert.match(app, /inspect \? <button className="button small secondary"/u);
   assert.match(app, /inspect\(String\(row\.id\)\)/u);
 
   assert.match(app, /safeTestCurrent/u);
   assert.match(app, /disabled=\{!form\.name\.trim\(\) \|\| !safeTestCurrent \|\| saving\}/u);
-  assert.match(app, /savedExamples: \[\{/u);
+  assert.match(app, /\bsavedExamples:\s*\[\s*\{/u);
   assert.match(app, /t\(rows\.length \? "tenant\.rules\.activeSet" : "tenant\.rules\.noActiveSet"\)/u);
   assertDictionaryCopy(messages, "tenant.rules.activeSet", "Active rule set");
   assertDictionaryCopy(messages, "tenant.rules.noActiveSet", "No active rule set");
@@ -605,7 +608,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /RuleGovernanceDialog/u);
   assert.match(app, /\/api\/rule-sets\/compare/u);
   assert.match(app, /describeRuleChange\(change\)/u);
-  assert.match(app, /fields\.map\(\(field\) => <li key=\{field\.key\}><bdi>\{field\.summary\}<\/bdi><\/li>\)/u);
+  assert.match(app, /fields\s*\.map\(\s*\(\s*field\s*\)\s*=>\s*\(?\s*<li\s+key=\{\s*field\.key\s*\}\s*>\s*<bdi>\s*\{\s*field\.summary\s*\}\s*<\/bdi>\s*<\/li>\s*\)?\s*,?\s*\)/u);
   assert.match(app, /t\(kind === "UNCHANGED" && change\.kind === "CHANGED" \? "tenant\.rules\.comparison\.noMaterialChanges"/u);
   assertDictionaryCopy(messages, "tenant.rules.comparison.noMaterialChanges", "No material field changes");
   assert.match(css, /\.rule-change-evidence li\{[^}]*overflow-wrap:anywhere/u);
@@ -628,8 +631,8 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /"WORKSPACE_USER", "WORKSPACE_AGENT"/u);
   assert.match(app, /\{canExport \? <button className="button secondary"/u);
   assert.match(app, /if \(tenantRole\) return <TenantWasalXApp/u);
-  assert.doesNotMatch(app, /user\.role \?\? "tenant_owner"|isTenantRole\(user\.role\) \? user\.role : "tenant_owner"/u);
-  assert.match(app, /useState\(\(\) => visibleNavigation\.some\(\(\[id\]\) => id === initialView\) \? initialView : "overview"\)/u);
+  assert.doesNotMatch(app, /user\.role\s*\?\?\s*"tenant_owner"|isTenantRole\(\s*user\.role\s*,?\s*\)\s*\?\s*user\.role\s*:\s*"tenant_owner"/u);
+  assert.match(app, /useState\(\s*\(\s*\)\s*=>\s*visibleNavigation\s*\.some\(\s*\(\s*\[\s*id\s*,?\s*\]\s*\)\s*=>\s*id\s*===\s*initialView\s*,?\s*\)\s*\?\s*initialView\s*:\s*"overview"\s*,?\s*\)/u);
   assert.match(page, /initialView=\{initialView\}/u);
   assert.match(page, /role: String\(dashboard\.tenant\.role \?\? ""\)/u);
   assert.match(app, /href=\{id === "overview" \? "\/app" : `\/app\?view=\$\{encodeURIComponent\(id\)\}`\}/u);
@@ -652,7 +655,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assertDictionaryCopy(messages, "tenant.navigation.overview", "Overview");
   assert.match(app, /window\.localStorage\.getItem\("wasalx\.theme"\)/u);
   assert.match(app, /window\.matchMedia\("\(prefers-color-scheme: dark\)"\)/u);
-  assert.match(app, /rememberBoundaryTheme\("tenant",next\)/u);
+  assert.match(app, /rememberBoundaryTheme\(\s*"tenant"\s*,\s*next\s*,?\s*\)/u);
   assert.match(css, /@media\(max-width:760px\).*\.top-actions \.icon-button\{display:grid\}/su);
   assert.match(css, /@media\(max-width:760px\).*\.workspace-switcher\{[^}]*grid-column:1\/-1;[^}]*grid-row:1;[^}]*min-width:0/u);
   assert.match(css, /@media\(max-width:760px\).*\.profile\{[^}]*grid-template-columns:auto auto/su);
@@ -733,8 +736,8 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   for (const busyConfirmation of ["operating", "pending", "saving"]) {
     assert.match(app, new RegExp(`<InlineConfirmation busy=\\{${busyConfirmation}\\}`));
   }
-  assert.match(app, /const loadFence=useRef\(createLatestRequestFence\(\)\);[\s\S]{0,600}\/api\/deliveries/u);
-  assert.match(app, /const loadFence=useRef\(createLatestRequestFence\(\)\);[\s\S]{0,600}\/api\/reviews/u);
+  assert.match(app, /\bconst\s+loadFence\s*=\s*useRef\(\s*createLatestRequestFence\(\s*\)\s*,?\s*\);[\s\S]{0,600}\/api\/deliveries/u);
+  assert.match(app, /\bconst\s+loadFence\s*=\s*useRef\(\s*createLatestRequestFence\(\s*\)\s*,?\s*\);[\s\S]{0,600}\/api\/reviews/u);
   assert.match(app, /<InlineConfirmation/gu);
   assert.match(css, /\.modal-backdrop\{[^}]*border:0;[^}]*background:transparent/u);
   assert.match(css, /\.modal-backdrop:not\(\[open\]\)\{display:none\}/u);
@@ -745,9 +748,9 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   assert.match(css, /\.theme-dark \.modal\{border-color:color-mix\(in srgb,var\(--border-strong\) 78%,var\(--text\)\)\}/u);
   assert.match(css, /\.modal\{[^}]*box-shadow:var\(--shadow\)/u);
   assert.match(css, /@media\(forced-colors:active\)\{\.modal\{border-color:CanvasText;box-shadow:none\}/u);
-  assert.match(app, /resolutionCode:"DELIVERY_RETRY_REQUESTED",confirmation:actionRetryConfirmation/u);
-  assert.match(app, /setConfirmActionRetry\(false\);window\.requestAnimationFrame\(\(\)=>actionRetryTrigger\.current\?\.focus\(\)\)/u);
-  assert.match(app, /purpose: "OPERATIONAL_REVIEW", confirmation: "REVEAL"/u);
+  assert.match(app, /\bresolutionCode:\s*"DELIVERY_RETRY_REQUESTED"\s*,\s*confirmation:\s*actionRetryConfirmation\b/u);
+  assert.match(app, /setConfirmActionRetry\(\s*false\s*,?\s*\);\s*window\s*\.requestAnimationFrame\(\s*\(\s*\)\s*=>\s*actionRetryTrigger\s*\.current\s*\?\.focus\(\s*\)\s*,?\s*\)/u);
+  assert.match(app, /\bpurpose:\s*"OPERATIONAL_REVIEW"\s*,\s*confirmation:\s*"REVEAL"/u);
 });
 
 test("tenant identity and provider visuals stay bidi-safe and token-driven", async () => {
@@ -816,17 +819,16 @@ test("tenant readiness waits for shell hydration and the primary view commit", a
     /\[shellHydrated, setShellHydrated\] = useState\(false\);\s*useEffect\(\(\) => \{[\s\S]*?setShellHydrated\(true\)/u,
     "the shell publishes readiness after the first client commit",
   );
-  const marker = source.match(
-    /function WorkspaceViewReady\([^\n]+\{\n([\s\S]*?)\n\}/u,
-  );
+  const ast = ts.createSourceFile("WasalXApp.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const marker = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "WorkspaceViewReady")?.body?.getText(ast);
   assert.ok(marker, "the primary view owns its readiness lifecycle");
   assert.match(
-    marker[1],
-    /useLayoutEffect\(\(\) => \{\s*const main = document\.getElementById\("main-content"\);[\s\S]*?main\.dataset\.workspaceViewReady = view;\s*return \(\) => \{[\s\S]*?delete main\.dataset\.workspaceViewReady;/u,
+    marker,
+    /useLayoutEffect\(\s*\(\s*\)\s*=>\s*\{\s*const\s+main\s*=\s*document\.getElementById\(\s*"main-content"\s*,?\s*\);[\s\S]*?main\.dataset\.workspaceViewReady\s*=\s*view;\s*return\s+\(\s*\)\s*=>\s*\{[\s\S]*?delete\s+main\.dataset\.workspaceViewReady;/u,
     "the main landmark becomes ready on view commit and clears on cleanup",
   );
   assert.match(
-    marker[1],
+    marker,
     /return null;/u,
     "the readiness marker leaves the settings and mailbox grids adjacent",
   );
@@ -914,15 +916,15 @@ test("runtime modes and rule governance projections cannot masquerade as product
     "PORTAL_PUBLIC_ORIGIN",
     "PORTAL_COOKIE_SECURE",
   ]) assert.match(vite, new RegExp(`\\["${name}"`, "u"));
-  assert.match(backend, /"d1"\|"fixture"\|"control-plane"/u);
+  assert.match(backend, /"d1"\s*\|\s*"fixture"\s*\|\s*"control-plane"/u);
 });
 
 test("group commands are configured through the governed rule form without raw JSON",async()=>{
   const [app,styles,en,ar]=await Promise.all([readTenantPortalSource(),read("app/globals.css"),read("lib/i18n/messages/en/tenant.ts"),read("lib/i18n/messages/ar/tenant.ts")]);
-  assert.match(app,/fetch\("\/api\/bot-flows\/actions",\{cache:"no-store"\}\)/u);
-  assert.match(app,/groupCommand:\{actionId:form\.actionId,input:Object\.fromEntries/u);
-  assert.match(app,/hasBotActionCapability\(row,"GROUP_COMMAND"\)/u);
-  assert.doesNotMatch(app,/row\.kind==="HTTP_JSON"&&row\.http_method==="GET"/u);
+  assert.match(app, /fetch\(\s*"\/api\/bot-flows\/actions"\s*,\s*\{\s*cache:\s*"no-store"\s*,?\s*\}\s*,?\s*\)/u);
+  assert.match(app, /\bgroupCommand:\s*\{\s*actionId:\s*form\.actionId\s*,\s*input:\s*Object\.fromEntries/u);
+  assert.match(app, /hasBotActionCapability\(\s*row\s*,\s*"GROUP_COMMAND"\s*,?\s*\)/u);
+  assert.doesNotMatch(app, /row\.kind\s*===\s*"HTTP_JSON"\s*&&\s*row\.http_method\s*===\s*"GET"/u);
   assert.match(app,/tenant\.rules\.command\.successReply/u);
   assert.match(app,/fetch\(`\/api\/groups\?limit=200&after=/u);
   assert.match(app,/testGroupNameCounts\.get\(name\)[\s\S]{0,240}tenant\.rules\.tester\.groupOptionDetailed/u);
@@ -947,14 +949,14 @@ test("plugins are a reusable workspace surface and direct flows expose a visual 
   assert.match(bots,/type="password"/u);
   assert.doesNotMatch(bots,/placeholder="secret:\/\//u);
   assert.match(bots,/<WorkflowCanvas[\s\S]*definition=\{value\}[\s\S]*setDefinition=\{setValue\}/u);
-  assert.match(bots,/scrollIntoView\(\{ behavior: "auto", block: "center" \}\)/u);
+  assert.match(bots, /scrollIntoView\(\s*\{\s*behavior:\s*"auto"\s*,\s*block:\s*"center"\s*,?\s*\}\s*,?\s*\)/u);
   assert.match(bots,/id="bot-flow-error"[\s\S]*role="alert"/u);
   assert.match(canvas,/change\.dragging !== true/u);
   assert.match(canvas,/onNodeDragStop=\{finishNodeDrag\}/u);
   assert.match(bots,/setPresentation\(\(current\) => \{[\s\S]*\.\.\.current\.nodePositions, \[nodeId\]: position/u);
   assert.match(bots,/wasalx:workflow-draft:\$\{workspaceId\}/u);
   assert.match(canvas,/<ReactFlow[\s\S]*nodesConnectable[\s\S]*nodesDraggable[\s\S]*nodesFocusable/u);
-  assert.match(canvas,/<MiniMap pannable zoomable/u);
+  assert.match(canvas, /<MiniMap\s+pannable\s+zoomable/u);
   assert.match(canvas,/reconnectWorkflowNode/u);
   assert.match(styles,/\.plugin-group/u);
   assert.match(styles,/\.workflow-canvas/u);
@@ -974,28 +976,28 @@ test("Connections manages shared OAuth data-service bindings",async()=>{
     read("lib/i18n/messages/ar/automation.ts"),
   ]);
   assert.match(app,/const ConnectedDataServices = lazy\(async \(\) => \(\{[\s\S]*import\("\.\/ClientRouting"\)/u);
-  assert.match(app,/<ConnectedDataServices canWrite=\{canConfigure\} mutationHeaders=\{mutationHeaders\} \/>/u);
+  assert.match(app, /<ConnectedDataServices\s+canWrite=\{\s*canConfigure\s*\}\s+mutationHeaders=\{\s*mutationHeaders\s*\}\s*\/>/u);
   assert.match(routing,/export function ConnectedDataServices/u);
-  assert.match(routing,/Promise\.all\(\[\s*?routingCapabilitiesData\(requestError, controller\.signal\),\s*?routingIntegrationData\(requestError, controller\.signal\)/u);
-  assert.match(routing,/const sequence = \+\+loadSequence\.current;[\s\S]*loadController\.current\?\.abort\(\);[\s\S]*sequence === loadSequence\.current/u);
-  assert.match(routing,/sourceSignal\?\.addEventListener\("abort", abortFromSource, \{ once: true \}\)/u);
-  assert.match(routing,/if \(!isCurrent\(\)\) return;[\s\S]*setNotionOAuthEnabled/u);
-  assert.match(routing,/routingCapabilitiesData\(requestError: \(status: number\) => string, signal\?: AbortSignal\)[\s\S]*cache: "no-store",\s*signal,/u);
-  assert.match(routing,/routingIntegrationData\(requestError:\(status:number\)=>string,signal\?:AbortSignal\)[\s\S]*cache:"no-store",signal/u);
-  assert.match(routing,/useVisibleRefresh\(\(signal\) => load\(true, signal\), !loading && !refreshing && !connecting\)/u);
-  assert.match(visibleRefresh,/if\(document\.visibilityState!=="visible"\)[\s\S]*active\?\.abort\(\)/u);
+  assert.match(routing, /Promise\.all\(\s*\[\s*routingCapabilitiesData\(\s*requestError\s*,\s*controller\.signal\s*,?\s*\),\s*routingIntegrationData\(\s*requestError\s*,\s*controller\.signal\s*,?\s*\)/u);
+  assert.match(routing, /\bconst\s+sequence\s*=\s*\+\+loadSequence\.current;[\s\S]*loadController\s*\.current\s*\?\.abort\(\s*\);[\s\S]*sequence\s*===\s*loadSequence\.current/u);
+  assert.match(routing, /sourceSignal\s*\?\.addEventListener\(\s*"abort"\s*,\s*abortFromSource\s*,\s*\{\s*once:\s*true\s*,?\s*\}\s*,?\s*\)/u);
+  assert.match(routing, /\bif\s*\(\s*!isCurrent\(\s*\)\s*\)\s*return;[\s\S]*setNotionOAuthEnabled/u);
+  assert.match(routing, /routingCapabilitiesData\(\s*requestError:\s*\(\s*status:\s*number\s*\)\s*=>\s*string\s*,\s*signal\?:\s*AbortSignal\s*,?\s*\)[\s\S]*cache:\s*"no-store"\s*,\s*signal\s*,/u);
+  assert.match(routing, /routingIntegrationData\(\s*requestError:\s*\(\s*status:\s*number\s*\)\s*=>\s*string\s*,\s*signal\?:\s*AbortSignal\s*,?\s*\)[\s\S]*cache:\s*"no-store"\s*,\s*signal\b/u);
+  assert.match(routing, /useVisibleRefresh\(\s*\(\s*signal\s*\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!loading\s*&&\s*!refreshing\s*&&\s*!connecting\s*,?\s*\)/u);
+  assert.match(visibleRefresh, /\bif\s*\(\s*document\s*\.visibilityState\s*!==\s*"visible"\s*\)\s*\{[^{}]*?\bactive\s*\?\.abort\(\s*\)/u);
   assert.match(routing,/fetch\("\/api\/client-routing\/integrations\/notion\/start"/u);
-  assert.match(routing,/row\.id===hint\.integrationId&&row\.state==="CONNECTED"/u);
-  assert.match(routing,/window\.sessionStorage\.setItem\(pendingDataConnectionKey,integrationId\)/u);
+  assert.match(routing, /row\.id\s*===\s*hint\.integrationId\s*&&\s*row\.state\s*===\s*"CONNECTED"/u);
+  assert.match(routing, /window\s*\.sessionStorage\s*\.setItem\(\s*pendingDataConnectionKey\s*,\s*integrationId\s*,?\s*\)/u);
   assert.match(routing,/<ul className="data-connection-list">/u);
   assert.match(routing,/<bdi>\{integration\.display_name\}<\/bdi>/u);
   assert.match(routing,/routing\.integrations\.emptyReadOnly/u);
   assert.doesNotMatch(routing,/className="panel routing-integrations"/u);
   assert.match(routing,/integrations=\{integrations\}/u);
-  assert.match(bots,/href="\/app\?view=connections" target="_blank" rel="noopener noreferrer"/u);
+  assert.match(bots, /href="\/app\?view=connections"\s+target="_blank"\s+rel="noopener noreferrer"/u);
   assert.match(bots,/plugins\.form\.opensInNewTab/u);
-  assert.match(callback,/destination\.searchParams\.set\("view","connections"\)/u);
-  assert.match(callback,/destination\.searchParams\.set\("routingIntegration","refresh"\)/u);
+  assert.match(callback, /destination\s*\.searchParams\s*\.set\(\s*"view"\s*,\s*"connections"\s*,?\s*\)/u);
+  assert.match(callback, /destination\s*\.searchParams\s*\.set\(\s*"routingIntegration"\s*,\s*"refresh"\s*,?\s*\)/u);
   for(const key of ["tenant.connections.messagingTitle","tenant.connections.messagingHelp"]){
     assert.match(enTenant,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"));
     assert.match(arTenant,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"));
@@ -1053,7 +1055,7 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
   // A revoked Meta connection loads number release beside the Meta section; only the Meta section announces,
   // unless the Meta section code is already cached and its slot does not suspend (#325).
   assert.deepEqual([...source.matchAll(/<Suspense fallback=\{<SectionLoading quiet=\{!metaSectionLoaded\} \/>\}>\s*<(\w+)/gu)].map((match) => match[1]), ["MetaNumberRelease"]);
-  assert.match(source, /let metaSectionLoaded = false;\nconst MetaTemplatePreparation = lazy\(async \(\) => \{[^\n]*metaSectionLoaded = true;/u);
+  assert.match(source, /\blet\s+metaSectionLoaded\s*=\s*false;\s*const\s+MetaTemplatePreparation\s*=\s*lazy\(\s*async\s+\(\s*\)\s*=>\s*\{\s*const\s+\{\s*MetaTemplatePreparation:\s*loaded\s*,?\s*\}\s*=\s*await\s+import\(\s*"\.\/MetaTemplatePreparation"\s*,?\s*\);\s*metaSectionLoaded\s*=\s*true;/u);
   assert.match(source, /detail\.provider === "META" \? \(\s*<Suspense fallback=\{<SectionLoading \/>\}>\s*\{!sessionExpired \? <MetaTemplatePreparation/u);
   // Skeleton loaders keep aria-busy on the skeleton and announce through one plain status inside it (#325).
   const skeletons = [readTenantPortalSource(), ...await Promise.all(["app/BotAutomation.tsx", "app/ClientRouting.tsx", "app/CaseLifecycle.tsx", "app/NativeRoutingSync.tsx"].map(read))].join("\n");
@@ -1090,6 +1092,6 @@ test("decorative arrows follow the reading direction and stay hidden from screen
     assert.doesNotMatch(source, /[\u2190\u2192]/u, "no text arrows");
     const arrows = source.split('className="reading-arrow"').length - 1;
     assert.ok(arrows > 0);
-    assert.equal(source.split('<span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span>').length - 1, arrows, "every arrow is a mirrored, aria-hidden drawn reading-arrow");
+    assert.equal([...source.matchAll(/<span\s+className="reading-arrow"\s+aria-hidden="true"\s*>\s*<MarketingIcon\s+name="arrow"\s*\/>\s*<\/span>/gu)].length, arrows, "every arrow is a mirrored, aria-hidden drawn reading-arrow");
   }
 });

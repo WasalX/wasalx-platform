@@ -119,19 +119,37 @@ def receipt_metadata(image, artifact_id, payload):
 class Tier3PromotionTests(unittest.TestCase):
     commit = "a" * 40
     repo = "WasalX/wasalx-platform"
-    compare = f"repos/{repo}/compare/{commit}...main"
-    alerts = f"repos/{repo}/code-scanning/alerts?state=open&per_page=100"
-    jobs = f"repos/{repo}/actions/runs/42/attempts/3/jobs?per_page=100"
+    addon_pin = json.loads((ROOT / "zammad-addon.json").read_text(encoding="utf-8"))
+    addon_repo = addon_pin["repository"]
+    pinned = addon_pin["commit"]
+    paginated = "--paginate --slurp "
+    compare = f"repos/{repo}/compare/{commit}...main --jq .status"
+    alerts = f"{paginated}repos/{repo}/code-scanning/alerts?state=open&per_page=100"
+    jobs = f"{paginated}repos/{repo}/actions/runs/42/attempts/3/jobs?per_page=100"
+    addon_jobs = f"{paginated}repos/{addon_repo}/actions/runs/17/attempts/2/jobs?per_page=100"
 
     def runs(self, event):
         return (
-            f"repos/{self.repo}/actions/workflows/ci.yml/runs"
+            f"{self.paginated}repos/{self.repo}/actions/workflows/ci.yml/runs"
             f"?branch=main&head_sha={self.commit}&event={event}&status=success&per_page=100"
         )
 
-    def run_gate(self, function, replies):
+    def addon_runs(self, event):
+        return (
+            f"repos/{self.addon_repo}/actions/workflows/ci.yml/runs"
+            f"?branch=main&event={event}&status=success&per_page=100"
+        )
+
+    def addon_compare(self, base, head):
+        return f"repos/{self.addon_repo}/compare/{base}...{head}?per_page=1"
+
+    def run_gate(self, function, replies, *args, pin=None):
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory)
+            if pin is not None:
+                path = fixture / "zammad-addon.json"
+                path.write_text(json.dumps(pin), encoding="utf-8")
+                args = (str(path),)
             gh = fixture / "gh"
             gh.write_text(
                 textwrap.dedent("""\
@@ -144,12 +162,7 @@ class Tier3PromotionTests(unittest.TestCase):
                 args = sys.argv[1:]
                 if args[0] != "api":
                     raise SystemExit(90)
-                if args[1:3] == ["--paginate", "--slurp"]:
-                    route, = args[3:]
-                else:
-                    route, *options = args[1:]
-                    if options != ["--jq", ".status"]:
-                        raise SystemExit(91)
+                route = " ".join(args[1:])
                 log = fixture / "calls"
                 calls = log.read_text().splitlines() if log.exists() else []
                 with log.open("a") as stream:
@@ -175,7 +188,7 @@ class Tier3PromotionTests(unittest.TestCase):
                     'source scripts/release/image-manifest.sh; sleep() { return 0; }; "$@"',
                     "gate",
                     function,
-                    self.commit,
+                    *args,
                 ],
                 cwd=ROOT,
                 env=os.environ
@@ -251,28 +264,53 @@ class Tier3PromotionTests(unittest.TestCase):
                 self.assertNotIn("private", result.stdout + result.stderr)
                 self.assertNotIn("partial response", result.stdout + result.stderr)
 
-    def qualification_fixture(self, event, *, run_fields=None, jobs=None):
-        run = {
-            "head_sha": self.commit,
+    @staticmethod
+    def workflow_run(repo, event, commit, run, attempt):
+        return {
+            "head_sha": commit,
             "head_branch": "main",
             "event": event,
             "path": ".github/workflows/ci.yml",
-            "head_repository": {"full_name": self.repo},
-            "id": 42,
-            "run_attempt": 3,
+            "head_repository": {"full_name": repo},
+            "id": run,
+            "run_attempt": attempt,
             "status": "completed",
             "conclusion": "success",
-        } | (run_fields or {})
-        if jobs is None:
-            jobs = [
-                {
-                    "name": name,
-                    "head_sha": self.commit,
-                    "status": "completed",
-                    "conclusion": "success",
-                }
-                for name in ("ci-gate", "code-scanning-gate")
-            ]
+        }
+
+    @staticmethod
+    def gate_jobs(commit):
+        return [
+            {
+                "name": name,
+                "head_sha": commit,
+                "status": "completed",
+                "conclusion": "success",
+            }
+            for name in ("ci-gate", "code-scanning-gate")
+        ]
+
+    def addon_qualification_fixture(self, event="schedule", *, sha=None, jobs=None):
+        sha = self.pinned if sha is None else sha
+        run = self.workflow_run(self.addon_repo, event, sha, 17, 2)
+        jobs = self.gate_jobs(sha) if jobs is None else jobs
+        return {
+            **{
+                self.addon_runs(kind): self.reply(
+                    {"workflow_runs": [run] if kind == event else [], "total_count": int(kind == event)}
+                )
+                for kind in ("schedule", "workflow_dispatch")
+            },
+            self.addon_compare(self.pinned, sha): self.reply(
+                {"status": "identical" if sha == self.pinned else "ahead"}
+            ),
+            self.addon_compare(sha, "main"): self.reply({"status": "ahead"}),
+            self.addon_jobs: self.reply([{"jobs": jobs, "total_count": len(jobs)}]),
+        }
+
+    def qualification_fixture(self, event, *, run_fields=None, jobs=None):
+        run = self.workflow_run(self.repo, event, self.commit, 42, 3) | (run_fields or {})
+        jobs = self.gate_jobs(self.commit) if jobs is None else jobs
         pages = [{"jobs": jobs, "total_count": len(jobs)}]
         return {
             self.compare: [(0, "ahead", "")],
@@ -289,20 +327,24 @@ class Tier3PromotionTests(unittest.TestCase):
             },
             self.jobs: self.reply(pages),
             self.alerts: self.reply([[]]),
+            **self.addon_qualification_fixture(),
         }
 
     def test_tier3_accepts_green_schedule_or_dispatch_and_rechecks_current_alerts(self):
         for event in ("schedule", "workflow_dispatch"):
             with self.subTest(event=event):
                 replies = self.qualification_fixture(event)
-                result, calls = self.run_gate("require_tier3_lkgr", replies)
+                result, calls = self.run_gate("require_tier3_lkgr", replies, self.commit)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(calls[0], self.compare)
-                self.assertEqual(calls[-2:], [self.jobs, self.alerts])
+                runs = [self.runs("schedule")]
+                if event == "workflow_dispatch":
+                    runs.append(self.runs(event))
+                platform_calls = [self.compare, *runs, self.jobs, self.alerts]
+                self.assertEqual(calls, [*platform_calls, *self.addon_qualification_fixture()])
                 replies[self.alerts] = self.reply([[self.alert(1, "high", "warning")]])
-                result, calls = self.run_gate("require_tier3_lkgr", replies)
+                result, calls = self.run_gate("require_tier3_lkgr", replies, self.commit)
                 self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertEqual(calls[-1], self.alerts)
+                self.assertEqual(calls, platform_calls)
 
     def test_tier3_requires_complete_attempt_job_pages(self):
         replies = self.qualification_fixture("schedule")
@@ -313,7 +355,7 @@ class Tier3PromotionTests(unittest.TestCase):
         for pages, expected in (([first_page, second_page], 0), ([first_page], 1)):
             with self.subTest(expected=expected):
                 replies[self.jobs] = self.reply(pages)
-                result, calls = self.run_gate("require_tier3_lkgr", replies)
+                result, calls = self.run_gate("require_tier3_lkgr", replies, self.commit)
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual(self.alerts in calls, expected == 0)
                 self.assertEqual(calls.count(self.jobs), 1)
@@ -326,10 +368,14 @@ class Tier3PromotionTests(unittest.TestCase):
             (1, "", 'Get "https://example.invalid/private": unexpected EOF'),
         ]
         replies[self.jobs][:0] = [(124, "", "")]
-        result, calls = self.run_gate("require_tier3_lkgr", replies)
+        result, calls = self.run_gate("require_tier3_lkgr", replies, self.commit)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            calls, [self.compare, runs, runs, runs, self.jobs, self.jobs, self.alerts]
+            calls,
+            [
+                self.compare, runs, runs, runs, self.jobs, self.jobs, self.alerts,
+                *self.addon_qualification_fixture(),
+            ],
         )
         self.assertNotIn("private", result.stdout + result.stderr)
 
@@ -342,7 +388,7 @@ class Tier3PromotionTests(unittest.TestCase):
             with self.subTest(endpoint=endpoint, failure=failure):
                 replies = self.qualification_fixture("schedule")
                 replies[endpoint].insert(0, failure)
-                result, calls = self.run_gate("require_tier3_lkgr", replies)
+                result, calls = self.run_gate("require_tier3_lkgr", replies, self.commit)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertEqual(calls.count(endpoint), 1)
                 self.assertNotIn(self.alerts, calls)
@@ -381,9 +427,85 @@ class Tier3PromotionTests(unittest.TestCase):
             | {self.compare: [(0, "diverged", "")]},
         ):
             with self.subTest(replies=replies):
-                result, calls = self.run_gate("require_tier3_lkgr", replies)
+                result, calls = self.run_gate("require_tier3_lkgr", replies, self.commit)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertNotIn(self.alerts, calls)
+
+    def test_addon_accepts_pinned_or_descendant_green_attempt_via_single_page(self):
+        for event, sha, main_status in (
+            ("schedule", self.pinned, "identical"),
+            ("workflow_dispatch", self.commit, "ahead"),
+        ):
+            with self.subTest(event=event):
+                replies = self.addon_qualification_fixture(event, sha=sha)
+                replies[self.addon_compare(sha, "main")] = self.reply({"status": main_status})
+                result, calls = self.run_gate("require_addon_tier3_lkgr", replies)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls, list(replies))
+                self.assertIn(f"at {sha} in run 17 (attempt 2)", result.stdout)
+
+    def test_addon_rejects_behind_diverged_off_main_and_missing_gate(self):
+        pin_compare = self.addon_compare(self.pinned, self.commit)
+        main_compare = self.addon_compare(self.commit, "main")
+        for endpoint in (pin_compare, main_compare):
+            for status in ("behind", "diverged"):
+                with self.subTest(endpoint=endpoint, status=status):
+                    replies = self.addon_qualification_fixture(sha=self.commit)
+                    replies[endpoint] = self.reply({"status": status})
+                    result, calls = self.run_gate("require_addon_tier3_lkgr", replies)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(calls, list(replies)[: list(replies).index(endpoint) + 1])
+                    self.assertIn("No successful Tier 3 CI and code-scanning gate", result.stderr)
+        replies = self.addon_qualification_fixture(jobs=self.gate_jobs(self.pinned)[:1])
+        result, calls = self.run_gate("require_addon_tier3_lkgr", replies)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(calls, list(replies))
+        self.assertIn("No successful Tier 3 CI and code-scanning gate", result.stderr)
+
+    def test_addon_rejects_invalid_pin_before_api_calls(self):
+        result, calls = self.run_gate(
+            "require_addon_tier3_lkgr", {}, pin=self.addon_pin | {"commit": "a" * 39}
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(calls, [])
+        self.assertIn("Invalid Zammad add-on pin", result.stderr)
+
+    def test_addon_retries_transient_run_lookup(self):
+        replies = self.addon_qualification_fixture()
+        runs = self.addon_runs("schedule")
+        replies[runs][:0] = [
+            (1, "partial response", "gh: server error (HTTP 503)"),
+            (1, "", 'Get "https://example.invalid/private": unexpected EOF'),
+        ]
+        result, calls = self.run_gate("require_addon_tier3_lkgr", replies)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, [runs, runs, *replies])
+        self.assertNotIn("private", result.stdout + result.stderr)
+        self.assertNotIn("partial response", result.stdout + result.stderr)
+
+    def test_addon_fails_closed_without_retrying_http_4xx_or_invalid_json(self):
+        runs = self.addon_runs("schedule")
+        main_compare = self.addon_compare(self.pinned, "main")
+        for endpoint, failure, error in (
+            (runs, (1, "", "gh: private response (HTTP 403)"), "Could not read"),
+            (runs, (0, "invalid private JSON", ""), "Invalid add-on Tier 3 workflow evidence"),
+            (runs, self.reply({})[0], "Invalid add-on Tier 3 workflow evidence"),
+            (
+                runs,
+                (0, '{"workflow_runs": []}\n{"workflow_runs": []}', ""),
+                "Invalid add-on Tier 3 workflow evidence",
+            ),
+            (main_compare, (1, "", "gh: private response (HTTP 404)"), "Could not compare"),
+            (main_compare, (0, "invalid private JSON", ""), "Invalid commit comparison"),
+        ):
+            with self.subTest(endpoint=endpoint, failure=failure):
+                replies = self.addon_qualification_fixture()
+                replies[endpoint].insert(0, failure)
+                result, calls = self.run_gate("require_addon_tier3_lkgr", replies)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(calls, list(replies)[: list(replies).index(endpoint) + 1])
+                self.assertIn(error, result.stderr)
+                self.assertNotIn("private", result.stdout + result.stderr)
 
 
 class ImagePublicationTests(unittest.TestCase):
