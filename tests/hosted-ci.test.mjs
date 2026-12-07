@@ -1377,6 +1377,62 @@ test("nightly registry probe reports blocked only for a TCP rejection", async ()
   }
 });
 
+test("nightly runs the isolated held inspection and real three-database rollback before cleanup", async () => {
+  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const { steps } = jobs["nightly-install"];
+  const installer = "scripts/release/installer-nightly.sh";
+  const rollback = "scripts/dev-install/test-container-rollback.py";
+  const ordinary = steps.findIndex(step => step.run === "bash " + installer);
+  const held = steps.findIndex(step => runsFile(step.run ?? "", installer, "fresh-held"));
+  const recovery = steps.findIndex(step => runsFile(step.run ?? "", rollback));
+  const cleanup = steps.findIndex(step => runsFile(step.run ?? "", installer, "cleanup"));
+  assert(ordinary >= 0 && ordinary < held && held < recovery && recovery < cleanup);
+  for (const step of [steps[held], steps[recovery]]) {
+    assert(Number.isSafeInteger(step["timeout-minutes"]) && step["timeout-minutes"] > 0);
+    assert.equal(step.if, undefined);
+    assert.equal(step["continue-on-error"], undefined);
+  }
+  assert.equal(steps[held].env.TRUSTED_ROOT, steps[ordinary].env.TRUSTED_ROOT);
+  assert.equal(steps[cleanup].if, "always()");
+
+  const rehearsal = await read(installer);
+  assert.match(rehearsal, /^held_project=wasalx-dev-/mu);
+  assert.match(rehearsal, /phase held-install [^\n]+replace [^\n]+--dev-fresh-held\n.*phase held-smoke [^\n]+smoke [^\n]+--dev-fresh-held/u);
+  assert.match(rehearsal, /\(\.heldPrerequisites \| length\) > 0[^]*\.pid == 0[^]*\.startedAt == "0001-01-01T00:00:00Z"[^]*\.restartCount == 0[^]*\.maximumRetryCount == 0/u);
+  assert.match(rehearsal, /\{service, state, running, pid, startedAt, restartPolicy, restartCount\}/u);
+  assert.match(await read(rollback), /self\.expect\("recover", current, "RESTORED"\)[^]*self\.assert_running_digests\(previous\)[^]*self\.assert_markers\("baseline"\)[^]*self\.expect\("verify", previous, "HEALTHY"\)/u);
+  const proof = steps.find(step => step.with?.name === "nightly-container-proofs");
+  assert.deepEqual(proof.with.path.trim().split("\n"), [
+    "${{ runner.temp }}/wasalx-nightly/diagnostics/held-services.json",
+    "${{ runner.temp }}/wasalx-nightly/diagnostics/container-rollback.json",
+  ]);
+  assert.equal(proof.with["if-no-files-found"], "error");
+  assert.equal(steps.find(step => step.with?.name === "nightly-install-diagnostics").with.path,
+    "${{ runner.temp }}/wasalx-nightly/diagnostics/");
+});
+
+test("nightly rollback reports an exit status without uploading private command output", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "nightly-rollback-diagnostic-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const step = jobs["nightly-install"].steps.find(row =>
+    runsFile(row.run ?? "", "scripts/dev-install/test-container-rollback.py"));
+  const work = join(directory, "wasalx-nightly");
+  await mkdir(work);
+  const result = runWorkflowScript(`
+python3() {
+  printf 'private fixture stdout\\n'
+  printf 'private fixture stderr\\n' >&2
+  return 19
+}
+${step.run}
+`, { RUNNER_TEMP: directory.replaceAll("\\", "/") }, directory);
+  assert.equal(result.status, 19, result.stderr);
+  assert.equal(result.stdout.trim(), "::error::Container rollback proof failed (exit 19).");
+  assert.equal(result.stderr, "");
+  assert.equal(await readFile(join(work, "rollback.raw"), "utf8"), "private fixture stdout\nprivate fixture stderr\n");
+});
+
 test("nightly installer refuses an invalid runner with a command, status and reason", () => {
   const result = runWorkflowScript("bash scripts/release/installer-nightly.sh", { GITHUB_ACTIONS: "false" }, repository);
   assert.equal(result.status, 1);

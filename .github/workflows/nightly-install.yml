@@ -249,10 +249,37 @@ jobs:
           TRUSTED_ROOT: ${{ steps.trust.outputs.root }}
           DOCKER_CONFIG: *fixture-docker-config
         run: bash scripts/release/installer-nightly.sh
+      - name: Rehearse fresh held services in an isolated DEV project
+        timeout-minutes: 15
+        env:
+          TRUSTED_ROOT: ${{ steps.trust.outputs.root }}
+        run: bash scripts/release/installer-nightly.sh fresh-held
+      - name: Rehearse installer rollback across all three databases
+        timeout-minutes: 8
+        run: |
+          work="$RUNNER_TEMP/wasalx-nightly"
+          python3 -I -B scripts/dev-install/test-container-rollback.py "$work" > "$work/rollback.raw" 2>&1 || {
+            status=$?
+            echo "::error::Container rollback proof failed (exit $status)."
+            exit "$status"
+          }
+          jq -er 'select(.status == "RESTORED" and .candidatePhase == "replacing" and .restoredHealth == "HEALTHY"
+            and (.databases | length) == 3 and all(.databases[]; .baselinePresent and .candidateAbsent)
+            and (.baselineDigests | length) > 0 and .restoredDigests == .baselineDigests)
+            | "Container rollback: RESTORED databases=\(.databases | length) digests=PASS health=\(.restoredHealth)"' \
+            "$work/diagnostics/container-rollback.json" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Tear down the disposable stack and volumes
         if: always()
         timeout-minutes: 4
         run: bash scripts/release/installer-nightly.sh cleanup
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-container-proofs
+          path: |
+            ${{ runner.temp }}/wasalx-nightly/diagnostics/held-services.json
+            ${{ runner.temp }}/wasalx-nightly/diagnostics/container-rollback.json
+          retention-days: 7
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

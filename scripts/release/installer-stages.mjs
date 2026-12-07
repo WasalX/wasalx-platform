@@ -992,8 +992,13 @@ async function main() {
   const imageSource = rehearsalMain ? rehearsalImageSource(project, rehearsalMain, args => run("git", args, process.env)) : undefined;
   assert.ok(!imageSource || (["preflight", "preload-hosted", "admit-hosted", "replace", "smoke"].includes(action)
     && !devPreimagesFile && !captureDevPreimagesFile && (action === "preflight" || hostedImages)), "invalid rehearsal stage");
-  // The disposable GitHub Actions rehearsal uses signed bundles and starts with an empty database.
-  const target = !imageSource && (hostedImages || (action === "preflight" && installTarget === "dev")) ? installTarget : undefined;
+  // The hosted simulator uses signed bundles before its fresh database exists.
+  // DEV guest runs outside this disposable runner still use the DEV migration gate.
+  const hostedSimulator = devSimulator && hostedImages && installTarget === "dev" &&
+    process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted" &&
+    /^127\.0\.0\.1:\d+$/u.test(localRegistry ?? "");
+  assert.ok(!hostedSimulator || hostedTrustedRoot, "hosted simulator requires a separate trusted Sigstore root");
+  const target = !imageSource && !hostedSimulator && (hostedImages || (action === "preflight" && installTarget === "dev")) ? installTarget : undefined;
   let devRecord;
   if (devPreimagesFile) {
     const bytes = await readFile(devPreimagesFile);

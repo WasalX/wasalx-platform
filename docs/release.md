@@ -118,3 +118,15 @@ blocking egress, then requires a TCP rejection when Docker pulls the same
 digest again. The blocked-egress receipt records that rejection. The census
 requires the observed inventory and rerendered hashes to cover the active
 services in the rehearsal's resolved Compose model.
+
+A fresh `wasalx-dev-*` simulator project uses the staged images to check that
+Docker created every configured held service and held-only prerequisite
+without starting it. The receipt records their stopped state, zero PID and
+start timestamp, and the invitation mailer's restart policy and counts.
+
+The container rollback rehearsal prepares two synthetic publications, starts a
+disposable stack with three real PostgreSQL databases, and changes a marker in
+each database before the candidate fails its health check. It records
+`RESTORED` only after the installer rolls back and verifies the previous image
+digests, baseline-only markers and passing health. This is container nightly
+evidence. The per-RC DEV deployment record remains part of release acceptance.
