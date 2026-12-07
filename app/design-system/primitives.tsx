@@ -34,11 +34,18 @@ export function Button({
 
 export type StatusTone = "neutral" | "success" | "warning" | "danger";
 
-export function StatusBadge({ children, tone = "neutral" }: { children: ReactNode; tone?: StatusTone }) {
+export function StatusBadge({
+  children,
+  tone = "neutral",
+}: {
+  children: ReactNode;
+  tone?: StatusTone;
+}) {
   return <span className={`wx-status wx-status-${tone}`}>{children}</span>;
 }
 
-export type OperationalStateKind = "loading" | "empty" | "partial" | "fatal" | "recovery";
+export type OperationalStateKind =
+  "loading" | "empty" | "partial" | "fatal" | "recovery";
 
 const stateIcon: Record<OperationalStateKind, string> = {
   loading: "…",
@@ -64,13 +71,17 @@ export function OperationalState({
   return (
     <section
       aria-busy={kind === "loading" || undefined}
-      aria-live={kind === "fatal" || kind === "partial" ? "assertive" : "polite"}
+      aria-live={
+        kind === "fatal" || kind === "partial" ? "assertive" : "polite"
+      }
       className="wx-state-panel"
       data-kind={kind}
       role={kind === "fatal" ? "alert" : "status"}
     >
       <div className="wx-state-content">
-        <span aria-hidden="true" className="wx-state-icon">{stateIcon[kind]}</span>
+        <span aria-hidden="true" className="wx-state-icon">
+          {stateIcon[kind]}
+        </span>
         <h3>{title}</h3>
         <p>{description}</p>
         {kind === "loading" ? (
@@ -80,7 +91,9 @@ export function OperationalState({
             <span />
           </span>
         ) : null}
-        {actionLabel && onAction ? <Button onClick={onAction}>{actionLabel}</Button> : null}
+        {actionLabel && onAction ? (
+          <Button onClick={onAction}>{actionLabel}</Button>
+        ) : null}
       </div>
     </section>
   );
@@ -98,7 +111,15 @@ function statusToneForRow(state: DataRow["state"]): StatusTone {
   return "danger";
 }
 
-export function DataPanel({ density = "sparse", rows, title }: { density?: "sparse" | "dense"; rows: DataRow[]; title: string }) {
+export function DataPanel({
+  density = "sparse",
+  rows,
+  title,
+}: {
+  density?: "sparse" | "dense";
+  rows: DataRow[];
+  title: string;
+}) {
   return (
     <section className={`wx-data-panel wx-data-panel-${density}`}>
       <header>
@@ -117,9 +138,15 @@ export function DataPanel({ density = "sparse", rows, title }: { density?: "spar
         <tbody>
           {rows.map((row) => (
             <tr key={row.reference}>
-              <td><code>{row.reference}</code></td>
+              <td>
+                <code>{row.reference}</code>
+              </td>
               <td>{row.destination}</td>
-              <td><StatusBadge tone={statusToneForRow(row.state)}>{row.state}</StatusBadge></td>
+              <td>
+                <StatusBadge tone={statusToneForRow(row.state)}>
+                  {row.state}
+                </StatusBadge>
+              </td>
             </tr>
           ))}
         </tbody>

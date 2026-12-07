@@ -38,9 +38,11 @@ export type PlatformOverview = {
     last_error_code?: string;
     version: number | string;
   }>;
-  support_requests: Array<PlatformSupportAccessRequest & {
-    tenant_name: string;
-  }>;
+  support_requests: Array<
+    PlatformSupportAccessRequest & {
+      tenant_name: string;
+    }
+  >;
 };
 
 export type PlatformSupportAccessRequest = {
@@ -61,14 +63,34 @@ export type PlatformSupportAccessRequest = {
 
 export type PlatformSupportOverview = {
   support_access: { id: string; scope: string; access_expires_at: string };
-  tenant: { id: string; name: string; slug: string; state: string; updated_at: string };
+  tenant: {
+    id: string;
+    name: string;
+    slug: string;
+    state: string;
+    updated_at: string;
+  };
   zammad?: { state: string; version?: string; last_healthy_at?: string };
-  provisioning?: { status: string; action: string; current_step?: string; attempts?: number | string; max_attempts?: number | string; updated_at?: string };
+  provisioning?: {
+    status: string;
+    action: string;
+    current_step?: string;
+    attempts?: number | string;
+    max_attempts?: number | string;
+    updated_at?: string;
+  };
   connections: Array<{ state: string; provider: string; engine?: string }>;
   delivery_summary: Record<string, number | string>;
   oldest_actionable_delivery_at?: string;
   inbound_summary: Record<string, number | string>;
-  recent_audit_metadata: Array<{ id: string; actor_type: string; action: string; target_type: string; target_id: string; created_at: string }>;
+  recent_audit_metadata: Array<{
+    id: string;
+    actor_type: string;
+    action: string;
+    target_type: string;
+    target_id: string;
+    created_at: string;
+  }>;
 };
 
 export type TenantOperation = {

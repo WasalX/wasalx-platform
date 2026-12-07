@@ -8,7 +8,11 @@ function ControlExample({ state }: { state: ControlState }) {
     <article className="wx-story-card">
       <small>{state.toUpperCase()}</small>
       <div className="wx-control-preview" data-preview-state={state}>
-        <Button disabled={state === "disabled"} loading={state === "loading"} variant="primary">
+        <Button
+          disabled={state === "disabled"}
+          loading={state === "loading"}
+          variant="primary"
+        >
           {state === "loading" ? "Saving" : "Save rule"}
         </Button>
       </div>
@@ -17,16 +21,27 @@ function ControlExample({ state }: { state: ControlState }) {
 }
 
 function ControlStates() {
-  const states: ControlState[] = ["default", "hover", "focus", "disabled", "loading"];
+  const states: ControlState[] = [
+    "default",
+    "hover",
+    "focus",
+    "disabled",
+    "loading",
+  ];
   return (
     <main className="wx-story-section">
       <header>
         <small>CONTROLS</small>
         <h1>Complete interaction states</h1>
-        <p>Every control ships with visible hover, keyboard focus, disabled, and in-progress behavior.</p>
+        <p>
+          Every control ships with visible hover, keyboard focus, disabled, and
+          in-progress behavior.
+        </p>
       </header>
       <div className="wx-story-grid">
-        {states.map((state) => <ControlExample key={state} state={state} />)}
+        {states.map((state) => (
+          <ControlExample key={state} state={state} />
+        ))}
         <article className="wx-story-card">
           <small>FIELD FOCUS</small>
           <div className="wx-control-preview" data-preview-state="focus">
@@ -60,7 +75,8 @@ const meta = {
   parameters: {
     docs: {
       description: {
-        component: "Token-driven controls with keyboard-visible focus and truthful loading/disabled behavior.",
+        component:
+          "Token-driven controls with keyboard-visible focus and truthful loading/disabled behavior.",
       },
     },
   },
@@ -70,12 +86,30 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
-export const Hover: Story = { decorators: [(Story) => <div data-preview-state="hover"><Story /></div>] };
-export const Focus: Story = { decorators: [(Story) => <div data-preview-state="focus"><Story /></div>] };
+export const Hover: Story = {
+  decorators: [
+    (Story) => (
+      <div data-preview-state="hover">
+        <Story />
+      </div>
+    ),
+  ],
+};
+export const Focus: Story = {
+  decorators: [
+    (Story) => (
+      <div data-preview-state="focus">
+        <Story />
+      </div>
+    ),
+  ],
+};
 export const Disabled: Story = { args: { disabled: true } };
 export const Loading: Story = { args: { children: "Saving", loading: true } };
 export const Primary: Story = { args: { variant: "primary" } };
-export const Danger: Story = { args: { children: "Disconnect", variant: "danger" } };
+export const Danger: Story = {
+  args: { children: "Disconnect", variant: "danger" },
+};
 
 export const ControlStatesLight: Story = {
   globals: { theme: "light" },

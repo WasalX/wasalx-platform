@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
-import { getMessages, type MessageKey } from "../../../lib/i18n/messages/index.ts";
+import {
+  getMessages,
+  type MessageKey,
+} from "../../../lib/i18n/messages/index.ts";
 import { getRequestLocale } from "../../../lib/i18n/request-locale.ts";
 import { createTranslator } from "../../../lib/i18n/translate.ts";
 import { InvitationShell } from "../InvitationShell";
@@ -73,16 +76,41 @@ export default async function InvitationResultPage({
 }: {
   searchParams: Promise<{ state?: string }>;
 }) {
-  const [{ state }, locale] = await Promise.all([searchParams, getRequestLocale()]);
+  const [{ state }, locale] = await Promise.all([
+    searchParams,
+    getRequestLocale(),
+  ]);
   const translate = createTranslator(getMessages(locale));
-  const content = state && Object.hasOwn(messages, state) ? messages[state] : messages.authentication_failed;
+  const content =
+    state && Object.hasOwn(messages, state)
+      ? messages[state]
+      : messages.authentication_failed;
   return (
-    <InvitationShell className={styles.page} locale={locale} header={{ home: translate("marketing.navigation.homeAria"), navigation: translate("marketing.navigation.primary"), product: translate("marketing.navigation.product"), signIn: translate("common.actions.signIn"), language: translate("common.locale.label"), languageError: translate("common.errors.generic") }}>
+    <InvitationShell
+      className={styles.page}
+      locale={locale}
+      header={{
+        home: translate("marketing.navigation.homeAria"),
+        navigation: translate("marketing.navigation.primary"),
+        product: translate("marketing.navigation.product"),
+        signIn: translate("common.actions.signIn"),
+        language: translate("common.locale.label"),
+        languageError: translate("common.errors.generic"),
+      }}
+    >
       <section className={styles.panel}>
-        <div className={styles.icon} data-tone={content.tone} aria-hidden="true"><MarketingIcon name={content.icon}/></div>
+        <div
+          className={styles.icon}
+          data-tone={content.tone}
+          aria-hidden="true"
+        >
+          <MarketingIcon name={content.icon} />
+        </div>
         <h1>{translate(content.title)}</h1>
         <p>{translate(content.detail)}</p>
-        <a className="wx-button wx-button-primary" href={content.href}>{translate(content.action)}</a>
+        <a className="wx-button wx-button-primary" href={content.href}>
+          {translate(content.action)}
+        </a>
         <small>{translate("invitation.result.singleUse")}</small>
       </section>
     </InvitationShell>

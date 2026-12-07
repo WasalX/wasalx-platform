@@ -8,7 +8,16 @@ export const typographyTokens = [
   ["Display 32", "--wx-font-size-7"],
 ] as const;
 
-export const spacingTokens = ["1", "2", "3", "4", "6", "8", "12", "16"] as const;
+export const spacingTokens = [
+  "1",
+  "2",
+  "3",
+  "4",
+  "6",
+  "8",
+  "12",
+  "16",
+] as const;
 
 export const semanticColorTokens = [
   ["Page", "--wx-color-page"],
