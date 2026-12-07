@@ -2,7 +2,8 @@
   min-height: 100%;
   background: var(--wx-color-page);
   color: var(--wx-color-text);
-  font: var(--wx-weight-regular) var(--wx-font-size-3) / var(--wx-line-height-default) var(--wx-font-sans);
+  font: var(--wx-weight-regular) var(--wx-font-size-3) /
+    var(--wx-line-height-default) var(--wx-font-sans);
 }
 
 .wx-button {
@@ -17,7 +18,8 @@
   box-shadow: 0 1px 1px var(--wx-color-control-shadow);
   color: var(--wx-color-text);
   padding: 0 var(--wx-space-3);
-  font: var(--wx-weight-medium) var(--wx-font-size-1) / var(--wx-line-height-default) var(--wx-font-sans);
+  font: var(--wx-weight-medium) var(--wx-font-size-1) /
+    var(--wx-line-height-default) var(--wx-font-sans);
   cursor: pointer;
   transition:
     background var(--wx-duration-default) var(--wx-ease-enter),
@@ -83,7 +85,11 @@
 }
 
 .wx-button-danger {
-  border-color: color-mix(in srgb, var(--wx-color-danger) 52%, var(--wx-color-border));
+  border-color: color-mix(
+    in srgb,
+    var(--wx-color-danger) 52%,
+    var(--wx-color-border)
+  );
   color: var(--wx-color-danger);
 }
 
@@ -114,7 +120,8 @@
   background: var(--wx-color-surface-raised);
   color: var(--wx-color-text-muted);
   padding: var(--wx-space-1) var(--wx-space-2);
-  font: var(--wx-weight-medium) var(--wx-font-size-1) / var(--wx-line-height-compact) var(--wx-font-sans);
+  font: var(--wx-weight-medium) var(--wx-font-size-1) /
+    var(--wx-line-height-compact) var(--wx-font-sans);
   white-space: nowrap;
 }
 
@@ -127,9 +134,17 @@
   content: "";
 }
 
-.wx-status-success { color: var(--wx-color-success); }
-.wx-status-warning { color: var(--wx-color-warning); }
-.wx-status-danger { color: var(--wx-color-danger); }
+.wx-status-success {
+  color: var(--wx-color-success);
+}
+
+.wx-status-warning {
+  color: var(--wx-color-warning);
+}
+
+.wx-status-danger {
+  color: var(--wx-color-danger);
+}
 
 .wx-state-panel {
   display: grid;
@@ -162,9 +177,17 @@
   font: var(--wx-weight-semibold) var(--wx-font-size-2) / 1 var(--wx-font-mono);
 }
 
-.wx-state-panel[data-kind="partial"] .wx-state-icon { color: var(--wx-color-warning); }
-.wx-state-panel[data-kind="fatal"] .wx-state-icon { color: var(--wx-color-danger); }
-.wx-state-panel[data-kind="recovery"] .wx-state-icon { color: var(--wx-color-success); }
+.wx-state-panel[data-kind="partial"] .wx-state-icon {
+  color: var(--wx-color-warning);
+}
+
+.wx-state-panel[data-kind="fatal"] .wx-state-icon {
+  color: var(--wx-color-danger);
+}
+
+.wx-state-panel[data-kind="recovery"] .wx-state-icon {
+  color: var(--wx-color-success);
+}
 
 .wx-state-content h3 {
   margin: 0;
@@ -198,8 +221,13 @@
   animation: wx-skeleton 1.4s ease-in-out infinite;
 }
 
-.wx-skeleton-stack span:nth-child(2) { width: 82%; }
-.wx-skeleton-stack span:nth-child(3) { width: 64%; }
+.wx-skeleton-stack span:nth-child(2) {
+  width: 82%;
+}
+
+.wx-skeleton-stack span:nth-child(3) {
+  width: 64%;
+}
 
 .wx-data-panel {
   overflow: hidden;
@@ -240,10 +268,18 @@
   font-weight: var(--wx-weight-medium);
 }
 
-.wx-data-panel tbody tr:last-child td { border-bottom: 0; }
+.wx-data-panel tbody tr:last-child td {
+  border-bottom: 0;
+}
+
 .wx-data-panel-dense th,
-.wx-data-panel-dense td { padding-block: var(--wx-space-2); }
-.wx-data-panel code { font-family: var(--wx-font-mono); }
+.wx-data-panel-dense td {
+  padding-block: var(--wx-space-2);
+}
+
+.wx-data-panel code {
+  font-family: var(--wx-font-mono);
+}
 
 .wx-visually-hidden {
   position: absolute;
@@ -264,14 +300,30 @@
 }
 
 @media (max-width: 760px) {
-  .wx-card-actions { flex-direction: column; align-items: stretch; }
-  .wx-card-actions > * { inline-size: 100%; }
+  .wx-card-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .wx-card-actions > * {
+    inline-size: 100%;
+  }
 }
 
-@keyframes wx-spin { to { transform: rotate(360deg); } }
-@keyframes wx-skeleton { to { background-position-x: -220%; } }
+@keyframes wx-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes wx-skeleton {
+  to {
+    background-position-x: -220%;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .wx-spinner,
-  .wx-skeleton-stack span { animation: none; }
+  .wx-skeleton-stack span {
+    animation: none;
+  }
 }
