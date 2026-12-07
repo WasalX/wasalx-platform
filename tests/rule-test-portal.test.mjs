@@ -137,8 +137,8 @@ test("rule tester guides operators instead of submitting without active rules", 
   assert.match(portal, /disabled=\{testing \|\| !rows\.length\}/u);
   assert.match(portal, /tenant\.rules\.tester\.noRules/u);
   assert.match(portal, /setCreating\(true\)/u);
-  assert.match(english, /"tenant\.rules\.tester\.noRules": "Create and activate a rule before testing a message\."/u);
-  assert.match(arabic, /"tenant\.rules\.tester\.noRules": "أنشئ قاعدة وفعّلها قبل اختبار الرسالة\."/u);
+  assert.match(english, /"tenant\.rules\.tester\.noRules":\s*"Create and activate a rule before testing a message\."/u);
+  assert.match(arabic, /"tenant\.rules\.tester\.noRules":\s*"أنشئ قاعدة وفعّلها قبل اختبار الرسالة\."/u);
 });
 
 test("rule tester uses correct bilingual zero, one, and many result phrases", async () => {

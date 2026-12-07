@@ -57,12 +57,18 @@ test("Meta drawer refresh clears stale catalog readiness and adopts a newly proc
   assert.equal(invalidations, 4);
 });
 
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+// Prettier may wrap a long entry onto the next line, so allow any whitespace after the colon.
+function dictionaryEntry(key, copy) {
+  return new RegExp(`${escapeRegExp(JSON.stringify(key))}:\\s*${escapeRegExp(JSON.stringify(copy))}`, "u");
+}
+
 function assertLocalizedCopy(source, dictionary, key, copy) {
   assert.ok(source.includes(`"${key}"`), `missing translation key ${key}`);
-  assert.ok(
-    dictionary.includes(`${JSON.stringify(key)}: ${JSON.stringify(copy)}`),
-    `missing English copy for ${key}`,
-  );
+  assert.match(dictionary, dictionaryEntry(key, copy), `missing English copy for ${key}`);
 }
 
 test("portal exposes the complete durable WAHA lifecycle route surface", async () => {
@@ -99,7 +105,7 @@ test("linked groups refresh automatically while Meta also permits explicit first
   assert.match(source, /detail\?\.provider === "META" && !detail\.disclosure_version/u);
   assertLocalizedCopy(source, english, "tenant.connection.lifecycle.action.sync", "Refresh groups");
   assertLocalizedCopy(source, english, "tenant.connection.lifecycle.automaticGroups", "Groups update automatically in the background. Manual refresh appears only after an automatic refresh fails.");
-  assert.ok(arabic.includes('"tenant.connection.lifecycle.action.sync": "مزامنة المجموعات"'));
+  assert.match(arabic, dictionaryEntry("tenant.connection.lifecycle.action.sync", "مزامنة المجموعات"));
 });
 
 test("onboarding exposes no-store QR, pairing, and extension-assisted passkey recovery", async () => {
@@ -144,8 +150,8 @@ test("onboarding exposes no-store QR, pairing, and extension-assisted passkey re
   assert.doesNotMatch(source, /new PublicKeyCredential|AuthenticatorAssertionResponse/);
   assertLocalizedCopy(source, dictionary, "tenant.connection.guidance.connecting.body", "WhatsApp is preparing this connection. WasalX will update this page automatically.");
   assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.refreshForAction", "Waiting for WhatsApp to report the next authorization step. This page updates automatically.");
-  assert.ok(arabic.includes('"tenant.connection.guidance.connecting.body": "يجهّز واتساب هذا الاتصال. سيحدّث WasalX هذه الصفحة تلقائيًا."'));
-  assert.ok(arabic.includes('"tenant.connection.authorization.refreshForAction": "في انتظار واتساب للإبلاغ عن خطوة التفويض التالية. تُحدَّث هذه الصفحة تلقائيًا."'));
+  assert.match(arabic, dictionaryEntry("tenant.connection.guidance.connecting.body", "يجهّز واتساب هذا الاتصال. سيحدّث WasalX هذه الصفحة تلقائيًا."));
+  assert.match(arabic, dictionaryEntry("tenant.connection.authorization.refreshForAction", "في انتظار واتساب للإبلاغ عن خطوة التفويض التالية. تُحدَّث هذه الصفحة تلقائيًا."));
 });
 
 test("connection setup owns keyboard focus, Escape dismissal, and trigger restoration", async () => {

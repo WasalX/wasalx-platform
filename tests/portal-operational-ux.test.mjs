@@ -6,8 +6,11 @@ import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+// Prettier may wrap a long entry onto the next line, so allow any whitespace after the colon.
+const dictionaryEntry = (key, copy) => new RegExp(`${escapeRegExp(JSON.stringify(key))}:\\s*${escapeRegExp(JSON.stringify(copy))}`, "u");
 const assertDictionaryCopy = (dictionary, key, copy) => {
-  assert.ok(dictionary.includes(`"${key}": ${JSON.stringify(copy)}`), `${key} must keep its English copy`);
+  assert.match(dictionary, dictionaryEntry(key, copy), `${key} must keep its English copy`);
 };
 const assertLocalizedCopy = (source, dictionary, key, copy) => {
   assert.ok(source.includes(`t("${key}"`), `${key} must be rendered through t()`);
@@ -1076,8 +1079,8 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
     assert.doesNotMatch(script, /\[role=status\]\[aria-busy=true\]/u, `${simulation} waits for a busy live region`);
     assert.match(script, /\[aria-busy=true\]:has\(> \[role=status\]\)/u, `${simulation} waits for the busy loader`);
   }
-  assert.match(english, /"tenant\.loading\.section": "Loading this section…"/u);
-  assert.match(arabic, /"tenant\.loading\.section": "جارٍ تحميل هذا القسم…"/u);
+  assert.match(english, /"tenant\.loading\.section":\s*"Loading this section…"/u);
+  assert.match(arabic, /"tenant\.loading\.section":\s*"جارٍ تحميل هذا القسم…"/u);
 });
 
 test("decorative arrows follow the reading direction and stay hidden from screen readers", async () => {
