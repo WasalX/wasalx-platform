@@ -16,6 +16,7 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
   stand-in. The SMTP check generates a test CA with OpenSSL. The `dev-install-dryrun` PR job uses the same pinned
   Compose binary for these startup checks and the container installer checks.
 - Run the root suite with `pnpm test`. Unit tests require a Ruby toolchain for the add-on. Database integration uses `pnpm run test:postgres` with disposable PostgreSQL and both admin and application database URLs. `pnpm run test:e2e` runs the application harness tests followed by Playwright Chromium with its fixture services.
+- After building the unit prerequisites, run `node scripts/hosted-ci.mjs unit 1 2` and `node scripts/hosted-ci.mjs unit 2 2` to reproduce the hosted unit shards. Refresh the [timing profile](../scripts/hosted-ci-timings.json) from per-file `UNIT_TIMING` records in successful hosted runs. Measure the first shard's Compose preflight and add-on session check separately because they run before its test workers start. The runner validates the profile on startup and reports invalid fields or file keys. Only files absent from the profile use the default duration.
 - Run `node --test tests/group-designation-cleanup.test.mjs` after installing dependencies to check PostgreSQL fixture cleanup without starting the database. The group designation and workspace receipt fixtures fail on cleanup errors after a successful run and preserve the original test error when both steps fail.
 - The Playwright runner import-closure test requires `node` on your PATH. The corresponding-source pin test requires `/bin/bash` on POSIX systems and Git Bash installed under `ProgramFiles` on Windows.
 - The isolated application E2E fixture server sends `Connection: close` on each HTTP response so Playwright pass-through requests cannot reuse sockets as the server expires them. Team pass-through failures still log the client socket and matching server events.
@@ -26,3 +27,15 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - In browser tests that send consecutive native scroll keys, register the scroll region's `scrollend` listener before the first key and await the event before pressing the next key. The delivery timeline exercises this sequence in English and Arabic at large text sizes.
 - The Zammad mobile compatibility journey waits for the Ticket actions sheet to finish opening before clicking Ticket info. It checks that the sheet closes and the ticket information route commits before opening the WasalX operations tab.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [compatibility workflow](../.github/workflows/zammad-compatibility.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
+
+## Synthetic DEV qualification fixtures
+
+Use the command on the host of an approved synthetic DEV or disposable full Compose stack. Run it after the stack's `zammad-activation` job succeeds. In **WasalX Qualification Workspace**, sign in as the synthetic owner, enable account linking, and finish **WasalX automation access** setup. Choose an active Zammad support team the owner can read and the automation identity can create tickets in. Use that team's numeric ID from the routing catalog.
+
+```sh
+node scripts/dev-install/seed-qualification-fixtures.mjs --synthetic-dev <compose-project> <zammad-group-id>
+```
+
+The command adds two synced group snapshots, routing rules and team bindings, three historical delivery records, and English and Arabic Inbox tickets with native articles. It reuses the same records on subsequent runs. The fixture connection is revoked and the delivery records have terminal or sent states. **WasalX Isolation Workspace** stays available for empty-state checks.
+
+After seeding, verify Inbox and the routing catalog as the linked owner, then check Groups and Deliveries in English and Arabic. Switch to **WasalX Isolation Workspace** to verify the empty groups and deliveries lists. The PostgreSQL CI scenario checks both seed runs and tenant visibility using a simulated native ticket receipt.
