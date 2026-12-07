@@ -188,6 +188,7 @@ A newer run supersedes an older run of the same pull request and workflow. Tier 
 
 - The [application Playwright config](playwright.application.config.ts) selects the journeys that run at 820 px. Mark tablet coverage on each journey with `@tablet`.
 - Add `@tablet-only` alongside `@tablet` for cases scoped to the 820 px viewport.
+- The application config selects the public site in the English and Arabic owner fixture lanes and the Meta transition reviews in the signed-operator lane. Playwright `--list` discovers those cases without fixture files. When running the operator lane, supply the signed storage state and set `WASALX_E2E_REUSE_SERVER=1`. Identity runs require a loopback origin and synthetic credentials, and recovery cases also require the SMTP journal. Execution reports missing prerequisites as errors.
 - The English and Arabic Connections tablet journeys cover forced-colors provider selection and keyboard focus, simulated Meta callback and recovery, and linked-device QR, pairing and typed disconnect. The owner cases run on shard 3 of 3.
 - The Meta cost tablet journeys run in English and Arabic. The tenant fixture covers usage and published statements for administrators and auditors, with access denied for supervisors and agents. The [hosted platform runner](tests/hosted-platform-operator.mjs) verifies tablet reassessment with a signed operator session and simulated cost data.
 

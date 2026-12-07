@@ -3,13 +3,22 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { parsePrivateMail } from '../../scripts/release/simulation-private-mail.mjs';
+import { requireFixtureFile, requireFixtureInput } from './fixture-prerequisites.mjs';
 
 // Run against an isolated Keycloak realm, using synthetic credentials supplied privately.
 const base = process.env.WASALX_AUTH_TEST_ORIGIN;
-if (base && !['127.0.0.1', 'localhost'].includes(new URL(base).hostname)) throw new Error('Use an isolated local identity runtime.');
 const callbackUrl = new URL('http://127.0.0.1:4173/');
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
-test.skip(!base || !process.env.WASALX_AUTH_TEST_FIXTURES, 'An isolated native identity runtime is required.');
+
+test.beforeAll(async () => {
+  const input = requireFixtureInput('WASALX_AUTH_TEST_ORIGIN');
+  const origin = URL.canParse(input) ? new URL(input) : null;
+  if (!origin || origin.origin !== input || !['http:', 'https:'].includes(origin.protocol)
+    || !['127.0.0.1', 'localhost'].includes(origin.hostname)) {
+    throw new Error('Invalid E2E prerequisite: WASALX_AUTH_TEST_ORIGIN must be a loopback HTTP(S) origin.');
+  }
+  await requireFixtureFile('WASALX_AUTH_TEST_FIXTURES');
+});
 
 async function expectPaintedMask(
   button: Locator,
@@ -358,6 +367,7 @@ for (const [locale, width] of [['en', 390], ['ar', 1440], ['ar', 390]] as const)
 }
 
 async function assertRecovery(page: Page, locale: 'en' | 'ar', width: number, fixture: string) {
+  const journal = await requireFixtureFile('WASALX_AUTH_TEST_RECOVERY_MAIL');
   await page.setViewportSize({ width, height: 900 });
   const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
   const actor = fixtures[fixture];
@@ -379,7 +389,7 @@ async function assertRecovery(page: Page, locale: 'en' | 'ar', width: number, fi
   if (locale === 'en') await expect(page.getByText('If this account is eligible for recovery and delivery succeeds, reset instructions will arrive shortly.', { exact: true })).toBeVisible();
   else await expect(page.getByText('إذا كان الحساب مؤهلاً للاستعادة ونجح الإرسال، فستصل تعليمات إعادة التعيين قريباً.', { exact: true })).toBeVisible();
 
-  const mail = await readFile(process.env.WASALX_AUTH_TEST_RECOVERY_MAIL!, 'utf8');
+  const mail = await readFile(journal, 'utf8');
   const accepted = mail.trim().split('\n').map(line => JSON.parse(line)).filter(row => row.type === 'accepted' && row.recipients.includes(recipient));
   expect(accepted.map(row => row.recipients)).toEqual([[recipient]]);
   const raw: string = Buffer.from(accepted[0].bytesBase64, 'base64').toString('utf8');
@@ -461,6 +471,7 @@ test.describe('native recovery and MFA locale parity', () => {
   };
 
   test('Arabic password reset delivers one link and accepts the new password', async ({ page }) => {
+    const journal = await requireFixtureFile('WASALX_AUTH_TEST_RECOVERY_MAIL');
     const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
     const actor = fixtures['recovery-ar'];
     const recipient = actor.username + '@example.test';
@@ -471,7 +482,7 @@ test.describe('native recovery and MFA locale parity', () => {
     await page.locator('#kc-reset-password-form #kc-form-buttons').click();
     await expect(page.getByText('إذا كان الحساب مؤهلاً للاستعادة ونجح الإرسال، فستصل تعليمات إعادة التعيين قريباً.', { exact: true })).toBeVisible();
 
-    const mail = await readFile(process.env.WASALX_AUTH_TEST_RECOVERY_MAIL!, 'utf8');
+    const mail = await readFile(journal, 'utf8');
     const accepted = mail.trim().split('\n').map(line => JSON.parse(line))
       .filter(row => row.type === 'accepted' && row.recipients.includes(recipient));
     expect(accepted.map(row => row.recipients)).toEqual([[recipient]]);

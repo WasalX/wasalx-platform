@@ -16,25 +16,17 @@ import { createTranslator } from "../../lib/i18n/translate";
 import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast, tokenColor } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
+import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
 const t = createTranslator(getMessages(locale));
 const platformUrl = process.env.WASALX_E2E_PLATFORM_URL;
-const state = process.env.WASALX_E2E_PLATFORM_STORAGE_STATE;
 const tenantName = process.env.WASALX_E2E_PLATFORM_TENANT_NAME;
 const worker = process.env.WASALX_E2E_PLATFORM_WORKER_KEY ?? "";
-const ready = Boolean(
-  platformUrl &&
-  state &&
-  tenantName &&
-  worker &&
-  process.env.WASALX_E2E_REUSE_SERVER === "1",
-);
 const api = "/api/platform-console";
 const createdAt = "2026-11-28T12:00:00.000Z";
 
-test.use({ storageState: state ?? { cookies: [], origins: [] } });
-test.skip(!ready, "Requires the hosted signed-in platform fixture");
+test.beforeAll(() => requireSignedOperatorFixture({ tenantName: true, worker: true }));
 
 test.beforeEach(async ({ page }) => {
   await page.context().addCookies([

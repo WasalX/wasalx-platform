@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -95,6 +95,101 @@ test("fixture locale and role combinations have separate registry, log and artif
   const report = JSON.parse(await readFile(reportPath, "utf8"));
   assert.deepEqual(report.errors, []);
   assert(report.suites.some(suite => suite.file === "public-site.spec.ts" && suite.specs.length > 0));
+});
+
+test("fixture setup fails during execution while Playwright can list cases without fixtures", async (t) => {
+  const operatorSpecs = [
+    ["meta-cost-operator", "tablet-820"],
+    ["meta-transition-operator", "tablet-820"],
+    ["platform-operations", "tablet-820"],
+    ["platform-worker-conflict", "desktop"],
+  ];
+  for (const name of ["keycloak-signin", "public-site", ...operatorSpecs.map(([name]) => name)]) {
+    const file = `tests/e2e/${name}.spec.ts`;
+    assert.doesNotMatch(await read(file), /\btest\s*\.\s*skip\s*\(/u, file);
+  }
+
+  const cwd = await mkdtemp(join(tmpdir(), "playwright-prerequisites-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
+  const runPlaywright = (suite, args, env) => boundedCommand(process.execPath, [
+    cli, "test", "--config", fileURLToPath(new URL(`../playwright.${suite}.config.ts`, import.meta.url)),
+    "--reporter=json", ...args,
+  ], { cwd, env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: undefined, PLAYWRIGHT_JSON_OUTPUT_FILE: undefined, ...env } });
+
+  const identityEnv = { WASALX_AUTH_TEST_ORIGIN: "", WASALX_AUTH_TEST_FIXTURES: "" };
+  const discovery = await runPlaywright("identity", ["--list"], identityEnv);
+  assert.equal(discovery.code, 0, discovery.output);
+  const { errors, suites } = JSON.parse(discovery.stdout);
+  assert.deepEqual(errors, []);
+  assert(suites.some(suite => suite.file === "keycloak-signin.spec.ts" && suite.specs.length > 0));
+
+  const assertSetupFailure = async (suite, args, env, diagnostic) => {
+    const result = await runPlaywright(suite, args, env);
+    assert.equal(result.code, 1, result.output);
+    const { stats } = JSON.parse(result.stdout);
+    assert.equal(stats.unexpected, 1, result.output);
+    assert.equal(stats.skipped, 0, result.output);
+    assert(result.stdout.includes(diagnostic), result.output);
+  };
+  const identityCase = ["--grep", "native sign-in remains usable without appearance JavaScript"];
+  await assertSetupFailure("identity", identityCase, identityEnv,
+    "Missing E2E prerequisite: WASALX_AUTH_TEST_ORIGIN.");
+  await assertSetupFailure("identity", identityCase,
+    { ...identityEnv, WASALX_AUTH_TEST_ORIGIN: "http://127.0.0.1:5191" },
+    "Missing E2E prerequisite: WASALX_AUTH_TEST_FIXTURES.");
+
+  const operatorEnv = {
+    WASALX_E2E_LOCALE: "en",
+    WASALX_E2E_ROLE: "tenant_owner",
+    WASALX_E2E_PLATFORM_URL: "http://127.0.0.1:5191/platform",
+    WASALX_E2E_PLATFORM_STORAGE_STATE: "",
+    WASALX_E2E_REUSE_SERVER: "1",
+  };
+  for (const [name, project] of operatorSpecs) {
+    await assertSetupFailure("application", ["--project", project, `${name}.spec.ts`], operatorEnv,
+      "Missing E2E prerequisite: WASALX_E2E_PLATFORM_STORAGE_STATE.");
+  }
+  await assertSetupFailure("application", ["--project", "desktop", "platform-worker-conflict.spec.ts"],
+    { ...operatorEnv, WASALX_E2E_PLATFORM_STORAGE_STATE: join(cwd, "missing-state.json") },
+    "Invalid E2E prerequisite: WASALX_E2E_PLATFORM_STORAGE_STATE must be a readable file.");
+  const storageState = join(cwd, "state.json");
+  await writeFile(storageState, JSON.stringify({ cookies: [], origins: [] }));
+  const seededEnv = { ...operatorEnv, WASALX_E2E_PLATFORM_STORAGE_STATE: storageState,
+    WASALX_E2E_PLATFORM_TENANT_NAME: "", WASALX_E2E_PLATFORM_WORKER_KEY: "" };
+  await assertSetupFailure("application", ["--project", "tablet-820", "platform-operations.spec.ts"],
+    seededEnv, "Missing E2E prerequisite: WASALX_E2E_PLATFORM_TENANT_NAME.");
+  await assertSetupFailure("application", ["--project", "desktop", "platform-worker-conflict.spec.ts"],
+    seededEnv, "Missing E2E prerequisite: WASALX_E2E_PLATFORM_WORKER_KEY.");
+});
+
+test("application runner forwards explicit server reuse only in operator mode", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "application-runner-environment-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const cli = join(cwd, "node_modules", "@playwright", "test");
+  await mkdir(cli, { recursive: true });
+  await writeFile(join(cli, "cli.js"), "process.stdout.write(process.env.WASALX_E2E_REUSE_SERVER + '\\n');\n");
+  const runner = fileURLToPath(new URL("../scripts/run-application-e2e.mjs", import.meta.url));
+  const operatorUrl = "http://127.0.0.1:5191/platform";
+  for (const [url, reuse, expected] of [[operatorUrl, "1", "1"], [operatorUrl, "0", "0"],
+    [operatorUrl, undefined, "0"], ["", "1", "0"]]) {
+    const result = await boundedCommand(process.execPath, [runner], {
+      cwd,
+      env: {
+        ...process.env,
+        WASALX_E2E_BROWSER_PATH: process.execPath,
+        WASALX_E2E_LOCALES: "en",
+        WASALX_E2E_ROLES: "tenant_owner",
+        WASALX_E2E_PORT: "5191",
+        WASALX_E2E_SHARD: undefined,
+        WASALX_E2E_SKIP_BUILD: "1",
+        WASALX_E2E_PLATFORM_URL: url,
+        WASALX_E2E_REUSE_SERVER: reuse,
+      },
+    });
+    assert.equal(result.code, 0, result.output);
+    assert.equal(result.stdout.trim().split(/\r?\n/u).at(-1), expected);
+  }
 });
 
 test("Fixture responses prevent socket reuse and Team pass-through still logs failures", async (t) => {
