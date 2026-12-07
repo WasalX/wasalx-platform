@@ -133,9 +133,10 @@ export function TeamAccess({ role, currentUserId, canManage, mutationHeaders, su
     finally { setBusyId(null); }
   };
   const closeResendConfirmation = () => { setResendConfirmation(null); setResendText(""); window.requestAnimationFrame(() => resendTrigger.current?.focus()); };
+  const hasData = Boolean(data);
   useLayoutEffect(() => {
-    if (data) tabsRef.current?.querySelector<HTMLElement>(`#team-tab-${activeTab}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeTab, data]);
+    if (hasData) tabsRef.current?.querySelector<HTMLElement>(`#team-tab-${activeTab}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeTab, hasData]);
   const activeMembers = useMemo(() => (data ? data.members.filter((member) => member.state === "ACTIVE") : []), [data]);
   const active = activeMembers.length;
   const pending = data ? data.invitations.filter((invitation) => invitation.state === "PENDING").length : 0;

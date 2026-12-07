@@ -52,6 +52,11 @@
   color: var(--danger);
 }
 
+.team-tabs button .team-tab-badge span {
+  margin-inline-start: 0;
+  color: inherit;
+}
+
 .team-search-meta {
   display: inline-flex;
   align-items: center;

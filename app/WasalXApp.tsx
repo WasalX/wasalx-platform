@@ -965,8 +965,8 @@ function TenantWasalXApp({
     return result as T;
   }, [mutationHeaders, t]);
   const [supportTeamCount, setSupportTeamCount] = useState<{ scope: string; count: number } | null>(null);
-  const reportSupportTeamCount = useCallback((count: number) => {
-    setSupportTeamCount({ scope: inboxScope, count });
+  const reportSupportTeamCount = useCallback((count: number | null) => {
+    setSupportTeamCount(count === null ? null : { scope: inboxScope, count });
   }, [inboxScope]);
   // Unsaved settings drafts mark themselves data-unsaved; warn before a reload, tab close or language switch discards them.
   // Capture runs before the screens' own guards, so a confirmed sign-out stops them and asks only once.

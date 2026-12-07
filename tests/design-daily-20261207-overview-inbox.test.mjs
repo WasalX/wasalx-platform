@@ -816,6 +816,57 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   );
 });
 
+test("Team tab badge resets nested span cascade for tone and forced-colors parity (#1380)", async () => {
+  const teamCss = await read("app/TeamAccess.css");
+
+  // Nested spans inside .team-tab-badge (such as the ! glyph) reset globals.css .tabs button span margin and inherit badge tone + forced-colors text.
+  assert.match(
+    teamCss,
+    /\.team-tabs button \.team-tab-badge span \{\s*margin-inline-start: 0;\s*color: inherit;\s*\}/u,
+  );
+  const dangerBadgeIndex = teamCss.indexOf(
+    ".team-tabs button .team-tab-badge-danger",
+  );
+  const nestedSpanIndex = teamCss.indexOf(
+    ".team-tabs button .team-tab-badge span",
+  );
+  assert.ok(
+    dangerBadgeIndex > 0 && nestedSpanIndex > dangerBadgeIndex,
+    "Nested badge span rule follows badge variant rules in non-descending specificity order",
+  );
+});
+
+test("Team active-tab scrollIntoView depends on boolean hasData, not data identity (#1380)", async () => {
+  const team = await read("app/TeamAccess.tsx");
+
+  assert.match(team, /const hasData = Boolean\(data\);/u);
+  assert.match(
+    team,
+    /useLayoutEffect\(\(\) => \{\s*if \(hasData\) tabsRef\.current\?\.querySelector<HTMLElement>\(`#team-tab-\$\{activeTab\}`\)\?\.scrollIntoView\(\{ block: "nearest", inline: "nearest" \}\);\s*\}, \[activeTab, hasData\]\);/u,
+  );
+  assert.doesNotMatch(team, /scrollIntoView[\s\S]{0,80}\[activeTab,\s*data\]/u);
+});
+
+test("SupportTeams clears cached tab count badge on 401/403 denial (#1380)", async () => {
+  const [app, supportTeams] = await Promise.all([
+    read("app/WasalXApp.tsx"),
+    read("app/SupportTeams.tsx"),
+  ]);
+
+  assert.match(
+    supportTeams,
+    /onCountChange\?: \(count: number \| null\) => void/u,
+  );
+  assert.match(
+    supportTeams,
+    /useEffect\(\(\) => \{\s*if \(denied\) onCountChange\?\.\(null\);\s*else if \(teams !== null\) onCountChange\?\.\(teams\.length\);\s*\}, \[denied, onCountChange, teams\]\);/u,
+  );
+  assert.match(
+    app,
+    /const reportSupportTeamCount = useCallback\(\(count: number \| null\) => \{\s*setSupportTeamCount\(count === null \? null : \{ scope: inboxScope, count \}\);\s*\}, \[inboxScope\]\);/u,
+  );
+});
+
 test("Team copy avoids control API leaks and matches E.164 validation (#1377)", async () => {
   const team = await read("app/TeamAccess.tsx");
 

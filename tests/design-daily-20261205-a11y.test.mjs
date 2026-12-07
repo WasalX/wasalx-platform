@@ -129,13 +129,18 @@ test("TeamAccess organizes summary, URL-synced tabs, and lazy panels without lay
   const summaryIndex = team.indexOf('<section className="team-summary"');
   const tabsIndex = team.indexOf('className="tabs team-tabs"');
   const invitationsIndex = team.indexOf('t("tenant.team.invitations.title")');
-  const supportTeamsIndex = team.indexOf("supportTeams");
+  const supportTeamsIndex = team.indexOf("supportTeams", invitationsIndex);
   const workspaceIndex = team.indexOf("<Suspense fallback={<SectionLoading />}><WorkspaceAccess");
   assert.ok(summaryIndex > 0 && tabsIndex > summaryIndex, "TeamAccess renders summary before the tabs bar");
   assert.ok(invitationsIndex > tabsIndex, "Members & invitations panel renders inside the tabbed workspace");
+  assert.match(
+    team,
+    /activeTab === "teams" && hasSupportTeams \?\s*\(\s*supportTeams\s*\)/u,
+    "TeamAccess renders supportTeams inside the teams tabpanel branch",
+  );
   assert.ok(
-    supportTeamsIndex > 0 && workspaceIndex > invitationsIndex,
-    "SupportTeams and WorkspaceAccess render inside their dedicated lazy tabpanels",
+    supportTeamsIndex > invitationsIndex && workspaceIndex > supportTeamsIndex,
+    "SupportTeams and WorkspaceAccess render inside their dedicated lazy tabpanels after Invitations",
   );
   assert.match(
     workspaceAccess,
