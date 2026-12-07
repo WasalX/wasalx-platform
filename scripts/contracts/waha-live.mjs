@@ -12,9 +12,14 @@ import {
 
 const ENGINES = new Set(["GOWS", "NOWEB"]);
 const MESSAGE_PAGE_LIMIT = 100;
-const CONTRACT_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const CONTRACT_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
-export async function runWahaContract({ env = process.env, fetchImpl = fetch, restartSnapshot } = {}) {
+export async function runWahaContract({
+  env = process.env,
+  fetchImpl = fetch,
+  restartSnapshot,
+} = {}) {
   const baseUrl = liveBaseUrl(
     required(env, "WAHA_BASE_URL"),
     "WAHA_BASE_URL",
@@ -25,28 +30,45 @@ export async function runWahaContract({ env = process.env, fetchImpl = fetch, re
   const expectedEngine = required(env, "WAHA_ENGINE").toUpperCase();
   assert.ok(ENGINES.has(expectedEngine), "WAHA_ENGINE must be GOWS or NOWEB");
   const request = (path, init = {}) =>
-    boundedJsonRequest(fetchImpl, new URL(path, baseUrl), {
-      ...init,
-      headers: {
-        "x-api-key": apiKey,
-        accept: "application/json",
-        ...(init.body === undefined ? {} : { "content-type": "application/json" }),
-        ...init.headers,
+    boundedJsonRequest(
+      fetchImpl,
+      new URL(path, baseUrl),
+      {
+        ...init,
+        headers: {
+          "x-api-key": apiKey,
+          accept: "application/json",
+          ...(init.body === undefined
+            ? {}
+            : { "content-type": "application/json" }),
+          ...init.headers,
+        },
       },
-    }, { label: "WAHA" });
+      { label: "WAHA" },
+    );
 
   let state = await request(`/api/sessions/${encodeURIComponent(session)}`);
   assert.equal(record(state).status, "WORKING", "WAHA session must be WORKING");
   const observedEngine = sessionEngine(state);
-  assert.equal(observedEngine, expectedEngine, "The live WAHA engine does not match WAHA_ENGINE");
-  let identity = await request(`/api/sessions/${encodeURIComponent(session)}/me`);
+  assert.equal(
+    observedEngine,
+    expectedEngine,
+    "The live WAHA engine does not match WAHA_ENGINE",
+  );
+  let identity = await request(
+    `/api/sessions/${encodeURIComponent(session)}/me`,
+  );
   const identityId = identityIdentifier(identity);
   assert.ok(identityId, "Connected identity is missing");
 
   let groups = await discoverGroups(request, session);
   assert.ok(groups.length > 0, "No WhatsApp groups were discovered");
   const groupId = env.WAHA_CONTRACT_GROUP_ID;
-  if (groupId) assert.ok(groups.some((group) => groupIdentifier(group) === groupId), "Configured contract group was not discovered");
+  if (groupId)
+    assert.ok(
+      groups.some((group) => groupIdentifier(group) === groupId),
+      "Configured contract group was not discovered",
+    );
 
   let messageEvidence = {
     recent: 0,
@@ -66,17 +88,32 @@ export async function runWahaContract({ env = process.env, fetchImpl = fetch, re
       media_metadata: messages.some(hasMediaMetadata),
     };
     if (explicitBoolean(env, "WAHA_CONTRACT_REQUIRE_MESSAGE_METADATA")) {
-      assert.ok(messages.length > 0, "The contract group has no recent messages");
-      assert.ok(messageEvidence.participant_metadata, "Participant metadata was not observed");
-      assert.ok(messageEvidence.reply_metadata, "Quoted-message metadata was not observed");
-      assert.ok(messageEvidence.media_metadata, "Media metadata was not observed");
+      assert.ok(
+        messages.length > 0,
+        "The contract group has no recent messages",
+      );
+      assert.ok(
+        messageEvidence.participant_metadata,
+        "Participant metadata was not observed",
+      );
+      assert.ok(
+        messageEvidence.reply_metadata,
+        "Quoted-message metadata was not observed",
+      );
+      assert.ok(
+        messageEvidence.media_metadata,
+        "Media metadata was not observed",
+      );
     }
   }
 
   let sentMessageDigest = null;
   let sentMessageId = null;
   if (explicitBoolean(env, "WAHA_CONTRACT_ALLOW_SEND")) {
-    assert.ok(groupId, "WAHA_CONTRACT_GROUP_ID is required for send validation");
+    assert.ok(
+      groupId,
+      "WAHA_CONTRACT_GROUP_ID is required for send validation",
+    );
     const marker = `WasalX contract ${new Date().toISOString()} ${crypto.randomUUID()}`;
     const sent = await request("/api/sendText", {
       method: "POST",
@@ -97,8 +134,14 @@ export async function runWahaContract({ env = process.env, fetchImpl = fetch, re
 
   let editDelete = "not-requested";
   if (explicitBoolean(env, "WAHA_CONTRACT_ALLOW_EDIT_DELETE")) {
-    assert.ok(groupId, "WAHA_CONTRACT_GROUP_ID is required for edit/delete validation");
-    assert.ok(sentMessageId, "WAHA_CONTRACT_ALLOW_SEND=true is required for edit/delete validation");
+    assert.ok(
+      groupId,
+      "WAHA_CONTRACT_GROUP_ID is required for edit/delete validation",
+    );
+    assert.ok(
+      sentMessageId,
+      "WAHA_CONTRACT_ALLOW_SEND=true is required for edit/delete validation",
+    );
     const editedMarker = `WasalX edited contract ${new Date().toISOString()} ${crypto.randomUUID()}`;
     const messagePath = `/api/${encodeURIComponent(session)}/chats/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(sentMessageId)}`;
     const edited = await request(messagePath, {
@@ -119,7 +162,10 @@ export async function runWahaContract({ env = process.env, fetchImpl = fetch, re
   let mediaSend = "not-requested";
   let sentMediaDigest = null;
   if (explicitBoolean(env, "WAHA_CONTRACT_ALLOW_MEDIA_SEND")) {
-    assert.ok(groupId, "WAHA_CONTRACT_GROUP_ID is required for media validation");
+    assert.ok(
+      groupId,
+      "WAHA_CONTRACT_GROUP_ID is required for media validation",
+    );
     const sent = await request("/api/sendImage", {
       method: "POST",
       body: JSON.stringify({
@@ -134,11 +180,17 @@ export async function runWahaContract({ env = process.env, fetchImpl = fetch, re
       }),
     });
     const mediaMessageId = messageIdentifier(sent);
-    assert.ok(mediaMessageId, "WAHA media response did not contain a message ID");
+    assert.ok(
+      mediaMessageId,
+      "WAHA media response did not contain a message ID",
+    );
     const observed = await request(
       `/api/${encodeURIComponent(session)}/chats/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(mediaMessageId)}?downloadMedia=false`,
     );
-    assert.ok(hasMediaMetadata(observed), "WAHA media message was not readable with media metadata");
+    assert.ok(
+      hasMediaMetadata(observed),
+      "WAHA media message was not readable with media metadata",
+    );
     mediaSend = "passed";
     sentMediaDigest = opaqueDigest(mediaMessageId);
   }
@@ -147,14 +199,30 @@ export async function runWahaContract({ env = process.env, fetchImpl = fetch, re
   let sessionRestartProviderSeconds = null;
   if (explicitBoolean(env, "WAHA_CONTRACT_ALLOW_SESSION_RESTART")) {
     const restartStartedAt = performance.now();
-    await request(`/api/sessions/${encodeURIComponent(session)}/restart`, { method: "POST" });
+    await request(`/api/sessions/${encodeURIComponent(session)}/restart`, {
+      method: "POST",
+    });
     state = await waitForWorking(request, session);
-    sessionRestartProviderSeconds = Number(((performance.now() - restartStartedAt) / 1_000).toFixed(3));
-    assert.equal(sessionEngine(state), expectedEngine, "WAHA engine changed after session restart");
+    sessionRestartProviderSeconds = Number(
+      ((performance.now() - restartStartedAt) / 1_000).toFixed(3),
+    );
+    assert.equal(
+      sessionEngine(state),
+      expectedEngine,
+      "WAHA engine changed after session restart",
+    );
     identity = await request(`/api/sessions/${encodeURIComponent(session)}/me`);
-    assert.equal(identityIdentifier(identity), identityId, "Connected identity changed after session restart");
+    assert.equal(
+      identityIdentifier(identity),
+      identityId,
+      "Connected identity changed after session restart",
+    );
     groups = await discoverGroups(request, session);
-    if (groupId) assert.ok(groups.some((group) => groupIdentifier(group) === groupId), "Contract group disappeared after session restart");
+    if (groupId)
+      assert.ok(
+        groups.some((group) => groupIdentifier(group) === groupId),
+        "Contract group disappeared after session restart",
+      );
     sessionRestart = "passed";
   }
 
@@ -166,7 +234,8 @@ export async function runWahaContract({ env = process.env, fetchImpl = fetch, re
     selected_group_sha256: groupId ? opaqueDigest(groupId) : null,
     observed_at: new Date().toISOString(),
   };
-  const priorSnapshot = restartSnapshot ??
+  const priorSnapshot =
+    restartSnapshot ??
     (env.WAHA_CONTRACT_RESTART_SNAPSHOT
       ? await readBoundedJsonFile(env.WAHA_CONTRACT_RESTART_SNAPSHOT)
       : undefined);
@@ -198,12 +267,16 @@ export async function runWahaContract({ env = process.env, fetchImpl = fetch, re
 async function discoverGroups(request, session) {
   const groups = [];
   for (let offset = 0; offset < 10_000; offset += 100) {
-    const raw = await request(`/api/${encodeURIComponent(session)}/groups?limit=100&offset=${offset}`);
+    const raw = await request(
+      `/api/${encodeURIComponent(session)}/groups?limit=100&offset=${offset}`,
+    );
     const page = arrayPage(raw, "WAHA groups");
     groups.push(...page);
     if (page.length < 100) return groups;
   }
-  throw new Error("WAHA group discovery exceeded the 10,000-group contract bound");
+  throw new Error(
+    "WAHA group discovery exceeded the 10,000-group contract bound",
+  );
 }
 
 async function waitForWorking(request, session) {
@@ -212,7 +285,8 @@ async function waitForWorking(request, session) {
     const state = await request(`/api/sessions/${encodeURIComponent(session)}`);
     const status = record(state).status;
     if (status === "WORKING") return state;
-    if (status === "FAILED") throw new Error("WAHA session entered FAILED during restart");
+    if (status === "FAILED")
+      throw new Error("WAHA session entered FAILED during restart");
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
   throw new Error("WAHA session did not return to WORKING within 60 seconds");
@@ -222,15 +296,27 @@ async function waitForMessageBody(request, messagePath, expectedBody) {
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
     const value = record(await request(`${messagePath}?downloadMedia=false`));
-    if (value.body === expectedBody || value.text === expectedBody || value.caption === expectedBody) return;
+    if (
+      value.body === expectedBody ||
+      value.text === expectedBody ||
+      value.caption === expectedBody
+    )
+      return;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  throw new Error("WAHA edited message was not readable with the expected body within 20 seconds");
+  throw new Error(
+    "WAHA edited message was not readable with the expected body within 20 seconds",
+  );
 }
 
 function hasEditedProtocolText(value, expectedBody) {
   const source = record(value);
-  if (source.body === expectedBody || source.text === expectedBody || source.caption === expectedBody) return true;
+  if (
+    source.body === expectedBody ||
+    source.text === expectedBody ||
+    source.caption === expectedBody
+  )
+    return true;
   const data = record(source._data);
   for (const container of [record(data.Message), record(data.RawMessage)]) {
     const edited = record(record(container.protocolMessage).editedMessage);
@@ -280,18 +366,31 @@ function messageIdentifier(value) {
 
 function hasParticipant(value) {
   const source = record(value);
-  return [source.participant, source.author, record(source.key).participant]
-    .some((candidate) => typeof candidate === "string" && candidate.length > 0);
+  return [
+    source.participant,
+    source.author,
+    record(source.key).participant,
+  ].some((candidate) => typeof candidate === "string" && candidate.length > 0);
 }
 
 function hasReply(value) {
   const source = record(value);
-  return Boolean(source.replyTo ?? source.reply_to ?? record(source._data).quotedMsg ?? record(source.context).id);
+  return Boolean(
+    source.replyTo ??
+    source.reply_to ??
+    record(source._data).quotedMsg ??
+    record(source.context).id,
+  );
 }
 
 function hasMediaMetadata(value) {
   const source = record(value);
-  return source.hasMedia === true || Boolean(source.media ?? source.mimetype ?? source.mimeType ?? source.mediaUrl);
+  return (
+    source.hasMedia === true ||
+    Boolean(
+      source.media ?? source.mimetype ?? source.mimeType ?? source.mediaUrl,
+    )
+  );
 }
 
 function arrayPage(value, label) {
@@ -303,15 +402,37 @@ function arrayPage(value, label) {
 
 function assertRestartSnapshot(prior, current) {
   const source = record(prior);
-  assert.equal(source.schema, current.schema, "Restart snapshot schema is invalid");
-  assert.equal(source.engine, current.engine, "WAHA engine changed across worker restart");
-  assert.equal(source.session_identity_sha256, current.session_identity_sha256, "Connected identity changed across worker restart");
-  assert.equal(source.session_name_sha256, current.session_name_sha256, "Session changed across worker restart");
-  assert.equal(source.selected_group_sha256 ?? null, current.selected_group_sha256, "Selected group changed across worker restart");
+  assert.equal(
+    source.schema,
+    current.schema,
+    "Restart snapshot schema is invalid",
+  );
+  assert.equal(
+    source.engine,
+    current.engine,
+    "WAHA engine changed across worker restart",
+  );
+  assert.equal(
+    source.session_identity_sha256,
+    current.session_identity_sha256,
+    "Connected identity changed across worker restart",
+  );
+  assert.equal(
+    source.session_name_sha256,
+    current.session_name_sha256,
+    "Session changed across worker restart",
+  );
+  assert.equal(
+    source.selected_group_sha256 ?? null,
+    current.selected_group_sha256,
+    "Selected group changed across worker restart",
+  );
 }
 
 function record(value) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value
+    : {};
 }
 
 if (isMain(import.meta.url)) {
