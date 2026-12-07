@@ -2,7 +2,12 @@
 
 ## Unattended dev deploys
 
-The scheduled agent checks the latest successful `main` push of `ci.yml`.
+The scheduled agent selects the [Tier 3 last known good revision on `main`](../../DELIVERY.md#cicd-tiers).
+The exact candidate commit needs both a successful main push publication and
+passing `ci-gate` and `code-scanning-gate` jobs in the same scheduled or full
+manual Tier 3 run attempt. DEV keeps the last healthy build when no newer
+candidate qualifies.
+
 It checks the publication job and binds the downloaded digest manifest to the
 artifact checksum, exact run attempt, commit and tree. It verifies the same
 per-digest provenance policy used for release promotion, then passes the

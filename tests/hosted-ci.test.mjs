@@ -3271,7 +3271,11 @@ test("code-scanning admission runs only after Tier 3 CodeQL and before RC promot
   const [checkout, scan] = job.steps;
   assert.deepEqual(checkout.with, { "persist-credentials": false });
   assert.equal(scan.env.GH_TOKEN, "${{ github.token }}");
-  assert.equal(scan.run.trim(), "source scripts/release/image-manifest.sh\nrequire_clean_code_scanning");
+  assert.deepEqual(scan.run.trim().split("\n"), [
+    "source scripts/release/image-manifest.sh",
+    "require_clean_code_scanning",
+    "require_addon_tier3_lkgr",
+  ]);
 
   const { jobs: release } = parse(await read(".github/workflows/release.yml"));
   assert.equal(release.stg.permissions["security-events"], "read");

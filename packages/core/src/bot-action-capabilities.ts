@@ -1,8 +1,7 @@
 export type BotActionInvocationSurface = "DIRECT_FLOW" | "GROUP_COMMAND";
 
 export type BotActionRetrySemantics =
-  | "REPLAY_SAFE"
-  | "OUTCOME_UNKNOWN_ON_AMBIGUOUS_FAILURE";
+  "REPLAY_SAFE" | "OUTCOME_UNKNOWN_ON_AMBIGUOUS_FAILURE";
 
 export type BotActionCapabilities = {
   invocation_surfaces: BotActionInvocationSurface[];
@@ -69,15 +68,22 @@ function isSupportedDeclarativeAction(action: BotActionCapabilityInput) {
   }
 
   if (action.kind === "HTTP_JSON") return true;
-  return action.kind === "NOTION_CREATE_PAGE" &&
+  return (
+    action.kind === "NOTION_CREATE_PAGE" &&
     action.httpMethod === "POST" &&
     action.authScheme === "BEARER" &&
     endpoint.origin === "https://api.notion.com" &&
-    endpoint.pathname === "/v1/pages";
+    endpoint.pathname === "/v1/pages"
+  );
 }
 
-function hasValidCredentialBinding(authScheme: unknown, secretReference: unknown) {
+function hasValidCredentialBinding(
+  authScheme: unknown,
+  secretReference: unknown,
+) {
   if (authScheme === "NONE") return secretReference == null;
-  return typeof secretReference === "string" &&
-    /^secret:\/\/[A-Za-z0-9][A-Za-z0-9._~:/-]*$/u.test(secretReference);
+  return (
+    typeof secretReference === "string" &&
+    /^secret:\/\/[A-Za-z0-9][A-Za-z0-9._~:/-]*$/u.test(secretReference)
+  );
 }
