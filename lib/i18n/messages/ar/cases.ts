@@ -13,10 +13,12 @@ export const arabicCaseMessages = {
   "cases.summary.history": "الروابط السابقة",
   "cases.summary.historyHelp": "تبقى الروابط المنتهية متاحة في السجل",
   "cases.title": "حالات الدعم المرتبطة",
-  "cases.description": "اعرف مراجع المجموعات المرتبطة بحالات الدعم. لا يظهر محتوى الرسائل.",
+  "cases.description":
+    "اعرف مراجع المجموعات المرتبطة بحالات الدعم. لا يظهر محتوى الرسائل.",
   "cases.refresh": "تحديث",
   "cases.target.showing": "عرض الرابط الخاص بحالة الدعم {ticket}.",
-  "cases.target.missing": "لم يُعثر على رابط لحالة الدعم {ticket} في مساحة العمل هذه.",
+  "cases.target.missing":
+    "لم يُعثر على رابط لحالة الدعم {ticket} في مساحة العمل هذه.",
   "cases.search.label": "البحث في الحالات المرتبطة",
   "cases.search.placeholder": "ابحث بالمرجع أو التذكرة أو المجموعة",
   "cases.filter.label": "التصفية حسب الحالة",
@@ -45,7 +47,8 @@ export const arabicCaseMessages = {
   "cases.updated.synced": "رابط الحالة محدّث",
   "cases.action.start": "تجهيز الحالة التالية…",
   "cases.action.open": "فتح حالة الدعم {ticket} في مساحة عمل الوكلاء",
-  "cases.action.startFor": "تجهيز الحالة التالية للمرجع {reference}، المرتبط حاليا بحالة الدعم {ticket}",
+  "cases.action.startFor":
+    "تجهيز الحالة التالية للمرجع {reference}، المرتبط حاليا بحالة الدعم {ticket}",
   "cases.action.history": "رابط سابق",
   "cases.action.readOnly": "للقراءة فقط",
   "cases.empty.filteredTitle": "لا توجد روابط مطابقة",
@@ -53,9 +56,12 @@ export const arabicCaseMessages = {
   "cases.empty.title": "لا توجد حالات دعم مرتبطة بعد",
   "cases.empty.body": "ستُنشئ أول رسالة مجموعة مطابقة حالة دعم وترتبط بها.",
   "cases.dialog.title": "تجهيز الحالة التالية؟",
-  "cases.dialog.description": "سيُنهي هذا الإجراء الرابط الحالي بين {reference} وحالة الدعم {ticket}. تبقى الحالة في السجل، وتُنشئ الرسالة المطابقة التالية حالة دعم جديدة.",
-  "cases.dialog.guardrail": "هذا الإجراء لا يغلق حالة الدعم الحالية ولا يحذفها.",
-  "cases.dialog.reauthHelp": "يلزم تسجيل دخول حديث. إذا انتهت جلستك ذات الصلاحيات، فسيطلب منك WasalX المصادقة مجددًا.",
+  "cases.dialog.description":
+    "سيُنهي هذا الإجراء الرابط الحالي بين {reference} وحالة الدعم {ticket}. تبقى الحالة في السجل، وتُنشئ الرسالة المطابقة التالية حالة دعم جديدة.",
+  "cases.dialog.guardrail":
+    "هذا الإجراء لا يغلق حالة الدعم الحالية ولا يحذفها.",
+  "cases.dialog.reauthHelp":
+    "يلزم تسجيل دخول حديث. إذا انتهت جلستك ذات الصلاحيات، فسيطلب منك WasalX المصادقة مجددًا.",
   "cases.dialog.reauthenticate": "إعادة المصادقة",
   "cases.dialog.cancel": "إلغاء",
   "cases.dialog.starting": "جار التجهيز…",
@@ -77,12 +83,16 @@ export const arabicCaseMessages = {
   "inbox.all": "كل المحادثات",
   "inbox.loading": "جارٍ تحميل المحادثات…",
   "inbox.failed": "تعذّر تحميل مساحة المحادثات. تحقق من اتصالك وحاول مرة أخرى.",
-  "inbox.accessDenied": "الوصول إلى المحادثة غير متاح. اطلب من مالك مساحة العمل التحقق من صلاحيات فريقك.",
-  "inbox.accessDeniedOwner": "الوصول إلى المحادثات غير جاهز لحسابك بعد. راجع إعدادات الوصول ثم حاول مرة أخرى.",
-  "inbox.serviceUnavailable": "مساحة عمل الحالات غير متاحة حاليًا. حاول مرة أخرى لاحقًا.",
+  "inbox.accessDenied":
+    "الوصول إلى المحادثة غير متاح. اطلب من مالك مساحة العمل التحقق من صلاحيات فريقك.",
+  "inbox.accessDeniedOwner":
+    "الوصول إلى المحادثات غير جاهز لحسابك بعد. راجع إعدادات الوصول ثم حاول مرة أخرى.",
+  "inbox.serviceUnavailable":
+    "مساحة عمل الحالات غير متاحة حاليًا. حاول مرة أخرى لاحقًا.",
   "inbox.conflict": "تغيّرت هذه المحادثة. أعد تحميلها قبل حفظ تغييراتك.",
   "inbox.empty": "لا توجد محادثات هنا",
-  "inbox.emptyBody": "جرّب بحثًا أو حالة أخرى. تظهر الطلبات الجديدة هنا عند وصولها إلى فريقك.",
+  "inbox.emptyBody":
+    "جرّب بحثًا أو حالة أخرى. تظهر الطلبات الجديدة هنا عند وصولها إلى فريقك.",
   "inbox.customer": "العميل",
   "inbox.unassigned": "غير مسندة",
   "inbox.channel.whatsapp": "واتساب",
@@ -106,16 +116,20 @@ export const arabicCaseMessages = {
   "inbox.addNote": "إضافة ملاحظة",
   "inbox.send": "إرسال الرد",
   "inbox.saving": "جارٍ الحفظ…",
-  "inbox.replyUnavailable": "الرد على العميل غير متاح لهذه المحادثة. يمكنك إضافة ملاحظة داخلية.",
+  "inbox.replyUnavailable":
+    "الرد على العميل غير متاح لهذه المحادثة. يمكنك إضافة ملاحظة داخلية.",
   "inbox.readOnly": "يمكنك قراءة هذه المحادثة. يتطلب تعديلها صلاحية الفريق.",
   "inbox.choose": "اختر محادثة",
-  "inbox.chooseBody": "تبقى رسائل العميل وردود الفريق والملاحظات الداخلية معًا هنا.",
+  "inbox.chooseBody":
+    "تبقى رسائل العميل وردود الفريق والملاحظات الداخلية معًا هنا.",
   "inbox.unavailable": "هذه المحادثة غير متاحة أو خارج صلاحيات فريقك الحالية.",
   "inbox.saved": "تم الحفظ. تستمر عملية التسليم في الخلفية.",
-  "inbox.unknown": "لم تتأكد النتيجة بعد. تحقق من الإرسال قبل إرسال رسالة أخرى.",
+  "inbox.unknown":
+    "لم تتأكد النتيجة بعد. تحقق من الإرسال قبل إرسال رسالة أخرى.",
   "inbox.checkSubmission": "التحقق من الإرسال",
   "inbox.reload": "إعادة تحميل المحادثات",
-  "inbox.savedRefreshFailed": "تم الحفظ. تعذّر تحميل آخر تحديث للمحادثة. أعد التحميل لرؤية التحديث.",
+  "inbox.savedRefreshFailed":
+    "تم الحفظ. تعذّر تحميل آخر تحديث للمحادثة. أعد التحميل لرؤية التحديث.",
   "inbox.notApplied": "لم يُرسل شيء. مسودتك جاهزة للإرسال.",
   "inbox.currentState": "الحالة الحالية",
   "inbox.download": "تنزيل {filename}",
@@ -127,8 +141,10 @@ export const arabicCaseMessages = {
   "groups.scope.TEAM": "مجموعات الفريق",
   "groups.scope.UNASSIGNED": "غير المسندة",
   "groups.scope.ALL": "كل المجموعات المتاحة",
-  "groups.empty": "لا توجد مجموعات في هذا العرض. اختر عرضًا آخر أو اطلب من مالك مساحة العمل التحقق من صلاحياتك.",
-  "groups.emptyOwner": "لا توجد مجموعات في هذا العرض. اختر عرضًا آخر أو راجع إعدادات الوصول إلى المجموعات.",
+  "groups.empty":
+    "لا توجد مجموعات في هذا العرض. اختر عرضًا آخر أو اطلب من مالك مساحة العمل التحقق من صلاحياتك.",
+  "groups.emptyOwner":
+    "لا توجد مجموعات في هذا العرض. اختر عرضًا آخر أو راجع إعدادات الوصول إلى المجموعات.",
   "groups.unread": "{count} غير مقروءة",
   "groups.moreGroups": "تحميل مجموعات أخرى",
   "groups.back": "العودة إلى المجموعات",
@@ -147,37 +163,52 @@ export const arabicCaseMessages = {
   "groups.emptyText": "محتوى الرسالة غير متاح.",
   "groups.quoteReply": "الرد على هذه الرسالة",
   "groups.cancelQuote": "إلغاء الرد المقتبس",
-  "groups.quoteUnavailable": "الرسالة المقتبسة غير متاحة في هذا العرض من السجل.",
+  "groups.quoteUnavailable":
+    "الرسالة المقتبسة غير متاحة في هذا العرض من السجل.",
   "groups.message": "رسالة المجموعة",
   "groups.senderTeam": "تُرسل الرسالة من حساب فريقك المتصل إلى هذه المجموعة.",
   "groups.send": "إرسال إلى المجموعة",
   "groups.saving": "جارٍ الحفظ…",
   "groups.accepted": "تم الحفظ. تستمر عملية التسليم في الخلفية.",
   "groups.ticketSaved": "تم حفظ التذكرة \u2066#{number}\u2069.",
-  "groups.unknown": "لم تتأكد النتيجة بعد. تحقق من الإرسال قبل إجراء تغيير آخر في هذه المجموعة.",
+  "groups.unknown":
+    "لم تتأكد النتيجة بعد. تحقق من الإرسال قبل إجراء تغيير آخر في هذه المجموعة.",
   "groups.checkSubmission": "التحقق من الإرسال",
   "groups.pending": "لا يزال التحقق من الإرسال جاريًا. لم تُرسل رسالة جديدة.",
   "groups.admitted": "الإجراء محفوظ في قائمة الإرسال. لم يتأكد التسليم بعد.",
   "groups.cancelIfUnadmitted": "التحقق والإيقاف إن لم يبدأ الإرسال",
   "groups.cancelTicketIfUnadmitted": "التحقق والإيقاف إن لم يبدأ إجراء التذكرة",
   "groups.finishTicketLink": "إكمال رابط التذكرة الحالية",
-  "groups.partialLink": "حُفظت التذكرة لكن رابط رسالتها غير مكتمل. أكمل الرابط الحالي دون إنشاء تذكرة أخرى.",
+  "groups.partialLink":
+    "حُفظت التذكرة لكن رابط رسالتها غير مكتمل. أكمل الرابط الحالي دون إنشاء تذكرة أخرى.",
   "groups.ticketLinkComplete": "تم تأكيد التذكرة ورابط رسالتها الأصلية.",
-  "groups.notApplied": "لم يُرسل شيء. راجع رسالتك قبل الإرسال. لا تُستعاد المسودات السابقة بعد إعادة تحميل الصفحة.",
+  "groups.notApplied":
+    "لم يُرسل شيء. راجع رسالتك قبل الإرسال. لا تُستعاد المسودات السابقة بعد إعادة تحميل الصفحة.",
   "groups.failed": "تعذّر إكمال الإجراء. تحقق من اتصالك وحاول مرة أخرى.",
-  "groups.conflict": "تغيّرت هذه المجموعة. أعد التحميل وراجع آخر رسالة قبل المحاولة مجددًا.",
-  "groups.denied": "الوصول إلى المجموعة غير متاح. اطلب من مالك مساحة العمل التحقق من صلاحياتك.",
-  "groups.deniedOwner": "الوصول إلى المجموعات غير جاهز لحسابك بعد. راجع إعدادات الوصول ثم حاول مرة أخرى.",
-  "groups.serviceUnavailable": "محادثات المجموعات غير متاحة حاليًا. حاول مرة أخرى لاحقًا.",
-  "groups.stale": "تعذّر تحميل آخر الرسائل. قد يكون المحتوى المعروض قديمًا. أعد التحميل لاستعادة الاتصال.",
+  "groups.conflict":
+    "تغيّرت هذه المجموعة. أعد التحميل وراجع آخر رسالة قبل المحاولة مجددًا.",
+  "groups.denied":
+    "الوصول إلى المجموعة غير متاح. اطلب من مالك مساحة العمل التحقق من صلاحياتك.",
+  "groups.deniedOwner":
+    "الوصول إلى المجموعات غير جاهز لحسابك بعد. راجع إعدادات الوصول ثم حاول مرة أخرى.",
+  "groups.serviceUnavailable":
+    "محادثات المجموعات غير متاحة حاليًا. حاول مرة أخرى لاحقًا.",
+  "groups.stale":
+    "تعذّر تحميل آخر الرسائل. قد يكون المحتوى المعروض قديمًا. أعد التحميل لاستعادة الاتصال.",
   "groups.reload": "إعادة تحميل المجموعات",
-  "groups.storageUnavailable": "استعادة حالة الإرسال غير متاحة في هذا المتصفح. أعد تفعيل تخزين المتصفح قبل الإرسال أو تغيير التذاكر.",
-  "groups.recoveryLimit": "هناك إجراءات غير مؤكدة كثيرة. تحقق من الإجراءات الحالية قبل إجراء تغيير آخر.",
-  "groups.noTranscript": "لا يتوفر نص مكتوب أو ترجمة نصية لهذا المرفق من العميل.",
-  "groups.recordingTooLarge": "تجاوز التسجيل الحد الصوتي لهذا الاتصال وحُذف. سجّل رسالة أقصر.",
-  "groups.sendUnavailable": "الإرسال غير متاح لهذه المجموعة. يمكنك قراءة الرسائل والتذاكر المسموح بها.",
+  "groups.storageUnavailable":
+    "استعادة حالة الإرسال غير متاحة في هذا المتصفح. أعد تفعيل تخزين المتصفح قبل الإرسال أو تغيير التذاكر.",
+  "groups.recoveryLimit":
+    "هناك إجراءات غير مؤكدة كثيرة. تحقق من الإجراءات الحالية قبل إجراء تغيير آخر.",
+  "groups.noTranscript":
+    "لا يتوفر نص مكتوب أو ترجمة نصية لهذا المرفق من العميل.",
+  "groups.recordingTooLarge":
+    "تجاوز التسجيل الحد الصوتي لهذا الاتصال وحُذف. سجّل رسالة أقصر.",
+  "groups.sendUnavailable":
+    "الإرسال غير متاح لهذه المجموعة. يمكنك قراءة الرسائل والتذاكر المسموح بها.",
   "groups.readOnly": "يمكنك قراءة هذه المجموعة. يتطلب تعديلها صلاحية الفريق.",
-  "groups.draftHelp": "تبقى المسودات أثناء التنقل بين المجموعات والتذاكر. إعادة تحميل الصفحة أو مغادرة مساحة العمل تمسح المحتوى غير المرسل.",
+  "groups.draftHelp":
+    "تبقى المسودات أثناء التنقل بين المجموعات والتذاكر. إعادة تحميل الصفحة أو مغادرة مساحة العمل تمسح المحتوى غير المرسل.",
   "attachments.choose": "إرفاق ملفات",
   "attachments.none": "لا توجد ملفات مرفقة",
   "groups.attachment": "مرفق",
@@ -187,20 +218,25 @@ export const arabicCaseMessages = {
   "groups.audioAttachment": "مقطع صوتي مرفق من العميل",
   "groups.videoAttachment": "فيديو مرفق من العميل",
   "groups.mediaFailed": "تعذّر تحميل المرفق. تحقق من صلاحياتك وحاول مرة أخرى.",
-  "groups.fileRejected": "تتجاوز هذه الملفات الأنواع أو الأحجام أو العدد المسموح به لهذا الاتصال. اختر ملفات أصغر ومدعومة.",
+  "groups.fileRejected":
+    "تتجاوز هذه الملفات الأنواع أو الأحجام أو العدد المسموح به لهذا الاتصال. اختر ملفات أصغر ومدعومة.",
   "groups.uploadFailed": "تعذّر إرفاق الملفات. تحقق من اتصالك وحاول مرة أخرى.",
   "groups.removeAttachment": "إزالة {filename}",
   "groups.recordVoice": "تسجيل رسالة صوتية",
   "groups.stopVoice": "إيقاف التسجيل وإرفاقه",
   "groups.discardVoice": "حذف التسجيل",
-  "groups.recording": "جارٍ التسجيل. يتوقف بعد دقيقة. أوقفه لمراجعة المرفق قبل الإرسال.",
-  "groups.voiceUnavailable": "التسجيل الصوتي غير متاح في هذا المتصفح. يمكنك إرفاق ملف صوتي مدعوم بدلًا منه.",
-  "groups.voiceFailed": "تعذّر إكمال التسجيل. تحقق من إذن الميكروفون وحاول مرة أخرى.",
+  "groups.recording":
+    "جارٍ التسجيل. يتوقف بعد دقيقة. أوقفه لمراجعة المرفق قبل الإرسال.",
+  "groups.voiceUnavailable":
+    "التسجيل الصوتي غير متاح في هذا المتصفح. يمكنك إرفاق ملف صوتي مدعوم بدلًا منه.",
+  "groups.voiceFailed":
+    "تعذّر إكمال التسجيل. تحقق من إذن الميكروفون وحاول مرة أخرى.",
   "groups.mention": "الإشارة إلى مشارك",
   "groups.participants": "المشاركون المراد الإشارة إليهم",
   "groups.findParticipant": "البحث عن مشارك",
   "groups.noParticipants": "لا يوجد مشاركون مطابقون.",
-  "groups.participantsFailed": "تعذّر تحميل المشاركين. حاول مرة أخرى قبل إضافة إشارة.",
+  "groups.participantsFailed":
+    "تعذّر تحميل المشاركين. حاول مرة أخرى قبل إضافة إشارة.",
   "groups.removeMention": "إزالة الإشارة إلى {name}",
   "groups.relatedTickets": "التذاكر المرتبطة",
   "groups.ticketStatus": "حالة التذكرة",
@@ -210,7 +246,8 @@ export const arabicCaseMessages = {
   "groups.noTickets": "لا توجد تذاكر مرتبطة في هذا العرض.",
   "groups.moreTickets": "تحميل تذاكر أخرى",
   "groups.unassigned": "غير مسندة",
-  "inbox.sourceUnavailable": "الرسالة الأصلية غير متاحة. قد تكون صلاحياتك قد تغيّرت. أعد التحميل وحاول مجددًا.",
+  "inbox.sourceUnavailable":
+    "الرسالة الأصلية غير متاحة. قد تكون صلاحياتك قد تغيّرت. أعد التحميل وحاول مجددًا.",
   "groups.sourceMessage": "عرض الرسالة الأصلية",
   "groups.createTicket": "إنشاء تذكرة من الرسالة",
   "groups.linkTicket": "ربط الرسالة بتذكرة",
@@ -237,7 +274,8 @@ export const arabicCaseMessages = {
   "groups.delivery.FAILED_TERMINAL": "فشل التسليم",
   "groups.delivery.OUTCOME_UNKNOWN": "التسليم غير مؤكد",
   "groups.delivery.BLOCKED": "التسليم متوقف مؤقتًا",
-  "groups.deliveryHeld": "ينتظر التسليم جاهزية الاتصال أو سياسة الإرسال. لا تُعد إرسال هذه الرسالة.",
+  "groups.deliveryHeld":
+    "ينتظر التسليم جاهزية الاتصال أو سياسة الإرسال. لا تُعد إرسال هذه الرسالة.",
   "teamsAdmin.title": "فرق الدعم",
   "teamsAdmin.body": "أدر فرق التذاكر وصلاحيات الأعضاء المقبولين.",
   "teamsAdmin.createTeam": "إنشاء فريق",
@@ -250,7 +288,8 @@ export const arabicCaseMessages = {
   "teamsAdmin.save": "حفظ الفريق",
   "teamsAdmin.saved": "تم الحفظ وإعادة التحميل من مساحة العمل.",
   "teamsAdmin.access": "صلاحيات الأعضاء",
-  "teamsAdmin.inherited": "يمكن تعديل الصلاحيات المباشرة هنا. تُحفظ الصلاحيات الموروثة من الأدوار.",
+  "teamsAdmin.inherited":
+    "يمكن تعديل الصلاحيات المباشرة هنا. تُحفظ الصلاحيات الموروثة من الأدوار.",
   "teamsAdmin.effective": "الصلاحيات الفعلية",
   "teamsAdmin.none": "بلا صلاحيات",
   "teamsAdmin.full": "صلاحيات كاملة",
@@ -259,7 +298,8 @@ export const arabicCaseMessages = {
   "teamsAdmin.change": "تعديل التذاكر",
   "teamsAdmin.overview": "عرض النظرة العامة",
   "teamsAdmin.saveAccess": "حفظ الصلاحيات",
-  "teamsAdmin.failed": "تعذر تحميل الفريق أو حفظه. تحقق من صلاحياتك وأعد التحميل.",
+  "teamsAdmin.failed":
+    "تعذر تحميل الفريق أو حفظه. تحقق من صلاحياتك وأعد التحميل.",
   "teamsAdmin.unknown": "النتيجة غير مؤكدة. تحقق منها قبل إجراء تغيير آخر.",
   "teamsAdmin.check": "التحقق من التغيير",
   "teamsAdmin.cancelMissing": "إيقاف التغيير إذا لم يبدأ",
@@ -268,11 +308,13 @@ export const arabicCaseMessages = {
   "teamsAdmin.discard": "هل تريد تجاهل تغييرات الفريق غير المحفوظة؟",
   "teamsAdmin.loading": "جارٍ تحميل الفرق…",
   "teamsAdmin.listFailed": "تعذر تحميل فرق الدعم. أعد المحاولة لعرض فرقك.",
-  "teamsAdmin.empty": "لا توجد فرق دعم بعد. أنشئ فريقًا لتنظيم العمل على التذاكر.",
+  "teamsAdmin.empty":
+    "لا توجد فرق دعم بعد. أنشئ فريقًا لتنظيم العمل على التذاكر.",
   "teamsAdmin.more": "تحميل مزيد من الفرق",
   "teamsAdmin.choose": "اختر فريقًا لمراجعة إعداداته وصلاحياته.",
   "teamsAdmin.moreMembers": "تحميل مزيد من الأعضاء",
-  "teamsAdmin.corruptRecovery": "تعذرت قراءة معرّفات الاسترداد. الحفظ متوقف؛ احتفظ بهذه الجلسة واطلب من المسؤول التحقق من التغيير الأصلي.",
+  "teamsAdmin.corruptRecovery":
+    "تعذرت قراءة معرّفات الاسترداد. الحفظ متوقف؛ احتفظ بهذه الجلسة واطلب من المسؤول التحقق من التغيير الأصلي.",
   "mailboxes.title": "البريد الإلكتروني للعملاء",
   "mailboxes.body": "اربط بريد العملاء بفرقك. إعدادات إشعارات الموظفين مستقلة.",
   "mailboxes.create": "إضافة بريد",
@@ -289,7 +331,8 @@ export const arabicCaseMessages = {
   "mailboxes.user": "اسم المستخدم",
   "mailboxes.folder": "مجلد البريد",
   "mailboxes.password": "كلمة المرور",
-  "mailboxes.passwordHelp": "للحفظ فقط. اترك الحقل فارغًا للاحتفاظ بكلمة المرور المحفوظة. لن تُعرض مرة أخرى.",
+  "mailboxes.passwordHelp":
+    "للحفظ فقط. اترك الحقل فارغًا للاحتفاظ بكلمة المرور المحفوظة. لن تُعرض مرة أخرى.",
   "mailboxes.saveDraft": "حفظ الإعدادات بحالة متوقفة",
   "mailboxes.saved": "تم الحفظ وإعادة تحميل حالة البريد المعتمدة.",
   "mailboxes.active": "نشط",
@@ -297,26 +340,35 @@ export const arabicCaseMessages = {
   "mailboxes.pause": "إيقاف البريد مؤقتًا",
   "mailboxes.activate": "تفعيل البريد",
   "mailboxes.verify": "إرسال رسالة تحقق",
-  "mailboxes.verifyHelp": "تُرسل رسالة اختبار واحدة من WasalX إلى هذا البريد للتحقق من وصولها. قد تصل رسالة أخرى إذا كانت نتيجة محاولة سابقة غير مؤكدة.",
-  "mailboxes.pauseHelp": "أوقف البريد مؤقتًا قبل التعديل. يمنع الإيقاف الاستقبال اللاحق، وقد تكتمل الرسائل الموضوعة مسبقًا في قائمة الإرسال.",
+  "mailboxes.verifyHelp":
+    "تُرسل رسالة اختبار واحدة من WasalX إلى هذا البريد للتحقق من وصولها. قد تصل رسالة أخرى إذا كانت نتيجة محاولة سابقة غير مؤكدة.",
+  "mailboxes.pauseHelp":
+    "أوقف البريد مؤقتًا قبل التعديل. يمنع الإيقاف الاستقبال اللاحق، وقد تكتمل الرسائل الموضوعة مسبقًا في قائمة الإرسال.",
   "mailboxes.recheck": "التحقق من المحاولة السابقة",
   "mailboxes.signature": "توقيع البريد للفريق",
-  "mailboxes.signatureHelp": "يُطبّق على كل حسابات البريد في هذا الفريق. تُحفظ نسخة دون تغيير توقيعات الفرق الأخرى. اتركه فارغًا لإزالة توقيع هذا الفريق. استبدل التوقيع التجريبي قبل التفعيل.",
-  "mailboxes.replaceFormatting": "استبدال التنسيق والصور المضمنة الحالية بهذا التوقيع النصي.",
+  "mailboxes.signatureHelp":
+    "يُطبّق على كل حسابات البريد في هذا الفريق. تُحفظ نسخة دون تغيير توقيعات الفرق الأخرى. اتركه فارغًا لإزالة توقيع هذا الفريق. استبدل التوقيع التجريبي قبل التفعيل.",
+  "mailboxes.replaceFormatting":
+    "استبدال التنسيق والصور المضمنة الحالية بهذا التوقيع النصي.",
   "mailboxes.saveSignature": "حفظ توقيع الفريق",
-  "mailboxes.failed": "تعذّر تحميل صناديق بريد العملاء أو تغييرها. حاول مرة أخرى، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
-  "mailboxes.unknown": "النتيجة غير مؤكدة. تحقق من التغيير الأصلي قبل المحاولة مجددًا.",
+  "mailboxes.failed":
+    "تعذّر تحميل صناديق بريد العملاء أو تغييرها. حاول مرة أخرى، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
+  "mailboxes.unknown":
+    "النتيجة غير مؤكدة. تحقق من التغيير الأصلي قبل المحاولة مجددًا.",
   "mailboxes.check": "التحقق من التغيير",
   "mailboxes.cancelMissing": "إيقاف التغيير إذا لم يبدأ",
   "mailboxes.cancelled": "أُوقف التغيير قبل تطبيقه.",
   "mailboxes.storage": "تخزين الاسترداد غير متاح. فعّل تخزين الجلسة قبل الحفظ.",
-  "mailboxes.corruptRecovery": "تعذرت قراءة معرّفات الاسترداد. الحفظ متوقف؛ احتفظ بهذه الجلسة ليتحقق المسؤول من العملية.",
+  "mailboxes.corruptRecovery":
+    "تعذرت قراءة معرّفات الاسترداد. الحفظ متوقف؛ احتفظ بهذه الجلسة ليتحقق المسؤول من العملية.",
   "mailboxes.discard": "هل تريد تجاهل تغييرات البريد غير المحفوظة؟",
   "mailboxes.loading": "جارٍ تحميل البريد…",
   "mailboxes.empty": "لم يُربط بريد للعملاء بعد.",
-  "mailboxes.teamsFailed": "تعذّر تحميل فرق الدعم، لذا لا يمكن ربط صناديق البريد الجديدة حاليًا.",
+  "mailboxes.teamsFailed":
+    "تعذّر تحميل فرق الدعم، لذا لا يمكن ربط صناديق البريد الجديدة حاليًا.",
   "mailboxes.more": "تحميل مزيد من حسابات البريد",
-  "mailboxes.setupRequired": "يتطلب إعداد البريد السماح بخوادم البريد المعتمدة في هذه البيئة. تظل حالة الحسابات الحالية وإمكانية إيقافها متاحتين.",
+  "mailboxes.setupRequired":
+    "يتطلب إعداد البريد السماح بخوادم البريد المعتمدة في هذه البيئة. تظل حالة الحسابات الحالية وإمكانية إيقافها متاحتين.",
   "mailboxes.verification.NOT_VERIFIED": "غير متحقق منه",
   "mailboxes.verification.RUNNING": "جارٍ التحقق من الوصول",
   "mailboxes.verification.VERIFIED": "تم التحقق للإعدادات المحفوظة",
@@ -337,7 +389,8 @@ export const arabicCaseMessages = {
   "ticketExtras.messageKind": "نوع الرسالة",
   "ticketExtras.internalNote": "ملاحظة داخلية",
   "ticketExtras.emailCustomer": "بريد إلكتروني للعميل",
-  "ticketExtras.emailRecipient": "ستُرسل هذه الرسالة إلى {email} من عنوان البريد المحدد لهذا الفريق.",
+  "ticketExtras.emailRecipient":
+    "ستُرسل هذه الرسالة إلى {email} من عنوان البريد المحدد لهذا الفريق.",
   "ticketExtras.owner": "مسندة إلى",
   "ticketExtras.unassigned": "غير مسندة",
   "ticketExtras.state": "الحالة",
@@ -346,31 +399,43 @@ export const arabicCaseMessages = {
   "ticketExtras.closed": "مغلقة",
   "ticketExtras.message": "الرسالة",
   "ticketExtras.loading": "جارٍ التحميل…",
-  "ticketExtras.optionsFailed": "تعذّر تحميل خيارات التذكرة. تحقق من اتصالك وحاول مرة أخرى.",
-  "ticketExtras.createUnavailable": "صلاحيات فريقك الحالية لا تسمح بإنشاء تذاكر جديدة.",
-  "ticketExtras.createUnknown": "لم تتأكد النتيجة بعد. تحقق من الإجراء الحالي قبل إنشاء تذكرة أخرى.",
+  "ticketExtras.optionsFailed":
+    "تعذّر تحميل خيارات التذكرة. تحقق من اتصالك وحاول مرة أخرى.",
+  "ticketExtras.createUnavailable":
+    "صلاحيات فريقك الحالية لا تسمح بإنشاء تذاكر جديدة.",
+  "ticketExtras.createUnknown":
+    "لم تتأكد النتيجة بعد. تحقق من الإجراء الحالي قبل إنشاء تذكرة أخرى.",
   "ticketExtras.cancel": "إلغاء",
   "ticketExtras.closeDraft": "إغلاق المسودة",
   "ticketExtras.keepDraft": "إبقاء المسودة مفتوحة",
-  "ticketExtras.closeDraftHelp": "سيؤدي الإغلاق إلى مسح هذه المسودة غير المرسلة. تنتهي صلاحية المرفقات إذا لم تُستخدم.",
-  "ticketExtras.closeUnknownHelp": "يمسح الإغلاق هذه المسودة ولا يوقف الإجراء غير المؤكد. يبقى مرجع الإجراء متاحًا في صندوق الوارد للتحقق منه.",
+  "ticketExtras.closeDraftHelp":
+    "سيؤدي الإغلاق إلى مسح هذه المسودة غير المرسلة. تنتهي صلاحية المرفقات إذا لم تُستخدم.",
+  "ticketExtras.closeUnknownHelp":
+    "يمسح الإغلاق هذه المسودة ولا يوقف الإجراء غير المؤكد. يبقى مرجع الإجراء متاحًا في صندوق الوارد للتحقق منه.",
   "ticketExtras.createNoteTicket": "إنشاء تذكرة بملاحظة",
   "ticketExtras.createEmailTicket": "إنشاء تذكرة وإرسال بريد للعميل",
   "ticketExtras.attachmentsUnavailable": "المرفقات غير متاحة لهذا الإجراء.",
   "ticketExtras.bytes": "بايت",
   "ticketExtras.removeFile": "إزالة {filename}",
-  "ticketExtras.attachmentFailed": "تعذّر تعديل المرفق. المرفقات السابقة محفوظة. تحقق من اتصالك وحاول مرة أخرى.",
-  "ticketExtras.filesRejected": "تتجاوز هذه الملفات الأنواع أو الأحجام أو العدد المدعوم. اختر ملفات ضمن حدود هذا الفريق.",
+  "ticketExtras.attachmentFailed":
+    "تعذّر تعديل المرفق. المرفقات السابقة محفوظة. تحقق من اتصالك وحاول مرة أخرى.",
+  "ticketExtras.filesRejected":
+    "تتجاوز هذه الملفات الأنواع أو الأحجام أو العدد المدعوم. اختر ملفات ضمن حدود هذا الفريق.",
   "ticketExtras.staging": "جارٍ تحديث المرفقات…",
-  "ticketExtras.removeBeforeTeamChange": "أزل المرفقات قبل تغيير الفريق المسؤول.",
+  "ticketExtras.removeBeforeTeamChange":
+    "أزل المرفقات قبل تغيير الفريق المسؤول.",
   "ticketExtras.articleProgress": "يُعرض {shown} من أصل {total} حرفًا.",
   "ticketExtras.readMore": "قراءة بقية الرسالة",
-  "ticketExtras.articleFailed": "تعذّر تحميل بقية الرسالة. أعد تحميل المحادثة إذا تغيّرت ثم حاول مرة أخرى.",
-  "ticketExtras.storageUnavailable": "استعادة حالة الإجراء غير متاحة. أعد تفعيل تخزين المتصفح قبل إجراء تغييرات.",
+  "ticketExtras.articleFailed":
+    "تعذّر تحميل بقية الرسالة. أعد تحميل المحادثة إذا تغيّرت ثم حاول مرة أخرى.",
+  "ticketExtras.storageUnavailable":
+    "استعادة حالة الإجراء غير متاحة. أعد تفعيل تخزين المتصفح قبل إجراء تغييرات.",
   "ticketExtras.cancelUnstarted": "التحقق والإيقاف إن لم يبدأ الإجراء",
-  "ticketExtras.created": "تم حفظ التذكرة. يستمر تسليم البريد في الخلفية عند اختياره.",
+  "ticketExtras.created":
+    "تم حفظ التذكرة. يستمر تسليم البريد في الخلفية عند اختياره.",
   "ticketExtras.preview": "معاينة الرد",
-  "ticketExtras.previewFailed": "تعذّر تحميل معاينة الرد. تحقق من المحادثة وحاول مرة أخرى.",
+  "ticketExtras.previewFailed":
+    "تعذّر تحميل معاينة الرد. تحقق من المحادثة وحاول مرة أخرى.",
   "ticketExtras.previewRecipient": "المستلم:",
   "ticketExtras.handover": "يلزم التحويل إلى الفريق قبل إرسال هذا الرد.",
   "ticketExtras.channel.internal_note": "ملاحظة داخلية — يراها فريقك فقط",
@@ -383,22 +448,35 @@ export const arabicCaseMessages = {
   "ticketExtras.routing.HANDOVER_REQUIRED": "أكمل التحويل قبل الإرسال.",
   "ticketExtras.routing.UNAVAILABLE": "مسار الرد غير متاح.",
   "mailboxes.currentTeam": "فريق الدعم الحالي",
-  "mailboxes.templateReview": "يجب أن يراجع المسؤول قوالب الإشعارات قبل تفعيل البريد.",
+  "mailboxes.templateReview":
+    "يجب أن يراجع المسؤول قوالب الإشعارات قبل تفعيل البريد.",
   "inbox.email.sent": "أُرسل إلى خادم البريد. لم يُؤكَّد وصوله إلى المستلم.",
-  "inbox.email.unconfirmed": "لم يُؤكَّد تسليم البريد. تحقّق من حالته قبل إرسال نسخة أخرى.",
-  "inbox.email.attemptsEnded": "انتهت محاولات التسليم التلقائية. لم يُؤكَّد التسليم؛ تحقّق قبل إرسال نسخة أخرى.",
-  "inbox.email.recipientUnconfirmed": "تعذّر تأكيد حالة تسليم البريد إلى المستلم. تحقّق من العنوان قبل الرد.",
-  "inbox.email.invalidAddress": "أُبلغ مؤخرًا أن عنوان بريد هذا العميل غير صالح. أكّد العنوان قبل الرد.",
-  "inbox.email.recipientFailure": "واجه تسليم البريد إلى هذا العميل مشكلة مؤخرًا. أكّد العنوان قبل الرد.",
+  "inbox.email.unconfirmed":
+    "لم يُؤكَّد تسليم البريد. تحقّق من حالته قبل إرسال نسخة أخرى.",
+  "inbox.email.attemptsEnded":
+    "انتهت محاولات التسليم التلقائية. لم يُؤكَّد التسليم؛ تحقّق قبل إرسال نسخة أخرى.",
+  "inbox.email.recipientUnconfirmed":
+    "تعذّر تأكيد حالة تسليم البريد إلى المستلم. تحقّق من العنوان قبل الرد.",
+  "inbox.email.invalidAddress":
+    "أُبلغ مؤخرًا أن عنوان بريد هذا العميل غير صالح. أكّد العنوان قبل الرد.",
+  "inbox.email.recipientFailure":
+    "واجه تسليم البريد إلى هذا العميل مشكلة مؤخرًا. أكّد العنوان قبل الرد.",
   "serviceAccess.title": "وصول أتمتة WasalX",
   "serviceAccess.initialize": "تهيئة وصول WasalX",
-  "serviceAccess.initializeHelp": "مزامنة الموظفين مفعّلة. راجع الاتصال الأولي لحساب المالك لإكمال إعداد الوصول.",
-  "serviceAccess.initializeDetail": "هيّئ وصولًا مخصصًا لأتمتة WasalX واربط حساب المالك الحالي. يتطلب ذلك مزامنة الموظفين التي وافقت عليها مسبقًا. لا تُمنح أي صلاحيات لأتمتة الفرق ولا يُنهى أي حساب سابق.",
-  "serviceAccess.body": "راجع الوصول الذي تستخدمه أتمتة WasalX. تُدار صلاحيات الموظفين بشكل مستقل أعلاه.",
-  "serviceAccess.failed": "تعذر التحقق من الوصول أو تغييره. أعد التحميل وراجع صلاحياتك.",
-  "serviceAccess.unknown": "لم تتأكد نتيجة هذا التغيير. تحقق من التغيير الأصلي قبل إجراء تغيير آخر.",
-  "serviceAccess.storage": "تخزين الاسترداد غير متاح. أبقِ هذه الجلسة مفتوحة واستعد التخزين قبل المتابعة.",
-  "serviceAccess.corrupt": "تعذرت قراءة معلومات الاسترداد. أُوقفت التغييرات؛ احتفظ بهذه الجلسة ليراجعها المسؤول.",
+  "serviceAccess.initializeHelp":
+    "مزامنة الموظفين مفعّلة. راجع الاتصال الأولي لحساب المالك لإكمال إعداد الوصول.",
+  "serviceAccess.initializeDetail":
+    "هيّئ وصولًا مخصصًا لأتمتة WasalX واربط حساب المالك الحالي. يتطلب ذلك مزامنة الموظفين التي وافقت عليها مسبقًا. لا تُمنح أي صلاحيات لأتمتة الفرق ولا يُنهى أي حساب سابق.",
+  "serviceAccess.body":
+    "راجع الوصول الذي تستخدمه أتمتة WasalX. تُدار صلاحيات الموظفين بشكل مستقل أعلاه.",
+  "serviceAccess.failed":
+    "تعذر التحقق من الوصول أو تغييره. أعد التحميل وراجع صلاحياتك.",
+  "serviceAccess.unknown":
+    "لم تتأكد نتيجة هذا التغيير. تحقق من التغيير الأصلي قبل إجراء تغيير آخر.",
+  "serviceAccess.storage":
+    "تخزين الاسترداد غير متاح. أبقِ هذه الجلسة مفتوحة واستعد التخزين قبل المتابعة.",
+  "serviceAccess.corrupt":
+    "تعذرت قراءة معلومات الاسترداد. أُوقفت التغييرات؛ احتفظ بهذه الجلسة ليراجعها المسؤول.",
   "serviceAccess.check": "التحقق من التغيير",
   "serviceAccess.cancelMissing": "إيقاف التغيير إن لم يبدأ",
   "serviceAccess.ready": "وصول WasalX جاهز",
@@ -406,25 +484,35 @@ export const arabicCaseMessages = {
   "serviceAccess.phase.PREPARED": "جاهز لمراجعة المالك",
   "serviceAccess.phase.BOUND": "الوصول متصل؛ تحقق من بقية الإعداد",
   "serviceAccess.phase.COMPLETE": "اكتمل إعداد الوصول",
-  "serviceAccess.fresh": "فعّل مزامنة الموظفين أعلاه، ثم انتظر تأكيد وصول المالك. أعد التحميل للتحقق من التقدم.",
-  "serviceAccess.legacy": "يتطلب الانتقال من إعداد سابق مراجعات مستقلة من المالك. لا يُزال وصول الموظفين السابق تلقائيًا.",
+  "serviceAccess.fresh":
+    "فعّل مزامنة الموظفين أعلاه، ثم انتظر تأكيد وصول المالك. أعد التحميل للتحقق من التقدم.",
+  "serviceAccess.legacy":
+    "يتطلب الانتقال من إعداد سابق مراجعات مستقلة من المالك. لا يُزال وصول الموظفين السابق تلقائيًا.",
   "serviceAccess.legacyMember": "حساب الخدمة السابق",
   "serviceAccess.prepare": "تحضير إعداد الوصول",
   "serviceAccess.bind": "ربط الوصول بعد مراجعته",
   "serviceAccess.complete": "إنهاء وصول الخدمة السابق",
-  "serviceAccess.removeLegacyFirst": "أزل حساب الخدمة السابق من وصول الموظفين أعلاه قبل إنهائه هنا. أعد التحميل بعد تأكيد الإزالة.",
+  "serviceAccess.removeLegacyFirst":
+    "أزل حساب الخدمة السابق من وصول الموظفين أعلاه قبل إنهائه هنا. أعد التحميل بعد تأكيد الإزالة.",
   "serviceAccess.granted": "وصول الأتمتة مفعّل لهذا الفريق",
   "serviceAccess.notGranted": "لم يُمنح هذا الفريق وصول الأتمتة",
   "serviceAccess.reviewGrant": "مراجعة وصول الأتمتة",
-  "serviceAccess.teamUnavailable": "لم يُحمّل وصول الأتمتة لهذا الفريق. حمّل مزيدًا من سجلات الوصول أو أعد التحميل قبل التغيير.",
-  "serviceAccess.chooseTeam": "اختر فريق دعم أدناه لمراجعة وصول الأتمتة إليه. تبدأ الفرق الجديدة دون وصول الأتمتة.",
+  "serviceAccess.teamUnavailable":
+    "لم يُحمّل وصول الأتمتة لهذا الفريق. حمّل مزيدًا من سجلات الوصول أو أعد التحميل قبل التغيير.",
+  "serviceAccess.chooseTeam":
+    "اختر فريق دعم أدناه لمراجعة وصول الأتمتة إليه. تبدأ الفرق الجديدة دون وصول الأتمتة.",
   "serviceAccess.more": "تحميل مزيد من صلاحيات الفرق",
-  "serviceAccess.grantDetail": "تسمح هذه الصلاحية لأتمتة WasalX بقراءة التذاكر وإنشائها وتعديلها وعرض النظرة العامة للفريق. فعّلها فقط للفرق التي توافق عليها.",
-  "serviceAccess.completeDetail": "أنه فقط وصول الخدمة السابق الذي يؤكده هذا الإعداد. يجب أن تكون عضويته ضمن الموظفين قد أُزيلت بالفعل. لا ينفذ هذا الإجراء إزالة الموظفين نيابة عنك.",
-  "serviceAccess.bindDetail": "اربط الوصول المحضّر لهذا الإعداد. تبقى صلاحيات أتمتة الفرق وفق المنح الصريحة التي راجعتها.",
-  "serviceAccess.prepareDetail": "حضّر وصول الخدمة لمساحة العمل هذه للمراجعة. لا يمنح ذلك أي فريق وصول الأتمتة ولا يزيل الوصول السابق.",
+  "serviceAccess.grantDetail":
+    "تسمح هذه الصلاحية لأتمتة WasalX بقراءة التذاكر وإنشائها وتعديلها وعرض النظرة العامة للفريق. فعّلها فقط للفرق التي توافق عليها.",
+  "serviceAccess.completeDetail":
+    "أنه فقط وصول الخدمة السابق الذي يؤكده هذا الإعداد. يجب أن تكون عضويته ضمن الموظفين قد أُزيلت بالفعل. لا ينفذ هذا الإجراء إزالة الموظفين نيابة عنك.",
+  "serviceAccess.bindDetail":
+    "اربط الوصول المحضّر لهذا الإعداد. تبقى صلاحيات أتمتة الفرق وفق المنح الصريحة التي راجعتها.",
+  "serviceAccess.prepareDetail":
+    "حضّر وصول الخدمة لمساحة العمل هذه للمراجعة. لا يمنح ذلك أي فريق وصول الأتمتة ولا يزيل الوصول السابق.",
   "serviceAccess.fullTeamAccess": "السماح لأتمتة WasalX بوصول كامل إلى الفريق",
-  "serviceAccess.confirm": "راجعت هذا التغيير وأوافق عليه بصفتي مالك مساحة العمل.",
+  "serviceAccess.confirm":
+    "راجعت هذا التغيير وأوافق عليه بصفتي مالك مساحة العمل.",
   "serviceAccess.apply": "تطبيق التغيير بعد مراجعته",
   "serviceAccess.applyingGrant": "جارٍ تطبيق تغيير وصول الأتمتة…",
 } as const satisfies DictionaryFor<typeof englishCaseMessages>;

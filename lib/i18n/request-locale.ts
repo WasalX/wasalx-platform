@@ -10,7 +10,10 @@ export function localeCookieName() {
 }
 
 export async function getRequestLocale(): Promise<Locale> {
-  const [cookieStore, requestHeaders] = await Promise.all([cookies(), headers()]);
+  const [cookieStore, requestHeaders] = await Promise.all([
+    cookies(),
+    headers(),
+  ]);
   return resolveLocale({
     cookie: cookieStore.get(localeCookieName())?.value,
     acceptLanguage: requestHeaders.get("accept-language"),

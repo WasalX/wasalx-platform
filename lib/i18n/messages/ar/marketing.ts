@@ -3,7 +3,8 @@ import type { englishMarketingMessages } from "../en/marketing.ts";
 
 export const arabicMarketingMessages = {
   "marketing.metadata.title": "كل محادثاتك، في مكان واحد",
-  "marketing.metadata.description": "طلبات عملائك من قروبات واتساب وتحويلات البوت والإيميل تصير تذاكر، وفريقك يوزّعها ويردّ ويتابع من مكان واحد.",
+  "marketing.metadata.description":
+    "طلبات عملائك من قروبات واتساب وتحويلات البوت والإيميل تصير تذاكر، وفريقك يوزّعها ويردّ ويتابع من مكان واحد.",
   "marketing.navigation.skip": "انتقل للمحتوى",
   "marketing.navigation.homeAria": "الرئيسية في WasalX",
   "marketing.navigation.primary": "التنقل الرئيسي",
@@ -11,7 +12,8 @@ export const arabicMarketingMessages = {
   "marketing.navigation.contact": "الأسعار والتجربة",
   "marketing.hero.title": "كل محادثاتك،",
   "marketing.hero.titleEnd": "في مكان واحد.",
-  "marketing.hero.body": "طلبات عملائك من قروبات واتساب وتحويلات البوت والإيميل. تذاكر فريقك يستلمها ويردّ عليها ويتابعها، كلها بمكان واحد.",
+  "marketing.hero.body":
+    "طلبات عملائك من قروبات واتساب وتحويلات البوت والإيميل. تذاكر فريقك يستلمها ويردّ عليها ويتابعها، كلها بمكان واحد.",
   "marketing.hero.primaryAction": "شوف كيف يشتغل",
   "marketing.channels.groups": "قروبات واتساب",
   "marketing.channels.chats": "محادثات واتساب",
@@ -56,7 +58,8 @@ export const arabicMarketingMessages = {
   "marketing.inbox.reply": "بنتأكد ونرجع لكم هنا.",
   "marketing.inbox.send": "أرسل الرد",
   "marketing.inbox.sent": "تم إرسال الرد في المثال",
-  "marketing.inbox.caption": "أرسل طلب كعميل، وتابع تذكرته مع الفريق. رسائل المثال ما تنرسل لأحد.",
+  "marketing.inbox.caption":
+    "أرسل طلب كعميل، وتابع تذكرته مع الفريق. رسائل المثال ما تنرسل لأحد.",
   "marketing.demo.groups": "القروبات",
   "marketing.demo.tickets": "التذاكر",
   "marketing.demo.navigation": "طرق عرض مساحة الفريق",
@@ -108,8 +111,10 @@ export const arabicMarketingMessages = {
   "marketing.actions.monitor": "تابع",
   "marketing.actions.monitorDetail": "اعرف وش يحتاج متابعة.",
   "marketing.groups.title": "قروبات عملائك. وكل طلب له متابعة.",
-  "marketing.groups.body": "أضف بوتك لقروبات عملائك. إذا رسالة العميل طابقت شرطك، وصل إكس يفتح تذكرة لفريقك تلقائيًا.",
-  "marketing.groups.rules": "رقم بعدد خانات، بادئة أو نص معيّن. أنت تحدّد شرط كل قروب.",
+  "marketing.groups.body":
+    "أضف بوتك لقروبات عملائك. إذا رسالة العميل طابقت شرطك، وصل إكس يفتح تذكرة لفريقك تلقائيًا.",
+  "marketing.groups.rules":
+    "رقم بعدد خانات، بادئة أو نص معيّن. أنت تحدّد شرط كل قروب.",
   "marketing.groups.ruleLabel": "شرط فتح التذكرة",
   "marketing.groups.ruleExample": "رقم مرجعي · 10 خانات",
   "marketing.groups.context": "شوف التذاكر المفتوحة والمغلقة من القروب",
@@ -121,7 +126,8 @@ export const arabicMarketingMessages = {
   "marketing.groups.opening": "تفتح التذكرة تلقائيًا…",
   "marketing.groups.followUp": "متابعة على نفس التذكرة",
   "marketing.workflows.title": "سير العمل، على طريقتك.",
-  "marketing.workflows.body": "رتّب سير العمل للقروبات والبوتات والتذاكر. شغّل إجراءات، واربط أنظمتك عبر API، وخلّ الرد يرجع لنفس المحادثة.",
+  "marketing.workflows.body":
+    "رتّب سير العمل للقروبات والبوتات والتذاكر. شغّل إجراءات، واربط أنظمتك عبر API، وخلّ الرد يرجع لنفس المحادثة.",
   "marketing.workflows.example": "أمثلة على سير العمل",
   "marketing.workflows.group": "قروب واتساب",
   "marketing.workflows.bot": "محادثة البوت",
@@ -143,7 +149,8 @@ export const arabicMarketingMessages = {
   "marketing.workflows.notify": "تحديث بالقروب",
   "marketing.workflows.quoted": "باقتباس آخر رسالة بالتذكرة",
   "marketing.email.title": "وإيميلاتك لها مكانها.",
-  "marketing.email.body": "إيميلات عملائك تصير تذاكر. وفريقك يردّ ويتابعها مع طلبات القروبات والبوتات.",
+  "marketing.email.body":
+    "إيميلات عملائك تصير تذاكر. وفريقك يردّ ويتابعها مع طلبات القروبات والبوتات.",
   "marketing.contact.title": "خلّنا نلقى الأنسب لفريقك.",
   "marketing.contact.body": "تواصل معنا للأسعار أو لترتيب تجربة.",
   "marketing.contact.action": "خلّنا نتواصل",
@@ -166,7 +173,8 @@ export const arabicMarketingMessages = {
   "marketing.demo.closed": "مغلقة",
   "marketing.demo.all": "الكل",
   "marketing.demo.status": "حالة التذكرة",
-  "marketing.demo.statusFilterCleared": "شِلنا فلتر الحالة عشان تبقى هالتذكرة قدّامك.",
+  "marketing.demo.statusFilterCleared":
+    "شِلنا فلتر الحالة عشان تبقى هالتذكرة قدّامك.",
   "marketing.demo.quoteEmail": "عرض سعر للتوصيل الشهري",
   "marketing.demo.quoteRequest": "ممكن عرض سعر لتوصيل 200 طلب بالشهر لمتجرنا؟",
   "marketing.demo.quoteReply": "أكيد. لأي مدن توصلون طلباتكم؟",
@@ -192,34 +200,43 @@ export const arabicMarketingMessages = {
   "marketing.demo.salesRequest": "ممكن عرض سعر للطلب {reference}؟",
   "marketing.demo.customerRequest": "ممكن تشيكون على طلب الإرجاع {reference}؟",
   "marketing.demo.warehouseRequest": "نحتاج تأكيد شحن الطلب {reference}.",
-  "marketing.demo.technicalRequest": "ما نقدر ندخل للنظام. رقم البلاغ {reference}.",
+  "marketing.demo.technicalRequest":
+    "ما نقدر ندخل للنظام. رقم البلاغ {reference}.",
   "marketing.demo.storeTitle": "توفّر المخزون",
   "marketing.demo.storeResolved": "المخزون متوفر والطلب جاهز للاستلام.",
   "marketing.demo.salesTitle": "طلب عرض سعر",
-  "marketing.demo.salesResolved": "أرسلنا عرض السعر بإيميلكم. شكرًا على تأكيد الاستلام.",
+  "marketing.demo.salesResolved":
+    "أرسلنا عرض السعر بإيميلكم. شكرًا على تأكيد الاستلام.",
   "marketing.demo.customerTitle": "متابعة الإرجاع",
-  "marketing.demo.customerResolved": "تمت الموافقة على الإرجاع، وحجزنا الاستلام لبكرة.",
+  "marketing.demo.customerResolved":
+    "تمت الموافقة على الإرجاع، وحجزنا الاستلام لبكرة.",
   "marketing.demo.warehouseTitle": "تأكيد الشحن",
   "marketing.demo.warehouseResolved": "تأكدنا من الشحن. الطلب طلع من المستودع.",
   "marketing.demo.technicalTitle": "مشكلة في الدخول",
-  "marketing.demo.technicalResolved": "رجع الدخول لحسابكم. يعطيكم العافية على تأكيد حلّ المشكلة.",
+  "marketing.demo.technicalResolved":
+    "رجع الدخول لحسابكم. يعطيكم العافية على تأكيد حلّ المشكلة.",
   "marketing.demo.botQuestion": "كم شحنة ترسلون بالشهر؟",
   "marketing.demo.botAnswer": "تقريبًا 200، أغلبها داخل الرياض.",
   "marketing.demo.botHandoff": "بحوّل طلبك لفريق المبيعات مع هالتفاصيل.",
-  "marketing.demo.botReply": "هلا أحمد، معك سارة. وصلني طلبكم لـ 200 شحنة. بجهّز لكم عرض السعر.",
-  "marketing.demo.addressReply": "أكيد. أرسل لنا العنوان الجديد عشان نأكد التعديل قبل الشحن.",
+  "marketing.demo.botReply":
+    "هلا أحمد، معك سارة. وصلني طلبكم لـ 200 شحنة. بجهّز لكم عرض السعر.",
+  "marketing.demo.addressReply":
+    "أكيد. أرسل لنا العنوان الجديد عشان نأكد التعديل قبل الشحن.",
   "marketing.demo.active": "مفعّل",
   "marketing.demo.activate": "احفظ وفعّل",
   "marketing.demo.activated": "تم تفعيل الشرط للرسائل الجديدة بهالقروب.",
-  "marketing.demo.activationHint": "للرسائل الجديدة. التذاكر السابقة تبقى مرتبطة.",
+  "marketing.demo.activationHint":
+    "للرسائل الجديدة. التذاكر السابقة تبقى مرتبطة.",
   "marketing.demo.cancel": "إلغاء",
-  "marketing.demo.ruleError": "اكتب البادئة أو النص، وحدّد عدد صحيح من 1 إلى 64 للأرقام.",
+  "marketing.demo.ruleError":
+    "اكتب البادئة أو النص، وحدّد عدد صحيح من 1 إلى 64 للأرقام.",
   "marketing.demo.ruleDigits": "{count} أرقام",
   "marketing.demo.rulePrefix": "{prefix} + {count} أرقام",
   "marketing.demo.ruleContains": "فيها: {text}",
   "marketing.demo.memberMessage": "أرسل باسم {name} · العميل",
   "marketing.demo.matchedTickets": "ارتبطت الرسالة بـ {count} تذاكر.",
-  "marketing.demo.referenceLimit": "اكتب بحد أقصى 100 رقم مرجعي مختلف في الرسالة.",
+  "marketing.demo.referenceLimit":
+    "اكتب بحد أقصى 100 رقم مرجعي مختلف في الرسالة.",
   "marketing.demo.origin": "الطلب الأصلي",
   "marketing.demo.viewOrigin": "شوف الرسالة الأصلية",
   "marketing.demo.botsSoon": "تحويلات البوتات · قريبًا",
@@ -227,5 +244,5 @@ export const arabicMarketingMessages = {
   "marketing.groups.availability": "قروبات واتساب متاحة. وقروبات سلاك قريبًا.",
   "marketing.bot.upcoming": "بوتات أكثر · قريبًا",
   "marketing.footer.body": "محادثات مترابطة، ومسؤولية واضحة.",
-  "marketing.footer.built": "صُنع بـ ❤️ في الرياض"
+  "marketing.footer.built": "صُنع بـ ❤️ في الرياض",
 } as const satisfies DictionaryFor<typeof englishMarketingMessages>;

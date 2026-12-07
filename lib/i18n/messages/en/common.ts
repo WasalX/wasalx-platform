@@ -4,8 +4,10 @@ export const englishCommonMessages = {
   "common.brand.name": "WasalX",
   "common.metadata.defaultTitle": "WasalX — Connected support operations",
   "common.metadata.titleTemplate": "%s · WasalX",
-  "common.metadata.description": "Email, WhatsApp groups and bot handoffs in one shared inbox. Assign, reply and follow up with a clear owner for every conversation.",
-  "common.metadata.openGraphDescription": "Email, WhatsApp groups and bot handoffs. One shared inbox for your team.",
+  "common.metadata.description":
+    "Email, WhatsApp groups and bot handoffs in one shared inbox. Assign, reply and follow up with a clear owner for every conversation.",
+  "common.metadata.openGraphDescription":
+    "Email, WhatsApp groups and bot handoffs. One shared inbox for your team.",
   "common.metadata.openGraphAlt": "WasalX shared inbox for email and WhatsApp",
   "common.actions.cancel": "Cancel",
   "common.actions.close": "Close",
@@ -35,16 +37,20 @@ export const englishCommonMessages = {
   "common.errors.generic": "Something went wrong. Try again.",
   "common.errors.unauthenticated": "Sign in to continue.",
   "common.errors.reauthenticationRequired": "Reauthenticate to continue.",
-  "common.errors.forbidden": "You do not have permission to perform this action.",
+  "common.errors.forbidden":
+    "You do not have permission to perform this action.",
   "common.errors.notFound": "The requested item could not be found.",
   "common.errors.conflict": "This item changed. Reload and try again.",
-  "common.errors.rateLimited": "Too many requests. Wait a moment and try again.",
+  "common.errors.rateLimited":
+    "Too many requests. Wait a moment and try again.",
   "common.errors.invalid": "Check the information and try again.",
   "common.errors.unavailable": "This service is temporarily unavailable.",
   "common.errors.network": "Check your connection and try again.",
   "common.errors.timeout": "The request took too long. Try again.",
   "common.boundary.error.heading": "WasalX is temporarily unavailable",
-  "common.boundary.error.description": "Nothing was recorded as complete. Try again, or sign in if the problem continues.",
+  "common.boundary.error.description":
+    "Nothing was recorded as complete. Try again, or sign in if the problem continues.",
   "common.notFound.title": "Page not found",
-  "common.notFound.body": "The page may have moved, or you may not have access to it.",
+  "common.notFound.body":
+    "The page may have moved, or you may not have access to it.",
 } as const satisfies MessageDictionary;
