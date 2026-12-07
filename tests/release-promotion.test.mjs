@@ -13,6 +13,300 @@ const bash =
     : "bash";
 const repository = fileURLToPath(new URL("../", import.meta.url));
 
+test("Tier 3 promotion requires exact-attempt gate evidence covering the pinned add-on", async (t) => {
+  const platformRepo = "WasalX/wasalx-platform";
+  const { repository: addonRepo, commit: pinned } = JSON.parse(
+    await readFile(join(repository, "zammad-addon.json"), "utf8"),
+  );
+  const descendant = "a".repeat(40);
+  const platform = "b".repeat(40);
+  const paginated = "--paginate --slurp ";
+  const workflowRuns = (repo, event, sha = "") =>
+    `${sha ? paginated : ""}repos/${repo}/actions/workflows/ci.yml/runs?branch=main${sha ? `&head_sha=${sha}` : ""}&event=${event}&status=success&per_page=100`;
+  const attemptJobs = (repo, id, attempt) =>
+    `${paginated}repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`;
+  const compare = (base, head) =>
+    `repos/${addonRepo}/compare/${base}...${head}?per_page=1`;
+  const addonRuns = (event) => workflowRuns(addonRepo, event);
+  const alerts = `${paginated}repos/${platformRepo}/code-scanning/alerts?state=open&per_page=100`;
+  const pages = (field, ...rows) => [
+    { total_count: rows.length, [field]: rows },
+  ];
+  const run = (repo, event, sha, id, attempt) => ({
+    id,
+    run_attempt: attempt,
+    head_sha: sha,
+    head_repository: { full_name: repo },
+    head_branch: "main",
+    path: ".github/workflows/ci.yml",
+    event,
+    status: "completed",
+    conclusion: "success",
+  });
+  const gates = (sha) =>
+    ["ci-gate", "code-scanning-gate"].map((name) => ({
+      name,
+      head_sha: sha,
+      status: "completed",
+      conclusion: "success",
+    }));
+  const evidence = (status, sha = pinned, jobs = gates(sha)) => ({
+    [addonRuns("schedule")]: { workflow_runs: [], total_count: 0 },
+    [addonRuns("workflow_dispatch")]: {
+      workflow_runs: [run(addonRepo, "workflow_dispatch", sha, 17, 2)],
+      total_count: 101,
+    },
+    [compare(pinned, sha)]: { status },
+    [compare(sha, "main")]: { status: "ahead" },
+    [attemptJobs(addonRepo, 17, 2)]: pages("jobs", ...jobs),
+  });
+  const pin = JSON.stringify({ repository: addonRepo, commit: pinned });
+  const fixture = String.raw`
+source scripts/release/image-manifest.sh
+pin_path=$(mktemp)
+trap 'rm -f -- "$pin_path"' EXIT
+printf '%s\n' "$FIXTURE_PIN" > "$pin_path"
+timeout() {
+  [[ $1 == --kill-after=1s && $2 == 20s ]] || return 2
+  shift 2
+  "$@"
+}
+gh() {
+  [[ $1 == api ]] || return 2
+  if [[ $# == 4 && $2 == repos/"$GITHUB_REPOSITORY"/compare/*...main && $3 == --jq && $4 == .status ]]; then
+    printf 'ahead\n'
+    return
+  fi
+  shift
+  jq -ce --arg endpoint "$*" '.[$endpoint] // error("unexpected API request")' <<< "$FIXTURE_RESPONSES"
+}
+`;
+  const invoke = (
+    responses,
+    input = pin,
+    command = 'require_addon_tier3_lkgr "$pin_path"',
+  ) => {
+    const result = spawnSync(
+      bash,
+      ["--noprofile", "--norc", "-euo", "pipefail", "-c", fixture + command],
+      {
+        cwd: repository,
+        encoding: "utf8",
+        timeout: 10_000,
+        env: {
+          ...process.env,
+          GITHUB_REPOSITORY: platformRepo,
+          FIXTURE_PIN: input,
+          FIXTURE_RESPONSES: JSON.stringify(responses),
+        },
+      },
+    );
+    assert.ifError(result.error);
+    return result;
+  };
+  const absent = `::error::No successful Tier 3 CI and code-scanning gate covering pinned add-on commit ${pinned} in ${addonRepo}`;
+
+  await t.test("accepts identical and descendant commits", () => {
+    for (const [status, sha] of [
+      ["identical", pinned],
+      ["ahead", descendant],
+    ]) {
+      const result = invoke(evidence(status, sha));
+      assert.equal(result.status, 0, result.stderr);
+      for (const detail of [addonRepo, pinned, sha, "run 17", "attempt 2"])
+        assert.ok(result.stdout.includes(detail));
+    }
+  });
+
+  await t.test(
+    "rejects commits that do not cover the pin or are outside canonical main",
+    () => {
+      for (const route of [
+        compare(pinned, descendant),
+        compare(descendant, "main"),
+      ]) {
+        for (const status of ["behind", "diverged"]) {
+          const result = invoke({
+            ...evidence("ahead", descendant),
+            [route]: { status },
+          });
+          assert.equal(result.status, 1, result.stderr);
+          assert.ok(result.stderr.includes(absent));
+        }
+      }
+    },
+  );
+
+  await t.test(
+    "checks the newest candidates first and falls back to earlier evidence",
+    () => {
+      const responses = {
+        ...evidence("identical"),
+        [addonRuns("schedule")]: {
+          workflow_runs: [run(addonRepo, "schedule", descendant, 18, 1)],
+        },
+        [compare(pinned, descendant)]: { status: "ahead" },
+        [compare(descendant, "main")]: { status: "ahead" },
+        [attemptJobs(addonRepo, 18, 1)]: pages("jobs", ...gates(descendant)),
+      };
+      const newest = invoke(responses);
+      assert.equal(newest.status, 0, newest.stderr);
+      assert.match(newest.stdout, /run 18 \(attempt 1\)/u);
+
+      const result = invoke({
+        ...responses,
+        [compare(descendant, "main")]: { status: "diverged" },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /run 17 \(attempt 2\)/u);
+
+      const invalid = invoke({
+        ...evidence("identical"),
+        [compare(pinned, "main")]: { status: "unknown" },
+      });
+      assert.equal(invalid.status, 1, invalid.stderr);
+      assert.match(invalid.stderr, /Invalid commit comparison/u);
+    },
+  );
+
+  await t.test(
+    "considers only the ten newest candidates across both events",
+    () => {
+      const schedule = (count) => ({
+        workflow_runs: Array.from({ length: count }, (_, index) =>
+          run(addonRepo, "schedule", descendant, 18 + index, 1),
+        ),
+      });
+      const responses = {
+        ...evidence("identical"),
+        [compare(pinned, descendant)]: { status: "behind" },
+      };
+      const blocked = invoke({
+        ...responses,
+        [addonRuns("schedule")]: schedule(10),
+      });
+      assert.equal(blocked.status, 1, blocked.stderr);
+      assert.ok(blocked.stderr.includes(absent));
+      const passed = invoke({
+        ...responses,
+        [addonRuns("schedule")]: schedule(9),
+      });
+      assert.equal(passed.status, 0, passed.stderr);
+      assert.match(passed.stdout, /run 17 \(attempt 2\)/u);
+    },
+  );
+
+  await t.test("rejects invalid run IDs, attempts, and commit SHAs", () => {
+    for (const fields of [
+      { id: 0 },
+      { run_attempt: 1.5 },
+      { head_sha: "z".repeat(40) },
+    ]) {
+      const result = invoke({
+        ...evidence("identical"),
+        [addonRuns("schedule")]: {
+          workflow_runs: [
+            { ...run(addonRepo, "schedule", pinned, 18, 1), ...fields },
+          ],
+        },
+      });
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /Invalid add-on Tier 3 workflow evidence/u);
+    }
+  });
+
+  await t.test(
+    "rejects missing, failed, or mismatched jobs regardless of another attempt",
+    () => {
+      for (const other of gates(pinned)) {
+        const valid = gates(pinned).filter(({ name }) => name !== other.name);
+        for (const jobs of [
+          valid,
+          [...valid, { ...other, conclusion: "failure" }],
+          [...valid, { ...other, head_sha: descendant }],
+        ]) {
+          const result = invoke({
+            ...evidence("identical", pinned, jobs),
+            [attemptJobs(addonRepo, 17, 1)]: pages("jobs", ...gates(pinned)),
+          });
+          assert.equal(result.status, 1, result.stderr);
+          assert.ok(result.stderr.includes(absent));
+        }
+      }
+    },
+  );
+
+  await t.test(
+    "rejects malformed and unexpected pins before querying GitHub",
+    () => {
+      for (const input of [
+        "{",
+        "{}",
+        `${pin}\n${pin}`,
+        JSON.stringify({ repository: addonRepo, commit: "a".repeat(39) }),
+        JSON.stringify({ repository: `${addonRepo}\n`, commit: pinned }),
+        JSON.stringify({
+          repository: "fixture/unexpected-addon",
+          commit: pinned,
+        }),
+      ]) {
+        const result = invoke({}, input);
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /Invalid Zammad add-on pin/u);
+        assert.doesNotMatch(result.stderr, /Tier 3 workflow evidence/u);
+      }
+    },
+  );
+
+  await t.test(
+    "RC admission fails after a green platform run and clean platform alerts if the add-on fails",
+    () => {
+      const responses = {
+        ...evidence("identical", pinned, []),
+        [workflowRuns(platformRepo, "schedule", platform)]: pages(
+          "workflow_runs",
+          run(platformRepo, "schedule", platform, 12, 1),
+        ),
+        [attemptJobs(platformRepo, 12, 1)]: pages("jobs", ...gates(platform)),
+        [alerts]: [[]],
+      };
+      const command = `require_tier3_lkgr ${platform}`;
+      const blocked = invoke(responses, pin, command);
+      assert.match(blocked.stdout, /0 open blocking code-scanning alerts/u);
+      assert.equal(blocked.status, 1, blocked.stderr);
+      assert.ok(blocked.stderr.includes(absent));
+      const passed = invoke(
+        { ...responses, ...evidence("identical") },
+        pin,
+        command,
+      );
+      assert.equal(passed.status, 0, passed.stderr);
+
+      const blockedAlert = invoke(
+        {
+          ...responses,
+          [alerts]: [
+            [
+              {
+                number: 1,
+                rule: { id: "fixture-rule", security_severity_level: "high" },
+              },
+            ],
+          ],
+        },
+        pin,
+        command,
+      );
+      assert.equal(blockedAlert.status, 1, blockedAlert.stderr);
+      assert.match(
+        blockedAlert.stdout,
+        /1 open blocking code-scanning alerts/u,
+      );
+      assert.equal(blockedAlert.stderr, "");
+    },
+  );
+});
+
 test("dev deployment receipts retain exact digests and reject invalid identities and inputs", () => {
   const commit = "a".repeat(40);
   const image = "ghcr.io/wasalx/portal@sha256:" + "b".repeat(64);
