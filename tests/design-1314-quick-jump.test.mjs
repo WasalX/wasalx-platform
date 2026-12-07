@@ -214,22 +214,18 @@ test("quick-jump role matrix fails closed for every role", () => {
       openReviewCount: 2,
       t,
     });
-    assert.deepEqual(
-      viewIdsOf(liveCommands),
-      EXPECTED_LIVE_VIEWS[role],
-      `live views for ${role} must match exact permitted role set`,
-    );
+    const liveIds = viewIdsOf(liveCommands);
+    assert.deepEqual(liveIds, EXPECTED_LIVE_VIEWS[role]);
     for (const command of liveCommands) {
       assert.doesNotMatch(command.id, forbiddenRoute);
       if (command.group === "views") {
         assert.ok(canAccessTenantView(command.viewId, role, false));
       }
     }
-    assert.equal(
-      liveCommands.some((c) => c.id === reviewId),
-      can(role, "review:read") && can(role, "delivery:read"),
-      `review queue triage visibility for ${role}`,
-    );
+    const hasReview = liveCommands.some((c) => c.id === reviewId);
+    const canReadReview = can(role, "review:read");
+    const canReadDelivery = can(role, "delivery:read");
+    assert.equal(hasReview, canReadReview && canReadDelivery);
 
     const demoCommands = buildQuickJumpCommands({
       role,
@@ -240,21 +236,14 @@ test("quick-jump role matrix fails closed for every role", () => {
       openReviewCount: 4,
       t,
     });
-    assert.deepEqual(
-      viewIdsOf(demoCommands),
-      EXPECTED_DEMO_VIEWS[role],
-      `private-demo views for ${role} must omit live-only views`,
-    );
+    const demoIds = viewIdsOf(demoCommands);
+    assert.deepEqual(demoIds, EXPECTED_DEMO_VIEWS[role]);
     assert.equal(demoCommands.some((c) => c.id === reviewId), false);
   }
 
-  const agentForbidden = ["cases", "team", "support", "audit", "settings"];
-  for (const forbidden of agentForbidden) {
-    assert.equal(
-      canAccessTenantView(forbidden, "agent", false),
-      false,
-      `agent must not access ${forbidden}`,
-    );
+  const blocked = ["cases", "team", "support", "audit", "settings"];
+  for (const forbidden of blocked) {
+    assert.equal(canAccessTenantView(forbidden, "agent", false), false);
   }
   assert.equal(canAccessReviewQueue("agent", false), false);
   assert.equal(canAccessTenantView("support", "supervisor", false), false);
@@ -283,11 +272,7 @@ test("quick-jump role matrix fails closed for every role", () => {
       openReviewCount: 5,
       t,
     });
-    assert.deepEqual(
-      denied,
-      [],
-      `invalid role ${String(invalidRole)} must produce zero commands`,
-    );
+    assert.deepEqual(denied, []);
   }
 });
 
@@ -381,19 +366,26 @@ test("shortcut guards protect inputs and open modals", () => {
   };
   assert.equal(isEditableShortcutTarget(nestedInputTarget), true);
   assert.equal(hasOpenModalDialog(null), false);
-  assert.equal(hasOpenModalDialog({ querySelector: () => null }), false);
-  const openDialogDoc = { querySelector: () => ({ tagName: "DIALOG" }) };
+  const emptyDoc = {
+    querySelector() {
+      return null;
+    },
+  };
+  assert.equal(hasOpenModalDialog(emptyDoc), false);
+  const openDialogDoc = {
+    querySelector() {
+      return { tagName: "DIALOG" };
+    },
+  };
   assert.equal(hasOpenModalDialog(openDialogDoc), true);
 });
 
 test("QuickJumpDialog reuses shared primitives lazily", async () => {
-  const [dialog, dialogCss, triggerCss, app, tenantUi] = await Promise.all([
-    read("app/QuickJumpDialog.tsx"),
-    read("app/QuickJumpDialog.module.css"),
-    read("app/QuickJumpTrigger.module.css"),
-    read("app/WasalXApp.tsx"),
-    read("app/tenant-ui.tsx"),
-  ]);
+  const dialog = await read("app/QuickJumpDialog.tsx");
+  const dialogCss = await read("app/QuickJumpDialog.module.css");
+  const triggerCss = await read("app/QuickJumpTrigger.module.css");
+  const app = await read("app/WasalXApp.tsx");
+  const tenantUi = await read("app/tenant-ui.tsx");
 
   assert.match(dialog, /import \{ ModalDialog \} from "\.\/ModalDialog";/u);
   const iconImport = /import \{ MarketingIcon \} from "\.\/MarketingIcon";/u;
