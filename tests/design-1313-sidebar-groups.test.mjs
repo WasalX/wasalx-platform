@@ -183,16 +183,20 @@ test("sidebar group CSS uses design tokens, logical properties, zero Arabic lett
   );
   assert.match(
     globals,
-    /\.sidebar-group-items\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;\s*gap:\s*0;\s*\}/u,
+    /\.sidebar-group \+ \.sidebar-group\s*\{\s*margin-block-start:\s*var\(--wx-space-2\);\s*\}/u,
   );
   assert.match(
     globals,
-    /\.sidebar nav :is\(button,a\)\s*\{[^}]*min-block-size:\s*32px;[^}]*padding:\s*var\(--wx-space-1\) var\(--wx-space-2\);/u,
-    "desktop sidebar nav links keep compact >= 32 px height with spacing tokens",
+    /\.sidebar-group-items\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;\s*gap:\s*1px;\s*\}/u,
   );
   assert.match(
     globals,
-    /@media \(any-pointer: coarse\)\s*\{\s*\.sidebar nav :is\(button, a\)\s*\{\s*min-block-size:\s*44px;\s*\}\s*\}/u,
+    /\.sidebar nav :is\(button,a\)\s*\{[^}]*height:\s*32px;[^}]*padding:\s*0 var\(--wx-space-2\);/u,
+    "desktop sidebar nav links keep compact 32 px height with spacing tokens",
+  );
+  assert.match(
+    globals,
+    /@media\(any-pointer:coarse\)\{[^\n]*\.sidebar nav :is\(button,a\)\{min-block-size:44px\}/u,
     "coarse-pointer sidebar nav links preserve the 44 px touch floor",
   );
   assert.match(
@@ -202,7 +206,7 @@ test("sidebar group CSS uses design tokens, logical properties, zero Arabic lett
   );
   assert.match(
     globals,
-    /@media\(max-width:760px\)\{[^\n]*\.sidebar nav\{grid-column:1\/-1;grid-row:3;display:flex;flex-direction:column;gap:var\(--wx-space-3\);[^\n]*\.sidebar-group-items\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:var\(--wx-space-1\)\}\.sidebar nav :is\(button,a\)\{width:100%;min-height:44px\}/u,
+    /@media\(max-width:760px\)\{[^\n]*\.sidebar nav\{grid-column:1\/-1;grid-row:3;display:flex;flex-direction:column;gap:var\(--wx-space-3\);[^\n]*\.sidebar-group\+\.sidebar-group\{margin-block-start:0\}\.sidebar-group-items\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:var\(--wx-space-1\)\}\.sidebar nav :is\(button,a\)\{width:100%;min-height:44px\}/u,
     "mobile drawer stacks sections vertically with a 2-column item grid and 44 px targets",
   );
   assert.match(

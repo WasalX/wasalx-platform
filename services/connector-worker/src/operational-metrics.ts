@@ -1,8 +1,16 @@
 import type { Redis } from "ioredis";
 import type { Pool } from "pg";
-import { recordMetric, recordStructuredLog, safeErrorCode } from "@wasalx/observability";
+import {
+  recordMetric,
+  recordStructuredLog,
+  safeErrorCode,
+} from "@wasalx/observability";
 
-type RuntimeMetricRow = { metric: string; dimension: string; value: number | string };
+type RuntimeMetricRow = {
+  metric: string;
+  dimension: string;
+  value: number | string;
+};
 
 export class OperationalMetricsSampler {
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -13,8 +21,14 @@ export class OperationalMetricsSampler {
     private readonly redis: Redis,
     private readonly intervalMs = 15_000,
   ) {
-    if (!Number.isSafeInteger(intervalMs) || intervalMs < 5_000 || intervalMs > 60_000) {
-      throw new Error("Operational metrics interval must be between 5000 and 60000 milliseconds");
+    if (
+      !Number.isSafeInteger(intervalMs) ||
+      intervalMs < 5_000 ||
+      intervalMs > 60_000
+    ) {
+      throw new Error(
+        "Operational metrics interval must be between 5000 and 60000 milliseconds",
+      );
     }
   }
 
@@ -38,15 +52,39 @@ export class OperationalMetricsSampler {
         "SELECT metric,dimension,value FROM app.observability_runtime_metrics()",
       );
       for (const row of result.rows) this.record(row);
-      recordMetric("wasalx_database_pool_connections", this.pool.totalCount, { component: "connector_worker", state: "total" });
-      recordMetric("wasalx_database_pool_connections", this.pool.idleCount, { component: "connector_worker", state: "idle" });
-      recordMetric("wasalx_database_pool_connections", this.pool.waitingCount, { component: "connector_worker", state: "waiting" });
-      recordMetric("wasalx_database_pool_connections", poolMaximum(this.pool), { component: "connector_worker", state: "maximum" });
-      recordMetric("wasalx_dependency_ready", 1, { component: "connector_worker", dependency: "postgresql_metrics" });
-      recordMetric("wasalx_dependency_ready", this.redis.status === "ready" ? 1 : 0, { component: "connector_worker", dependency: "redis" });
+      recordMetric("wasalx_database_pool_connections", this.pool.totalCount, {
+        component: "connector_worker",
+        state: "total",
+      });
+      recordMetric("wasalx_database_pool_connections", this.pool.idleCount, {
+        component: "connector_worker",
+        state: "idle",
+      });
+      recordMetric("wasalx_database_pool_connections", this.pool.waitingCount, {
+        component: "connector_worker",
+        state: "waiting",
+      });
+      recordMetric("wasalx_database_pool_connections", poolMaximum(this.pool), {
+        component: "connector_worker",
+        state: "maximum",
+      });
+      recordMetric("wasalx_dependency_ready", 1, {
+        component: "connector_worker",
+        dependency: "postgresql_metrics",
+      });
+      recordMetric(
+        "wasalx_dependency_ready",
+        this.redis.status === "ready" ? 1 : 0,
+        { component: "connector_worker", dependency: "redis" },
+      );
     } catch (error) {
-      recordMetric("wasalx_dependency_ready", 0, { component: "connector_worker", dependency: "postgresql_metrics" });
-      recordStructuredLog("error", "operational_metrics.sample_failed", { error_code: safeErrorCode(error) });
+      recordMetric("wasalx_dependency_ready", 0, {
+        component: "connector_worker",
+        dependency: "postgresql_metrics",
+      });
+      recordStructuredLog("error", "operational_metrics.sample_failed", {
+        error_code: safeErrorCode(error),
+      });
     } finally {
       this.running = false;
     }
@@ -61,11 +99,12 @@ export class OperationalMetricsSampler {
       return;
     }
     if (row.metric === "queue_age_seconds") {
-      const name = dimension === "inbound"
-        ? "wasalx_inbox_queue_age_seconds"
-        : dimension === "delivery"
-          ? "wasalx_outbox_queue_age_seconds"
-          : "wasalx_work_queue_age_seconds";
+      const name =
+        dimension === "inbound"
+          ? "wasalx_inbox_queue_age_seconds"
+          : dimension === "delivery"
+            ? "wasalx_outbox_queue_age_seconds"
+            : "wasalx_work_queue_age_seconds";
       recordMetric(name, value, { queue: dimension });
       return;
     }
@@ -83,8 +122,23 @@ function poolMaximum(pool: Pool) {
 function boundedDimension(value: string) {
   const normalized = value.toLowerCase();
   return new Set([
-    "inbound", "delivery", "zammad_status", "connection", "privacy", "provisioning", "quarantine",
-    "provisioning", "awaiting_auth", "connecting", "working", "degraded", "action_required", "failed",
-    "paused", "revoked",
-  ]).has(normalized) ? normalized : "unknown";
+    "inbound",
+    "delivery",
+    "zammad_status",
+    "connection",
+    "privacy",
+    "provisioning",
+    "quarantine",
+    "provisioning",
+    "awaiting_auth",
+    "connecting",
+    "working",
+    "degraded",
+    "action_required",
+    "failed",
+    "paused",
+    "revoked",
+  ]).has(normalized)
+    ? normalized
+    : "unknown";
 }

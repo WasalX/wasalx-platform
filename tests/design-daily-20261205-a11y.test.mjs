@@ -425,3 +425,167 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
     /@media \(any-pointer: coarse\) \{\s*\.primaryButton,\s*\.secondaryButton \{\s*min-block-size: 44px;\s*\}\s*\}/u,
   );
 });
+
+test("shell targets, desktop sidebar density, forced-colors inactive tabs, and mobile Settings scroll cue hold (#1309)", async () => {
+  const globals = await read("app/globals.css");
+
+  // A1: .switch keeps 31x18 visual track with >= 24px fine-pointer hit target and 44x44 coarse target.
+  assert.match(
+    globals,
+    /\.switch\{position:relative;--switch-thumb-offset:13px;flex:0 0 auto;width:31px;height:18px;/u,
+  );
+  assert.match(
+    globals,
+    /\.switch::after\{content:"";position:absolute;inset:50% auto auto 50%;width:max\(100%,24px\);height:24px;min-inline-size:24px;min-block-size:24px;translate:-50% -50%;background:transparent;pointer-events:auto\}/u,
+  );
+
+  // A1 + A3: coarse-pointer workspace switcher summary is >= 44x44 px and sidebar nav links stay >= 44 px.
+  const coarseBlock = globals.match(
+    /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),.*?\}\}/u,
+  )?.[0];
+  assert.ok(coarseBlock, "app/globals.css defines the primary coarse-pointer block");
+  assert.match(
+    coarseBlock,
+    /\.workspace-select summary\{width:auto;min-inline-size:44px;min-block-size:44px\}/u,
+  );
+  assert.match(
+    coarseBlock,
+    /\.sidebar nav :is\(button,a\)\{min-block-size:44px\}/u,
+  );
+
+  // A1 + A8d: mobile Settings tabs keep >= 24 px fine-pointer width, >= 44 px coarse width, and scroll affordance.
+  const phoneSettings = globals.match(
+    /@media\(max-width:760px\)\{\.operational-drawer[^\n]*\}/u,
+  )?.[0];
+  assert.ok(phoneSettings, "app/globals.css defines the mobile Settings tab strip block");
+  assert.match(
+    phoneSettings,
+    /\.settings-nav\{scroll-padding-inline:var\(--wx-space-4\);overscroll-behavior-inline:contain;scrollbar-width:thin;scrollbar-color:var\(--border-strong\) transparent\}/u,
+  );
+  assert.match(
+    phoneSettings,
+    /\.settings-nav:not\(\.settings-skeleton-nav\)\{align-items:end;gap:var\(--wx-space-4\);padding-block:0;padding-inline:var\(--wx-space-4\) var\(--wx-space-6\);overflow-y:hidden\}/u,
+  );
+  assert.match(
+    phoneSettings,
+    /\.settings-nav:not\(\.settings-skeleton-nav\) button\{min-inline-size:24px;height:48px;padding:0;border-bottom:2px solid transparent;/u,
+  );
+  assert.match(
+    globals,
+    /@media \(any-pointer: coarse\) \{ \.settings-nav:not\(\.settings-skeleton-nav\) button \{ min-inline-size: 44px; \} \}/u,
+  );
+
+  // A7: .search input fills the full control block size rather than measuring 18 px.
+  assert.match(
+    globals,
+    /\.search input\{flex:1;min-width:0;height:100%;min-block-size:0;border:0;background:transparent;color:var\(--text\);font-size:var\(--wx-font-size-1\)\}/u,
+  );
+
+  // A3: desktop sidebar nav uses tighter 32 px rows + 1 px gap and subtle non-gradient scroll styling.
+  assert.match(
+    globals,
+    /\.sidebar>nav\{min-height:0;flex:1;gap:1px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var\(--border-strong\) transparent;padding-block-end:var\(--wx-space-2\);scroll-padding-block:var\(--wx-space-2\)\}/u,
+  );
+  assert.match(
+    globals,
+    /\.sidebar nav :is\(button,a\) \{ height:32px; flex-shrink:0;/u,
+  );
+
+  // A8a: forced-colors removes stray 2 px bottom borders from inactive tabs while preserving active Highlight.
+  const forcedGlobals =
+    globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ?? "";
+  assert.match(
+    forcedGlobals,
+    /\.tabs button:not\(\.active\):not\(\[aria-selected="true"\]\):not\(\[aria-pressed="true"\]\),\s*\.settings-nav:not\(\.settings-skeleton-nav\) button:not\(\.active\):not\(\[aria-selected="true"\]\)\s*\{\s*border-block-end-width:\s*0;\s*\}/u,
+  );
+});
+
+test("Arabic product copy standardizes on WasalX, Platform search avoids slug jargon, and app TSX removes raw U+2301 glyphs (#1309)", async () => {
+  const { readdir } = await import("node:fs/promises");
+  const [
+    enPlatform,
+    arPlatform,
+    arTenant,
+    arAutomation,
+    arCases,
+    arCommon,
+    arAuth,
+    arInvitation,
+    settings,
+    audit,
+    globals,
+  ] = await Promise.all([
+    read("lib/i18n/messages/en/platform.ts"),
+    read("lib/i18n/messages/ar/platform.ts"),
+    read("lib/i18n/messages/ar/tenant.ts"),
+    read("lib/i18n/messages/ar/automation.ts"),
+    read("lib/i18n/messages/ar/cases.ts"),
+    read("lib/i18n/messages/ar/common.ts"),
+    read("lib/i18n/messages/ar/auth.ts"),
+    read("lib/i18n/messages/ar/invitation.ts"),
+    read("app/TenantSettings.tsx"),
+    read("app/Audit.tsx"),
+    read("app/globals.css"),
+  ]);
+
+  // A8b: product Arabic catalogues standardize on "WasalX" (marketing.ts excluded).
+  for (const [name, catalogue] of [
+    ["ar/tenant.ts", arTenant],
+    ["ar/platform.ts", arPlatform],
+    ["ar/automation.ts", arAutomation],
+    ["ar/cases.ts", arCases],
+    ["ar/common.ts", arCommon],
+    ["ar/auth.ts", arAuth],
+    ["ar/invitation.ts", arInvitation],
+  ]) {
+    assert.doesNotMatch(
+      catalogue,
+      /و?ا?صل إكس/u,
+      `${name}: standardize product Arabic brand copy on WasalX`,
+    );
+  }
+
+  // A8c: Platform Console search placeholder avoids internal "slug" jargon.
+  assert.match(
+    enPlatform,
+    /"platform\.tenants\.searchPlaceholder": "Search workspaces",/u,
+  );
+  assert.match(
+    arPlatform,
+    /"platform\.tenants\.searchPlaceholder": "البحث في مساحات العمل",/u,
+  );
+
+  // A8d: no raw U+2301 (⌁) glyphs in app TSX; Identity/Privacy/Audit notices use MarketingIcon at --wx-icon-size-inline.
+  const rawElectricArrows = [];
+  for (const file of await readdir(new URL("app/", root), { recursive: true })) {
+    const path = `app/${file.replaceAll("\\", "/")}`;
+    if (path.endsWith(".tsx") && (await read(path)).includes("⌁")) {
+      rawElectricArrows.push(path);
+    }
+  }
+  assert.deepEqual(
+    rawElectricArrows,
+    [],
+    'use <MarketingIcon name="shield" /> instead of raw Unicode U+2301 (⌁)',
+  );
+  assert.match(
+    settings,
+    /<div className="settings-secret-boundary settings-wide"><span aria-hidden="true"><MarketingIcon name="shield" \/><\/span>/u,
+  );
+  assert.match(
+    settings,
+    /<span className="privacy-scope-icon" aria-hidden="true"><MarketingIcon name="shield" \/><\/span>/u,
+  );
+  assert.match(
+    settings,
+    /<div className="privacy-export-contract"><span aria-hidden="true"><MarketingIcon name="shield" \/><\/span>/u,
+  );
+  assert.match(
+    audit,
+    /<div className="audit-export-note"><span aria-hidden="true"><MarketingIcon name="shield" \/><\/span>/u,
+  );
+  assert.match(
+    globals,
+    /:is\(\.settings-secret-boundary>span,\.privacy-scope-icon,\.privacy-export-contract>span,\.audit-export-note>span\)>\.marketing-icon\{inline-size:var\(--wx-icon-size-inline\);block-size:var\(--wx-icon-size-inline\);flex:none\}/u,
+  );
+});
