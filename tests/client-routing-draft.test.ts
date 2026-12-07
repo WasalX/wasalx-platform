@@ -23,5 +23,5 @@ test("the routing editor shows where preselected queues came from and activation
   assert.match(source, /routing\.editor\.supportSingle/u);
   assert.match(source, /routing\.activation\.noSupportEntries/u);
   const english = await readFile(new URL("../lib/i18n/messages/en/automation.ts", import.meta.url), "utf8");
-  assert.match(english, /"routing\.editor\.supportFromActive": "Carried over from active version\./u);
+  assert.match(english, /"routing\.editor\.supportFromActive":\s*"Carried over from active version\./u);
 });
