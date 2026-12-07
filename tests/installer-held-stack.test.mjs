@@ -175,6 +175,7 @@ test("fresh guest options are explicit and fail closed in both installer CLIs", 
   for (const [project, markers, flags, expected] of [
     ["wasalx-dev-fresh", {}, ["--dev-fresh-held"], /check WASALX_INSTALL_EXPECTED_HOSTNAME/],
     ["wasalx-dev-fresh", {}, ["--dev-fresh-held", "--dev-simulator"], /check WASALX_INSTALL_EXPECTED_HOSTNAME/],
+    ["wasalx-dev-fresh", { GITHUB_ACTIONS: "true" }, ["--dev-fresh-held", "--rehearsal-main", sha], /fresh held and simulator options require a side-by-side DEV project/],
     ["wasalx-live", {}, ["--dev-fresh-held"], /fresh held and simulator options require a side-by-side DEV project/],
     ["wasalx-nightly", { GITHUB_ACTIONS: "true" }, ["--dev-fresh-held", "--dev-simulator"], /fresh held and simulator options require a side-by-side DEV project/],
     ["wasalx-prod", {}, ["--dev-fresh-held", "--dev-simulator"], /fresh held and simulator options require a side-by-side DEV project/],
@@ -196,6 +197,22 @@ test("fresh guest options are explicit and fail closed in both installer CLIs", 
       assert.equal(result.stdout, "");
     }
   }
+});
+
+test("hosted fresh simulator requires pinned trust before reading installer inputs", () => {
+  const envFile = fileURLToPath(new URL("./missing-installer-env", import.meta.url));
+  const result = spawnSync(process.execPath, ["--", "scripts/release/installer-stages.mjs", "replace",
+    "--env-file", envFile, "--project-name", "wasalx-dev-fresh", "--dev-simulator", "--dev-fresh-held",
+    "--target", "dev", "--local-registry", "127.0.0.1:5007",
+    "--hosted-images", envFile, "--hosted-images-sha256", "a".repeat(64)], {
+    cwd: repositoryRoot, encoding: "utf8", timeout: 10000, windowsHide: true,
+    env: { ...process.env, GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted",
+      DEPLOY_ENVIRONMENT: "", WASALX_ENVIRONMENT: "", WASALX_INSTALL_EXPECTED_HOSTNAME: os.hostname() },
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /hosted simulator requires a separate trusted Sigstore root/u);
 });
 
 test("DEV preflight overlay only runs a local notice", async () => {
@@ -439,6 +456,7 @@ function freshHeldStackFixture() {
     if (devHeldServices.includes(row.service) || row.service === "public-webhook-preflight") {
       row.State.Status = "created";
       row.State.StartedAt = "0001-01-01T00:00:00Z";
+      row.HostConfig.RestartPolicy.MaximumRetryCount = 0;
     }
   }
   const { services } = fixture.compose;
@@ -479,7 +497,24 @@ test("fresh held smoke rejects started holds and names the service", () => {
       assert.throws(() => projectStack(fixture), { message: service + " fresh hold must be in the created state" });
     }
     row.State = created;
+    row.State.StartedAt = "2026-08-24T09:00:00Z";
+    assert.throws(() => projectStack(fixture), { message: service + " fresh hold has a start timestamp" });
+    row.State.StartedAt = "0001-01-01T00:00:00Z";
   }
+});
+
+test("fresh held smoke rejects mailer retry policy, retry limit and restart history", () => {
+  const fixture = freshHeldStackFixture();
+  const mailer = fixture.containers.find(row => row.service === "invitation-mailer");
+  const policy = mailer.HostConfig.RestartPolicy;
+  policy.MaximumRetryCount = 4;
+  assert.throws(() => projectStack(fixture), /fresh held mailer has a retry limit/u);
+  policy.MaximumRetryCount = 0;
+  fixture.compose.services[mailer.service].restart = policy.Name = "on-failure";
+  assert.throws(() => projectStack(fixture), /fresh held mailer has a retry policy/u);
+  fixture.compose.services[mailer.service].restart = policy.Name = "unless-stopped";
+  mailer.RestartCount = 1;
+  assert.throws(() => projectStack(fixture), /invitation-mailer restart history changed/u);
 });
 
 test("fresh held smoke checks the runtime root filesystem of a read-only service", () => {
@@ -538,11 +573,13 @@ test("fresh held simulator smoke writes a project-scoped receipt with hold evide
   services.portal.depends_on = Object.fromEntries(oneShots.map(name => [name, completed]));
   services.portal.environment = { PORTAL_DATA_BACKEND: "control-plane", NODE_ENV: "production" };
   services["waha-gows"].depends_on = { [prerequisite]: completed };
+  services["invitation-mailer"].restart = "unless-stopped";
   const held = [...devHeldServices, prerequisite].sort();
   const containers = Object.fromEntries(names.map(name => {
     const running = !held.includes(name) && !oneShots.includes(name);
     return [name, {
-      Id: name, Config: { Image: image }, Image: details.Id, RestartCount: 0, HostConfig: {},
+      Id: name, Config: { Image: image }, Image: details.Id, RestartCount: 0,
+      HostConfig: { RestartPolicy: { Name: services[name].restart ?? "no", MaximumRetryCount: 0 } },
       State: { Status: running ? "running" : held.includes(name) ? "created" : "exited", Running: running,
         Pid: running ? 100 : 0, Paused: false, Dead: false, ExitCode: 0,
         StartedAt: held.includes(name) ? "0001-01-01T00:00:00Z" : "2026-08-24T09:00:00Z" },
@@ -588,7 +625,13 @@ test("fresh held simulator smoke writes a project-scoped receipt with hold evide
   for (const service of held) {
     const row = receipt.services.find(item => item.service === service);
     assert.equal(row.state, "created");
+    assert.equal(row.running, false);
+    assert.equal(row.pid, 0);
     assert.equal(row.startedAt, "0001-01-01T00:00:00Z");
+    assert.equal(row.restartCount, 0);
     assert.equal(row.health, null);
   }
+  const mailer = receipt.services.find(row => row.service === "invitation-mailer");
+  assert.equal(mailer.restartPolicy, "unless-stopped");
+  assert.equal(mailer.maximumRetryCount, 0);
 });

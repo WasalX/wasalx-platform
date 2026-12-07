@@ -12,6 +12,7 @@ import { assertLocalRegistry, localRegistryReference } from "./installer-hosted-
 const root = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const shaPattern = /^[0-9a-f]{40}$/u;
 const digestPattern = /^sha256:[0-9a-f]{64}$/u;
+const unstartedAt = "0001-01-01T00:00:00Z";
 const expectedFullServices = [
   "alertmanager", "clamav", "connector-worker", "control-api", "full-qualification-seed", "grafana",
   "identity-policy-activator", "jaeger", "keycloak", "keycloak-bootstrap",
@@ -492,6 +493,13 @@ export function projectStack({ compose, containers, imageInspections, catalog, c
       assert.equal(container.State.Running, false); assert.equal(container.State.Pid, 0);
       assert.equal(container.State.Restarting ?? false, false);
       assert.equal(container.State.Paused, false); assert.equal(container.State.Dead, false);
+      if (freshHold) {
+        assert.equal(container.State.StartedAt, unstartedAt, `${container.service} fresh hold has a start timestamp`);
+        if (container.service === "invitation-mailer") {
+          assert.notEqual(restartPolicy, "on-failure", "fresh held mailer has a retry policy");
+          assert.equal(container.HostConfig?.RestartPolicy?.MaximumRetryCount, 0, "fresh held mailer has a retry limit");
+        }
+      }
       if (devFreshHeld && definition.read_only) assert.equal(container.HostConfig.ReadonlyRootfs, true);
       if (devPreimages && !preservedOld && !oneShot) {
         const before = devPreimages.services.find(({ service }) => service === container.service);
@@ -539,6 +547,8 @@ export function projectStack({ compose, containers, imageInspections, catalog, c
       imageId: image.Id,
       restartCount: container.RestartCount,
       startedAt: container.State.StartedAt ?? null,
+      ...(freshHold && isHeld ? { running: container.State.Running, pid: container.State.Pid } : {}),
+      ...(freshHold && container.service === "invitation-mailer" ? { maximumRetryCount: container.HostConfig.RestartPolicy.MaximumRetryCount } : {}),
       candidateId,
       oneShot,
       restartPolicy,

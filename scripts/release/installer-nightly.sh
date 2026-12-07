@@ -20,8 +20,14 @@ diagnostics="$work/diagnostics"
 registry=127.0.0.1:5007
 registry_container="$project-registry"
 registry_overlay="$full_env.$project.registry.compose.json"
+held_project=wasalx-dev-nightly-held
+held_env="$work/held.env"
+nightly_overlay=scripts/release/installer-nightly.compose.yaml
+simulator_overlay=scripts/release/installer-dev-simulator.compose.yaml
 compose=(docker compose --env-file "$full_env" -f compose.yaml -f compose.full.yaml
-  --profile full --profile runtime-workers --project-name "$project" -f scripts/release/installer-nightly.compose.yaml)
+  --profile full --profile runtime-workers --project-name "$project" -f "$nightly_overlay")
+held_compose=(docker compose --env-file "$held_env" -f compose.yaml -f compose.full.yaml
+  --profile full --profile runtime-workers --project-name "$held_project" -f "$nightly_overlay" -f "$simulator_overlay")
 mkdir -p "$diagnostics"
 
 inventory() {
@@ -30,15 +36,15 @@ inventory() {
 }
 
 record_health_failures() {
-  local ids
-  ids=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$project" \
+  local project_name=$1 ids
+  ids=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$project_name" \
     --filter health=starting --filter health=unhealthy) || return
   [[ -n "$ids" ]] || return 0
-  local -a containers
-  mapfile -t containers <<< "$ids"
+  local -a unhealthy
+  mapfile -t unhealthy <<< "$ids"
   # Inspect only health data. Free-form probe output can contain secrets.
   docker inspect --type container --format \
-    '[{{json (index .Config.Labels "com.docker.compose.service")}},{{json .State.Health}}]' "${containers[@]}" |
+    '[{{json (index .Config.Labels "com.docker.compose.service")}},{{json .State.Health}}]' "${unhealthy[@]}" |
     jq -c '
       . as [$service, $health]
       | select($service | test("^[a-z0-9][a-z0-9_-]{0,62}$"))
@@ -57,24 +63,33 @@ if [[ "${1:-}" == cleanup ]]; then
   [[ -f "$full_env" ]] || exit 0
   status=0
   docker ps --all --filter "label=com.docker.compose.project=$project" \
-    --format '{{.Label "com.docker.compose.service"}} {{.Status}}' > "$diagnostics/containers.log" || {
+    --format '{{.Label "com.docker.compose.service"}} {{.Status}}' >"$diagnostics/containers.log" || {
     status=$?
     failure "$status" 'docker ps' 'cannot record rehearsal containers before teardown'
   }
-  record_health_failures > "$diagnostics/health.jsonl" 2> "$work/health.stderr" ||
+  { record_health_failures "$project" && record_health_failures "$held_project"; } \
+    >"$diagnostics/health.jsonl" 2>"$work/health.stderr" ||
     failure "$?" 'docker inspect' 'cannot record redacted rehearsal health before teardown'
-  timeout 3m "${compose[@]}" down --volumes --remove-orphans > "$work/teardown.raw" 2>&1 || {
+  timeout 3m "${compose[@]}" down --volumes --remove-orphans >"$work/teardown.raw" 2>&1 || {
     status=$?
     failure "$status" 'docker compose down --volumes --remove-orphans' 'disposable stack teardown failed'
   }
   commit=$(git rev-parse HEAD)
-  verifier="$project-migration-input-${commit:0:12}"
-  if docker container inspect "$verifier" >/dev/null 2>&1; then
-    docker rm --force "$verifier" >/dev/null || {
+  if [[ -f "$held_env" ]]; then
+    timeout 3m "${held_compose[@]}" down --volumes --remove-orphans >"$work/held-teardown.raw" 2>&1 || {
       status=$?
-      failure "$status" 'docker rm --force' 'migration verifier teardown failed'
+      failure "$status" 'docker compose down --volumes --remove-orphans' 'held stack teardown failed'
     }
   fi
+  for name in "$project" "$held_project"; do
+    verifier="$name-migration-input-${commit:0:12}"
+    if docker container inspect "$verifier" >/dev/null 2>&1; then
+      docker rm --force "$verifier" >/dev/null || {
+        status=$?
+        failure "$status" 'docker rm --force' 'migration verifier teardown failed'
+      }
+    fi
+  done
   if docker container inspect "$registry_container" >/dev/null 2>&1; then
     docker rm --force "$registry_container" >/dev/null || {
       status=$?
@@ -190,6 +205,7 @@ stage_registry() {
   {
     jq -er '.images[] | .pullReference' "$work/images-manifest.json"
     "${compose[@]}" config --images
+    "${compose[@]}" -f "$simulator_overlay" config --images
   } | LC_ALL=C sort -u | node --input-type=module -e '
     import { readFileSync } from "node:fs";
     import { localRegistryReference } from "./scripts/release/installer-hosted-images.mjs";
@@ -282,13 +298,50 @@ resources() {
   } | tee -a "$diagnostics/resources.log"
 }
 
-# Fetch the private fixture before switching to the customer's anonymous Docker config.
-registry_image=$(python3 -B scripts/release/installer-mirror-images.py fixture nightly-registry --pull)
-export WASALX_INSTALL_EXPECTED_HOSTNAME
-WASALX_INSTALL_EXPECTED_HOSTNAME=$(hostname)
+if [[ "${1:-}" != fresh-held ]]; then
+  # Fetch the private fixture before switching to the anonymous Docker config.
+  registry_image=$(python3 -B scripts/release/installer-mirror-images.py fixture nightly-registry --pull)
+fi
 export DOCKER_CONFIG="$work/docker"
 mkdir -p "$DOCKER_CONFIG"
+export WASALX_INSTALL_EXPECTED_HOSTNAME
+WASALX_INSTALL_EXPECTED_HOSTNAME=$(hostname)
 commit=$(git rev-parse HEAD)
+manifest_hash=$(sha256sum "$work/images-manifest.json" | cut -d ' ' -f 1)
+hosted=(--target dev --hosted-images "$work/images-manifest.json" --hosted-images-sha256 "$manifest_hash"
+  --hosted-trusted-root "$TRUSTED_ROOT")
+installer=(node scripts/release/installer-stages.mjs)
+
+if [[ "${1:-}" == fresh-held ]]; then
+  # Release the ordinary project's listener ports while retaining the staged images.
+  phase ordinary-down 3m "${compose[@]}" down --volumes --remove-orphans
+  phase held-fixture 30s python3 scripts/release/generate-simulation-env.py "$PWD" "$held_env" \
+    scripts/contracts/waha-simulation-server.mjs --installer-rehearsal
+  held_stage=(--env-file "$held_env" --project-name "$held_project" --dev-simulator --local-registry "$registry")
+  phase held-preflight 2m "${installer[@]}" preflight "${held_stage[@]}" --capture-preimage
+  phase held-preload 4m "${installer[@]}" preload-hosted "${held_stage[@]}" "${hosted[@]}"
+  phase held-admission 3m "${installer[@]}" admit-hosted "${held_stage[@]}" "${hosted[@]}"
+  phase held-install 8m "${installer[@]}" replace "${held_stage[@]}" "${hosted[@]}" --drained --dev-fresh-held
+  phase held-smoke 2m "${installer[@]}" smoke "${held_stage[@]}" "${hosted[@]}" --dev-fresh-held
+  # Publish only the lifecycle fields selected from the live Docker inspect receipt.
+  jq -e '
+    select(.kind == "dev-fresh-held-stack" and (.heldPrerequisites | length) > 0)
+    | .heldServices as $held
+    | {heldPrerequisites, services: [.services[] | select(.service as $name | $held | index($name))
+       | {service, state, running, pid, startedAt, restartPolicy, restartCount}
+         + (if has("maximumRetryCount") then {maximumRetryCount} else {} end)]}
+    | select((.services | length) == ($held | length))
+    | select(all(.services[]; .state == "created" and .running == false and .pid == 0
+                                  and .startedAt == "0001-01-01T00:00:00Z" and .restartCount == 0))
+    | select(any(.services[]; .service == "invitation-mailer"
+                             and .restartPolicy != "on-failure" and .maximumRetryCount == 0))
+  ' "output/release-evidence/$commit/dev-fresh-held-stack-$held_project.json" >"$diagnostics/held-services.json"
+  jq -er '"Fresh held Docker inspection: services=\(.services | length) prerequisites=\(.heldPrerequisites | length) PASS"' \
+    "$diagnostics/held-services.json" | tee -a "$GITHUB_STEP_SUMMARY"
+  phase held-down 3m "${held_compose[@]}" down --volumes --remove-orphans
+  exit 0
+fi
+
 tree=$(git rev-parse 'HEAD^{tree}')
 containers=$(inventory)
 volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project")
@@ -313,14 +366,10 @@ phase root-lock 30s sudo flock --nonblock "$lock_path" true
 phase fixture 30s python3 scripts/release/generate-simulation-env.py "$PWD" "$full_env" \
   scripts/contracts/waha-simulation-server.mjs --installer-rehearsal
 stage=(--env-file "$full_env" --project-name "$project" --rehearsal-main "$MAIN_SHA" --local-registry "$registry")
-manifest_hash=$(sha256sum "$work/images-manifest.json" | cut -d ' ' -f 1)
-hosted=(--target dev --hosted-images "$work/images-manifest.json" --hosted-images-sha256 "$manifest_hash"
-  --hosted-trusted-root "$TRUSTED_ROOT")
-installer=(node scripts/release/installer-stages.mjs)
 phase fresh-preflight 2m "${installer[@]}" preflight "${stage[@]}" --capture-preimage
 # Only the loopback registry serves the installer after staging.
 export -f start_registry stage_registry block_registry_egress verify_registry_egress
-export registry registry_container registry_image work
+export registry registry_container registry_image work simulator_overlay
 # A subprocess cannot inherit Bash arrays, so pass the original Compose inputs explicitly.
 phase registry-stage 12m bash -euo pipefail -c 'compose=("$@"); stage_registry' bash "${compose[@]}"
 phase registry-egress 30s bash -euo pipefail -c 'block_registry_egress; verify_registry_egress'

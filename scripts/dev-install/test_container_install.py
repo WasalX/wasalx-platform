@@ -110,7 +110,9 @@ def write_json(path, value):
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
-class ContainerInstallerTest(unittest.TestCase):
+class ContainerInstallerFixture:
+    install_timeout = 30
+
     def setUp(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -147,16 +149,6 @@ class ContainerInstallerTest(unittest.TestCase):
         lock = self.state / "install.lock"
         lock.touch(mode=0o600)
         wrapper = self.root / "compose-wrapper"
-        wrapper.write_text(
-            f"#!{sys.executable}\n"
-            + FAKE.replace("REAL_NODE_PATH", repr(shutil.which("node"))).replace(
-                "STACK_HELPER_PATH", repr(str(HERE / "container-stack.mjs"))
-            ),
-            encoding="utf-8",
-        )
-        wrapper.chmod(0o700)
-        for name in ("pg_dump", "pg_restore", "psql", "node"):
-            (self.root / name).symlink_to(wrapper)
         self.config.touch(mode=0o600)
         write_json(
             self.config,
@@ -173,6 +165,13 @@ class ContainerInstallerTest(unittest.TestCase):
         )
         self.names = ("control-api", "portal")
         self.reference = "postgres@sha256:" + "9" * 64
+
+    def write_commands(self, body, tools):
+        wrapper = self.root / "compose-wrapper"
+        wrapper.write_text(f"#!{sys.executable}\n" + body, encoding="utf-8")
+        wrapper.chmod(0o700)
+        for name in tools:
+            (self.root / name).symlink_to(wrapper)
 
     def git(self, source, *args):
         return subprocess.check_output(
@@ -243,9 +242,8 @@ class ContainerInstallerTest(unittest.TestCase):
         dest = self.state / identifier
         work.rename(dest)
         images = {}
-        for index, name in enumerate(self.names, 1):
-            digest = "sha256:" + hashlib.sha256(f"{commit}:{name}".encode()).hexdigest()
-            config = "sha256:" + str(index) * 64
+        for name in self.names:
+            digest, config = self.publication_digests(run, commit, name)
             images[name] = {
                 "image": name,
                 "commit": commit,
@@ -271,7 +269,9 @@ class ContainerInstallerTest(unittest.TestCase):
                 "publicationComplete": True,
                 "pending": {},
                 "images": images,
-                "verifiedProvenance": sorted(row["digest"] for row in images.values()),
+                "verifiedProvenance": sorted(
+                    {row["digest"] for row in images.values()}
+                ),
             },
         )
         write_json(
@@ -352,6 +352,7 @@ class ContainerInstallerTest(unittest.TestCase):
             ]
         if run == 1:
             services["retired"] = services["postgres"]
+        services, volumes = self.publication_model(run, services, volumes)
         payload = json.dumps(
             [[entry["file"], entry["sha256"]] for entry in entries],
             separators=(",", ":"),
@@ -378,6 +379,13 @@ class ContainerInstallerTest(unittest.TestCase):
                 [{"name": entries[0]["file"], "checksum_sha256": entries[0]["sha256"]}],
             )
         return dest, commit
+
+    def publication_digests(self, run, commit, name):
+        digest = "sha256:" + hashlib.sha256(f"{commit}:{name}".encode()).hexdigest()
+        return digest, "sha256:" + str(self.names.index(name) + 1) * 64
+
+    def publication_model(self, run, services, volumes):
+        return services, volumes
 
     def fixtures(
         self,
@@ -425,7 +433,7 @@ class ContainerInstallerTest(unittest.TestCase):
             },
             text=True,
             capture_output=True,
-            timeout=30,
+            timeout=self.install_timeout,
         )
 
     def expect(self, action, work, outcome, scenario="healthy"):
@@ -434,6 +442,17 @@ class ContainerInstallerTest(unittest.TestCase):
             (result.returncode, result.stdout.strip()),
             (0, "DEV_DEPLOY_" + outcome),
             result.stderr,
+        )
+
+
+class ContainerInstallerTest(ContainerInstallerFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.write_commands(
+            FAKE.replace("REAL_NODE_PATH", repr(shutil.which("node"))).replace(
+                "STACK_HELPER_PATH", repr(str(HERE / "container-stack.mjs"))
+            ),
+            ("pg_dump", "pg_restore", "psql", "node"),
         )
 
     def calls(self):
@@ -636,6 +655,31 @@ class ContainerInstallerTest(unittest.TestCase):
         )
         self.assertEqual(json.loads(journal.read_bytes())["phase"], "restored")
         self.assertTrue((self.root / "running").read_text().endswith("-1-1"))
+
+    def test_recovery_refuses_corrupted_snapshot_before_replacing_containers(self):
+        work = self.fixtures(pending=True)
+        result = self.invoke("install", work, "restore")
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+        self.assertIn("Compose exec failed", result.stderr)
+        journal = work / "container-install.json"
+        before = journal.read_bytes()
+        self.assertEqual(json.loads(before)["phase"], "replacing")
+        snapshot = self.snapshots / f"{work.name}.keycloak-postgresql.dump"
+        snapshot.write_bytes(snapshot.read_bytes() + b"corruption")
+        calls = len(self.calls())
+
+        result = self.invoke("recover", work)
+        self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
+        self.assertIn("snapshot checksum mismatch", result.stderr)
+        self.assertEqual(journal.read_bytes(), before)
+        self.assertFalse((self.root / "restored-databases").exists())
+        self.assertFalse(
+            any(
+                command[0] == "compose-wrapper"
+                or command[:2] == ["pg_restore", "--clean"]
+                for command in self.calls()[calls:]
+            )
+        )
 
     def test_destructive_admission_has_no_runtime_cutover(self):
         work = self.fixtures(pending=True, destructive=True)
