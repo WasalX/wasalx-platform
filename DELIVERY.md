@@ -36,7 +36,6 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | CI | `privacy` | 1 | Enforces the privacy result before admission. |
 | CI | `dependency-review` | 1 | Reviews dependency changes against the PR base. |
 | CI | `dev-install-dryrun` | 3 | Exercises the installer in a disposable container. |
-| CI | `typescript-comparison` | 1 | Reports advisory diagnostics and service output for affected PRs. |
 | CI | `checks` | 1, 3 | Checks formatting, lint, type safety and test collection, and runs affected or full unit shards. |
 | CI | `seed-caches` | 3 | Warms tool and build caches on the six-hour schedule and maintenance dispatches. |
 | CI | `seed-zammad-cache` | 3 | Warms pinned Zammad image layers on the maintenance cadence. |
@@ -76,6 +75,8 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | [Release](.github/workflows/release.yml) | `stg` | 3 | Verifies candidate provenance before publishing RC digests. |
 | Release | `stable-preflight` | 3 | Resolves and verifies the release candidate for stable promotion. |
 | Release | `prod` | 3 | Applies the approved stable promotion gate. |
+| [TypeScript comparison](.github/workflows/typescript-comparison.yml) | `select-comparison` | 1 | Selects the advisory comparison from the PR merge diff. |
+| TypeScript comparison | `typescript-comparison` | 1 | Checks diagnostics and service output for affected PRs. Failures stay visible in this workflow, and `ci-gate` runs independently. |
 | [Zammad compatibility](.github/workflows/zammad-compatibility.yml) | `compatibility` | 3 | Runs the browser and native Rails shards. |
 | Zammad compatibility | `source-checks` | 3 | Runs the image contracts and pinned add-on sidebar harness. |
 | Zammad compatibility | `database-upgrade` | 3 | Rehearses the database upgrade and pre-upgrade restore with the previous published image, after the source checks. |
@@ -164,7 +165,7 @@ The [CI timing sample](.github/ci-timings.json) records 30 post-cutover first at
 
 - With `max-parallel: 2`, the five `checks` legs arrived in four waves in all 30 runs. Unit 1/2 took 191 s at p95 versus 128 s for Unit 2/2. Unit 2/2 finished last among required dependencies in 19 runs and Collection in 11.
 - Required jobs took 103 s at p95 to start after job creation and 44 s at p95 from start to the first check. The pickup figure includes slot contention. Each matrix leg repeats its setup.
-- Advisory TypeScript comparison finished last in 27 runs. It is outside `ci-gate` dependencies, but the active workflow can keep reviewers from rerunning a failed gate after posting their verdict.
+- Advisory TypeScript comparison finished last in 27 runs. It ran outside `ci-gate` dependencies. Sharing the CI workflow could delay a failed gate rerun after a review verdict. The comparison now runs in [its own workflow](.github/workflows/typescript-comparison.yml).
 - Both sampled docs-only PRs ran the source-check matrix and reached the gate in 4:00 and 5:14.
 
 The sample preserves existing job-limit evidence. Workflow YAML defines the limits. The portal's [page budgets](DESIGN.md#speed) track operator experience separately from CI timing.
