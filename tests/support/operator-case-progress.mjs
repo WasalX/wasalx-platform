@@ -30,15 +30,24 @@ const steps = new Set([
 ]);
 
 const counts = new Set([
-  "transitionReads", "transitionWrites", "deniedReads", "authorityPlanOptions",
-  "lateReviewButtons", "remainingPlanOptions", "pendingExpectedConsole", "unexpectedConsole", "matchedLostResponseConsole",
+  "transitionReads",
+  "transitionWrites",
+  "deniedReads",
+  "authorityPlanOptions",
+  "lateReviewButtons",
+  "remainingPlanOptions",
+  "pendingExpectedConsole",
+  "unexpectedConsole",
+  "matchedLostResponseConsole",
 ]);
 const metricPrefix = "wasalx-operator:";
 
 export function operatorAssertionMessage(message = "") {
   // Keep the matcher signature without its arguments, values, locator or call log.
-  const matcher = /^(?:Error: )?(expect\((?:locator|received)\)(?:\.not)?\.to[A-Z][A-Za-z]{0,45})\(/u
-    .exec(stripVTControlCharacters(message))?.[1];
+  const matcher =
+    /^(?:Error: )?(expect\((?:locator|received)\)(?:\.not)?\.to[A-Z][A-Za-z]{0,45})\(/u.exec(
+      stripVTControlCharacters(message),
+    )?.[1];
   return matcher && `${matcher}() failed`;
 }
 
@@ -54,14 +63,26 @@ export function operatorCaseProgress(test, result) {
     if (Number.isFinite(step.duration)) lastCompletedStep = step.title;
   }
   const observations = {};
-  for (const { type, description } of [...(test.annotations ?? []), ...(result?.annotations ?? [])]) {
-    if (typeof type !== "string" || !type.startsWith(metricPrefix) ||
-        typeof description !== "string" || !/^[0-9]{1,4}$/u.test(description)) continue;
+  for (const { type, description } of [
+    ...(test.annotations ?? []),
+    ...(result?.annotations ?? []),
+  ]) {
+    if (
+      typeof type !== "string" ||
+      !type.startsWith(metricPrefix) ||
+      typeof description !== "string" ||
+      !/^[0-9]{1,4}$/u.test(description)
+    )
+      continue;
     const name = type.slice(metricPrefix.length);
     const value = Number(description);
-    if (counts.has(name) || (name === "authorityStatus" && value === 403) ||
-        (name === "lostResponseStatus" && value === 502) ||
-        (name === "checkedCostEffects" && value <= 100)) observations[name] = value;
+    if (
+      counts.has(name) ||
+      (name === "authorityStatus" && value === 403) ||
+      (name === "lostResponseStatus" && value === 502) ||
+      (name === "checkedCostEffects" && value <= 100)
+    )
+      observations[name] = value;
   }
   return { lastCompletedStep, terminalStep, observations };
 }

@@ -9,11 +9,21 @@ export async function withPostgresClock(admin, routine, run) {
 
   await admin.query("BEGIN");
   try {
-    const { rows: [binding] } = await admin.query(
-      "SELECT proconfig, prosrc FROM pg_catalog.pg_proc WHERE oid = $1::regprocedure", [routine],
+    const {
+      rows: [binding],
+    } = await admin.query(
+      "SELECT proconfig, prosrc FROM pg_catalog.pg_proc WHERE oid = $1::regprocedure",
+      [routine],
     );
-    assert(binding?.proconfig?.includes("search_path=" + applicationPath), routine + " search path changed");
-    assert.match(binding.prosrc, /(?<![.\w])clock_timestamp\(\)/u, routine + " must resolve the clock by search path");
+    assert(
+      binding?.proconfig?.includes("search_path=" + applicationPath),
+      routine + " search path changed",
+    );
+    assert.match(
+      binding.prosrc,
+      /(?<![.\w])clock_timestamp\(\)/u,
+      routine + " must resolve the clock by search path",
+    );
     await admin.query(`CREATE SCHEMA ${schema};
       CREATE TABLE ${schema}.time (instant timestamptz);
       INSERT INTO ${schema}.time VALUES (NULL);
@@ -29,12 +39,17 @@ export async function withPostgresClock(admin, routine, run) {
   }
 
   try {
-    return await run(async instant => {
-      const result = await admin.query(`UPDATE ${schema}.time SET instant = $1`, [instant]);
+    return await run(async (instant) => {
+      const result = await admin.query(
+        `UPDATE ${schema}.time SET instant = $1`,
+        [instant],
+      );
       assert.equal(result.rowCount, 1, "Fixture clock update");
     });
   } finally {
-    await admin.query(`ALTER FUNCTION ${routine} SET search_path = ${applicationPath}`);
+    await admin.query(
+      `ALTER FUNCTION ${routine} SET search_path = ${applicationPath}`,
+    );
     await admin.query(`DROP FUNCTION ${schema}.clock_timestamp();
       DROP TABLE ${schema}.time;
       DROP SCHEMA ${schema}`);
