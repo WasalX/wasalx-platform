@@ -10,6 +10,10 @@ function stripControlCharacters(value: string): string {
   return result;
 }
 
+function toSearchParams(search: string | URLSearchParams): URLSearchParams {
+  return typeof search === "string" ? new URLSearchParams(search) : search;
+}
+
 export function normalizeUrlQueryValue(
   value: string | null | undefined,
   maxLength = MAX_URL_QUERY_LENGTH,
@@ -26,7 +30,7 @@ export function readUrlEnumParam<T extends string>(
   allowed: readonly T[],
   fallback: T,
 ): T {
-  const params = typeof search === "string" ? new URLSearchParams(search) : search;
+  const params = toSearchParams(search);
   const value = params.get(key);
   if (value === null) return fallback;
   return allowed.includes(value as T) ? (value as T) : fallback;
@@ -37,7 +41,7 @@ export function readUrlQueryParam(
   key = "q",
   maxLength = MAX_URL_QUERY_LENGTH,
 ): string {
-  const params = typeof search === "string" ? new URLSearchParams(search) : search;
+  const params = toSearchParams(search);
   return normalizeUrlQueryValue(params.get(key), maxLength);
 }
 
@@ -64,8 +68,9 @@ export function syncUrlViewParams(
   updates: Record<string, string | null | undefined>,
 ): boolean {
   if (typeof window === "undefined") return false;
+  const { pathname, search, hash } = window.location;
   const nextUrl = buildUpdatedViewUrl(window.location.href, updates);
-  const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  const currentRelative = `${pathname}${search}${hash}`;
   const nextRelative = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
   if (nextRelative === currentRelative) return false;
   window.history.replaceState(window.history.state, "", nextRelative);
