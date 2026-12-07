@@ -165,10 +165,28 @@ runs:
           pnpm run build:services --incremental
         fi
 
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: existing-build
+      if: >-
+        inputs.task == 'save-build' &&
+        (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+        github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
+      with:
+        path: |
+          services/*/dist
+          packages/*/dist
+          services/*/*.tsbuildinfo
+          packages/*/*.tsbuildinfo
+          packages/core/packages/core/tsconfig.domain.tsbuildinfo
+        key: ${{ steps.build-key.outputs.key }}
+        lookup-only: true
+
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: >-
-        inputs.task == 'save-build' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-        github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
+        inputs.task == 'save-build' &&
+        (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+        github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' &&
+        steps.existing-build.outputs.cache-hit != 'true'
       with:
         path: |
           services/*/dist
