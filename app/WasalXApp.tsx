@@ -117,6 +117,13 @@ const connectionNeedsAttention = (row: RecordRow) =>
   ["CONNECTING", "ACTION_REQUIRED", "FAILED", "DEGRADED"].includes(connectionDisplayState(row))
   || (connectionDisplayState(row) === "WORKING" && !connectionIsReady(row));
 
+const connectionNotReadyReasonKey = (row: RecordRow) =>
+  String(row.provider).toUpperCase() === "META" && row.meta_routing_configuration_ready !== true
+    ? row.meta_routing_reason === "CONFIGURATION_REQUIRED"
+      ? "tenant.connection.guidance.metaRoutingRequired.title"
+      : "tenant.connection.guidance.metaRoutingHeld.title"
+    : "tenant.connections.inboundNotVerified";
+
 const NAV = [
   ["overview", "tenant.navigation.overview", "group"],
   ["inbox", "inbox.title", "chat"],
@@ -237,9 +244,11 @@ function SessionExpired({
 function NotificationCenter({
   data,
   navigate,
+  canReadReview,
 }: {
   data: DashboardData;
   navigate: (view: string, target?: NavigationTarget) => void;
+  canReadReview: boolean;
 }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
@@ -269,26 +278,30 @@ function NotificationCenter({
         title: t("tenant.notifications.deliveryReview", { reference: typeof delivery.ticket_number === "string" ? delivery.ticket_number : t("tenant.deliveries.table.noCase") }),
         body: t("tenant.notifications.deliveryReviewBody"),
         view: "deliveries",
-        target: String(delivery.state)==="OUTCOME_UNKNOWN"&&safeNavigationTarget(typeof delivery.outcome_review_id==="string"?delivery.outcome_review_id:null,"review")
-          ? { workspace:"review" as const,review:String(delivery.outcome_review_id) }
+        target: canReadReview && String(delivery.state) === "OUTCOME_UNKNOWN" && safeNavigationTarget(typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null, "review")
+          ? { workspace: "review" as const, review: String(delivery.outcome_review_id) }
           : { delivery: String(delivery.id) },
         tone: "danger",
       })),
-    ...unmatchedReviews(data).map((review) => ({
-      id: `review-${String(review.id)}`,
-      title: reviewReason(review, t),
-      body: t("tenant.notifications.reviewQueueBody"),
-      view: "deliveries",
-      target: { workspace:"review" as const,review:String(review.id) },
-      tone: "warning",
-    })),
-    ...(data.reviewQueueAvailable === false
+    ...(canReadReview
+      ? [
+          ...unmatchedReviews(data).map((review) => ({
+            id: `review-${String(review.id)}`,
+            title: reviewReason(review, t),
+            body: t("tenant.notifications.reviewQueueBody"),
+            view: "deliveries",
+            target: { workspace: "review" as const, review: String(review.id) },
+            tone: "warning",
+          })),
+        ]
+      : []),
+    ...(canReadReview && data.reviewQueueAvailable === false
       ? [{
           id: "review-queue-unavailable",
           title: t("tenant.notifications.reviewQueueUnavailable"),
           body: t("tenant.notifications.reviewQueueUnavailableBody"),
           view: "deliveries",
-          target: { workspace:"review" as const },
+          target: { workspace: "review" as const },
           tone: "danger",
         }]
       : []),
@@ -1230,9 +1243,22 @@ function TenantWasalXApp({
             <span className={`pulse ${healthTone}`} />
             <span>
               <b>{coreHealthy ? t("tenant.health.coreOperational") : t("tenant.health.coreAttention")}</b>
-              <small>{zammadState === "WORKING" ? t("tenant.health.oldestPending", { duration: duration((liveData.health?.deliveries as RecordRow|undefined)?.queue_age_seconds, locale) }) : t("tenant.notifications.caseAttentionBody")}</small>
-              </span>
-            </div>
+              <small>
+                {zammadState !== "WORKING"
+                  ? t("tenant.notifications.caseAttentionBody")
+                  : connectionActionCount
+                    ? t(
+                        connectionActionCount === 1
+                          ? "tenant.overview.requireAction.one"
+                          : "tenant.overview.requireAction",
+                        { count: formatNumber(connectionActionCount, locale) },
+                      )
+                    : coreHealthy
+                      ? t("tenant.health.allServicesReady")
+                      : t("tenant.health.reviewSystemHealth")}
+              </small>
+            </span>
+          </div>
             <div className="profile" role="group" aria-label={t("tenant.profile.signedIn")}>
               <span className="avatar">{userInitials}</span>
               <span>
@@ -1263,7 +1289,7 @@ function TenantWasalXApp({
               >
                 <MarketingIcon name={theme === "dark" ? "sun" : "moon"} />
               </button>
-              <NotificationCenter data={dashboardData} navigate={navigate} />
+              <NotificationCenter data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
               {canConfigure ? (
                 <button
                   className="button primary connect-number-action"
@@ -1304,7 +1330,10 @@ function TenantWasalXApp({
                 <Overview
                   data={dashboardData}
                   navigate={navigate}
+                  canConfigure={canConfigure}
                   canReadCases={can(role, "ticket:read")}
+                  canReadReview={canReadReview}
+                  canManageTeam={canReadTeam && canManageTeam}
                 />
               </WorkspaceView>
             )}
@@ -1407,6 +1436,7 @@ function TenantWasalXApp({
                   selectGroup={(group, message) => navigate("inbox", { workspace: "groups", ...(group ? { group, message } : {}) })}
                   selectMode={mode => navigate("inbox", mode === "groups" ? { workspace: "groups", ...(targetGroupId ? { group: targetGroupId, message: targetGroupMessageId ?? undefined } : {}) } : targetTicketNumber ? { ticket: targetTicketNumber } : {})}
                   selectTicket={ticket => navigate("inbox", ticket ? { ticket } : {})}
+                  onOpenTeamAccess={canReadTeam && canManageTeam ? () => navigate("team") : undefined}
                   canWrite={can(role, "ticket:write")} scope={inboxScope} recoveryScope={inboxRecoveryScope} owner={role === "tenant_owner"} signingOut={signingOut} />
               </WorkspaceView>
             )}
@@ -1549,36 +1579,147 @@ function TenantWasalXApp({
 function Overview({
   data,
   navigate,
+  canConfigure,
   canReadCases,
+  canReadReview,
+  canManageTeam,
 }: {
   data: DashboardData;
   navigate: (view: string, target?: NavigationTarget) => void;
+  canConfigure: boolean;
   canReadCases: boolean;
+  canReadReview: boolean;
+  canManageTeam: boolean;
 }) {
   const { t, locale } = useI18n();
   const working = data.connections.filter((connection) => connectionIsReady(connection)).length;
+  const noConnections = data.connections.length === 0;
   const noneWorking = data.connections.length > 0 && working === 0;
   const activeGroups = data.groups.filter((g) => Boolean(g.enabled)).length;
   const health=data.health??{};const deliveryHealth=(health.deliveries as RecordRow|undefined)??{};const inboxHealth=(health.inbox as RecordRow|undefined)??{};const zammadHealth=(health.zammad as RecordRow|undefined)??{};
-  const deliveryIssues = Math.max(issueDeliveries(data).length, Number(deliveryHealth.terminal ?? 0) + Number(deliveryHealth.outcome_unknown ?? 0));
+  const attentionDeliveries = issueDeliveries(data);
+  const deliveryIssues = Math.max(attentionDeliveries.length, Number(deliveryHealth.terminal ?? 0) + Number(deliveryHealth.outcome_unknown ?? 0));
   const successful=data.deliveries.filter((d)=>["SENT","DELIVERED","READ"].includes(String(d.state))).length;
+  const inProgressDeliveries = Number(
+    deliveryHealth.pending ??
+      data.deliveries.filter((d) =>
+        ["QUEUED", "HELD", "SENDING", "PENDING", "FAILED_RETRYABLE"].includes(String(d.state)),
+      ).length,
+  );
   const success=data.deliveries.length?Math.round(successful/data.deliveries.length*1000)/10:null;
-  const reviewIssues=data.reviewSummary?data.reviewSummary.attention:unmatchedReviews(data).length;const connectionIssues=data.connections.filter(row=>connectionNeedsAttention(row)&&!isDuplicateIdentityRejection(row.action_reason)).length;const zammadState=String(zammadHealth.state??"").toUpperCase();const zammadIssue=Boolean(zammadState)&&zammadState!=="WORKING";const attention=deliveryIssues+reviewIssues+connectionIssues+(zammadIssue?1:0);
+  const openUnmatchedReviews = canReadReview ? unmatchedReviews(data) : [];
+  const reviewIssues = canReadReview
+    ? (data.reviewSummary ? data.reviewSummary.attention : openUnmatchedReviews.length)
+    : 0;
+  const attentionConnections = data.connections.filter((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
+  const connectionIssues = attentionConnections.length;
+  const zammadState=String(zammadHealth.state??"").toUpperCase();
+  const zammadIssue=Boolean(zammadState)&&zammadState!=="WORKING";
+  const attention=deliveryIssues+reviewIssues+connectionIssues+(zammadIssue?1:0);
+  const attentionItems: Array<{
+    id: string;
+    title: ReactNode;
+    detail: string;
+    tone: "warning" | "danger";
+    actionLabel: string;
+    onOpen: () => void;
+  }> = [
+    ...attentionConnections.map((connection) => {
+      const state = connectionDisplayState(connection);
+      const notReadyWorking = state === "WORKING" && !connectionIsReady(connection);
+      const [statusKey, presentedTone] = statusPresentation(state);
+      return {
+        id: `connection-${String(connection.id)}`,
+        title: <bdi>{String(connection.name)}</bdi>,
+        detail: t(notReadyWorking ? connectionNotReadyReasonKey(connection) : statusKey),
+        tone: notReadyWorking ? ("warning" as const) : presentedTone === "danger" ? ("danger" as const) : ("warning" as const),
+        actionLabel: t("tenant.overview.attention.viewConnection"),
+        onOpen: () => navigate("connections", { connection: String(connection.id) }),
+      };
+    }),
+    ...attentionDeliveries.map((delivery) => {
+      const review = canReadReview
+        ? safeNavigationTarget(
+            typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null,
+            "review",
+          )
+        : null;
+      const [statusKey] = statusPresentation(delivery.state);
+      const reference =
+        typeof delivery.ticket_number === "string" && delivery.ticket_number
+          ? delivery.ticket_number
+          : t("tenant.deliveries.table.noCase");
+      return {
+        id: `delivery-${String(delivery.id)}`,
+        title: t("tenant.notifications.deliveryReview", { reference }),
+        detail: t(statusKey),
+        tone: String(delivery.state) === "OUTCOME_UNKNOWN" ? ("warning" as const) : ("danger" as const),
+        actionLabel: t("tenant.overview.attention.viewDelivery"),
+        onOpen: () =>
+          navigate(
+            "deliveries",
+            canReadReview && review ? { workspace: "review", review } : { delivery: String(delivery.id) },
+          ),
+      };
+    }),
+    ...(canReadReview && openUnmatchedReviews.length > 0
+      ? openUnmatchedReviews.map((review) => ({
+          id: `review-${String(review.id)}`,
+          title: reviewReason(review, t),
+          detail: t("tenant.status.actionRequired"),
+          tone: "warning" as const,
+          actionLabel: t("tenant.overview.attention.openReviews"),
+          onOpen: () => navigate("deliveries", { workspace: "review", review: String(review.id) }),
+        }))
+      : canReadReview && reviewIssues > 0
+        ? [
+            {
+              id: "review-queue-summary",
+              title: t("tenant.notifications.operatorReview"),
+              detail: t("tenant.status.supervisorAction"),
+              tone: "warning" as const,
+              actionLabel: t("tenant.overview.attention.openReviews"),
+              onOpen: () => navigate("deliveries", { workspace: "review" }),
+            },
+          ]
+        : []),
+    ...(zammadIssue
+      ? [
+          {
+            id: "case-workspace-health",
+            title: t("tenant.health.caseAttention"),
+            detail: t("tenant.notifications.caseAttentionBody"),
+            tone: "danger" as const,
+            actionLabel: canManageTeam
+              ? t("tenant.actions.openTeamAccess")
+              : t("tenant.actions.viewDetails"),
+            onOpen: () => {
+              if (canManageTeam) navigate("team");
+              else document.getElementById("system-health")?.scrollIntoView({ block: "center" });
+            },
+          },
+        ]
+      : []),
+  ];
+  const visibleAttentionItems = attentionItems.slice(0, 5);
+  const hiddenAttentionCount = attentionItems.length - visibleAttentionItems.length;
   const openAttention = () => {
     const delivery = data.deliveries.find((row) => String(row.state).includes("FAILED") || String(row.state) === "OUTCOME_UNKNOWN");
     const connection = data.connections.find((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
     if (delivery) {
-      const review=safeNavigationTarget(typeof delivery.outcome_review_id==="string"?delivery.outcome_review_id:null,"review");
-      navigate("deliveries",review?{workspace:"review",review}:{delivery:String(delivery.id)});
+      const review = canReadReview
+        ? safeNavigationTarget(typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null, "review")
+        : null;
+      navigate("deliveries", canReadReview && review ? { workspace: "review", review } : { delivery: String(delivery.id) });
     }
-    else if (reviewIssues) navigate("deliveries",{workspace:"review"});
+    else if (canReadReview && reviewIssues) navigate("deliveries", { workspace: "review" });
     else if (connection) navigate("connections", { connection: String(connection.id) });
     else document.getElementById("system-health")?.scrollIntoView({ block: "center" });
   };
   return (
     <>
       <div className="metrics">
-        <button onClick={() => navigate("connections")} className="metric">
+        <button type="button" onClick={() => navigate("connections")} className="metric">
           <span>
             {t("tenant.overview.workingConnections")}
           </span>
@@ -1587,11 +1728,27 @@ function Overview({
             <small> / {formatNumber(data.connections.length, locale)}</small>
           </strong>
           <footer>
-            <b className={connectionIssues||noneWorking?"warning-text":"positive"}>{connectionIssues?t("tenant.overview.requireAction", { count: formatNumber(connectionIssues, locale) }):noneWorking?t("tenant.health.noWorkingConnections"):t("tenant.overview.healthy")}</b>
-            <span>{t("tenant.actions.viewAll")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span></span>
+            <b className={noConnections ? "" : connectionIssues || noneWorking ? "warning-text" : "positive"}>
+              {noConnections
+                ? t("tenant.overview.noNumbersConnected")
+                : connectionIssues
+                  ? t(
+                      connectionIssues === 1
+                        ? "tenant.overview.requireAction.one"
+                        : "tenant.overview.requireAction",
+                      { count: formatNumber(connectionIssues, locale) },
+                    )
+                  : noneWorking?t("tenant.health.noWorkingConnections"):t("tenant.overview.healthy")}
+            </b>
+            <span>
+              {t(noConnections && canConfigure ? "tenant.overview.openConnections" : "tenant.actions.viewAll")}{" "}
+              <span className="reading-arrow" aria-hidden="true">
+                <MarketingIcon name="arrow" />
+              </span>
+            </span>
           </footer>
         </button>
-        <button onClick={() => navigate("groups")} className="metric">
+        <button type="button" onClick={() => navigate("groups")} className="metric">
           <span>
             {t("tenant.overview.activeGroups")}
           </span>
@@ -1601,7 +1758,7 @@ function Overview({
             <span>{t("tenant.actions.manage")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span></span>
           </footer>
         </button>
-        <button onClick={() => navigate("deliveries")} className="metric">
+        <button type="button" onClick={() => navigate("deliveries")} className="metric">
           <span>
             {t("tenant.overview.deliverySuccess")}
           </span>
@@ -1612,6 +1769,7 @@ function Overview({
           </footer>
         </button>
         <button
+          type="button"
           onClick={openAttention}
           className={`metric ${attention ? "attention" : ""}`}
         >
@@ -1625,6 +1783,45 @@ function Overview({
           </footer>
         </button>
       </div>
+      {visibleAttentionItems.length > 0 ? (
+        <section className="panel recent" aria-labelledby="overview-attention-title">
+          <div className="panel-heading">
+            <div>
+              <h2 id="overview-attention-title">{t("tenant.overview.attention.title")}</h2>
+              <p>{t("tenant.overview.attention.description")}</p>
+            </div>
+            {hiddenAttentionCount > 0 ? (
+              <span className="tag">
+                {t(
+                  hiddenAttentionCount === 1
+                    ? "tenant.overview.attention.more.one"
+                    : "tenant.overview.attention.more",
+                  { count: formatNumber(hiddenAttentionCount, locale) },
+                )}
+              </span>
+            ) : null}
+          </div>
+          <div className="health-list">
+            {visibleAttentionItems.map((item) => (
+              <div className="health-row" key={item.id}>
+                <span className="health-icon warn" aria-hidden="true">!</span>
+                <span>
+                  <b>{item.title}</b>
+                  <small className={item.tone === "danger" ? "danger-text" : "warning-text"}>
+                    {item.detail}
+                  </small>
+                </span>
+                <button type="button" className="text-button" onClick={item.onOpen}>
+                  {item.actionLabel}{" "}
+                  <span className="reading-arrow" aria-hidden="true">
+                    <MarketingIcon name="arrow" />
+                  </span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
       <div className="overview-grid">
         <section className="panel activity-panel">
           <div className="panel-heading">
@@ -1633,7 +1830,12 @@ function Overview({
               <p>{t("tenant.overview.deliveryWindowDescription")}</p>
             </div>
           </div>
-          <div className="health-list"><Health name={t("tenant.status.successful")} value={formatNumber(Number(deliveryHealth.successful??successful),locale)} detail={t("tenant.status.sentDeliveredRead")}/><Health name={t("tenant.status.needsReview")} value={formatNumber(deliveryIssues+reviewIssues,locale)} detail={t("tenant.status.supervisorAction")} warn={deliveryIssues+reviewIssues>0}/><Health name={t("tenant.overview.oldestPendingDelivery")} value={duration(deliveryHealth.queue_age_seconds, locale)} detail={t("tenant.status.pendingSendingRetrying")}/><Health name={t("tenant.overview.totalRetained")} value={formatNumber(Number(deliveryHealth.total??data.deliveries.length),locale)} detail={t("tenant.overview.currentWindow")}/></div>
+          <div className="health-list">
+            <Health name={t("tenant.status.successful")} value={formatNumber(Number(deliveryHealth.successful??successful),locale)} detail={t("tenant.status.sentDeliveredRead")}/>
+            <Health name={t("tenant.status.needsReview")} value={formatNumber(deliveryIssues+reviewIssues,locale)} detail={t("tenant.status.supervisorAction")} warn={deliveryIssues+reviewIssues>0}/>
+            <Health name={t("tenant.overview.inProgressDeliveries")} value={formatNumber(inProgressDeliveries, locale)} detail={t("tenant.status.pendingSendingRetrying")}/>
+            <Health name={t("tenant.overview.totalRetained")} value={formatNumber(Number(deliveryHealth.total??data.deliveries.length),locale)} detail={t("tenant.overview.currentWindow")}/>
+          </div>
         </section>
         <section className="panel" id="system-health">
           <div className="panel-heading">
@@ -1646,7 +1848,44 @@ function Overview({
             <Health name={t("tenant.health.incomingActivity")} value={duration(inboxHealth.queue_age_seconds, locale)} detail={t("tenant.health.oldestAcceptedMessage")} warn={Number(inboxHealth.queue_age_seconds??0)>60}/>
             <Health name={t("tenant.health.caseWorkspace")} value={zammadIssue?t("tenant.status.needsAttention"):t("tenant.status.working")} detail={zammadHealth.last_healthy_at?<><span>{t("tenant.health.lastHealthy")} </span><RelativeTime value={zammadHealth.last_healthy_at} pastOnly/></>:t("tenant.health.noRecentUpdate")} warn={zammadIssue}/>
             <Health name={t("tenant.health.pendingDeliveries")} value={duration(deliveryHealth.queue_age_seconds, locale)} detail={t("tenant.overview.oldestPendingDelivery")} warn={Number(deliveryHealth.queue_age_seconds??0)>60}/>
-            <Health name={t("tenant.health.whatsAppConnections")} value={`${formatNumber(working, locale)} / ${formatNumber(data.connections.length, locale)}`} detail={connectionIssues?t("tenant.health.requireRecovery",{count:formatNumber(connectionIssues,locale)}):noneWorking?t("tenant.health.noWorkingConnections"):t("tenant.health.noConnectionIncidents")} warn={connectionIssues>0||noneWorking}/>
+            {noConnections ? (
+              <div className="health-row">
+                <span className="rule-index" aria-hidden="true">—</span>
+                <span>
+                  <b>{t("tenant.health.whatsAppConnections")}</b>
+                  <small>
+                    <span className="status status-neutral">
+                      <i aria-hidden="true" />
+                      {t("tenant.overview.noNumbersConnected")}
+                    </span>
+                  </small>
+                </span>
+                <button type="button" className="text-button" onClick={() => navigate("connections")}>
+                  {t(canConfigure ? "tenant.overview.openConnections" : "tenant.actions.viewAll")}{" "}
+                  <span className="reading-arrow" aria-hidden="true">
+                    <MarketingIcon name="arrow" />
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <Health
+                name={t("tenant.health.whatsAppConnections")}
+                value={`${formatNumber(working, locale)} / ${formatNumber(data.connections.length, locale)}`}
+                detail={
+                  connectionIssues
+                    ? t(
+                        connectionIssues === 1
+                          ? "tenant.health.requireRecovery.one"
+                          : "tenant.health.requireRecovery",
+                        { count: formatNumber(connectionIssues, locale) },
+                      )
+                    : noneWorking
+                      ? t("tenant.health.noWorkingConnections")
+                      : t("tenant.health.noConnectionIncidents")
+                }
+                warn={connectionIssues>0||noneWorking}
+              />
+            )}
           </div>
         </section>
       </div>
@@ -1657,13 +1896,21 @@ function Overview({
             <p>{t("tenant.overview.recentDeliveriesDescription")}</p>
           </div>
           <button
+            type="button"
             className="text-button"
             onClick={() => navigate("deliveries")}
           >
             {t("tenant.overview.viewAllDeliveries")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span>
           </button>
         </div>
-        <DeliveryTable rows={data.deliveries.slice(0, 4)} compact openCase={canReadCases ? (ticket) => navigate("inbox", { ticket }) : undefined} />
+        {data.deliveries.length ? (
+          <DeliveryTable rows={data.deliveries.slice(0, 4)} compact openCase={canReadCases ? (ticket) => navigate("inbox", { ticket }) : undefined} />
+        ) : (
+          <Empty
+            title={t("tenant.deliveries.empty.title")}
+            body={t("tenant.deliveries.empty.body")}
+          />
+        )}
       </section>
     </>
   );
@@ -1682,7 +1929,7 @@ function Health({
 }) {
   return (
     <div className="health-row">
-      <span className={`health-icon ${warn ? "warn" : ""}`}>
+      <span className={`health-icon ${warn ? "warn" : ""}`} aria-hidden="true">
         {warn ? "!" : "✓"}
       </span>
       <span>
@@ -1774,9 +2021,7 @@ function Connections({
                       {/* A working number that is not ready yet shows its badge and reason in one warning tone. */}
                       <Status value={connectionDisplayState(row)} tone={connectionDisplayState(row) === "WORKING" && !connectionIsReady(row) ? "warning" : undefined} />
                       {connectionDisplayState(row) === "WORKING" && !connectionIsReady(row) ? (
-                        <small className="warning-text">{t(String(row.provider).toUpperCase()==="META" && row.meta_routing_configuration_ready!==true
-                          ? row.meta_routing_reason==="CONFIGURATION_REQUIRED" ? "tenant.connection.guidance.metaRoutingRequired.title" : "tenant.connection.guidance.metaRoutingHeld.title"
-                          : "tenant.connections.inboundNotVerified")}</small>
+                        <small className="warning-text">{t(connectionNotReadyReasonKey(row))}</small>
                       ) : null}
                       {row.action_reason && (row.state !== "PAUSED" || isDuplicateIdentityRejection(row.action_reason)) ? (
                         <small className="danger-text">

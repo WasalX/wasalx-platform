@@ -18,6 +18,7 @@ export function InboxWorkspace({
   recoveryScope,
   owner = false,
   signingOut = false,
+  onOpenTeamAccess,
 }: {
   mode: "tickets" | "groups";
   selectedGroup: string | null;
@@ -32,6 +33,7 @@ export function InboxWorkspace({
   recoveryScope: string;
   owner?: boolean;
   signingOut?: boolean;
+  onOpenTeamAccess?: () => void;
 }) {
   const { t } = useI18n();
   return (
@@ -65,6 +67,7 @@ export function InboxWorkspace({
           active={mode === "tickets"}
           isOwner={owner}
           signingOut={signingOut}
+          onOpenTeamAccess={onOpenTeamAccess}
           selectSource={(source) =>
             selectGroup(source.group_id, source.message_id)
           }
