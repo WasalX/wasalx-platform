@@ -822,7 +822,7 @@ services:
 
   zammad-elasticsearch:
     profiles: [full]
-    image: elasticsearch:9.4.10@sha256:8d06903adadc1b217e0163228a5d3e45bfe28874fbef4f5c0cbb62cb9cc5aebb
+    image: elasticsearch:9.4.10@sha256:8d16815a3f9a6dc218366ef79295b373acc079e28fbafa896635e61d63c1aefe
     mem_limit: 1g
     cpus: 2.0
     environment:
