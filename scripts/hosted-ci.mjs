@@ -5,25 +5,89 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { matchesGlob, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { unitFiles, unitFileTimings } from "./test-unit.mjs";
+import { unitFiles } from "./test-unit.mjs";
 import { validateUnitAddonInputs } from "./fetch-zammad-addon.mjs";
 
 const config = JSON.parse(readFileSync(new URL("./hosted-ci-config.json", import.meta.url)));
-const timings = JSON.parse(readFileSync(new URL("./hosted-ci-timings.json", import.meta.url)));
+const unitWorkers = 4;
+const timingProfileFile = "hosted-ci-timings.json";
+const timings = validateTimings(JSON.parse(readFileSync(new URL(timingProfileFile, import.meta.url))));
 
-const unitTimings = { ...timings.filesMs, ...unitFileTimings };
+function assertPlainObject(value, field) {
+  assert(value !== null && typeof value === "object" && !Array.isArray(value), `${field} must be a plain object`);
+  const prototype = Object.getPrototypeOf(value);
+  assert(prototype === Object.prototype || prototype === null, `${field} must be a plain object`);
+}
 
-export function shardFiles(files, shard, total, durations = unitTimings) {
+function assertPositiveSafeInteger(value, field) {
+  assert(Number.isSafeInteger(value) && value > 0, `${field} must be a positive safe integer`);
+}
+
+function validateDurations(durations, field) {
+  assertPlainObject(durations, field);
+  for (const file of Reflect.ownKeys(durations)) {
+    const row = `${field}[${JSON.stringify(String(file))}]`;
+    assert(typeof file === "string" && file.trim().length > 0, `${row} requires a non-empty string key`);
+    assertPositiveSafeInteger(Object.getOwnPropertyDescriptor(durations, file).value, row);
+  }
+}
+
+function setupWeight(firstShardSetupMs, field) {
+  assertPositiveSafeInteger(unitWorkers, "unitWorkers");
+  assert(Number.isSafeInteger(firstShardSetupMs) && firstShardSetupMs >= 0, `${field} must be a non-negative safe integer`);
+  const weight = firstShardSetupMs * unitWorkers;
+  assert(Number.isSafeInteger(weight), `${field} times unitWorkers must be a safe integer`);
+  return weight;
+}
+
+export function validateTimings(profile) {
+  assertPlainObject(profile, timingProfileFile);
+  const fields = ["source", "defaultMs", "firstShardSetupMs", "filesMs"];
+  for (const field of Reflect.ownKeys(profile)) {
+    assert(fields.includes(field), `${timingProfileFile} has unknown field ${String(field)}`);
+  }
+  for (const field of fields) {
+    assert(Object.hasOwn(profile, field), `${timingProfileFile} is missing ${field}`);
+  }
+  assert(typeof profile.source === "string" && profile.source.trim().length > 0, `${timingProfileFile}.source must be a non-empty string`);
+  assertPositiveSafeInteger(profile.defaultMs, `${timingProfileFile}.defaultMs`);
+  setupWeight(profile.firstShardSetupMs, `${timingProfileFile}.firstShardSetupMs`);
+  validateDurations(profile.filesMs, `${timingProfileFile}.filesMs`);
+  return profile;
+}
+
+export function shardFiles(
+  files,
+  shard,
+  total,
+  durations = timings.filesMs,
+  firstShardSetupMs = total === 2 ? timings.firstShardSetupMs : 0,
+) {
   assert(Number.isSafeInteger(total) && total > 0, "Invalid shard count");
   assert(Number.isSafeInteger(shard) && shard >= 1 && shard <= total, "Invalid shard");
-  const weight = file => durations[file] ?? timings.defaultMs;
-  const shards = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
-  for (const file of [...new Set(files)].sort((a, b) => weight(b) - weight(a) || a.localeCompare(b, "en"))) {
+  assert(Array.isArray(files), "files must be an array");
+  const uniqueFiles = new Set();
+  for (const [index, file] of files.entries()) {
+    assert(typeof file === "string" && file.trim().length > 0, `files[${index}] must be a non-empty string`);
+    uniqueFiles.add(file);
+  }
+  const { defaultMs } = timings;
+  assertPositiveSafeInteger(defaultMs, "defaultMs");
+  const firstShardWeight = setupWeight(firstShardSetupMs, "firstShardSetupMs");
+  validateDurations(durations, "durations");
+  const weight = file => Object.hasOwn(durations, file) ? durations[file] : defaultMs;
+  // The first job's serial checks finish before any of its workers can start.
+  // Each positive weight can fill at most one more shard. Keep load sums exact.
+  const shards = Array.from({ length: Math.min(total, uniqueFiles.size + 1) }, (_, index) => ({
+    files: [],
+    duration: index === 0 ? BigInt(firstShardWeight) : 0n,
+  }));
+  for (const file of [...uniqueFiles].sort((a, b) => weight(b) - weight(a) || a.localeCompare(b, "en"))) {
     const next = shards.reduce((lightest, candidate) => candidate.duration < lightest.duration ? candidate : lightest);
     next.files.push(file);
-    next.duration += weight(file);
+    next.duration += BigInt(weight(file));
   }
-  return shards[shard - 1].files;
+  return shards[shard - 1]?.files ?? [];
 }
 
 export function isTestFile(file) {
@@ -91,7 +155,7 @@ async function main() {
       reporters.push("--test-reporter=spec", "--test-reporter-destination=stdout");
     }
     const result = spawnSync(process.execPath, ["--experimental-strip-types", "--import", "./tests/helpers/operator-input-fixtures.mjs",
-      "--test", "--test-concurrency=4", ...reporters, ...coverage, ...selected], { stdio: "inherit", windowsHide: true });
+      "--test", `--test-concurrency=${unitWorkers}`, ...reporters, ...coverage, ...selected], { stdio: "inherit", windowsHide: true });
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
     return;
