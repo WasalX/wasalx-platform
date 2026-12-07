@@ -20,8 +20,13 @@ const focusableControlSelector = [
 ].join(",");
 
 function focusableControls(container: HTMLElement) {
-  return [...container.querySelectorAll<HTMLElement>(focusableControlSelector)]
-    .filter((control) => !control.closest("[inert],[aria-hidden='true']") && control.getClientRects().length > 0);
+  return [
+    ...container.querySelectorAll<HTMLElement>(focusableControlSelector),
+  ].filter(
+    (control) =>
+      !control.closest("[inert],[aria-hidden='true']") &&
+      control.getClientRects().length > 0,
+  );
 }
 
 function isolateSiblings(target: HTMLElement, boundary: HTMLElement) {
@@ -62,7 +67,9 @@ export function ModalDialog({
     if (!modal) return;
 
     const previousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     let restoreIsolation: () => void = () => undefined;
     if (typeof modal.showModal === "function") modal.showModal();
     else {
@@ -73,9 +80,13 @@ export function ModalDialog({
     const initialFocus =
       modal.querySelector<HTMLElement>("[data-modal-initial-focus]") ??
       modal.querySelector<HTMLElement>("[data-modal-cancel]") ??
-      modal.querySelector<HTMLElement>(".modal-actions .secondary:not(:disabled)") ??
+      modal.querySelector<HTMLElement>(
+        ".modal-actions .secondary:not(:disabled)",
+      ) ??
       modal.querySelector<HTMLElement>(".modal-head > button:not(:disabled)") ??
-      modal.querySelector<HTMLElement>("button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]");
+      modal.querySelector<HTMLElement>(
+        "button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]",
+      );
     initialFocus?.focus({ preventScroll: true });
 
     const retainFocus = (event: KeyboardEvent) => {
@@ -95,10 +106,16 @@ export function ModalDialog({
       const first = controls[0]!;
       const last = controls.at(-1)!;
       const active = document.activeElement;
-      if (event.shiftKey && (active === first || !controls.includes(active as HTMLElement))) {
+      if (
+        event.shiftKey &&
+        (active === first || !controls.includes(active as HTMLElement))
+      ) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && (active === last || !controls.includes(active as HTMLElement))) {
+      } else if (
+        !event.shiftKey &&
+        (active === last || !controls.includes(active as HTMLElement))
+      ) {
         event.preventDefault();
         first.focus();
       }
@@ -125,7 +142,9 @@ export function ModalDialog({
 
   useLayoutEffect(() => {
     if (focusVersion === undefined) return;
-    modalRef.current?.querySelector<HTMLElement>("[data-modal-initial-focus]")?.focus({ preventScroll: true });
+    modalRef.current
+      ?.querySelector<HTMLElement>("[data-modal-initial-focus]")
+      ?.focus({ preventScroll: true });
   }, [focusVersion]);
 
   return (
@@ -149,7 +168,10 @@ export function ModalDialog({
   );
 }
 
-type InlineConfirmationProps = Omit<React.ComponentPropsWithoutRef<"div">, "onKeyDown"> & {
+type InlineConfirmationProps = Omit<
+  React.ComponentPropsWithoutRef<"div">,
+  "onKeyDown"
+> & {
   cancel: () => void;
   busy?: boolean;
 };
@@ -171,7 +193,12 @@ export function InlineConfirmation({
 
   useLayoutEffect(() => {
     const confirmation = confirmationRef.current;
-    if (busy && confirmation?.contains(document.activeElement) && document.activeElement instanceof HTMLButtonElement && document.activeElement.disabled) {
+    if (
+      busy &&
+      confirmation?.contains(document.activeElement) &&
+      document.activeElement instanceof HTMLButtonElement &&
+      document.activeElement.disabled
+    ) {
       confirmation.focus({ preventScroll: true });
     }
   }, [busy]);
@@ -180,15 +207,18 @@ export function InlineConfirmation({
     const confirmation = confirmationRef.current;
     if (!confirmation) return;
     const previousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     const enclosingDialog = confirmation.closest("dialog");
     const restoreIsolation = isolateSiblings(
       confirmation,
       confirmation.closest("dialog") ?? document.body,
     );
     const initialFocus =
-      confirmation.querySelector<HTMLElement>("[data-inline-confirm-initial-focus]") ??
-      focusableControls(confirmation)[0];
+      confirmation.querySelector<HTMLElement>(
+        "[data-inline-confirm-initial-focus]",
+      ) ?? focusableControls(confirmation)[0];
     (initialFocus ?? confirmation).focus({ preventScroll: true });
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -206,10 +236,18 @@ export function InlineConfirmation({
       }
       const first = controls[0]!;
       const last = controls.at(-1)!;
-      if (event.shiftKey && (document.activeElement === first || !confirmation.contains(document.activeElement))) {
+      if (
+        event.shiftKey &&
+        (document.activeElement === first ||
+          !confirmation.contains(document.activeElement))
+      ) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && (document.activeElement === last || !confirmation.contains(document.activeElement))) {
+      } else if (
+        !event.shiftKey &&
+        (document.activeElement === last ||
+          !confirmation.contains(document.activeElement))
+      ) {
         event.preventDefault();
         first.focus();
       }
