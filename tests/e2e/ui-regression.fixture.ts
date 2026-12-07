@@ -111,6 +111,7 @@ export async function verifyPortalForcedColors(
   );
   expect(await keyboardFocus(on)).toBe(colors.Highlight);
 
+  await open(page, "connections");
   await page
     .getByRole("button", { name: "Connect number", exact: true })
     .click();

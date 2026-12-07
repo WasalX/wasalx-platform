@@ -1338,9 +1338,14 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await navigateFromSidebar(page, "Connections", testInfo.project.name);
   await expect(page.getByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
 
+  await expect(
+    page.locator(".topbar").getByRole("button", { name: "Connect number" }),
+  ).toHaveCount(0);
+
   const opener = page.getByRole("button", { name: "Connect number", exact: true });
   await expect(opener).toBeVisible();
   await expect(opener).toHaveAttribute("title", "Connect number");
+  await expect(opener.locator(".connect-number-action-label")).toBeVisible();
   const geometry = await opener.evaluate((element) => {
     const bounds = element.getBoundingClientRect();
     return {
@@ -1355,8 +1360,8 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   expect(geometry.root).toBeLessThanOrEqual(geometry.viewport);
   expect(geometry.left).toBeGreaterThanOrEqual(0);
   expect(geometry.right).toBeLessThanOrEqual(geometry.viewport);
-  expect(geometry.width).toBe(44);
-  expect(geometry.height).toBe(44);
+  expect(geometry.width).toBeGreaterThanOrEqual(44);
+  expect(geometry.height).toBeGreaterThanOrEqual(44);
 
   await opener.click();
   const dialog = page.getByRole("dialog", { name: "Connect a WhatsApp number" });

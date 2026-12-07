@@ -215,3 +215,103 @@ test("sidebar group CSS uses design tokens, logical properties, zero Arabic lett
     "forced-colors active nav styles remain intact",
   );
 });
+
+test("Connect number CTA moves out of the global topbar into Connections and Overview 0/0 setup (#1313)", async () => {
+  const [app, design] = await Promise.all([
+    read("app/WasalXApp.tsx"),
+    read("DESIGN.md"),
+  ]);
+
+  assert.equal(
+    englishTenantMessages["tenant.connections.connect"],
+    "Connect number",
+  );
+  assert.equal(arabicTenantMessages["tenant.connections.connect"], "ربط رقم");
+
+  const topbar = app.match(/<header className="topbar">([\s\S]*?)<\/header>/u);
+  assert.ok(topbar, "WasalXApp.tsx renders the global .topbar header");
+  assert.doesNotMatch(
+    topbar[1],
+    /connect-number-action|tenant\.connections\.connect|setConnectionModal/u,
+    "global topbar must not render a competing Connect number primary CTA",
+  );
+
+  // Only tenant_owner and tenant_admin hold connection:write, and demo mode fails closed.
+  assert.match(
+    app,
+    /const canConfigure = !isPrivateDemo && can\(role, "connection:write"\);/u,
+  );
+  assert.deepEqual(
+    tenantRoles.filter((role) => can(role, "connection:write")),
+    ["tenant_owner", "tenant_admin"],
+  );
+  assert.match(
+    app,
+    /<Overview[\s\S]*?onConnect=\{canConfigure \? \(\) => setConnectionModal\(true\) : undefined\}[\s\S]*?canConfigure=\{canConfigure\}/u,
+  );
+  assert.match(
+    app,
+    /<Connections[\s\S]*?onConnect=\{canConfigure \? \(\) => setConnectionModal\(true\) : undefined\}[\s\S]*?canConfigure=\{canConfigure\}/u,
+  );
+
+  const overviewStart = app.indexOf("function Overview(");
+  const healthStart = app.indexOf("function Health(", overviewStart);
+  const connectionsStart = app.indexOf("function Connections(", healthStart);
+  assert.ok(
+    overviewStart > 0 &&
+      healthStart > overviewStart &&
+      connectionsStart > healthStart,
+  );
+  const overview = app.slice(overviewStart, healthStart);
+  const connections = app.slice(connectionsStart);
+
+  // Connections view header renders Connect number gated on canConfigure && onConnect.
+  assert.match(
+    connections,
+    /<section className="panel table-panel connections-panel" aria-labelledby="messaging-connections-title">\s*<div className="panel-heading">[\s\S]*?\{canConfigure && onConnect \? \(\s*<button\s+className="button primary icon-action connect-number-action"\s+type="button"\s+aria-label=\{t\("tenant\.connections\.connect"\)\}\s+title=\{t\("tenant\.connections\.connect"\)\}\s+onClick=\{onConnect\}\s*>\s*<MarketingIcon name="plus" \/>\s*<span className="connect-number-action-label">\{t\("tenant\.connections\.connect"\)\}<\/span>\s*<\/button>\s*\) : null\}\s*<\/div>/u,
+  );
+
+  // Overview renders Connect number only in the 0/0 empty setup panel when canConfigure is true.
+  assert.match(
+    overview,
+    /\{noConnections && canConfigure && onConnect \? \(\s*<section\s+className="panel recent connections-panel overview-setup-panel"\s+aria-labelledby="overview-connect-setup-title"\s*>\s*<div className="panel-heading">[\s\S]*?<button\s+className="button primary icon-action connect-number-action"\s+type="button"\s+aria-label=\{t\("tenant\.connections\.connect"\)\}\s+title=\{t\("tenant\.connections\.connect"\)\}\s+onClick=\{onConnect\}\s*>\s*<MarketingIcon name="plus" \/>\s*<span className="connect-number-action-label">\s*\{t\("tenant\.connections\.connect"\)\}\s*<\/span>\s*<\/button>\s*<\/div>\s*<\/section>\s*\) : null\}/u,
+  );
+  assert.equal(
+    overview.match(
+      /className="button primary icon-action connect-number-action"/gu,
+    )?.length,
+    1,
+    "Overview renders at most one Connect number CTA without duplicating button names",
+  );
+  assert.match(
+    design,
+    /global workspace top bar holds only shell utilities/u,
+    "DESIGN.md documents contextual primary action placement outside the top bar",
+  );
+});
+
+test("Connect number contextual CSS removes mobile bare-plus rules and keeps logical RTL layout (#1313)", async () => {
+  const globals = await read("app/globals.css");
+
+  assert.doesNotMatch(
+    globals,
+    /\.top-actions>\.connect-number-action|\.connect-number-action-label\{display:none\}|\.connect-number-action\{flex:1\}/u,
+    "removed dead topbar mobile bare-plus and narrow-topbar flex rules",
+  );
+  assert.match(
+    globals,
+    /\.connections-panel > \.panel-heading \{ flex-wrap: wrap; \}/u,
+  );
+  assert.match(
+    globals,
+    /\.connections-panel > \.panel-heading > \.button \{ flex: none; max-inline-size: 100%; margin-inline-start: auto; \}/u,
+  );
+  assert.match(
+    globals,
+    /\.overview-setup-panel > \.panel-heading \{ border-block-end: 0; \}/u,
+  );
+  assert.match(
+    globals,
+    /@media\(max-width:760px\)\{[^\n]*\.connections-panel>\.panel-heading\{align-items:flex-start;flex-direction:column\}\.connections-panel>\.panel-heading>\.button\{margin-inline-start:0\}/u,
+  );
+});
