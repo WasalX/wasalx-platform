@@ -3226,7 +3226,7 @@ test("Tier 1 and the merge-group fallback fail closed on every required result",
   const privacyTests = checks.steps.find(step => runsFile(step.run ?? "", "tests/test_public_privacy.py"));
   assert.equal(privacyTests?.if, "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'");
   assert.equal(privacyTests["continue-on-error"], undefined);
-  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 2 || github.event_name == 'schedule' && 2 || 5 }}");
+  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || 5 }}");
   assert.deepEqual(checks.strategy.matrix.include.map(row => row.name),
     ["Lint", "Unit 1/2", "Typecheck", "Unit 2/2", "Collection"]);
   assert.equal(checks["continue-on-error"], undefined);

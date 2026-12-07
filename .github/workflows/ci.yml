@@ -331,7 +331,7 @@ jobs:
     timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 2 || github.event_name == 'schedule' && 2 || 5 }}
+      max-parallel: ${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || 5 }}
       matrix:
         include:
           - {name: Lint, mode: lint}

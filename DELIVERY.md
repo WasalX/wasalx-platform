@@ -97,7 +97,7 @@ CI preserves applied service migrations and checks that new SQL migration number
 
 ## Hosted runner queue
 
-WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs for the same PR. PR jobs share repository concurrency slots, with two `checks` legs allowed per PR. Scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
+WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs for the same PR. PR jobs share repository concurrency slots, with four `checks` legs allowed per PR. Scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
 
 ## Test policy
 
@@ -163,7 +163,7 @@ Use the [security policy](SECURITY.md) for private vulnerability reporting and [
 
 The [CI timing sample](.github/ci-timings.json) records 30 post-cutover first attempts on 2026-12-07. From run creation to `ci-gate` completion, p50 was **4:32** and p95 was **10:17** (10.3 min), down 56% from **23:24** (23.4 min). The Tier 1 targets remain p50 under 1 minute and p95 at most 2 minutes. The sample includes 23 successes and 7 failures. [Tier 1 cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134) · [CI speed #511](https://github.com/WasalX/wasalx-platform/issues/511)
 
-- With `max-parallel: 2`, the five `checks` legs arrived in four waves in all 30 runs. Unit 1/2 took 191 s at p95 versus 128 s for Unit 2/2. Unit 2/2 finished last among required dependencies in 19 runs and Collection in 11.
+- In that sample with `max-parallel: 2`, the five `checks` legs arrived in four waves in all 30 runs. Unit 1/2 took 191 s at p95 versus 128 s for Unit 2/2. Unit 2/2 finished last among required dependencies in 19 runs and Collection in 11. PR runs now allow `max-parallel: 4` on `checks`.
 - Required jobs took 103 s at p95 to start after job creation and 44 s at p95 from start to the first check. The pickup figure includes slot contention. Each matrix leg repeats its setup.
 - Advisory TypeScript comparison finished last in 27 runs. It ran outside `ci-gate` dependencies. Sharing the CI workflow could delay a failed gate rerun after a review verdict. The comparison now runs in [its own workflow](.github/workflows/typescript-comparison.yml).
 - Both sampled docs-only PRs ran the source-check matrix and reached the gate in 4:00 and 5:14.
