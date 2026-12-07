@@ -11,7 +11,7 @@ import {
 } from "../app/quick-jump-commands.ts";
 import * as messages from "../lib/i18n/messages/index.ts";
 import { translateMessage } from "../lib/i18n/translate.ts";
-import { can, tenantRoles } from "../packages/core/src/tenant-permissions.ts";
+import { can, tenantRoles } from "../lib/tenant-permissions.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
@@ -25,11 +25,13 @@ function ws(id, name, role, current = false) {
 }
 
 function viewIdsOf(commands) {
-  return commands.filter((c) => c.group === "views").map((c) => c.viewId);
+  const views = commands.filter((c) => c.group === "views");
+  return views.map((c) => c.viewId);
 }
 
 function hasMatch(commands, query, id) {
-  return filterQuickJumpCommands(commands, query).some((c) => c.id === id);
+  const matches = filterQuickJumpCommands(commands, query);
+  return matches.some((c) => c.id === id);
 }
 
 const ALL_NAV = [
@@ -220,7 +222,7 @@ test("quick-jump role matrix fails closed for every role", () => {
     for (const command of liveCommands) {
       assert.doesNotMatch(command.id, forbiddenRoute);
       if (command.group === "views") {
-        assert.equal(canAccessTenantView(command.viewId, role, false), true);
+        assert.ok(canAccessTenantView(command.viewId, role, false));
       }
     }
     assert.equal(
@@ -268,7 +270,8 @@ test("quick-jump role matrix fails closed for every role", () => {
     "root",
   ];
   for (const invalidRole of invalidRoles) {
-    assert.equal(canAccessTenantView("overview", invalidRole, false), false);
+    const canOverview = canAccessTenantView("overview", invalidRole, false);
+    assert.equal(canOverview, false);
     assert.equal(canAccessReviewQueue(invalidRole, false), false);
     const denied = buildQuickJumpCommands({
       role: invalidRole,
@@ -310,12 +313,13 @@ test("quick-jump filters EN and AR commands safely", () => {
     t: translatorFor(messages.englishMessages),
   });
   const currentInbox = enCommands.find((c) => c.id === "view:inbox");
-  assert.equal(currentInbox?.group === "views" && currentInbox.current, true);
+  assert.equal(currentInbox?.group, "views");
+  assert.equal(currentInbox.current, true);
 
-  const workspaceEntries = enCommands.filter((c) => c.group === "workspaces");
-  const workspaceIds = workspaceEntries.map((e) => e.workspaceId);
+  const wsItems = enCommands.filter((c) => c.group === "workspaces");
+  const workspaceIds = wsItems.map((e) => e.workspaceId);
   assert.deepEqual(workspaceIds, ["ws-2", "ws-3"]);
-  for (const entry of workspaceEntries) {
+  for (const entry of wsItems) {
     assert.equal(entry.isolatedLabel, true);
   }
 
@@ -349,7 +353,8 @@ test("quick-jump filters EN and AR commands safely", () => {
   assert.ok(hasMatch(arCommands, "اعدادات", "view:settings"));
   assert.ok(hasMatch(arCommands, "قائمة مراجعة", "triage:review-queue"));
   assert.ok(hasMatch(arCommands, "الشرق", "workspace:ws-3"));
-  assert.deepEqual(filterQuickJumpCommands(arCommands, "وجهة-مفقودة"), []);
+  const missingAr = filterQuickJumpCommands(arCommands, "وجهة-مفقودة");
+  assert.deepEqual(missingAr, []);
 });
 
 test("shortcut guards protect inputs and open modals", () => {
