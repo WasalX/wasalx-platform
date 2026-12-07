@@ -21,30 +21,20 @@ import type {
   MetaTransitionOperatorRequest,
   MetaTransitionOperatorAction,
 } from "../../packages/core/src/meta-transition-operator-contract.ts";
+import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
-// Existing runner + real root-supplied operator session. Only transition APIs
-// are mocked. Missing authentication/server prerequisites are explicit SKIP.
+// A signed operator session opens the real platform. Only transition APIs are mocked.
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
 const t = createTranslator<Readonly<Record<string, string>>>(
   locale === "ar" ? arabicPlatformMessages : englishPlatformMessages,
 );
 const text = (key: string) => t(`platform.metaTransition.${key}`);
-const state = process.env.WASALX_E2E_PLATFORM_STORAGE_STATE,
-  url = process.env.WASALX_E2E_PLATFORM_URL;
+const url = process.env.WASALX_E2E_PLATFORM_URL;
 const tenant = process.env.WASALX_E2E_PLATFORM_TENANT_ID ?? "",
   tenantName = process.env.WASALX_E2E_PLATFORM_TENANT_NAME ?? "";
-const ready = Boolean(
-  state &&
-  url &&
-  tenantName &&
-  /^[0-9a-f-]{36}$/u.test(tenant) &&
-  process.env.WASALX_E2E_REUSE_SERVER === "1",
-);
 const browserLocale = locale === "ar" ? "en-US" : "ar-SA";
-test.use({
-  locale: browserLocale,
-  storageState: state ?? { cookies: [], origins: [] },
-});
+test.use({ locale: browserLocale });
+test.beforeAll(() => requireSignedOperatorFixture({ tenantId: true, tenantName: true }));
 const id = (n: number) =>
   `64000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const plan = id(2),
@@ -104,12 +94,6 @@ function terminal(
     approvalReceiptId: disposition === "APPLIED" ? id(11) : null,
     duplicate: false,
   };
-}
-function admitted() {
-  test.skip(
-    !ready,
-    "Requires root-supplied authenticated platform session and reused control-plane server",
-  );
 }
 function observeOperatorCount(name: string, value: number) {
   test.info().annotations.push({
@@ -347,7 +331,6 @@ async function screenshot(page: Page, info: TestInfo, label: string) {
 test("operator records three explicit local reviews and independently selected managed target terms", async ({
   page,
 }, info) => {
-  admitted();
   const x = await setup(page),
     h = x.h;
   await prepare(page, "PREREQUISITES");
@@ -634,9 +617,8 @@ test("operator records three explicit local reviews and independently selected m
 
 test(
   "operator lost-response recovery keeps exact intent through reload, mismatched proof and deliberate resolution",
-  url ? { tag: "@tablet" } : {},
+  { tag: "@tablet" },
   async ({ page }, info) => {
-    admitted();
     const x = await setup(page),
       h = x.h;
     await expect(page.locator("html")).toHaveAttribute(
@@ -760,7 +742,6 @@ test(
 test("operator authority loss removes loaded evidence and storage failure prevents approval dispatch", async ({
   page,
 }, info) => {
-  admitted();
   const x = await setup(page),
     h = x.h;
   await prepare(page, "PREREQUISITES");
@@ -822,7 +803,6 @@ test("operator authority loss removes loaded evidence and storage failure preven
 test("operator late review reads cannot cross a plan boundary; exact GET proof settles without replay", async ({
   page,
 }) => {
-  admitted();
   const x = await setup(page),
     h = x.h;
   let release = () => {};
@@ -899,7 +879,6 @@ test("operator late review reads cannot cross a plan boundary; exact GET proof s
 test("pending plan-list reads exclude approval writes and removed reviews retain exact recoverable intent", async ({
   page,
 }, info) => {
-  admitted();
   const x = await setup(page),
     h = x.h;
   const refreshPlans = () =>

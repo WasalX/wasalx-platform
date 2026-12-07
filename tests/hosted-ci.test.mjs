@@ -368,6 +368,8 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   const operatorRunner = await read("tests/hosted-platform-operator.mjs");
   const identityRunner = await read("tests/hosted-keycloak-identity.mjs");
   const applicationMatrix = jobs["application-e2e"].strategy.matrix;
+  const transitionOperatorSpec = "meta-transition-operator.spec.ts";
+  const publicSiteSpec = "public-site.spec.ts";
   const ownerSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_owner");
   const adminSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_admin,supervisor");
   const ownerPlans = [];
@@ -383,6 +385,12 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     const env = { WASALX_E2E_LOCALES: locale, WASALX_E2E_ROLES: "tenant_owner",
       WASALX_E2E_PLATFORM_URL: "" };
     const cases = discoverBrowserCases({ argv, env });
+    assert(cases.every(row => row.file !== transitionOperatorSpec),
+      `Transition operator cases appeared in the ${locale} owner lane`);
+    const publicCases = cases.filter(row => row.file === publicSiteSpec);
+    assert.deepEqual(new Set(publicCases.map(row => row.project)),
+      new Set(["desktop", "mobile-390", "tablet-820"]));
+    assert(publicCases.every(row => row.expectedStatus === "passed"));
     const splitCases = ownerSuites.flatMap(suite => {
       const cases = discoverBrowserCases({
         argv, env: { ...env, PWTEST_SHARD_WEIGHTS: suite.shard_weights },
@@ -401,6 +409,10 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
     assert.deepEqual(adminParts, discoverBrowserCases(admins).sort(byId),
       `Administrator and supervisor shards must run every ${locale} case exactly once`);
+    const agentAndAuditor = discoverBrowserCases({ argv, env: { ...env, WASALX_E2E_ROLES: "agent,auditor" } });
+    assert([...adminParts, ...agentAndAuditor].every(row =>
+      row.file !== publicSiteSpec && row.file !== transitionOperatorSpec),
+      `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
     assert.equal(new Set(adminCaptures).size, 24, `Missing ${locale} administrator captures`);
@@ -411,7 +423,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
     return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
-  await t.test("platform captures have active cases in every hosted locale", () => {
+  await t.test("platform captures and operator tablet cases are discoverable without fixture files", () => {
     for (const locale of jobs["platform-operator-e2e"].strategy.matrix.locale) {
       const cases = discoverBrowserCases({
         argv: ["pnpm", "test:e2e"],
@@ -419,13 +431,20 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
           WASALX_E2E_LOCALES: locale,
           WASALX_E2E_ROLES: "tenant_owner",
           WASALX_E2E_PLATFORM_URL: "http://127.0.0.1/platform",
-          WASALX_E2E_PLATFORM_STORAGE_STATE: "fixture-state.json",
-          WASALX_E2E_PLATFORM_TENANT_NAME: "Synthetic workspace",
-          WASALX_E2E_PLATFORM_WORKER_KEY: "fixture-operations-worker",
-          WASALX_E2E_REUSE_SERVER: "1",
+          WASALX_E2E_PLATFORM_STORAGE_STATE: "",
+          WASALX_E2E_PLATFORM_TENANT_ID: "",
+          WASALX_E2E_PLATFORM_TENANT_NAME: "",
+          WASALX_E2E_PLATFORM_WORKER_KEY: "",
+          WASALX_E2E_REUSE_SERVER: "",
         },
       });
       assertCaptureProducers(locale, "platform", cases);
+      assert(cases.every(row => row.file !== publicSiteSpec && row.expectedStatus === "passed"));
+      const tabletCases = cases.filter(row => row.project === "tablet-820");
+      assert(tabletCases.some(row => row.file === transitionOperatorSpec &&
+        row.title.startsWith("operator lost-response recovery keeps exact intent")));
+      const costTablet = cases.filter(row => row.title === "tablet operator reassesses the final simulated cost effect");
+      assert.deepEqual(costTablet.map(row => [row.file, row.project]), [["meta-cost-operator.spec.ts", "tablet-820"]]);
     }
   });
   await t.test("owner fixture shards reserve two minutes of planned job time", async () => {

@@ -10,7 +10,6 @@ import { journeyCapturePath } from "./journey-captures.mjs";
 
 const locale = process.env.WASALX_E2E_LOCALE ?? "en";
 const arabic = locale === "ar";
-test.skip((process.env.WASALX_E2E_ROLE ?? "tenant_owner") !== "tenant_owner", "The public surface has no tenant role.");
 
 async function openChooser(page: Page) {
   const chooser = page.locator(".inbox-browse-toggle");
