@@ -84,6 +84,7 @@ export function InboxWorkspace({
           scope={scope}
           recoveryScope={recoveryScope}
           active={mode === "groups"}
+          isOwner={owner}
         />
       </div>
     </section>

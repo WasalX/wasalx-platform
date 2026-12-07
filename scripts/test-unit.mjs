@@ -129,6 +129,7 @@ const unitInventory = ["tests/operator-input.test.mjs","tests/no-agent-instructi
   "tests/secret-sidecar.test.mjs",
   "tests/alpha-applicability-review.test.mjs",
   "tests/design-daily-20261205-a11y.test.mjs",
+  "tests/design-daily-20261207-group-inbox.test.mjs",
   "tests/design-daily-20261207-overview-inbox.test.mjs",
 ];
 export const unitFiles = unitInventory.map(entry => typeof entry === "string" ? entry : entry[0]);

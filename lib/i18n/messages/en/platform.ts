@@ -160,7 +160,7 @@ export const englishPlatformMessages = {
   "platform.tenants.count": "{count} workspaces",
   "platform.tenants.count.one": "{count} workspace",
   "platform.tenants.searchLabel": "Search workspaces",
-  "platform.tenants.searchPlaceholder": "Search name or slug",
+  "platform.tenants.searchPlaceholder": "Search workspaces",
   "platform.tenants.filterLabel": "Filter workspace state",
   "platform.tenants.columns.workspace": "Workspace",
   "platform.tenants.columns.lifecycle": "Lifecycle",

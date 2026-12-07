@@ -216,7 +216,7 @@ test("app code formats dates and numbers through the shared formatter", async ()
   for (const file of await readdir(new URL("../app/", import.meta.url), { recursive: true })) {
     if (!/\.tsx?$/u.test(file)) continue;
     const source = await readFile(new URL(`../app/${file.replaceAll("\\", "/")}`, import.meta.url), "utf8");
-    if (/new Intl\.(?:DateTime|Number)Format\(/u.test(source)) offenders.push(file);
+    if (/\bnew\s+Intl\s*\.\s*(?:DateTime|Number)Format\s*\(/u.test(source)) offenders.push(file);
   }
   assert.deepEqual(offenders, [], "use formatDateTime or formatNumber from lib/i18n/format so digits and the time zone follow the locale");
 });
@@ -254,27 +254,27 @@ test("locale endpoint is fail-closed and relative time advances only after hydra
   const route = await readFile(new URL("../app/api/locale/route.ts", import.meta.url), "utf8");
   const switcher = await readFile(new URL("../app/LocaleSwitcher.tsx", import.meta.url), "utf8");
   const provider = await readFile(new URL("../app/I18nProvider.tsx", import.meta.url), "utf8");
-  assert.match(route, /parseLocaleRequest\(request\)/u);
+  assert.match(route, /parseLocaleRequest\(\s*request\s*,?\s*\)/u);
   assert.match(route, /httpOnly:\s*true/u);
   assert.match(route, /sameSite:\s*"lax"/u);
   assert.match(route, /"cache-control":\s*"no-store"/u);
   assert.match(switcher, /credentials:\s*"same-origin"/u);
-  assert.match(switcher, /window\.location\.reload\(\)/u);
+  assert.match(switcher, /window\s*\.location\s*\.reload\(\s*\)/u);
   assert.match(switcher, /wasalx:locale-focus/u);
-  assert.match(switcher, /querySelector<HTMLButtonElement>\('\[aria-pressed="false"\]'\)\?\.focus\(\)/u);
+  assert.match(switcher, /querySelector<HTMLButtonElement>\(\s*'\[aria-pressed="false"\]'\s*,?\s*\)\s*\?\.focus\(\s*\)/u);
   assert.doesNotMatch(switcher, /getMessages|translateMessage/u);
   assert.doesNotMatch(switcher, /<form/u);
   assert.match(switcher, /label:\s*string/u);
   assert.match(switcher, /errorMessage:\s*string/u);
-  assert.match(provider, /useState\(renderedAt\)/u);
-  assert.match(provider, /useEffect\(\(\) => \{/u);
-  assert.match(provider, /setRelativeClock\(Date\.now\(\)\)/u);
-  assert.match(provider, /window\.setInterval\(update, 60_000\)/u);
-  assert.match(provider, /const RelativeClockContext = createContext<number \| null>\(null\)/u);
-  assert.match(provider, /<RelativeClockContext\.Provider value=\{relativeClock\}>/u);
-  assert.match(provider, /export function useRelativeClock\(\)/u);
-  assert.doesNotMatch(provider, /renderedAt: relativeClock/u);
-  assert.match(provider, /\[locale, messages, timeZone\]/u);
+  assert.match(provider, /useState\(\s*renderedAt\s*,?\s*\)/u);
+  assert.match(provider, /useEffect\(\s*\(\s*\)\s*=>\s*\{/u);
+  assert.match(provider, /setRelativeClock\(\s*Date\.now\(\s*\)\s*,?\s*\)/u);
+  assert.match(provider, /window\.setInterval\(\s*update\s*,\s*60_000\s*,?\s*\)/u);
+  assert.match(provider, /\bconst\s+RelativeClockContext\s*=\s*createContext<number\s*\|\s*null>\(\s*null\s*,?\s*\)/u);
+  assert.match(provider, /<RelativeClockContext\.Provider\s+value=\{\s*relativeClock\s*\}\s*>/u);
+  assert.match(provider, /\bexport\s+function\s+useRelativeClock\(\s*\)/u);
+  assert.doesNotMatch(provider, /\brenderedAt\s*:\s*relativeClock\b/u);
+  assert.match(provider, /\[\s*locale\s*,\s*messages\s*,\s*timeZone\s*,?\s*\]/u);
 });
 
 test("the framework 404 is branded, localized, and safe", async () => {
@@ -282,7 +282,7 @@ test("the framework 404 is branded, localized, and safe", async () => {
   assert.match(source, /common\.notFound\.title/u);
   assert.match(source, /common\.notFound\.body/u);
   assert.match(source, /common\.actions\.goHome/u);
-  assert.match(source, /robots:\s*\{ index: false, follow: false \}/u);
+  assert.match(source, /\brobots\s*:\s*\{\s*index\s*:\s*false\s*,\s*follow\s*:\s*false\s*,?\s*\}/u);
   assert.doesNotMatch(source, /provider|zammad|waha|gows/iu);
 });
 

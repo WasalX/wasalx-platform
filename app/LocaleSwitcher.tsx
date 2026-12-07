@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { localeMetadata, supportedLocales, type Locale } from "../lib/i18n/locales.ts";
+import {
+  localeMetadata,
+  supportedLocales,
+  type Locale,
+} from "../lib/i18n/locales.ts";
 import { rememberBoundaryLocale } from "./boundary-preferences.ts";
 
 export async function persistBrowserLocale(
@@ -42,7 +46,9 @@ export function LocaleSwitcher({
     try {
       if (window.sessionStorage.getItem(localeFocusKey) !== "1") return;
       window.sessionStorage.removeItem(localeFocusKey);
-      fieldsetRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="false"]')?.focus();
+      fieldsetRef.current
+        ?.querySelector<HTMLButtonElement>('[aria-pressed="false"]')
+        ?.focus();
     } catch {
       // Storage may be unavailable; the locale change still works without focus restoration.
     }
@@ -70,9 +76,7 @@ export function LocaleSwitcher({
   return (
     <div className={className}>
       <fieldset disabled={pending !== null} ref={fieldsetRef}>
-        <legend className="wx-visually-hidden">
-          {label}
-        </legend>
+        <legend className="wx-visually-hidden">{label}</legend>
         {supportedLocales.map((option) => (
           <button
             className="wx-button"
@@ -85,9 +89,7 @@ export function LocaleSwitcher({
           </button>
         ))}
       </fieldset>
-      {failed ? (
-        <p role="alert">{errorMessage}</p>
-      ) : null}
+      {failed ? <p role="alert">{errorMessage}</p> : null}
     </div>
   );
 }
