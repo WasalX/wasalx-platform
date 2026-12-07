@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:37b0731176b66bf79b928f00b7f0c650d18c633a862ac6b131eef58d2072e709
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd
 ARG WASALX_CANDIDATE_SHA=unfrozen
 ARG WASALX_CANDIDATE_TREE=unfrozen
 LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
@@ -9,7 +9,7 @@ COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh
 RUN /bin/sh /tmp/apk-add-with-retry.sh \
       'postgresql-18=18.7-r1' 'postgresql-18-client=18.7-r1' 'postgresql-18-contrib=18.7-r1' \
       'postgresql-18-oci-entrypoint=18.7-r1' 'libpq-18=18.7-r1' 'pgaudit-18=18.1-r0' \
-      'glibc-2.44-locale-en=2.44-r31' 'posix-libc-utils-2.44=2.44-r31' \
+      'glibc-2.44-locale-en=2.44-r32' 'posix-libc-utils-2.44=2.44-r32' \
       'icu79-data-full=79.1-r2' 'libicu79=79.1-r2' 'gosu=1.20-r1' \
     && rm /tmp/apk-add-with-retry.sh \
     && addgroup -S -g 70 postgres \
