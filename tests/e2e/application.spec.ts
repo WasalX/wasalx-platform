@@ -488,8 +488,13 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(page.getByRole("button", { name: persistedThemeLabel ?? "" })).toBeVisible();
 
   await navigationLink(page, "Connections").click();
-  await page.keyboard.press("Meta+K");
-  await expect(page.getByLabel("Search numbers or connection methods")).toBeFocused();
+  const connectionSearch = page.getByLabel("Search numbers or connection methods");
+  await expect(connectionSearch).toBeVisible();
+  await page.keyboard.press("/");
+  await expect(connectionSearch).toBeFocused();
+  await page.keyboard.type("ops/line");
+  await expect(connectionSearch).toHaveValue("ops/line");
+  await connectionSearch.fill("");
   await expect(page.getByRole("heading", { level: 2, name: "Messaging connections" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "Data services" })).toBeVisible();
   await page
@@ -499,6 +504,35 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(page.getByRole("row", { name: /Operations line/u })).toHaveCount(0);
 
   await expectAxeClean(page);
+
+  const quickJumpTrigger = page.getByRole("button", { name: "Open quick jump" });
+  await quickJumpTrigger.focus();
+  await expect(quickJumpTrigger).toBeFocused();
+  await page.keyboard.press("Meta+K");
+  const quickJumpDialog = page.getByRole("dialog", { name: "Quick jump" });
+  await expect(quickJumpDialog).toBeVisible();
+  const quickJumpInput = quickJumpDialog.getByRole("combobox", { name: "Filter quick-jump destinations" });
+  await expect(quickJumpInput).toBeFocused();
+  const quickJumpOptions = quickJumpDialog.getByRole("option");
+  await expect(quickJumpOptions.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowDown");
+  await expect(quickJumpOptions.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(quickJumpDialog).toHaveCount(0);
+  await expect(quickJumpTrigger).toBeFocused();
+
+  await page.keyboard.press("Control+K");
+  await expect(quickJumpDialog).toBeVisible();
+  await expect(quickJumpInput).toBeFocused();
+  await quickJumpInput.fill("Managed groups");
+  await expect(quickJumpOptions).toHaveCount(1);
+  await expect(quickJumpOptions.first()).toContainText("Groups");
+  await page.keyboard.press("ArrowDown");
+  await expect(quickJumpOptions.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(quickJumpDialog).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: titles.groups })).toBeVisible();
+  await expect(page).toHaveURL(/[?&]view=groups(?:&|$)/u);
 });
 
 test("data-service connections remain truthful, recoverable, and draft-safe", async ({ page }, testInfo) => {
@@ -1338,9 +1372,14 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await navigateFromSidebar(page, "Connections", testInfo.project.name);
   await expect(page.getByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
 
+  await expect(
+    page.locator(".topbar").getByRole("button", { name: "Connect number" }),
+  ).toHaveCount(0);
+
   const opener = page.getByRole("button", { name: "Connect number", exact: true });
   await expect(opener).toBeVisible();
   await expect(opener).toHaveAttribute("title", "Connect number");
+  await expect(opener.locator(".connect-number-action-label")).toBeVisible();
   const geometry = await opener.evaluate((element) => {
     const bounds = element.getBoundingClientRect();
     return {
@@ -1355,8 +1394,8 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   expect(geometry.root).toBeLessThanOrEqual(geometry.viewport);
   expect(geometry.left).toBeGreaterThanOrEqual(0);
   expect(geometry.right).toBeLessThanOrEqual(geometry.viewport);
-  expect(geometry.width).toBe(44);
-  expect(geometry.height).toBe(44);
+  expect(geometry.width).toBeGreaterThanOrEqual(44);
+  expect(geometry.height).toBeGreaterThanOrEqual(44);
 
   await opener.click();
   const dialog = page.getByRole("dialog", { name: "Connect a WhatsApp number" });

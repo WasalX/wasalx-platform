@@ -308,7 +308,7 @@ export function QuickJumpDialog({
               })}
             </div>
           ) : (
-            <div className={styles.empty} role="status">
+            <div className={styles.empty}>
               <strong>{t("tenant.quickJump.emptyTitle")}</strong>
               <p>{t("tenant.quickJump.emptyBody")}</p>
             </div>

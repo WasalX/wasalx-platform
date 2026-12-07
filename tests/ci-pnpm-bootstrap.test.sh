@@ -11,7 +11,7 @@ comparison=$(ruby -ryaml -e '
   workflow = YAML.safe_load_file(ARGV.fetch(0), aliases: true)
   steps = workflow.fetch("jobs").fetch("typescript-comparison").fetch("steps")
   puts steps.find { |step| step["name"] == "Enable pinned pnpm" }.fetch("run")
-' .github/workflows/ci.yml)
+' .github/workflows/typescript-comparison.yml)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 

@@ -36,7 +36,6 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | CI | `privacy` | 1 | Enforces the privacy result before admission. |
 | CI | `dependency-review` | 1 | Reviews dependency changes against the PR base. |
 | CI | `dev-install-dryrun` | 3 | Exercises the installer in a disposable container. |
-| CI | `typescript-comparison` | 1 | Reports advisory diagnostics and service output for affected PRs. |
 | CI | `checks` | 1, 3 | Checks formatting, lint, type safety and test collection, and runs affected or full unit shards. |
 | CI | `seed-caches` | 3 | Warms tool and build caches on the six-hour schedule and maintenance dispatches. |
 | CI | `seed-zammad-cache` | 3 | Warms pinned Zammad image layers on the maintenance cadence. |
@@ -76,6 +75,8 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | [Release](.github/workflows/release.yml) | `stg` | 3 | Verifies candidate provenance before publishing RC digests. |
 | Release | `stable-preflight` | 3 | Resolves and verifies the release candidate for stable promotion. |
 | Release | `prod` | 3 | Applies the approved stable promotion gate. |
+| [TypeScript comparison](.github/workflows/typescript-comparison.yml) | `select-comparison` | 1 | Selects the advisory comparison from the PR merge diff. |
+| TypeScript comparison | `typescript-comparison` | 1 | Checks diagnostics and service output for affected PRs. Failures stay visible in this workflow, and `ci-gate` runs independently. |
 | [Zammad compatibility](.github/workflows/zammad-compatibility.yml) | `compatibility` | 3 | Runs the browser and native Rails shards. |
 | Zammad compatibility | `source-checks` | 3 | Runs the image contracts and pinned add-on sidebar harness. |
 | Zammad compatibility | `database-upgrade` | 3 | Rehearses the database upgrade and pre-upgrade restore with the previous published image, after the source checks. |
@@ -103,6 +104,7 @@ WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs fo
 - WasalX QA owns the journey inventory, test coverage, and failing or flaky test triage. WasalX Delivery owns the [merge gate](#branching-and-merging) and pipeline faults. Use the [red main runbook](#revert-first-red-main-runbook) when trunk fails.
 - Register every test with its runner. The [hosted ownership guard](tests/hosted-ci.test.mjs) checks the inventory. The [PostgreSQL scenario registry](scripts/postgres-scenario-registry.mjs) assigns tests to four disposable shards and CI verifies their combined coverage.
 - The [application browser config](playwright.application.config.ts) uses `@tablet` for 820 px coverage. Add `@tablet-only` for cases exclusive to that viewport. See the [verification guide](docs/verification.md) for synthetic journeys.
+- The application config selects the public site in the English and Arabic owner fixture lanes and the Meta transition reviews in the signed-operator lane. Playwright `--list` discovers those cases without fixture files. When running the operator lane, supply the signed storage state and set `WASALX_E2E_REUSE_SERVER=1`. Identity runs require a loopback origin and synthetic credentials, and recovery cases also require the SMTP journal. Execution reports missing prerequisites as errors.
 - Keep [quarantine](scripts/test-quarantine.json) empty. CI's critical-path review also covers deleted tests, lost assertions, new skips, and weakened test settings.
 
 ## Privacy checks
@@ -163,7 +165,7 @@ The [CI timing sample](.github/ci-timings.json) records 30 post-cutover first at
 
 - With `max-parallel: 2`, the five `checks` legs arrived in four waves in all 30 runs. Unit 1/2 took 191 s at p95 versus 128 s for Unit 2/2. Unit 2/2 finished last among required dependencies in 19 runs and Collection in 11.
 - Required jobs took 103 s at p95 to start after job creation and 44 s at p95 from start to the first check. The pickup figure includes slot contention. Each matrix leg repeats its setup.
-- Advisory TypeScript comparison finished last in 27 runs. It is outside `ci-gate` dependencies, but the active workflow can keep reviewers from rerunning a failed gate after posting their verdict.
+- Advisory TypeScript comparison finished last in 27 runs. It ran outside `ci-gate` dependencies. Sharing the CI workflow could delay a failed gate rerun after a review verdict. The comparison now runs in [its own workflow](.github/workflows/typescript-comparison.yml).
 - Both sampled docs-only PRs ran the source-check matrix and reached the gate in 4:00 and 5:14.
 
 The sample preserves existing job-limit evidence. Workflow YAML defines the limits. The portal's [page budgets](DESIGN.md#speed) track operator experience separately from CI timing.

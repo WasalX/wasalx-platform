@@ -38,6 +38,24 @@ const artifactSuite = process.env.WASALX_E2E_LOCALES === "en" ? "application-en"
 const artifactRoot = resolve("output", "playwright", artifactSuite, language);
 const resultsDir = resolve(artifactRoot, "results", role);
 
+const tenantSpecs = [
+  language === "ar" ? "arabic.spec.ts" : "application.spec.ts",
+  ...(role === "tenant_owner" ? ["public-site.spec.ts"] : []),
+  "meta-billing-diagnostic.spec.ts",
+  "meta-account-policy.spec.ts",
+  "meta-account-transition.spec.ts",
+  "meta-managed-policy.spec.ts",
+  "meta-cost.spec.ts",
+  "meta-cost-statements.spec.ts",
+  "meta-account-transition-execution.spec.ts",
+];
+const operatorSpecs = [
+  "meta-cost-operator.spec.ts",
+  "meta-transition-operator.spec.ts",
+  "meta-deletion-operator.spec.ts",
+  "platform-operations.spec.ts",
+  "platform-worker-conflict.spec.ts",
+];
 const tabletOnly = /(?:^|\s)@tablet-only(?:\s|$)/u;
 
 // Playwright assigns whole spec groups in project order. Starting with phone
@@ -61,7 +79,7 @@ const tabletProject = {
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: platformUrl ? ["meta-cost-operator.spec.ts", "meta-transition-operator.spec.ts", "meta-deletion-operator.spec.ts", "platform-operations.spec.ts", "platform-worker-conflict.spec.ts"] : language === "ar" ? ["arabic.spec.ts", "public-site.spec.ts", "meta-billing-diagnostic.spec.ts", "meta-account-policy.spec.ts", "meta-account-transition.spec.ts", "meta-managed-policy.spec.ts", "meta-cost.spec.ts", "meta-cost-statements.spec.ts", "meta-account-transition-execution.spec.ts", "meta-transition-operator.spec.ts"] : ["application.spec.ts", "public-site.spec.ts", "meta-billing-diagnostic.spec.ts", "meta-account-policy.spec.ts", "meta-account-transition.spec.ts", "meta-managed-policy.spec.ts", "meta-cost.spec.ts", "meta-cost-statements.spec.ts", "meta-account-transition-execution.spec.ts", "meta-transition-operator.spec.ts"],
+  testMatch: platformUrl ? operatorSpecs : tenantSpecs,
   outputDir: resultsDir,
   fullyParallel: false,
   forbidOnly: true,
@@ -83,7 +101,7 @@ export default defineConfig({
     headless: true,
     launchOptions: browserPath ? { executablePath: browserPath } : {},
     locale: language === "ar" ? "ar-SA" : "en-US",
-    storageState: {
+    storageState: platformUrl ? process.env.WASALX_E2E_PLATFORM_STORAGE_STATE : {
       cookies: [{
         name: "wasalx_locale",
         value: language,

@@ -218,6 +218,7 @@ test("quick-jump role matrix fails closed for every role", () => {
     assert.deepEqual(liveIds, EXPECTED_LIVE_VIEWS[role]);
     for (const command of liveCommands) {
       assert.doesNotMatch(command.id, forbiddenRoute);
+      assert.notEqual(command.icon, "arrow");
       if (command.group === "views") {
         assert.ok(canAccessTenantView(command.viewId, role, false));
       }
@@ -302,11 +303,15 @@ test("quick-jump filters EN and AR commands safely", () => {
   assert.equal(currentInbox?.group, "views");
   assert.equal(currentInbox.current, true);
 
+  for (const command of enCommands) {
+    assert.notEqual(command.icon, "arrow");
+  }
   const wsItems = enCommands.filter((c) => c.group === "workspaces");
   const workspaceIds = wsItems.map((e) => e.workspaceId);
   assert.deepEqual(workspaceIds, ["ws-2", "ws-3"]);
   for (const entry of wsItems) {
     assert.equal(entry.isolatedLabel, true);
+    assert.equal(entry.icon, "group");
   }
 
   assert.ok(hasMatch(enCommands, "review queue", "triage:review-queue"));
@@ -404,6 +409,8 @@ test("QuickJumpDialog reuses shared primitives lazily", async () => {
   assert.match(dialog, /<bdi dir="auto">\{command\.label\}<\/bdi>/u);
   assert.match(dialog, /dir="auto"/u);
   assert.doesNotMatch(dialog, /\baria-busy\b/u);
+  const statusRoles = dialog.match(/role="status"/gu) ?? [];
+  assert.equal(statusRoles.length, 1);
   for (const match of dialog.matchAll(/<button\b[^>]*>/gu)) {
     assert.match(match[0], /type="button"/u);
   }
@@ -411,6 +418,10 @@ test("QuickJumpDialog reuses shared primitives lazily", async () => {
   const widthRule = /\.dialog\s*\{[^}]*width:\s*min\(520px,\s*100%\);/u;
   assert.match(dialogCss, widthRule);
   assert.match(dialogCss, /border-radius:\s*var\(--wx-radius-dialog\);/u);
+  assert.match(
+    dialogCss,
+    /\.option\[aria-selected="true"\] :is\(\.mark, \.badge, \.count\) \{\s*border-color: highlighttext;\s*color: highlighttext;\s*background: highlight;\s*\}/u,
+  );
   const mediaQueries = [
     "forced-colors: active",
     "prefers-reduced-motion: reduce",
@@ -438,6 +449,8 @@ test("QuickJumpDialog reuses shared primitives lazily", async () => {
   assert.match(app, /event\.key\.toLocaleLowerCase\("en"\) !== "k"/u);
   assert.match(app, /hasOpenModalDialog\(document\)/u);
   assert.match(app, /aria-keyshortcuts="Control\+K Meta\+K"/u);
+  assert.match(app, /aria-expanded=\{quickJumpOpen && canOpenQuickJump\}/u);
+  assert.match(app, /disabled=\{!canOpenQuickJump\}/u);
 
   assert.match(tenantUi, /event\.key !== "\/"/u);
   assert.match(tenantUi, /isEditableShortcutTarget\(event\.target\)/u);

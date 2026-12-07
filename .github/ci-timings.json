@@ -804,6 +804,7 @@
       }
     },
     "typescript-comparison": {
+      "workflow": ".github/workflows/typescript-comparison.yml",
       "runs": 81,
       "first_run": 46200113952,
       "last_run": 46282951591,

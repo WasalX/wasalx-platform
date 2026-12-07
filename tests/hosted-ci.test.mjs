@@ -61,7 +61,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "ci.yml:infra-validate": [["app-8"], "infra-validate"],
     "ci.yml:dependency-review": [["control"]],
     "ci.yml:ci-gate": [["control"], "ci-gate"],
-    "ci.yml:typescript-comparison": [["typescript-comparison"]],
+    "typescript-comparison.yml:typescript-comparison": [["typescript-comparison"]],
     "clamav-runtime.yml:clamav-runtime": [["clamav"], "clamav"],
     "privacy.yml:privacy-scan": [["app-9"]],
   }));
@@ -145,6 +145,18 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
 });
 
+test("GitHub Actions workflow display names are unique", async () => {
+  const directory = ".github/workflows";
+  const names = new Map();
+  for (const file of await readdir(join(repository, directory))) {
+    if (!/\.ya?ml$/u.test(file)) continue;
+    const { name } = parse(await read(join(directory, file)));
+    assert(typeof name === "string" && name.trim(), file + " must have a display name");
+    assert(!names.has(name), file + " and " + names.get(name) + " share the display name " + JSON.stringify(name));
+    names.set(name, file);
+  }
+});
+
 test("CodeQL covers main pushes and Tier 3 within its measured budget", async () => {
   const { on, jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
   assert.deepEqual(on, { push: { branches: ["main"] }, workflow_call: null });
@@ -161,8 +173,21 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const pullRequestWorkflows = [];
   for (const file of files) {
-    const { on, concurrency } = parse(await read(join(directory, file)));
-    if (Object.hasOwn(on, "pull_request")) pullRequestWorkflows.push(file);
+    const { on, concurrency, jobs } = parse(await read(join(directory, file)));
+    if (Object.hasOwn(on, "pull_request")) {
+      pullRequestWorkflows.push(file);
+      if (file !== "ci.yml") {
+        for (const [id, job] of Object.entries(jobs)) {
+          assert.equal(job["continue-on-error"], undefined, file + ":" + id);
+        }
+      }
+      if (file !== "ci.yml" && file !== "privacy.yml") {
+        assert(
+          !on.pull_request?.types?.includes("edited"),
+          file + " does not check PR metadata",
+        );
+      }
+    }
     if (file === "main-fast.yml") {
       assert.deepEqual(concurrency, { group: "wasalx-tier-2-main", "cancel-in-progress": true });
       continue;
@@ -196,7 +221,7 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     }, file);
   }
   assert.deepEqual(pullRequestWorkflows.sort(), [
-    "ci.yml", "clamav-runtime.yml", "control-plane-restore.yml", "privacy.yml",
+    "ci.yml", "clamav-runtime.yml", "control-plane-restore.yml", "privacy.yml", "typescript-comparison.yml",
   ]);
 });
 
@@ -368,6 +393,8 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   const operatorRunner = await read("tests/hosted-platform-operator.mjs");
   const identityRunner = await read("tests/hosted-keycloak-identity.mjs");
   const applicationMatrix = jobs["application-e2e"].strategy.matrix;
+  const transitionOperatorSpec = "meta-transition-operator.spec.ts";
+  const publicSiteSpec = "public-site.spec.ts";
   const ownerSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_owner");
   const adminSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_admin,supervisor");
   const ownerPlans = [];
@@ -383,6 +410,12 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     const env = { WASALX_E2E_LOCALES: locale, WASALX_E2E_ROLES: "tenant_owner",
       WASALX_E2E_PLATFORM_URL: "" };
     const cases = discoverBrowserCases({ argv, env });
+    assert(cases.every(row => row.file !== transitionOperatorSpec),
+      `Transition operator cases appeared in the ${locale} owner lane`);
+    const publicCases = cases.filter(row => row.file === publicSiteSpec);
+    assert.deepEqual(new Set(publicCases.map(row => row.project)),
+      new Set(["desktop", "mobile-390", "tablet-820"]));
+    assert(publicCases.every(row => row.expectedStatus === "passed"));
     const splitCases = ownerSuites.flatMap(suite => {
       const cases = discoverBrowserCases({
         argv, env: { ...env, PWTEST_SHARD_WEIGHTS: suite.shard_weights },
@@ -401,6 +434,10 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
     assert.deepEqual(adminParts, discoverBrowserCases(admins).sort(byId),
       `Administrator and supervisor shards must run every ${locale} case exactly once`);
+    const agentAndAuditor = discoverBrowserCases({ argv, env: { ...env, WASALX_E2E_ROLES: "agent,auditor" } });
+    assert([...adminParts, ...agentAndAuditor].every(row =>
+      row.file !== publicSiteSpec && row.file !== transitionOperatorSpec),
+      `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
     assert.equal(new Set(adminCaptures).size, 24, `Missing ${locale} administrator captures`);
@@ -411,7 +448,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
     return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
-  await t.test("platform captures have active cases in every hosted locale", () => {
+  await t.test("platform captures and operator tablet cases are discoverable without fixture files", () => {
     for (const locale of jobs["platform-operator-e2e"].strategy.matrix.locale) {
       const cases = discoverBrowserCases({
         argv: ["pnpm", "test:e2e"],
@@ -419,13 +456,20 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
           WASALX_E2E_LOCALES: locale,
           WASALX_E2E_ROLES: "tenant_owner",
           WASALX_E2E_PLATFORM_URL: "http://127.0.0.1/platform",
-          WASALX_E2E_PLATFORM_STORAGE_STATE: "fixture-state.json",
-          WASALX_E2E_PLATFORM_TENANT_NAME: "Synthetic workspace",
-          WASALX_E2E_PLATFORM_WORKER_KEY: "fixture-operations-worker",
-          WASALX_E2E_REUSE_SERVER: "1",
+          WASALX_E2E_PLATFORM_STORAGE_STATE: "",
+          WASALX_E2E_PLATFORM_TENANT_ID: "",
+          WASALX_E2E_PLATFORM_TENANT_NAME: "",
+          WASALX_E2E_PLATFORM_WORKER_KEY: "",
+          WASALX_E2E_REUSE_SERVER: "",
         },
       });
       assertCaptureProducers(locale, "platform", cases);
+      assert(cases.every(row => row.file !== publicSiteSpec && row.expectedStatus === "passed"));
+      const tabletCases = cases.filter(row => row.project === "tablet-820");
+      assert(tabletCases.some(row => row.file === transitionOperatorSpec &&
+        row.title.startsWith("operator lost-response recovery keeps exact intent")));
+      const costTablet = cases.filter(row => row.title === "tablet operator reassesses the final simulated cost effect");
+      assert.deepEqual(costTablet.map(row => [row.file, row.project]), [["meta-cost-operator.spec.ts", "tablet-820"]]);
     }
   });
   await t.test("owner fixture shards reserve two minutes of planned job time", async () => {
@@ -605,16 +649,25 @@ function timeoutFromRunEvidence(record) {
 test("CI job timeouts are covered by the measured limits", async (t) => {
   const workflowDir = ".github/workflows";
   const workflow = workflowDir + "/ci.yml";
+  const comparisonWorkflow = workflowDir + "/typescript-comparison.yml";
   const { jobs } = parse(await read(workflow));
+  const { jobs: comparison } = parse(await read(comparisonWorkflow));
+  const measuredJobs = { ...jobs, "typescript-comparison": comparison["typescript-comparison"] };
+  // Selection reuses the checkout and diff work timed in the original changes job.
+  assert.equal(comparison["select-comparison"]["timeout-minutes"], jobs.changes["timeout-minutes"]);
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
+  assert.equal(
+    timing.jobs["typescript-comparison"].workflow,
+    comparisonWorkflow,
+  );
   const scheduledCalls = {
     "clamav-runtime": ["clamav-runtime.yml", "clamav-runtime", 3],
     codeql: ["codeql.yml", "analyze", Math.ceil(timing.codeql.p95_minutes * 1.25)],
   };
   // The alert gate uses a fixed request budget until hosted measurements exist.
   const fixedBudgets = { "code-scanning-gate": 2 };
-  const requiredTimings = Object.keys(jobs).filter(id =>
+  const requiredTimings = Object.keys(measuredJobs).filter(id =>
     !Object.hasOwn(scheduledCalls, id) && !Object.hasOwn(fixedBudgets, id));
   const retiredTimings = new Set(["pr-images", "pr-image-results"]);
   assert.deepEqual(Object.keys(timing.jobs).filter(id => !retiredTimings.has(id)).sort(), requiredTimings.sort());
@@ -793,7 +846,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   validateJobSamples(zammadUpgradeJobs, "images/zammad base upgrade");
   const observedZammadSeconds = zammadUpgradeJobs.map(({ seconds }) => seconds);
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
-  for (const [id, job] of Object.entries(jobs)) {
+  for (const [id, job] of Object.entries(measuredJobs)) {
     if (Object.hasOwn(fixedBudgets, id)) {
       assert.equal(job["timeout-minutes"], fixedBudgets[id], id);
       continue;
@@ -829,6 +882,13 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       }
       continue;
     }
+    const path = record.workflow ?? timing.workflow;
+    const boundJobs = path === workflow ? jobs : parse(await read(path)).jobs;
+    assert.deepEqual(
+      boundJobs[record.job ?? id],
+      job,
+      id + " must bind to its job in " + path,
+    );
     const legs = matrixLegs[id];
     assert.equal(Boolean(job.strategy?.matrix), Boolean(legs), id);
     if (legs) matrixP95(record, legs, id);
@@ -988,16 +1048,35 @@ test("the queue, both schedules and full dispatch select the full image matrix",
 });
 
 test("TypeScript comparison runs as an advisory job on affected PRs", async t => {
-  const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const job = jobs["typescript-comparison"];
-  const selection = jobs.changes.steps.find(step => step.id === "typescript-comparison");
-  assert.equal(jobs.changes.outputs["typescript-comparison"], "${{ (steps.selection.outputs.full == 'true') && 'true' || steps.typescript-comparison.outputs.needed }}");
-  assert.equal(selection.if, "github.event_name == 'pull_request'");
-  assert.equal(selection.env.BASE, "${{ steps.selector-base.outputs.sha }}");
-  assert.equal(job.needs, "changes");
-  assert.equal(job.if, "${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.typescript-comparison != 'false' }}");
+  const ciSource = await read(".github/workflows/ci.yml");
+  assert(!/typescript[- ]comparison/iu.test(ciSource), "The comparison must have its own workflow run");
+  const ci = parse(ciSource);
+  const { on, permissions, concurrency, jobs } = parse(await read(".github/workflows/typescript-comparison.yml"));
+  assert.deepEqual(on, {
+    pull_request: { types: ["opened", "synchronize", "reopened"] },
+  });
+  assert.deepEqual(permissions, { contents: "read" });
+  assert.notEqual(concurrency.group, ci.concurrency.group);
+  assert.deepEqual(Object.keys(jobs), ["select-comparison", "typescript-comparison"]);
+  const { "select-comparison": changes, "typescript-comparison": job } = jobs;
+  for (const lane of [changes, job]) {
+    assert.equal(lane.permissions, undefined);
+    for (const step of lane.steps.filter(step => step.uses)) {
+      assert.match(step.uses, /^actions\/[\w/-]+@[a-f0-9]{40}$/u);
+      if (step.uses.startsWith("actions/checkout@")) assert.equal(step.with["persist-credentials"], false);
+    }
+  }
+  assert.equal(changes.steps[0].with["fetch-depth"], 2);
+  assert.equal(changes.env.BASE, "HEAD^1");
+  assert.equal(changes.outputs.needed, "${{ steps.paths.outputs.needed == 'false' && steps.selection.outputs.full == 'false' && 'false' || 'true' }}");
+  const paths = changes.steps.find(step => step.id === "paths");
+  const selection = changes.steps.find(step => step.id === "selection");
+  assert.equal(selection.if, "steps.paths.outputs.needed == 'false'");
+  assert.equal(selection.run, ci.jobs.changes.steps.find(step => step.id === "selection").run);
+  assert.equal(job.needs, "select-comparison");
+  assert.equal(job.if, "${{ !cancelled() && needs.select-comparison.outputs.needed != 'false' }}");
   assert.equal(job.strategy, undefined);
-  assert(!jobs["ci-gate"].needs.includes("typescript-comparison"));
+  assert.equal(job["continue-on-error"], undefined);
   const checkouts = job.steps.filter(step => step.uses?.startsWith("actions/checkout@"));
   assert.deepEqual(checkouts.map(step => step.with.path), ["candidate", "baseline"]);
   assert.equal(checkouts[1].with.ref, "${{ github.event.pull_request.base.sha }}");
@@ -1012,27 +1091,52 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
 
   const directory = await mkdtemp(join(tmpdir(), "typescript-selection-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const git = (...args) => execFileSync("git", args, { cwd: directory, windowsHide: true });
+  const git = (...args) => execFileSync("git", args, { cwd: directory, encoding: "utf8", windowsHide: true }).trim();
   git("init", "--quiet", "--template=");
   git("config", "user.name", "Fixture");
   git("config", "user.email", "fixture@example.invalid");
-  git("commit", "--quiet", "--allow-empty", "-m", "Base");
   const output = join(directory, "selection").replaceAll("\\", "/");
-  for (const [file, needed] of [
-    [null, true], ["README.md", false], ["compiler.ts", true], ["pnpm-lock.yaml", true],
-    [".github/actions/ci-pnpm/bootstrap.sh", true],
-  ]) {
+  const cases = [
+    { file: null, pathNeeded: true },
+    { file: "docs/example.md", pathNeeded: false, full: false, checks: false },
+    { file: "DELIVERY.md", pathNeeded: false, full: false, checks: true },
+    { file: "unmapped.md", pathNeeded: false, full: true, checks: true },
+    { file: ".github/workflows/typescript-comparison.yml", pathNeeded: false, full: true, checks: true },
+    { file: "compiler.ts", pathNeeded: true },
+    { file: "pnpm-lock.yaml", pathNeeded: true },
+    { file: ".github/actions/ci-pnpm/bootstrap.sh", pathNeeded: true },
+    { file: ".github/workflows/ci.yml", pathNeeded: true },
+  ];
+  for (const file of ["scripts/ci-selection.mjs", ...cases.flatMap(entry => entry.file ?? [])]) {
+    await mkdir(join(directory, posix.dirname(file)), { recursive: true });
+    await writeFile(join(directory, file), file === "scripts/ci-selection.mjs" ? await read(file) : "base fixture\n");
+    git("add", "--", file);
+  }
+  await mkdir(join(directory, "tests"));
+  await writeFile(join(directory, "tests/delivery.test.mjs"), 'read("DELIVERY.md");\n');
+  git("add", "--", "tests/delivery.test.mjs");
+  git("commit", "--quiet", "-m", "Base");
+  for (const { file, pathNeeded, full, checks } of cases) {
     if (file) {
-      await mkdir(join(directory, posix.dirname(file)), { recursive: true });
       await writeFile(join(directory, file), "fixture\n");
       git("add", "--", file);
-      git("commit", "--quiet", "-m", "Change one input");
+      const base = git("rev-parse", "HEAD");
+      const tree = git("write-tree");
+      const feature = git("commit-tree", tree, "-p", base, "-m", "Change one input");
+      git("update-ref", "HEAD", git("commit-tree", tree, "-p", base, "-p", feature, "-m", "PR test merge"));
     }
     await writeFile(output, "");
-    const base = file ? git("rev-parse", "HEAD^1").toString().trim() : "";
-    const result = runWorkflowScript(selection.run, { BASE: base, GITHUB_OUTPUT: output }, directory);
+    const env = { ...changes.env, GITHUB_EVENT_NAME: "pull_request", GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: output + ".md" };
+    const result = runWorkflowScript(paths.run, env, directory);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal((await readFile(output, "utf8")).trim(), `needed=${needed}`, file ?? "unavailable base");
+    assert.equal((await readFile(output, "utf8")).trim(), `needed=${pathNeeded}`, file ?? "unavailable base");
+    if (!pathNeeded) {
+      const result = runWorkflowScript(selection.run, env, directory);
+      assert.equal(result.status, 0, result.stderr);
+      const outputs = (await readFile(output, "utf8")).trimEnd().split("\n");
+      assert(outputs.includes(`full=${full}`), file);
+      assert(outputs.includes(`checks=${checks}`), file);
+    }
   }
 });
 
@@ -3021,7 +3125,7 @@ test("the delivery tiers table accounts for every job in its workflows", async (
 test("the CI workflow reserves the full suite for schedules, full dispatches and the merge-group fallback", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(Object.keys(jobs).sort(),
-    [...gateJobs, "typescript-comparison", "seed-caches", "seed-zammad-cache", "test-coverage", "ci-gate"].sort());
+    [...gateJobs, "seed-caches", "seed-zammad-cache", "test-coverage", "ci-gate"].sort());
   assert.deepEqual([...jobs["ci-gate"].needs].sort(), [...gateJobs].sort());
   for (const id of fullSuiteJobs) {
     const dependency = {
@@ -3600,6 +3704,7 @@ test("Zammad build fingerprint tracks resolved image settings and ignores unrela
 
 test("CI restores pnpm caches and builds cleanly in the merge queue", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const { jobs: comparison } = parse(await read(".github/workflows/typescript-comparison.yml"));
   const actionPath = "./.github/actions/ci-pnpm";
   const action = parse(await read(".github/actions/ci-pnpm/action.yml"));
 
@@ -3614,7 +3719,7 @@ test("CI restores pnpm caches and builds cleanly in the merge queue", async t =>
   assert.equal(modules.if, "inputs.task == 'install' && (" +
     restoreEvents.map(event => `github.event_name == '${event}'`).join(" || ") + ")");
   const store = action.runs.steps.find(step => step.id === "store");
-  const comparisonStore = jobs["typescript-comparison"].steps.find(step => step.with?.path === "${{ env.PNPM_STORE_PATH }}");
+  const comparisonStore = comparison["typescript-comparison"].steps.find(step => step.with?.path === "${{ env.PNPM_STORE_PATH }}");
   for (const step of [modules, store, comparisonStore]) {
     assert.match(step.uses, /^actions\/cache\/restore@/u);
     assert.equal(step.env?.SEGMENT_DOWNLOAD_TIMEOUT_MINS, "1", step.id ?? step.with.path);

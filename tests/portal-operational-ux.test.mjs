@@ -662,7 +662,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(css, /@media\(max-width:760px\).*\.profile-logout\{display:grid;width:44px;height:44px/su);
   assert.match(css, /@media\(max-width:760px\).*\.environment\{display:flex;/su);
   assert.match(css, /@media\(max-width:760px\).*nav\{[^}]*display:grid;[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\);[^}]*overflow-y:auto/su);
-  assert.match(app, /className="button primary connect-number-action"[\s\S]*aria-label=\{t\("tenant\.connections\.connect"\)\}/u);
+  assert.match(app, /className="button primary icon-action connect-number-action"[\s\S]*aria-label=\{t\("tenant\.connections\.connect"\)\}/u);
   assertDictionaryCopy(messages, "tenant.connections.connect", "Connect number");
   assert.match(app, /const isDuplicateIdentityRejection/u);
   assert.match(app, /titleKey: "tenant\.connection\.guidance\.duplicateRemoved\.title"/u);
@@ -677,7 +677,8 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /!isDuplicateIdentityRejection\(connection\.action_reason\)/u);
   assert.match(app, /!isDuplicateIdentityRejection\(c\.action_reason\)/u);
   assert.match(app, /!isDuplicateIdentityRejection\(row\.action_reason\)/u);
-  assert.match(css, /@media\(max-width:760px\).*\.top-actions>\.connect-number-action\{display:inline-grid;width:44px;min-width:44px;height:44px;min-height:44px;padding:0\}/su);
+  assert.match(css, /@media\(max-width:760px\).*\.connections-panel>\.panel-heading\{align-items:flex-start;flex-direction:column\}\.connections-panel>\.panel-heading>\.button\{margin-inline-start:0\}/su);
+  assert.doesNotMatch(css, /\.top-actions>\.connect-number-action|\.connect-number-action-label\{display:none\}/u);
   assert.match(css, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),input:where\(:not\(\[type="hidden"\]\):not\(\[type="checkbox"\]\):not\(\[type="radio"\]\)\),select,textarea[^}]*min-block-size:44px/u);
   assert.match(css, /@media\(any-pointer:coarse\).*\.modal-head>button.*min-inline-size:44px/su);
   assert.match(css, /th,td,td small,\.status,[^\n]+font-size:var\(--wx-font-size-1\)/u);

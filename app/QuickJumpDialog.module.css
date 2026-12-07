@@ -329,11 +329,11 @@
     color: highlighttext;
   }
 
-  .option[aria-selected="true"] :is(b, small, .badge, .count, .meta) {
+  .option[aria-selected="true"] :is(b, small, .meta) {
     color: highlighttext;
   }
 
-  .option[aria-selected="true"] .mark {
+  .option[aria-selected="true"] :is(.mark, .badge, .count) {
     border-color: highlighttext;
     color: highlighttext;
     background: highlight;

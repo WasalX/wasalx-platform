@@ -120,7 +120,9 @@ await runRoleSuites(locales, roles, basePort, async (locale, role, port) => {
           WASALX_E2E_LOCALE: locale,
           WASALX_E2E_ROLE: role,
           WASALX_E2E_PORT: String(port),
-          WASALX_E2E_REUSE_SERVER: "0",
+          WASALX_E2E_REUSE_SERVER: isolatedFixtures
+            ? "0"
+            : (process.env.WASALX_E2E_REUSE_SERVER ?? "0"),
         },
         stdio: "inherit",
       },

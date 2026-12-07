@@ -132,6 +132,7 @@ export const unitFiles = ["tests/operator-input.test.mjs","tests/no-agent-instru
   "tests/design-daily-20261207-group-inbox.test.mjs",
   "tests/design-1313-sidebar-groups.test.mjs",
   "tests/design-daily-20261207-overview-inbox.test.mjs",
+  "tests/design-daily-20261207-url-state.test.mjs",
   "tests/design-1314-quick-jump.test.mjs",
 ];
 export const { unitAllowlist } = JSON.parse(readFileSync(new URL("./hosted-ci-config.json", import.meta.url)));

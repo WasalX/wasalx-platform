@@ -3,24 +3,20 @@ import type { PlatformOverview } from "../../app/platform/platform-types";
 import { formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
+import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
 const t = createTranslator(getMessages(locale));
 const platformUrl = process.env.WASALX_E2E_PLATFORM_URL;
-const state = process.env.WASALX_E2E_PLATFORM_STORAGE_STATE;
 const worker = process.env.WASALX_E2E_PLATFORM_WORKER_KEY ?? "";
-const ready = Boolean(
-  platformUrl && state && worker && process.env.WASALX_E2E_REUSE_SERVER === "1",
-);
 const overviewPath = "/api/platform-console/operations/overview";
 const modePath = `/api/platform-console/waha-workers/${worker}/mode`;
 
-test.use({ storageState: state ?? { cookies: [], origins: [] } });
+test.beforeAll(() => requireSignedOperatorFixture({ worker: true }));
 
 test("a stale worker write shows a conflict, reloads the worker and retries with the current version", async ({
   page,
 }) => {
-  test.skip(!ready, "Requires the hosted signed-in platform fixture");
   const origin = new URL(platformUrl!).origin;
   await page
     .context()

@@ -49,6 +49,7 @@ import { InlineConfirmation, ModalDialog } from "./ModalDialog";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { TicketEventWorkflows, isTicketEventFlowRow } from "./TicketEventWorkflows";
 import { NativeRoutingSync } from "./NativeRoutingSync";
+import { isCurrentUrlView, readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
 type Row = Record<string, unknown>;
 type CatalogPage = { items: Row[]; next_cursor: string | null };
@@ -60,7 +61,8 @@ type Props = {
   workspaceId: string;
   openTicket?: (ticket: string) => void;
 };
-type Tab = "flows" | "assignments" | "conversations" | "ticket-events";
+const BOT_TABS = ["flows", "assignments", "conversations", "ticket-events"] as const;
+type Tab = (typeof BOT_TABS)[number];
 type SupportTeam = {
   id: string;
   name: string;
@@ -177,6 +179,29 @@ export function BotAutomation({
   const { direction, locale, t } = useI18n();
   const requestError = useCallback((status: number) => t("automation.common.requestFailed", { status }), [t]);
   const [tab, setTab] = useState<Tab>("flows");
+  useEffect(() => {
+    let active = true;
+    const restoreTab = () => {
+      if (!active) return;
+      const search = readWindowSearch();
+      if (!isCurrentUrlView(search, "automation")) return;
+      const next = readUrlEnumParam(search, "tab", BOT_TABS, "flows");
+      setTab(next);
+      if (new URLSearchParams(search).has("tab") && next === "flows") {
+        syncUrlViewParams({ tab: null }, "automation");
+      }
+    };
+    queueMicrotask(restoreTab);
+    window.addEventListener("popstate", restoreTab);
+    return () => {
+      active = false;
+      window.removeEventListener("popstate", restoreTab);
+    };
+  }, []);
+  const selectTab = useCallback((next: Tab) => {
+    setTab(next);
+    syncUrlViewParams({ tab: next === "flows" ? null : next }, "automation");
+  }, []);
   const [flows, setFlows] = useState<Row[]>([]);
   const [flowCursor, setFlowCursor] = useState<string | null>(null);
   const [loadingMoreFlows, setLoadingMoreFlows] = useState(false);
@@ -636,7 +661,7 @@ export function BotAutomation({
           aria-selected={tab === "flows"}
           tabIndex={tab === "flows" ? 0 : -1}
           className={tab === "flows" ? "active" : ""}
-          onClick={() => setTab("flows")}
+          onClick={() => selectTab("flows")}
         >
           {t("bot.tabs.flows")}
         </button>
@@ -647,7 +672,7 @@ export function BotAutomation({
           aria-selected={tab === "ticket-events"}
           tabIndex={tab === "ticket-events" ? 0 : -1}
           className={tab === "ticket-events" ? "active" : ""}
-          onClick={() => setTab("ticket-events")}
+          onClick={() => selectTab("ticket-events")}
         >
           {t("ticketEvent.workspace.tab")}
         </button>
@@ -658,7 +683,7 @@ export function BotAutomation({
           aria-selected={tab === "conversations"}
           tabIndex={tab === "conversations" ? 0 : -1}
           className={tab === "conversations" ? "active" : ""}
-          onClick={() => setTab("conversations")}
+          onClick={() => selectTab("conversations")}
         >
           {t("bot.tabs.conversations")}
         </button>
@@ -669,7 +694,7 @@ export function BotAutomation({
           aria-selected={tab === "assignments"}
           tabIndex={tab === "assignments" ? 0 : -1}
           className={tab === "assignments" ? "active" : ""}
-          onClick={() => setTab("assignments")}
+          onClick={() => selectTab("assignments")}
         >
           {t("bot.tabs.assignments")}
         </button>

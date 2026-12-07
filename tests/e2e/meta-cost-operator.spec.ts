@@ -9,17 +9,16 @@ import {arabicPlatformMessages} from '../../lib/i18n/messages/ar/platform';
 import {createTranslator} from '../../lib/i18n/translate';
 import {formatNumber} from '../../lib/i18n/format';
 import type {MetaCostTariffInput,MetaCostSelectorEvidence} from '../../packages/core/src/meta-cost';
+import { requireSignedOperatorFixture } from './fixture-prerequisites.mjs';
 
-// Existing Playwright runner, genuine operator session, real mounted components.
-// Only cost/metering responses below are mocked. Missing root-supplied platform
-// access is SKIP, never a tenant-fixture substitute or an authenticated PASS.
+// A signed operator session opens the real platform. Only cost and metering APIs are mocked.
 const locale=process.env.WASALX_E2E_LOCALE==='ar'?'ar':'en';
 const browserLocale=locale==='ar'?'en-US':'ar-SA';
 const t=createTranslator<Readonly<Record<string,string>>>({...(locale==='ar'?arabicTenantMessages:englishTenantMessages),...(locale==='ar'?arabicPlatformMessages:englishPlatformMessages)});
-const state=process.env.WASALX_E2E_PLATFORM_STORAGE_STATE,platformUrl=process.env.WASALX_E2E_PLATFORM_URL;
+const platformUrl=process.env.WASALX_E2E_PLATFORM_URL;
 const tenant=process.env.WASALX_E2E_PLATFORM_TENANT_ID??'',tenantName=process.env.WASALX_E2E_PLATFORM_TENANT_NAME??'';
-const ready=Boolean(state&&platformUrl&&tenantName&&/^[0-9a-f-]{36}$/u.test(tenant)&&process.env.WASALX_E2E_REUSE_SERVER==='1');
-test.use({storageState:state??{cookies:[],origins:[]},locale:browserLocale});
+test.use({locale:browserLocale});
+test.beforeAll(() => requireSignedOperatorFixture({ tenantId: true, tenantName: true }));
 const uuid=(n:number)=>`31000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const account=uuid(1),otherAccount=uuid(2),tariffId=uuid(3),statementId=uuid(4),policyA=uuid(5),policyB=uuid(6),terms=uuid(7);
 const from='2026-10-01T00:00:00.000Z',to='2026-11-01T00:00:00.000Z';
@@ -88,7 +87,6 @@ async function chooseCostFile(page:Page,field:Locator,name:string,upload:ReturnT
 }
 
 test('operator cost drafts, accepted activation and every bounded reassessment page remain reachable',async({page},info)=>{
- test.skip(!ready,'Requires root-supplied authenticated platform session and reused control-plane server');
  const h=await test.step("Open cost management",()=>setup(page));const reassess=h.management.getByRole('group',{name:t('cost.manage.reassess'),exact:true});
  const ratePreview=h.management.getByRole('group',{name:t('cost.manage.tariff'),exact:true});
  await test.step("Check cost reassessment navigation",async()=>{
@@ -198,7 +196,6 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
 });
 
 test('statement file replacements invalidate all four imported actions and stale read completions',async({page},info)=>{
- test.skip(!ready,'Requires root-supplied authenticated platform session and reused control-plane server');
  await page.addInitScript(()=>{const original=File.prototype.text;const controls={release:undefined as undefined|(()=>void),finished:false};Object.assign(window,{costFileRead:controls});File.prototype.text=function(){if(this.name!=='delayed.json')return original.call(this);return new Promise(resolve=>{controls.finished=false;controls.release=()=>{void original.call(this).then(value=>{resolve(value);controls.finished=true;});};});};});
  const h=await setup(page);
  await test.step('Select statement version',()=>h.statement.getByRole('combobox',{name:t('cost.statement.version'),exact:true}).selectOption(statementId));
@@ -291,7 +288,6 @@ test('statement file replacements invalidate all four imported actions and stale
 });
 
 for(const kind of ['tariff','statement'] as const)test(`operator ${kind} uncertainty retains the original parent path body and key across scope changes`,async({page})=>{
- test.skip(!ready,'Requires root-supplied authenticated platform session and reused control-plane server');
  const h=await setup(page);let original:Write|undefined;
  h.setWrite(async(route,write)=>{if(!original){original=structuredClone(write);h.expected.push({url:route.request().url(),status:502});return route.fulfill({status:502,json:{error:'Platform response is unavailable; reconcile the original operation'}});}expect(write).toEqual(original);await route.fulfill({json:{duplicate:true,id:kind==='tariff'?tariffId:statementId}});});
  if(kind==='tariff'){await h.management.getByLabel(t('cost.manage.rateFile'),{exact:true}).setInputFiles(file(tariff()));await h.management.getByRole('button',{name:t('cost.manage.saveDraft'),exact:true}).click();}
@@ -305,7 +301,6 @@ for(const kind of ['tariff','statement'] as const)test(`operator ${kind} uncerta
 });
 
 test('operator tariff and selector replacement reads never submit stale imported input',async({page})=>{
- test.skip(!ready,'Requires root-supplied authenticated platform session and reused control-plane server');
  await page.addInitScript(()=>{const original=File.prototype.text;const controls={release:undefined as undefined|(()=>void),finished:false};Object.assign(window,{costImportRead:controls});
   File.prototype.text=function(){if(this.name!=='delayed.json')return original.call(this);return new Promise(resolve=>{controls.finished=false;controls.release=()=>{void original.call(this).then(value=>{resolve(value);controls.finished=true;});};});};});
  const h=await setup(page),reassess=h.management.getByRole('group',{name:t('cost.manage.reassess'),exact:true});
@@ -339,47 +334,45 @@ test('operator tariff and selector replacement reads never submit stale imported
  expect(h.errors).toEqual([]);expect(h.expected).toEqual([]);
 });
 
-if (ready) {
-  test(
-    "tablet operator reassesses the final simulated cost effect",
-    { tag: ["@tablet", "@tablet-only"] },
-    async ({ page }) => {
-      const h = await setup(page);
-      expect(page.viewportSize()?.width).toBe(820);
-      await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
-      expect((await page.request.get("/api/meta-costs/accounts")).status()).toBe(401);
+test(
+  "tablet operator reassesses the final simulated cost effect",
+  { tag: ["@tablet", "@tablet-only"] },
+  async ({ page }) => {
+    const h = await setup(page);
+    expect(page.viewportSize()?.width).toBe(820);
+    await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+    expect((await page.request.get("/api/meta-costs/accounts")).status()).toBe(401);
 
-      const reassess = h.management.getByRole("group", { name: t("cost.manage.reassess"), exact: true });
-      const pager = reassess.getByRole("navigation", { name: t("cost.manage.reassessPages"), exact: true });
-      const submit = (count: number) => reassess.getByRole("button", {
-        name: t("cost.manage.reassessSelected", { count: formatNumber(count, locale) }),
-        exact: true,
-      });
-      await expect(submit(0)).toBeDisabled();
-      await pager.getByRole("button", { name: t("cost.next"), exact: true }).click();
-      await expect(pager.getByRole("button", { name: t("cost.next"), exact: true })).toBeDisabled();
+    const reassess = h.management.getByRole("group", { name: t("cost.manage.reassess"), exact: true });
+    const pager = reassess.getByRole("navigation", { name: t("cost.manage.reassessPages"), exact: true });
+    const submit = (count: number) => reassess.getByRole("button", {
+      name: t("cost.manage.reassessSelected", { count: formatNumber(count, locale) }),
+      exact: true,
+    });
+    await expect(submit(0)).toBeDisabled();
+    await pager.getByRole("button", { name: t("cost.next"), exact: true }).click();
+    await expect(pager.getByRole("button", { name: t("cost.next"), exact: true })).toBeDisabled();
 
-      const last = reassess.getByRole("checkbox", {
-        name: `${t("cost.manage.message", { count: formatNumber(101, locale) })} ·`,
-      });
-      await last.check();
-      await expect(last).toBeChecked();
-      expect(h.writes).toHaveLength(0);
-      await submit(1).click();
-      await expect.poll(() => h.writes.length).toBe(1);
-      const [write] = h.writes;
-      expect(write!.path).toBe(`${root()}/accounts/${account}/reassess`);
-      expect(write!.body).toEqual({
-        purpose: "UPSTREAM_REFERENCE",
-        items: [{ deliveryId: h.rows[100]!.deliveryId, expectedHeadId: h.rows[100]!.id }],
-      });
-      await expect(last).not.toBeChecked();
-      await expect(submit(0)).toBeDisabled();
-      expect(await readStableLayout(page, () => page.evaluate(() =>
-        document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
-      ))).toBe(true);
-      expect(h.expected).toEqual([]);
-      expect(h.errors).toEqual([]);
-    },
-  );
-}
+    const last = reassess.getByRole("checkbox", {
+      name: `${t("cost.manage.message", { count: formatNumber(101, locale) })} ·`,
+    });
+    await last.check();
+    await expect(last).toBeChecked();
+    expect(h.writes).toHaveLength(0);
+    await submit(1).click();
+    await expect.poll(() => h.writes.length).toBe(1);
+    const [write] = h.writes;
+    expect(write!.path).toBe(`${root()}/accounts/${account}/reassess`);
+    expect(write!.body).toEqual({
+      purpose: "UPSTREAM_REFERENCE",
+      items: [{ deliveryId: h.rows[100]!.deliveryId, expectedHeadId: h.rows[100]!.id }],
+    });
+    await expect(last).not.toBeChecked();
+    await expect(submit(0)).toBeDisabled();
+    expect(await readStableLayout(page, () => page.evaluate(() =>
+      document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+    ))).toBe(true);
+    expect(h.expected).toEqual([]);
+    expect(h.errors).toEqual([]);
+  },
+);

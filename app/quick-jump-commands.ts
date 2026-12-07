@@ -32,8 +32,7 @@ export type QuickJumpIconName =
   | "support"
   | "clock"
   | "settings"
-  | "alert"
-  | "arrow";
+  | "alert";
 
 export type QuickJumpNavigationEntry = readonly [
   id: string,
@@ -273,7 +272,7 @@ export function buildQuickJumpCommands({
         label: workspace.name,
         description: switchDescription,
         keywords: [workspace.name, switchDescription, switchKeyword],
-        icon: "arrow",
+        icon: "group",
         current: false,
         isolatedLabel: true,
         action: { type: "switch_workspace", tenantId: workspace.id },

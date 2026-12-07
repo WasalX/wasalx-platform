@@ -1,4 +1,4 @@
-name: release
+name: Main image publication
 
 on:
   workflow_call:

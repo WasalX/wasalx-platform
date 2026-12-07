@@ -33,6 +33,7 @@ import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-prefer
 import { canAccessTenantView, hasOpenModalDialog } from "./quick-jump-commands.ts";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, duration, connectionMethod, apiError, statusPresentation, Status, Empty, WorkspaceLoading, SectionLoading, WideTable, Toolbar, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
+import { readUrlQueryParam } from "./url-view-state";
 
 const InboxWorkspace = lazy(async () => ({ default: (await import("./InboxWorkspace")).InboxWorkspace }));
 const SupportTeams = lazy(async () => ({ default: (await import("./SupportTeams")).SupportTeams }));
@@ -201,9 +202,19 @@ const NAVIGATION_TARGET_KEYS = ["connection", "delivery", "ticket", "group", "me
 
 function navigationUrl(currentHref: string, nextView: string, target: NavigationTarget = {}) {
   const url = new URL(currentHref);
+  const currentView = url.searchParams.get("view") ?? "overview";
   if (nextView === "overview") url.searchParams.delete("view");
   else url.searchParams.set("view", nextView);
   for (const key of NAVIGATION_TARGET_KEYS) url.searchParams.delete(key);
+  if (currentView !== nextView) {
+    for (const key of ["tab", "filter", "q"]) url.searchParams.delete(key);
+  } else {
+    if (nextView !== "automation") url.searchParams.delete("tab");
+    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases") {
+      url.searchParams.delete("filter");
+    }
+    if (nextView !== "groups" && nextView !== "cases") url.searchParams.delete("q");
+  }
   if (nextView === "connections" && target.connection) url.searchParams.set("connection", target.connection);
   if (nextView === "deliveries" && target.delivery) url.searchParams.set("delivery", target.delivery);
   if (nextView === "deliveries" && target.workspace === "review") url.searchParams.set("workspace", "review");
@@ -897,7 +908,7 @@ function TenantWasalXApp({
     if (viewChanged && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
     setView(nextView);
     setMobileNavigationOpen(false);
-    setQuery("");
+    if (viewChanged) setQuery("");
     applyNavigationTarget(nextView, normalizedTarget);
     if (typeof window !== "undefined") {
       window.history[replace ? "replaceState" : "pushState"]({ wasalxView: nextView }, "", navigationUrl(window.location.href, nextView, normalizedTarget));
@@ -920,16 +931,17 @@ function TenantWasalXApp({
         }));
         return;
       }
-      setView(next);
-      setQuery("");
       const url = new URL(window.location.href);
+      setView(next);
+      setQuery(next === "groups" ? readUrlQueryParam(url.searchParams, "q") : "");
       const rawTarget={connection:url.searchParams.get("connection"),delivery:url.searchParams.get("delivery"),ticket:url.searchParams.get("ticket"),group:url.searchParams.get("group"),message:url.searchParams.get("message"),workspace:url.searchParams.get("workspace"),review:url.searchParams.get("review")};
       const normalizedTarget:NavigationTarget={connection:safeNavigationTarget(rawTarget.connection,"connection")??undefined,delivery:safeNavigationTarget(rawTarget.delivery,"delivery")??undefined,ticket:safeNavigationTarget(rawTarget.ticket,"ticket")??undefined,group:safeNavigationTarget(rawTarget.group,"group")??undefined,message:rawTarget.group?safeNavigationTarget(rawTarget.message,"message")??undefined:undefined,workspace:rawTarget.workspace==="groups"?"groups":canReadReview&&rawTarget.workspace==="review"?"review":undefined,review:canReadReview?safeNavigationTarget(rawTarget.review,"review")??undefined:undefined};
       if(normalizedTarget.review){normalizedTarget.workspace="review";normalizedTarget.delivery=undefined}
       applyNavigationTarget(next, normalizedTarget);
       const invalidTarget=Object.entries(rawTarget).some(([key,value])=>value!==null&&!normalizedTarget[key as keyof NavigationTarget]);
-      if (requested !== next || invalidTarget) {
-        window.history.replaceState({ wasalxView: next }, "", navigationUrl(window.location.href,next,normalizedTarget));
+      const nextUrl = navigationUrl(window.location.href, next, normalizedTarget);
+      if (requested !== next || invalidTarget || nextUrl.search !== url.search) {
+        window.history.replaceState({ wasalxView: next }, "", nextUrl);
       }
       if (event && next !== view) focusPageHeading();
     };
@@ -1305,10 +1317,14 @@ function TenantWasalXApp({
                 className={quickJumpTriggerStyles.trigger}
                 aria-label={t("tenant.quickJump.triggerLabel")}
                 aria-haspopup="dialog"
-                aria-expanded={quickJumpOpen}
+                aria-expanded={quickJumpOpen && canOpenQuickJump}
                 aria-keyshortcuts="Control+K Meta+K"
                 title={t("tenant.quickJump.triggerLabel")}
-                onClick={() => setQuickJumpOpen(true)}
+                disabled={!canOpenQuickJump}
+                onClick={() => {
+                  if (!canOpenQuickJump) return;
+                  setQuickJumpOpen(true);
+                }}
               >
                 <MarketingIcon name="search" />
                 <span className={quickJumpTriggerStyles.label}>{t("tenant.quickJump.trigger")}</span>
@@ -1328,18 +1344,6 @@ function TenantWasalXApp({
                 <MarketingIcon name={theme === "dark" ? "sun" : "moon"} />
               </button>
               <NotificationCenter data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
-              {canConfigure ? (
-                <button
-                  className="button primary connect-number-action"
-                  type="button"
-                  aria-label={t("tenant.connections.connect")}
-                  title={t("tenant.connections.connect")}
-                  onClick={() => setConnectionModal(true)}
-                >
-                  <MarketingIcon name="plus" />
-                  <span className="connect-number-action-label">{t("tenant.connections.connect")}</span>
-                </button>
-              ) : null}
             </div>
           </header>
 
@@ -1368,6 +1372,7 @@ function TenantWasalXApp({
                 <Overview
                   data={dashboardData}
                   navigate={navigate}
+                  onConnect={canConfigure ? () => setConnectionModal(true) : undefined}
                   canConfigure={canConfigure}
                   canReadCases={can(role, "ticket:read")}
                   canReadReview={canReadReview}
@@ -1382,6 +1387,7 @@ function TenantWasalXApp({
                   query={query}
                   setQuery={setQuery}
                   open={(id) => navigate("connections", { connection: id })}
+                  onConnect={canConfigure ? () => setConnectionModal(true) : undefined}
                   canConfigure={canConfigure}
                   mutationHeaders={mutationHeaders}
                 />
@@ -1634,6 +1640,7 @@ function TenantWasalXApp({
 function Overview({
   data,
   navigate,
+  onConnect,
   canConfigure,
   canReadCases,
   canReadReview,
@@ -1641,6 +1648,7 @@ function Overview({
 }: {
   data: DashboardData;
   navigate: (view: string, target?: NavigationTarget) => void;
+  onConnect?: () => void;
   canConfigure: boolean;
   canReadCases: boolean;
   canReadReview: boolean;
@@ -1838,6 +1846,33 @@ function Overview({
           </footer>
         </button>
       </div>
+      {noConnections && canConfigure && onConnect ? (
+        <section
+          className="panel recent connections-panel overview-setup-panel"
+          aria-labelledby="overview-connect-setup-title"
+        >
+          <div className="panel-heading">
+            <div>
+              <h2 id="overview-connect-setup-title">
+                {t("tenant.overview.noNumbersConnected")}
+              </h2>
+              <p>{t("tenant.connections.messagingHelp")}</p>
+            </div>
+            <button
+              className="button primary icon-action connect-number-action"
+              type="button"
+              aria-label={t("tenant.connections.connect")}
+              title={t("tenant.connections.connect")}
+              onClick={onConnect}
+            >
+              <MarketingIcon name="plus" />
+              <span className="connect-number-action-label">
+                {t("tenant.connections.connect")}
+              </span>
+            </button>
+          </div>
+        </section>
+      ) : null}
       {visibleAttentionItems.length > 0 ? (
         <section className="panel recent" aria-labelledby="overview-attention-title">
           <div className="panel-heading">
@@ -2001,6 +2036,7 @@ function Connections({
   query,
   setQuery,
   open,
+  onConnect,
   canConfigure,
   mutationHeaders,
 }: {
@@ -2008,6 +2044,7 @@ function Connections({
   query: string;
   setQuery: (q: string) => void;
   open: (id: string) => void;
+  onConnect?: () => void;
   canConfigure: boolean;
   mutationHeaders: Record<string, string>;
 }) {
@@ -2026,12 +2063,24 @@ function Connections({
   });
   return (
     <div className="connections-workspace">
-      <section className="panel table-panel" aria-labelledby="messaging-connections-title">
+      <section className="panel table-panel connections-panel" aria-labelledby="messaging-connections-title">
         <div className="panel-heading">
           <div>
             <h2 id="messaging-connections-title">{t("tenant.connections.messagingTitle")}</h2>
             <p>{t("tenant.connections.messagingHelp")}</p>
           </div>
+          {canConfigure && onConnect ? (
+            <button
+              className="button primary icon-action connect-number-action"
+              type="button"
+              aria-label={t("tenant.connections.connect")}
+              title={t("tenant.connections.connect")}
+              onClick={onConnect}
+            >
+              <MarketingIcon name="plus" />
+              <span className="connect-number-action-label">{t("tenant.connections.connect")}</span>
+            </button>
+          ) : null}
         </div>
         <Toolbar
           query={query}

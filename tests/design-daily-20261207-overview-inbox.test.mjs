@@ -51,10 +51,18 @@ test("Overview empty deliveries and 0/0 connections (#1311)", async () => {
     overview,
     /\{noConnections \? \(\s*<div className="health-row">[\s\S]*?<span className="status status-neutral">[\s\S]*?\{t\("tenant\.overview\.noNumbersConnected"\)\}[\s\S]*?<button type="button" className="text-button" onClick=\{\(\) => navigate\("connections"\)\}>[\s\S]*?\{t\(canConfigure \? "tenant\.overview\.openConnections" : "tenant\.actions\.viewAll"\)\}/u,
   );
-  assert.doesNotMatch(
+  assert.match(
     overview,
+    /\{noConnections && canConfigure && onConnect \? \(\s*<section\s+className="panel recent connections-panel overview-setup-panel"[\s\S]*?t\("tenant\.connections\.connect"\)[\s\S]*?\) : null\}/u,
+    "Overview renders Connect number only in the 0/0 setup panel for configurators",
+  );
+  const systemHealthSection = overview.slice(
+    overview.indexOf('<section className="panel" id="system-health">'),
+  );
+  assert.doesNotMatch(
+    systemHealthSection,
     /tenant\.connections\.connect/u,
-    "Overview must not duplicate the topbar Connect number action name",
+    "Overview system health keeps Open connections/View all without duplicating Connect number",
   );
   // Existing warning tones for length > 0 && working === 0 remain intact.
   assert.match(
