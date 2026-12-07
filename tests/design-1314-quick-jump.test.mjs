@@ -15,8 +15,17 @@ import { can, tenantRoles } from "../packages/core/src/tenant-permissions.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
-const translatorFor = (dictionary) => (key, values) =>
-  translateMessage(dictionary, key, values);
+function translatorFor(dictionary) {
+  return (key, values) => translateMessage(dictionary, key, values);
+}
+
+function viewIdsOf(commands) {
+  return commands.filter((c) => c.group === "views").map((c) => c.viewId);
+}
+
+function hasMatch(commands, query, id) {
+  return filterQuickJumpCommands(commands, query).some((c) => c.id === id);
+}
 
 const ALL_NAV = [
   ["overview", "tenant.navigation.overview", "group"],
@@ -185,6 +194,8 @@ const EXPECTED_DEMO_VIEWS = {
 
 test("quick-jump role matrix fails closed for every tenant role and blocks unauthorized or platform routes", () => {
   const t = translatorFor(englishMessages);
+  const forbiddenRoute = /platform|privacy|support-access|admin/iu;
+  const reviewId = "triage:review-queue";
 
   for (const role of tenantRoles) {
     const liveCommands = buildQuickJumpCommands({
@@ -197,21 +208,18 @@ test("quick-jump role matrix fails closed for every tenant role and blocks unaut
       t,
     });
     assert.deepEqual(
-      liveCommands.filter((c) => c.group === "views").map((c) => c.viewId),
+      viewIdsOf(liveCommands),
       EXPECTED_LIVE_VIEWS[role],
       `live views for ${role} must match exact permitted role set`,
     );
     for (const command of liveCommands) {
-      assert.doesNotMatch(
-        command.id,
-        /platform|privacy|support-access|admin/iu,
-      );
+      assert.doesNotMatch(command.id, forbiddenRoute);
       if (command.group === "views") {
         assert.equal(canAccessTenantView(command.viewId, role, false), true);
       }
     }
     assert.equal(
-      liveCommands.some((c) => c.id === "triage:review-queue"),
+      liveCommands.some((c) => c.id === reviewId),
       can(role, "review:read") && can(role, "delivery:read"),
       `review queue triage visibility for ${role}`,
     );
@@ -226,14 +234,11 @@ test("quick-jump role matrix fails closed for every tenant role and blocks unaut
       t,
     });
     assert.deepEqual(
-      demoCommands.filter((c) => c.group === "views").map((c) => c.viewId),
+      viewIdsOf(demoCommands),
       EXPECTED_DEMO_VIEWS[role],
       `private-demo views for ${role} must omit live-only views`,
     );
-    assert.equal(
-      demoCommands.some((c) => c.id === "triage:review-queue"),
-      false,
-    );
+    assert.equal(demoCommands.some((c) => c.id === reviewId), false);
   }
 
   for (const forbidden of ["cases", "team", "support", "audit", "settings"]) {
@@ -259,24 +264,25 @@ test("quick-jump role matrix fails closed for every tenant role and blocks unaut
   for (const invalidRole of invalidRoles) {
     assert.equal(canAccessTenantView("overview", invalidRole, false), false);
     assert.equal(canAccessReviewQueue(invalidRole, false), false);
+    const denied = buildQuickJumpCommands({
+      role: invalidRole,
+      isPrivateDemo: false,
+      currentView: "overview",
+      navigation: ADVERSARIAL_NAV,
+      workspaces: [
+        {
+          id: "ws-2",
+          name: "Second Workspace",
+          role: "tenant_owner",
+          current: false,
+        },
+      ],
+      attentionDeliveryCount: 5,
+      openReviewCount: 5,
+      t,
+    });
     assert.deepEqual(
-      buildQuickJumpCommands({
-        role: invalidRole,
-        isPrivateDemo: false,
-        currentView: "overview",
-        navigation: ADVERSARIAL_NAV,
-        workspaces: [
-          {
-            id: "ws-2",
-            name: "Second Workspace",
-            role: "tenant_owner",
-            current: false,
-          },
-        ],
-        attentionDeliveryCount: 5,
-        openReviewCount: 5,
-        t,
-      }),
+      denied,
       [],
       `invalid role ${String(invalidRole)} must produce zero commands`,
     );
@@ -287,7 +293,7 @@ test("quick-jump search filters EN and AR commands, handles workspaces safely, a
   const workspaces = [
     { id: "ws-1", name: "Current Org", role: "tenant_owner", current: true },
     { id: "ws-2", name: "Acme Support", role: "tenant_admin", current: false },
-    { id: "ws-2", name: "Duplicate Org", role: "tenant_admin", current: false },
+    { id: "ws-2", name: "Dup Org", role: "tenant_admin", current: false },
     {
       id: "ws-3",
       name: "دعم الشرق الأوسط",
@@ -318,30 +324,16 @@ test("quick-jump search filters EN and AR commands, handles workspaces safely, a
   assert.equal(currentInbox?.group === "views" && currentInbox.current, true);
 
   const workspaceEntries = enCommands.filter((c) => c.group === "workspaces");
-  assert.deepEqual(
-    workspaceEntries.map((e) => e.workspaceId),
-    ["ws-2", "ws-3"],
-  );
+  const workspaceIds = workspaceEntries.map((e) => e.workspaceId);
+  assert.deepEqual(workspaceIds, ["ws-2", "ws-3"]);
   for (const entry of workspaceEntries) {
     assert.equal(entry.isolatedLabel, true);
   }
 
-  assert.equal(
-    filterQuickJumpCommands(enCommands, "review queue").some(
-      (c) => c.id === "triage:review-queue",
-    ),
-    true,
-  );
-  assert.equal(
-    filterQuickJumpCommands(enCommands, "acme").some(
-      (c) => c.id === "workspace:ws-2",
-    ),
-    true,
-  );
-  assert.deepEqual(
-    filterQuickJumpCommands(enCommands, "nonexistent-destination-xyz"),
-    [],
-  );
+  assert.ok(hasMatch(enCommands, "review queue", "triage:review-queue"));
+  assert.ok(hasMatch(enCommands, "acme", "workspace:ws-2"));
+  const missingEn = filterQuickJumpCommands(enCommands, "no-such-route");
+  assert.deepEqual(missingEn, []);
 
   const noSwitch = buildQuickJumpCommands({
     role: "tenant_owner",
@@ -365,25 +357,10 @@ test("quick-jump search filters EN and AR commands, handles workspaces safely, a
     openReviewCount: 1,
     t: translatorFor(arabicMessages),
   });
-  assert.equal(
-    filterQuickJumpCommands(arCommands, "اعدادات").some(
-      (c) => c.id === "view:settings",
-    ),
-    true,
-  );
-  assert.equal(
-    filterQuickJumpCommands(arCommands, "قائمة مراجعة").some(
-      (c) => c.id === "triage:review-queue",
-    ),
-    true,
-  );
-  assert.equal(
-    filterQuickJumpCommands(arCommands, "الشرق").some(
-      (c) => c.id === "workspace:ws-3",
-    ),
-    true,
-  );
-  assert.deepEqual(filterQuickJumpCommands(arCommands, "وجهة-غير-موجودة"), []);
+  assert.ok(hasMatch(arCommands, "اعدادات", "view:settings"));
+  assert.ok(hasMatch(arCommands, "قائمة مراجعة", "triage:review-queue"));
+  assert.ok(hasMatch(arCommands, "الشرق", "workspace:ws-3"));
+  assert.deepEqual(filterQuickJumpCommands(arCommands, "وجهة-مفقودة"), []);
 });
 
 test("shortcut target and open-modal guards protect editable inputs and active dialogs", () => {
@@ -393,30 +370,22 @@ test("shortcut target and open-modal guards protect editable inputs and active d
   for (const tagName of ["INPUT", "textarea", "SELECT"]) {
     assert.equal(isEditableShortcutTarget({ tagName }), true);
   }
-  assert.equal(
-    isEditableShortcutTarget({ tagName: "DIV", isContentEditable: true }),
-    true,
-  );
-  assert.equal(
-    isEditableShortcutTarget({
-      tagName: "DIV",
-      getAttribute: (n) => (n === "role" ? "combobox" : null),
-    }),
-    true,
-  );
-  assert.equal(
-    isEditableShortcutTarget({
-      tagName: "SPAN",
-      closest: () => ({ tagName: "INPUT" }),
-    }),
-    true,
-  );
+  const editableDiv = { tagName: "DIV", isContentEditable: true };
+  assert.equal(isEditableShortcutTarget(editableDiv), true);
+  const comboboxTarget = {
+    tagName: "DIV",
+    getAttribute: (name) => (name === "role" ? "combobox" : null),
+  };
+  assert.equal(isEditableShortcutTarget(comboboxTarget), true);
+  const nestedInputTarget = {
+    tagName: "SPAN",
+    closest: () => ({ tagName: "INPUT" }),
+  };
+  assert.equal(isEditableShortcutTarget(nestedInputTarget), true);
   assert.equal(hasOpenModalDialog(null), false);
   assert.equal(hasOpenModalDialog({ querySelector: () => null }), false);
-  assert.equal(
-    hasOpenModalDialog({ querySelector: () => ({ tagName: "DIALOG" }) }),
-    true,
-  );
+  const openDialogDoc = { querySelector: () => ({ tagName: "DIALOG" }) };
+  assert.equal(hasOpenModalDialog(openDialogDoc), true);
 });
 
 test("QuickJumpDialog reuses ModalDialog and MarketingIcon with <= 520 px width, ARIA combobox keyboard nav, RTL isolation, and lazy loading", async () => {
@@ -429,7 +398,8 @@ test("QuickJumpDialog reuses ModalDialog and MarketingIcon with <= 520 px width,
   ]);
 
   assert.match(dialog, /import \{ ModalDialog \} from "\.\/ModalDialog";/u);
-  assert.match(dialog, /import \{ MarketingIcon \} from "\.\/MarketingIcon";/u);
+  const iconImport = /import \{ MarketingIcon \} from "\.\/MarketingIcon";/u;
+  assert.match(dialog, iconImport);
   assert.match(dialog, /<ModalDialog[\s\S]*close=\{close\}/u);
   assert.match(dialog, /data-modal-initial-focus=""/u);
   assert.match(dialog, /role="combobox"/u);
@@ -446,7 +416,8 @@ test("QuickJumpDialog reuses ModalDialog and MarketingIcon with <= 520 px width,
     assert.match(match[0], /type="button"/u);
   }
 
-  assert.match(dialogCss, /\.dialog\s*\{[^}]*width:\s*min\(520px,\s*100%\);/u);
+  const widthRule = /\.dialog\s*\{[^}]*width:\s*min\(520px,\s*100%\);/u;
+  assert.match(dialogCss, widthRule);
   assert.match(dialogCss, /border-radius:\s*var\(--wx-radius-dialog\);/u);
   const mediaQueries = [
     "forced-colors: active",

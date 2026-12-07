@@ -347,8 +347,9 @@ export function isEditableShortcutTarget(target: EventTarget | null): boolean {
   if (role === "textbox" || role === "combobox" || role === "searchbox") {
     return true;
   }
-  if (typeof element.closest !== "function") return false;
-  return Boolean(element.closest(EDITABLE_SELECTOR));
+  return Boolean(
+    typeof element.closest === "function" && element.closest(EDITABLE_SELECTOR),
+  );
 }
 
 export function hasOpenModalDialog(doc?: Document | null): boolean {
