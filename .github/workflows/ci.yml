@@ -280,7 +280,7 @@ jobs:
       group: ${{ format('non-pr-dev-install-dryrun-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -305,16 +305,8 @@ jobs:
         run: &test-container-install |
           python3 -I -B scripts/dev-install/test_container_install.py -v
           node --test scripts/dev-install/test-container-sandbox.mjs
-      - name: Test disk proof and lease inputs
-        run: &test-frozen-disk python3 -I -B scripts/dev-install/test_frozen_disk.py -v
-      - name: Test the DEV handover and install packet seal
+      - name: Test the DEV pull report agent
         run: python3 -I -B scripts/dev-install/test_pull_agent.py
-      - name: Test sealed dev guest refusals
-        run: python3 -I -B scripts/dev-install/test_guest_safety.py
-      - name: Test sealed dev host entries
-        run: python3 -I -B scripts/dev-install/test_native_host.py
-      - name: dev-install-dryrun
-        run: python3 -I -B scripts/dev-install/test_dryrun.py --container
 
   checks:
     needs: changes
@@ -763,15 +755,9 @@ jobs:
         suite: [tenant, platform]
     steps:
       - *integration-checkout
-      - name: Test disk proof and lease inputs
-        if: &portal-installer-checks matrix.suite == 'platform'
-        run: *test-frozen-disk
-      - name: dev-install-dryrun
-        if: *portal-installer-checks
-        run: python3 -I -B scripts/dev-install/test_dryrun.py --container
       - *integration-node
       - name: Set up pinned DEV Compose
-        if: *portal-installer-checks
+        if: &portal-installer-checks matrix.suite == 'platform'
         run: *setup-dev-compose
       - name: Test container DEV install and recovery
         if: *portal-installer-checks

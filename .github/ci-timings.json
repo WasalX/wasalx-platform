@@ -788,20 +788,39 @@
       }
     },
     "dev-install-dryrun": {
-      "runs": 18,
-      "first_run": 46199308168,
-      "last_run": 46252022480,
-      "p95_minutes": 0.85,
-      "registry_retry_sample": {
-        "measured_at": "2026-12-01",
-        "runs": 26,
-        "first_run": 46648072529,
-        "last_run": 46741125022,
-        "sample_basis": "First-attempt PR jobs that reached the container dry-run. The sandbox estimate uses successful job steps, including any image fetch.",
-        "preflight_p95_seconds": 48,
-        "sandbox_step_p95_seconds": 39,
-        "cancelled_job": 142853409942
-      }
+      "runs": 5,
+      "first_run": 47607435124,
+      "last_run": 47785344488,
+      "window_start": "2026-12-06T04:17:36Z",
+      "window_end": "2026-12-07T09:03:10Z",
+      "p95_minutes": 3.3833,
+      "samples": [
+        {
+          "run": 47607435124,
+          "job": 145949300664,
+          "seconds": 195
+        },
+        {
+          "run": 47626781102,
+          "job": 146010262242,
+          "seconds": 190
+        },
+        {
+          "run": 47700745495,
+          "job": 146244300327,
+          "seconds": 183
+        },
+        {
+          "run": 47750300656,
+          "job": 146402586822,
+          "seconds": 193
+        },
+        {
+          "run": 47785344488,
+          "job": 146514670321,
+          "seconds": 203
+        }
+      ]
     },
     "typescript-comparison": {
       "workflow": ".github/workflows/typescript-comparison.yml",

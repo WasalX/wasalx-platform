@@ -938,20 +938,6 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       assert.equal(job["timeout-minutes"], "${{ matrix.suite.timeout_minutes }}", id);
       continue;
     }
-    if (id === "dev-install-dryrun") {
-      const dryrun = await read("scripts/dev-install/test_dryrun.py");
-      const inspect = Number(dryrun.match(/^IMAGE_CHECK_TIMEOUT = (\d+)$/mu)?.[1]);
-      const pull = Number(dryrun.match(/^REGISTRY_PULL_TIMEOUT = (\d+)$/mu)?.[1]);
-      const backoff = dryrun.match(/^REGISTRY_PULL_BACKOFF = \((\d+(?:, \d+)*)\)$/mu)?.[1].split(", ").map(Number);
-      const { preflight_p95_seconds, sandbox_step_p95_seconds } = record.registry_retry_sample;
-      assert(backoff?.length && [inspect, pull, preflight_p95_seconds, sandbox_step_p95_seconds]
-        .every(seconds => Number.isSafeInteger(seconds) && seconds > 0), "Dry-run phases need bounded registry and measured runtime budgets");
-      const registrySeconds = inspect + pull * (backoff.length + 1) + backoff.reduce((total, seconds) => total + seconds, 0);
-      const dryrunLimit = Math.ceil((registrySeconds + 1.25 * (preflight_p95_seconds + sandbox_step_p95_seconds)) / 60);
-      assert.equal(job["timeout-minutes"], Math.max(limit, dryrunLimit),
-        "The dry-run cap must cover all registry attempts and measured sandbox work");
-      continue;
-    }
     if (id === "installer-portal") {
       const { before_vinext_seconds: before, vinext_to_finish_seconds: samples } = record.cold_archive_build;
       sampleRunKeys(samples, id + " cold archive");
@@ -1157,7 +1143,8 @@ test("nightly install is report-only, read-only and runs on schedule, dispatch a
   });
   assert.deepEqual(jobs["nightly-guard"].permissions, { actions: "read" });
   assert.deepEqual(jobs["nightly-guard"].concurrency, { group: "nightly-install-admission", queue: "max" });
-  for (const name of ["nightly-install", "frozen-disk-qemu", "zammad-compatibility", "docker-smoke"]) {
+  assert.equal(jobs["frozen-disk-qemu"], undefined);
+  for (const name of ["nightly-install", "zammad-compatibility", "docker-smoke"]) {
     assert.equal(jobs[name].needs, "nightly-guard", name);
     assert.match(jobs[name].if, /!cancelled\(\) && needs\.nightly-guard\.outputs\.skip != 'true'/u, name);
   }
@@ -2119,15 +2106,12 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert(!portal.steps.some(step => runsFile(step.run ?? "", devPreflightFile)));
   const shardStep = jobs.checks.steps.find(step => runsFile(step.run ?? "", "scripts/hosted-ci.mjs", "unit"));
   assert(jobs.checks.steps.indexOf(devPreflightSteps[0]) < jobs.checks.steps.indexOf(shardStep));
-  const dryrunFile = "scripts/dev-install/test_dryrun.py";
   const platformOnly = "matrix.suite == 'platform'";
-  const portalInstaller = portal.steps.find(step => step.name === "dev-install-dryrun");
-  assert(runsFile(portalInstaller?.run ?? "", dryrunFile, "--container"));
-  for (const name of ["Test disk proof and lease inputs", "dev-install-dryrun", "Test container DEV install and recovery"]) {
-    assert.equal(portal.steps.find(step => step.name === name)?.if, platformOnly);
-  }
+  assert.equal(portal.steps.find(step => step.name === "Test container DEV install and recovery")?.if, platformOnly);
   assert.equal(portal.steps.find(step => runsFile(step.run ?? "", "tests/installer-preimage.test.mjs"))?.if, platformOnly);
-  assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", dryrunFile, "--container")));
+  assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", "scripts/dev-install/test_container_install.py")));
+  assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", "scripts/dev-install/test-container-sandbox.mjs")));
+  assert(dryrun.steps.some(step => !step.if && runsFile(step.run ?? "", "scripts/dev-install/test_pull_agent.py")));
   const startupStep = dryrun.steps.find(step => !step.if && runsFile(step.run ?? "", smokeScript, "--preflight"));
   assert(startupStep);
   const devCompose = dryrun.steps.find(step => step.name === "Set up pinned DEV Compose");
@@ -5083,7 +5067,6 @@ test("host review covers production and outside access while DEV credentials sta
     "compose.full.yaml",
     "infra/helm/wasalx/templates/networkpolicy.yaml",
     "infra/terraform/main.tf",
-    "scripts/dev-install/templates/guard-closed.py",
     "scripts/preflight-production.sh",
     "services/tenant-provisioner/src/kubernetes.ts",
     "services/workspace-provider/src/kubernetes.ts",
@@ -5100,47 +5083,20 @@ test("host review covers production and outside access while DEV credentials sta
     "infra/helm/wasalx/ci/production-secret-sidecar-values.yaml",
     "infra/helm/wasalx/ci/production-values.yaml",
     "infra/terraform/tests/production_plan.tftest.hcl",
-    "scripts/dev-install/templates/frozen-disk.py",
-    "scripts/dev-install/templates/generation-promotion.sh",
-    "scripts/dev-install/test_frozen_disk_qemu.sh",
   ]) assert(!Object.values(classes).some(globs => matches(path, globs)), path);
 
   for (const [category, paths] of [
     [secrets, [
       "scripts/dev-install/probe.mjs",
-      "scripts/dev-install/render.py",
-      "scripts/dev-install/seal-d1.sh",
-      "scripts/dev-install/seal-install.py",
       "scripts/dev-install/templates/dev-deploy.py",
-      "scripts/dev-install/templates/dev-guest-phase.sh",
-      "scripts/dev-install/templates/dispatch.py",
-      "scripts/dev-install/templates/env-snapshot.py",
-      "scripts/dev-install/templates/guest-run.py",
-      "scripts/dev-install/templates/host-maintenance.py",
-      "scripts/dev-install/templates/native-driver.py",
-      "scripts/dev-install/templates/probe.py",
       "scripts/dev-install/templates/pull-agent.py",
-      "scripts/dev-install/templates/transfer.sh",
       "scripts/dev-install/templates/wasalx-dev-pull.service",
     ]],
     [realData, ["packages/core/src/meta-account-policy.ts", "packages/core/src/meta-routing.ts"]],
     [releaseGates, [
       "scripts/dev-install/pull-verify.mjs",
-      "scripts/dev-install/render.py",
-      "scripts/dev-install/seal-d1.sh",
-      "scripts/dev-install/seal-install.py",
       "scripts/dev-install/templates/dev-deploy.py",
-      "scripts/dev-install/templates/dev-guest-phase.sh",
-      "scripts/dev-install/templates/guest-run.py",
-      "scripts/dev-install/templates/install-or-discard.sh",
-      "scripts/dev-install/templates/native-cycle.sh",
-      "scripts/dev-install/templates/native-driver.py",
-      "scripts/dev-install/templates/old-held-readback.py",
-      "scripts/dev-install/templates/overlay-action.sh",
       "scripts/dev-install/templates/pull-agent.py",
-      "scripts/dev-install/templates/receive.py",
-      "scripts/dev-install/templates/run-install.sh",
-      "scripts/dev-install/templates/transfer.sh",
     ]],
   ]) for (const path of paths) {
     assert(matches(path, classes[category]), path);

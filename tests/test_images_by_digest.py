@@ -604,7 +604,7 @@ jobs:
     steps:
       - &shared
         run: git --version
-      - run: python3 -B scripts/dev-install/test_dryrun.py
+      - run: python3 -B scripts/dev-install/test_container_install.py
   pr-images:
     runs-on: ubuntu-24.04
     steps:
@@ -612,9 +612,9 @@ jobs:
       - run: docker --version
 """
         dev_only = before.replace(
-            "      - run: python3 -B scripts/dev-install/test_dryrun.py\n",
-            "      - run: python3 -B scripts/dev-install/test_dryrun.py\n"
-            "      - run: python3 -B scripts/dev-install/test_guest_safety.py\n",
+            "      - run: python3 -B scripts/dev-install/test_container_install.py\n",
+            "      - run: python3 -B scripts/dev-install/test_container_install.py\n"
+            "      - run: python3 -B scripts/dev-install/test_pull_agent.py\n",
         )
         catalog = images.ci_catalog()
         all_images = [row["image"] for row in catalog]

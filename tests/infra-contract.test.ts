@@ -1529,7 +1529,6 @@ function assertSharedNodeDigests(
 }
 
 test("tracked Node base image pins share one digest per tag", async () => {
-  // scripts/dev-install/test_dryrun.py uses a separate image string as Python test input.
   const files = spawnSync("git", [
     "ls-files", "-z", "--",
     ":(glob)**/Dockerfile*",
