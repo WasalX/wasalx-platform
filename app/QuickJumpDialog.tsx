@@ -150,7 +150,7 @@ export function QuickJumpDialog({
           <h2 id={titleId}>{t("tenant.quickJump.title")}</h2>
           <button
             type="button"
-            className={styles.closeButton}
+            className={styles.close}
             aria-label={t("tenant.quickJump.closeLabel")}
             onClick={close}
           >
@@ -158,14 +158,14 @@ export function QuickJumpDialog({
           </button>
         </div>
 
-        <div className={styles.searchRow}>
-          <span className={styles.searchIcon} aria-hidden="true">
+        <div className={styles.search}>
+          <span className={styles.icon} aria-hidden="true">
             <MarketingIcon name="search" />
           </span>
           <input
             type="text"
             inputMode="search"
-            className={styles.searchInput}
+            className={styles.input}
             data-modal-initial-focus=""
             role="combobox"
             aria-haspopup="listbox"
@@ -247,7 +247,7 @@ export function QuickJumpDialog({
                     <div
                       id={groupLabelId}
                       role="presentation"
-                      className={styles.groupLabel}
+                      className={styles.heading}
                     >
                       {t(`tenant.quickJump.group.${group}`)}
                     </div>
@@ -266,13 +266,10 @@ export function QuickJumpDialog({
                           onMouseEnter={() => setActiveIndex(index)}
                           onClick={() => execute(command)}
                         >
-                          <span
-                            className={styles.optionIcon}
-                            aria-hidden="true"
-                          >
+                          <span className={styles.mark} aria-hidden="true">
                             <MarketingIcon name={command.icon} />
                           </span>
-                          <span className={styles.optionText}>
+                          <span className={styles.text}>
                             <b>
                               {command.isolatedLabel ? (
                                 <bdi dir="auto">{command.label}</bdi>
@@ -284,14 +281,14 @@ export function QuickJumpDialog({
                               <small>{command.description}</small>
                             ) : null}
                           </span>
-                          <span className={styles.optionMeta}>
+                          <span className={styles.meta}>
                             {command.group === "views" && command.current ? (
                               <span className={styles.badge}>
                                 {t("tenant.quickJump.current")}
                               </span>
                             ) : command.group === "triage" &&
                               command.badgeCount ? (
-                              <span className={styles.countBadge}>
+                              <span className={styles.count}>
                                 {formatNumber(command.badgeCount, locale)}
                               </span>
                             ) : (
