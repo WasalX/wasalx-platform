@@ -433,17 +433,33 @@ release_manifest_references() {
 }
 
 generate_release_notes() {
-  local manifest=$1 tag=$2 commit=$3 repository=$4 refs ref kind=Release
+  local manifest=$1 tag=$2 commit=$3 repository=$4 refs ref tags candidate previous='' kind=Release
+  local version=${tag%-rc.*} url="${GITHUB_SERVER_URL:?}/$repository"
+  local stable_pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
   [[ "$tag" =~ ^v[A-Za-z0-9_.-]{0,127}$ && "$commit" =~ ^[0-9a-f]{40}$ && "$repository" == WasalX/wasalx-platform ]] || {
     printf '::error::Invalid release notes source identity\n' >&2
     return 1
   }
   refs=$(release_manifest_references "$manifest" "$commit") || return
+  tags=$(git for-each-ref --merged="$commit" --sort=-version:refname --format='%(refname:lstrip=2)' 'refs/tags/v*') || return
+  while IFS= read -r candidate; do
+    if [[ "$candidate" =~ $stable_pattern && "$candidate" != "$version" ]]; then
+      previous=$candidate
+      break
+    fi
+  done <<<"$tags"
   if [[ "$tag" == v*-rc.* ]]; then kind='Release candidate'; fi
-  printf '# %s `%s`\n\nSource commit `%s` in `%s`.\n\n## Verified image digests\n\n' "$kind" "$tag" "$commit" "$repository"
+  printf "## Highlights\n\n%s \`%s\` from source commit \`%s\`.\n\nVerified image digests\n\n" "$kind" "$tag" "$commit"
   while IFS= read -r ref; do
-    printf -- '- `%s`\n' "$ref"
-  done <<< "$refs"
+    printf -- "- \`%s\`\n" "$ref"
+  done <<<"$refs"
+  printf '\n## Milestone & Full Diff\n\n'
+  printf -- '- [Milestone %s](%s/issues?q=milestone%%3A%s)\n' "$version" "$url" "$version"
+  if [[ -n "$previous" ]]; then
+    printf -- '- [Full Diff](%s/compare/%s...%s)\n' "$url" "$previous" "$tag"
+  else
+    printf -- '- [Source history](%s/commits/%s)\n' "$url" "$commit"
+  fi
 }
 
 # Verify the canonical publication, then bind a complete list to the RC manifest.

@@ -352,6 +352,7 @@ test("release promotion uses existing tags and the intended environment protecti
   for (const name of ["prod", "stg"]) {
     const job = jobs[name];
     assert.equal(job.environment, name);
+    assert.equal(job.steps.find(step => step.uses?.startsWith("actions/checkout@")).with["fetch-depth"], 0);
     assert(job.steps.some(step => step.run === "bash scripts/release/promote-tag.sh"));
     commands.push(...job.steps.map(step => step.run ?? ""));
   }
@@ -385,6 +386,13 @@ test("workflows and scripts never request GitHub-generated release notes", () =>
   assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
 });
 
+test("release labels map to the standard optional release note sections", async () => {
+  const { changelog } = parse(await readFile(new URL("../.github/release.yml", import.meta.url), "utf8"));
+  assert.deepEqual(changelog.categories.map(section => section.title),
+    ["Security", "Breaking & Upgrade Notes", "Added", "Fixed"]);
+  assert.deepEqual(changelog.exclude.authors, ["dependabot[bot]", "renovate[bot]"]);
+});
+
 test("release notes are deterministic, contain only release metadata and reject invalid manifests", () => {
   const commit = "a".repeat(40);
   const source = "WasalX/wasalx-platform";
@@ -403,13 +411,18 @@ source scripts/release/image-manifest.sh
 manifest=$(mktemp)
 trap 'rm -f -- "$manifest"' EXIT
 printf '%s' "$FIXTURE_MANIFEST" > "$manifest"
+git() {
+  [[ "$*" == "for-each-ref --merged=$FIXTURE_COMMIT --sort=-version:refname --format=%(refname:lstrip=2) refs/tags/v*" ]] || return 2
+  printf '%s\n' "$FIXTURE_TAGS"
+}
 generate_release_notes "$manifest" "$FIXTURE_TAG" "$FIXTURE_COMMIT" "$GITHUB_REPOSITORY"
 `;
   const invoke = (data, tag = "v1.2.3-rc.1", identity = {}) =>
     spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", fixture], {
       cwd: repository, encoding: "utf8", timeout: 10_000, windowsHide: true,
       env: { ...process.env, FIXTURE_MANIFEST: JSON.stringify(data), FIXTURE_TAG: tag,
-        FIXTURE_COMMIT: commit, GITHUB_REPOSITORY: source, ...identity },
+        FIXTURE_COMMIT: commit, FIXTURE_TAGS: "", GITHUB_REPOSITORY: source,
+        GITHUB_SERVER_URL: "https://github.com", ...identity },
     });
 
   for (const [tag, kind] of [["v1.2.3-rc.1", "Release candidate"], ["v1.2.3", "Release"]]) {
@@ -417,10 +430,18 @@ generate_release_notes "$manifest" "$FIXTURE_TAG" "$FIXTURE_COMMIT" "$GITHUB_REP
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, [
-      `# ${kind} \`${tag}\``, "", `Source commit \`${commit}\` in \`${source}\`.`, "",
-      "## Verified image digests", "", `- \`${worker.pullReference}\``, `- \`${portal.pullReference}\``, "",
+      "## Highlights", "", `${kind} \`${tag}\` from source commit \`${commit}\`.`, "",
+      "Verified image digests", "", `- \`${worker.pullReference}\``, `- \`${portal.pullReference}\``, "",
+      "## Milestone & Full Diff", "",
+      `- [Milestone v1.2.3](https://github.com/${source}/issues?q=milestone%3Av1.2.3)`,
+      `- [Source history](https://github.com/${source}/commits/${commit})`, "",
     ].join("\n"));
     assert.doesNotMatch(result.stdout.replaceAll("@sha256:", ""), /@|New Contributors|Fixture Author|Fixture Committer/u);
+  }
+  for (const tag of ["v1.2.3-rc.1", "v1.2.3"]) {
+    const result = invoke(manifest, tag, { FIXTURE_TAGS: "v1.2.3-rc.1\nv1.2.3\nv1.2.2-rc.1\nv1.2.1" });
+    assert.equal(result.status, 0, result.stderr);
+    assert(result.stdout.includes(`- [Full Diff](https://github.com/${source}/compare/v1.2.1...${tag})\n`));
   }
 
   for (const invalid of [
