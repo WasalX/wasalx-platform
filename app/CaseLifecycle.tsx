@@ -7,7 +7,7 @@ import { useI18n, useRelativeClock } from "./I18nProvider";
 import { ModalDialog } from "./ModalDialog";
 import { WideTable } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
-import { normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
+import { isCurrentUrlView, normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 import styles from "./CaseLifecycle.module.css";
 
 const CASE_FILTER_VALUES = ["all", "open", "resolved", "detached"] as const;
@@ -79,6 +79,7 @@ export function CaseLifecycle({
       if (!active) return;
       const search = readWindowSearch();
       const params = new URLSearchParams(search);
+      if (!isCurrentUrlView(params, "cases")) return;
       const nextFilter = readUrlEnumParam(params, "filter", CASE_FILTER_VALUES, "all");
       setState(CASE_FILTER_TO_STATE[nextFilter]);
       const urlQuery = readUrlQueryParam(params, "q");
@@ -86,7 +87,7 @@ export function CaseLifecycle({
       const cleanup: Record<string, string | null> = {};
       if (params.has("filter") && nextFilter === "all") cleanup.filter = null;
       if (params.has("q") && !urlQuery) cleanup.q = null;
-      if (Object.keys(cleanup).length) syncUrlViewParams(cleanup);
+      if (Object.keys(cleanup).length) syncUrlViewParams(cleanup, "cases");
     };
     queueMicrotask(restoreUrlState);
     window.addEventListener("popstate", restoreUrlState);
@@ -99,14 +100,20 @@ export function CaseLifecycle({
   const updateQuery = (value: string) => {
     setQuery(value);
     const normalized = normalizeUrlQueryValue(value);
-    syncUrlViewParams({
-      q: normalized && normalized !== normalizedTargetTicket ? normalized : null,
-    });
+    syncUrlViewParams(
+      {
+        q: normalized && normalized !== normalizedTargetTicket ? normalized : null,
+      },
+      "cases",
+    );
   };
 
   const updateStateFilter = (next: "ALL" | CaseRow["state"]) => {
     setState(next);
-    syncUrlViewParams({ filter: next === "ALL" ? null : next.toLowerCase() });
+    syncUrlViewParams(
+      { filter: next === "ALL" ? null : next.toLowerCase() },
+      "cases",
+    );
   };
 
   const load = useCallback(async (background = false, signal?: AbortSignal) => {

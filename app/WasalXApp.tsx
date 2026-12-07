@@ -162,7 +162,7 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
     for (const key of ["tab", "filter", "q"]) url.searchParams.delete(key);
   } else {
     if (nextView !== "automation") url.searchParams.delete("tab");
-    if ((nextView !== "deliveries" || target.workspace === "review") && nextView !== "groups" && nextView !== "cases") {
+    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases") {
       url.searchParams.delete("filter");
     }
     if (nextView !== "groups" && nextView !== "cases") url.searchParams.delete("q");

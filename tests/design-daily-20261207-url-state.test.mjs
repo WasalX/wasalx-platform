@@ -6,6 +6,7 @@ import {
   MAX_URL_QUERY_LENGTH,
   VIEW_STATE_PARAM_KEYS,
   buildUpdatedViewUrl,
+  isCurrentUrlView,
   normalizeUrlQueryValue,
   readUrlEnumParam,
   readUrlQueryParam,
@@ -23,6 +24,7 @@ function withMockWindow(initialHref, initialState, run) {
   let historyState = initialState;
   const replaceCalls = [];
   const pushCalls = [];
+  const listeners = new Map();
   globalThis.window = {
     location: {
       get href() {
@@ -63,11 +65,25 @@ function withMockWindow(initialHref, initialState, run) {
         });
       },
     },
+    addEventListener(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    },
+    removeEventListener(type, listener) {
+      listeners.get(type)?.delete(listener);
+    },
+  };
+  const triggerPopstate = (nextHref) => {
+    currentUrl = new URL(nextHref, currentUrl.origin);
+    for (const listener of [...(listeners.get("popstate") ?? [])]) {
+      listener();
+    }
   };
   try {
     return run({
       replaceCalls,
       pushCalls,
+      triggerPopstate,
       getHref: () => currentUrl.href,
       getState: () => historyState,
     });
@@ -102,13 +118,23 @@ test("readUrlEnumParam validates allow-lists and falls back cleanly", () => {
   assert.equal(cases("?view=cases&filter=invalid"), "all");
 });
 
+test("isCurrentUrlView checks active view with overview default", () => {
+  const isView = isCurrentUrlView;
+  assert.equal(isView("", "overview"), true);
+  assert.equal(isView("?view=overview", "overview"), true);
+  assert.equal(isView("?view=deliveries&filter=failed", "deliveries"), true);
+  assert.equal(isView("?view=cases&filter=open", "deliveries"), false);
+  assert.equal(isView("?view=cases&q=vip", "groups"), false);
+  assert.equal(isView("?view=automation&tab=flows", "automation"), true);
+});
+
 test("readUrlQueryParam trims, strips control chars, and bounds length", () => {
   assert.equal(normalizeUrlQueryValue("  billing   vip  "), "billing   vip");
   assert.equal(normalizeUrlQueryValue("   \t\n  "), "");
   assert.equal(normalizeUrlQueryValue(null), "");
   assert.equal(normalizeUrlQueryValue(undefined), "");
   assert.equal(
-    normalizeUrlQueryValue("مجموعة الدعم\u0000\u0007"),
+    normalizeUrlQueryValue("مجموعة الدعم\u0000\u0007\u0080\u0085\u009f"),
     "مجموعة الدعم",
   );
   const arabicSearch = "?view=groups&q=%20%D8%A7%D9%84%D8%AF%D8%B9%D9%85%20";
@@ -157,7 +183,7 @@ test("buildUpdatedViewUrl keeps unrelated params and drops defaults", () => {
 test("syncUrlViewParams and readWindowSearch are SSR-safe", () => {
   assert.equal(typeof globalThis.window, "undefined");
   assert.equal(readWindowSearch(), "");
-  assert.equal(syncUrlViewParams({ tab: "assignments" }), false);
+  assert.equal(syncUrlViewParams({ tab: "assignments" }, "automation"), false);
 });
 
 test("syncUrlViewParams uses replaceState and persists across reload", () => {
@@ -166,14 +192,28 @@ test("syncUrlViewParams uses replaceState and persists across reload", () => {
     `${origin}/app?view=automation`,
     { wasalxView: "automation" },
     ({ replaceCalls, pushCalls, getHref, getState }) => {
-      assert.equal(syncUrlViewParams({ tab: "assignments" }), true);
+      assert.equal(
+        syncUrlViewParams({ tab: "assignments" }, "automation"),
+        true,
+      );
       assert.equal(getHref(), `${origin}/app?view=automation&tab=assignments`);
       assert.deepEqual(getState(), { wasalxView: "automation" });
       assert.equal(replaceCalls.length, 1);
       assert.equal(pushCalls.length, 0);
 
+      // View-guarded write is ignored when URL points at another view.
+      assert.equal(
+        syncUrlViewParams({ filter: "failed" }, "deliveries"),
+        false,
+      );
+      assert.equal(getHref(), `${origin}/app?view=automation&tab=assignments`);
+      assert.equal(replaceCalls.length, 1);
+
       // No-op when URL already reflects the same state.
-      assert.equal(syncUrlViewParams({ tab: "assignments" }), false);
+      assert.equal(
+        syncUrlViewParams({ tab: "assignments" }, "automation"),
+        false,
+      );
       assert.equal(replaceCalls.length, 1);
 
       // Simulate document reload (including EN<->AR locale switch):
@@ -186,8 +226,121 @@ test("syncUrlViewParams uses replaceState and persists across reload", () => {
       assert.equal(reloadedTab, "assignments");
 
       // Returning to default removes the param so the URL stays clean.
-      assert.equal(syncUrlViewParams({ tab: null }), true);
+      assert.equal(syncUrlViewParams({ tab: null }, "automation"), true);
       assert.equal(getHref(), `${origin}/app?view=automation`);
+    },
+  );
+});
+
+test("cross-view popstate keeps destination params and shell query", () => {
+  const connId = "12000000-0000-4000-8000-000000000001";
+  const deliveryFilters = ["all", "failed", "delivered", "queued"];
+  const caseFilters = ["all", "open", "resolved", "detached"];
+  const botTabs = ["flows", "assignments", "conversations", "ticket-events"];
+
+  withMockWindow(
+    `${origin}/app?view=deliveries&filter=failed`,
+    { wasalxView: "deliveries" },
+    ({ replaceCalls, triggerPopstate, getHref }) => {
+      let shellQuery = "";
+      let deliveryFilter = "failed";
+      let groupFilter = "all";
+      let caseFilter = "all";
+      let botTab = "flows";
+
+      // Register shell restore first, then all 4 view listeners as if outgoing
+      // views are still mounted when window dispatches popstate synchronously.
+      window.addEventListener("popstate", () => {
+        const params = new URLSearchParams(readWindowSearch());
+        const nextView = params.get("view") ?? "overview";
+        shellQuery =
+          nextView === "groups" ? readUrlQueryParam(params, "q") : "";
+      });
+      window.addEventListener("popstate", () => {
+        const params = new URLSearchParams(readWindowSearch());
+        if (!isCurrentUrlView(params, "deliveries")) return;
+        const inReview =
+          params.get("workspace") === "review" || params.has("review");
+        const next = inReview
+          ? "all"
+          : readUrlEnumParam(params, "filter", deliveryFilters, "all");
+        deliveryFilter = next;
+        if (!inReview && params.has("filter") && next === "all") {
+          syncUrlViewParams({ filter: null }, "deliveries");
+        }
+      });
+      window.addEventListener("popstate", () => {
+        const search = readWindowSearch();
+        if (!isCurrentUrlView(search, "groups")) return;
+        const nextQuery = readUrlQueryParam(search, "q");
+        shellQuery = nextQuery;
+        const nextConn = readUrlEnumParam(
+          search,
+          "filter",
+          ["all", connId],
+          "all",
+        );
+        groupFilter = nextConn;
+        if (new URLSearchParams(search).has("filter") && nextConn === "all") {
+          syncUrlViewParams({ filter: null }, "groups");
+        }
+      });
+      window.addEventListener("popstate", () => {
+        const params = new URLSearchParams(readWindowSearch());
+        if (!isCurrentUrlView(params, "cases")) return;
+        const next = readUrlEnumParam(params, "filter", caseFilters, "all");
+        caseFilter = next;
+        if (params.has("filter") && next === "all") {
+          syncUrlViewParams({ filter: null }, "cases");
+        }
+      });
+      window.addEventListener("popstate", () => {
+        const search = readWindowSearch();
+        if (!isCurrentUrlView(search, "automation")) return;
+        const next = readUrlEnumParam(search, "tab", botTabs, "flows");
+        botTab = next;
+        if (new URLSearchParams(search).has("tab") && next === "flows") {
+          syncUrlViewParams({ tab: null }, "automation");
+        }
+      });
+
+      // Deliveries -> Cases: Deliveries must not strip Cases filter=open or q.
+      const casesHref = `${origin}/app?view=cases&filter=open&q=vip`;
+      triggerPopstate(casesHref);
+      assert.equal(getHref(), casesHref);
+      assert.equal(caseFilter, "open");
+      assert.equal(shellQuery, "");
+      assert.equal(replaceCalls.length, 0);
+
+      // Cases -> Groups: Cases/Deliveries must not strip Groups conn filter.
+      const groupsHref = `${origin}/app?view=groups&filter=${connId}&q=billing`;
+      triggerPopstate(groupsHref);
+      assert.equal(getHref(), groupsHref);
+      assert.equal(groupFilter, connId);
+      assert.equal(shellQuery, "billing");
+      assert.equal(replaceCalls.length, 0);
+
+      // Groups -> Cases: Groups must not leak Cases q into shared shellQuery.
+      triggerPopstate(casesHref);
+      assert.equal(getHref(), casesHref);
+      assert.equal(shellQuery, "");
+      assert.equal(replaceCalls.length, 0);
+
+      // Cases -> Deliveries (after review workspace): uses live URL params.
+      const reviewHref = `${origin}/app?view=deliveries&workspace=review`;
+      triggerPopstate(reviewHref);
+      assert.equal(deliveryFilter, "all");
+      const failedHref = `${origin}/app?view=deliveries&filter=failed`;
+      triggerPopstate(failedHref);
+      assert.equal(getHref(), failedHref);
+      assert.equal(deliveryFilter, "failed");
+
+      // Deliveries -> Automation: preserves tab=assignments.
+      const botHref = `${origin}/app?view=automation&tab=assignments`;
+      triggerPopstate(botHref);
+      assert.equal(getHref(), botHref);
+      assert.equal(botTab, "assignments");
+      assert.equal(replaceCalls.length, 0);
     },
   );
 });
@@ -270,6 +423,16 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
   assert.equal(reviewWorkspace.searchParams.get("workspace"), "review");
   assert.equal(reviewWorkspace.searchParams.get("filter"), null);
 
+  // Direct review target also clears delivery-list filter without workspace.
+  const reviewId = "12000000-0000-4000-8000-000000000010";
+  const directReview = navigationUrl(
+    `${origin}/app?view=deliveries&filter=failed`,
+    "deliveries",
+    { review: reviewId },
+  );
+  assert.equal(directReview.searchParams.get("review"), reviewId);
+  assert.equal(directReview.searchParams.get("filter"), null);
+
   // Unrelated views strip disallowed view-state params.
   const cleanSettings = navigationUrl(
     `${origin}/app?view=settings&tab=assignments&filter=failed&q=test`,
@@ -279,7 +442,7 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
   assert.equal(cleanSettings.href, `${origin}/app?view=settings`);
 });
 
-test("Portal views wire URL state sync safely for SSR", async () => {
+test("Portal views wire guarded URL state sync safely for SSR", async () => {
   const [bot, deliveries, groups, cases, shell] = await Promise.all([
     read("app/BotAutomation.tsx"),
     read("app/Deliveries.tsx"),
@@ -290,10 +453,14 @@ test("Portal views wire URL state sync safely for SSR", async () => {
 
   assert.match(bot, /from "\.\/url-view-state"/u);
   assert.match(bot, /const \[tab, setTab\] = useState<Tab>\("flows"\)/u);
+  assert.match(
+    bot,
+    /if \(!isCurrentUrlView\(search, "automation"\)\) return;/u,
+  );
   assert.match(bot, /readUrlEnumParam\(search, "tab", BOT_TABS, "flows"\)/u);
   assert.match(
     bot,
-    /syncUrlViewParams\(\{ tab: next === "flows" \? null : next \}\)/u,
+    /syncUrlViewParams\(\{ tab: next === "flows" \? null : next \}, "automation"\)/u,
   );
   assert.match(bot, /window\.addEventListener\("popstate", restoreTab\)/u);
 
@@ -304,11 +471,19 @@ test("Portal views wire URL state sync safely for SSR", async () => {
   );
   assert.match(
     deliveries,
-    /readUrlEnumParam\(search, "filter", DELIVERY_FILTERS, "all"\)/u,
+    /if \(!isCurrentUrlView\(params, "deliveries"\)\) return;/u,
   );
   assert.match(
     deliveries,
-    /syncUrlViewParams\(\{ filter: next === "all" \? null : next \}\)/u,
+    /params\.get\("workspace"\) === "review" \|\| params\.has\("review"\)/u,
+  );
+  assert.match(
+    deliveries,
+    /readUrlEnumParam\(params, "filter", DELIVERY_FILTERS, "all"\)/u,
+  );
+  assert.match(
+    deliveries,
+    /syncUrlViewParams\(\{ filter: next === "all" \? null : next \}, "deliveries"\)/u,
   );
   assert.match(
     deliveries,
@@ -316,15 +491,21 @@ test("Portal views wire URL state sync safely for SSR", async () => {
   );
 
   assert.match(groups, /from "\.\/url-view-state"/u);
+  assert.match(groups, /JSON\.stringify\(connectionIds\)/u);
+  assert.match(groups, /if \(!isCurrentUrlView\(search, "groups"\)\) return;/u);
   assert.match(groups, /readUrlQueryParam\(search, "q"\)/u);
   assert.match(groups, /readUrlEnumParam\(search, "filter", allowed, "all"\)/u);
-  assert.match(groups, /syncUrlViewParams\(\{ q: normalized \|\| null \}\)/u);
   assert.match(
     groups,
-    /syncUrlViewParams\(\{ filter: next === "all" \? null : next \}\)/u,
+    /syncUrlViewParams\(\{ q: normalized \|\| null \}, "groups"\)/u,
+  );
+  assert.match(
+    groups,
+    /syncUrlViewParams\(\{ filter: next === "all" \? null : next \}, "groups"\)/u,
   );
 
   assert.match(cases, /from "\.\/url-view-state"/u);
+  assert.match(cases, /if \(!isCurrentUrlView\(params, "cases"\)\) return;/u);
   assert.match(
     cases,
     /readUrlEnumParam\(params, "filter", CASE_FILTER_VALUES, "all"\)/u,
@@ -332,7 +513,7 @@ test("Portal views wire URL state sync safely for SSR", async () => {
   assert.match(cases, /readUrlQueryParam\(params, "q"\)/u);
   assert.match(
     cases,
-    /syncUrlViewParams\(\{ filter: next === "ALL" \? null : next\.toLowerCase\(\) \}\)/u,
+    /filter: next === "ALL" \? null : next\.toLowerCase\(\)/u,
   );
   assert.match(
     cases,

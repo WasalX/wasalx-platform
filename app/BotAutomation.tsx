@@ -49,7 +49,7 @@ import { InlineConfirmation, ModalDialog } from "./ModalDialog";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { TicketEventWorkflows, isTicketEventFlowRow } from "./TicketEventWorkflows";
 import { NativeRoutingSync } from "./NativeRoutingSync";
-import { readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
+import { isCurrentUrlView, readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
 type Row = Record<string, unknown>;
 type CatalogPage = { items: Row[]; next_cursor: string | null };
@@ -184,10 +184,11 @@ export function BotAutomation({
     const restoreTab = () => {
       if (!active) return;
       const search = readWindowSearch();
+      if (!isCurrentUrlView(search, "automation")) return;
       const next = readUrlEnumParam(search, "tab", BOT_TABS, "flows");
       setTab(next);
       if (new URLSearchParams(search).has("tab") && next === "flows") {
-        syncUrlViewParams({ tab: null });
+        syncUrlViewParams({ tab: null }, "automation");
       }
     };
     queueMicrotask(restoreTab);
@@ -199,7 +200,7 @@ export function BotAutomation({
   }, []);
   const selectTab = useCallback((next: Tab) => {
     setTab(next);
-    syncUrlViewParams({ tab: next === "flows" ? null : next });
+    syncUrlViewParams({ tab: next === "flows" ? null : next }, "automation");
   }, []);
   const [flows, setFlows] = useState<Row[]>([]);
   const [flowCursor, setFlowCursor] = useState<string | null>(null);

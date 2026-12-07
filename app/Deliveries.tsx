@@ -10,7 +10,7 @@ import { listAccessDenied } from "../lib/list-page.ts";
 import { MAX_LIST_PAGE_SIZE as DELIVERY_PAGE_SIZE } from "../packages/core/src/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
 import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, WideTable, ScrollRegion, REVIEW_REASON_KEYS, reviewOriginalReason, reviewReason, reviewState, deliveryRetriesAutomatically, deliveryNoteClass, deliveryHoldReason, DeliveryTable } from "./tenant-ui";
-import { readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
+import { isCurrentUrlView, readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
 const DELIVERY_FILTERS = ["all", "failed", "delivered", "queued"] as const;
 type DeliveryFilter = (typeof DELIVERY_FILTERS)[number];
@@ -105,12 +105,17 @@ export function Deliveries({
     const restoreFilter = () => {
       if (!active) return;
       const search = readWindowSearch();
-      const next = mode === "deliveries"
-        ? readUrlEnumParam(search, "filter", DELIVERY_FILTERS, "all")
-        : "all";
+      const params = new URLSearchParams(search);
+      if (!isCurrentUrlView(params, "deliveries")) return;
+      const inReviewWorkspace =
+        canReadReview &&
+        (params.get("workspace") === "review" || params.has("review"));
+      const next = inReviewWorkspace
+        ? "all"
+        : readUrlEnumParam(params, "filter", DELIVERY_FILTERS, "all");
       setFilter(next);
-      if (mode === "deliveries" && new URLSearchParams(search).has("filter") && next === "all") {
-        syncUrlViewParams({ filter: null });
+      if (!inReviewWorkspace && params.has("filter") && next === "all") {
+        syncUrlViewParams({ filter: null }, "deliveries");
       }
     };
     queueMicrotask(restoreFilter);
@@ -119,10 +124,10 @@ export function Deliveries({
       active = false;
       window.removeEventListener("popstate", restoreFilter);
     };
-  }, [mode]);
+  }, [canReadReview, mode]);
   const selectFilter = useCallback((next: DeliveryFilter) => {
     setFilter(next);
-    syncUrlViewParams({ filter: next === "all" ? null : next });
+    syncUrlViewParams({ filter: next === "all" ? null : next }, "deliveries");
   }, []);
   const [olderRows,setOlderRows]=useState<RecordRow[]>([]);
   const [loadingOlder,setLoadingOlder]=useState(false);

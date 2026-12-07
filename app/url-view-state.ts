@@ -5,13 +5,23 @@ function stripControlCharacters(value: string): string {
   let result = "";
   for (const character of value) {
     const codePoint = character.codePointAt(0) ?? 0;
-    if (codePoint > 31 && codePoint !== 127) result += character;
+    if (codePoint > 31 && (codePoint < 127 || codePoint > 159)) {
+      result += character;
+    }
   }
   return result;
 }
 
 function toSearchParams(search: string | URLSearchParams): URLSearchParams {
   return typeof search === "string" ? new URLSearchParams(search) : search;
+}
+
+export function isCurrentUrlView(
+  search: string | URLSearchParams,
+  expectedView: string,
+): boolean {
+  const params = toSearchParams(search);
+  return (params.get("view") ?? "overview") === expectedView;
 }
 
 export function normalizeUrlQueryValue(
@@ -66,9 +76,13 @@ export function readWindowSearch(): string {
 
 export function syncUrlViewParams(
   updates: Record<string, string | null | undefined>,
+  expectedView?: string,
 ): boolean {
   if (typeof window === "undefined") return false;
   const { pathname, search, hash } = window.location;
+  if (expectedView !== undefined && !isCurrentUrlView(search, expectedView)) {
+    return false;
+  }
   const nextUrl = buildUpdatedViewUrl(window.location.href, updates);
   const currentRelative = `${pathname}${search}${hash}`;
   const nextRelative = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
