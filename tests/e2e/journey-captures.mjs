@@ -78,6 +78,10 @@ const adminCaptures = {
   "team-access-members": adminCapture,
   "team-access-invite": adminCapture,
   "team-access-invite-email-rejected": adminCapture,
+  "tenant-group-inbox": adminCapture,
+  "tenant-rules": adminCapture,
+  "tenant-ticket-workflows": adminCapture,
+  "tenant-quick-jump": { ...adminCapture, viewports: { desktop: "desktop" } },
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {
@@ -122,8 +126,18 @@ export function journeyCapturePaths(locale, shard, cases = []) {
       );
       return theme === undefined
         ? []
-        : Object.keys(adminCaptures).map((capture) =>
-            journeyCapturePath(capture, project, theme, locale),
+        : Object.entries(adminCaptures).flatMap(([capture, entry]) =>
+            entry.themes.includes(theme) &&
+            Object.hasOwn(entry.viewports, project)
+              ? [
+                  journeyCapturePath(
+                    capture,
+                    entry.viewports[project],
+                    theme,
+                    locale,
+                  ),
+                ]
+              : [],
           );
     });
   }
