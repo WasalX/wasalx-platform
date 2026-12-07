@@ -1041,3 +1041,42 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
     assert.deepEqual(missingType, [], `${name}: every <button> must declare an explicit type attribute`);
   }
 });
+
+test("every app stylesheet uses logical directional properties, never physical left/right", async () => {
+  const files = (await readdir(new URL("app/", root), { recursive: true }))
+    .map((file) => `app/${file.replaceAll("\\", "/")}`)
+    .filter((path) => path.endsWith(".css"))
+    .sort();
+  assert.ok(files.length > 0, "app/ contains stylesheets to check");
+
+  const physicalProperty =
+    /^(?:left|right|(?:margin|padding|border|scroll-margin|scroll-padding)-(?:left|right)(?:-[a-z-]+)?|border-(?:top|bottom)-(?:left|right)-radius)$/iu;
+  const directionalValueProperty = /^(?:text-align(?:-last)?|float|clear)$/iu;
+  const physicalDirectionValue = /\b(?:left|right)\b/iu;
+
+  const violations = [];
+  for (const path of files) {
+    const css = (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "");
+    for (const [, body] of css.matchAll(/\{([^{}]*)\}/gu)) {
+      for (const declaration of body.split(";")) {
+        const match = declaration.trim().match(/^([a-z-]+)\s*:\s*(.+)$/isu);
+        if (!match) continue;
+        const [, property, value] = match;
+        if (
+          physicalProperty.test(property) ||
+          (directionalValueProperty.test(property) && physicalDirectionValue.test(value))
+        ) {
+          violations.push(`${path}: ${property}: ${value.trim()}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(violations, [], "use logical properties (inline-start/end, start/end) instead of physical left/right");
+
+  const primitives = await read("app/design-system/primitives.css");
+  assert.match(
+    primitives,
+    /\.wx-data-panel th,\s*\.wx-data-panel td\s*\{[^}]*text-align:\s*start;/u,
+    ".wx-data-panel table cells use logical text-align: start",
+  );
+});
