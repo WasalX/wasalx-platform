@@ -117,7 +117,7 @@ test("BotAutomation formats template parameter numbers by locale", async () => {
   );
 });
 
-test("TeamAccess keeps WorkspaceAccess below primary panels and SupportTeams while preserving the 16 px section gap (#183)", async () => {
+test("TeamAccess organizes summary, URL-synced tabs, and lazy panels without layout shifts (#183, #1380)", async () => {
   const [app, team, workspaceAccess, css] = await Promise.all([
     read("app/WasalXApp.tsx"),
     read("app/TeamAccess.tsx"),
@@ -127,28 +127,27 @@ test("TeamAccess keeps WorkspaceAccess below primary panels and SupportTeams whi
   assert.match(team, /import "\.\/TeamAccess\.css";/u);
   assert.match(app, /supportTeams=\{canManageTeam \? <Suspense fallback=\{<SectionLoading \/>\}>\s*<SupportTeams/u);
   const summaryIndex = team.indexOf('<section className="team-summary"');
+  const tabsIndex = team.indexOf('className="tabs team-tabs"');
   const invitationsIndex = team.indexOf('t("tenant.team.invitations.title")');
-  const supportTeamsIndex = team.indexOf("{supportTeams}");
+  const supportTeamsIndex = team.indexOf("supportTeams");
   const workspaceIndex = team.indexOf("<Suspense fallback={<SectionLoading />}><WorkspaceAccess");
-  assert.ok(summaryIndex > 0 && invitationsIndex > summaryIndex, "TeamAccess renders summary before invitations");
+  assert.ok(summaryIndex > 0 && tabsIndex > summaryIndex, "TeamAccess renders summary before the tabs bar");
+  assert.ok(invitationsIndex > tabsIndex, "Members & invitations panel renders inside the tabbed workspace");
   assert.ok(
-    supportTeamsIndex > invitationsIndex,
-    "SupportTeams must sit directly after Invitations to preserve the 16 px section gap",
-  );
-  assert.ok(
-    workspaceIndex > supportTeamsIndex,
-    "WorkspaceAccess must render below team-summary, primary team panels, and SupportTeams so async expansion cannot shift them",
+    supportTeamsIndex > 0 && workspaceIndex > invitationsIndex,
+    "SupportTeams and WorkspaceAccess render inside their dedicated lazy tabpanels",
   );
   assert.match(
     workspaceAccess,
     /<p className="workspace-access-state workspace-access-loading" role="status">\{t\("tenant\.team\.loading"\)\}<\/p>/u,
   );
   assert.match(css, /\.team-layout > \.panel \{\s*margin-block-start: 0;\s*\}/u);
+  assert.match(css, /\.team-tab-panel > \.panel \{\s*margin-block-start: 0;\s*\}/u);
   assert.match(css, /\.team-skeleton \{\s*min-block-size: 46rem;\s*\}/u);
   assert.match(css, /\.workspace-access-loading \{\s*min-block-size: 5\.5rem;\s*\}/u);
   assert.match(
     css,
-    /@media \(width <= 760px\) \{\s*\.team-skeleton \{\s*min-block-size: 54rem;\s*\}\s*\.workspace-access-loading \{\s*min-block-size: 7\.5rem;\s*\}\s*\}/u,
+    /@media \(width <= 760px\) \{\s*\.team-skeleton \{\s*min-block-size: 54rem;\s*\}\s*\.workspace-access-loading \{\s*min-block-size: 7\.5rem;\s*\}/u,
   );
 });
 

@@ -30,7 +30,7 @@ export function parseTeamRecovery(raw: string | null): Intent | null {
   return value;
 }
 
-export function SupportTeams({ execute, scope, owner = false }: { execute: <T>(operation: TeamOperation, input: Record<string, unknown>, signal?: AbortSignal) => Promise<T>; scope: string; owner?: boolean }) {
+export function SupportTeams({ execute, scope, owner = false, onCountChange }: { execute: <T>(operation: TeamOperation, input: Record<string, unknown>, signal?: AbortSignal) => Promise<T>; scope: string; owner?: boolean; onCountChange?: (count: number) => void }) {
   const { t } = useI18n();
   const [teams, setTeams] = useState<Team[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -117,6 +117,10 @@ export function SupportTeams({ execute, scope, owner = false }: { execute: <T>(o
     }, 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [failure, load]);
+
+  useEffect(() => {
+    if (teams !== null) onCountChange?.(teams.length);
+  }, [onCountChange, teams]);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     try {

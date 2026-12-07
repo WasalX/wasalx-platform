@@ -271,6 +271,9 @@ if (role === "tenant_owner") {
         await route.fulfill({ status, json: { error: englishError } });
       });
       await open(page, view);
+      if (view === "team") {
+        await page.getByRole("tab", { name: arabicMessages["tenant.team.tabs.teams"] }).click();
+      }
       const panel = page.getByRole("region", { name: title, exact: true });
       await expect(panel.getByRole("alert")).toHaveText(expected);
       await expect(page.getByText(englishError, { exact: false })).toHaveCount(0);

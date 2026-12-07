@@ -2,6 +2,66 @@
   margin-block-start: 0;
 }
 
+.team-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+}
+
+.team-tab-panel > .panel {
+  margin-block-start: 0;
+}
+
+.team-tabs {
+  inline-size: 100%;
+}
+
+.team-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wx-space-1);
+}
+
+.team-tabs button > span {
+  margin-inline-start: 0;
+}
+
+.team-tabs button .team-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wx-space-1);
+  padding-block: 0;
+  padding-inline: var(--wx-space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-dialog);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--wx-font-size-1);
+  line-height: 1.5;
+}
+
+.team-tabs button .team-tab-badge-warning {
+  border-color: color-mix(in srgb, var(--warning) 35%, var(--border));
+  background: color-mix(in srgb, var(--warning) 6%, var(--surface));
+  color: var(--warning);
+}
+
+.team-tabs button .team-tab-badge-danger {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface));
+  color: var(--danger);
+}
+
+.team-search-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: var(--wx-font-size-1);
+  white-space: nowrap;
+}
+
 .team-skeleton {
   min-block-size: 46rem;
 }
@@ -18,11 +78,32 @@
   .workspace-access-loading {
     min-block-size: 7.5rem;
   }
+
+  .team-search-meta {
+    inline-size: 100%;
+    justify-content: space-between;
+    margin-inline-start: 0;
+  }
 }
 
 @media (width <= 480px) {
   .team-skeleton {
     /* The stacked summary, member card and invitation wrap on narrow phones. */
     min-block-size: 74rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .team-tabs button .team-tab-badge {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .team-tabs button:is(.active, [aria-selected="true"]) .team-tab-badge {
+    border-color: HighlightText;
+    background: Highlight;
+    color: HighlightText;
   }
 }
