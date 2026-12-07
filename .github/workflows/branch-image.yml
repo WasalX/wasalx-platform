@@ -46,7 +46,7 @@ jobs:
             error_log=$(mktemp) || return 1
             trap 'rm -f -- "$error_log"' EXIT
 
-            for delay in 0 2 4; do
+            for delay in 0 2 4 8 16; do
               # Allow the backoff, the command timeout and its forced-kill grace period.
               if (( SECONDS + delay + 21 > admission_deadline )); then
                 echo 'GitHub API read stopped before the admission deadline.' >&2
@@ -79,7 +79,7 @@ jobs:
                 reason="exit $status"
                 retry=false
               fi
-              printf 'GitHub API attempt %s/3 failed (%s).\n' "$attempt" "$reason" >&2
+              printf 'GitHub API attempt %s/5 failed (%s).\n' "$attempt" "$reason" >&2
               if [[ "$retry" == false ]]; then
                 return "$status"
               fi
