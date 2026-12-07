@@ -5082,6 +5082,21 @@ test("measured sharding spreads slow files and packs the remaining work", () => 
   assert.deepEqual(shards, [["a", "f"], ["b", "e"], ["c", "d"]]);
 });
 
+test("two unit shards account for the first shard's serial setup", () => {
+  const durations = { a: 24_000, b: 16_000, c: 12_000, d: 8_000, e: 4_000 };
+  const files = Object.keys(durations);
+  const plan = (setupMs) =>
+    [1, 2].map((shard) => shardFiles(files, shard, 2, durations, setupMs));
+  const workerLoads = (shards) =>
+    shards.map(
+      (selected, index) =>
+        selected.reduce((sum, file) => sum + durations[file], 0) +
+        (index === 0 ? 16_000 : 0),
+    );
+  assert.deepEqual(workerLoads(plan(0)), [48_000, 32_000]);
+  assert.deepEqual(workerLoads(plan(4_000)), [40_000, 40_000]);
+});
+
 test("collection includes allowlisted imports and discovers nested test extensions", () => {
   const nested = ["tests/nested/new.test.mts", "tests/nested/new.test.cts", "tests/nested/new.test.tsx"];
   const files = inventory([...nested, nested[0], "tests/fixture.mjs", "tests/zammad-sidebar-component/view.test.tsx"]);
@@ -5223,8 +5238,13 @@ test("covers a source module", () => assert.equal(covered, true));
 });
 
 test("full unit shards cover the unit inventory, including the add-on fixture consumers", () => {
-  const covered = [1, 2].flatMap(shard => shardFiles(unitFiles, shard, 2));
-  assert.deepEqual(covered.sort(), [...new Set(unitFiles)].sort());
+  const shards = [1, 2].map((shard) => shardFiles(unitFiles, shard, 2));
+  const covered = shards.flat();
+  assert.deepEqual(covered.toSorted(), unitFiles.toSorted());
+  assert.deepEqual(
+    [1, 2].map((shard) => shardFiles(unitFiles.toReversed(), shard, 2)),
+    shards,
+  );
   for (const file of ["workspace-binary", "simulation-native-group", "application-e2e-harness",
     "zammad-agent-context", "portal-workspace", "workspace-configurator"]) {
     assert(covered.includes(`tests/${file}.test.mjs`), file);

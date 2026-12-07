@@ -5,19 +5,33 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { matchesGlob, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { unitFiles, unitFileTimings } from "./test-unit.mjs";
+import { unitFiles } from "./test-unit.mjs";
 import { validateUnitAddonInputs } from "./fetch-zammad-addon.mjs";
 
 const config = JSON.parse(readFileSync(new URL("./hosted-ci-config.json", import.meta.url)));
 const timings = JSON.parse(readFileSync(new URL("./hosted-ci-timings.json", import.meta.url)));
 
-const unitTimings = { ...timings.filesMs, ...unitFileTimings };
+const unitWorkers = 4;
 
-export function shardFiles(files, shard, total, durations = unitTimings) {
+export function shardFiles(
+  files,
+  shard,
+  total,
+  durations = timings.filesMs,
+  firstShardSetupMs = total === 2 ? timings.firstShardSetupMs : 0,
+) {
   assert(Number.isSafeInteger(total) && total > 0, "Invalid shard count");
   assert(Number.isSafeInteger(shard) && shard >= 1 && shard <= total, "Invalid shard");
+  assert(
+    Number.isSafeInteger(firstShardSetupMs) && firstShardSetupMs >= 0,
+    "Invalid first shard setup time",
+  );
   const weight = file => durations[file] ?? timings.defaultMs;
-  const shards = Array.from({ length: total }, () => ({ files: [], duration: 0 }));
+  // The first job's serial checks finish before any of its workers can start.
+  const shards = Array.from({ length: total }, (_, index) => ({
+    files: [],
+    duration: index === 0 ? firstShardSetupMs * unitWorkers : 0,
+  }));
   for (const file of [...new Set(files)].sort((a, b) => weight(b) - weight(a) || a.localeCompare(b, "en"))) {
     const next = shards.reduce((lightest, candidate) => candidate.duration < lightest.duration ? candidate : lightest);
     next.files.push(file);
@@ -91,7 +105,7 @@ async function main() {
       reporters.push("--test-reporter=spec", "--test-reporter-destination=stdout");
     }
     const result = spawnSync(process.execPath, ["--experimental-strip-types", "--import", "./tests/helpers/operator-input-fixtures.mjs",
-      "--test", "--test-concurrency=4", ...reporters, ...coverage, ...selected], { stdio: "inherit", windowsHide: true });
+      "--test", `--test-concurrency=${unitWorkers}`, ...reporters, ...coverage, ...selected], { stdio: "inherit", windowsHide: true });
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
     return;
