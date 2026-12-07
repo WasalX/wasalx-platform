@@ -6,6 +6,8 @@ import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectAxeClean } from "../helpers/axe";
+import { metaSignupJourney } from "./meta-signup.fixture";
+import { verifyConnectionsProviderPickerForcedColors } from "./ui-regression.fixture";
 
 const returnsId = "12000000-0000-4000-8000-000000000002";
 const returnsPath = `/api/connections/${returnsId}`;
@@ -988,4 +990,128 @@ async function readSimulatedConnection(page: Page, path: string) {
     if (!response.ok) throw new Error(`Connection readback failed: ${response.status}`);
     return response.json();
   }, path);
+}
+
+export function registerConnectionTabletJourneys(
+  locale: Locale,
+  role: string,
+  open: (page: Page, view: string) => Promise<void>,
+) {
+  const t = createTranslator(getMessages(locale));
+  const tablet = { tag: ["@tablet", "@tablet-only"] };
+  const openDetail = async (page: Page) => {
+    await page.getByRole("button", {
+      name: t("tenant.connections.viewNamed", { name: "Returns desk" }),
+      exact: true,
+    }).tap();
+    return page.getByRole("dialog", { name: t("tenant.connection.detailsLabel"), exact: true });
+  };
+
+  if (role !== "tenant_owner" && role !== "tenant_admin") {
+    test("tablet read-only roles cannot set up or disconnect a linked device by control or API", tablet, async ({ page }) => {
+      await open(page, "connections");
+      await expect(page.getByRole("button", { name: t("tenant.connections.connect"), exact: true })).toHaveCount(0);
+      const dialog = await openDetail(page);
+      await expect(dialog.getByText(t("tenant.connection.authorization.ownerRequired"), { exact: true })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: t("tenant.connection.authorization.pairing.useInstead"), exact: true })).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: t("tenant.connection.disconnect.open"), exact: true })).toHaveCount(0);
+
+      const qr = await page.request.get(`${returnsPath}/auth/qr`);
+      expect(qr.status(), "read-only QR request").toBe(403);
+      expect(await qr.json()).toEqual({ error: `Role ${role} lacks connection:write` });
+      const before = await readSimulatedConnection(page, returnsPath);
+      const denied = await page.request.post(`${returnsPath}/disconnect`, {
+        headers: { "idempotency-key": "tablet-read-only-disconnect" },
+        data: { confirmation: "DISCONNECT" },
+      });
+      expect(denied.status(), "read-only disconnect request").toBe(403);
+      expect(await denied.json()).toEqual({ error: `Role ${role} lacks connection:disconnect` });
+      expect(await readSimulatedConnection(page, returnsPath)).toEqual(before);
+    });
+    return;
+  }
+
+  test("tablet provider cards expose selection and keyboard focus in Chromium forced colors", tablet, async ({ page }) => {
+    await verifyConnectionsProviderPickerForcedColors(page, locale, open);
+  });
+
+  test("tablet Meta signup recovers the same attempt after an uncertain response", tablet, async ({ page }, testInfo) => {
+    await metaSignupJourney(page, locale, role, testInfo);
+  });
+
+  test("tablet linked-device details show QR, request a pairing code, and require typed disconnect", tablet, async ({ page }) => {
+    const issuedAt = new Date("2026-01-01T00:00:00Z");
+    await page.clock.setFixedTime(issuedAt);
+    const disconnects: unknown[] = [];
+    await page.route(`**${returnsPath}`, async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      const disconnected = disconnects.length > 0;
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          state: disconnected ? "REVOKED" : "AWAITING_AUTH",
+          provider_session_state: disconnected ? "STOPPED" : "AWAITING_AUTH",
+          provider_state: disconnected ? "STOPPED" : "SCAN_QR_CODE",
+          engine: "GOWS",
+          action_reason: null,
+          latest_operation_state: "SUCCEEDED",
+          onboarding_qr_ready_at: disconnected ? null : issuedAt.toISOString(),
+        },
+      });
+    });
+    await page.route(`**${returnsPath}/auth/qr`, (route) => route.fulfill({
+      json: {
+        imageDataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        providerState: "SCAN_QR_CODE",
+        issuedAt: issuedAt.toISOString(),
+        expiresAt: new Date(issuedAt.getTime() + 60_000).toISOString(),
+        sequence: 1,
+        expired: false,
+      },
+    }));
+    await page.route(`**${returnsPath}/auth/pairing-code`, async (route) => {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().postDataJSON()).toEqual({ phoneNumber: "+12025550131" });
+      await route.fulfill({ json: { code: "ABCD-1234" } });
+    });
+    await page.route(`**${returnsPath}/disconnect`, async (route) => {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/u);
+      disconnects.push(route.request().postDataJSON());
+      await route.fulfill({ status: 202, json: { operation: { type: "DISCONNECT", state: "QUEUED" } } });
+    });
+
+    await open(page, "connections");
+    const dialog = await openDetail(page);
+    const qr = dialog.getByRole("img", { name: t("tenant.connection.authorization.qr.alt") });
+    await qr.scrollIntoViewIfNeeded();
+    await expect(qr).toBeInViewport();
+    const pairing = dialog.getByRole("button", { name: t("tenant.connection.authorization.pairing.useInstead"), exact: true });
+    await pairing.tap();
+    await expect(pairing).toHaveAttribute("aria-pressed", "true");
+    await dialog.getByRole("textbox", { name: t("tenant.connection.authorization.pairing.number") }).fill("+12025550131");
+    await dialog.getByRole("button", { name: t("tenant.connection.authorization.pairing.request"), exact: true }).tap();
+    const code = dialog.getByText("ABCD-1234", { exact: true });
+    await expect(code).toBeVisible();
+    await expect(code).toHaveAttribute("dir", "ltr");
+
+    const trigger = dialog.getByRole("button", { name: t("tenant.connection.disconnect.open"), exact: true });
+    await trigger.tap();
+    const confirmation = dialog.locator(".connection-detail-disconnect");
+    const input = confirmation.getByRole("textbox");
+    const submit = confirmation.getByRole("button", { name: t("tenant.connection.disconnect.confirm"), exact: true });
+    await expect(input).toBeFocused();
+    await expect(input).toHaveAttribute("dir", "ltr");
+    await input.fill("disconnect");
+    await expect(submit).toBeDisabled();
+    expect(disconnects).toEqual([]);
+    await input.fill("DISCONNECT");
+    await submit.tap();
+    await expect(dialog.getByRole("heading", { name: t("tenant.connection.guidance.revoked.title"), exact: true })).toBeVisible();
+    await expect(qr).toHaveCount(0);
+    await expect(code).toHaveCount(0);
+    expect(disconnects).toEqual([{ confirmation: "DISCONNECT" }]);
+  });
 }

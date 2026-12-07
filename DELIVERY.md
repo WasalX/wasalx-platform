@@ -188,6 +188,7 @@ A newer run supersedes an older run of the same pull request and workflow. Tier 
 
 - The [application Playwright config](playwright.application.config.ts) selects the journeys that run at 820 px. Mark tablet coverage on each journey with `@tablet`.
 - Add `@tablet-only` alongside `@tablet` for cases scoped to the 820 px viewport.
+- The English and Arabic Connections tablet journeys cover forced-colors provider selection and keyboard focus, simulated Meta callback and recovery, and linked-device QR, pairing and typed disconnect. The owner cases run on shard 3 of 3.
 - The Meta cost tablet journeys run in English and Arabic. The tenant fixture covers usage and published statements for administrators and auditors, with access denied for supervisors and agents. The [hosted platform runner](tests/hosted-platform-operator.mjs) verifies tablet reassessment with a signed operator session and simulated cost data.
 
 - Fix each defect at its root cause, and show the cause with evidence (a reproduction, log, trace, or measurement) in its issue or PR. Don't work around it: no one-off special cases, suppressed errors, skipped checks, allowlist entries for real defects, raised retries or timeouts, or manual steps in place of a fix. If the root fix is blocked, name the blocker and wait on it. Rolling back to the last good release during an incident is not a workaround.

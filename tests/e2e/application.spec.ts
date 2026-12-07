@@ -23,7 +23,7 @@ import { registerOperationsScreenshots } from "./operations-screenshots.fixture"
 import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
-import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
+import { registerConnectionRecoveryJourneys, registerConnectionTabletJourneys } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
@@ -2053,6 +2053,8 @@ registerSliceOneJourneys("en", role, open, (page, path) =>
 
 registerConnectionRecoveryJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")));
 registerConnectionAccessJourneys("en", role, (page, path) => expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")));
+
+registerConnectionTabletJourneys("en", role, open);
 
 registerGroupInviteJourneys("en", role, open);
 

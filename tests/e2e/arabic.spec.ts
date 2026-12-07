@@ -23,7 +23,7 @@ import { registerOperationsScreenshots } from "./operations-screenshots.fixture"
 import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
-import { registerConnectionRecoveryJourneys } from "./connection-recovery.fixture";
+import { registerConnectionRecoveryJourneys, registerConnectionTabletJourneys } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
@@ -470,6 +470,8 @@ registerConnectionRecoveryJourneys("ar", role, open, (page, path, status) =>
 registerConnectionAccessJourneys("ar", role, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
+
+registerConnectionTabletJourneys("ar", role, open);
 
 registerGroupInviteJourneys("ar", role, open);
 
