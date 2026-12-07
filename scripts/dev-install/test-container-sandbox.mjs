@@ -20,7 +20,12 @@ import {
   verifySignIn,
   verifyStack,
 } from "./container-stack.mjs";
-import { admitted, compose, environmentMap, model } from "./test-compose-model.mjs";
+import {
+  admitted,
+  compose,
+  environmentMap,
+  model,
+} from "./test-compose-model.mjs";
 
 test("the full DEV Compose model meets the receiving sandbox rules", () => {
   const result = JSON.parse(JSON.stringify(admitted()));
@@ -153,7 +158,11 @@ test("published DEV services explicitly mount every image-declared volume target
   ]) {
     const service = model.services[name];
     assert.ok(oneShots.has(name), `${name} must remain a DEV one-shot service`);
-    assert.equal(service.read_only, true, `${name} must use a read-only rootfs`);
+    assert.equal(
+      service.read_only,
+      true,
+      `${name} must use a read-only rootfs`,
+    );
     assert.deepEqual(service.cap_drop, ["ALL"], `${name} must drop all caps`);
     assert.deepEqual(
       service.security_opt,
@@ -327,7 +336,9 @@ test("published DEV services declare limits and health checks", () => {
     const ports = service.ports ?? [];
     if (ports.some((port) => port.host_ip !== "127.0.0.1"))
       gaps.nonLoopbackBind.push(name);
-    loopbackBinds += ports.filter((port) => port.host_ip === "127.0.0.1").length;
+    loopbackBinds += ports.filter(
+      (port) => port.host_ip === "127.0.0.1",
+    ).length;
   }
   console.log(
     "DEV sandbox services:",
@@ -449,20 +460,29 @@ esac
     },
     timeout: 5_000,
   });
-  const report = readFileSync(join(work, "diagnostics", "health.jsonl"), "utf8");
-  assert.deepEqual(report.trim().split("\n").map((line) => JSON.parse(line)), [
-    {
-      service: "zammad-scheduler",
-      health: "unhealthy",
-      lastProbe: { exit: 1, output: "Zammad scheduler process not found" },
-    },
-    {
-      service: "portal",
-      health: "starting",
-      lastProbe: { exit: 1, output: "[redacted]" },
-    },
-    { service: "minio", health: "starting", lastProbe: null },
-  ]);
+  const report = readFileSync(
+    join(work, "diagnostics", "health.jsonl"),
+    "utf8",
+  );
+  assert.deepEqual(
+    report
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+    [
+      {
+        service: "zammad-scheduler",
+        health: "unhealthy",
+        lastProbe: { exit: 1, output: "Zammad scheduler process not found" },
+      },
+      {
+        service: "portal",
+        health: "starting",
+        lastProbe: { exit: 1, output: "[redacted]" },
+      },
+      { service: "minio", health: "starting", lastProbe: null },
+    ],
+  );
 });
 
 test("shared Compose files require no DEV-only setting", () => {
@@ -478,7 +498,9 @@ test("shared Compose files require no DEV-only setting", () => {
   const example = parseEnv(readFileSync(".env.example", "utf8"));
   const env = {
     ...Object.fromEntries(
-      Object.entries(example).filter(([name]) => !name.startsWith("WASALX_DEV_")),
+      Object.entries(example).filter(
+        ([name]) => !name.startsWith("WASALX_DEV_"),
+      ),
     ),
     WASALX_FULL_GRAFANA_ADMIN_PASSWORD: "synthetic",
     WASALX_FULL_INVITATION_EMAIL_PROVIDER_API_KEY: "synthetic",
@@ -552,7 +574,11 @@ const unknownWebhookRoute = {
 function runProbe(args, preload, env = {}) {
   const result = spawnSync(
     process.execPath,
-    ["--import", "data:text/javascript," + encodeURIComponent(preload), ...args],
+    [
+      "--import",
+      "data:text/javascript," + encodeURIComponent(preload),
+      ...args,
+    ],
     { encoding: "utf8", env: { ...process.env, ...env }, timeout: 3000 },
   );
   assert.ifError(result.error);
@@ -632,7 +658,10 @@ test("the webhook preflight reports redacted transport failures", () => {
   });
   assert.equal(result.status, 1);
   assert.deepEqual(
-    result.stderr.trim().split("\n").map((line) => JSON.parse(line)),
+    result.stderr
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
     ["dns", "tls", "connect", "timeout", "connect", "transport"].map(
       (errorClass, index) => ({ attempt: index + 1, errorClass }),
     ),
@@ -641,11 +670,14 @@ test("the webhook preflight reports redacted transport failures", () => {
 });
 
 test("the invitation mailer health check names failed readiness stages and fixed SMTP classes", async (t) => {
-  const [mode, node, ...args] = model().services["invitation-mailer"].healthcheck.test;
+  const [mode, node, ...args] =
+    model().services["invitation-mailer"].healthcheck.test;
   assert.equal(mode, "CMD");
   assert.equal(node, "node");
   const localArgs = args.map((arg) =>
-    arg === "/app/healthcheck.mjs" ? "services/invitation-mailer/healthcheck.mjs" : arg,
+    arg === "/app/healthcheck.mjs"
+      ? "services/invitation-mailer/healthcheck.mjs"
+      : arg,
   );
   for (const [name, fixture, exitCode, diagnostic] of [
     ["ready", "new Response('{}')", 0, ""],
@@ -807,7 +839,10 @@ for (const name of ${JSON.stringify([previousKey, stale])}) {
     console.log(output);
     assert.equal(verifyStack({ model: fixture, output }), true);
     const logs = compose([...args, "logs", "--no-color", "dev-tunnel"]);
-    assert.match(logs, /health starting[\s\S]*health ready[\s\S]*webhook ready/u);
+    assert.match(
+      logs,
+      /health starting[\s\S]*health ready[\s\S]*webhook ready/u,
+    );
     assert.doesNotMatch(logs, /webhook premature/u);
 
     const pruneFile = join(temp, "prune.json");
@@ -915,13 +950,24 @@ test("DEV health rejects discovery from the wrong issuer before checking login",
   );
 });
 
-const transaction = { state: "a".repeat(43), nonce: "b".repeat(43), code_challenge: "c".repeat(43) };
+const transaction = {
+  state: "a".repeat(43),
+  nonce: "b".repeat(43),
+  code_challenge: "c".repeat(43),
+};
 const cookieValue = "synthetic-transaction-cookie";
 const loginRoutes = [
   ["/auth/login", "OIDC", "wasalx-portal", "__Host-wasalx_oidc_"],
-  ["/platform/auth/login", "PLATFORM_OPERATOR_OIDC", "wasalx-platform-portal", "__Host-wasalx_platform_oidc_"],
+  [
+    "/platform/auth/login",
+    "PLATFORM_OPERATOR_OIDC",
+    "wasalx-platform-portal",
+    "__Host-wasalx_platform_oidc_",
+  ],
 ].map(([loginPath, setting, clientId, cookiePrefix]) => {
-  const target = new URL(access[`WASALX_DEV_REVIEW_${setting}_AUTHORIZATION_ENDPOINT`]);
+  const target = new URL(
+    access[`WASALX_DEV_REVIEW_${setting}_AUTHORIZATION_ENDPOINT`],
+  );
   target.search = new URLSearchParams({
     client_id: clientId,
     response_type: "code",
@@ -939,7 +985,9 @@ function signInProbe(rejectLogin) {
     if (url.pathname.endsWith("openid-configuration")) {
       return Response.json({ issuer: access.WASALX_DEV_REVIEW_OIDC_ISSUER });
     }
-    const login = loginRoutes.find(({ loginPath }) => loginPath === url.pathname);
+    const login = loginRoutes.find(
+      ({ loginPath }) => loginPath === url.pathname,
+    );
     if (login) {
       const response = new Response("synthetic redirect", {
         status: 307,
@@ -951,17 +999,23 @@ function signInProbe(rejectLogin) {
       responses.push(response);
       return response;
     }
-    const authorization = loginRoutes.find(({ target }) => target.href === url.href);
-    assert.ok(authorization, "probe must follow the original authorization URL");
+    const authorization = loginRoutes.find(
+      ({ target }) => target.href === url.href,
+    );
+    assert.ok(
+      authorization,
+      "probe must follow the original authorization URL",
+    );
     authorizationRequests.push(authorization.loginPath);
     assert.equal(options.method, "GET");
     assert.equal(options.redirect, "manual");
     assert.equal(options.credentials, "omit");
     assert.equal(options.headers, undefined);
     assert.ok(options.signal instanceof AbortSignal);
-    const response = authorization.loginPath === rejectLogin
-      ? new Response("Invalid parameter: redirect_uri", { status: 400 })
-      : new Response("synthetic Keycloak login page", { status: 200 });
+    const response =
+      authorization.loginPath === rejectLogin
+        ? new Response("Invalid parameter: redirect_uri", { status: 400 })
+        : new Response("synthetic Keycloak login page", { status: 200 });
     responses.push(response);
     return response;
   }
@@ -971,7 +1025,10 @@ function signInProbe(rejectLogin) {
 test("DEV health requires Keycloak to accept both login redirects", async () => {
   const probe = signInProbe();
   const evidence = await verifySignIn(access, probe.request);
-  assert.deepEqual(probe.authorizationRequests.sort(), ["/auth/login", "/platform/auth/login"]);
+  assert.deepEqual(probe.authorizationRequests.sort(), [
+    "/auth/login",
+    "/platform/auth/login",
+  ]);
   assert.ok(probe.responses.every((response) => response.bodyUsed));
   assert.deepEqual(evidence, {
     portalOrigin: access.WASALX_DEV_REVIEW_PORTAL_PUBLIC_ORIGIN,
@@ -994,12 +1051,22 @@ test("DEV health fails when Keycloak rejects either redirect URI", async (t) => 
         assert.match(error.message, /Keycloak did not return HTTP 200/u);
         assert.ok(error.message.includes(loginPath));
         assert.equal(error.actual, 400);
-        for (const value of [...Object.values(transaction), cookieValue, "redirect_uri"]) {
-          assert.ok(!error.message.includes(value), "probe error disclosed transaction data");
+        for (const value of [
+          ...Object.values(transaction),
+          cookieValue,
+          "redirect_uri",
+        ]) {
+          assert.ok(
+            !error.message.includes(value),
+            "probe error disclosed transaction data",
+          );
         }
         return true;
       });
-      assert.deepEqual(probe.authorizationRequests.sort(), ["/auth/login", "/platform/auth/login"]);
+      assert.deepEqual(probe.authorizationRequests.sort(), [
+        "/auth/login",
+        "/platform/auth/login",
+      ]);
       assert.ok(probe.responses.every((response) => response.bodyUsed));
     });
   }
