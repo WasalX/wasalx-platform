@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@wasalx/observability": "workspace:*",
-    "nodemailer": "10.6.2",
+    "nodemailer": "10.6.3",
     "pg": "^8.23.1"
   },
   "devDependencies": {
