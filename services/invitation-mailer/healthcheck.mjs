@@ -29,9 +29,11 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
         "polling",
       ].filter((stage) => readiness?.[stage] === false);
       const errorClass = readiness?.providerConnectionError;
-      const detail = readiness?.providerConnection === false && providerErrorClasses.has(errorClass)
-        ? `, provider error: ${errorClass}`
-        : "";
+      const detail =
+        readiness?.providerConnection === false &&
+        providerErrorClasses.has(errorClass)
+          ? `, provider error: ${errorClass}`
+          : "";
       process.stderr.write(
         `Invitation mailer readiness HTTP ${response.status}, failed stages: ${failed.join(", ") || "unknown"}${detail}\n`,
       );
