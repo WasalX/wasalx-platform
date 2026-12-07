@@ -34,8 +34,8 @@ const files = {
 test("server document and metadata resolve one request locale without hydration suppression", async () => {
   const [layout, page] = await Promise.all([readFile(files.layout, "utf8"), readFile(files.page, "utf8")]);
   assert.match(layout, /getRequestLocale\(\)/u);
-  assert.match(layout, /<html lang=\{locale\} dir=\{textDirection\(locale\)\}>/u);
-  assert.match(layout, /<BoundaryPreferenceSeed value=\{\{locale,tenantTheme,platformTheme\}\}>/u);
+  assert.match(layout, /<html\s+lang=\{\s*locale\s*\}\s+dir=\{\s*textDirection\(\s*locale\s*,?\s*\)\s*\}\s*>/u);
+  assert.match(layout, /<BoundaryPreferenceSeed\s+value=\{\s*\{\s*locale\s*,\s*tenantTheme\s*,\s*platformTheme\s*,?\s*\}\s*\}\s*>/u);
   assert.match(layout, /__Host-wasalx_theme/u);
   assert.match(layout, /__Host-wasalx_platform_theme/u);
   assert.doesNotMatch(layout, /suppressHydrationWarning/u);
@@ -57,11 +57,11 @@ test("tenant startup has localized loading and safe recovery boundaries", async 
     readFile(files.tenantLoading, "utf8"),
     readFile(files.tenantError, "utf8"),
   ]);
-  assert.match(loading, /const \[locale, cookieStore\] = await Promise\.all\(\[getRequestLocale\(\), cookies\(\)\]\)/u);
+  assert.match(loading, /\bconst\s+\[\s*locale\s*,\s*cookieStore\s*,?\s*\]\s*=\s*await\s+Promise\.all\(\s*\[\s*getRequestLocale\(\s*\)\s*,\s*cookies\(\s*\)\s*,?\s*\]\s*,?\s*\)/u);
   assert.match(loading, /createTranslator\(getMessages\(locale\)\)/u);
   assert.match(loading, /dir=\{textDirection\(locale\)\}/u);
   assert.match(loading, /lang=\{locale\}/u);
-  assert.match(loading, /value === "dark" \|\| value === "light"/u);
+  assert.match(loading, /\bvalue\s*===\s*"dark"\s*\|\|\s*value\s*===\s*"light"/u);
   assert.match(loading, /aria-busy="true"/u);
   assert.match(loading, /tenant\.loading\.workspace/u);
   assert.match(error, /tenant\.boundary\.error\.heading/u);
@@ -90,10 +90,10 @@ test("global recovery follows the active locale and theme",async()=>{
   assert.match(source,/tenant\.boundary\.error\.heading/u);
   assert.match(source,/platform\.error\.heading/u);
   assert.match(source,/common\.boundary\.error\.heading/u);
-  assert.match(source,/useBoundaryPreferences\(undefined,true\)/u);
-  assert.match(source,/type BoundaryMessageKey/u);
-  assert.match(source,/lang="en" dir="ltr"/u);
-  assert.match(source,/lang="ar" dir="rtl"/u);
+  assert.match(source, /useBoundaryPreferences\(\s*undefined\s*,\s*true\s*,?\s*\)/u);
+  assert.match(source, /type\s+BoundaryMessageKey\b/u);
+  assert.match(source, /lang="en"\s+dir="ltr"/u);
+  assert.match(source, /lang="ar"\s+dir="rtl"/u);
   assert.match(source,/data-boundary-recovery/u);
   assert.match(boundary,/BoundaryPreferenceSeed/u);
   assert.match(boundary,/\.theme-dark:not\(\[data-boundary-recovery\]\)/u);
@@ -122,14 +122,14 @@ test("global recovery follows the active locale and theme",async()=>{
 test("recovery Retry refetches the failed server render instead of replaying it",async()=>{
   const [tenantError,platformError,globalError]=await Promise.all([files.tenantError,files.platformError,files.globalError].map(file=>readFile(file,"utf8")));
   // reset() alone re-renders the payload that already failed, so the boundary never clears (#1106).
-  for (const source of [tenantError,platformError,globalError]) assert.doesNotMatch(source,/onClick=\{reset\}/u);
+  for (const source of [tenantError,platformError,globalError]) assert.doesNotMatch(source, /onClick=\{\s*reset\s*\}/u);
   for (const source of [tenantError,platformError]) {
-    assert.match(source,/const retry=useBoundaryRetry\(reset\)/u);
-    assert.match(source,/onClick=\{retry\}/u);
+    assert.match(source, /\bconst\s+retry\s*=\s*useBoundaryRetry\(\s*reset\s*,?\s*\)/u);
+    assert.match(source, /onClick=\{\s*retry\s*\}/u);
   }
   assert.match(await readFile(new URL("../app/boundary-retry.ts",import.meta.url),"utf8"),/startTransition\(\(\)\s*=>\s*\{\s*router\.refresh\(\);\s*reset\(\);\s*\}\)/u);
   // global-error renders outside the App Router context, so only a document reload refetches.
-  assert.match(globalError,/onClick=\{\(\)=>window\.location\.reload\(\)\}/u);
+  assert.match(globalError, /onClick=\{\s*\(\s*\)\s*=>\s*window\s*\.location\s*\.reload\(\s*\)\s*\}/u);
 });
 
 test("error boundaries carry only their own catalogue-equal strings in both locales",async()=>{
@@ -138,10 +138,10 @@ test("error boundaries carry only their own catalogue-equal strings in both loca
   for (const source of sources) {
     // A value import of the catalogue would put every English and Arabic string in the first load.
     assert.doesNotMatch(source,/^import(?!\s+type\b)[^;]*messages\/(?:index|en\/|ar\/)/mu);
-    assert.doesNotMatch(source,/\bgetMessages\(/u);
+    assert.doesNotMatch(source, /\bgetMessages\s*\(/u);
   }
   const [tenantError,platformError,globalError]=sources;
-  for (const source of [tenantError,platformError,globalError]) assert.match(source,/getBoundaryMessages\(/u);
+  for (const source of [tenantError,platformError,globalError]) assert.match(source, /\bgetBoundaryMessages\s*\(/u);
   for (const locale of ["en","ar"]) {
     const subset=getBoundaryMessages(locale);
     const catalogue=getMessages(locale);
@@ -228,7 +228,7 @@ test("authentication error initial HTML is sourced entirely from bilingual messa
   }
   assert.doesNotMatch(page, />Sign-in could not be completed</u);
   assert.match(login, /getRequestLocale\(\)/u);
-  assert.match(login, /authorizationUrl\(transaction,challenge,locale\)/u);
+  assert.match(login, /authorizationUrl\(\s*transaction\s*,\s*challenge\s*,\s*locale\s*,?\s*\)/u);
   for (const route of [login,platformLogin]) {
     assert.match(route,/notFound\(\)/u);
     assert.doesNotMatch(route,/NextResponse\.json|OIDC login is unavailable|platform\.auth\.unavailable/u);
@@ -237,12 +237,14 @@ test("authentication error initial HTML is sourced entirely from bilingual messa
   const arabic = createTranslator(getMessages("ar"));
   assert.match(arabic("auth.error.invalidState"), /تعذّر التحقق من تسجيل دخولك/u);
   assert.match(arabic("auth.error.default"), /عضوية/u);
-  assert.match(page,/Object\.hasOwn\(authenticationErrorDetails,reason\)/u);
-  assert.match(callback,/providerError\)return failure\(providerError==="server_error"\|\|providerError==="temporarily_unavailable"\?"unavailable":"identity",state\)/u);
-  assert.match(callback,/!validOidcState\(state\)\)return failure\("expired"\)/u);
-  assert.match(callback,/!transactionValue\)return failure\("expired",state\)/u);
-  assert.ok(callback.indexOf("transaction.state!==state") < callback.indexOf("if(providerError)"));
-  assert.match(callback,/error instanceof OidcLoginError\)return failure\(error\.reason,state\)/u);
+  assert.match(page, /Object\.hasOwn\(\s*authenticationErrorDetails\s*,\s*reason\s*,?\s*\)/u);
+  assert.match(callback, /\bif\s*\(\s*providerError\s*\)\s*return\s+failure\(\s*providerError\s*===\s*"server_error"\s*\|\|\s*providerError\s*===\s*"temporarily_unavailable"\s*\?\s*"unavailable"\s*:\s*"identity"\s*,\s*state\s*,?\s*\)/u);
+  assert.match(callback, /\bif\s*\(\s*!validOidcState\(\s*state\s*,?\s*\)\s*\)\s*return\s+failure\(\s*"expired"\s*,?\s*\)/u);
+  assert.match(callback, /\bif\s*\(\s*!transactionValue\s*\)\s*return\s+failure\(\s*"expired"\s*,\s*state\s*,?\s*\)/u);
+  const stateCheck = callback.search(/\btransaction\.state\s*!==\s*state\b/u);
+  const providerErrorCheck = callback.search(/\bif\s*\(\s*providerError\s*\)/u);
+  assert.ok(stateCheck >= 0 && stateCheck < providerErrorCheck);
+  assert.match(callback, /\bif\s*\(\s*error\s+instanceof\s+OidcLoginError\s*\)\s*return\s+failure\(\s*error\.reason\s*,\s*state\s*,?\s*\)/u);
   assert.doesNotMatch(callback,/error\.message/u);
 });
 
@@ -253,9 +255,9 @@ test("invitation accept and terminal failure states have complete English and Ar
     readFile(files.invitationResult, "utf8"),
   ]);
   assert.match(acceptPage, /getRequestLocale\(\)/u);
-  assert.match(acceptPage, /<InvitationAcceptance locale=\{locale\} copy=\{copy\}/u);
-  assert.match(acceptClient, /authorizationUrl\.searchParams\.set\("ui_locales", locale\)/u);
-  assert.match(acceptClient, /window\.history\.replaceState\(null, "", window\.location\.pathname\)/u);
+  assert.match(acceptPage, /<InvitationAcceptance\s+locale=\{\s*locale\s*\}\s+copy=\{\s*copy\s*\}/u);
+  assert.match(acceptClient, /authorizationUrl\s*\.searchParams\s*\.set\(\s*"ui_locales"\s*,\s*locale\s*,?\s*\)/u);
+  assert.match(acceptClient, /window\s*\.history\s*\.replaceState\(\s*null\s*,\s*""\s*,\s*window\s*\.location\s*\.pathname\s*,?\s*\)/u);
   assert.match(acceptClient, /window\.location\.assign\(result\.authorizeUrl\)/u);
   assert.doesNotMatch(acceptClient, />Preparing your secure invitation</u);
   assert.doesNotMatch(acceptClient, />Try again</u);
