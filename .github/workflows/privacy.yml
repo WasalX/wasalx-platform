@@ -26,6 +26,8 @@ jobs:
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
+    env:
+      PR_METADATA_ONLY: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && github.workflow == 'privacy' }}
     steps:
       - name: Require an allowed pull request opener
         if: github.event_name == 'pull_request'
@@ -39,7 +41,7 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ (github.event_name == 'issues' || (github.event_name == 'pull_request' && github.event.action == 'edited')) && '1' || '0' }}
+          fetch-depth: ${{ (github.event_name == 'issues' || env.PR_METADATA_ONLY == 'true') && '1' || '0' }}
           persist-credentials: false
       - name: Screen the event and introduced commits
         run: python3 -I -B scripts/public-privacy.py

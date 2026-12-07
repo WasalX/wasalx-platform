@@ -283,6 +283,7 @@
       "scripts/hosted-ci*",
       "scripts/installer-evidence.mjs",
       "scripts/postgres-scenario-registry.mjs",
+      "scripts/pr-format-check.py",
       "scripts/prepare-zammad-*.mjs",
       "scripts/public-privacy.py",
       "scripts/release/**",
@@ -307,6 +308,7 @@
       "tests/source-endpoint-allowlist.json",
       "tests/source-endpoint-literals.test.mjs",
       "tests/support/hosted-keycloak-cleanup.mjs",
+      "tests/test_pr_format_check.py",
       "tests/test_public_privacy.py"
     ]
   }
