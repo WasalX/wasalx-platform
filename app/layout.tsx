@@ -1,7 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { cookies, headers } from "next/headers";
 import localFont from "next/font/local";
-import { BoundaryPreferenceSeed, type BoundaryTheme } from "./boundary-preferences.ts";
+import {
+  BoundaryPreferenceSeed,
+  type BoundaryTheme,
+} from "./boundary-preferences.ts";
 import { textDirection } from "../lib/i18n/locales.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { getRequestLocale } from "../lib/i18n/request-locale.ts";
@@ -29,7 +32,10 @@ const geistMono = localFont({
 });
 
 export async function generateMetadata(): Promise<Metadata> {
-  const [origin, locale] = await Promise.all([requestOrigin(), getRequestLocale()]);
+  const [origin, locale] = await Promise.all([
+    requestOrigin(),
+    getRequestLocale(),
+  ]);
   const translate = createTranslator(getMessages(locale));
   return {
     metadataBase: new URL(origin),
@@ -50,11 +56,19 @@ export async function generateMetadata(): Promise<Metadata> {
 
 async function requestOrigin() {
   const requestHeaders = await headers();
-  const forwardedHost = requestHeaders.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedHost = requestHeaders
+    .get("x-forwarded-host")
+    ?.split(",")[0]
+    ?.trim();
   const host = forwardedHost || requestHeaders.get("host")?.trim();
-  const forwardedProtocol = requestHeaders.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  const localHost = host?.startsWith("localhost") || host?.startsWith("127.0.0.1");
-  const protocol = localHost && forwardedProtocol !== "https" ? "http" : "https";
+  const forwardedProtocol = requestHeaders
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    ?.trim();
+  const localHost =
+    host?.startsWith("localhost") || host?.startsWith("127.0.0.1");
+  const protocol =
+    localHost && forwardedProtocol !== "https" ? "http" : "https";
   if (!host || /[\s/@\\]/u.test(host)) return "https://wasalx.invalid";
   try {
     const value = new URL(`${protocol}://${host}`);
@@ -69,21 +83,36 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [locale,cookieStore] = await Promise.all([getRequestLocale(),cookies()]);
-  const tenantTheme=boundaryTheme(cookieStore.get("__Host-wasalx_theme")?.value,cookieStore.get("wasalx_theme")?.value);
-  const platformTheme=boundaryTheme(cookieStore.get("__Host-wasalx_platform_theme")?.value,cookieStore.get("wasalx_platform_theme")?.value);
+  const [locale, cookieStore] = await Promise.all([
+    getRequestLocale(),
+    cookies(),
+  ]);
+  const tenantTheme = boundaryTheme(
+    cookieStore.get("__Host-wasalx_theme")?.value,
+    cookieStore.get("wasalx_theme")?.value,
+  );
+  const platformTheme = boundaryTheme(
+    cookieStore.get("__Host-wasalx_platform_theme")?.value,
+    cookieStore.get("wasalx_platform_theme")?.value,
+  );
   return (
     <html lang={locale} dir={textDirection(locale)}>
       <body
         data-design-contract="live-operations-relay-d79147a1"
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
-        <BoundaryPreferenceSeed value={{locale,tenantTheme,platformTheme}}>{children}</BoundaryPreferenceSeed>
+        <BoundaryPreferenceSeed value={{ locale, tenantTheme, platformTheme }}>
+          {children}
+        </BoundaryPreferenceSeed>
       </body>
     </html>
   );
 }
 
-function boundaryTheme(...values:Array<string|undefined>):BoundaryTheme{
-  return values.find((value):value is BoundaryTheme=>value==="dark"||value==="light")??"dark";
+function boundaryTheme(...values: Array<string | undefined>): BoundaryTheme {
+  return (
+    values.find(
+      (value): value is BoundaryTheme => value === "dark" || value === "light",
+    ) ?? "dark"
+  );
 }

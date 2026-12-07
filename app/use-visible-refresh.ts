@@ -8,7 +8,9 @@ export function useVisibleRefresh(
   intervalMs = 30_000,
 ) {
   const latest = useRef(refresh);
-  useEffect(() => { latest.current = refresh; }, [refresh]);
+  useEffect(() => {
+    latest.current = refresh;
+  }, [refresh]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -23,7 +25,10 @@ export function useVisibleRefresh(
       const controller = new AbortController();
       active = controller;
       void Promise.resolve()
-        .then(() => { if (!controller.signal.aborted) return latest.current(controller.signal); })
+        .then(() => {
+          if (!controller.signal.aborted)
+            return latest.current(controller.signal);
+        })
         .catch(() => undefined)
         .finally(() => {
           if (active !== controller) return;
@@ -35,7 +40,7 @@ export function useVisibleRefresh(
         });
     };
     const schedule = (event?: Event) => {
-      if(document.visibilityState!=="visible"){
+      if (document.visibilityState !== "visible") {
         if (frame !== null) window.cancelAnimationFrame(frame);
         frame = null;
         active?.abort();
@@ -50,19 +55,21 @@ export function useVisibleRefresh(
       }
       if (frame === null) frame = window.requestAnimationFrame(run);
     };
-    const restore = (event: PageTransitionEvent) => { if (event.persisted) schedule(event); };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) schedule(event);
+    };
     const timer = window.setInterval(schedule, intervalMs);
     document.addEventListener("visibilitychange", schedule);
-    window.addEventListener("focus",schedule);
-    window.addEventListener("pageshow",restore);
+    window.addEventListener("focus", schedule);
+    window.addEventListener("pageshow", restore);
     return () => {
       active?.abort();
       active = null;
       if (frame !== null) window.cancelAnimationFrame(frame);
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", schedule);
-      window.removeEventListener("focus",schedule);
-      window.removeEventListener("pageshow",restore);
+      window.removeEventListener("focus", schedule);
+      window.removeEventListener("pageshow", restore);
     };
   }, [enabled, intervalMs]);
 }

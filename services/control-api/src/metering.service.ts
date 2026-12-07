@@ -29,16 +29,24 @@ export class MeteringService {
         if (result.duplicate === true) continue;
         const observation = observations[index];
         if (!observation) continue;
-        safeMetric("wasalx_metered_quantity_total", Number(observation.quantity), {
-          meter: observation.meter.toLowerCase(),
-          source: principal.source,
-        });
+        safeMetric(
+          "wasalx_metered_quantity_total",
+          Number(observation.quantity),
+          {
+            meter: observation.meter.toLowerCase(),
+            source: principal.source,
+          },
+        );
         const estimatedCost = Number(result.estimated_cost_micros);
         if (Number.isSafeInteger(estimatedCost) && estimatedCost >= 0) {
-          safeMetric("wasalx_metered_estimated_cost_micros_total", estimatedCost, {
-            meter: observation.meter.toLowerCase(),
-            currency: String(result.currency ?? "unknown").toLowerCase(),
-          });
+          safeMetric(
+            "wasalx_metered_estimated_cost_micros_total",
+            estimatedCost,
+            {
+              meter: observation.meter.toLowerCase(),
+              currency: String(result.currency ?? "unknown").toLowerCase(),
+            },
+          );
         }
       }
       return { accepted: results.length, events: results };

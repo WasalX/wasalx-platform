@@ -2,10 +2,26 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import ts from "typescript";
 import { parse } from "yaml";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
+
+function marketingIconPaths(source) {
+  const file = ts.createSourceFile("MarketingIcon.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const paths = file.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations])
+    .find(({ name }) => ts.isIdentifier(name) && name.text === "paths");
+  const initializer = paths?.initializer;
+  const object = initializer && ts.isAsExpression(initializer) ? initializer.expression : initializer;
+  assert.ok(object && ts.isObjectLiteralExpression(object), "MarketingIcon.tsx declares a paths object");
+  const entries = object.properties
+    .filter((property) => ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) && ts.isStringLiteral(property.initializer))
+    .map((property) => [property.name.text, property.initializer.text]);
+  return new Map(entries);
+}
 
 function relativeLuminance(hex) {
   const channels = hex.match(/[\da-f]{2}/giu).map((channel) => Number.parseInt(channel, 16) / 255);
@@ -212,23 +228,23 @@ test("app source has no fullwidth plus, which has no glyph in the app fonts, and
   }
   assert.deepEqual(found, [], 'use <MarketingIcon name="plus" /> instead of U+FF0B');
   const [icon, app, rules, team, settings, globals] = await Promise.all(["app/MarketingIcon.tsx", "app/WasalXApp.tsx", "app/Rules.tsx", "app/TeamAccess.tsx", "app/TenantSettings.tsx", "app/globals.css"].map(read));
-  assert.match(icon, /plus: "M12 5v14M5 12h14"/u);
+  assert.equal(marketingIconPaths(icon).get("plus"), "M12 5v14M5 12h14");
   assert.match(icon, /aria-hidden="true"/u);
-  for (const [name, source] of Object.entries({ app, rules, team, settings })) assert.match(source, /<MarketingIcon name="plus" ?\/>/u, `${name} uses the shared plus icon`);
-  assert.match(globals, /:is\(\.connect-number-action,\.icon-action,\.nav-icon,\.icon-button,\.team-access-note>span,\.search\)>\.marketing-icon\{inline-size:var\(--wx-icon-size-inline\);block-size:var\(--wx-icon-size-inline\)/u);
+  for (const [name, source] of Object.entries({ app, rules, team, settings })) assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>/u, `${name} uses the shared plus icon`);
+  assert.match(globals, /:is\(\s*\.connect-number-action\s*,\s*\.icon-action\s*,\s*\.nav-icon\s*,\s*\.icon-button\s*,\s*\.team-access-note\s*>\s*span\s*,\s*\.search\s*\)\s*>\s*\.marketing-icon\s*\{\s*inline-size:\s*var\(--wx-icon-size-inline\)\s*;\s*block-size:\s*var\(--wx-icon-size-inline\)/u);
 });
 
 test("every sidebar navigation item has its own shared line icon, never a text glyph", async () => {
   const [icon, app, globals] = await Promise.all(["app/MarketingIcon.tsx", "app/WasalXApp.tsx", "app/globals.css"].map(read));
-  const nav = app.match(/const NAV = \[([\s\S]*?)\] as const;/u)?.[1];
+  const nav = app.match(/\bconst\s+NAV\s*=\s*\[([\s\S]*?)\]\s*as\s+const\s*;/u)?.[1];
   assert.ok(nav, "WasalXApp.tsx declares NAV");
-  const items = [...nav.matchAll(/\["([^"]+)", "[^"]+", "([^"]*)"\]/gu)].map(([, id, name]) => ({ id, name }));
+  const items = [...nav.matchAll(/\[\s*"([^"]+)"\s*,\s*"[^"]+"\s*,\s*"([^"]*)"\s*,?\s*\]/gu)].map(([, id, name]) => ({ id, name }));
   assert.equal(items.length, nav.match(/\[/gu).length, "every NAV entry is an [id, label key, icon name] triple");
-  const lineIcons = new Set([...icon.matchAll(/^ {2}([a-z]+): "[Mm]/gmu)].map(([, name]) => name));
+  const lineIcons = new Set([...marketingIconPaths(icon)].filter(([name, path]) => /^[a-z]+$/u.test(name) && /^[Mm]/u.test(path)).map(([name]) => name));
   for (const { id, name } of items) assert.ok(lineIcons.has(name), `${id} uses a MarketingIcon line icon, not the text glyph "${name}"`);
   assert.equal(new Set(items.map(({ name }) => name)).size, items.length, "each navigation item has a distinct icon");
-  assert.match(app, /<span className="nav-icon"><MarketingIcon name=\{icon\} \/><\/span>/u, "navigation renders the shared aria-hidden icon");
-  assert.match(globals, /\[dir="rtl"\] \.marketing-icon-send\{transform:scaleX\(-1\)\}/u, "the direction-bearing send icon mirrors in Arabic");
+  assert.match(app, /<span\s+className="nav-icon"\s*>\s*<MarketingIcon\s+name=\{\s*icon\s*\}\s*\/>\s*<\/span>/u, "navigation renders the shared aria-hidden icon");
+  assert.match(globals, /\[dir="rtl"\]\s+\.marketing-icon-send\s*\{\s*transform:\s*scaleX\(-1\)\s*;?\s*\}/u, "the direction-bearing send icon mirrors in Arabic");
 });
 
 test("every app stylesheet uses color, type, radius, elevation and spacing tokens", async () => {
@@ -298,9 +314,9 @@ test("the production portal consumes governed tokens without duplicate theme val
   const packageJson = JSON.parse(await read("package.json"));
   const dockerfile = await read("Dockerfile.portal");
   const authenticationError = await read("app/auth/error/page.tsx");
-  const tokenImport = layout.indexOf('import "./design-system/tokens.css"');
-  const primitiveImport = layout.indexOf('import "./design-system/primitives.css"');
-  const legacyImport = layout.indexOf('import "./globals.css"');
+  const tokenImport = layout.search(/\bimport\s+"\.\/design-system\/tokens\.css"/u);
+  const primitiveImport = layout.search(/\bimport\s+"\.\/design-system\/primitives\.css"/u);
+  const legacyImport = layout.search(/\bimport\s+"\.\/globals\.css"/u);
   assert.ok(tokenImport >= 0 && tokenImport < primitiveImport && primitiveImport < legacyImport, "governed CSS must load before portal features");
   assert.match(layout, /localFont.*next\/font\/local/u);
   assert.match(layout, /src:\s*"\.\/fonts\/Geist-Variable\.woff2"/u);
@@ -388,7 +404,7 @@ test("Arabic typography shares one font registration across explicit locale boun
 
 test("platform case-service labels keep backend identifiers out of visible copy", async () => {
   const console = await read("app/platform/PlatformConsole.tsx");
-  assert.doesNotMatch(console, />Zammad</u);
+  assert.doesNotMatch(console, />\s*Zammad\s*</u);
   for (const locale of ["en", "ar"]) {
     const messages = await read(`lib/i18n/messages/${locale}/platform.ts`);
     assert.doesNotMatch(messages, /: "[^"\n]*Zammad/u);
@@ -400,7 +416,7 @@ test("platform case-service labels keep backend identifiers out of visible copy"
 test("group selection checkboxes have 24 px targets and 44 px targets on coarse pointers", async () => {
   const app = await read("app/Groups.tsx");
   const globals = await read("app/globals.css");
-  const cells = [...app.matchAll(/<(th|td) className="select-column">(.*?)<\/\1>/gsu)].map((match) => match[2]);
+  const cells = [...app.matchAll(/<(th|td)\s+className="select-column"\s*>(.*?)<\/\1>/gsu)].map((match) => match[2]);
   assert.equal(cells.length, 2);
   for (const cell of cells) {
     const input = cell.match(/^\s*<label>\s*(<input\b.*?\/>)/su)?.[1] ?? "";
@@ -426,9 +442,9 @@ test("mobile header keeps one sidebar grid and a top bar that grows with its tex
 test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565", async () => {
   const [app, settings, mailbox] = await Promise.all(["app/WasalXApp.tsx", "app/TenantSettings.tsx", "app/MailboxSettings.tsx"].map(read));
   assert.doesNotMatch(app, /\uff0b/u, "the fullwidth plus has no glyph in the app fonts");
-  assert.match(app, /<MarketingIcon name="plus" \/>\s*<span className="connect-number-action-label">/u);
-  assert.match(app, /<b dir="auto" title=\{user\.displayName\}>\{user\.displayName\}<\/b>/u, "the truncating name element takes its own direction and keeps the full name as its title");
-  assert.match(settings, /<div className="input-prefix" dir="ltr">/u, "the slug URL reads left to right in Arabic too");
+  assert.match(app, /<MarketingIcon\s+name="plus"\s*\/>\s*<span\s+className="connect-number-action-label"\s*>/u);
+  assert.match(app, /<b\s+dir="auto"\s+title=\{\s*user\.displayName\s*\}\s*>\s*\{\s*user\.displayName\s*\}\s*<\/b>/u, "the truncating name element takes its own direction and keeps the full name as its title");
+  assert.match(settings, /<div\s+className="input-prefix"\s+dir="ltr"\s*>/u, "the slug URL reads left to right in Arabic too");
   for (const key of ["setupRequired", "templateReview", "loading", "empty"]) {
     assert.match(mailbox, new RegExp(String.raw`<p className="workspace-access-state"[^>]*>\{t\("mailboxes\.${key}"\)\}`, "u"), `mailboxes.${key} sits in the padded muted body`);
   }
@@ -436,7 +452,7 @@ test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565",
 
 test("workspace settings keep the mailbox spacing fixes from issue 571", async () => {
   const [mailbox, globals] = await Promise.all(["app/MailboxSettings.tsx", "app/globals.css"].map(read));
-  assert.match(mailbox, /\{rows\.length \? <ul className="mailbox-list"/u, "an empty padded list leaves a blank band above the empty state");
+  assert.match(mailbox, /\{\s*rows\.length\s*\?\s*\(?\s*<ul\s+className="mailbox-list"/u, "an empty padded list leaves a blank band above the empty state");
   assert.match(globals, /\.settings-grid\+\.settings-grid\{margin-block-start:var\(--wx-space-4\)\}/u, "the settings and mailbox grids are siblings in a block container, so the grid gap does not separate them");
   for (const columns of ["210px minmax(0,1fr)", "11.25rem minmax(0,1fr)", "minmax(0,1fr)"]) {
     assert.ok(globals.includes(`.settings-grid.settings-grid-privacy,.settings-grid-privacy+.settings-grid{grid-template-columns:${columns}`), `the mailbox card follows the Privacy columns ${columns}`);
@@ -445,8 +461,8 @@ test("workspace settings keep the mailbox spacing fixes from issue 571", async (
 
 test("ticket routing sync keeps its body on the card inset at body size (issue 596)", async () => {
   const [panel, css] = await Promise.all(["app/NativeRoutingSync.tsx", "app/NativeRoutingSync.module.css"].map(read));
-  const body = panel.slice(panel.indexOf("<div className={styles.body}>"), panel.lastIndexOf("</section>"));
-  assert.match(panel, /<\/div>\s*<div className=\{styles\.body\}>\s*<div role="status">/u, "the status, actions, policy text and editor sit in the padded body right after the heading");
+  const body = panel.slice(panel.search(/<div\s+className=\{\s*styles\.body\s*\}\s*>/u), panel.lastIndexOf("</section>"));
+  assert.match(panel, /<\/div>\s*<div\s+className=\{\s*styles\.body\s*\}\s*>\s*<div\s+role="status"\s*>/u, "the status, actions, policy text and editor sit in the padded body right after the heading");
   for (const part of ['role="status"', "styles.actions", "nativeRouting.defaults.description", "nativeRouting.defaults.count", "styles.editor"]) assert.ok(body.includes(part), `${part} is inside the padded body`);
   assert.match(css, /\.body \{[^}]*padding: var\(--wx-space-4\);[^}]*font-size: var\(--wx-font-size-2\);/u, "the body uses the card inset and the card text size");
 });
@@ -458,8 +474,9 @@ test("Workflows and Client routing fields share one field style at body size (is
   assert.match(shared[1], /border:1px solid var\(--border-strong\);[^}]*background:var\(--surface-2\);[^}]*padding:var\(--wx-space-2\) var\(--wx-space-3\);font-size:var\(--wx-font-size-3\)$/u);
   for (const state of ["focus-visible", "user-invalid", "disabled"]) assert.ok(globals.includes(`.routing-workspace :where(input,select,textarea):${state}{`), `Client routing fields share the ${state} state`);
   assert.doesNotMatch(globals, /:where\(input,select(?:,textarea)?\)\{[^}]*font-size:var\(--wx-font-size-4\)/u, "no shared field rule uses the 16 px size");
-  assert.ok(routing.indexOf('<div className="routing-workspace"') < routing.indexOf("<RoutingSimulator"), "the simulator renders inside the routing workspace");
-  assert.match(bot, /<div className="bot-automation" dir=\{direction\}>/u);
+  const workspaceStart = routing.search(/<div\s+className="routing-workspace"/u);
+  assert.ok(workspaceStart >= 0 && workspaceStart < routing.search(/<RoutingSimulator\b/u), "the simulator renders inside the routing workspace");
+  assert.match(bot, /<div\s+className="bot-automation"\s+dir=\{\s*direction\s*\}\s*>/u);
 });
 
 test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 822", async () => {
@@ -597,7 +614,7 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   const settingsFields = globals.match(/\.settings-form > fieldset > label > :is\(input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\), select, textarea\) \{([^}]*)\}/u)?.[1] ?? "";
   assert.match(settingsFields, /padding: var\(--wx-space-2\) var\(--wx-space-3\);/u, "settings fields leave room for text inside the control height");
   const teams = await read("app/SupportTeams.tsx");
-  assert.match(teams, /className=\{`panel-heading \$\{styles\.accessHeading\}`\}><div><h3 id="team-grants-heading">/u, "Member access uses the panel heading pattern");
+  assert.match(teams, /className=\{\s*`panel-heading \$\{styles\.accessHeading\}`\s*\}\s*>\s*<div>\s*<h3\s+id="team-grants-heading"\s*>/u, "Member access uses the panel heading pattern");
   assert.match(globals, /\.panel-heading :is\(h2,h3\) \{/u, "panel headings share one title size");
 });
 
@@ -985,17 +1002,17 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   assert.match(connectionDetail, /<textarea[^>]*className="connection-detail-challenge"[^>]*dir="ltr"/u);
   assert.match(connectionDetail, /<textarea[^>]*dir="ltr"[^>]*value=\{manualAssertion\}/u);
   assert.match(connectionDetail, /<input[^>]*ref=\{disconnectInput\}[^>]*dir="ltr"/u);
-  assert.doesNotMatch(metaCostUsage, /<bdi dir="ltr">[^<]*t\("cost\.(?:partialPeriod|pending)"\)/u);
-  assert.doesNotMatch(metaCostStatements, /<bdi dir="ltr">[^<]*t\("cost\.pending"\)/u);
-  assert.match(metaCostUsage, /item\.amount===null\?t\("cost\.partialPeriod"\):<bdi dir="ltr">/u);
-  assert.match(metaCostUsage, /row\.amount===null\?t\("cost\.pending"\):<bdi dir="ltr">/u);
-  assert.match(metaCostStatements, /currentDetail\.estimatedAmount==null\?t\("cost\.pending"\):<bdi dir="ltr">/u);
-  assert.match(metaCostStatements, /currentDetail\.difference===null\?t\("cost\.pending"\):<bdi dir="ltr">/u);
+  assert.doesNotMatch(metaCostUsage, /<bdi\s+dir="ltr"\s*>[^<]*t\(\s*"cost\.(?:partialPeriod|pending)"\s*,?\s*\)/u);
+  assert.doesNotMatch(metaCostStatements, /<bdi\s+dir="ltr"\s*>[^<]*t\(\s*"cost\.pending"\s*,?\s*\)/u);
+  assert.match(metaCostUsage, /item\.amount\s*===\s*null\s*\?\s*t\(\s*"cost\.partialPeriod"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
+  assert.match(metaCostUsage, /row\.amount\s*===\s*null\s*\?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
+  assert.match(metaCostStatements, /currentDetail\.estimatedAmount\s*==\s*null\s*\?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
+  assert.match(metaCostStatements, /currentDetail\.difference\s*===\s*null\s*\?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
 
   // L1: Disclosure aria-expanded, decorative glyphs aria-hidden, PIN aria-invalid, and explicit button types.
   assert.match(connectionDetail, /<button[^>]*type="button"[^>]*className="text-button connection-detail-advanced-toggle"[^>]*aria-expanded=\{advancedPasskeyOpen\}/su);
-  assert.doesNotMatch(connectionDetail, /<span(?![^>]*aria-hidden="true")[^>]*>[!✓]<\/span>/u, "ConnectionDetail decorative alert/status glyphs must set aria-hidden=\"true\"");
-  assert.match(appShell, /<span className="provider-logo" aria-hidden="true">/u);
+  assert.doesNotMatch(connectionDetail, /<span(?![^>]*aria-hidden="true")[^>]*>\s*[!✓]\s*<\/span>/u, "ConnectionDetail decorative alert/status glyphs must set aria-hidden=\"true\"");
+  assert.match(appShell, /<span\s+className="provider-logo"\s+aria-hidden="true"\s*>/u);
   assert.match(metaSignup, /id="meta-signup-registration-pin"[^>]*aria-invalid=\{\(Boolean\(pin\) && !pinValid\) \|\| undefined\}/su);
   const readTagEnd = (source, start) => {
     let depth = 0, quote = "";
@@ -1023,4 +1040,43 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
       .filter((tag) => !/\btype="(?:button|submit|reset)"/u.test(tag));
     assert.deepEqual(missingType, [], `${name}: every <button> must declare an explicit type attribute`);
   }
+});
+
+test("every app stylesheet uses logical directional properties, never physical left/right", async () => {
+  const files = (await readdir(new URL("app/", root), { recursive: true }))
+    .map((file) => `app/${file.replaceAll("\\", "/")}`)
+    .filter((path) => path.endsWith(".css"))
+    .sort();
+  assert.ok(files.length > 0, "app/ contains stylesheets to check");
+
+  const physicalProperty =
+    /^(?:left|right|(?:margin|padding|border|scroll-margin|scroll-padding)-(?:left|right)(?:-[a-z-]+)?|border-(?:top|bottom)-(?:left|right)-radius)$/iu;
+  const directionalValueProperty = /^(?:text-align(?:-last)?|float|clear)$/iu;
+  const physicalDirectionValue = /\b(?:left|right)\b/iu;
+
+  const violations = [];
+  for (const path of files) {
+    const css = (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "");
+    for (const [, body] of css.matchAll(/\{([^{}]*)\}/gu)) {
+      for (const declaration of body.split(";")) {
+        const match = declaration.trim().match(/^([a-z-]+)\s*:\s*(.+)$/isu);
+        if (!match) continue;
+        const [, property, value] = match;
+        if (
+          physicalProperty.test(property) ||
+          (directionalValueProperty.test(property) && physicalDirectionValue.test(value))
+        ) {
+          violations.push(`${path}: ${property}: ${value.trim()}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(violations, [], "use logical properties (inline-start/end, start/end) instead of physical left/right");
+
+  const primitives = await read("app/design-system/primitives.css");
+  assert.match(
+    primitives,
+    /\.wx-data-panel th,\s*\.wx-data-panel td\s*\{[^}]*text-align:\s*start;/u,
+    ".wx-data-panel table cells use logical text-align: start",
+  );
 });

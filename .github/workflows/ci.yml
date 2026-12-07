@@ -2,7 +2,7 @@ name: ci
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
   merge_group:
   push:
     branches: [main]
@@ -153,6 +153,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check pull request format
+        if: github.event_name == 'pull_request'
+        run: python3 -I -B scripts/pr-format-check.py --event "$GITHUB_EVENT_PATH"
+      - name: Test pull request format validation
+        run: python3 -I -B -m unittest discover -s tests -p 'test_pr_format_check.py' -v
       - &workflow-tool-cache
         name: Restore workflow lint tools
         id: workflow-tool-cache
