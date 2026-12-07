@@ -137,7 +137,7 @@ DEV runs the [container installer](scripts/dev-install/README.md#container-insta
 
 ## Deploys
 
-**Unattended DEV promotion is live.** The [DEV agent](scripts/dev-install/README.md#unattended-dev-deploys) selects an exact main SHA with successful main image publication and a scheduled or full manual Tier 3 attempt in which both `ci-gate` and `code-scanning-gate` passed. Qualification includes clean platform code scanning and successful Tier 3 and code-scanning checks for the pinned Zammad add-on or a qualified descendant on add-on `main`. Host sealing verifies the Tier 3 qualification again. DEV holds the last good deployment when no newer candidate qualifies. [Promotion implementation #1280](https://github.com/WasalX/wasalx-platform/issues/1280)
+**Unattended DEV promotion is live.** The [DEV agent](scripts/dev-install/README.md#unattended-dev-deploys) selects an exact main SHA with successful main image publication and a scheduled or full manual Tier 3 attempt in which both `ci-gate` and `code-scanning-gate` passed. Qualification includes clean platform code scanning and successful Tier 3 and code-scanning checks for the pinned Zammad add-on or a qualified descendant on add-on `main`. DEV holds the last good deployment when no newer candidate qualifies. [Promotion implementation #1280](https://github.com/WasalX/wasalx-platform/issues/1280)
 
 The non-production deploy gate checks build provenance for the admitted digests and verifies pending migrations against the [reviewed ledger](scripts/release/migration-reviewed.json). It refuses a missing entry, a digest mismatch, or a destructive migration. DEV uses synthetic data, so the gate requires no backup. Record the cause and expected fix time within an hour if a deploy is held.
 
