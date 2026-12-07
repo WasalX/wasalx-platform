@@ -286,9 +286,9 @@ export async function captureTenantDesign(
         for (const shortfall of shortfalls) expect(shortfall).toBeLessThanOrEqual(1);
       }
       if (view === "groups") {
-        // The search shortcut hint names a key every platform accepts, not the Mac-only Command key.
+        // The list filter shortcut hint shows "/" while Ctrl+K opens the global Quick-Jump palette.
         const hint = page.locator(".search kbd");
-        await expect(hint).toHaveText("Ctrl K");
+        await expect(hint).toHaveText("/");
         await expectInterfaceFont(locale, { hint });
         // The input can shrink, so it never pushes the hint out of the search box.
         await expect(page.locator(".search input")).toHaveCSS("min-width", "0px");

@@ -14,6 +14,7 @@ export const englishCommonMessages = {
   "common.actions.refresh": "Refresh",
   "common.actions.remove": "Remove",
   "common.shortcut.search": "Ctrl K",
+  "common.shortcut.filter": "/",
   "common.actions.signIn": "Sign in",
   "common.actions.goHome": "Go to home page",
   "common.actions.save": "Save",

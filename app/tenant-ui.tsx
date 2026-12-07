@@ -6,6 +6,7 @@ import { useI18n, useRelativeClock } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { formatDateTime, formatDuration, formatPastRelativeTime, formatRelativeTime } from "../lib/i18n/format.ts";
 import { localizedUiError } from "../lib/ui-error.ts";
+import { hasOpenModalDialog, isEditableShortcutTarget } from "./quick-jump-commands.ts";
 
 export type RecordRow = Record<string, unknown>;
 export type ConnectionDetailRow = RecordRow & {
@@ -271,10 +272,20 @@ export function Toolbar({
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase("en") === "k") {
-        event.preventDefault();
-        searchRef.current?.focus();
+      if (
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.key !== "/"
+      ) {
+        return;
       }
+      if (isEditableShortcutTarget(event.target) || hasOpenModalDialog(document)) {
+        return;
+      }
+      event.preventDefault();
+      searchRef.current?.focus();
     };
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
@@ -290,8 +301,8 @@ export function Toolbar({
           onChange={(e) => setQuery(e.target.value)}
           placeholder={placeholder}
         />
-        {/* The handler above accepts Ctrl+K on every platform, so one hint is true everywhere. */}
-        <kbd aria-hidden="true">{t("common.shortcut.search")}</kbd>
+        {/* Slash focuses the active list filter while Ctrl+K opens the global Quick-Jump palette. */}
+        <kbd aria-hidden="true">{t("common.shortcut.filter")}</kbd>
       </label>
       {children}
     </div>
