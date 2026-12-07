@@ -42,6 +42,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
   const [assignments, setAssignments] = useState<Record<string, { owner?: string; state?: string; team?: string }>>({});
   const [loading, setLoading] = useState(true);
   const [opening, setOpening] = useState(false);
+  const [settledDetailId, setSettledDetailId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -166,7 +167,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     const loadFocus = document.activeElement;
     const timer = window.setTimeout(() => {
       setDetail(null); setArticles([]);
-      if (!selectedId) { setOpening(false); return; }
+      if (!selectedId) { setSettledDetailId(null); setOpening(false); return; }
       pendingHeadingFocus.current = { ticketId: selectedId, from: loadFocus };
       setOpening(true);
       void loadDetail(selectedId, controller.signal).catch(() => {
@@ -174,7 +175,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
           pendingHeadingFocus.current = null;
           setError(t("inbox.failed"));
         }
-      }).finally(() => { if (!controller.signal.aborted) setOpening(false); });
+      }).finally(() => { if (!controller.signal.aborted) { setSettledDetailId(selectedId); setOpening(false); } });
     }, 0);
     return () => {
       controller.abort(); window.clearTimeout(timer); fence.invalidate();
@@ -475,6 +476,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     <button type="button" className="wx-button wx-button-secondary" disabled={createBusy || !canWrite || denied} onClick={() => void reconcileCreate("CANCEL_IF_UNADMITTED")}>{t("ticketExtras.cancelUnstarted")}</button>
   </div>;
   const inlineListError = Boolean(error && !unknown && !rows.length && !selectedNumber);
+  const conversationLoading = opening || (loading && Boolean(selectedNumber)) || Boolean(active && selectedId && !detail && settledDetailId !== selectedId);
   const newTicketAccessNote = denied ? t("tenant.inbox.newTicketAccessRequired") : undefined;
   return <section className={styles.workspace} data-unsaved={dirty || Boolean(unknown) || Boolean(pendingCreate) || undefined} aria-label={t("inbox.title")}>
     {(error || unknown) && !inlineListError ? <div className={styles.feedback} role="alert"><p>{error || t("inbox.unknown")}</p>{unknown ?
@@ -500,22 +502,22 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
             <button className={styles.ticket} aria-current={row.number === selectedNumber ? "true" : undefined}
               onClick={() => { setInternal(false); selectTicket(row.number); }}>
               <span className={styles.ticketTop}><b><bdi>{row.customer || t("inbox.customer")}</bdi></b><small><bdi>#{row.number}</bdi></small></span>
-              <strong dir="auto">{row.title}</strong>
+              <strong><bdi dir="auto">{row.title}</bdi></strong>
               <span className={styles.ticketMeta}><span>{t(`inbox.channel.${row.channel}`)}</span><span>{t(row.closed ? "inbox.closed" : "inbox.open")}</span></span>
-              <small dir="auto">{row.team} · {row.owner || t("inbox.unassigned")}</small>
+              <small><bdi dir="auto">{row.team}</bdi> · <bdi dir="auto">{row.owner || t("inbox.unassigned")}</bdi></small>
             </button>
           </li>)}</ul> : <div className={styles.empty}><h2>{t("inbox.empty")}</h2><p>{t("inbox.emptyBody")}</p></div>}
         {cursor ? <button className="wx-button wx-button-secondary" disabled={busy} onClick={() => {
           setBusy(true); void loadList(undefined, cursor).catch(() => setError(t("inbox.failed"))).finally(() => setBusy(false));
         }}>{t("inbox.more")}</button> : null}
       </aside>
-      <div className={styles.conversation} aria-busy={opening}>
+      <div className={styles.conversation} aria-busy={conversationLoading}>
         <button className={`wx-button wx-button-secondary ${styles.back}`} onClick={() => {
           selectTicket(null); window.requestAnimationFrame(() => listHeading.current?.focus());
         }}>{t("inbox.back")}</button>
-        {opening ? <p className={styles.empty}>{t("inbox.loading")}</p> : detail ? <>
+        {conversationLoading ? <p className={styles.empty}>{t("inbox.loading")}</p> : detail ? <>
           <header className={styles.header}>
-            <div><h2 ref={heading} tabIndex={-1} dir="auto">{detail.title}</h2><p><bdi>#{detail.number}</bdi> · {t(`inbox.channel.${detail.channel}`)} · <bdi dir="auto">{detail.customer}</bdi></p></div>
+            <div><h2 ref={heading} tabIndex={-1}><bdi dir="auto">{detail.title}</bdi></h2><p><bdi>#{detail.number}</bdi> · {t(`inbox.channel.${detail.channel}`)} · <bdi dir="auto">{detail.customer}</bdi></p></div>
             <span className="badge">{t(detail.closed ? "inbox.closed" : "inbox.open")}</span>
           </header>
           {detail.recipient_delivery && detail.recipient_delivery.state !== "CLEAR" ? <p className={styles.recipientNotice} data-recipient-delivery={detail.recipient_delivery.state}>

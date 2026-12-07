@@ -153,7 +153,7 @@ export const arabicCaseMessages = {
   "groups.send": "إرسال إلى المجموعة",
   "groups.saving": "جارٍ الحفظ…",
   "groups.accepted": "تم الحفظ. تستمر عملية التسليم في الخلفية.",
-  "groups.ticketSaved": "تم حفظ التذكرة #{number}.",
+  "groups.ticketSaved": "تم حفظ التذكرة \u2066#{number}\u2069.",
   "groups.unknown": "لم تتأكد النتيجة بعد. تحقق من الإرسال قبل إجراء تغيير آخر في هذه المجموعة.",
   "groups.checkSubmission": "التحقق من الإرسال",
   "groups.pending": "لا يزال التحقق من الإرسال جاريًا. لم تُرسل رسالة جديدة.",
