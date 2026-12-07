@@ -35,6 +35,7 @@ import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } from "./slice-three-access.fixture";
+import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import {
   consumeExpectedTeamActionError,
@@ -479,6 +480,9 @@ registerSliceOneInboxJourneys("ar", role, open, (page, path, status) => expected
 registerSliceThreeAccessJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
 registerSliceOneAdminAndAccessJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
 registerSliceThreeTabletJourneys("ar", role, open);
+registerSliceThreeUiRegressions("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);
 
 registerSliceFourTabletJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
