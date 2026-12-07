@@ -226,7 +226,7 @@ The byte-line scan exempts PNGs directly in the Linux visual baseline directory 
 
 | Environment | Use and data |
 | --- | --- |
-| `dev` | Every green `main` build, unattended, no backup. Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
+| `dev` | Unattended promotion of the [Tier 3 last known good revision on `main`](#cicd-tiers). The deploy gate requires no backup. Shared test environment. Use only synthetic data and keep it scoped to test tenants. |
 | `stg` | Configured for synthetic data only. Not in service. |
 | `prod` | Reserved for live workloads with authorized tenant data. Not in service yet. |
 
@@ -270,7 +270,7 @@ A passing deploy needs no backup, restore proof, full review list, or production
 
 - The custody process gives dev a short-lived Actions read credential and passes unacknowledged receipt files to the App relay in observation order. The relay opens a private Bug for failed attempts and dispatches the [recording workflow](.github/workflows/deploy.yml) to create the GitHub `dev` deployment with the exact commit, verified digests, and terminal status.
 - The owner is the `prod` environment's required reviewer and approves each production deployment there. Only that approval gives GO to release a deployment to production.
-- The [dev deployment agent](scripts/dev-install/README.md#unattended-dev-deploys) checks for the newest green main publication and deploys it through the local installer. It records the exact commit, image digests, and terminal outcome for each attempt.
+- The [dev deployment agent](scripts/dev-install/README.md#unattended-dev-deploys) deploys a newer [Tier 3 last known good revision on `main`](#cicd-tiers) through the local installer when one qualifies. It records the exact commit, image digests, and terminal outcome for each attempt.
 - Before changing production state, verify the backup is restorable and retain the previous installed state. Run health checks after replacement and record health and recovery evidence for production.
 
 ### Rollback
