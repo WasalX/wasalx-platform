@@ -82,15 +82,15 @@ require_main_ancestor() {
   [[ "$status" == ahead || "$status" == identical ]] || { echo '::error::Commit is outside main'; return 1; }
 }
 
-read_paginated_github_api() (
-  local endpoint=$1 diagnostics response attempt status
+read_github_api() (
+  local diagnostics response attempt status
   local http_error='^gh: (.* \()?HTTP'
   local network_error='deadline exceeded|timed out|connection (reset|refused|aborted|closed)|no such host|network (error|is unreachable)|temporary failure|: EOF$|unexpected EOF|broken pipe|server misbehaving|GOAWAY|TLS handshake'
   diagnostics=$(mktemp) || return
   trap 'rm -f -- "$diagnostics"' EXIT
 
   for attempt in 1 2 3; do
-    if response=$(timeout --kill-after=1s 20s gh api --paginate --slurp "$endpoint" 2>"$diagnostics"); then
+    if response=$(timeout --kill-after=1s 20s gh api "$@" 2>"$diagnostics"); then
       printf '%s\n' "$response"
       return
     else
@@ -106,6 +106,10 @@ read_paginated_github_api() (
   done
   return 1
 )
+
+read_paginated_github_api() {
+  read_github_api --paginate --slurp "$1"
+}
 
 require_clean_code_scanning() {
   local endpoint="repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=open&per_page=100"
@@ -159,8 +163,83 @@ tier3_records() {
   }
 }
 
+tier3_gates_passed() {
+  local endpoint=$1 run=$2 attempt=$3 commit=$4 jobs
+  [[ "$run" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || return 1
+  jobs=$(tier3_records "$endpoint/runs/$run/attempts/$attempt/jobs?per_page=100" jobs) || return
+  jq -er --arg commit "$commit" '
+    map(select(.name | IN("ci-gate", "code-scanning-gate")))
+    | ((map(.name) | sort) == ["ci-gate", "code-scanning-gate"]
+      and all(.[]; .head_sha == $commit and .status == "completed" and .conclusion == "success"))
+    | tostring
+  ' <<<"$jobs"
+}
+
+require_addon_tier3_lkgr() {
+  local pin_path=${1-zammad-addon.json} pin addon_repo pinned_commit endpoint event records candidates
+  local run attempt qualified_sha comparison status passed
+  local -a event_records=()
+
+  pin=$(jq -ers '
+    select(length == 1) | .[0]
+    | select((.repository | strings | test("\\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\z"))
+      and (.commit | strings | test("\\A[0-9a-f]{40}\\z")))
+    | [.repository, .commit] | @tsv
+  ' -- "$pin_path" 2>/dev/null) || {
+    echo '::error::Invalid Zammad add-on pin. Expected a repository and a full commit SHA.' >&2
+    return 1
+  }
+  IFS=$'\t' read -r addon_repo pinned_commit <<<"$pin" || return
+  if [[ ${GITHUB_REPOSITORY:-} == WasalX/wasalx-platform && $addon_repo != WasalX/wasalx-zammad-addon ]]; then
+    echo '::error::Invalid Zammad add-on pin. Expected WasalX/wasalx-zammad-addon.' >&2
+    return 1
+  fi
+
+  endpoint="repos/$addon_repo/actions"
+  for event in schedule workflow_dispatch; do
+    records=$(tier3_records "$endpoint/workflows/ci.yml/runs?branch=main&event=$event&status=success&per_page=100" workflow_runs) || return
+    records=$(jq -ec --arg repo "$addon_repo" --arg event "$event" '
+      def positive_integer: type == "number" and . > 0 and . == floor;
+      map(select(.head_branch == "main" and .head_repository.full_name == $repo
+        and .path == ".github/workflows/ci.yml" and .event == $event
+        and .status == "completed" and .conclusion == "success"))
+      | if all(.[]; (.id | positive_integer) and (.run_attempt | positive_integer)
+          and (.head_sha | type == "string" and test("\\A[0-9a-f]{40}\\z")))
+        then . else error("Invalid add-on CI run, attempt or commit") end
+    ' <<<"$records") || return
+    event_records+=("$records")
+  done
+  candidates=$(printf '%s\n' "${event_records[@]}" | jq -ers '
+    add | sort_by(.id) | reverse | .[:10]
+    | map([.id, .run_attempt, .head_sha] | @tsv) | join("\n")
+  ') || return
+
+  if [[ -n "$candidates" ]]; then
+    while IFS=$'\t' read -r run attempt qualified_sha; do
+      comparison=$(read_github_api "repos/$addon_repo/compare/$pinned_commit...$qualified_sha?per_page=1") || {
+        echo "::error::Could not compare $pinned_commit with $qualified_sha in $addon_repo" >&2
+        return 1
+      }
+      status=$(jq -ers 'select(length == 1) | .[0].status | select(IN("identical", "ahead", "behind", "diverged"))' <<<"$comparison") || {
+        echo "::error::Invalid commit comparison for $pinned_commit and $qualified_sha in $addon_repo" >&2
+        return 1
+      }
+      [[ "$status" == identical || "$status" == ahead ]] || continue
+
+      passed=$(tier3_gates_passed "$endpoint" "$run" "$attempt" "$qualified_sha") || return
+      if [[ "$passed" == true ]]; then
+        printf 'Tier 3 CI and code-scanning passed for %s pin %s at %s in run %s (attempt %s).\n' \
+          "$addon_repo" "$pinned_commit" "$qualified_sha" "$run" "$attempt"
+        return 0
+      fi
+    done <<<"$candidates"
+  fi
+  echo "::error::No successful Tier 3 CI and code-scanning gate covering pinned add-on commit $pinned_commit in $addon_repo" >&2
+  return 1
+}
+
 require_tier3_lkgr() {
-  local commit=$1 event records candidates run attempt jobs passed
+  local commit=$1 event records candidates run attempt passed
   local endpoint="repos/$GITHUB_REPOSITORY/actions"
   require_main_ancestor "$commit" || return
   for event in schedule workflow_dispatch; do
@@ -177,17 +256,11 @@ require_tier3_lkgr() {
     ' <<<"$records") || return
     [[ -n "$candidates" ]] || continue
     while IFS=$'\t' read -r run attempt; do
-      [[ "$run" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || return 1
-      jobs=$(tier3_records "$endpoint/runs/$run/attempts/$attempt/jobs?per_page=100" jobs) || return
-      passed=$(jq -er --arg commit "$commit" '
-        map(select(.name | IN("ci-gate", "code-scanning-gate")))
-        | ((map(.name) | sort) == ["ci-gate", "code-scanning-gate"]
-          and all(.[]; .head_sha == $commit and .status == "completed" and .conclusion == "success"))
-        | tostring
-      ' <<<"$jobs") || return
+      passed=$(tier3_gates_passed "$endpoint" "$run" "$attempt" "$commit") || return
       if [[ "$passed" == true ]]; then
         printf 'Tier 3 CI passed for %s in run %s (attempt %s).\n' "$commit" "$run" "$attempt"
-        require_clean_code_scanning
+        require_clean_code_scanning || return
+        require_addon_tier3_lkgr
         return "$?"
       fi
     done <<<"$candidates"
