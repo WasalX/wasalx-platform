@@ -2471,6 +2471,49 @@ test("test lint rejects fixed sleeps and accepts controlled clocks and failure d
   }
 });
 
+test("test lint rejects glob strings in Playwright URL assertions", async () => {
+  const { ESLint } = await import("eslint");
+  const eslint = new ESLint({ cwd: repository });
+  const filePath = "tests/playwright-url-fixture.ts";
+  const preamble = 'import { test } from "@playwright/test";\n';
+  for (const [expression, rejects] of [
+    ['test.expect(page).toHaveURL("**/app")', true],
+    ['test.expect(page).not["toHaveURL"]("/app/*")', true],
+    ['test.expect(page).toHaveURL(`**/app`)', true],
+    ['test.expect(page).toHaveURL("/app")', false],
+    ['test.expect(page).toHaveURL(/.*app$/u)', false],
+    ['page.waitForURL("**/app")', false],
+  ]) {
+    const source = preamble + `test("navigation", async ({ page }) => { await ${expression}; });`;
+    const [{ messages }] = await eslint.lintText(source, { filePath });
+    assert.deepEqual(messages.map(({ ruleId, severity }) => [ruleId, severity]),
+      rejects ? [["no-restricted-syntax", 2]] : [], expression);
+    if (rejects) assert.match(messages[0].message, /waitForURL/u, expression);
+  }
+});
+
+test("test lint rejects HTML injection APIs in Playwright page evaluation", async () => {
+  const { ESLint } = await import("eslint");
+  const eslint = new ESLint({ cwd: repository });
+  const filePath = "tests/playwright-dom-fixture.ts";
+  const preamble = 'import { test } from "@playwright/test";\n';
+  for (const [expression, rejects] of [
+    ['page.evaluate(() => { document.body.innerHTML = "<div>Test</div>"; })', true],
+    ['page.evaluate(function () { document.body["outerHTML"] = "<body>Test</body>"; })', true],
+    ['mobilePage["evaluate"](() => document.body.insertAdjacentHTML("beforeend", "<div>Test</div>"))', true],
+    ['page.evaluate(() => document.body.appendChild(document.createElement("div")))', false],
+    ['page.evaluate(() => document.body.textContent)', false],
+    ['page.locator("body").evaluate(element => element.outerHTML)', false],
+  ]) {
+    const pageBinding = expression.startsWith("mobilePage") ? "page: mobilePage" : "page";
+    const source = preamble + `test("DOM fixture", async ({ ${pageBinding} }) => { await ${expression}; });`;
+    const [{ messages }] = await eslint.lintText(source, { filePath });
+    assert.deepEqual(messages.map(({ ruleId, severity }) => [ruleId, severity]),
+      rejects ? [["no-restricted-syntax", 2]] : [], expression);
+    if (rejects) assert.match(messages[0].message, /appendChild/u, expression);
+  }
+});
+
 test("a thrown readiness probe fails without being retried", { timeout: 2_000 }, async () => {
   const failure = new Error("service exited early");
   let probes = 0;

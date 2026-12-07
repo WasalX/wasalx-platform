@@ -79,6 +79,17 @@ const eslintConfig = defineConfig([
           selector: "CallExpression[callee.object.name='timers'][callee.property.name='setTimeout'], CallExpression[callee.object.callee.name='require'][callee.object.arguments.0.value=/^(node:)?timers\\/promises$/][callee.property.name='setTimeout']",
           message: "Wait for a condition or advance the test clock.",
         },
+        {
+          selector: "CallExpression:matches([callee.name='toHaveURL'], [callee.computed=false][callee.property.name='toHaveURL'], [callee.property.value='toHaveURL'])"
+            + ":matches([arguments.0.type='Literal'][arguments.0.value=/[*]/], [arguments.0.type='TemplateLiteral'][arguments.0.expressions.length=0][arguments.0.quasis.0.value.cooked=/[*]/])",
+          message: "String arguments to toHaveURL match literally. Use a regular expression or page.waitForURL(glob).",
+        },
+        {
+          selector: "CallExpression[callee.object.name=/(^page$|Page$)/]:matches([callee.computed=false][callee.property.name='evaluate'], [callee.property.value='evaluate'])"
+            + " > :matches(ArrowFunctionExpression, FunctionExpression).arguments:first-child"
+            + " MemberExpression:matches([computed=false][property.name=/^(innerHTML|outerHTML|insertAdjacentHTML)$/], [computed=true][property.value=/^(innerHTML|outerHTML|insertAdjacentHTML)$/])",
+          message: "Use appendChild or other safe DOM APIs inside page.evaluate().",
+        },
       ],
     },
   },
