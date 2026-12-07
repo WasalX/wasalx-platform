@@ -127,19 +127,57 @@ const connectionNotReadyReasonKey = (row: RecordRow) =>
 const NAV = [
   ["overview", "tenant.navigation.overview", "group"],
   ["inbox", "inbox.title", "chat"],
-  ["connections", "tenant.navigation.connections", "link"],
-  ["groups", "tenant.navigation.groups", "groups"],
-  ["rules", "tenant.navigation.rules", "filter"],
-  ["automation", "tenant.navigation.automation", "bot"],
-  ["plugins", "tenant.navigation.plugins", "plugin"],
-  ["routing", "tenant.navigation.routing", "route"],
   ["cases", "tenant.navigation.cases", "ticket"],
   ["deliveries", "tenant.navigation.deliveries", "send"],
+  ["connections", "tenant.navigation.connections", "link"],
+  ["groups", "tenant.navigation.groups", "groups"],
+  ["routing", "tenant.navigation.routing", "route"],
+  ["automation", "tenant.navigation.automation", "bot"],
+  ["rules", "tenant.navigation.rules", "filter"],
+  ["plugins", "tenant.navigation.plugins", "plugin"],
   ["team", "tenant.navigation.team", "person"],
   ["support", "tenant.navigation.support", "support"],
   ["audit", "tenant.navigation.audit", "clock"],
   ["settings", "tenant.navigation.settings", "settings"],
 ] as const;
+
+type NavItem = (typeof NAV)[number];
+type NavId = NavItem[0];
+
+const NAV_SECTIONS: readonly {
+  id: "operate" | "channels" | "workspace";
+  labelKey:
+    | "tenant.navigation.sections.operate"
+    | "tenant.navigation.sections.channels"
+    | "tenant.navigation.sections.workspace";
+  items: readonly NavId[];
+}[] = [
+  {
+    id: "operate",
+    labelKey: "tenant.navigation.sections.operate",
+    items: ["overview", "inbox", "cases", "deliveries"],
+  },
+  {
+    id: "channels",
+    labelKey: "tenant.navigation.sections.channels",
+    items: ["connections", "groups", "routing", "automation", "rules", "plugins"],
+  },
+  {
+    id: "workspace",
+    labelKey: "tenant.navigation.sections.workspace",
+    items: ["team", "support", "audit", "settings"],
+  },
+];
+
+function groupVisibleNavigation(items: readonly NavItem[]) {
+  const byId = new Map<NavId, NavItem>(items.map((item) => [item[0], item]));
+  return NAV_SECTIONS.map((section) => ({
+    ...section,
+    items: section.items
+      .map((id) => byId.get(id))
+      .filter((item): item is NavItem => item !== undefined),
+  })).filter((section) => section.items.length > 0);
+}
 
 const SESSION_EXPIRED_EVENT = "wasalx:session-expired";
 const SIDEBAR_PIN_KEY = "wasalx.sidebar.pinned";
@@ -419,6 +457,7 @@ function TenantWasalXApp({
     (id !== "cases" || canReadCases) &&
     (id !== "inbox" || !isPrivateDemo && can(role, "ticket:read"))
   );
+  const visibleNavigationSections = groupVisibleNavigation(visibleNavigation);
   const [liveData, setLiveData] = useState(initialData);
   const [dashboardFreshness, setDashboardFreshness] = useState<"confirmed" | "stale">("confirmed");
   const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView : "overview");
@@ -988,7 +1027,7 @@ function TenantWasalXApp({
       },
     }));
   }, []);
-  const showToast = useCallback((notice: ToastNotice) => {
+  const showToast = (notice: ToastNotice) => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     setToast(notice);
     if (notice.tone === "success") {
@@ -997,7 +1036,7 @@ function TenantWasalXApp({
         toastTimer.current = null;
       }, 3500);
     }
-  }, []);
+  };
   useEffect(() => () => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
   }, []);
@@ -1160,27 +1199,44 @@ function TenantWasalXApp({
             <span>{t(mobileNavigationOpen ? "tenant.sidebar.closeNavigation" : "tenant.sidebar.openNavigation")}</span>
           </button>
           <nav id="primary-navigation" aria-label={t("tenant.navigation.primary")}>
-          {visibleNavigation.map(([id, key, icon]) => (
-              <a
-                key={id}
-                href={id === "overview" ? "/app" : `/app?view=${encodeURIComponent(id)}`}
-                onClick={(event) => {
-                  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                  event.preventDefault();
-                  navigate(id);
-                }}
-                className={view === id ? "active" : ""}
-                aria-current={view === id ? "page" : undefined}
-                aria-label={t(key)}
-                title={t(key)}
-              >
-                <span className="nav-icon"><MarketingIcon name={icon} /></span>
-                <span className="nav-label">{t(key)}</span>
-                {id === "connections" && connectionActionCount ? (
-                  <em>{formatNumber(connectionActionCount, locale)}</em>
-                ) : null}
-              </a>
-            ))}
+            {visibleNavigationSections.map((section) => {
+              const headingId = `primary-navigation-section-${section.id}`;
+              return (
+                <div
+                  key={section.id}
+                  className="sidebar-group"
+                  role="group"
+                  aria-labelledby={headingId}
+                >
+                  <span id={headingId} className="sidebar-group-heading">
+                    {t(section.labelKey)}
+                  </span>
+                  <div className="sidebar-group-items">
+                    {section.items.map(([id, key, icon]) => (
+                      <a
+                        key={id}
+                        href={id === "overview" ? "/app" : `/app?view=${encodeURIComponent(id)}`}
+                        onClick={(event) => {
+                          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                          event.preventDefault();
+                          navigate(id);
+                        }}
+                        className={view === id ? "active" : ""}
+                        aria-current={view === id ? "page" : undefined}
+                        aria-label={t(key)}
+                        title={t(key)}
+                      >
+                        <span className="nav-icon"><MarketingIcon name={icon} /></span>
+                        <span className="nav-label">{t(key)}</span>
+                        {id === "connections" && connectionActionCount ? (
+                          <em>{formatNumber(connectionActionCount, locale)}</em>
+                        ) : null}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
           </nav>
           <div className="sidebar-bottom">
           <div className="system-health">

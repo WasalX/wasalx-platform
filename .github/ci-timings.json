@@ -340,6 +340,274 @@
     }
   },
   "delivery_metrics": {
+    "tier1_pull_requests": {
+      "measured_at": "2026-12-07",
+      "workflow": ".github/workflows/ci.yml",
+      "runs": 30,
+      "first_run": 47725272714,
+      "last_run": 47760339526,
+      "window_start": "2026-12-07T00:52:31Z",
+      "window_end": "2026-12-07T05:59:45Z",
+      "snapshot_at": "2026-12-07T06:19:21Z",
+      "cutover_at": "2026-12-06T23:45:00Z",
+      "last_gate_completed_at": "2026-12-07T06:05:37Z",
+      "p95_basis": "Nearest-rank p50 and p95 of completed first-attempt pull_request runs created after the cutover. Feedback includes successful and failed workflows. Job-limit evidence uses successful jobs in those workflows, with the highest matrix leg p95.",
+      "conclusions": {
+        "success": 23,
+        "failure": 7
+      },
+      "ci_gate_feedback": {
+        "basis": "Run creation to ci-gate completion",
+        "pull_requests": {
+          "completed_gates": 30,
+          "p50_seconds": 272,
+          "p95_seconds": 617,
+          "max_seconds": 626,
+          "p50_minutes": 4.5333,
+          "p95_minutes": 10.2833,
+          "max_minutes": 10.4333
+        },
+        "success_only": {
+          "completed_gates": 23,
+          "p50_seconds": 272,
+          "p95_seconds": 617,
+          "max_seconds": 626,
+          "p50_minutes": 4.5333,
+          "p95_minutes": 10.2833,
+          "max_minutes": 10.4333
+        },
+        "docs_only": {
+          "completed_gates": 2,
+          "p50_seconds": 240,
+          "p95_seconds": 314,
+          "max_seconds": 314,
+          "p50_minutes": 4.0,
+          "p95_minutes": 5.2333,
+          "max_minutes": 5.2333
+        },
+        "source_workflow_or_test": {
+          "completed_gates": 28,
+          "p50_seconds": 272,
+          "p95_seconds": 617,
+          "max_seconds": 626,
+          "p50_minutes": 4.5333,
+          "p95_minutes": 10.2833,
+          "max_minutes": 10.4333
+        }
+      },
+      "workflow_feedback": {
+        "basis": "Run updated_at minus created_at, including advisory jobs",
+        "pull_requests": {
+          "runs": 30,
+          "p50_seconds": 385,
+          "p95_seconds": 902,
+          "max_seconds": 904,
+          "p50_minutes": 6.4167,
+          "p95_minutes": 15.0333,
+          "max_minutes": 15.0667
+        },
+        "success_only": {
+          "runs": 23,
+          "p50_seconds": 368,
+          "p95_seconds": 726,
+          "max_seconds": 902,
+          "p50_minutes": 6.1333,
+          "p95_minutes": 12.1,
+          "max_minutes": 15.0333
+        },
+        "docs_only": {
+          "runs": 2,
+          "p50_seconds": 308,
+          "p95_seconds": 315,
+          "max_seconds": 315,
+          "p50_minutes": 5.1333,
+          "p95_minutes": 5.25,
+          "max_minutes": 5.25
+        },
+        "source_workflow_or_test": {
+          "runs": 28,
+          "p50_seconds": 391,
+          "p95_seconds": 902,
+          "max_seconds": 904,
+          "p50_minutes": 6.5167,
+          "p95_minutes": 15.0333,
+          "max_minutes": 15.0667
+        }
+      },
+      "job_pickup": {
+        "basis": "Required job started_at minus created_at, including job queueing",
+        "all_completed": {
+          "jobs": 318,
+          "p50_seconds": 2,
+          "p95_seconds": 103,
+          "max_seconds": 237
+        },
+        "success": {
+          "jobs": 244,
+          "p50_seconds": 2,
+          "p95_seconds": 110,
+          "max_seconds": 237
+        }
+      },
+      "job_setup": {
+        "basis": "Required job start to its first executed lint, test, or validation step",
+        "all_completed": {
+          "jobs": 318,
+          "p50_seconds": 6,
+          "p95_seconds": 44,
+          "max_seconds": 54
+        },
+        "success": {
+          "jobs": 244,
+          "p50_seconds": 6,
+          "p95_seconds": 44,
+          "max_seconds": 47
+        }
+      },
+      "job_running": {
+        "basis": "Required job completion minus start of the first executed lint, test, or validation step",
+        "all_completed": {
+          "jobs": 318,
+          "p50_seconds": 9,
+          "p95_seconds": 153,
+          "max_seconds": 183
+        },
+        "success": {
+          "jobs": 244,
+          "p50_seconds": 9,
+          "p95_seconds": 154,
+          "max_seconds": 183
+        }
+      },
+      "jobs": {
+        "changes": {
+          "runs": 30,
+          "p95_minutes": 0.45,
+          "p95_seconds": 27,
+          "max_success": {
+            "run": 47760339526,
+            "job": 146433110886,
+            "seconds": 29
+          }
+        },
+        "workflow-lint": {
+          "runs": 30,
+          "p95_minutes": 0.2667,
+          "p95_seconds": 16,
+          "max_success": {
+            "run": 47739031944,
+            "job": 146365710853,
+            "seconds": 17
+          }
+        },
+        "privacy": {
+          "runs": 30,
+          "p95_minutes": 0.15,
+          "p95_seconds": 9,
+          "max_success": {
+            "run": 47742012450,
+            "job": 146375114096,
+            "seconds": 10
+          }
+        },
+        "dependency-review": {
+          "runs": 30,
+          "p95_minutes": 0.1,
+          "p95_seconds": 6,
+          "max_success": {
+            "run": 47728923939,
+            "job": 146333696230,
+            "seconds": 6
+          }
+        },
+        "infra-validate": {
+          "runs": 18,
+          "p95_minutes": 0.6333,
+          "p95_seconds": 38,
+          "max_success": {
+            "run": 47736980953,
+            "job": 146359333410,
+            "seconds": 38
+          }
+        },
+        "ci-gate": {
+          "runs": 23,
+          "p95_minutes": 0.1667,
+          "p95_seconds": 10,
+          "max_success": {
+            "run": 47754244340,
+            "job": 146417659000,
+            "seconds": 24
+          }
+        },
+        "typescript-comparison": {
+          "runs": 25,
+          "p95_minutes": 6.0333,
+          "p95_seconds": 362,
+          "max_success": {
+            "run": 47740000728,
+            "job": 146368836369,
+            "seconds": 380
+          }
+        },
+        "checks": {
+          "runs": 30,
+          "p95_minutes": 3.1833,
+          "legs": {
+            "Lint": {
+              "runs": 27,
+              "p95_minutes": 1.2,
+              "p95_seconds": 72,
+              "max_success": {
+                "run": 47740993832,
+                "job": 146371979968,
+                "seconds": 74
+              }
+            },
+            "Unit 1/2": {
+              "runs": 29,
+              "p95_minutes": 3.1833,
+              "p95_seconds": 191,
+              "max_success": {
+                "run": 47742893999,
+                "job": 146378021624,
+                "seconds": 193
+              }
+            },
+            "Typecheck": {
+              "runs": 30,
+              "p95_minutes": 1.2167,
+              "p95_seconds": 73,
+              "max_success": {
+                "run": 47740993832,
+                "job": 146372466498,
+                "seconds": 73
+              }
+            },
+            "Unit 2/2": {
+              "runs": 26,
+              "p95_minutes": 2.1333,
+              "p95_seconds": 128,
+              "max_success": {
+                "run": 47747215381,
+                "job": 146392510650,
+                "seconds": 129
+              }
+            },
+            "Collection": {
+              "runs": 30,
+              "p95_minutes": 0.8667,
+              "p95_seconds": 52,
+              "max_success": {
+                "run": 47738076250,
+                "job": 146363873664,
+                "seconds": 53
+              }
+            }
+          }
+        }
+      }
+    },
     "chromium_cache_restores": {
       "restores_skipping_install": 270,
       "p95_seconds": 4,
