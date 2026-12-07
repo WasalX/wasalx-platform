@@ -3987,6 +3987,8 @@ test("main publication requires a successful queue or merged PR gate bound to th
   const wrongPrRun = { ...prRun, referenced_workflows: [{ ...prWorkflow, ref: "refs/pull/2/merge" }] };
   const gate = { name: "ci-gate", status: "completed", conclusion: "success" };
   const mock = String.raw`
+unset SECONDS
+SECONDS=0
 timeout() {
   [[ "$1 $2 $3 $4" == '--kill-after=1s 20s gh api' ]] || return 98
   shift 2
@@ -3994,7 +3996,7 @@ timeout() {
 }
 sleep() {
   printf 'sleep %s\n' "$1" >> "$CALL_LOG"
-  SECONDS=$((SECONDS + FAKE_BACKOFF_SECONDS))
+  SECONDS=$((SECONDS + $1 + FAKE_BACKOFF_OVERRUN))
 }
 gh() {
   local endpoint response
@@ -4043,7 +4045,7 @@ gh() {
       GITHUB_SHA: sha, GITHUB_REPOSITORY: repository, GITHUB_REF: ref, GITHUB_EVENT_NAME: event, GITHUB_STEP_SUMMARY: summary,
       PR_HEAD: head, QUEUE_RUNS: runList(queueRuns, queueRunCount), QUEUE_JOBS: jobPages(queueJobs, queueJobCount),
       PR_PAGES: prs === null ? "" : JSON.stringify(prs), PR_RUNS: runList(prRuns, prRunCount), PR_JOBS: jobPages(prJobs, prJobCount),
-      CALL_LOG: callLog, TIMED: "", FAILURE_ENDPOINT: "", FAKE_BACKOFF_SECONDS: "0", ...failureEnv,
+      CALL_LOG: callLog, TIMED: "", FAILURE_ENDPOINT: "", FAKE_BACKOFF_OVERRUN: "0", ...failureEnv,
     });
     assert.ifError(result.error);
     return {
@@ -4116,6 +4118,8 @@ gh() {
   const transportError = 'Get "https://api.github.com/example": net/http: TLS handshake timeout';
   const queuePath = ["queue-runs", "queue-jobs"];
   const prPath = ["queue-runs", "associated-prs", "pr-runs", "pr-jobs"];
+  const retryBackoffs = [2, 4, 8, 16];
+  const queueRetryCalls = backoffs => ["queue-runs", ...backoffs.flatMap(delay => [`sleep ${delay}`, "queue-runs"])];
   for (const [endpoint, diagnostic, overrides, path, expected] of [
     ["queue-runs", serverError, queueWithPr, queuePath, queuePassed],
     ["queue-jobs", serverError, queueWithPr, queuePath, queuePassed],
@@ -4135,24 +4139,46 @@ gh() {
     });
   }
 
-  for (const [label, status, diagnostic, backoffs, body, fakeBackoffSeconds = "0"] of [
-    ["exhausted HTTP 502", "1", serverError, [2, 4]],
-    ["exhausted timeouts", "124", "", [2, 4]],
-    ["remaining job budget is too short", "124", "", [2], "", "80"],
+  await t.test("recovers on the fifth attempt after four HTTP 502 responses", async () => {
+    const result = await runAdmission(queueWithPr, {
+      FAILURE_ENDPOINT: "queue-runs", FAILURE_STATUS: "1", FAILURE_COUNT: "4", FAILURE_DIAGNOSTIC: serverError,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.writtenSummary, queuePassed);
+    assert.deepEqual(result.calls, [...queueRetryCalls(retryBackoffs), "queue-jobs"]);
+    assert.match(result.stderr, /GitHub API attempt 4\/5 failed \(HTTP 502\)/u);
+  });
+
+  await t.test("stops before a retry that cannot fit the delay, timeout and kill grace", async () => {
+    const result = await runAdmission(queueWithPr, {
+      FAILURE_ENDPOINT: "queue-runs", FAILURE_STATUS: "124", FAILURE_COUNT: "5",
+      FAILURE_DIAGNOSTIC: "", FAILURE_BODY: "", FAKE_BACKOFF_OVERRUN: "69",
+    });
+    assert.notEqual(result.status, 0);
+    assert.equal(result.writtenSummary, "");
+    // With 24 seconds left, the 4-second delay and 20-second timeout leave no kill grace.
+    assert.deepEqual(result.calls, queueRetryCalls([2]));
+    assert.match(result.stderr, /GitHub API read stopped before the admission deadline/u);
+  });
+
+  for (const [label, status, diagnostic, backoffs, body] of [
+    ["five consecutive HTTP 502 responses", "1", serverError, retryBackoffs],
+    ["exhausted timeouts", "124", "", retryBackoffs],
     ["HTTP 403 even with a transport diagnostic", "1", `gh: Forbidden (HTTP 403)\n${transportError}`, []],
     ["HTTP 404", "1", "gh: Not Found (HTTP 404)", []],
+    ["HTTP 302", "1", "gh: Found (HTTP 302)", []],
     ["unknown CLI error", "1", "gh: invalid option", []],
     ["invalid JSON", "0", "", [], "{invalid"],
     ["incomplete JSON evidence", "0", "", [], runList([], 1)],
   ]) {
     await t.test(`fails closed on ${label}`, async () => {
       const result = await runAdmission(queueWithPr, {
-        FAILURE_ENDPOINT: "queue-runs", FAILURE_STATUS: status, FAILURE_COUNT: "3",
-        FAILURE_DIAGNOSTIC: diagnostic, FAILURE_BODY: body ?? "", FAKE_BACKOFF_SECONDS: fakeBackoffSeconds,
+        FAILURE_ENDPOINT: "queue-runs", FAILURE_STATUS: status, FAILURE_COUNT: "5",
+        FAILURE_DIAGNOSTIC: diagnostic, FAILURE_BODY: body ?? "",
       });
       assert.notEqual(result.status, 0);
       assert.equal(result.writtenSummary, "");
-      assert.deepEqual(result.calls, ["queue-runs", ...backoffs.flatMap(delay => [`sleep ${delay}`, "queue-runs"])]);
+      assert.deepEqual(result.calls, queueRetryCalls(backoffs));
     });
   }
 });
