@@ -10,6 +10,11 @@ const subscribe = (notify: () => void) => {
 };
 
 export function useAgentTicketView() {
-  return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches, () => false)
-    ? "mobile" : "desktop";
+  return useSyncExternalStore(
+    subscribe,
+    () => window.matchMedia(query).matches,
+    () => false,
+  )
+    ? "mobile"
+    : "desktop";
 }

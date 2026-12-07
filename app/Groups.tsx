@@ -178,6 +178,7 @@ export function Groups({
   const apiPageAvailable=olderRows.length?olderPageAvailable:rows.length===200;
   const canLoadOlder=visibleGroupCount<filtered.length||(remoteFilter?filterPageAvailable:apiPageAvailable);
   const visibleIds = displayedRows.map((row) => String(row.id));
+  const showSelectColumn = canToggle && visibleIds.length > 0;
   const allVisibleSelected = Boolean(visibleIds.length) && visibleIds.every((id) => selected.has(id));
   const visibleSelectionLabel = t(allVisibleSelected ? "tenant.group.selection.clearVisible" : "tenant.group.selection.selectVisible");
   const selectedRows = filtered.filter((row) => selected.has(String(row.id)));
@@ -278,7 +279,7 @@ export function Groups({
           <table className="stacked-table group-table">
             <thead>
               <tr>
-                {canToggle ? <th className="select-column">
+                {showSelectColumn ? <th className="select-column">
                   <label>
                     <input type="checkbox" checked={allVisibleSelected} aria-label={visibleSelectionLabel} onChange={toggleVisible} />
                     <span className="group-selection-label" aria-hidden="true">{visibleSelectionLabel}</span>
@@ -296,7 +297,7 @@ export function Groups({
             <tbody>
               {displayedRows.map((row) => {const activationCodes=groupActivationCodes(row);return(
                 <tr key={String(row.id)}>
-                  {canToggle ? <td className="select-column"><label><input type="checkbox" checked={selected.has(String(row.id))} aria-label={t("tenant.group.selection.selectNamed", { name: String(row.name) })} onChange={() => toggleSelection(String(row.id))} /></label></td> : null}
+                  {showSelectColumn ? <td className="select-column"><label><input type="checkbox" checked={selected.has(String(row.id))} aria-label={t("tenant.group.selection.selectNamed", { name: String(row.name) })} onChange={() => toggleSelection(String(row.id))} /></label></td> : null}
                   <td>
                     <div className="cell-main">
                       <span className="group-logo">#</span>
@@ -342,10 +343,10 @@ export function Groups({
                   </td>
                 </tr>
               )})}
-              {filterLoading ? <tr><td colSpan={canToggle?8:7}><div className="empty-state" role="status">{t("common.status.loading")}</div></td></tr> : null}
+              {filterLoading ? <tr><td colSpan={showSelectColumn ? 8 : 7}><div className="empty-state" role="status">{t("common.status.loading")}</div></td></tr> : null}
               {!filterLoading&&!filtered.length&&!(remoteFilter&&filterError) ? (
                 <tr>
-                  <td colSpan={canToggle ? 8 : 7}>
+                  <td colSpan={showSelectColumn ? 8 : 7}>
                     <Empty
                       title={t(allRows.length ? "tenant.group.empty.noMatchTitle" : "tenant.group.empty.noneTitle")}
                       body={t(allRows.length ? "tenant.group.empty.noMatchBody" : "tenant.group.empty.noneBody")}

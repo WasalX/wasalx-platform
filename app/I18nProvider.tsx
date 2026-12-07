@@ -44,7 +44,11 @@ export function I18nProvider({
 }) {
   const [relativeClock, setRelativeClock] = useState(renderedAt);
   // null on the server and during hydration, so SSR HTML never carries the server's zone.
-  const timeZone = useSyncExternalStore(subscribeToTimeZone, browserTimeZone, unknownTimeZone);
+  const timeZone = useSyncExternalStore(
+    subscribeToTimeZone,
+    browserTimeZone,
+    unknownTimeZone,
+  );
   setDisplayTimeZone(timeZone);
 
   useEffect(() => {
@@ -80,6 +84,7 @@ export function useI18n() {
 
 export function useRelativeClock() {
   const value = useContext(RelativeClockContext);
-  if (value === null) throw new Error("useRelativeClock must be used inside I18nProvider");
+  if (value === null)
+    throw new Error("useRelativeClock must be used inside I18nProvider");
   return value;
 }
