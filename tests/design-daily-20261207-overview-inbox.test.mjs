@@ -468,9 +468,16 @@ test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)
     arCases("groups.ticketSaved", { number: "32003" }),
     "تم حفظ التذكرة \u2066#32003\u2069.",
   );
-  assert.match(
-    app,
-    /typeof delivery\.ticket_number === "string" && delivery\.ticket_number/u,
+  assert.equal(
+    arTenant("tenant.notifications.deliveryReview", {
+      reference: arTenant("tenant.deliveries.table.noCase"),
+    }),
+    "يحتاج التسليم \u2068لا توجد حالة دعم\u2069 إلى الانتباه",
+  );
+  assert.equal(
+    app.match(/t\("tenant\.notifications\.deliveryReview"/gu)?.length,
+    2,
+    "Overview Attention and NotificationCenter both use deliveryReview",
   );
 
   assert.equal(

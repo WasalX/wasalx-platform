@@ -289,7 +289,7 @@ function NotificationCenter({
     ...issueDeliveries(data)
       .map((delivery) => ({
         id: `delivery-${String(delivery.id)}`,
-        title: t("tenant.notifications.deliveryReview", { reference: typeof delivery.ticket_number === "string" && delivery.ticket_number ? delivery.ticket_number : t("tenant.deliveries.table.noCase") }),
+        title: t("tenant.notifications.deliveryReview", { reference: typeof delivery.ticket_number === "string" ? delivery.ticket_number : t("tenant.deliveries.table.noCase") }),
         body: t("tenant.notifications.deliveryReviewBody"),
         view: "deliveries",
         target: canReadReview && String(delivery.state) === "OUTCOME_UNKNOWN" && safeNavigationTarget(typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null, "review")
