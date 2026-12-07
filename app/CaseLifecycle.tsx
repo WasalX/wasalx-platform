@@ -7,7 +7,17 @@ import { useI18n, useRelativeClock } from "./I18nProvider";
 import { ModalDialog } from "./ModalDialog";
 import { WideTable } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import { normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 import styles from "./CaseLifecycle.module.css";
+
+const CASE_FILTER_VALUES = ["all", "open", "resolved", "detached"] as const;
+type CaseFilterValue = (typeof CASE_FILTER_VALUES)[number];
+const CASE_FILTER_TO_STATE: Record<CaseFilterValue, "ALL" | CaseRow["state"]> = {
+  all: "ALL",
+  open: "OPEN",
+  resolved: "RESOLVED",
+  detached: "DETACHED",
+};
 
 type CaseRow = {
   id: string;
@@ -62,6 +72,42 @@ export function CaseLifecycle({
     previousTargetTicket.current = normalizedTargetTicket;
     setQuery(normalizedTargetTicket);
   }, [normalizedTargetTicket]);
+
+  useEffect(() => {
+    let active = true;
+    const restoreUrlState = () => {
+      if (!active) return;
+      const search = readWindowSearch();
+      const params = new URLSearchParams(search);
+      const nextFilter = readUrlEnumParam(params, "filter", CASE_FILTER_VALUES, "all");
+      setState(CASE_FILTER_TO_STATE[nextFilter]);
+      const urlQuery = readUrlQueryParam(params, "q");
+      setQuery(urlQuery || normalizedTargetTicket);
+      const cleanup: Record<string, string | null> = {};
+      if (params.has("filter") && nextFilter === "all") cleanup.filter = null;
+      if (params.has("q") && !urlQuery) cleanup.q = null;
+      if (Object.keys(cleanup).length) syncUrlViewParams(cleanup);
+    };
+    queueMicrotask(restoreUrlState);
+    window.addEventListener("popstate", restoreUrlState);
+    return () => {
+      active = false;
+      window.removeEventListener("popstate", restoreUrlState);
+    };
+  }, [normalizedTargetTicket]);
+
+  const updateQuery = (value: string) => {
+    setQuery(value);
+    const normalized = normalizeUrlQueryValue(value);
+    syncUrlViewParams({
+      q: normalized && normalized !== normalizedTargetTicket ? normalized : null,
+    });
+  };
+
+  const updateStateFilter = (next: "ALL" | CaseRow["state"]) => {
+    setState(next);
+    syncUrlViewParams({ filter: next === "ALL" ? null : next.toLowerCase() });
+  };
 
   const load = useCallback(async (background = false, signal?: AbortSignal) => {
     const request = loadFence.current.begin();
@@ -186,8 +232,8 @@ export function CaseLifecycle({
       </div>
       {targetFilterActive && !loading && !error ? <div className={`bulk-feedback ${targetedCase ? "success" : "error"}`} role={targetedCase ? "status" : "alert"} aria-live="polite"><span>{targetedCase ? "✓" : "!"}</span><p>{t(targetedCase ? "cases.target.showing" : "cases.target.missing", { ticket: isolate(`#${normalizedTargetTicket}`) })}</p></div> : null}
       <div className={styles.toolbar}>
-        <label><span className="sr-only">{t("cases.search.label")}</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("cases.search.placeholder")} /></label>
-        <label><span className="sr-only">{t("cases.filter.label")}</span><select value={state} onChange={(event) => setState(event.target.value as typeof state)}><option value="ALL">{t("cases.filter.all")}</option><option value="OPEN">{t("cases.filter.open")}</option><option value="RESOLVED">{t("cases.filter.resolved")}</option><option value="DETACHED">{t("cases.filter.detached")}</option></select></label>
+        <label><span className="sr-only">{t("cases.search.label")}</span><input value={query} onChange={(event) => updateQuery(event.target.value)} placeholder={t("cases.search.placeholder")} /></label>
+        <label><span className="sr-only">{t("cases.filter.label")}</span><select value={state} onChange={(event) => updateStateFilter(event.target.value as typeof state)}><option value="ALL">{t("cases.filter.all")}</option><option value="OPEN">{t("cases.filter.open")}</option><option value="RESOLVED">{t("cases.filter.resolved")}</option><option value="DETACHED">{t("cases.filter.detached")}</option></select></label>
         <span>{t("cases.count", { visible: formatNumber(visible.length, locale), total: formatNumber(rows.length, locale) })}</span>
       </div>
 

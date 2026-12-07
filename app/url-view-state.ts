@@ -1,0 +1,73 @@
+export const VIEW_STATE_PARAM_KEYS = ["tab", "filter", "q"] as const;
+export const MAX_URL_QUERY_LENGTH = 200;
+
+function stripControlCharacters(value: string): string {
+  let result = "";
+  for (const character of value) {
+    const codePoint = character.codePointAt(0) ?? 0;
+    if (codePoint > 31 && codePoint !== 127) result += character;
+  }
+  return result;
+}
+
+export function normalizeUrlQueryValue(
+  value: string | null | undefined,
+  maxLength = MAX_URL_QUERY_LENGTH,
+): string {
+  if (typeof value !== "string") return "";
+  const cleaned = stripControlCharacters(value).trim();
+  if (!cleaned) return "";
+  return Array.from(cleaned).slice(0, maxLength).join("").trim();
+}
+
+export function readUrlEnumParam<T extends string>(
+  search: string | URLSearchParams,
+  key: string,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  const params = typeof search === "string" ? new URLSearchParams(search) : search;
+  const value = params.get(key);
+  if (value === null) return fallback;
+  return allowed.includes(value as T) ? (value as T) : fallback;
+}
+
+export function readUrlQueryParam(
+  search: string | URLSearchParams,
+  key = "q",
+  maxLength = MAX_URL_QUERY_LENGTH,
+): string {
+  const params = typeof search === "string" ? new URLSearchParams(search) : search;
+  return normalizeUrlQueryValue(params.get(key), maxLength);
+}
+
+export function buildUpdatedViewUrl(
+  currentHref: string,
+  updates: Record<string, string | null | undefined>,
+): URL {
+  const url = new URL(currentHref);
+  for (const [key, value] of Object.entries(updates)) {
+    if (value === null || value === undefined || value === "") {
+      url.searchParams.delete(key);
+    } else {
+      url.searchParams.set(key, value);
+    }
+  }
+  return url;
+}
+
+export function readWindowSearch(): string {
+  return typeof window === "undefined" ? "" : window.location.search;
+}
+
+export function syncUrlViewParams(
+  updates: Record<string, string | null | undefined>,
+): boolean {
+  if (typeof window === "undefined") return false;
+  const nextUrl = buildUpdatedViewUrl(window.location.href, updates);
+  const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  const nextRelative = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
+  if (nextRelative === currentRelative) return false;
+  window.history.replaceState(window.history.state, "", nextRelative);
+  return true;
+}

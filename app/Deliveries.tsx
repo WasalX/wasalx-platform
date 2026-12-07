@@ -10,7 +10,10 @@ import { listAccessDenied } from "../lib/list-page.ts";
 import { MAX_LIST_PAGE_SIZE as DELIVERY_PAGE_SIZE } from "../packages/core/src/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
 import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, WideTable, ScrollRegion, REVIEW_REASON_KEYS, reviewOriginalReason, reviewReason, reviewState, deliveryRetriesAutomatically, deliveryNoteClass, deliveryHoldReason, DeliveryTable } from "./tenant-ui";
+import { readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
+const DELIVERY_FILTERS = ["all", "failed", "delivered", "queued"] as const;
+type DeliveryFilter = (typeof DELIVERY_FILTERS)[number];
 const REVIEW_SOURCE_KEYS = new Set(["inbound", "outbound"]);
 
 function reviewSummary(row: RecordRow, t: TenantTranslator) {
@@ -96,7 +99,31 @@ export function Deliveries({
   openCase?: (ticket: string) => void;
 }) {
   const { locale, t } = useI18n();
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState<DeliveryFilter>("all");
+  useEffect(() => {
+    let active = true;
+    const restoreFilter = () => {
+      if (!active) return;
+      const search = readWindowSearch();
+      const next = mode === "deliveries"
+        ? readUrlEnumParam(search, "filter", DELIVERY_FILTERS, "all")
+        : "all";
+      setFilter(next);
+      if (mode === "deliveries" && new URLSearchParams(search).has("filter") && next === "all") {
+        syncUrlViewParams({ filter: null });
+      }
+    };
+    queueMicrotask(restoreFilter);
+    window.addEventListener("popstate", restoreFilter);
+    return () => {
+      active = false;
+      window.removeEventListener("popstate", restoreFilter);
+    };
+  }, [mode]);
+  const selectFilter = useCallback((next: DeliveryFilter) => {
+    setFilter(next);
+    syncUrlViewParams({ filter: next === "all" ? null : next });
+  }, []);
   const [olderRows,setOlderRows]=useState<RecordRow[]>([]);
   const [loadingOlder,setLoadingOlder]=useState(false);
   const [olderError,setOlderError]=useState<string|null>(null);
@@ -163,7 +190,7 @@ export function Deliveries({
           type="button"
           aria-pressed={filter === "all"}
           className={filter === "all" ? "active" : ""}
-          onClick={() => setFilter("all")}
+          onClick={() => selectFilter("all")}
         >
           {t("tenant.deliveries.filters.all")} <span>{formatNumber(rows.length, locale)}</span>
         </button>
@@ -171,7 +198,7 @@ export function Deliveries({
           type="button"
           aria-pressed={filter === "failed"}
           className={filter === "failed" ? "active" : ""}
-          onClick={() => setFilter("failed")}
+          onClick={() => selectFilter("failed")}
         >
           {t("tenant.deliveries.filters.needsAttention")}{" "}
           <span>
@@ -182,7 +209,7 @@ export function Deliveries({
           type="button"
           aria-pressed={filter === "delivered"}
           className={filter === "delivered" ? "active" : ""}
-          onClick={() => setFilter("delivered")}
+          onClick={() => selectFilter("delivered")}
         >
           {t("tenant.deliveries.filters.delivered")}
         </button>
@@ -190,7 +217,7 @@ export function Deliveries({
           type="button"
           aria-pressed={filter === "queued"}
           className={filter === "queued" ? "active" : ""}
-          onClick={() => setFilter("queued")}
+          onClick={() => selectFilter("queued")}
         >
           {t("tenant.deliveries.filters.queued")}
         </button>
