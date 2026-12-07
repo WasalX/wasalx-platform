@@ -8,11 +8,16 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 const MARKER = /\bwasalx-mail-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\b/iu;
 const SYNTHETIC = /^[a-z0-9._+-]+@(?:[a-z0-9-]+\.)*synthetic\.test$/u;
-const equal = (a, b) =>
-  timingSafeEqual(
-    createHash("sha256").update(a).digest(),
-    createHash("sha256").update(b).digest(),
-  );
+function equal(left, right) {
+  const a = Buffer.from(left, "utf8");
+  const b = Buffer.from(right, "utf8");
+  const size = Math.max(a.length, b.length, 1);
+  const leftBlock = Buffer.alloc(size);
+  const rightBlock = Buffer.alloc(size);
+  a.copy(leftBlock);
+  b.copy(rightBlock);
+  return timingSafeEqual(leftBlock, rightBlock) && a.length === b.length;
+}
 const safeRecipient = (value) =>
   SYNTHETIC.test(value) ? value : "REDACTED_OUTSIDE_SYNTHETIC";
 function parseHeaders(raw) {
@@ -102,20 +107,26 @@ export function createMailboxState(
       !(parsed.fields.get("to") ?? "").includes(config.mailbox)
     )
       throw Error("synthetic marker or recipient shape");
+    // Materialize a credential-free copy after admission checks before digesting or spooling.
+    let byteCount = 0;
+    while (byteCount < raw.length) byteCount += 1;
+    const admitted = Buffer.alloc(byteCount);
+    for (let offset = 0; offset < byteCount; offset += 1)
+      admitted.writeUInt8(raw.readUInt8(offset), offset);
     const id = state.nextId++,
       row = {
         id,
         marker,
         from,
         recipients: [...recipients],
-        bytes: raw.length,
-        sha256: createHash("sha256").update(raw).digest("hex"),
+        bytes: byteCount,
+        sha256: createHash("sha256").update(admitted).digest("hex"),
         transport,
         header_bcc_present: false,
       };
     state.messages.push({
       ...row,
-      raw: Buffer.from(raw),
+      raw: admitted,
       headers: parsed.bytes,
       deleted: false,
     });

@@ -17,6 +17,7 @@ import { languageTag } from "../../lib/i18n/locales.ts";
 import { pluralCategory } from "../../lib/i18n/translate.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
+import { parseTicketEventFlow } from "../../packages/core/src/ticket-event-flow.ts";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
 import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalForcedColors } from "./ui-regression.fixture";
@@ -64,6 +65,160 @@ const unknownInvitation = {
 const invitationsPath = "/api/team/invitations";
 const rejectedEmail = `${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`;
 const memberPath = `/api/team/members/${member.id}`;
+
+const groupInboxPrimaryId = "41000000-0000-4000-8000-000000000011";
+const groupInboxSecondaryId = "41000000-0000-4000-8000-000000000012";
+const groupInboxPrimaryName = "Riyadh · Last mile";
+const groupInboxLatestMessage =
+  "Shipment 1234567890 needs an updated delivery window.";
+const groupInboxMediaCapabilities = {
+  accepted: [
+    { mime_type: "image/png", maximum_bytes: 5_000_000 },
+    { mime_type: "audio/webm", maximum_bytes: 5_000_000 },
+  ],
+  voice_recording: true,
+  maximum_files: 5,
+  maximum_total_bytes: 10_000_000,
+};
+const groupInboxGroups = [
+  {
+    id: groupInboxPrimaryId,
+    name: groupInboxPrimaryName,
+    access_scope: "MY",
+    unread_count: 0,
+    send_available: true,
+    reactions_available: true,
+    media_capabilities: groupInboxMediaCapabilities,
+  },
+  {
+    id: groupInboxSecondaryId,
+    name: "Jeddah · Escalations",
+    access_scope: "TEAM",
+    unread_count: 2,
+    send_available: true,
+    reactions_available: true,
+    media_capabilities: groupInboxMediaCapabilities,
+  },
+];
+const groupInboxTickets = [
+  {
+    ticket_number: "10382",
+    title: "Delivery window update",
+    owner: "Omar Haddad",
+    team: "Riyadh Operations",
+    state_category: "OPEN",
+    links: [{ message_id: "51000000-0000-4000-8000-000000000012" }],
+  },
+];
+function groupInboxMessages(captureTime: number) {
+  return [
+    {
+      id: "51000000-0000-4000-8000-000000000012",
+      participant_name: "Ahmed",
+      sender_phone: "+12025550142",
+      message_text: groupInboxLatestMessage,
+      provider_timestamp: new Date(captureTime - 9 * 60_000).toISOString(),
+      from_me: false,
+      latest_mutation: null,
+      quote_allowed: true,
+      ticket_creatable: true,
+      quoted_message: {
+        id: "51000000-0000-4000-8000-000000000011",
+        author: "Northstar Dispatch",
+        text: "Driver assigned for morning route.",
+      },
+      delivery_state: null,
+      delivery_hold_reason: null,
+      reaction_active_emoji: null,
+      reaction_delivery_state: null,
+      media_kind: null,
+      media_filename: null,
+      media_mime_type: null,
+      media_available: false,
+    },
+    {
+      id: "51000000-0000-4000-8000-000000000011",
+      participant_name: "Northstar Dispatch",
+      sender_phone: null,
+      message_text: "Driver assigned for morning route.",
+      provider_timestamp: new Date(captureTime - 24 * 60_000).toISOString(),
+      from_me: true,
+      latest_mutation: null,
+      quote_allowed: true,
+      ticket_creatable: false,
+      quoted_message: null,
+      delivery_state: "DELIVERED",
+      delivery_hold_reason: null,
+      reaction_active_emoji: null,
+      reaction_delivery_state: null,
+      media_kind: null,
+      media_filename: null,
+      media_mime_type: null,
+      media_available: false,
+    },
+  ];
+}
+
+const ticketEventFlowId = "f1000000-0000-4000-8000-000000000001";
+const ticketEventFamilyId = "f1000000-0000-4000-8000-000000000002";
+const ticketEventGroupId = "f1000000-0000-4000-8000-000000000003";
+const ticketEventMemberId = "f1000000-0000-4000-8000-000000000004";
+const ticketEventFlow = {
+  flow_version_id: ticketEventFlowId,
+  family_id: ticketEventFamilyId,
+  name: "Ticket reference acknowledgment",
+  version: 1,
+  state: "ACTIVE",
+  revision: 2,
+  kind: "TICKET_EVENT",
+  event: "reference_received",
+  assignment_count: 1,
+  definition: parseTicketEventFlow({
+    schemaVersion: 1,
+    kind: "TICKET_EVENT",
+    name: "Ticket reference acknowledgment",
+    event: "reference_received",
+    start: "ack",
+    maxSteps: 16,
+    nodes: [
+      {
+        id: "ack",
+        type: "send_text",
+        text: "Case #{{case.number}} opened for reference {{case.reference}}.",
+        quote: "CURRENT",
+        missingVariable: "ERROR",
+        next: "finish",
+      },
+      { id: "finish", type: "end" },
+    ],
+  }),
+};
+const ticketEventConfiguration = {
+  bindings: [
+    {
+      id: "f1000000-0000-4000-8000-000000000005",
+      whatsapp_group_id: null,
+      event: "reference_received",
+      mode: "CUSTOM",
+      flow_version_id: ticketEventFlowId,
+      revision: 1,
+    },
+  ],
+  groups: [
+    {
+      id: ticketEventGroupId,
+      display_name: groupInboxPrimaryName,
+      provider: "WAHA",
+    },
+  ],
+  members: [
+    {
+      id: ticketEventMemberId,
+      display_name: "Omar Haddad",
+      role: "tenant_admin",
+    },
+  ],
+};
 
 const expectedErrors = new WeakMap<Page, { url: string; status: number }>();
 
@@ -354,9 +509,82 @@ export function registerTeamActionJourneys(
       const teams = adminFixture();
       await page.route("**/api/inbox", (route) => {
         const { operation, input } = route.request().postDataJSON() ?? {};
-        return operation === "TEAM_LIST" || operation === "TEAM_SHOW"
-          ? route.fulfill({ json: teams.execute(operation, input) })
-          : route.fallback();
+        if (operation === "TEAM_LIST" || operation === "TEAM_SHOW") {
+          return route.fulfill({ json: teams.execute(operation, input) });
+        }
+        if (operation === "GROUP_CHECK") {
+          return route.fulfill({ json: { allowed: true } });
+        }
+        if (operation === "GROUP_LIST") {
+          return route.fulfill({
+            json: { items: groupInboxGroups, next_cursor: null },
+          });
+        }
+        if (operation === "GROUP_SHOW") {
+          const selectedGroup =
+            groupInboxGroups.find((item) => item.id === input?.group_id) ??
+            groupInboxGroups[0];
+          return route.fulfill({ json: selectedGroup });
+        }
+        if (operation === "GROUP_MESSAGES") {
+          return route.fulfill({
+            json: {
+              items: groupInboxMessages(captureTime),
+              next_cursor: null,
+            },
+          });
+        }
+        if (operation === "GROUP_TICKETS") {
+          return route.fulfill({
+            json: {
+              items: input?.state === "CLOSED" ? [] : groupInboxTickets,
+              next_cursor: null,
+            },
+          });
+        }
+        if (operation === "GROUP_READ") {
+          return route.fulfill({ json: { acknowledged: true } });
+        }
+        return route.fallback();
+      });
+      await page.route("**/api/bot-flows**", async (route) => {
+        const request = route.request();
+        const pathname = new URL(request.url()).pathname;
+        if (
+          request.method() === "GET" &&
+          pathname === "/api/bot-flows/catalog"
+        ) {
+          const response = await route.fetch();
+          const data = (await response.json()) as {
+            items: Record<string, unknown>[];
+            next_cursor: string | null;
+          };
+          await route.fulfill({
+            response,
+            json: { ...data, items: [ticketEventFlow, ...data.items] },
+          });
+          return;
+        }
+        if (
+          request.method() === "GET" &&
+          pathname === "/api/bot-flows/ticket-events"
+        ) {
+          await route.fulfill({ json: ticketEventConfiguration });
+          return;
+        }
+        if (
+          request.method() === "GET" &&
+          pathname === `/api/bot-flows/${ticketEventFlowId}`
+        ) {
+          await route.fulfill({
+            json: {
+              ...ticketEventFlow,
+              active_flow_version_id: ticketEventFlowId,
+            },
+          });
+          return;
+        }
+        await route.fallback();
       });
       await page.route(`**${invitationsPath}`, async (route) => {
         expect(route.request().method()).toBe("POST");
@@ -389,7 +617,10 @@ export function registerTeamActionJourneys(
         t("tenant.workspaceAccess.disabled"),
         { exact: true },
       );
-      const capture = async (name: string, view: "support" | "team" = "team") => {
+      const capture = async (
+        name: string,
+        view: "support" | "team" | "surface" = "team",
+      ) => {
         await expect(application).toHaveAttribute("data-locale", locale);
         await expect(application).toHaveCSS("color-scheme", theme);
         if (view === "team") {
@@ -707,6 +938,143 @@ export function registerTeamActionJourneys(
       await alert.scrollIntoViewIfNeeded();
       await expect(email).toBeInViewport();
       await capture("team-access-invite-email-rejected");
+
+      await open(page, "inbox");
+      const groupConversations = page.getByRole("button", {
+        name: t("inbox.groupConversations"),
+        exact: true,
+      });
+      await groupConversations.click();
+      await expect(groupConversations).toHaveAttribute("aria-pressed", "true");
+      const groupInbox = application.locator("section.wx-group");
+      const primaryGroup = groupInbox.getByRole("button", {
+        name: /Riyadh · Last mile/u,
+      });
+      await expect(primaryGroup).toBeVisible();
+      await primaryGroup.click();
+      await expect(
+        groupInbox.getByRole("heading", {
+          level: 2,
+          name: groupInboxPrimaryName,
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        groupInbox.getByText(groupInboxLatestMessage, { exact: true }),
+      ).toBeVisible();
+      await expect(groupInbox.locator(".wx-group-conversation")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
+      await expect(groupInbox.locator("#wx-group-message")).toBeEnabled();
+      await expect(groupInbox.getByRole("alert")).toHaveCount(0);
+      await page.evaluate(() =>
+        window.scrollTo({ top: 0, behavior: "instant" }),
+      );
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+      await capture("tenant-group-inbox", "surface");
+
+      await open(page, "rules");
+      const rulesLayout = application.locator(".rules-layout");
+      await expect(
+        rulesLayout.getByRole("heading", {
+          name: t("tenant.rules.activeSet"),
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        rulesLayout.getByText("Ten-digit shipment ID", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        rulesLayout.getByRole("heading", {
+          name: t("tenant.rules.tester.title"),
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        rulesLayout.getByRole("button", {
+          name: t("tenant.rules.actions.runTest"),
+          exact: true,
+        }),
+      ).toBeEnabled();
+      await page.evaluate(() =>
+        window.scrollTo({ top: 0, behavior: "instant" }),
+      );
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+      await capture("tenant-rules", "surface");
+
+      if (testInfo.project.name === "desktop") {
+        const quickJumpTrigger = page.getByRole("button", {
+          name: t("tenant.quickJump.triggerLabel"),
+          exact: true,
+        });
+        await expect(quickJumpTrigger).toBeVisible();
+        await expect(quickJumpTrigger).toBeEnabled();
+        await quickJumpTrigger.click();
+        const quickJumpDialog = page.getByRole("dialog", {
+          name: t("tenant.quickJump.title"),
+          exact: true,
+        });
+        await expect(quickJumpDialog).toBeVisible();
+        const quickJumpInput = quickJumpDialog.getByRole("combobox", {
+          name: t("tenant.quickJump.searchLabel"),
+          exact: true,
+        });
+        await expect(quickJumpInput).toBeFocused();
+        const quickJumpOptions = quickJumpDialog.getByRole("option");
+        await expect(quickJumpOptions.first()).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+        await capture("tenant-quick-jump", "surface");
+        await page.keyboard.press("Escape");
+        await expect(quickJumpDialog).toHaveCount(0);
+      }
+
+      await open(page, "automation");
+      const ticketWorkflowsTab = page.getByRole("tab", {
+        name: t("ticketEvent.workspace.tab"),
+        exact: true,
+      });
+      await ticketWorkflowsTab.click();
+      await expect(ticketWorkflowsTab).toHaveAttribute("aria-selected", "true");
+      const ticketWorkflows = page.locator("#bot-panel-ticket-events");
+      await expect(ticketWorkflows).toBeVisible();
+      await expect(
+        ticketWorkflows.locator(".bot-version-list").getByRole("button", {
+          name: new RegExp(ticketEventFlow.name, "u"),
+        }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(
+        ticketWorkflows
+          .locator("section.panel.bot-flow-detail")
+          .getByRole("heading", { name: ticketEventFlow.name, exact: true }),
+      ).toBeVisible();
+      await expect(
+        ticketWorkflows.getByRole("region", {
+          name: t("ticketEvent.preview.title"),
+          exact: true,
+        }),
+      ).toBeVisible();
+      const ticketBindings = ticketWorkflows.getByRole("region", {
+        name: t("ticketEvent.workspace.bindings"),
+        exact: true,
+      });
+      await expect(
+        ticketBindings.getByRole("combobox", {
+          name: t("ticketEvent.workspace.mode"),
+          exact: true,
+        }),
+      ).toHaveValue("CUSTOM");
+      await expect(
+        ticketWorkflows.getByText(t("bot.loading"), { exact: true }),
+      ).toHaveCount(0);
+      await expect(ticketWorkflows.getByRole("alert")).toHaveCount(0);
+      await page.evaluate(() =>
+        window.scrollTo({ top: 0, behavior: "instant" }),
+      );
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+      await capture("tenant-ticket-workflows", "surface");
     });
   }
 
