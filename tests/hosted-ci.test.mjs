@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
-import { collectFile, collectionFiles, inventory, isTestFile, shardFiles } from "../scripts/hosted-ci.mjs";
+import { collectFile, collectionFiles, inventory, isTestFile, shardFiles, validateTimings } from "../scripts/hosted-ci.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
 import { isSelectionTest, planSelection } from "../scripts/ci-selection.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
@@ -5080,6 +5080,116 @@ test("measured sharding spreads slow files and packs the remaining work", () => 
   const files = Object.keys(durations).reverse();
   const shards = [1, 2, 3].map(shard => shardFiles(files, shard, 3, durations));
   assert.deepEqual(shards, [["a", "f"], ["b", "e"], ["c", "d"]]);
+});
+
+const invalidPositiveTimings = [0, -1, 1.5, NaN, Infinity, "10", null, undefined, Number.MAX_SAFE_INTEGER + 1];
+const invalidSetupTimings = [-1, 0.5, NaN, Infinity, "10", null, Number.MAX_SAFE_INTEGER];
+
+test("timing profiles validate every required field and duration row", () => {
+  const profile = { source: "Fixture", defaultMs: 10, firstShardSetupMs: 0, filesMs: { "tests/fixture.test.mjs": 20 } };
+  assert.equal(validateTimings(profile), profile);
+  for (const invalid of [null, [], "fixture", Object.create(profile)]) {
+    assert.throws(() => validateTimings(invalid), /hosted-ci-timings\.json must be a plain object/u);
+  }
+  for (const field of Object.keys(profile)) {
+    const incomplete = { ...profile };
+    delete incomplete[field];
+    assert.throws(() => validateTimings(incomplete), { message: `hosted-ci-timings.json is missing ${field}` });
+  }
+  assert.throws(() => validateTimings({ ...profile, extra: 10 }), /unknown field extra/u);
+  for (const source of [null, "", " ", 1]) {
+    assert.throws(() => validateTimings({ ...profile, source }), /\.source must be a non-empty string/u);
+  }
+  for (const firstShardSetupMs of invalidSetupTimings) {
+    assert.throws(() => validateTimings({ ...profile, firstShardSetupMs }), /\.firstShardSetupMs.*safe integer/u);
+  }
+  for (const filesMs of [null, [], "fixture", Object.create(profile.filesMs)]) {
+    assert.throws(() => validateTimings({ ...profile, filesMs }), /\.filesMs must be a plain object/u);
+  }
+  for (const ms of invalidPositiveTimings) {
+    assert.throws(() => validateTimings({ ...profile, defaultMs: ms }), /\.defaultMs must be a positive safe integer/u);
+    assert.throws(() => validateTimings({ ...profile, filesMs: { "tests/fixture.test.mjs": ms } }),
+      /\.filesMs\["tests\/fixture\.test\.mjs"\] must be a positive safe integer/u);
+  }
+  assert.throws(() => validateTimings({ ...profile, filesMs: { "": 10 } }), /\.filesMs\[""\].*non-empty/u);
+});
+
+test("hosted CI rejects a malformed timing profile on import", () => {
+  const script = new URL("../scripts/hosted-ci.mjs", import.meta.url);
+  const profile = new URL("./hosted-ci-timings.json", script);
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const readFileSync = fs.readFileSync;
+    fs.readFileSync = (file, ...args) => String(file) === process.argv[1]
+      ? '{"source":"Fixture","defaultMs":10,"firstShardSetupMs":-1,"filesMs":{}}'
+      : readFileSync(file, ...args);
+    syncBuiltinESMExports();
+    await import(process.argv[2]);
+  `, profile.href, script.href], { encoding: "utf8", windowsHide: true });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /hosted-ci-timings\.json.*firstShardSetupMs/u);
+});
+
+test("sharding rejects invalid overrides even for one or three shards", () => {
+  const files = ["tests/selected.test.mjs"];
+  for (const durations of [null, [], "fixture", Object.create({ unused: 10 })]) {
+    assert.throws(() => shardFiles(files, 1, 1, durations), /durations.*plain object/u);
+  }
+  for (const duration of invalidPositiveTimings) {
+    assert.throws(() => shardFiles(files, 1, 3, { "tests/unselected.test.mjs": duration }),
+      /durations\["tests\/unselected\.test\.mjs"\].*positive safe integer/u);
+  }
+  for (const setup of invalidSetupTimings) {
+    assert.throws(() => shardFiles(files, 1, 1, {}, setup), /firstShardSetupMs.*safe integer/u);
+    assert.throws(() => shardFiles(files, 1, 3, {}, setup), /firstShardSetupMs.*safe integer/u);
+  }
+  assert.throws(() => shardFiles(files, 1, 3, { "": 10 }), /durations\[""\].*non-empty/u);
+  assert.throws(() => shardFiles(files, 1, 3, { [Symbol("fixture")]: 10 }), /durations\["Symbol\(fixture\)"\].*string/u);
+  assert.throws(() => shardFiles(files, 1, 3, { get unused() { return 10; } }), /durations\["unused"\]/u);
+});
+
+test("sharding rejects malformed file and shard inputs by field", () => {
+  for (const files of [null, "a", new Set(["a"])]) {
+    assert.throws(() => shardFiles(files, 1, 1), /files.*array/u);
+  }
+  for (const files of [["a", null], ["a", ""], ["a", " "], ["a", 1], Object.assign(Array(2), { 0: "a" })]) {
+    assert.throws(() => shardFiles(files, 1, 1), /files\[1\].*non-empty string/u);
+  }
+  for (const value of [0, -1, NaN, Infinity, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => shardFiles(["a"], value, 1), /Invalid shard$/u);
+    assert.throws(() => shardFiles(["a"], 1, value), /Invalid shard count/u);
+  }
+});
+
+test("sharding uses fallback weights for missing files and inherited names", async () => {
+  const files = ["profiled", "unprofiled", "toString", "constructor", "__proto__"];
+  const plan = (input, durations) => [1, 2].map(shard => shardFiles(input, shard, 2, durations, 0));
+  const { defaultMs } = JSON.parse(await read("scripts/hosted-ci-timings.json"));
+  const durations = { profiled: defaultMs };
+  const shards = plan(files, durations);
+  assert.deepEqual(shards, [["__proto__", "profiled", "unprofiled"], ["constructor", "toString"]]);
+  assert.deepEqual(shards, plan(files.toReversed(), durations));
+  assert.deepEqual(shards.flat().sort(), files.toSorted());
+  assert.deepEqual(plan(["profiled", "toString", "__proto__"], { profiled: 200, toString: 300, ["__proto__"]: 400 }),
+    [["__proto__"], ["toString", "profiled"]]);
+});
+
+test("sharding compares accumulated loads exactly beyond safe integers", () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  const durations = { a: max, b: max - 1, c: 5, d: 5, e: 1 };
+  const files = Object.keys(durations);
+  assert.deepEqual(shardFiles(files, 1, 2, durations, 0), ["a", "d"]);
+  assert.deepEqual(shardFiles(files, 2, 2, durations, 0), ["b", "c", "e"]);
+});
+
+test("sharding keeps empty shards when there are fewer files than shards", () => {
+  const total = Number.MAX_SAFE_INTEGER;
+  assert.deepEqual(shardFiles([], 1, total), []);
+  assert.deepEqual(shardFiles(["a"], 1, total, {}, 1), []);
+  assert.deepEqual(shardFiles(["a"], 2, total, {}, 1), ["a"]);
+  assert.deepEqual(shardFiles(["a"], total, total, {}, 1), []);
 });
 
 test("two unit shards account for the first shard's serial setup", () => {
