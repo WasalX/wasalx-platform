@@ -217,3 +217,157 @@ test("Groups filter select stacks full-width on mobile and keeps logical RTL che
   assert.match(forcedGlobals, /\.filter-select::after \{ display: none; \}/u);
   assert.match(forcedGlobals, /\.filter-select select \{ appearance: auto; \}/u);
 });
+
+test("Settings Security MFA checkboxes meet fine/coarse targets and forced-colors (#1376)", async () => {
+  const globals = await read("app/globals.css");
+
+  assert.match(
+    globals,
+    /\.settings-role-grid label\{[^}]*min-inline-size:24px;min-block-size:var\(--wx-control-height\);[^}]*cursor:pointer\}/u,
+  );
+  assert.match(
+    globals,
+    /\.settings-role-grid input\{[^}]*inline-size:24px;block-size:24px;min-inline-size:24px;min-block-size:24px;[^}]*appearance:none;cursor:pointer\}/u,
+  );
+  assert.match(
+    globals,
+    /\.settings-role-grid input:focus\{border-color:transparent;box-shadow:none\}/u,
+  );
+  assert.match(
+    globals,
+    /\.settings-role-grid input::before\{inline-size:16px;block-size:16px;border:1px solid var\(--subtle\);/u,
+  );
+  assert.match(
+    globals,
+    /\.settings-role-grid input:checked::before\{border-color:var\(--wx-color-accent-solid\);background:var\(--wx-color-accent-solid\)\}/u,
+  );
+
+  const coarseBlock =
+    globals.match(
+      /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),.*?\}\}/u,
+    )?.[0] ?? "";
+  assert.match(
+    coarseBlock,
+    /\.settings-role-grid label,\.workspace-access-dialog \.workspace-access-confirm\{min-block-size:44px\}/u,
+  );
+
+  const forcedGlobals =
+    globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ??
+    "";
+  assert.match(
+    forcedGlobals,
+    /\.settings-role-grid input \{ forced-color-adjust: none; \}/u,
+  );
+  assert.match(
+    forcedGlobals,
+    /\.settings-role-grid input:checked::before \{ border-color: Highlight; background: Highlight; \}/u,
+  );
+  assert.match(
+    forcedGlobals,
+    /\.settings-role-grid input:focus-visible \{ outline: 2px solid Highlight; outline-offset: 2px; \}/u,
+  );
+});
+
+test("Form selects use logical RTL chevron inset with forced-colors fallback (#1376)", async () => {
+  const globals = await read("app/globals.css");
+
+  assert.match(
+    globals,
+    /\.theme-light \{ --wx-select-chevron: url\("data:image\/svg\+xml,/u,
+  );
+  assert.match(
+    globals,
+    /\.theme-dark \{ --wx-select-chevron: url\("data:image\/svg\+xml,/u,
+  );
+  assert.match(
+    globals,
+    /\.settings-fields select, \.privacy-policy-fields select, \.privacy-dialog-fields select, \.team-dialog-grid select, \.audit-export-fields select, \.settings-form > fieldset > label > select:not\(\[multiple\]\):not\(\[size\]\) \{ padding-block: 0; padding-inline: var\(--wx-space-3\) var\(--wx-space-8\); appearance: none; background-image: var\(--wx-select-chevron,/u,
+  );
+  assert.match(
+    globals,
+    /background-position: calc\(100% - var\(--wx-space-3\)\) 50%; background-size: 10px 6px; \}/u,
+  );
+  assert.match(
+    globals,
+    /\[dir="rtl"\] :is\(\.settings-fields select, \.privacy-policy-fields select, \.privacy-dialog-fields select, \.team-dialog-grid select, \.audit-export-fields select, \.settings-form > fieldset > label > select:not\(\[multiple\]\):not\(\[size\]\)\) \{ background-position: var\(--wx-space-3\) 50%; \}/u,
+  );
+
+  const forcedGlobals =
+    globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ??
+    "";
+  assert.match(
+    forcedGlobals,
+    /\.settings-fields select, \.privacy-policy-fields select, \.privacy-dialog-fields select, \.team-dialog-grid select, \.audit-export-fields select, \.settings-form > fieldset > label > select:not\(\[multiple\]\):not\(\[size\]\) \{ appearance: auto; background-image: none; padding-inline: var\(--wx-space-3\); \}/u,
+  );
+});
+
+test("Settings tablist arrow keys are RTL-aware, Privacy inputs set dir=ltr, eyebrow is uppercase, glyphs hidden, and close guard wired (#1376)", async () => {
+  const [settings, globals] = await Promise.all([
+    read("app/TenantSettings.tsx"),
+    read("app/globals.css"),
+  ]);
+
+  assert.match(
+    settings,
+    /const isRtl=window\.getComputedStyle\(event\.currentTarget\)\.direction==="rtl"\|\|document\.documentElement\.dir==="rtl";/u,
+  );
+  assert.match(
+    settings,
+    /const step=event\.key==="ArrowDown"\?1:event\.key==="ArrowUp"\?-1:event\.key==="ArrowRight"\?\(isRtl\?-1:1\):\(isRtl\?1:-1\);/u,
+  );
+
+  const confirmInputs = settings.match(
+    /<label className="privacy-confirm-input">[\s\S]*?<input dir="ltr"/gu,
+  );
+  assert.equal(confirmInputs?.length, 2);
+
+  assert.match(
+    globals,
+    /\.eyebrow\{font:600 var\(--wx-font-size-1\) var\(--font-sans\);color:var\(--accent\);letter-spacing:\.08em;text-transform:uppercase\}\[lang="ar"\] \.eyebrow,\[dir="rtl"\] \.eyebrow\{letter-spacing:normal\}/u,
+  );
+
+  assert.match(
+    settings,
+    /canManageHolds\?<button className="button secondary icon-action"[\s\S]*?t\("tenant\.privacy\.action\.createHold"\)/u,
+  );
+  assert.doesNotMatch(
+    settings,
+    /canManageHolds\?<button className="button primary icon-action"/u,
+  );
+
+  assert.doesNotMatch(
+    settings,
+    /<span(?![^>]*aria-hidden="true")[^>]*>(?:[!✓…i◉↻◇×↗]|\{[^}]*["'][!✓…i◉↻◇×↗]["'][^}]*\})<\/span>/u,
+  );
+
+  const holdStart = settings.indexOf("export function PrivacyHoldDialog");
+  const requestStart = settings.indexOf("export function PrivacyRequestDialog");
+  const retryStart = settings.indexOf("function PrivacyRetryDialog");
+  assert.ok(
+    holdStart > 0 && requestStart > holdStart && retryStart > requestStart,
+  );
+
+  const holdDialog = settings.slice(holdStart, requestStart);
+  const requestDialog = settings.slice(requestStart, retryStart);
+  for (const dialogSource of [holdDialog, requestDialog]) {
+    assert.match(
+      dialogSource,
+      /const closeGuard=useDialogCloseGuard\(close,saving,draftDirty,/u,
+    );
+    assert.match(
+      dialogSource,
+      /<ModalDialog close=\{closeGuard\.requestClose\}/u,
+    );
+    assert.match(
+      dialogSource,
+      /data-unsaved=\{closeGuard\.dirty\|\|undefined\}/u,
+    );
+    assert.match(
+      dialogSource,
+      /<DirtyCloseConfirmation guard=\{closeGuard\}\/>/u,
+    );
+    const closeTriggers =
+      dialogSource.match(/onClick=\{closeGuard\.requestClose\}/gu) ?? [];
+    assert.equal(closeTriggers.length, 2);
+  }
+});
