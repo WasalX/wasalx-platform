@@ -619,7 +619,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   const button = "wx-button wx-button-secondary";
   const activeRecovery = recovery.filter(item => item.group_id === selectedGroup);
   const inlineListError = Boolean(error && !activeRecovery.length && !groups.length && !selectedGroup);
-  const groupLoading = loading || Boolean(active && selectedGroup && !group && settledGroupId !== selectedGroup && !denied);
+  const groupLoading = (loading && Boolean(selectedGroup) && group?.id !== selectedGroup) || Boolean(active && selectedGroup && group?.id !== selectedGroup && settledGroupId !== selectedGroup && !denied);
   const reloadGroups = () => void run(async () => {
     const groupId = selectedGroup, boundary = scope, generation = authorization.current;
     const groupGeneration = groupId ? groupEpoch.current.get(groupId) ?? 0 : 0;
