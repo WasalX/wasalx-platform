@@ -3198,12 +3198,16 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }));
   }
 
-  const manifestChange = (beforeLines, afterLines, { blobResponse = {}, fileOverride = {} } = {}) => {
+  const manifestChange = (
+    beforeLines,
+    afterLines,
+    { filename = "package.json", blobResponse = {}, fileOverride = {} } = {},
+  ) => {
     const hunkLines = [...beforeLines.map(line => "-" + line), ...afterLines.map(line => "+" + line)];
     const source = afterLines.join("\n") + "\n";
     return {
       files: [{
-        filename: "package.json",
+        filename,
         status: "modified",
         sha: blob,
         additions: afterLines.length,
@@ -3220,30 +3224,47 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   };
   const baseManifest = {
     name: "fixture",
+    private: true,
     packageManager: "pnpm@11.21.0",
     engines: { node: ">=22.23.4" },
+    exports: { ".": { import: "./dist/index.mjs", default: "./dist/index.cjs" } },
     scripts: { lint: "eslint .", test: "node --test" },
     dependencies: { react: "19.3.1" },
     devDependencies: { eslint: "9.39.4" },
-    prettier: { endOfLine: "auto" },
+    prettier: { endOfLine: "auto", semi: false, tabWidth: 2 },
     stylelint: { extends: "stylelint-config-standard" },
+  };
+  const serviceManifestPath = "services/control-api/package.json";
+  const serviceManifest = {
+    name: "@wasalx/control-api",
+    private: true,
+    scripts: { build: "tsc -p tsconfig.json", start: "node dist/cli.js serve" },
+    dependencies: { fastify: "5.12.8" },
   };
   const manifestLines = value => JSON.stringify(value, null, 2).split("\n");
   const baseManifestLines = manifestLines(baseManifest);
+  const serviceManifestLines = manifestLines(serviceManifest);
 
-  for (const [name, updated] of [
-    ["dependencies bump", { ...baseManifest, dependencies: { react: "19.3.2" } }],
-    ["devDependencies bump", { ...baseManifest, devDependencies: { eslint: "9.39.5" } }],
-    ["optionalDependencies and peerDependenciesMeta update", {
+  for (const [name, input] of [
+    ["dependencies bump", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, dependencies: { react: "19.3.2" },
+    }))],
+    ["devDependencies bump", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, devDependencies: { eslint: "9.39.5" },
+    }))],
+    ["optionalDependencies and peerDependenciesMeta update", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest,
       optionalDependencies: { fsevents: "2.3.3" },
       peerDependencies: { react: "^19.0.0" },
       peerDependenciesMeta: { react: { optional: true } },
-    }],
+    }))],
+    ["workspace service dependencies bump", manifestChange(serviceManifestLines, manifestLines({
+      ...serviceManifest, dependencies: { fastify: "5.12.9" },
+    }), { filename: serviceManifestPath })],
   ]) {
     for (const queue of [false, true]) {
       await t.test(`package.json ${name} passes without a verdict${queue ? " in queue" : " on PR"}`, () => run({
-        ...manifestChange(baseManifestLines, manifestLines(updated)),
+        ...input,
         queue,
         failure: "comments",
       }));
@@ -3254,15 +3275,46 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ...baseManifest,
     scripts: { ...baseManifest.scripts, lint: "true" },
   }));
+  const serviceScriptEdit = manifestChange(serviceManifestLines, manifestLines({
+    ...serviceManifest,
+    scripts: { ...serviceManifest.scripts, build: "true" },
+  }), { filename: serviceManifestPath });
   for (const [name, input] of [
     ["scripts change", scriptEdit],
+    ["workspace service scripts.build change", serviceScriptEdit],
+    ["workspace package exports key reorder", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest,
+      exports: { ".": { default: "./dist/index.cjs", import: "./dist/index.mjs" } },
+    }), { filename: "packages/core/package.json" })],
+    ["private true to 1", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, private: 1,
+    }))],
+    ["private true to 1.0", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"private": true,', '"private": 1.0,')),
+    )],
+    ["nested false to 0", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, prettier: { ...baseManifest.prettier, semi: 0 },
+    }))],
+    ["nested int 2 to float 2.0", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"tabWidth": 2', '"tabWidth": 2.0')),
+    )],
+    ["reordered exports keys", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest,
+      exports: { ".": { default: "./dist/index.cjs", import: "./dist/index.mjs" } },
+    }))],
+    ["non-boolean peerDependenciesMeta optional flag", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest,
+      peerDependenciesMeta: { react: { optional: 1 } },
+    }))],
     ["dependencies plus scripts change", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest,
       dependencies: { react: "19.3.2" },
       scripts: { ...baseManifest.scripts, test: "true" },
     }))],
     ["prettier config change", manifestChange(baseManifestLines, manifestLines({
-      ...baseManifest, prettier: { endOfLine: "lf" },
+      ...baseManifest, prettier: { ...baseManifest.prettier, endOfLine: "lf" },
     }))],
     ["stylelint config change", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest, stylelint: { rules: {} },
@@ -3300,6 +3352,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }), { fileOverride: { additions: baseManifestLines.length + 1 } })],
     ["deleted package.json", { files: [{ filename: "package.json", status: "removed" }] }],
     ["renamed package.json", { files: [{ filename: "manifest.json", previous_filename: "package.json", status: "renamed" }] }],
+    ["deleted workspace package.json", { files: [{ filename: serviceManifestPath, status: "removed" }] }],
   ]) {
     for (const queue of [false, true]) {
       await t.test(`package.json ${name} requires a verdict${queue ? " in queue" : " on PR"}`, () => run({
@@ -3316,10 +3369,21 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       earlier: [{ ...file(otherBlob), path: "package.json" }],
       expected: stale,
     });
+    await run(serviceScriptEdit);
+    await run({
+      ...serviceScriptEdit,
+      comments: [[priorGo]],
+      current: [{ ...file(blob), path: serviceManifestPath }],
+      earlier: [{ ...file(otherBlob), path: serviceManifestPath }],
+      expected: stale,
+    });
   });
 
   await t.test("a lockfile-only update passes without a verdict", () => run({
     files: [{ filename: "pnpm-lock.yaml", status: "modified" }], failure: "comments",
+  }));
+  await t.test("tsconfig.package.json is not treated as a package.json manifest", () => run({
+    files: [{ filename: "packages/core/tsconfig.package.json", status: "modified" }], failure: "comments",
   }));
 
   await t.test("the first installation requires both files and manual workflow review", async () => {

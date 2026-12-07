@@ -523,6 +523,28 @@ def parse_unique_json_object(source):
     return parsed
 
 
+def exact_json_value(value):
+    if isinstance(value, dict):
+        return (
+            "object",
+            tuple((key, exact_json_value(item)) for key, item in value.items()),
+        )
+    if isinstance(value, list):
+        return ("array", tuple(exact_json_value(item) for item in value))
+    if isinstance(value, float):
+        # Preserve float distinct from int/bool and distinguish 0.0 from -0.0.
+        return ("float", repr(value))
+    return (type(value).__name__, value)
+
+
+def non_dependency_manifest_signature(manifest):
+    return tuple(
+        (key, exact_json_value(value))
+        for key, value in manifest.items()
+        if key not in PACKAGE_DEPENDENCY_FIELDS
+    )
+
+
 def valid_dependency_section(field, value):
     if not isinstance(value, dict):
         return False
@@ -532,9 +554,18 @@ def valid_dependency_section(field, value):
             for name, spec in value.items()
         )
     return all(
-        isinstance(name, str) and isinstance(meta, dict)
+        isinstance(name, str)
+        and isinstance(meta, dict)
+        and all(
+            isinstance(key, str) and (key != "optional" or type(val) is bool)
+            for key, val in meta.items()
+        )
         for name, meta in value.items()
     )
+
+
+def is_package_manifest(path):
+    return path == PACKAGE_MANIFEST or path.endswith(f"/{PACKAGE_MANIFEST}")
 
 
 def package_manifest_requires_review(repo, file):
@@ -553,21 +584,16 @@ def package_manifest_requires_review(repo, file):
         after = parse_unique_json_object(after_text)
     except ValueError:
         return True
-    before_non_dep = {
-        key: value
-        for key, value in before.items()
-        if key not in PACKAGE_DEPENDENCY_FIELDS
-    }
-    after_non_dep = {
-        key: value
-        for key, value in after.items()
-        if key not in PACKAGE_DEPENDENCY_FIELDS
-    }
-    if before_non_dep != after_non_dep:
+    if non_dependency_manifest_signature(before) != non_dependency_manifest_signature(
+        after
+    ):
         return True
     return any(
         field in after
-        and before.get(field) != after.get(field)
+        and (
+            field not in before
+            or exact_json_value(before[field]) != exact_json_value(after[field])
+        )
         and not valid_dependency_section(field, after[field])
         for field in PACKAGE_DEPENDENCY_FIELDS
     )
@@ -578,7 +604,7 @@ def package_manifest_review_paths(files, repo):
     for file in files:
         path = file["filename"]
         old = file.get("previous_filename", path)
-        if path != PACKAGE_MANIFEST and old != PACKAGE_MANIFEST:
+        if not is_package_manifest(path) and not is_package_manifest(old):
             continue
         if package_manifest_requires_review(repo, file):
             paths.update({old, path})
