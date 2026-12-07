@@ -1043,10 +1043,13 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   const ci = parse(ciSource);
   const { on, permissions, concurrency, jobs } = parse(await read(".github/workflows/typescript-comparison.yml"));
   assert.deepEqual(on, {
-    pull_request: { types: ["opened", "synchronize", "reopened"] },
+    pull_request: { types: ["opened", "synchronize", "reopened", "closed"] },
   });
   assert.deepEqual(permissions, { contents: "read" });
   assert.notEqual(concurrency.group, ci.concurrency.group);
+  // A merged or closed PR cancels its queued comparison through the per-PR run group.
+  assert.match(concurrency.group, /format\('pr-\{0\}', github\.event\.pull_request\.number\)/u);
+  assert.equal(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
   assert.deepEqual(Object.keys(jobs), ["select-comparison", "typescript-comparison"]);
   const { "select-comparison": changes, "typescript-comparison": job } = jobs;
   for (const lane of [changes, job]) {
@@ -1056,6 +1059,10 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
       if (step.uses.startsWith("actions/checkout@")) assert.equal(step.with["persist-credentials"], false);
     }
   }
+  // Closed events only cancel: no job may run, including those that override success() with !cancelled().
+  const closedGate = "github.event.action != 'closed'";
+  assert.equal(changes.if, "${{ " + closedGate + " }}");
+  for (const [name, lane] of Object.entries(jobs)) assert(lane.if?.includes(closedGate), name);
   assert.equal(changes.steps[0].with["fetch-depth"], 2);
   assert.equal(changes.env.BASE, "HEAD^1");
   assert.equal(changes.outputs.needed, "${{ steps.paths.outputs.needed == 'false' && steps.selection.outputs.full == 'false' && 'false' || 'true' }}");
@@ -1064,7 +1071,7 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   assert.equal(selection.if, "steps.paths.outputs.needed == 'false'");
   assert.equal(selection.run, ci.jobs.changes.steps.find(step => step.id === "selection").run);
   assert.equal(job.needs, "select-comparison");
-  assert.equal(job.if, "${{ !cancelled() && needs.select-comparison.outputs.needed != 'false' }}");
+  assert.equal(job.if, "${{ !cancelled() && " + closedGate + " && needs.select-comparison.outputs.needed != 'false' }}");
   assert.equal(job.strategy, undefined);
   assert.equal(job["continue-on-error"], undefined);
   const checkouts = job.steps.filter(step => step.uses?.startsWith("actions/checkout@"));
