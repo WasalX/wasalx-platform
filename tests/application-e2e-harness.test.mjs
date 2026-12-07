@@ -132,10 +132,10 @@ test("fixture setup fails during execution while Playwright can list cases witho
   const assertSetupFailure = async (suite, args, env, diagnostic) => {
     const result = await runPlaywright(suite, args, env);
     assert.equal(result.code, 1, result.output);
+    assert(result.stdout.includes(diagnostic), result.output);
     const { stats } = JSON.parse(result.stdout);
     assert.equal(stats.unexpected, 1, result.output);
     assert.equal(stats.skipped, 0, result.output);
-    assert(result.stdout.includes(diagnostic), result.output);
   };
   const identityCase = ["--grep", "native sign-in remains usable without appearance JavaScript"];
   await assertSetupFailure("identity", identityCase, identityEnv,
@@ -168,27 +168,30 @@ test("fixture setup fails during execution while Playwright can list cases witho
     WASALX_E2E_PLATFORM_TENANT_ID: "",
     WASALX_E2E_REUSE_SERVER: "1",
   };
+  // The variadic --project option consumes positional arguments that follow it.
+  const operatorCase = (name, project) => [`${name}.spec.ts`, "--project", project];
   for (const [name, project] of operatorSpecs) {
-    await assertSetupFailure("application", ["--project", project, `${name}.spec.ts`], operatorEnv,
+    await assertSetupFailure("application", operatorCase(name, project), operatorEnv,
       "Missing E2E prerequisite: WASALX_E2E_PLATFORM_STORAGE_STATE.");
   }
-  await assertSetupFailure("application", ["--project", "tablet-820", "meta-deletion-operator.spec.ts"],
+  await assertSetupFailure("application", operatorCase("meta-deletion-operator", "tablet-820"),
     { ...operatorEnv, WASALX_E2E_REUSE_SERVER: "0" },
     "Signed operator E2E requires WASALX_E2E_REUSE_SERVER=1.");
-  await assertSetupFailure("application", ["--project", "desktop", "platform-worker-conflict.spec.ts"],
+  const workerCase = operatorCase("platform-worker-conflict", "desktop");
+  await assertSetupFailure("application", workerCase,
     { ...operatorEnv, WASALX_E2E_PLATFORM_STORAGE_STATE: join(cwd, "missing-state.json") },
     "Invalid E2E prerequisite: WASALX_E2E_PLATFORM_STORAGE_STATE must be a readable file.");
   const storageState = join(cwd, "state.json");
   await writeFile(storageState, JSON.stringify({ cookies: [], origins: [] }));
   const seededEnv = { ...operatorEnv, WASALX_E2E_PLATFORM_STORAGE_STATE: storageState,
     WASALX_E2E_PLATFORM_TENANT_NAME: "", WASALX_E2E_PLATFORM_WORKER_KEY: "" };
-  await assertSetupFailure("application", ["--project", "tablet-820", "platform-operations.spec.ts"],
+  const operationsCase = operatorCase("platform-operations", "tablet-820");
+  await assertSetupFailure("application", operationsCase,
     seededEnv, "Missing E2E prerequisite: WASALX_E2E_PLATFORM_TENANT_NAME.");
-  await assertSetupFailure("application", ["--project", "desktop", "platform-worker-conflict.spec.ts"],
+  await assertSetupFailure("application", workerCase,
     seededEnv, "Missing E2E prerequisite: WASALX_E2E_PLATFORM_WORKER_KEY.");
   const operationsEnv = { ...seededEnv, WASALX_E2E_PLATFORM_TENANT_NAME: "Synthetic workspace",
     WASALX_E2E_PLATFORM_WORKER_KEY: "fixture-operations-worker" };
-  const operationsCase = ["--project", "tablet-820", "platform-operations.spec.ts"];
   await assertSetupFailure("application", operationsCase, operationsEnv,
     "Missing E2E prerequisite: WASALX_E2E_PLATFORM_TENANT_ID.");
   await assertSetupFailure("application", operationsCase,
