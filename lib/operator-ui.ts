@@ -13,22 +13,13 @@ export function operatorLocalFailure(message: string): Error {
   return error;
 }
 
-export function operatorFailure(
-  error: unknown,
-  fallback: string,
-  locale: Locale = documentLocale(),
-): OperatorFailure {
+export function operatorFailure(error: unknown, fallback: string, locale: Locale = documentLocale()): OperatorFailure {
   const { code, message } = localizedUiError(locale, error);
-  if (error instanceof Error && localOperatorFailures.has(error))
-    return { code, message: error.message };
+  if (error instanceof Error && localOperatorFailures.has(error)) return { code, message: error.message };
   return { code, message: code === "UNKNOWN" ? fallback : message };
 }
 
-export function operatorFailureMessage(
-  error: unknown,
-  fallback: string,
-  locale?: Locale,
-): string {
+export function operatorFailureMessage(error: unknown, fallback: string, locale?: Locale): string {
   return operatorFailure(error, fallback, locale).message;
 }
 
@@ -37,14 +28,9 @@ export async function operatorResponseFailure(
   fallback: string,
   locale: Locale = documentLocale(),
 ): Promise<CodedOperatorError> {
-  const body = (await response.json().catch(() => ({}))) as { code?: unknown };
-  const localized = localizedUiError(locale, {
-    status: response.status,
-    code: body.code,
-  });
-  return Object.assign(operatorLocalFailure(localized.message || fallback), {
-    code: localized.code,
-  });
+  const body = await response.json().catch(() => ({})) as { code?: unknown };
+  const localized = localizedUiError(locale, { status: response.status, code: body.code });
+  return Object.assign(operatorLocalFailure(localized.message || fallback), { code: localized.code });
 }
 
 const PUBLIC_REVIEW_METADATA_KEYS = new Set([
@@ -63,16 +49,12 @@ export function visibleReviewMetadata(
 ): Array<[string, unknown]> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return [];
   const closed = reviewState === "RESOLVED" || reviewState === "DISCARDED";
-  const entries = Object.entries(value as Record<string, unknown>).filter(
-    ([key]) => !closed || key !== "retry_requires_confirmation",
-  );
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([key]) => !closed || key !== "retry_requires_confirmation");
   if (showDiagnostics) return entries;
-  return entries.filter(
-    ([key, item]) =>
-      PUBLIC_REVIEW_METADATA_KEYS.has(key) &&
-      (typeof item === "string" ||
-        typeof item === "number" ||
-        typeof item === "boolean"),
+  return entries.filter(([key, item]) =>
+    PUBLIC_REVIEW_METADATA_KEYS.has(key)
+    && (typeof item === "string" || typeof item === "number" || typeof item === "boolean"),
   );
 }
 
@@ -81,9 +63,7 @@ export function unmatchedReviewItems(
   reviews: Array<Record<string, unknown>>,
 ) {
   const deliveryTickets = new Set(
-    failedDeliveries
-      .map(ticketReference)
-      .filter((value): value is string => value !== null),
+    failedDeliveries.map(ticketReference).filter((value): value is string => value !== null),
   );
   return reviews.filter((review) => {
     const ticket = ticketReference(review);
@@ -118,10 +98,7 @@ function isNonNegativeSafeInteger(value: unknown): value is number {
 export function parseReviewSummary(value: unknown): ReviewSummary | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const candidate = value as Record<string, unknown>;
-  if (
-    !isNonNegativeSafeInteger(candidate.open) ||
-    !isNonNegativeSafeInteger(candidate.attention)
-  ) {
+  if (!isNonNegativeSafeInteger(candidate.open) || !isNonNegativeSafeInteger(candidate.attention)) {
     return null;
   }
   return { open: candidate.open + 0, attention: candidate.attention + 0 };
@@ -160,19 +137,13 @@ export async function refreshReviewSummary(options: {
   const request = fence.begin();
   const isCurrent = () => !signal?.aborted && fence.isCurrent(request);
   try {
-    const response = await fetcher("/api/reviews/summary", {
-      cache: "no-store",
-      signal,
-    });
+    const response = await fetcher("/api/reviews/summary", { cache: "no-store", signal });
     const summary = await readReviewSummaryResponse(response);
     if (!isCurrent()) return undefined;
     apply(summary);
     return summary;
   } catch (problem) {
-    if (
-      (problem instanceof DOMException || problem instanceof Error) &&
-      problem.name === "AbortError"
-    ) {
+    if ((problem instanceof DOMException || problem instanceof Error) && problem.name === "AbortError") {
       return undefined;
     }
     if (!isCurrent()) return undefined;
@@ -200,40 +171,27 @@ export function shouldPauseAutomaticRefresh(
 }
 
 function ticketReference(row: Record<string, unknown>) {
-  const value =
-    row.ticket_number ?? row.zammad_ticket_number ?? row.zammad_ticket_id;
+  const value = row.ticket_number ?? row.zammad_ticket_number ?? row.zammad_ticket_id;
   if (typeof value !== "string" && typeof value !== "number") return null;
   const normalized = String(value).trim().replace(/^#/u, "");
   return normalized || null;
 }
 
 function documentLocale(): Locale {
-  return typeof document !== "undefined" &&
-    document.documentElement.lang.toLowerCase().startsWith("ar")
+  return typeof document !== "undefined"
+    && document.documentElement.lang.toLowerCase().startsWith("ar")
     ? "ar"
     : "en";
 }
 
-export function deliveryFailureGuidance(
-  row: Record<string, unknown>,
-): string | null {
-  if (row.state !== "FAILED_TERMINAL" || !Array.isArray(row.delivery_attempts))
-    return null;
-  const latest = row.delivery_attempts.reduce<Record<string, unknown> | null>(
-    (selected, value) => {
-      if (!value || typeof value !== "object" || Array.isArray(value))
-        return selected;
-      const attempt = value as Record<string, unknown>;
-      return Number.isInteger(attempt.attempt_number) &&
-        (!selected ||
-          Number(attempt.attempt_number) > Number(selected.attempt_number))
-        ? attempt
-        : selected;
-    },
-    null,
-  );
-  return latest?.state === "FAILED_TERMINAL" &&
-    latest.provider_code === "META_CUSTOMER_WINDOW_CLOSED"
-    ? "tenant.deliveries.windowClosedGuidance"
-    : null;
+export function deliveryFailureGuidance(row: Record<string, unknown>): string | null {
+  if (row.state !== "FAILED_TERMINAL" || !Array.isArray(row.delivery_attempts)) return null;
+  const latest = row.delivery_attempts.reduce<Record<string, unknown> | null>((selected, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return selected;
+    const attempt = value as Record<string, unknown>;
+    return Number.isInteger(attempt.attempt_number)
+      && (!selected || Number(attempt.attempt_number) > Number(selected.attempt_number)) ? attempt : selected;
+  }, null);
+  return latest?.state === "FAILED_TERMINAL" && latest.provider_code === "META_CUSTOMER_WINDOW_CLOSED"
+    ? "tenant.deliveries.windowClosedGuidance" : null;
 }
