@@ -1,27 +1,66 @@
 /** Customer-paid signup HTTP contract. No provider identifiers or credentials in views. */
 import type { MetaCoexistenceConsent } from "./meta-coexistence-contract.js";
 export type MetaSignupVariant = "STANDARD" | "BUSINESS_APP";
-export type MetaSignupSdk = { appId: string; configId: string; graphVersion: string; variant?: MetaSignupVariant;
-  extras?: { featureType: "whatsapp_business_app_onboarding"; sessionInfoVersion: "3"; setup: Record<string, never> } };
+export type MetaSignupSdk = {
+  appId: string;
+  configId: string;
+  graphVersion: string;
+  variant?: MetaSignupVariant;
+  extras?: {
+    featureType: "whatsapp_business_app_onboarding";
+    sessionInfoVersion: "3";
+    setup: Record<string, never>;
+  };
+};
 export type MetaSignupStatus =
-  | "AWAITING_AUTHORIZATION" | "EXCHANGING" | "OUTCOME_UNKNOWN"
-  | "SELECTION_REQUIRED" | "NUMBER_REQUIRED" | "ACTION_REQUIRED"
-  | "PROVISIONING" | "COMPLETED" | "FAILED" | "CANCELLED" | "EXPIRED";
+  | "AWAITING_AUTHORIZATION"
+  | "EXCHANGING"
+  | "OUTCOME_UNKNOWN"
+  | "SELECTION_REQUIRED"
+  | "NUMBER_REQUIRED"
+  | "ACTION_REQUIRED"
+  | "PROVISIONING"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLED"
+  | "EXPIRED";
 export type MetaSignupNextAction =
-  | "AUTHORIZE" | "SELECT_NUMBER" | "COMPLETE_META_SETUP" | "REVIEW_EXISTING_NUMBER"
-  | "REVIEW_COEXISTENCE" | "WAIT" | "REVIEW_OUTCOME" | "START_AGAIN" | "DONE";
+  | "AUTHORIZE"
+  | "SELECT_NUMBER"
+  | "COMPLETE_META_SETUP"
+  | "REVIEW_EXISTING_NUMBER"
+  | "REVIEW_COEXISTENCE"
+  | "WAIT"
+  | "REVIEW_OUTCOME"
+  | "START_AGAIN"
+  | "DONE";
 export type MetaSignupReason =
-  | "META_SIGNUP_NOT_CONFIGURED" | "META_SIGNUP_EXPIRED" | "META_SIGNUP_CONSUMED"
-  | "META_SIGNUP_STATE_INVALID" | "META_SIGNUP_REVISION_CONFLICT" | "META_SIGNUP_EXCHANGE_REJECTED"
-  | "META_SIGNUP_EXCHANGE_UNKNOWN" | "META_SIGNUP_CREDENTIAL_UNAVAILABLE"
-  | "META_SIGNUP_PERMISSION_REQUIRED" | "META_SIGNUP_DISCOVERY_UNAVAILABLE"
-  | "META_SIGNUP_NO_PHONE" | "META_SIGNUP_OWNER_UNVERIFIED" | "META_SIGNUP_PHONE_UNVERIFIED"
-  | "META_SIGNUP_MODE_UNKNOWN" | "META_SIGNUP_COEXISTENCE_REQUIRED" | "META_SIGNUP_EXISTING_NUMBER_REVIEW"
-  | "META_SIGNUP_ASSET_CONFLICT" | "META_SIGNUP_REGISTRATION_REJECTED"
-  | "META_SIGNUP_REGISTRATION_UNKNOWN" | "META_SIGNUP_PROVIDER_UNAVAILABLE"
-  | "META_SIGNUP_PAYMENT_ACTION_REQUIRED" | "META_SIGNUP_CANCELLED"
-  | "META_SIGNUP_RECONNECT_TARGET_CHANGED" | "META_SIGNUP_RECONNECT_PAUSE_REQUIRED"
-  | "META_SIGNUP_ADD_ACCESS_ACTIVATION_REQUIRED" | "META_SIGNUP_ADD_ACCESS_STAGE_CHANGED";
+  | "META_SIGNUP_NOT_CONFIGURED"
+  | "META_SIGNUP_EXPIRED"
+  | "META_SIGNUP_CONSUMED"
+  | "META_SIGNUP_STATE_INVALID"
+  | "META_SIGNUP_REVISION_CONFLICT"
+  | "META_SIGNUP_EXCHANGE_REJECTED"
+  | "META_SIGNUP_EXCHANGE_UNKNOWN"
+  | "META_SIGNUP_CREDENTIAL_UNAVAILABLE"
+  | "META_SIGNUP_PERMISSION_REQUIRED"
+  | "META_SIGNUP_DISCOVERY_UNAVAILABLE"
+  | "META_SIGNUP_NO_PHONE"
+  | "META_SIGNUP_OWNER_UNVERIFIED"
+  | "META_SIGNUP_PHONE_UNVERIFIED"
+  | "META_SIGNUP_MODE_UNKNOWN"
+  | "META_SIGNUP_COEXISTENCE_REQUIRED"
+  | "META_SIGNUP_EXISTING_NUMBER_REVIEW"
+  | "META_SIGNUP_ASSET_CONFLICT"
+  | "META_SIGNUP_REGISTRATION_REJECTED"
+  | "META_SIGNUP_REGISTRATION_UNKNOWN"
+  | "META_SIGNUP_PROVIDER_UNAVAILABLE"
+  | "META_SIGNUP_PAYMENT_ACTION_REQUIRED"
+  | "META_SIGNUP_CANCELLED"
+  | "META_SIGNUP_RECONNECT_TARGET_CHANGED"
+  | "META_SIGNUP_RECONNECT_PAUSE_REQUIRED"
+  | "META_SIGNUP_ADD_ACCESS_ACTIVATION_REQUIRED"
+  | "META_SIGNUP_ADD_ACCESS_STAGE_CHANGED";
 
 export type MetaSignupCapabilities = {
   enabled: boolean;
@@ -37,7 +76,8 @@ export type MetaSignupChoice = {
   displayPhoneNumber: string;
   verifiedName?: string;
   mode: "STANDARD" | "COEXISTENCE" | "UNKNOWN";
-  numberState: "REGISTRATION_REQUIRED" | "REGISTERED" | "ACTION_REQUIRED" | "UNKNOWN";
+  numberState:
+    "REGISTRATION_REQUIRED" | "REGISTERED" | "ACTION_REQUIRED" | "UNKNOWN";
   selectable: boolean;
   reasonCode?: MetaSignupReason;
   existingConnection?: { connectionId: string; name: string }; // Same-tenant exact phone/account only; never foreign/revoked history.
@@ -56,11 +96,25 @@ export type MetaSignupReadiness = {
 export type MetaSignupAttemptView = {
   variant?: MetaSignupVariant;
   coexistenceConsent?: MetaCoexistenceConsent;
-  purpose: "NEW_NUMBER" | "RECONNECT" | "ADD_ACCESS" | "TRANSITION_READBACK" | "LEGACY_MIGRATION";
-  target?: { connectionId: string; name: string; state: "PAUSED" | "WORKING"; mode?: "STANDARD" | "COEXISTENCE" }; // Expected captured state; currentness is rechecked for every mutation.
+  purpose:
+    | "NEW_NUMBER"
+    | "RECONNECT"
+    | "ADD_ACCESS"
+    | "TRANSITION_READBACK"
+    | "LEGACY_MIGRATION";
+  target?: {
+    connectionId: string;
+    name: string;
+    state: "PAUSED" | "WORKING";
+    mode?: "STANDARD" | "COEXISTENCE";
+  }; // Expected captured state; currentness is rechecked for every mutation.
   targetTransitionId?: string; // Exact local transition, never a provider ID.
   targetLegacyMigrationId?: string;
-  outcome?: "ACCESS_RENEWED_PAUSED" | "ACCESS_ADDED_PAUSED" | "READBACK_ACCESS_RENEWED" | "MIGRATION_ACCESS_VERIFIED";
+  outcome?:
+    | "ACCESS_RENEWED_PAUSED"
+    | "ACCESS_ADDED_PAUSED"
+    | "READBACK_ACCESS_RENEWED"
+    | "MIGRATION_ACCESS_VERIFIED";
   attemptId: string;
   revision: number;
   expiresAt: string;
@@ -75,12 +129,28 @@ export type MetaSignupAttemptView = {
   connectionId?: string;
   operationId?: string;
 };
-export type MetaSignupStartRequest = { name: string; /* Trimmed 1..100 characters; Unicode Cc rejected. */ payerMode: "CUSTOMER"; idempotencyKey: string; targetConnectionId?: string; targetTransitionId?: string; targetLegacyMigrationId?: string; purpose?: "NEW_NUMBER" | "ADD_ACCESS" /* Mutually exclusive with targetConnectionId, which derives RECONNECT. */; variant?: MetaSignupVariant; coexistenceConsent?: MetaCoexistenceConsent };
+export type MetaSignupStartRequest = {
+  name: string;
+  /* Trimmed 1..100 characters; Unicode Cc rejected. */ payerMode: "CUSTOMER";
+  idempotencyKey: string;
+  targetConnectionId?: string;
+  targetTransitionId?: string;
+  targetLegacyMigrationId?: string;
+  purpose?:
+    | "NEW_NUMBER"
+    | "ADD_ACCESS" /* Mutually exclusive with targetConnectionId, which derives RECONNECT. */;
+  variant?: MetaSignupVariant;
+  coexistenceConsent?: MetaCoexistenceConsent;
+};
 export type MetaSignupStartResponse = MetaSignupAttemptView & {
   challenge?: string; // Only initial creation. Never persist in browser storage.
   sdk: MetaSignupSdk;
 };
-export type MetaSignupExchangeRequest = { challenge: string; code: string; expectedRevision: number };
+export type MetaSignupExchangeRequest = {
+  challenge: string;
+  code: string;
+  expectedRevision: number;
+};
 export type MetaSignupSelectRequest = {
   expectedRevision: number;
   selectionRevision: number;
