@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+from time import monotonic, sleep
 
 from image_registry_retry import last_diagnostic, registry_output
 
@@ -14,6 +16,8 @@ from image_registry_retry import last_diagnostic, registry_output
 images = import_module("images-by-digest")
 IMAGETOOLS = ("docker", "buildx", "imagetools")
 POSITIVE_INTEGER = re.compile(r"[1-9][0-9]*")
+READ_AFTER_WRITE_DELAYS = (2, 4, 8)
+READ_AFTER_WRITE_BUDGET = 30
 
 
 def image_revision(reference):
@@ -43,6 +47,20 @@ def ancestry_status(ancestor, descendant):
         ).returncode
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def is_stale_alias_read(revision, current, commit, ancestry):
+    if revision is None:
+        return False
+    if ancestry == 0:
+        return revision == current or ancestry_status(revision, current) == 0
+    if current == commit:
+        return False
+    return (
+        ancestry_status(commit, current) == 0
+        and ancestry_status(current, "refs/remotes/origin/main") == 0
+        and ancestry_status(revision, current) == 0
+    )
 
 
 def advance_alias(reference, commit):
@@ -80,29 +98,56 @@ def advance_alias(reference, commit):
             timeout=60,
             capture_stdout=False,
         )
-    raw = registry_output(*IMAGETOOLS, "inspect", "--raw", alias, timeout=20)
-    observed_digest = images.sha256(raw)
-    if observed_digest != digest:
+    deadline = monotonic() + READ_AFTER_WRITE_BUDGET
+    observed_revisions = {}
+    run_id = os.environ.get("GITHUB_RUN_ID") or "local"
+    for attempt, delay in enumerate((*READ_AFTER_WRITE_DELAYS, None), start=1):
+        inspect_kwargs = {"timeout": 20}
+        if attempt > 1:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise ValueError(
+                    f"Discovery alias digest mismatch for {alias}: "
+                    f"expected {digest} ({commit}), verification budget exhausted"
+                )
+            inspect_kwargs["timeout"] = min(20, remaining)
+            inspect_kwargs["budget"] = remaining
+        raw = registry_output(*IMAGETOOLS, "inspect", "--raw", alias, **inspect_kwargs)
+        observed_digest = images.sha256(raw)
+        if observed_digest == digest:
+            if ancestry != 0:
+                return f"Kept `{alias}` at `{commit}`.", None
+            return f"Advanced `{alias}` from `{current}` to `{commit}`.", None
         observed = f"{repository}@{observed_digest}"
-        revision = image_revision(observed)
-        if revision is None or (
-            revision != commit
-            and (
-                ancestry_status(commit, revision) != 0
-                or ancestry_status(revision, "refs/remotes/origin/main") != 0
-            )
+        if observed_digest not in observed_revisions:
+            observed_revisions[observed_digest] = image_revision(observed)
+        revision = observed_revisions[observed_digest]
+        if revision == commit or (
+            revision is not None
+            and ancestry_status(commit, revision) == 0
+            and ancestry_status(revision, "refs/remotes/origin/main") == 0
         ):
-            raise ValueError(f"Discovery alias digest mismatch for {alias}")
-        images.verify_signatures(observed, commit=revision)
-        relation = "same" if revision == commit else "newer"
-        return (
-            f"Kept `{alias}` at {relation} main revision `{revision}` "
-            f"(`{observed_digest}`).",
-            "notice",
+            images.verify_signatures(observed, commit=revision)
+            relation = "same" if revision == commit else "newer"
+            return (
+                f"Kept `{alias}` at {relation} main revision `{revision}` "
+                f"(`{observed_digest}`).",
+                "notice",
+            )
+        stale_read = is_stale_alias_read(revision, current, commit, ancestry)
+        if not stale_read or delay is None or monotonic() + delay >= deadline:
+            raise ValueError(
+                f"Discovery alias digest mismatch for {alias}: "
+                f"expected {digest} ({commit}), observed {observed_digest} ({revision})"
+            )
+        print(
+            f"Stale read-after-write for {alias} (run={run_id}) on attempt "
+            f"{attempt}/{len(READ_AFTER_WRITE_DELAYS) + 1} "
+            f"(expected {commit}, observed pre-update revision {revision}); "
+            f"retrying in {delay} seconds.",
+            file=sys.stderr,
         )
-    if ancestry != 0:
-        return f"Kept `{alias}` at `{commit}`.", None
-    return f"Advanced `{alias}` from `{current}` to `{commit}`.", None
+        sleep(delay)
 
 
 def publication_event():

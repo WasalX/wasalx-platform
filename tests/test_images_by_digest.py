@@ -2852,6 +2852,232 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             self.assertEqual(cosign.call_args.args[:2], ("cosign", "verify"))
             self.assertEqual(cosign.call_args.args[-3:], ("--certificate-github-workflow-sha", claim, observed))
 
+    def test_main_alias_retries_stale_read_after_write_until_digest_converges(self):
+        repository = "ghcr.io/wasalx/zammad"
+        alias = repository + ":main"
+        older_raw = b'{"schemaVersion":2,"stage":"older"}'
+        current_raw = b'{"schemaVersion":2,"stage":"current"}'
+        candidate_raw = b'{"schemaVersion":2,"stage":"candidate"}'
+        candidate_ref = repository + "@" + images.sha256(candidate_raw)
+        current_ref = repository + "@" + images.sha256(current_raw)
+        older_ref = repository + "@" + images.sha256(older_raw)
+        git_run = subprocess.run
+
+        def make_commit(directory, message):
+            git_run(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", message],
+                cwd=directory, check=True,
+            )
+            return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=directory, text=True).strip()
+
+        def labels(revision):
+            return json.dumps({"org.opencontainers.image.revision": revision}).encode()
+
+        with tempfile.TemporaryDirectory() as directory:
+            git_run(["git", "init", "--quiet"], cwd=directory, check=True)
+            older = make_commit(directory, "older")
+            current = make_commit(directory, "current")
+            candidate = make_commit(directory, "candidate")
+            git_run(["git", "update-ref", "refs/remotes/origin/main", candidate], cwd=directory, check=True)
+
+            cases = (
+                (
+                    "pre-update current revision",
+                    candidate_ref,
+                    candidate,
+                    current,
+                    [current_raw, current_raw, candidate_raw],
+                    {current_ref: labels(current)},
+                    [2, 4],
+                    True,
+                    f"Advanced `{alias}` from `{current}` to `{candidate}`.",
+                    None,
+                ),
+                (
+                    "older ancestor of current",
+                    candidate_ref,
+                    candidate,
+                    current,
+                    [older_raw, candidate_raw],
+                    {older_ref: labels(older)},
+                    [2],
+                    True,
+                    f"Advanced `{alias}` from `{current}` to `{candidate}`.",
+                    None,
+                ),
+                (
+                    "superseded commit with cross-run stale read",
+                    current_ref,
+                    current,
+                    candidate,
+                    [older_raw, candidate_raw],
+                    {older_ref: labels(older), candidate_ref: labels(candidate)},
+                    [2],
+                    False,
+                    f"Kept `{alias}` at newer main revision `{candidate}` (`{images.sha256(candidate_raw)}`).",
+                    "notice",
+                ),
+            )
+            for (
+                name,
+                reference,
+                commit,
+                initial_revision,
+                raw_reads,
+                digest_labels,
+                expected_delays,
+                expect_create,
+                expected_message,
+                expected_annotation,
+            ) in cases:
+                with self.subTest(name=name):
+                    now = 100.0
+                    reads = iter(raw_reads)
+                    inspected_digests = []
+                    created = []
+
+                    def advance_clock(delay):
+                        nonlocal now
+                        now += delay
+
+                    def registry(*command, **kwargs):
+                        if command[3] == "create":
+                            created.append(command)
+                            return None
+                        if command[4] == "--raw":
+                            self.assertEqual(command[-1], alias)
+                            return next(reads)
+                        target = command[-1]
+                        if target == alias:
+                            return labels(initial_revision)
+                        inspected_digests.append(target)
+                        return digest_labels[target]
+
+                    with (
+                        patch.object(aliases, "registry_output", side_effect=registry),
+                        patch.object(aliases.images, "verify_signatures") as verify,
+                        patch.object(
+                            subprocess,
+                            "run",
+                            side_effect=lambda command, **kw: git_run(command, **{"cwd": directory, **kw}),
+                        ),
+                        patch.object(aliases, "monotonic", side_effect=lambda: now),
+                        patch.object(aliases, "sleep", side_effect=advance_clock) as sleep,
+                        redirect_stderr(io.StringIO()) as stderr,
+                    ):
+                        message, annotation = aliases.advance_alias(reference, commit)
+                    self.assertEqual(message, expected_message)
+                    self.assertEqual(annotation, expected_annotation)
+                    self.assertEqual(len(created), int(expect_create))
+                    self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in expected_delays])
+                    self.assertIn("Stale read-after-write", stderr.getvalue())
+                    self.assertEqual(inspected_digests, list(digest_labels))
+                    if expect_create:
+                        verify.assert_not_called()
+                    else:
+                        verify.assert_called_once_with(candidate_ref, commit=candidate)
+
+    def test_main_alias_stale_read_fails_closed_after_retry_or_budget_exhaustion(self):
+        repository = "ghcr.io/wasalx/production-cloudflared"
+        alias = repository + ":main"
+        stale_raw = b'{"schemaVersion":2,"stage":"stale"}'
+        candidate_raw = b'{"schemaVersion":2,"stage":"candidate"}'
+        stale_ref = repository + "@" + images.sha256(stale_raw)
+        candidate_ref = repository + "@" + images.sha256(candidate_raw)
+        current, commit = "b" * 40, "a" * 40
+        stale_labels = json.dumps({"org.opencontainers.image.revision": current}).encode()
+
+        cases = (
+            ("retry limit exhausted", [100.0, 100.0, 102.0, 102.0, 106.0, 106.0, 114.0], [2, 4, 8], 4),
+            ("budget exhausted", [100.0, 129.0], [], 1),
+        )
+        for name, ticks, expected_delays, expected_raw_reads in cases:
+            with self.subTest(name=name):
+                clock = iter(ticks)
+                raw_reads = 0
+
+                def registry(*command, **kwargs):
+                    nonlocal raw_reads
+                    if command[3] == "create":
+                        return None
+                    if command[4] == "--raw":
+                        raw_reads += 1
+                        return stale_raw
+                    self.assertIn(command[-1], (alias, stale_ref))
+                    return stale_labels
+
+                with (
+                    patch.object(aliases, "registry_output", side_effect=registry),
+                    patch.object(aliases, "ancestry_status", side_effect=lambda ancestor, descendant: 0 if (ancestor, descendant) == (current, commit) else 1),
+                    patch.object(aliases.images, "verify_signatures") as verify,
+                    patch.object(aliases, "monotonic", side_effect=lambda: next(clock)),
+                    patch.object(aliases, "sleep") as sleep,
+                    redirect_stderr(io.StringIO()),
+                    self.assertRaisesRegex(ValueError, "Discovery alias digest mismatch"),
+                ):
+                    aliases.advance_alias(candidate_ref, commit)
+                self.assertEqual(raw_reads, expected_raw_reads)
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in expected_delays])
+                verify.assert_not_called()
+
+    def test_main_alias_unrelated_digest_mismatch_fails_closed_without_retry(self):
+        repository = "ghcr.io/wasalx/zammad"
+        alias = repository + ":main"
+        candidate_raw = b'{"schemaVersion":2,"stage":"candidate"}'
+        unrelated_raw = b'{"schemaVersion":2,"stage":"unrelated"}'
+        candidate_ref = repository + "@" + images.sha256(candidate_raw)
+        unrelated_ref = repository + "@" + images.sha256(unrelated_raw)
+        git_run = subprocess.run
+
+        def make_commit(directory, message):
+            git_run(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", message],
+                cwd=directory, check=True,
+            )
+            return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=directory, text=True).strip()
+
+        with tempfile.TemporaryDirectory() as directory:
+            git_run(["git", "init", "--quiet"], cwd=directory, check=True)
+            base = make_commit(directory, "base")
+            current = make_commit(directory, "current")
+            commit = make_commit(directory, "commit")
+            git_run(["git", "update-ref", "refs/remotes/origin/main", commit], cwd=directory, check=True)
+            git_run(["git", "checkout", "--quiet", "-b", "diverged", base], cwd=directory, check=True)
+            diverged = make_commit(directory, "diverged")
+
+            raw_reads = 0
+
+            def registry(*command, **kwargs):
+                nonlocal raw_reads
+                if command[3] == "create":
+                    return None
+                if command[4] == "--raw":
+                    raw_reads += 1
+                    return unrelated_raw
+                target = command[-1]
+                revision = current if target == alias else diverged
+                self.assertIn(target, (alias, unrelated_ref))
+                return json.dumps({"org.opencontainers.image.revision": revision}).encode()
+
+            with (
+                patch.object(aliases, "registry_output", side_effect=registry),
+                patch.object(aliases.images, "verify_signatures") as verify,
+                patch.object(
+                    subprocess,
+                    "run",
+                    side_effect=lambda command, **kw: git_run(command, **{"cwd": directory, **kw}),
+                ),
+                patch.object(aliases, "monotonic", return_value=100.0),
+                patch.object(aliases, "sleep") as sleep,
+                self.assertRaisesRegex(ValueError, "Discovery alias digest mismatch"),
+            ):
+                aliases.advance_alias(candidate_ref, commit)
+            self.assertEqual(raw_reads, 1)
+            sleep.assert_not_called()
+            verify.assert_not_called()
+
     def test_alias_lookup_skips_missing_alias_and_fails_fast_on_denied_access(self):
         reference = "ghcr.io/wasalx/portal@" + images.sha256(b"manifest")
         for diagnostic in (b"ERROR: ghcr.io/wasalx/portal:main: not found", b"denied: unauthorized"):
