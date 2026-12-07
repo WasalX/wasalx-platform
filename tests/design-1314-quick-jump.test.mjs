@@ -15,8 +15,13 @@ import { can, tenantRoles } from "../packages/core/src/tenant-permissions.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
+
 function translatorFor(dictionary) {
   return (key, values) => translateMessage(dictionary, key, values);
+}
+
+function ws(id, name, role, current = false) {
+  return { id, name, role, current };
 }
 
 function viewIdsOf(commands) {
@@ -270,14 +275,7 @@ test("quick-jump role matrix fails closed for every role", () => {
       isPrivateDemo: false,
       currentView: "overview",
       navigation: ADVERSARIAL_NAV,
-      workspaces: [
-        {
-          id: "ws-2",
-          name: "Second Workspace",
-          role: "tenant_owner",
-          current: false,
-        },
-      ],
+      workspaces: [ws("ws-2", "Second Workspace", "tenant_owner")],
       attentionDeliveryCount: 5,
       openReviewCount: 5,
       t,
@@ -292,42 +290,12 @@ test("quick-jump role matrix fails closed for every role", () => {
 
 test("quick-jump filters EN and AR commands safely", () => {
   const workspaces = [
-    {
-      id: "ws-1",
-      name: "Current Org",
-      role: "tenant_owner",
-      current: true,
-    },
-    {
-      id: "ws-2",
-      name: "Acme Support",
-      role: "tenant_admin",
-      current: false,
-    },
-    {
-      id: "ws-2",
-      name: "Dup Org",
-      role: "tenant_admin",
-      current: false,
-    },
-    {
-      id: "ws-3",
-      name: "دعم الشرق الأوسط",
-      role: "supervisor",
-      current: false,
-    },
-    {
-      id: "ws-bad",
-      name: "Invalid Role Org",
-      role: "platform_admin",
-      current: false,
-    },
-    {
-      id: "",
-      name: "Empty ID Org",
-      role: "tenant_owner",
-      current: false,
-    },
+    ws("ws-1", "Current Org", "tenant_owner", true),
+    ws("ws-2", "Acme Support", "tenant_admin"),
+    ws("ws-2", "Dup Org", "tenant_admin"),
+    ws("ws-3", "دعم الشرق الأوسط", "supervisor"),
+    ws("ws-bad", "Invalid Role Org", "platform_admin"),
+    ws("", "Empty ID Org", "tenant_owner"),
   ];
 
   const enCommands = buildQuickJumpCommands({
@@ -395,12 +363,16 @@ test("shortcut guards protect inputs and open modals", () => {
   assert.equal(isEditableShortcutTarget(editableDiv), true);
   const comboboxTarget = {
     tagName: "DIV",
-    getAttribute: (name) => (name === "role" ? "combobox" : null),
+    getAttribute(name) {
+      return name === "role" ? "combobox" : null;
+    },
   };
   assert.equal(isEditableShortcutTarget(comboboxTarget), true);
   const nestedInputTarget = {
     tagName: "SPAN",
-    closest: () => ({ tagName: "INPUT" }),
+    closest() {
+      return { tagName: "INPUT" };
+    },
   };
   assert.equal(isEditableShortcutTarget(nestedInputTarget), true);
   assert.equal(hasOpenModalDialog(null), false);
