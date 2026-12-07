@@ -2349,10 +2349,21 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
 test("Foundation Keycloak compiles the mail fence offline with a digest-pinned JDK", async () => {
   const recipe = await read("Dockerfile.foundation-keycloak");
   const builder = recipe.split(/^FROM /mu).find(stage => stage.split("\n")[0].endsWith(" AS mail-fence"));
-  assert.match(builder, /^\S+:21\.[^\s@]+-jdk-alpine@sha256:[a-f0-9]{64} AS mail-fence$/mu);
+  const imageMatch = builder?.match(/^(\S+):21\.[^\s@]+-jdk-alpine@sha256:[a-f0-9]{64} AS mail-fence$/mu);
+  assert(imageMatch, "mail-fence builder must pin a Java 21 LTS alpine JDK by digest");
   assert.deepEqual(builder.match(/^RUN.*$/gmu)?.map(command => command.split(" ").slice(0, 2)), [
     ["RUN", "--network=none"],
   ]);
+  const dependabot = parse(await read(".github/dependabot.yml"));
+  const docker = dependabot.updates.find(update => update["package-ecosystem"] === "docker");
+  const dependabotName = imageMatch[1].replace(/^[^/]+\.[^/]+\//u, "");
+  for (const name of new Set([dependabotName, dependabotName.replace(/^library\//u, "")])) {
+    assert.deepEqual(
+      docker?.ignore?.find(rule => rule["dependency-name"] === name),
+      { "dependency-name": name, "update-types": ["version-update:semver-major"] },
+      `Docker Dependabot must hold major updates for ${name} on Java 21 LTS`,
+    );
+  }
 });
 
 test("Hosted Keycloak cleanup verifies the prebuilt tag and attempts other resources after a failure", async () => {

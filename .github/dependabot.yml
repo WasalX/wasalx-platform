@@ -80,6 +80,11 @@ updates:
     ignore:
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
+      # Keep Keycloak's mail-fence JDK on Java 21 LTS to match the OpenJDK 21 runtime.
+      - dependency-name: "library/eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
     groups:
       docker-version-updates:
         patterns: ['*']
