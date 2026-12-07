@@ -176,19 +176,69 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     assert.deepEqual(lanes, ["application-e2e"]);
   const integration = (lanes) =>
     assert(lanes.includes("integration"), lanes.join(", "));
+  const portalHttp = (lanes) =>
+    assert(lanes.includes("portal-http"), lanes.join(", "));
+  const noPortalHttp = (lanes) =>
+    assert(!lanes.includes("portal-http"), lanes.join(", "));
   const cases = [
     ["tests/e2e/team-actions.fixture.ts", onlyApplication],
     [
       "app/api/team/route.ts",
       (lanes) => {
         application(lanes);
-        assert.deepEqual(lanes, ["integration", "application-e2e"]);
+        assert.deepEqual(lanes, [
+          "integration",
+          "portal-http",
+          "application-e2e",
+        ]);
       },
     ],
-    ["app/platform/page.tsx", integration],
-    ["app/api/connections/[id]/disconnect/route.ts", integration],
-    ["public/favicon.svg", integration],
-    ["tests/multitenant-e2e.test.mjs", integration],
+    [
+      "app/platform/page.tsx",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+      },
+    ],
+    [
+      "app/api/connections/[id]/disconnect/route.ts",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+      },
+    ],
+    [
+      "public/favicon.svg",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+      },
+    ],
+    [
+      "tests/app-first-load-js-budget.json",
+      (lanes) => {
+        assert.deepEqual(lanes, ["integration", "portal-http"]);
+      },
+    ],
+    [
+      "tests/rendered-html.test.mjs",
+      (lanes) => {
+        assert.deepEqual(lanes, ["integration", "portal-http"]);
+      },
+    ],
+    [
+      "tests/portal-security-headers.test.mjs",
+      (lanes) => {
+        assert.deepEqual(lanes, ["integration", "portal-http"]);
+      },
+    ],
+    [
+      "tests/multitenant-e2e.test.mjs",
+      (lanes) => {
+        integration(lanes);
+        noPortalHttp(lanes);
+      },
+    ],
     [
       "tests/support/notion-token-provider.fixture.mjs",
       (lanes) => assert.deepEqual(lanes, ["integration"]),
@@ -197,14 +247,33 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
       "tests/support/compose-readiness.mjs",
       (lanes) => assert.deepEqual(lanes, ["integration", "dev-install"]),
     ],
-    ["app/platform/PlatformConsole.tsx", application],
-    ["app/page.tsx", application],
-    ["app/not-found.tsx", application],
+    [
+      "app/platform/PlatformConsole.tsx",
+      (lanes) => {
+        application(lanes);
+        portalHttp(lanes);
+      },
+    ],
+    [
+      "app/page.tsx",
+      (lanes) => {
+        application(lanes);
+        portalHttp(lanes);
+      },
+    ],
+    [
+      "app/not-found.tsx",
+      (lanes) => {
+        application(lanes);
+        portalHttp(lanes);
+      },
+    ],
     [
       "services/control-api/src/audit.ts",
       (lanes) => {
         application(lanes);
         integration(lanes);
+        noPortalHttp(lanes);
       },
     ],
     ["docs/control-api-pagination.md", (lanes) => assert.deepEqual(lanes, [])],
@@ -215,6 +284,7 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
           lanes.includes("integration") && lanes.length <= 3,
           lanes.join(", "),
         );
+        noPortalHttp(lanes);
       },
     ],
   ];
@@ -224,6 +294,13 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
       const lanes = selectedLanes(plan);
       subtest.diagnostic(`${file}: ${lanes.join(", ") || "no lanes"}`);
       check(lanes);
+    });
+  }
+  for (const sharedConfig of ["vite.config.ts", "next.config.ts"]) {
+    await t.test(`${sharedConfig} selects full tier`, () => {
+      const plan = select(cwd, base, sharedConfig);
+      assert.equal(plan.full, true, plan.reason);
+      assert.equal(plan.checks, true);
     });
   }
 });

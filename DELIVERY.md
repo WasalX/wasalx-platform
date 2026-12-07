@@ -22,7 +22,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 ### CI/CD tiers
 
-**Tier 1, PR gate.** [CI](.github/workflows/ci.yml) always runs `ci-gate` for PRs. It requires workflow lint, PR format, privacy, dependency review, applicable source and infrastructure checks, and any required review verdict. A required job that fails, is cancelled, is missing, or skips unexpectedly fails admission. The [verified diff selector](scripts/ci-selection.mjs) selects affected tests and jobs. Changes under `.github/`, patches, selector code or its tests, package manifests, lockfiles, workspace settings, `.npmrc`, and shared configuration select all applicable Tier 1 checks. Structural changes, unmapped inputs, and unreadable diffs also select the full tier.
+**Tier 1, PR gate.** [CI](.github/workflows/ci.yml) always runs `ci-gate` for PRs. It requires workflow lint, PR format, privacy, dependency review, applicable source, portal HTTP, and infrastructure checks, and any required review verdict. A required job that fails, is cancelled, is missing, or skips unexpectedly fails admission. The [verified diff selector](scripts/ci-selection.mjs) selects affected tests and jobs. Changes under `.github/`, patches, selector code or its tests, package manifests, lockfiles, workspace settings, `.npmrc`, and shared configuration select all applicable Tier 1 checks. Structural changes, unmapped inputs, and unreadable diffs also select the full tier.
 
 **Tier 2, main push.** The [fast guard](.github/workflows/main-fast.yml) builds and typechecks services, builds the portal, and checks its HTTP rendering and security headers. A newer push supersedes the previous fast guard. Main `ci-gate` requires successful image publication. [Main CodeQL](.github/workflows/codeql.yml) scans independently.
 
@@ -40,6 +40,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | CI | `seed-caches` | 3 | Warms tool and build caches on the six-hour schedule and maintenance dispatches. |
 | CI | `seed-zammad-cache` | 3 | Warms pinned Zammad image layers on the maintenance cadence. |
 | CI | `integration` | 3 | Runs all PostgreSQL suites across four shards. |
+| CI | `portal-http` | 1 | Builds the portal and checks its HTTP rendering, `/app` JS bundle budget, and security headers when selected on PRs. |
 | CI | `portal-browser-build` | 3 | Builds the portal artifact used by browser jobs. |
 | CI | `portal-integration` | 3 | Exercises the built portal, signed sessions and platform flows. |
 | CI | `application-e2e` | 3 | Covers operator journeys across Chromium roles and locales. |
@@ -174,7 +175,7 @@ The sample preserves existing job-limit evidence. Workflow YAML defines the limi
 | Rule | Reason | Review date |
 | --- | --- | --- |
 | CI/CD: Private deny list and prospective squash identities in hosted CI | Hosted PR privacy uses public patterns and checks the opener. The private hook checks local identities and the full deny list. The hosted push scan checks the resulting squash commit on main. | 2026-12-14 |
-| CI/CD and Project definition files: Measure job durations and cap timeouts from p95 | The [sample](.github/ci-timings.json) covers the main image publication matrix. The code-scanning gate still has a fixed two-minute API budget pending hosted timing evidence. Some measured jobs retain explicit headroom for cold builds, retries on external operations, or slow setup. | 2026-12-14 |
+| CI/CD and Project definition files: Measure job durations and cap timeouts from p95 | The [sample](.github/ci-timings.json) covers the main image publication matrix. The code-scanning gate has a fixed two-minute API budget and `portal-http` shares the four-minute portal build cap pending hosted timing evidence. Some measured jobs retain explicit headroom for cold builds, retries on external operations, or slow setup. | 2026-12-14 |
 | CI/CD: Local pre-commit and pre-push hooks | The private Git hook runs the deny check. Hosted CI runs the [source checks](#source-checks) until the hook can select and run the corresponding fast checks. | 2026-12-14 |
 | CI/CD: Runner pickup under 5 s and job setup under 15 s | Both measures miss their targets in the [post-cutover sample](#speed-and-quality-gates). Track contention and repeated setup with the [CI speed work](https://github.com/WasalX/wasalx-platform/issues/511). | 2026-12-14 |
 | CI/CD: PR feedback and time to mergeable at p50 under 1 min and p95 at most 2 min | The post-cutover sample is above budget. See [Speed and quality gates](#speed-and-quality-gates) and [#511](https://github.com/WasalX/wasalx-platform/issues/511). | 2026-12-14 |
