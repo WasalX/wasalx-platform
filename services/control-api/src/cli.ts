@@ -11,7 +11,8 @@ if (command === "serve") {
   const { migrate } = await import("./migrate.js");
   await migrate(migrationsPath);
 } else if (command === "admit-commercial-go") {
-  const { runCommercialGoAdmission } = await import("./commercial-go-admission.js");
+  const { runCommercialGoAdmission } =
+    await import("./commercial-go-admission.js");
   await runCommercialGoAdmission();
 } else {
   throw new Error(`Unknown control API command: ${command}`);
