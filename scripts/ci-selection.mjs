@@ -235,6 +235,17 @@ function dependencyGraph(tracked, cwd) {
     ) {
       addDirectory("app", () => true);
       addDirectory("public", () => true);
+      addDirectory("worker");
+      addDirectory("build");
+      addDirectory("drizzle", () => true);
+      for (const config of [
+        "hosting.json",
+        "wrangler.jsonc",
+        "wrangler.toml",
+        "wrangler.json",
+      ]) {
+        if (tracked.has(config)) entryInputs.add(config);
+      }
     }
     if (testDir) {
       const namedSpecs = contents.includes("testMatch:") ? tokens : null;
