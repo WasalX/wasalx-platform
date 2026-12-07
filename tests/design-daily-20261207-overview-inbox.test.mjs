@@ -178,6 +178,22 @@ test("Overview pending delivery dedupe and attention (#1311)", async () => {
     overview,
     /<div className="health-row" key=\{item\.id\}>[\s\S]*?<small className=\{item\.tone === "danger" \? "danger-text" : "warning-text"\}>[\s\S]*?<button type="button" className="text-button" onClick=\{item\.onOpen\}>/u,
   );
+  const attentionStart = overview.indexOf("const attentionItems:");
+  const attentionEnd = overview.indexOf(
+    "const visibleAttentionItems =",
+    attentionStart,
+  );
+  assert.ok(attentionStart > 0 && attentionEnd > attentionStart);
+  const attentionBlock = overview.slice(attentionStart, attentionEnd);
+  assert.match(
+    attentionBlock,
+    /actionLabel:\s*t\("tenant\.overview\.attention\.viewConnection"\)/u,
+  );
+  assert.doesNotMatch(
+    attentionBlock,
+    /tenant\.setup\.actions\.view|tenant\.metaSignup\.view|tenant\.overview\.openConnections/u,
+    "Overview attention actions must not reuse setup or connections CTA keys",
+  );
 });
 
 test("Inbox recovery action and New ticket note (#1311)", async () => {
@@ -269,6 +285,55 @@ test("Overview and Inbox i18n plural and Arabic parity (#1311)", async () => {
   );
   assert.equal(en("tenant.actions.openTeamAccess"), "Open Team & access");
   assert.equal(ar("tenant.actions.openTeamAccess"), "فتح الفريق والصلاحيات");
+  assert.equal(
+    en("tenant.overview.attention.viewConnection"),
+    "Inspect connection",
+  );
+  assert.equal(ar("tenant.overview.attention.viewConnection"), "فحص الاتصال");
+  assert.equal(
+    en("tenant.overview.attention.viewDelivery"),
+    "Inspect delivery",
+  );
+  assert.equal(ar("tenant.overview.attention.viewDelivery"), "فحص التسليم");
+
+  // Overview attention CTAs must stay distinct from setup-dialog and
+  // connections-navigation labels in both locales to avoid accessible-name
+  // collisions when onboarding opens over Overview (#1343).
+  const attentionActionKeys = [
+    "tenant.overview.attention.viewConnection",
+    "tenant.overview.attention.viewDelivery",
+    "tenant.overview.attention.openReviews",
+    "tenant.actions.openTeamAccess",
+    "tenant.actions.viewDetails",
+  ];
+  const conflictingOverviewKeys = [
+    "tenant.setup.actions.view",
+    "tenant.setup.actions.start",
+    "tenant.setup.actions.continue",
+    "tenant.setup.actions.back",
+    "tenant.setup.actions.cancel",
+    "tenant.setup.actions.close",
+    "tenant.metaSignup.view",
+    "tenant.overview.openConnections",
+  ];
+  const locales = [
+    { locale: "en", translate: en },
+    { locale: "ar", translate: ar },
+  ];
+  for (const { locale, translate } of locales) {
+    for (const attentionKey of attentionActionKeys) {
+      const attentionLabel = translate(attentionKey).toLowerCase();
+      for (const otherKey of conflictingOverviewKeys) {
+        const otherLabel = translate(otherKey).toLowerCase();
+        assert.equal(
+          attentionLabel.includes(otherLabel) ||
+            otherLabel.includes(attentionLabel),
+          false,
+          `${locale} ${attentionKey} must not collide with ${otherKey}`,
+        );
+      }
+    }
+  }
 
   const addedKeys = [
     "tenant.actions.openTeamAccess",

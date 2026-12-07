@@ -780,7 +780,7 @@ export const arabicTenantMessages = {
   "tenant.overview.currentWindow": "نافذة العمليات الحالية",
   "tenant.overview.attention.title": "عناصر تتطلب الانتباه",
   "tenant.overview.attention.description": "افتح الاتصال أو التسليم أو إعداد الوصول المتأثر لمعالجته.",
-  "tenant.overview.attention.viewConnection": "عرض الاتصال",
+  "tenant.overview.attention.viewConnection": "فحص الاتصال",
   "tenant.overview.attention.viewDelivery": "فحص التسليم",
   "tenant.overview.attention.openReviews": "فتح قائمة المراجعة",
   "tenant.overview.attention.more": "توجد {count} عناصر إضافية تتطلب الانتباه",

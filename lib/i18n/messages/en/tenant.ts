@@ -777,7 +777,7 @@ export const englishTenantMessages = {
   "tenant.overview.currentWindow": "Current operational window",
   "tenant.overview.attention.title": "Items needing attention",
   "tenant.overview.attention.description": "Open an affected connection, delivery, or access setting to resolve it.",
-  "tenant.overview.attention.viewConnection": "View connection",
+  "tenant.overview.attention.viewConnection": "Inspect connection",
   "tenant.overview.attention.viewDelivery": "Inspect delivery",
   "tenant.overview.attention.openReviews": "Open review queue",
   "tenant.overview.attention.more": "{count} more items need attention",
