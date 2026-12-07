@@ -430,12 +430,12 @@ function configureDevSmtp(services, repository) {
     tmpfs: ["/tmp:rw,nosuid,nodev,noexec,mode=1777,size=1m"],
     networks: { [smtpNetwork]: null },
     volumes: [
-      "dev-install/smtp-sink.mjs",
-      "contracts/smtp-simulation-server.mjs",
+      "scripts/dev-install/smtp-sink.mjs",
+      "scripts/contracts/smtp-simulation-server.mjs",
     ].map((file) => ({
       type: "bind",
-      source: resolve(repository, "scripts", file),
-      target: "/smtp/" + file,
+      source: resolve(repository, file),
+      target: "/smtp/" + file.slice("scripts/".length),
       read_only: true,
     })),
   };

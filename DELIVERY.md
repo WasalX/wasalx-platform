@@ -15,14 +15,14 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 ## Checks
 
 - The [Docker stack smoke preflight](scripts/test-docker-stack.sh) runs in Unit 1/2 on affected PRs, both [main CI schedules](#cicd-tiers), and full manual CI runs.
-- [`dev-install-dryrun`](.github/workflows/ci.yml) runs the installer in a disposable container on both [main CI schedules](#cicd-tiers) and full manual CI runs.
+- [`dev-install-dryrun`](.github/workflows/ci.yml) runs the installer in a disposable container on affected PRs, both [main CI schedules](#cicd-tiers), and full manual CI runs.
 - [Main publication](.github/workflows/branch-image.yml) binds a direct squash merge to the PR whose merge SHA matches the main push. It verifies Tier 1 success for that PR's exact head and merge ref before publishing.
 - [Nightly install](.github/workflows/nightly-install.yml) independently rehearses installation and recreation from published images. RC tags trigger a rehearsal for the exact tagged commit. See the [installer evidence rules](docs/release.md#nightly-installer-evidence).
 - The [quarterly restore workflow](.github/workflows/control-plane-restore.yml) tests control-plane PostgreSQL recovery on a disposable runner. Use the [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md#rehearse-recovery) for the separate object-backed rehearsal.
 
 ### CI/CD tiers
 
-**Tier 1, PR gate.** [CI](.github/workflows/ci.yml) always runs `ci-gate` for PRs. It requires workflow lint, PR format, privacy, dependency review, applicable source, portal HTTP, and infrastructure checks, and any required review verdict. A required job that fails, is cancelled, is missing, or skips unexpectedly fails admission. The [verified diff selector](scripts/ci-selection.mjs) selects affected tests and jobs. Changes under `.github/`, patches, selector code or its tests, package manifests, lockfiles, workspace settings, `.npmrc`, and shared configuration select all applicable Tier 1 checks. Structural changes, unmapped inputs, and unreadable diffs also select the full tier.
+**Tier 1, PR gate.** [CI](.github/workflows/ci.yml) always runs `ci-gate` for PRs. It requires workflow lint, PR format, privacy, dependency review, applicable source, portal HTTP, DEV install, and infrastructure checks, and any required review verdict. A required job that fails, is cancelled, is missing, or skips unexpectedly fails admission. The [verified diff selector](scripts/ci-selection.mjs) selects affected tests and jobs. Changes under `.github/`, patches, selector code or its tests, package manifests, lockfiles, workspace settings, `.npmrc`, and shared configuration select all applicable Tier 1 checks. Structural changes, unmapped inputs, and unreadable diffs also select the full tier.
 
 **Tier 2, main push.** The [fast guard](.github/workflows/main-fast.yml) builds and typechecks services, builds the portal, and checks its HTTP rendering and security headers. A newer push supersedes the previous fast guard. Main `ci-gate` requires successful image publication. [Main CodeQL](.github/workflows/codeql.yml) scans independently.
 
@@ -35,7 +35,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | CI | `storybook` | 3 | Runs Chromium accessibility, RTL and visual journeys. |
 | CI | `privacy` | 1 | Enforces the privacy result before admission. |
 | CI | `dependency-review` | 1 | Reviews dependency changes against the PR base. |
-| CI | `dev-install-dryrun` | 3 | Exercises the installer in a disposable container. |
+| CI | `dev-install-dryrun` | 1, 3 | Exercises the installer in a disposable container when selected on PRs and in every full Tier 3 run. |
 | CI | `checks` | 1, 3 | Checks formatting, lint, type safety and test collection, and runs affected or full unit shards. |
 | CI | `seed-caches` | 3 | Warms tool and build caches on the six-hour schedule and maintenance dispatches. |
 | CI | `seed-zammad-cache` | 3 | Warms pinned Zammad image layers on the maintenance cadence. |

@@ -237,6 +237,95 @@ test("portal runners trace worker, Vite build plugin, drizzle, and hosting input
   });
 });
 
+test("dev-install traces preflight script, SMTP bind mounts, and Compose asset directories", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ci-selection-dev-install-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const fixtures = {
+    "package.json": "{}",
+    "compose.yaml": "services: {}\n",
+    "compose.full.yaml": `
+services:
+  keycloak:
+    volumes:
+      - ./infra/docker/full/keycloak/themes/wasalx:/opt/keycloak/themes/wasalx:ro
+      - ./app/fonts:/opt/keycloak/themes/wasalx/login/resources/fonts:ro
+      - ./public:/opt/keycloak/themes/wasalx/login/resources/shared:ro
+  tenant-provisioner:
+    volumes:
+      - type: bind
+        source: \${WASALX_PROVISIONER_TOKEN_FILE:-./infra/docker/full/provisioner/unconfigured-token}
+        target: /run/token
+        read_only: true
+`,
+    "scripts/test-docker-stack.sh":
+      "#!/usr/bin/env bash\nnode --test scripts/dev-install/startup-preflight.test.mjs\n",
+    "scripts/dev-install/startup-preflight.test.mjs":
+      'import "./container-stack.mjs";\n',
+    "scripts/dev-install/container-stack.mjs": `
+const volumes = [
+  "scripts/dev-install/smtp-sink.mjs",
+  "scripts/contracts/smtp-simulation-server.mjs",
+];
+export const files = ["compose.yaml", "compose.full.yaml", ...volumes];
+`,
+    "scripts/dev-install/smtp-sink.mjs":
+      'import "../contracts/smtp-simulation-server.mjs";\n',
+    "scripts/contracts/smtp-simulation-server.mjs":
+      "export const createSmtpBoundary = () => null;\n",
+    "infra/docker/full/keycloak/themes/wasalx/login/theme.properties":
+      "parent=keycloak.v2\n",
+    "app/fonts/LICENSE.txt": "OFL\n",
+    "public/favicon.svg": "<svg />\n",
+    "infra/docker/full/provisioner/unconfigured-token": "placeholder\n",
+    // Unit-test references ensure none of these files rely on unmapped full-tier fallback.
+    "tests/dev-install-unit-coverage.test.mjs": `
+const refs = [
+  "scripts/test-docker-stack.sh",
+  "scripts/dev-install/smtp-sink.mjs",
+  "scripts/contracts/smtp-simulation-server.mjs",
+  "infra/docker/full/keycloak/themes/wasalx/login/theme.properties",
+  "app/fonts/LICENSE.txt",
+  "public/favicon.svg",
+  "infra/docker/full/provisioner/unconfigured-token",
+];
+console.log(refs);
+`,
+    "services/example/package.json": '{"name":"@wasalx/example"}',
+    "services/example/src/query.ts": "export const query = 1;",
+    "scripts/test-postgres-integration.mjs": 'import "@wasalx/example";',
+  };
+  for (const [file, contents] of Object.entries(fixtures))
+    write(join(cwd, file), contents);
+  git(cwd, "init", "--quiet");
+  git(cwd, "add", ".");
+  git(cwd, "commit", "--quiet", "-m", "Base");
+  const base = git(cwd, "rev-parse", "HEAD");
+  const change = (file) => select(cwd, base, file);
+
+  for (const file of [
+    "scripts/test-docker-stack.sh",
+    "scripts/dev-install/smtp-sink.mjs",
+    "scripts/contracts/smtp-simulation-server.mjs",
+    "infra/docker/full/keycloak/themes/wasalx/login/theme.properties",
+    "app/fonts/LICENSE.txt",
+    "public/favicon.svg",
+    "infra/docker/full/provisioner/unconfigured-token",
+  ]) {
+    await t.test(file, () => {
+      assert.deepEqual(
+        selectedLanes(change(file)),
+        ["dev-install"],
+        `${file} must select dev-install`,
+      );
+    });
+  }
+  await t.test("unrelated service stays off dev-install", () => {
+    assert.deepEqual(selectedLanes(change("services/example/src/query.ts")), [
+      "integration",
+    ]);
+  });
+});
+
 test("single-file changes in the PR tree reach only affected lanes", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ci-selection-tree-"));
   const cwd = join(directory, "tree");
@@ -255,6 +344,8 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     assert(lanes.includes("integration"), lanes.join(", "));
   const portalHttp = (lanes) =>
     assert(lanes.includes("portal-http"), lanes.join(", "));
+  const devInstall = (lanes) =>
+    assert(lanes.includes("dev-install"), lanes.join(", "));
   const noPortalHttp = (lanes) =>
     assert(!lanes.includes("portal-http"), lanes.join(", "));
   const cases = [
@@ -289,6 +380,7 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
       (lanes) => {
         integration(lanes);
         portalHttp(lanes);
+        devInstall(lanes);
       },
     ],
     [
@@ -363,6 +455,53 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     [
       "tests/support/compose-readiness.mjs",
       (lanes) => assert.deepEqual(lanes, ["integration", "dev-install"]),
+    ],
+    [
+      "scripts/release/installer-nightly.sh",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
+      "scripts/dev-install/test-container-sandbox.mjs",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
+      "scripts/dev-install/test_pull_agent.py",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
+      "scripts/dev-install/pull-verify.mjs",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
+      "scripts/dev-install/startup-preflight.test.mjs",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
+      "scripts/test-docker-stack.sh",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
+      "scripts/dev-install/smtp-sink.mjs",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
+      "scripts/contracts/smtp-simulation-server.mjs",
+      (lanes) => assert.deepEqual(lanes, ["keycloak-identity", "dev-install"]),
+    ],
+    [
+      "app/fonts/LICENSE.txt",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+        devInstall(lanes);
+      },
+    ],
+    [
+      "infra/docker/full/keycloak/themes/wasalx/login/theme.properties",
+      (lanes) => {
+        integration(lanes);
+        devInstall(lanes);
+      },
     ],
     [
       "app/platform/PlatformConsole.tsx",
