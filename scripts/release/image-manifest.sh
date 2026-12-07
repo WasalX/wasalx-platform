@@ -175,9 +175,24 @@ tier3_gates_passed() {
   ' <<<"$jobs"
 }
 
+tier3_commit_status() {
+  local repo=$1 base=$2 head=$3 comparison
+  comparison=$(read_github_api "repos/$repo/compare/$base...$head?per_page=1") || {
+    echo "::error::Could not compare $base with $head in $repo" >&2
+    return 1
+  }
+  jq -ers '
+    select(length == 1) | .[0] | objects | .status
+    | select(IN("identical", "ahead", "behind", "diverged"))
+  ' <<<"$comparison" 2>/dev/null || {
+    echo "::error::Invalid commit comparison for $base and $head in $repo" >&2
+    return 1
+  }
+}
+
 require_addon_tier3_lkgr() {
-  local pin_path=${1-zammad-addon.json} pin addon_repo pinned_commit endpoint event records candidates
-  local run attempt qualified_sha comparison status passed
+  local pin_path=${1-zammad-addon.json} pin addon_repo pinned_commit endpoint event response records candidates
+  local run attempt qualified_sha status passed
   local -a event_records=()
 
   pin=$(jq -ers '
@@ -197,16 +212,24 @@ require_addon_tier3_lkgr() {
 
   endpoint="repos/$addon_repo/actions"
   for event in schedule workflow_dispatch; do
-    records=$(tier3_records "$endpoint/workflows/ci.yml/runs?branch=main&event=$event&status=success&per_page=100" workflow_runs) || return
-    records=$(jq -ec --arg repo "$addon_repo" --arg event "$event" '
+    response=$(read_github_api "$endpoint/workflows/ci.yml/runs?branch=main&event=$event&status=success&per_page=100") || {
+      echo "::error::Could not read add-on Tier 3 workflow evidence for $addon_repo ($event)" >&2
+      return 1
+    }
+    records=$(jq -ces --arg repo "$addon_repo" --arg event "$event" '
       def positive_integer: type == "number" and . > 0 and . == floor;
-      map(select(.head_branch == "main" and .head_repository.full_name == $repo
+      select(length == 1) | .[0] | objects | .workflow_runs
+      | select(type == "array" and length <= 100 and all(.[]; type == "object"))
+      | map(select(.head_branch == "main" and .head_repository.full_name == $repo
         and .path == ".github/workflows/ci.yml" and .event == $event
         and .status == "completed" and .conclusion == "success"))
       | if all(.[]; (.id | positive_integer) and (.run_attempt | positive_integer)
           and (.head_sha | type == "string" and test("\\A[0-9a-f]{40}\\z")))
         then . else error("Invalid add-on CI run, attempt or commit") end
-    ' <<<"$records") || return
+    ' <<<"$response" 2>/dev/null) || {
+      echo "::error::Invalid add-on Tier 3 workflow evidence for $addon_repo ($event)" >&2
+      return 1
+    }
     event_records+=("$records")
   done
   candidates=$(printf '%s\n' "${event_records[@]}" | jq -ers '
@@ -216,14 +239,9 @@ require_addon_tier3_lkgr() {
 
   if [[ -n "$candidates" ]]; then
     while IFS=$'\t' read -r run attempt qualified_sha; do
-      comparison=$(read_github_api "repos/$addon_repo/compare/$pinned_commit...$qualified_sha?per_page=1") || {
-        echo "::error::Could not compare $pinned_commit with $qualified_sha in $addon_repo" >&2
-        return 1
-      }
-      status=$(jq -ers 'select(length == 1) | .[0].status | select(IN("identical", "ahead", "behind", "diverged"))' <<<"$comparison") || {
-        echo "::error::Invalid commit comparison for $pinned_commit and $qualified_sha in $addon_repo" >&2
-        return 1
-      }
+      status=$(tier3_commit_status "$addon_repo" "$pinned_commit" "$qualified_sha") || return
+      [[ "$status" == identical || "$status" == ahead ]] || continue
+      status=$(tier3_commit_status "$addon_repo" "$qualified_sha" main) || return
       [[ "$status" == identical || "$status" == ahead ]] || continue
 
       passed=$(tier3_gates_passed "$endpoint" "$run" "$attempt" "$qualified_sha") || return

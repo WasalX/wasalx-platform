@@ -29,9 +29,12 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
    open platform alert with high or critical security severity or error rule
    severity. The gate also requires successful `ci-gate` and `code-scanning-gate`
    jobs in the same scheduled or full manual Tier 3 attempt on add-on `main`.
-   That run's SHA must be the pinned add-on commit or a descendant. RC promotion
-   rechecks current platform alerts and the pinned add-on qualification. An
-   unavailable or invalid API response blocks qualification.
+   That run's SHA must be the pinned add-on commit or a descendant, and it must
+   still be on the add-on repository's canonical `main` history. The gate reads
+   one page of successful runs per event and checks up to the ten newest
+   candidates across both events. RC promotion rechecks current platform alerts
+   and the pinned add-on qualification. An unavailable or invalid API response
+   blocks qualification.
 4. **Proven as an RC.** After [RC publication](../.github/workflows/release.yml),
    qualify its exact commit and digests on DEV under the
    [staging mode](../DELIVERY.md#environments). Use the [unattended DEV deployment
