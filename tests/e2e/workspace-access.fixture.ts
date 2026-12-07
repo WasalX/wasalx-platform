@@ -91,8 +91,10 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   observation = { state: "VERIFIED", checkedAt: "2026-10-16T10:02:00Z", revision: 7, nativeUserId: "21" };
   await page.reload();
   await verify("VERIFIED");
+  // Opening Ticket accounts remounts the panel and starts its own read. Wait for that read to
+  // render before holding or failing the next one, so the mocked response targets Reload.
   // The older successful status response must not replace a later drift result.
-  await openAccountsTab();
+  await verifyWorkspace("VERIFIED");
   let started!: () => void; let release!: () => void;
   const readStarted = new Promise<void>(resolve => { started = resolve; });
   hold = { started, release: new Promise<void>(resolve => { release = resolve; }) };
@@ -105,7 +107,7 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   release(); await (await lateResponse).finished();
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
   await verify("DRIFT");
-  await openAccountsTab();
+  await verifyWorkspace("DRIFT");
   failWorkspace = true;
   await reload.click();
   await verify("UNAVAILABLE");
