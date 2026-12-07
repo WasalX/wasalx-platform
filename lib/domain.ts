@@ -1,13 +1,15 @@
-import { normalizeMessage, containsMatches, exactLengthMatches, prefixLengthMatches, isAsciiWord } from "./literal-matcher.ts";
+import {
+  normalizeMessage,
+  containsMatches,
+  exactLengthMatches,
+  prefixLengthMatches,
+  isAsciiWord,
+} from "./literal-matcher.ts";
 export { normalizeMessage } from "./literal-matcher.ts";
 import { RE2, type RE2ExecArray } from "re2-wasm";
 
 export type MatcherType =
-  | "exact_length"
-  | "prefix_length"
-  | "starts_with"
-  | "contains"
-  | "advanced";
+  "exact_length" | "prefix_length" | "starts_with" | "contains" | "advanced";
 
 export type GroupCommand = {
   actionId: string;
@@ -33,15 +35,24 @@ export type TriggerRule = {
 
 export type RuleSender = "team" | "customer" | "unknown";
 
-export function ruleAllowsSender(rule: TriggerRule, sender: RuleSender): boolean {
+export function ruleAllowsSender(
+  rule: TriggerRule,
+  sender: RuleSender,
+): boolean {
   // An unresolved identity cannot prove that a sender is outside the team.
-  return rule.teamSenderPolicy === undefined || rule.teamSenderPolicy === "include" ||
-    (rule.teamSenderPolicy === "exclude" && sender === "customer");
+  return (
+    rule.teamSenderPolicy === undefined ||
+    rule.teamSenderPolicy === "include" ||
+    (rule.teamSenderPolicy === "exclude" && sender === "customer")
+  );
 }
 
-export function rulesAllowUnmatchedAssociation(rules: TriggerRule[], sender: RuleSender): boolean {
+export function rulesAllowUnmatchedAssociation(
+  rules: TriggerRule[],
+  sender: RuleSender,
+): boolean {
   // A quote or case number has no matched rule to authorize bypassing an exclusion.
-  return rules.every(rule => !rule.enabled || ruleAllowsSender(rule, sender));
+  return rules.every((rule) => !rule.enabled || ruleAllowsSender(rule, sender));
 }
 
 export type RuleMatch = {
@@ -63,8 +74,13 @@ const MAX_MATCHES_PER_RULE = 1_000;
 const MAX_TOTAL_OCCURRENCES = 10_000;
 
 function requiredDigitLength(rule: TriggerRule): number {
-  const length = rule.digitLength ?? (rule.matcherType === "exact_length" ? 10 : 7);
-  if (!Number.isSafeInteger(length) || length < 1 || length > MAX_DIGIT_LENGTH) {
+  const length =
+    rule.digitLength ?? (rule.matcherType === "exact_length" ? 10 : 7);
+  if (
+    !Number.isSafeInteger(length) ||
+    length < 1 ||
+    length > MAX_DIGIT_LENGTH
+  ) {
     throw new Error(`Digit length must be between 1 and ${MAX_DIGIT_LENGTH}.`);
   }
   return length;
@@ -95,9 +111,15 @@ export function compileRule(rule: TriggerRule): RE2 {
         "giu",
       );
     case "starts_with":
-      return new RE2(`${escapeRegex(requiredLiteral(rule.pattern, "Pattern"))}[A-Z0-9-]*`, "giu");
+      return new RE2(
+        `${escapeRegex(requiredLiteral(rule.pattern, "Pattern"))}[A-Z0-9-]*`,
+        "giu",
+      );
     case "contains":
-      return new RE2(escapeRegex(requiredLiteral(rule.pattern, "Pattern")), "giu");
+      return new RE2(
+        escapeRegex(requiredLiteral(rule.pattern, "Pattern")),
+        "giu",
+      );
     case "advanced":
       if (!rule.pattern) throw new Error("Expression is required.");
       if (rule.pattern.length > MAX_PATTERN_LENGTH) {
@@ -115,7 +137,11 @@ export function compileRule(rule: TriggerRule): RE2 {
 
 type LocatedMatch = { value: string; start: number; end: number };
 
-function startsWithMatches(input: string, literal: string, limit: number): LocatedMatch[] {
+function startsWithMatches(
+  input: string,
+  literal: string,
+  limit: number,
+): LocatedMatch[] {
   const matches: LocatedMatch[] = [];
   const upperInput = input.toUpperCase();
   const upperLiteral = literal.toUpperCase();
@@ -125,7 +151,11 @@ function startsWithMatches(input: string, literal: string, limit: number): Locat
     if (start < 0) break;
     let end = start + literal.length;
     if (!isAsciiWord(input[start - 1])) {
-      while (end < input.length && (isAsciiWord(input[end]) || input[end] === "-")) end += 1;
+      while (
+        end < input.length &&
+        (isAsciiWord(input[end]) || input[end] === "-")
+      )
+        end += 1;
       matches.push({ value: input.slice(start, end), start, end });
     }
     cursor = start + Math.max(1, literal.length);
@@ -133,7 +163,11 @@ function startsWithMatches(input: string, literal: string, limit: number): Locat
   return matches;
 }
 
-function re2Matches(input: string, matcher: RE2, limit: number): LocatedMatch[] {
+function re2Matches(
+  input: string,
+  matcher: RE2,
+  limit: number,
+): LocatedMatch[] {
   const matches: LocatedMatch[] = [];
   let result: RE2ExecArray | null;
   while ((result = matcher.exec(input)) !== null) {
@@ -146,7 +180,11 @@ function re2Matches(input: string, matcher: RE2, limit: number): LocatedMatch[] 
   return matches;
 }
 
-function evaluateRule(input: string, rule: TriggerRule, limit: number): LocatedMatch[] {
+function evaluateRule(
+  input: string,
+  rule: TriggerRule,
+  limit: number,
+): LocatedMatch[] {
   switch (rule.matcherType) {
     case "exact_length":
       compileRule(rule);
@@ -161,10 +199,18 @@ function evaluateRule(input: string, rule: TriggerRule, limit: number): LocatedM
       );
     case "starts_with":
       compileRule(rule);
-      return startsWithMatches(input, requiredLiteral(rule.pattern, "Pattern"), limit);
+      return startsWithMatches(
+        input,
+        requiredLiteral(rule.pattern, "Pattern"),
+        limit,
+      );
     case "contains":
       compileRule(rule);
-      return containsMatches(input, requiredLiteral(rule.pattern, "Pattern"), limit);
+      return containsMatches(
+        input,
+        requiredLiteral(rule.pattern, "Pattern"),
+        limit,
+      );
     case "advanced":
       return re2Matches(input, compileRule(rule), limit);
   }
@@ -176,14 +222,20 @@ export type RuleTestLimits = {
   sender?: RuleSender;
 };
 
-export function testRules(message: string, rules: TriggerRule[], limits: RuleTestLimits = {}) {
+export function testRules(
+  message: string,
+  rules: TriggerRule[],
+  limits: RuleTestLimits = {},
+) {
   const normalized = normalizeMessage(message);
   const occurrences: RuleMatch[] = [];
   const truncatedRuleIds = new Set<string>();
   const perRule = boundedLimit(limits.maxMatchesPerRule, MAX_MATCHES_PER_RULE);
   const total = boundedLimit(limits.maxTotalOccurrences, MAX_TOTAL_OCCURRENCES);
 
-  for (const rule of [...rules].filter((r) => r.enabled && ruleAllowsSender(r, limits.sender ?? "unknown")).sort((a, b) => a.priority - b.priority)) {
+  for (const rule of [...rules]
+    .filter((r) => r.enabled && ruleAllowsSender(r, limits.sender ?? "unknown"))
+    .sort((a, b) => a.priority - b.priority)) {
     const remaining = total - occurrences.length;
     if (remaining === 0) {
       if (evaluateRule(normalized, rule, 1).length > 0) {

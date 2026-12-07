@@ -13,7 +13,10 @@ export const SHELL_COVER_AFTER_MS = 5 * 60_000;
 export const ACCESS_CHECK_TIMEOUT_MS = 15_000;
 
 /** The caller's signal (abort = no verdict) combined with the check deadline (TimeoutError = failure). */
-export function accessCheckSignal(signal?: AbortSignal, timeoutMs = ACCESS_CHECK_TIMEOUT_MS) {
+export function accessCheckSignal(
+  signal?: AbortSignal,
+  timeoutMs = ACCESS_CHECK_TIMEOUT_MS,
+) {
   const deadline = AbortSignal.timeout(timeoutMs);
   return signal ? AbortSignal.any([signal, deadline]) : deadline;
 }
@@ -38,7 +41,7 @@ export async function fetchAccessCheck(
   } catch (error) {
     if (signal?.aborted) throw error;
   }
-  await new Promise(resolve => setTimeout(resolve, retryMs));
+  await new Promise((resolve) => setTimeout(resolve, retryMs));
   signal?.throwIfAborted();
   return request(accessCheckSignal(signal, timeoutMs));
 }
@@ -51,7 +54,12 @@ type FetchInput = Parameters<typeof fetch>[0];
 type FetchInit = Parameters<typeof fetch>[1];
 
 export function isMutatingRequest(input: FetchInput, init?: FetchInit) {
-  const method = (init?.method ?? (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET")).toUpperCase();
+  const method = (
+    init?.method ??
+    (typeof Request !== "undefined" && input instanceof Request
+      ? input.method
+      : "GET")
+  ).toUpperCase();
   return method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
 }
 
@@ -74,13 +82,15 @@ export function trackAccessCheck(
   signal?: AbortSignal,
 ): Promise<boolean> {
   let accepted = false;
-  const tracked: Promise<boolean> = check.then(result => (accepted = result === true)).finally(() => {
-    if (pending.current === tracked) {
-      // An abort (tab hidden, refresh disabled, unmount) is not an access verdict.
-      if (!signal?.aborted) verified.current = accepted;
-      pending.current = null;
-    }
-  });
+  const tracked: Promise<boolean> = check
+    .then((result) => (accepted = result === true))
+    .finally(() => {
+      if (pending.current === tracked) {
+        // An abort (tab hidden, refresh disabled, unmount) is not an access verdict.
+        if (!signal?.aborted) verified.current = accepted;
+        pending.current = null;
+      }
+    });
   pending.current = tracked;
   return tracked;
 }
@@ -114,17 +124,36 @@ export function gateMutations(
  */
 export function installShellFetch(
   target: { fetch: typeof fetch; location: { origin: string } },
-  shell: { tenantId: string; role: string; onUnauthorized: () => void; gate?: { pending: () => Promise<unknown> | null; verified: () => boolean } },
+  shell: {
+    tenantId: string;
+    role: string;
+    onUnauthorized: () => void;
+    gate?: { pending: () => Promise<unknown> | null; verified: () => boolean };
+  },
 ) {
   const originalFetch = target.fetch;
   const baseFetch = originalFetch.bind(target);
   const boundFetch: typeof fetch = async (input, init) => {
-    const requestUrl = new URL(typeof Request !== "undefined" && input instanceof Request ? input.url : String(input), target.location.origin);
-    const shellRequest = requestUrl.origin === target.location.origin && (requestUrl.pathname.startsWith("/api/") || requestUrl.pathname === "/auth/logout");
+    const requestUrl = new URL(
+      typeof Request !== "undefined" && input instanceof Request
+        ? input.url
+        : String(input),
+      target.location.origin,
+    );
+    const shellRequest =
+      requestUrl.origin === target.location.origin &&
+      (requestUrl.pathname.startsWith("/api/") ||
+        requestUrl.pathname === "/auth/logout");
     let nextInit = init;
     if (shellRequest) {
-      const headers = new Headers(typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined);
-      new Headers(init?.headers).forEach((value, name) => headers.set(name, value));
+      const headers = new Headers(
+        typeof Request !== "undefined" && input instanceof Request
+          ? input.headers
+          : undefined,
+      );
+      new Headers(init?.headers).forEach((value, name) =>
+        headers.set(name, value),
+      );
       headers.set("x-wasalx-shell-tenant-id", shell.tenantId);
       headers.set("x-wasalx-shell-role", shell.role);
       nextInit = { ...init, headers };
@@ -133,7 +162,11 @@ export function installShellFetch(
     if (response.status === 401 && shellRequest) shell.onUnauthorized();
     return response;
   };
-  const installed = shell.gate ? gateMutations(boundFetch, shell.gate.pending, shell.gate.verified) : boundFetch;
+  const installed = shell.gate
+    ? gateMutations(boundFetch, shell.gate.pending, shell.gate.verified)
+    : boundFetch;
   target.fetch = installed;
-  return () => { if (target.fetch === installed) target.fetch = originalFetch; };
+  return () => {
+    if (target.fetch === installed) target.fetch = originalFetch;
+  };
 }

@@ -1,4 +1,4 @@
-import {routingStarterSupportGroupIds} from '../packages/core/src/client-routing.ts';
+import { routingStarterSupportGroupIds } from "../packages/core/src/client-routing.ts";
 export type SupportQueueOrigin = "active" | "single" | null;
 
 /**
@@ -14,7 +14,15 @@ export function draftSupportQueues(input: {
   hasActiveVersion?: boolean;
   eligibleIds: readonly string[];
 }): { ids: string[]; origin: SupportQueueOrigin } {
-  const hasActive = input.hasActiveVersion ?? (input.activeIds !== undefined || input.baseIsActive);
-  const ids = routingStarterSupportGroupIds(hasActive ? {supportGroupIds: [...(input.activeIds ?? [])]} : undefined,input.eligibleIds);
-  return {ids,origin:hasActive?"active":ids.length===1?"single":null};
+  const hasActive =
+    input.hasActiveVersion ??
+    (input.activeIds !== undefined || input.baseIsActive);
+  const ids = routingStarterSupportGroupIds(
+    hasActive ? { supportGroupIds: [...(input.activeIds ?? [])] } : undefined,
+    input.eligibleIds,
+  );
+  return {
+    ids,
+    origin: hasActive ? "active" : ids.length === 1 ? "single" : null,
+  };
 }
