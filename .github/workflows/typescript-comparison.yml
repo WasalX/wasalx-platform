@@ -2,7 +2,7 @@ name: TypeScript comparison
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
@@ -52,7 +52,6 @@ jobs:
     needs: select-comparison
     if: ${{ !cancelled() && needs.select-comparison.outputs.needed != 'false' }}
     name: TypeScript comparison
-    continue-on-error: true
     concurrency:
       group: wasalx-pr-typescript-comparison
       queue: max

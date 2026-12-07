@@ -161,8 +161,21 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const pullRequestWorkflows = [];
   for (const file of files) {
-    const { on, concurrency } = parse(await read(join(directory, file)));
-    if (Object.hasOwn(on, "pull_request")) pullRequestWorkflows.push(file);
+    const { on, concurrency, jobs } = parse(await read(join(directory, file)));
+    if (Object.hasOwn(on, "pull_request")) {
+      pullRequestWorkflows.push(file);
+      if (file !== "ci.yml") {
+        for (const [id, job] of Object.entries(jobs)) {
+          assert.equal(job["continue-on-error"], undefined, file + ":" + id);
+        }
+      }
+      if (file !== "ci.yml" && file !== "privacy.yml") {
+        assert(
+          !on.pull_request?.types?.includes("edited"),
+          file + " does not check PR metadata",
+        );
+      }
+    }
     if (file === "main-fast.yml") {
       assert.deepEqual(concurrency, { group: "wasalx-tier-2-main", "cancel-in-progress": true });
       continue;
@@ -605,13 +618,18 @@ function timeoutFromRunEvidence(record) {
 test("CI job timeouts are covered by the measured limits", async (t) => {
   const workflowDir = ".github/workflows";
   const workflow = workflowDir + "/ci.yml";
+  const comparisonWorkflow = workflowDir + "/typescript-comparison.yml";
   const { jobs } = parse(await read(workflow));
-  const { jobs: comparison } = parse(await read(workflowDir + "/typescript-comparison.yml"));
+  const { jobs: comparison } = parse(await read(comparisonWorkflow));
   const measuredJobs = { ...jobs, "typescript-comparison": comparison["typescript-comparison"] };
   // Selection reuses the checkout and diff work timed in the original changes job.
   assert.equal(comparison["select-comparison"]["timeout-minutes"], jobs.changes["timeout-minutes"]);
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
+  assert.equal(
+    timing.jobs["typescript-comparison"].workflow,
+    comparisonWorkflow,
+  );
   const scheduledCalls = {
     "clamav-runtime": ["clamav-runtime.yml", "clamav-runtime", 3],
     codeql: ["codeql.yml", "analyze", Math.ceil(timing.codeql.p95_minutes * 1.25)],
@@ -833,6 +851,13 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       }
       continue;
     }
+    const path = record.workflow ?? timing.workflow;
+    const boundJobs = path === workflow ? jobs : parse(await read(path)).jobs;
+    assert.deepEqual(
+      boundJobs[record.job ?? id],
+      job,
+      id + " must bind to its job in " + path,
+    );
     const legs = matrixLegs[id];
     assert.equal(Boolean(job.strategy?.matrix), Boolean(legs), id);
     if (legs) matrixP95(record, legs, id);
@@ -996,7 +1021,9 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   assert(!/typescript[- ]comparison/iu.test(ciSource), "The comparison must have its own workflow run");
   const ci = parse(ciSource);
   const { on, permissions, concurrency, jobs } = parse(await read(".github/workflows/typescript-comparison.yml"));
-  assert.deepEqual(on, { pull_request: ci.on.pull_request });
+  assert.deepEqual(on, {
+    pull_request: { types: ["opened", "synchronize", "reopened"] },
+  });
   assert.deepEqual(permissions, { contents: "read" });
   assert.notEqual(concurrency.group, ci.concurrency.group);
   assert.deepEqual(Object.keys(jobs), ["select-comparison", "typescript-comparison"]);
@@ -1018,7 +1045,7 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   assert.equal(job.needs, "select-comparison");
   assert.equal(job.if, "${{ !cancelled() && needs.select-comparison.outputs.needed != 'false' }}");
   assert.equal(job.strategy, undefined);
-  assert.equal(job["continue-on-error"], true);
+  assert.equal(job["continue-on-error"], undefined);
   const checkouts = job.steps.filter(step => step.uses?.startsWith("actions/checkout@"));
   assert.deepEqual(checkouts.map(step => step.with.path), ["candidate", "baseline"]);
   assert.equal(checkouts[1].with.ref, "${{ github.event.pull_request.base.sha }}");
