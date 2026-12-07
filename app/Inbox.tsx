@@ -22,10 +22,11 @@ function inboxFailureKey(status: number | undefined, owner: boolean) {
   return status === 503 ? "inbox.serviceUnavailable" : "inbox.failed";
 }
 
-export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWrite, scope, recoveryScope = scope, active = true, selectSource, isOwner = false, signingOut = false }: {
+export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWrite, scope, recoveryScope = scope, active = true, selectSource, isOwner = false, signingOut = false, onOpenTeamAccess }: {
   mutationHeaders: Record<string, string>; targetTicketNumber: string | null;
   selectSource?: (source: import("../lib/inbox-contract").InboxSourceContext) => void;
   selectTicket: (number: string | null) => void; canWrite: boolean; scope: string; recoveryScope?: string; active?: boolean; isOwner?: boolean; signingOut?: boolean;
+  onOpenTeamAccess?: () => void;
 }) {
   const { t, locale } = useI18n();
   const deniedKey = inboxFailureKey(403, isOwner);
@@ -474,24 +475,27 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     <button type="button" className="wx-button wx-button-secondary" disabled={createBusy || !canWrite || denied} onClick={() => void reconcileCreate("CANCEL_IF_UNADMITTED")}>{t("ticketExtras.cancelUnstarted")}</button>
   </div>;
   const inlineListError = Boolean(error && !unknown && !rows.length && !selectedNumber);
+  const newTicketAccessNote = denied ? t("tenant.inbox.newTicketAccessRequired") : undefined;
   return <section className={styles.workspace} data-unsaved={dirty || Boolean(unknown) || Boolean(pendingCreate) || undefined} aria-label={t("inbox.title")}>
     {(error || unknown) && !inlineListError ? <div className={styles.feedback} role="alert"><p>{error || t("inbox.unknown")}</p>{unknown ?
       <><button className="wx-button wx-button-secondary" disabled={busy} onClick={() => void reconcile()}>{t("inbox.checkSubmission")}</button>
       <button className="wx-button wx-button-secondary" disabled={busy || !canWrite || denied} onClick={() => void reconcile("CANCEL_IF_UNADMITTED")}>{t("ticketExtras.cancelUnstarted")}</button></> :
-      <button className="wx-button wx-button-secondary" disabled={busy} onClick={() => void reload()}>{t("inbox.reload")}</button>}</div> : null}
+      <><button type="button" className="wx-button wx-button-secondary" disabled={busy} onClick={() => void reload()}>{t("inbox.reload")}</button>
+      {denied && onOpenTeamAccess ? <button type="button" className="wx-button wx-button-secondary" onClick={onOpenTeamAccess}>{t("tenant.actions.openTeamAccess")}</button> : null}</>}</div> : null}
     <p className={styles.notice} role="status">{notice}</p>
     {pendingCreate && !createOpen ? <div className={styles.feedback}><p>{t("ticketExtras.createUnknown")}</p>{createRecovery}</div> : null}
     <div className={styles.layout} data-selected={Boolean(selectedNumber)}>
       <aside className={styles.list}>
         <div className={styles.filters}>
-          {canWrite ? <button type="button" className="wx-button wx-button-primary" disabled={!createReady || denied} onClick={() => { setCreateState(null); setCreateOpen(true); }}>{t("ticketExtras.newTicket")}</button> : null}
+          {canWrite ? <button type="button" className="wx-button wx-button-primary" disabled={!createReady || denied} aria-describedby={denied ? "inbox-new-ticket-unavailable" : undefined} title={newTicketAccessNote} onClick={() => { setCreateState(null); setCreateOpen(true); }}>{t("ticketExtras.newTicket")}</button> : null}
+          {canWrite && denied ? <small id="inbox-new-ticket-unavailable" className={styles.notice}>{newTicketAccessNote}</small> : null}
           <label htmlFor="inbox-search">{t("inbox.search")}<input ref={listHeading} id="inbox-search" type="search" maxLength={160} value={query} onChange={event => setQuery(event.target.value)} /></label>
           <label htmlFor="inbox-filter">{t("inbox.filter")}<select id="inbox-filter" value={filter} onChange={event => setFilter(event.target.value)}>
             <option value="open">{t("inbox.open")}</option><option value="closed">{t("inbox.closed")}</option><option value="">{t("inbox.all")}</option>
           </select></label>
         </div>
         {loading ? <p className={styles.empty} aria-busy="true">{t("inbox.loading")}</p> :
-          inlineListError ? <div className={`${styles.feedback} ${styles.inlineFeedback}`} role="alert"><p>{error}</p><button type="button" className="wx-button wx-button-secondary" disabled={busy} onClick={() => void reload()}>{t("inbox.reload")}</button></div> :
+          inlineListError ? <div className={`${styles.feedback} ${styles.inlineFeedback}`} role="alert"><p>{error}</p><button type="button" className="wx-button wx-button-secondary" disabled={busy} onClick={() => void reload()}>{t("inbox.reload")}</button>{denied && onOpenTeamAccess ? <button type="button" className="wx-button wx-button-secondary" onClick={onOpenTeamAccess}>{t("tenant.actions.openTeamAccess")}</button> : null}</div> :
           rows.length ? <ul className={styles.tickets}>{rows.map(row => <li key={row.id}>
             <button className={styles.ticket} aria-current={row.number === selectedNumber ? "true" : undefined}
               onClick={() => { setInternal(false); selectTicket(row.number); }}>
