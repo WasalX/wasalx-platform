@@ -8,7 +8,10 @@ import styles from "./auth/error/page.module.css";
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getRequestLocale();
   const t = createTranslator(getMessages(locale));
-  return { title: t("common.notFound.title"), robots: { index: false, follow: false } };
+  return {
+    title: t("common.notFound.title"),
+    robots: { index: false, follow: false },
+  };
 }
 
 export default async function NotFoundPage() {
@@ -17,7 +20,9 @@ export default async function NotFoundPage() {
   return (
     <main className={`theme-dark wx-design-system ${styles.page}`}>
       <section className={styles.panel}>
-        <div aria-hidden="true" className={styles.icon}>?</div>
+        <div aria-hidden="true" className={styles.icon}>
+          ?
+        </div>
         <h1>{t("common.notFound.title")}</h1>
         <p>{t("common.notFound.body")}</p>
         <Link className="wx-button wx-button-primary" href="/">
