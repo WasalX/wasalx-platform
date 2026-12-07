@@ -14,7 +14,7 @@ import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zamm
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
 import { MAILBOX_FIXTURE_NODE_IMAGE } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
 import { zammadBuildConfig, zammadBuildFingerprint } from "../scripts/zammad-compat-image.mjs";
-import { reportTimingsWithQuarantine, validateQuarantine } from "../scripts/hosted-ci-timing-reporter.mjs";
+import reportTimings from "../scripts/hosted-ci-timing-reporter.mjs";
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
 import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
 import { adminCaptureTitle, journeyCapturePaths, journeyCaptureProducers } from "./e2e/journey-captures.mjs";
@@ -261,25 +261,21 @@ function runsFile(text, file, option) {
   });
 }
 
-test("test quarantine expires at midnight UTC and annotates failures only", async () => {
-  for (const { file } of validateQuarantine()) assert(unitFiles.includes(file), file + " is not a unit test file");
-
-  const file = "tests/hosted-ci.test.mjs";
-  const known = { file, name: "example failure", owner: "test maintainer", expiresOn: "2030-01-02" };
-  const entries = validateQuarantine([known], "2030-01-01");
-  assert.throws(() => validateQuarantine(entries, "2030-01-02"), /expired on 2030-01-02/u);
-  assert.throws(() => validateQuarantine([{ ...known, expiresOn: "2030-02-30" }], "2030-01-01"), /valid UTC expiry/u);
-  assert.throws(() => validateQuarantine([{ ...known, owner: "" }], "2030-01-01"), /requires a file, test name and owner/u);
-  const data = { file: join(process.cwd(), file), name: known.name };
-  const reports = await Array.fromAsync(reportTimingsWithQuarantine([
-    { type: "test:pass", data },
-    { type: "test:fail", data: { ...data, name: "other failure" } },
-    { type: "test:fail", data },
-  ], entries));
-  assert.deepEqual(reports, ["KNOWN TEST FAILURE " + JSON.stringify(known) + "\n"]);
+test("timing reporter emits unit timings only and no test quarantine file exists", async () => {
+  await assert.rejects(stat(join(repository, "scripts/test-quarantine.json")), { code: "ENOENT" });
+  const unitFile = join(process.cwd(), "tests/hosted-ci.test.mjs");
+  const outsideFile = join(process.cwd(), "scripts/hosted-ci.mjs");
+  const reports = await Array.fromAsync(reportTimings([
+    { type: "test:pass", data: { file: unitFile, name: "passing case" } },
+    { type: "test:fail", data: { file: unitFile, name: "failing case" } },
+    { type: "test:summary", data: { file: outsideFile, duration_ms: 42 } },
+    { type: "test:summary", data: { duration_ms: 15 } },
+    { type: "test:summary", data: { file: unitFile, duration_ms: 123.6 } },
+  ]));
+  assert.deepEqual(reports, ['UNIT_TIMING ["tests/hosted-ci.test.mjs",124]\n']);
 });
 
-test("hosted CLI reporters preserve an unquarantined test failure", () => {
+test("hosted CLI reporters preserve a test failure without quarantine annotations", () => {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   const { error, status, stdout, stderr } = spawnSync(process.execPath, [
@@ -288,10 +284,10 @@ test("hosted CLI reporters preserve an unquarantined test failure", () => {
     "tests/fixtures/hosted-ci-reporter-failure.mjs",
   ], { cwd: repository, env, encoding: "utf8", timeout: 10_000, windowsHide: true });
   if (error) throw error;
-  assert.doesNotMatch(stderr, /entries\.find is not a function/u);
   assert.equal(status, 1, stderr);
   assert.match(stdout, /Error: intentional reporter fixture failure/u);
   assert.match(stdout, /^UNIT_TIMING /mu);
+  assert.doesNotMatch(stdout, /KNOWN TEST FAILURE/u);
 });
 
 test("runner ownership recognizes a bare sudo interpreter", () => {
@@ -3196,14 +3192,198 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     "services/control-api/src/meta-managed-approval.service.ts",
     "services/control-api/src/tenant-health.controller.ts",
     "services/control-api/src/waha-workers.controller.ts",
-    "package.json",
   ]) {
     await t.test(criticalPath + " requires a verdict", () => run({
       files: [{ filename: criticalPath, status: "modified" }], comments: [], expected: missing,
     }));
   }
+
+  const manifestChange = (
+    beforeLines,
+    afterLines,
+    { filename = "package.json", blobResponse = {}, fileOverride = {} } = {},
+  ) => {
+    const hunkLines = [...beforeLines.map(line => "-" + line), ...afterLines.map(line => "+" + line)];
+    const source = afterLines.join("\n") + "\n";
+    return {
+      files: [{
+        filename,
+        status: "modified",
+        sha: blob,
+        additions: afterLines.length,
+        deletions: beforeLines.length,
+        patch: [`@@ -1,${beforeLines.length} +1,${afterLines.length} @@`, ...hunkLines].join("\n"),
+        ...fileOverride,
+      }],
+      override: {
+        [origin + "/git/blobs/" + blob]: {
+          sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64"), ...blobResponse,
+        },
+      },
+    };
+  };
+  const baseManifest = {
+    name: "fixture",
+    private: true,
+    packageManager: "pnpm@11.21.0",
+    engines: { node: ">=22.23.4" },
+    exports: { ".": { import: "./dist/index.mjs", default: "./dist/index.cjs" } },
+    scripts: { lint: "eslint .", test: "node --test" },
+    dependencies: { react: "19.3.1" },
+    devDependencies: { eslint: "9.39.4" },
+    prettier: { endOfLine: "auto", semi: false, tabWidth: 2 },
+    stylelint: { extends: "stylelint-config-standard" },
+  };
+  const serviceManifestPath = "services/control-api/package.json";
+  const serviceManifest = {
+    name: "@wasalx/control-api",
+    private: true,
+    scripts: { build: "tsc -p tsconfig.json", start: "node dist/cli.js serve" },
+    dependencies: { fastify: "5.12.8" },
+  };
+  const manifestLines = value => JSON.stringify(value, null, 2).split("\n");
+  const baseManifestLines = manifestLines(baseManifest);
+  const serviceManifestLines = manifestLines(serviceManifest);
+
+  for (const [name, input] of [
+    ["dependencies bump", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, dependencies: { react: "19.3.2" },
+    }))],
+    ["devDependencies bump", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, devDependencies: { eslint: "9.39.5" },
+    }))],
+    ["optionalDependencies and peerDependenciesMeta update", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest,
+      optionalDependencies: { fsevents: "2.3.3" },
+      peerDependencies: { react: "^19.0.0" },
+      peerDependenciesMeta: { react: { optional: true } },
+    }))],
+    ["workspace service dependencies bump", manifestChange(serviceManifestLines, manifestLines({
+      ...serviceManifest, dependencies: { fastify: "5.12.9" },
+    }), { filename: serviceManifestPath })],
+  ]) {
+    for (const queue of [false, true]) {
+      await t.test(`package.json ${name} passes without a verdict${queue ? " in queue" : " on PR"}`, () => run({
+        ...input,
+        queue,
+        failure: "comments",
+      }));
+    }
+  }
+
+  const scriptEdit = manifestChange(baseManifestLines, manifestLines({
+    ...baseManifest,
+    scripts: { ...baseManifest.scripts, lint: "true" },
+  }));
+  const serviceScriptEdit = manifestChange(serviceManifestLines, manifestLines({
+    ...serviceManifest,
+    scripts: { ...serviceManifest.scripts, build: "true" },
+  }), { filename: serviceManifestPath });
+  for (const [name, input] of [
+    ["scripts change", scriptEdit],
+    ["workspace service scripts.build change", serviceScriptEdit],
+    ["workspace package exports key reorder", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest,
+      exports: { ".": { default: "./dist/index.cjs", import: "./dist/index.mjs" } },
+    }), { filename: "packages/core/package.json" })],
+    ["private true to 1", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, private: 1,
+    }))],
+    ["private true to 1.0", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"private": true,', '"private": 1.0,')),
+    )],
+    ["nested false to 0", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, prettier: { ...baseManifest.prettier, semi: 0 },
+    }))],
+    ["nested int 2 to float 2.0", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"tabWidth": 2', '"tabWidth": 2.0')),
+    )],
+    ["reordered exports keys", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest,
+      exports: { ".": { default: "./dist/index.cjs", import: "./dist/index.mjs" } },
+    }))],
+    ["non-boolean peerDependenciesMeta optional flag", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest,
+      peerDependenciesMeta: { react: { optional: 1 } },
+    }))],
+    ["dependencies plus scripts change", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest,
+      dependencies: { react: "19.3.2" },
+      scripts: { ...baseManifest.scripts, test: "true" },
+    }))],
+    ["prettier config change", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, prettier: { ...baseManifest.prettier, endOfLine: "lf" },
+    }))],
+    ["stylelint config change", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, stylelint: { rules: {} },
+    }))],
+    ["packageManager change", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, packageManager: "pnpm@11.22.0",
+    }))],
+    ["engines change", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, engines: { node: ">=24.0.0" },
+    }))],
+    ["new top-level config field", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, overrides: { react: "19.3.2" },
+    }))],
+    ["invalid dependency spec type", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, dependencies: { react: 123 },
+    }))],
+    ["duplicate JSON key", manifestChange(baseManifestLines, [
+      "{",
+      '  "name": "fixture",',
+      '  "scripts": { "lint": "eslint .", "test": "node --test" },',
+      '  "scripts": { "lint": "true" },',
+      '  "dependencies": { "react": "19.3.2" }',
+      "}",
+    ])],
+    ["malformed JSON", manifestChange(baseManifestLines, ["{ invalid"])],
+    ["mismatched head blob", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, dependencies: { react: "19.3.2" },
+    }), { blobResponse: { content: Buffer.from('{"scripts":{"lint":"true"}}\n').toString("base64") } })],
+    ["unexpected blob encoding", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, dependencies: { react: "19.3.2" },
+    }), { blobResponse: { encoding: "utf-8" } })],
+    ["omitted patch", { files: [{ filename: "package.json", status: "modified", additions: 1, deletions: 1 }] }],
+    ["partial patch", manifestChange(baseManifestLines, manifestLines({
+      ...baseManifest, dependencies: { react: "19.3.2" },
+    }), { fileOverride: { additions: baseManifestLines.length + 1 } })],
+    ["deleted package.json", { files: [{ filename: "package.json", status: "removed" }] }],
+    ["renamed package.json", { files: [{ filename: "manifest.json", previous_filename: "package.json", status: "renamed" }] }],
+    ["deleted workspace package.json", { files: [{ filename: serviceManifestPath, status: "removed" }] }],
+  ]) {
+    for (const queue of [false, true]) {
+      await t.test(`package.json ${name} requires a verdict${queue ? " in queue" : " on PR"}`, () => run({
+        ...input, queue, comments: [], expected: missing,
+      }));
+    }
+  }
+  await t.test("package.json script edit passes with GO and rejects later edits", async () => {
+    await run(scriptEdit);
+    await run({
+      ...scriptEdit,
+      comments: [[priorGo]],
+      current: [{ ...file(blob), path: "package.json" }],
+      earlier: [{ ...file(otherBlob), path: "package.json" }],
+      expected: stale,
+    });
+    await run(serviceScriptEdit);
+    await run({
+      ...serviceScriptEdit,
+      comments: [[priorGo]],
+      current: [{ ...file(blob), path: serviceManifestPath }],
+      earlier: [{ ...file(otherBlob), path: serviceManifestPath }],
+      expected: stale,
+    });
+  });
+
   await t.test("a lockfile-only update passes without a verdict", () => run({
     files: [{ filename: "pnpm-lock.yaml", status: "modified" }], failure: "comments",
+  }));
+  await t.test("tsconfig.package.json is not treated as a package.json manifest", () => run({
+    files: [{ filename: "packages/core/tsconfig.package.json", status: "modified" }], failure: "comments",
   }));
 
   await t.test("the first installation requires both files and manual workflow review", async () => {
@@ -5097,9 +5277,11 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   const policy = JSON.parse(await read(path));
   const critical = policy.classes["repo-settings-branch-protection-and-release-gates"];
   for (const name of [".pre-commit-config.yaml", ".rubocop.yml", "eslint.config.*", ".gitignore",
-    "package.json", "prettier.config.*", "stylelint.config.*", ".prettierignore", ".stylelintignore"]) {
+    "prettier.config.*", "stylelint.config.*", ".prettierignore", ".stylelintignore"]) {
     assert(critical.includes(name), name);
   }
+  assert(!critical.includes("package.json"), "routine package.json dependency updates are filtered in critical-review.py");
+  assert(!critical.includes("scripts/test-quarantine.json"), "removed quarantine file must not stay in critical-paths.json");
   for (const file of ["AGENTS.md", "DELIVERY.md"]) assert((await read(file)).includes("(" + path + ")"), file);
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
 });
@@ -5180,7 +5362,7 @@ function markdownAnchors(source) {
 }
 
 async function checkAgentInstructions(source, scripts) {
-  assert(Buffer.byteLength(source) <= 8_500, "Agent instructions exceed 8,500 bytes");
+  assert(Buffer.byteLength(source) <= 8_000, "Agent instructions exceed 8,000 bytes");
   assert(source.includes(codeWins), "Agent instructions must say that the code wins");
   for (const [, name] of source.matchAll(/\bpnpm run ([\w:-]+)/gu)) {
     assert(Object.hasOwn(scripts, name), "Unknown package script: " + name);
@@ -5210,7 +5392,7 @@ test("agent instructions resolve their links, anchors, scripts and size limit", 
     [clean.replace("#checks", "#missing"), /Missing link anchor/u],
     [clean.replace("run lint", "run missing"), /Unknown package script/u],
     [clean.replace(codeWins, ""), /code wins/u],
-    [clean + "x".repeat(8_500), /8,500 bytes/u],
+    [clean + "x".repeat(8_000), /8,000 bytes/u],
   ]) await assert.rejects(checkAgentInstructions(bad, scripts), expected);
 });
 
