@@ -101,25 +101,25 @@ test("operator failures and unknown states never expose raw internal copy", asyn
     readFile(new URL("../lib/operator-ui.ts", import.meta.url), "utf8"),
   ]);
 
-  assert.match(bot, /localizedUiError\(locale, \{ status: response\.status, code: body\.code \}\)\.message/u);
+  assert.match(bot, /localizedUiError\(\s*locale,\s*\{\s*status:\s*response\.status,\s*code:\s*body\.code,?\s*\},?\s*\)\s*\.message/u);
   assert.doesNotMatch(bot, /body\.(?:error|message)/u);
-  assert.match(routing, /operatorResponseFailure\(response, requestError\(response\.status\)\)/u);
-  assert.match(routing, /code === "UNKNOWN" \? fallback : localizedUiError\(locale, \{ code \}\)\.message/u);
+  assert.match(routing, /operatorResponseFailure\(\s*response,\s*requestError\(\s*response\.status,?\s*\),?\s*\)/u);
+  assert.match(routing, /code === "UNKNOWN"\s*\?\s*fallback\s*:\s*localizedUiError\(\s*locale,\s*\{\s*code,?\s*\},?\s*\)\s*\.message/u);
   assert.doesNotMatch(routing, /body\.(?:error|message)/u);
-  assert.match(cases, /throw await operatorResponseFailure\(response,[\s\S]*locale\)/u);
+  assert.match(cases, /throw await operatorResponseFailure\(\s*response,\s*[^;,\s][^;]*,\s*locale,?\s*\)/u);
   assert.doesNotMatch(cases, /body\.(?:error|message)/u);
-  assert.match(operatorUi, /localizedUiError\(locale, \{ status: response\.status, code: body\.code \}\)/u);
-  assert.match(operatorUi, /Object\.assign\(operatorLocalFailure\(localized\.message \|\| fallback\), \{ code: localized\.code \}\)/u);
+  assert.match(operatorUi, /localizedUiError\(\s*locale,\s*\{\s*status:\s*response\.status,\s*code:\s*body\.code,?\s*\},?\s*\)/u);
+  assert.match(operatorUi, /Object\.assign\(\s*operatorLocalFailure\(\s*localized\.message\s*\|\|\s*fallback,?\s*\),\s*\{\s*code:\s*localized\.code,?\s*\},?\s*\)/u);
   assert.doesNotMatch(operatorUi, /body\.(?:error|message)/u);
-  assert.match(bot, /return key \? t\(key\) : t\("tenant\.status\.unknown"\)/u);
-  assert.match(routing, /t\("routing\.clients\.unknownMatcher"\)/u);
-  assert.match(routing, /return key \? t\(key\) : t\("tenant\.status\.unknown"\)/u);
-  assert.match(cases, /\? styles\[normalized as "open" \| "resolved" \| "detached"\][\s\S]*: ""/u);
+  assert.match(bot, /return key\s*\?\s*t\(key\)\s*:\s*t\("tenant\.status\.unknown"\)/u);
+  assert.match(routing, /t\(\s*"routing\.clients\.unknownMatcher",?\s*\)/u);
+  assert.match(routing, /return key\s*\?\s*t\(key\)\s*:\s*t\("tenant\.status\.unknown"\)/u);
+  assert.match(cases, /\?\s*styles\[\s*normalized as "open"\s*\|\s*"resolved"\s*\|\s*"detached"\s*\]\s*:\s*""/u);
   assert.match(cases, /"cases\.state\.unknown"/u);
   assert.match(shell, /function ruleReadinessIssue/u);
   assert.match(shell, /tenant\.rules\.readiness\.issue\.unknown/u);
   assert.doesNotMatch(shell, /String\(item\.message\)|label\(item\.code\)/u);
-  assert.match(styles, /\.table-scroll:focus-visible\{outline:2px solid var\(--accent\)/u);
+  assert.match(styles, /\.table-scroll:focus-visible\s*\{\s*outline:\s*2px solid var\(--accent\)/u);
   assert.doesNotMatch(styles, /var\(--focus\)/u);
 
   for (const dictionary of [englishTenantMessages, arabicTenantMessages]) {
