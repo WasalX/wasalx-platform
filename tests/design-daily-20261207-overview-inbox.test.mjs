@@ -1025,3 +1025,45 @@ test("Decorative status glyphs and avatars in TeamAccess and WorkspaceAccess are
     /<div className="team-access-note"><span aria-hidden="true">i<\/span>/u,
   );
 });
+
+test("Horizontally scrollable nav, tab, and table containers establish a positioned containing block (#1410)", async () => {
+  const [globals, metaCostCss, platformCss] = await Promise.all([
+    read("app/globals.css"),
+    read("app/MetaCostUsage.module.css"),
+    read("app/platform/PlatformConsole.module.css"),
+  ]);
+
+  const expectPositionedRule = (source, selectorPattern, label) => {
+    const match = source.match(selectorPattern);
+    assert.ok(match, `${label} rule must exist`);
+    assert.match(
+      match[1],
+      /\bposition\s*:\s*relative\b/u,
+      `${label} must set position: relative so absolute descendants (such as .sr-only) stay inside its scrollport`,
+    );
+  };
+
+  expectPositionedRule(globals, /\.tabs\{([^}]*)\}/u, ".tabs");
+  expectPositionedRule(globals, /\.settings-nav\{([^}]*)\}/u, ".settings-nav");
+  expectPositionedRule(
+    globals,
+    /\.delivery-workspace-switch\{([^}]*)\}/u,
+    ".delivery-workspace-switch",
+  );
+  expectPositionedRule(
+    globals,
+    /\.workflow-palette\{([^}]*)\}/u,
+    ".workflow-palette",
+  );
+  expectPositionedRule(globals, /\.table-scroll\{([^}]*)\}/u, ".table-scroll");
+  expectPositionedRule(
+    metaCostCss,
+    /\.tableWrap\{([^}]*)\}/u,
+    "MetaCostUsage .tableWrap",
+  );
+  expectPositionedRule(
+    platformCss,
+    /\.tableScroll\s*\{([^}]*)\}/u,
+    "PlatformConsole .tableScroll",
+  );
+});

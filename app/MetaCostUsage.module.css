@@ -14,7 +14,7 @@
 .totals{padding:0;list-style:none}
 .totals li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--wx-space-2);padding-block:var(--wx-space-2)}
 .totals strong,.tableWrap bdi{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.tableWrap{max-width:100%;overflow-x:auto;margin-block-start:var(--wx-space-4)}
+.tableWrap{position:relative;max-width:100%;overflow-x:auto;margin-block-start:var(--wx-space-4)}
 .tableWrap table{width:100%;border-collapse:collapse;font-size:var(--wx-font-size-1)}
 .tableWrap caption{text-align:start;color:var(--wx-color-text-muted);padding-block-end:var(--wx-space-2)}
 .tableWrap th,.tableWrap td{text-align:start;vertical-align:top;padding:var(--wx-space-3) var(--wx-space-2);border-block-end:1px solid var(--wx-color-border)}

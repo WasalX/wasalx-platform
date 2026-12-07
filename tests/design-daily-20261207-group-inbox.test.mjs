@@ -160,7 +160,7 @@ test("Deliveries tab strip applies logical scroll padding and mobile breathing r
 
   assert.match(
     globals,
-    /\.tabs\{height:50px;display:flex;flex-direction:row;align-items:end;gap:var\(--wx-space-4\);padding-block:0;padding-inline:var\(--wx-space-4\) var\(--wx-space-6\);border-bottom:1px solid var\(--border\);overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scroll-padding-inline:var\(--wx-space-4\);scrollbar-width:thin;scrollbar-color:var\(--border-strong\) transparent\}/u,
+    /\.tabs\{position:relative;height:50px;display:flex;flex-direction:row;align-items:end;gap:var\(--wx-space-4\);padding-block:0;padding-inline:var\(--wx-space-4\) var\(--wx-space-6\);border-bottom:1px solid var\(--border\);overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scroll-padding-inline:var\(--wx-space-4\);scrollbar-width:thin;scrollbar-color:var\(--border-strong\) transparent\}/u,
   );
   assert.match(
     globals,

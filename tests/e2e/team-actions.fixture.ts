@@ -364,6 +364,67 @@ export function registerTeamActionJourneys(
     });
   }
 
+  test("Team tablist with ticket-account attention badge does not overflow the viewport horizontally", async ({
+    page,
+  }, testInfo) => {
+    const data = teamData(true);
+    data.members[0] = {
+      ...member,
+      nativeObservation: {
+        state: "DRIFT",
+        checkedAt: now,
+        revision: 7,
+        nativeUserId: "21",
+      },
+    };
+    await page.route("**/api/team/workspace-access", (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          members: [
+            {
+              user_id: member.user_id,
+              revision: 7,
+              applied_revision: 7,
+              native_user_id: "21",
+              member_state: "ACTIVE",
+              sync_state: "READY",
+              nativeObservation: data.members[0].nativeObservation,
+            },
+          ],
+        },
+      }),
+    );
+    await openTeam(page, data);
+    const tablist = page.getByRole("tablist", {
+      name: t("tenant.team.tabs.label"),
+      exact: true,
+    });
+    const accountsTab = tablist.getByRole("tab", {
+      name: t("tenant.team.tabs.accounts"),
+    });
+    await expect(accountsTab.locator(".team-tab-badge .sr-only")).toHaveText(
+      new RegExp(t("tenant.team.tabs.attentionLabel"), "u"),
+    );
+    const geometry = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const root = document.documentElement;
+      const tabs = document.querySelector<HTMLElement>(".tabs.team-tabs");
+      return {
+        innerWidth: window.innerWidth,
+        clientWidth: root.clientWidth,
+        scrollWidth: root.scrollWidth,
+        tabsPosition: tabs ? getComputedStyle(tabs).position : null,
+      };
+    });
+    if (testInfo.project.name === "mobile-390") {
+      expect(geometry.scrollWidth).toBeLessThanOrEqual(390);
+      expect(geometry.innerWidth).toBeLessThanOrEqual(390);
+    }
+    expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.innerWidth);
+    expect(geometry.tabsPosition).toBe("relative");
+  });
+
   if (locale === "ar") {
     for (const width of [390, 820]) {
       test(`Team panels stay anchored through loading at ${width} px`, {
