@@ -159,121 +159,117 @@ test(
     await expect(page).toHaveURL("/");
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
     await expect(shell).toHaveClass(/theme-dark/u);
-  },
-);
 
-test(
-  "tablet invitation and auth-error pages stay bounded and accessible",
-  { tag: ["@tablet", "@tablet-only"] },
-  async ({ page }) => {
-    const invitationCopy = arabic
-      ? arabicInvitationMessages
-      : englishInvitationMessages;
-    const authCopy = arabic ? arabicAuthMessages : englishAuthMessages;
-    const expectedDir = arabic ? "rtl" : "ltr";
-    const resultCases: ReadonlyArray<
-      readonly [string, keyof typeof englishInvitationMessages, string]
-    > = [
-      [
-        "expired_or_used",
-        "invitation.result.expired.title",
-        "/auth/login?return_to=/app",
-      ],
-      ["identity_mismatch", "invitation.result.mismatch.title", "/"],
-      ["identity_unverified", "invitation.result.unverified.title", "/"],
-      [
-        "membership_conflict",
-        "invitation.result.conflict.title",
-        "/auth/login?return_to=/app",
-      ],
-      ["authentication_failed", "invitation.result.failed.title", "/"],
-      ["constructor", "invitation.result.failed.title", "/"],
-      ["__proto__", "invitation.result.failed.title", "/"],
-    ];
+    await test.step("tablet invitation and auth-error pages stay bounded and accessible", async () => {
+      const invitationCopy = arabic
+        ? arabicInvitationMessages
+        : englishInvitationMessages;
+      const authCopy = arabic ? arabicAuthMessages : englishAuthMessages;
+      const expectedDir = arabic ? "rtl" : "ltr";
+      const resultCases: ReadonlyArray<
+        readonly [string, keyof typeof englishInvitationMessages, string]
+      > = [
+        [
+          "expired_or_used",
+          "invitation.result.expired.title",
+          "/auth/login?return_to=/app",
+        ],
+        ["identity_mismatch", "invitation.result.mismatch.title", "/"],
+        ["identity_unverified", "invitation.result.unverified.title", "/"],
+        [
+          "membership_conflict",
+          "invitation.result.conflict.title",
+          "/auth/login?return_to=/app",
+        ],
+        ["authentication_failed", "invitation.result.failed.title", "/"],
+        ["constructor", "invitation.result.failed.title", "/"],
+        ["__proto__", "invitation.result.failed.title", "/"],
+      ];
 
-    for (const [state, titleKey, href] of resultCases) {
-      const response = await page.goto(`/invitations/result?state=${state}`);
-      expect(response?.status()).toBe(200);
-      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      for (const [state, titleKey, href] of resultCases) {
+        const response = await page.goto(`/invitations/result?state=${state}`);
+        expect(response?.status()).toBe(200);
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        await expect(page.locator("html")).toHaveAttribute("dir", expectedDir);
+        await expect(page.locator("main h1")).toHaveText(
+          invitationCopy[titleKey],
+        );
+        await expect(page.locator("main .wx-button")).toHaveAttribute(
+          "href",
+          href,
+        );
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(820);
+        if (state === "expired_or_used") {
+          expect(
+            (
+              await (await axeOnReady(page))
+                .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+                .analyze()
+            ).violations,
+          ).toEqual([]);
+        }
+      }
+
+      await page.goto("/invitations/accept#token=invalid");
+      await expect(page).toHaveURL(/\/invitations\/accept$/u);
       await expect(page.locator("html")).toHaveAttribute("dir", expectedDir);
-      await expect(page.locator("main h1")).toHaveText(invitationCopy[titleKey]);
-      await expect(page.locator("main .wx-button")).toHaveAttribute(
-        "href",
-        href,
+      await expect(page.locator("main h1")).toHaveText(
+        invitationCopy["invitation.accept.invalid"],
       );
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBeLessThanOrEqual(820);
-      if (state === "expired_or_used") {
-        expect(
-          (
-            await (await axeOnReady(page))
-              .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-              .analyze()
-          ).violations,
-        ).toEqual([]);
-      }
-    }
+      expect(
+        (
+          await (await axeOnReady(page))
+            .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+            .analyze()
+        ).violations,
+      ).toEqual([]);
 
-    await page.goto("/invitations/accept#token=invalid");
-    await expect(page).toHaveURL(/\/invitations\/accept$/u);
-    await expect(page.locator("html")).toHaveAttribute("dir", expectedDir);
-    await expect(page.locator("main h1")).toHaveText(
-      invitationCopy["invitation.accept.invalid"],
-    );
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBeLessThanOrEqual(820);
-    expect(
-      (
-        await (await axeOnReady(page))
-          .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-          .analyze()
-      ).violations,
-    ).toEqual([]);
-
-    await page.route("**/api/invitations/accept/start", (route) =>
-      route.fulfill({ status: 503, json: {} }),
-    );
-    await page.goto(`/invitations/accept#token=${"a".repeat(43)}`);
-    await expect(page.locator("html")).toHaveAttribute("dir", expectedDir);
-    await expect(page.locator("main h1")).toHaveText(
-      invitationCopy["invitation.accept.unavailable"],
-    );
-    await expect(
-      page
-        .getByRole("main")
-        .getByRole("button", {
+      await page.route("**/api/invitations/accept/start", (route) =>
+        route.fulfill({ status: 503, json: {} }),
+      );
+      await page.goto(`/invitations/accept#token=${"a".repeat(43)}`);
+      await expect(page.locator("html")).toHaveAttribute("dir", expectedDir);
+      await expect(page.locator("main h1")).toHaveText(
+        invitationCopy["invitation.accept.unavailable"],
+      );
+      await expect(
+        page.getByRole("main").getByRole("button", {
           name: invitationCopy["invitation.accept.retry"],
           exact: true,
         }),
-    ).toBeEnabled();
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBeLessThanOrEqual(820);
-    expect(
-      (
-        await (await axeOnReady(page))
-          .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-          .analyze()
-      ).violations,
-    ).toEqual([]);
+      ).toBeEnabled();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(820);
+      expect(
+        (
+          await (await axeOnReady(page))
+            .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+            .analyze()
+        ).violations,
+      ).toEqual([]);
 
-    await page.goto("/auth/error?reason=expired");
-    await expect(page.locator("html")).toHaveAttribute("dir", expectedDir);
-    await expect(page.locator("main h1")).toHaveText(
-      authCopy["auth.error.expiredTitle"],
-    );
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBeLessThanOrEqual(820);
-    expect(
-      (
-        await (await axeOnReady(page))
-          .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-          .analyze()
-      ).violations,
-    ).toEqual([]);
+      await page.goto("/auth/error?reason=expired");
+      await expect(page.locator("html")).toHaveAttribute("dir", expectedDir);
+      await expect(page.locator("main h1")).toHaveText(
+        authCopy["auth.error.expiredTitle"],
+      );
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(820);
+      expect(
+        (
+          await (await axeOnReady(page))
+            .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+            .analyze()
+        ).violations,
+      ).toEqual([]);
+    });
   },
 );
 
