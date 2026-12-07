@@ -3,7 +3,9 @@ import { recordMetric, recordStructuredLog } from "@wasalx/observability";
 import { MeteringRepository } from "./metering.repository.js";
 
 @Injectable()
-export class MeteringReconcilerService implements OnModuleInit, OnModuleDestroy {
+export class MeteringReconcilerService
+  implements OnModuleInit, OnModuleDestroy
+{
   private timer?: ReturnType<typeof setInterval>;
   private running = false;
   private readonly periodsPerTick = boundedInteger(
