@@ -35,7 +35,7 @@ const TEAM_TABS = ["members", "teams", "accounts"] as const;
 type TeamTab = (typeof TEAM_TABS)[number];
 const invitationDeliveryUnknown = (invitation: TeamInvitation) => invitation.delivery_state === "FAILED_TERMINAL" && invitation.delivery_error_code === "INVITATION_DELIVERY_OUTCOME_UNKNOWN";
 
-export function TeamAccess({ role, currentUserId, canManage, mutationHeaders, supportTeams = null, supportTeamCount = null }: { role: string; currentUserId: string; canManage: boolean; mutationHeaders: Record<string,string>; supportTeams?: ReactNode; supportTeamCount?: number | null }) {
+export function TeamAccess({ role, currentUserId, canManage, mutationHeaders, supportTeams = null, supportTeamCount = null }: { role: string; currentUserId: string; canManage: boolean; mutationHeaders: Record<string,string>; supportTeams?: ReactNode; supportTeamCount?: { count: number; hasMore: boolean } | null }) {
   const { direction, locale, t } = useI18n();
   const hasSupportTeams = Boolean(supportTeams);
   const [tab, setTab] = useState<TeamTab>("members");
@@ -202,7 +202,21 @@ export function TeamAccess({ role, currentUserId, canManage, mutationHeaders, su
                   ) : null}
                 </>
               ) : item === "teams" ? (
-                supportTeamCount !== null ? <span>{formatNumber(supportTeamCount, locale)}</span> : null
+                supportTeamCount !== null ? (
+                  supportTeamCount.hasMore ? (
+                    <span title={t("tenant.list.loadedRecords")}>
+                      <bdi dir="ltr" aria-hidden="true">{formatNumber(supportTeamCount.count, locale)}+</bdi>
+                      <span className="sr-only">
+                        {" "}
+                        {t("tenant.team.tabs.moreCountLabel", {
+                          count: formatNumber(supportTeamCount.count, locale),
+                        })}
+                      </span>
+                    </span>
+                  ) : (
+                    <span>{formatNumber(supportTeamCount.count, locale)}</span>
+                  )
+                ) : null
               ) : ticketAttention > 0 ? (
                 <span className={`team-tab-badge ${ticketDanger ? "team-tab-badge-danger" : "team-tab-badge-warning"}`}>
                   <span aria-hidden="true">!</span>

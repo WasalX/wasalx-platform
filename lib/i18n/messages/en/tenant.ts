@@ -977,6 +977,7 @@ export const englishTenantMessages = {
   "tenant.team.tabs.accounts": "Ticket accounts",
   "tenant.team.tabs.pendingBadge": "{count} pending",
   "tenant.team.tabs.attentionLabel": "needing attention",
+  "tenant.team.tabs.moreCountLabel": "{count} or more loaded",
   "tenant.team.search.placeholder": "Search members or invitations by name, email, or role",
   "tenant.team.search.count": "{visible} of {total}",
   "tenant.team.search.clear": "Clear search",

@@ -964,9 +964,9 @@ function TenantWasalXApp({
     if (!response.ok) throw Object.assign(new Error(t("teamsAdmin.failed")), { status: response.status, code: result.code });
     return result as T;
   }, [mutationHeaders, t]);
-  const [supportTeamCount, setSupportTeamCount] = useState<{ scope: string; count: number } | null>(null);
-  const reportSupportTeamCount = useCallback((count: number | null) => {
-    setSupportTeamCount(count === null ? null : { scope: inboxScope, count });
+  const [supportTeamCount, setSupportTeamCount] = useState<{ scope: string; count: number; hasMore: boolean } | null>(null);
+  const reportSupportTeamCount = useCallback((summary: { count: number; hasMore: boolean } | null) => {
+    setSupportTeamCount(summary === null ? null : { scope: inboxScope, ...summary });
   }, [inboxScope]);
   // Unsaved settings drafts mark themselves data-unsaved; warn before a reload, tab close or language switch discards them.
   // Capture runs before the screens' own guards, so a confirmed sign-out stops them and asks only once.
@@ -1543,7 +1543,7 @@ function TenantWasalXApp({
                 currentUserId={user.userId}
                 canManage={canManageTeam}
                 mutationHeaders={mutationHeaders}
-                supportTeamCount={supportTeamCount?.scope === inboxScope ? supportTeamCount.count : null}
+                supportTeamCount={supportTeamCount?.scope === inboxScope ? supportTeamCount : null}
                 supportTeams={canManageTeam ? <Suspense fallback={<SectionLoading />}>
                   <SupportTeams key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} owner={role === "tenant_owner"} onCountChange={reportSupportTeamCount} />
                 </Suspense> : null}

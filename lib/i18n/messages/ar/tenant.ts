@@ -980,6 +980,7 @@ export const arabicTenantMessages = {
   "tenant.team.tabs.accounts": "حسابات التذاكر",
   "tenant.team.tabs.pendingBadge": "{count} معلّقة",
   "tenant.team.tabs.attentionLabel": "تحتاج إلى متابعة",
+  "tenant.team.tabs.moreCountLabel": "{count} أو أكثر محمّلة",
   "tenant.team.search.placeholder": "ابحث عن الأعضاء أو الدعوات بالاسم أو البريد الإلكتروني أو الدور",
   "tenant.team.search.count": "{visible} من {total}",
   "tenant.team.search.clear": "مسح البحث",

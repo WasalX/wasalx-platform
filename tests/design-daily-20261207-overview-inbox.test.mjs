@@ -725,10 +725,13 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   assert.match(team, /tenant\.team\.tabs\.attentionLabel/u);
   assert.match(team, /team-tab-badge-warning/u);
   assert.match(team, /team-tab-badge-danger/u);
-  assert.match(supportTeams, /onCountChange\?\.\(teams\.length\)/u);
+  assert.match(
+    supportTeams,
+    /onCountChange\?\.\(\{ count: teams\.length, hasMore: cursor !== null \}\)/u,
+  );
   assert.match(
     app,
-    /supportTeamCount=\{supportTeamCount\?\.scope === inboxScope \? supportTeamCount\.count : null\}/u,
+    /supportTeamCount=\{supportTeamCount\?\.scope === inboxScope \? supportTeamCount : null\}/u,
   );
   assert.match(
     app,
@@ -847,23 +850,43 @@ test("Team active-tab scrollIntoView depends on boolean hasData, not data identi
   assert.doesNotMatch(team, /scrollIntoView[\s\S]{0,80}\[activeTab,\s*data\]/u);
 });
 
-test("SupportTeams clears cached tab count badge on 401/403 denial (#1380)", async () => {
-  const [app, supportTeams] = await Promise.all([
+test("SupportTeams reports paginated hasMore count, renders partial badge, and clears on 401/403 denial (#1380)", async () => {
+  const [app, team, supportTeams] = await Promise.all([
     read("app/WasalXApp.tsx"),
+    read("app/TeamAccess.tsx"),
     read("app/SupportTeams.tsx"),
   ]);
 
   assert.match(
     supportTeams,
-    /onCountChange\?: \(count: number \| null\) => void/u,
+    /onCountChange\?: \(summary: \{ count: number; hasMore: boolean \} \| null\) => void/u,
   );
   assert.match(
     supportTeams,
-    /useEffect\(\(\) => \{\s*if \(denied\) onCountChange\?\.\(null\);\s*else if \(teams !== null\) onCountChange\?\.\(teams\.length\);\s*\}, \[denied, onCountChange, teams\]\);/u,
+    /useEffect\(\(\) => \{\s*if \(denied\) onCountChange\?\.\(null\);\s*else if \(teams !== null\) onCountChange\?\.\(\{ count: teams\.length, hasMore: cursor !== null \}\);\s*\}, \[cursor, denied, onCountChange, teams\]\);/u,
   );
   assert.match(
     app,
-    /const reportSupportTeamCount = useCallback\(\(count: number \| null\) => \{\s*setSupportTeamCount\(count === null \? null : \{ scope: inboxScope, count \}\);\s*\}, \[inboxScope\]\);/u,
+    /const reportSupportTeamCount = useCallback\(\(summary: \{ count: number; hasMore: boolean \} \| null\) => \{\s*setSupportTeamCount\(summary === null \? null : \{ scope: inboxScope, \.\.\.summary \}\);\s*\}, \[inboxScope\]\);/u,
+  );
+  assert.match(
+    team,
+    /supportTeamCount\?: \{ count: number; hasMore: boolean \} \| null/u,
+  );
+  assert.match(
+    team,
+    /supportTeamCount\.hasMore\s*\?\s*\(\s*<span title=\{t\("tenant\.list\.loadedRecords"\)\}>\s*<bdi dir="ltr" aria-hidden="true">\{formatNumber\(supportTeamCount\.count, locale\)\}\+<\/bdi>\s*<span className="sr-only">[\s\S]{0,160}tenant\.team\.tabs\.moreCountLabel[\s\S]{0,160}<\/span>\s*<\/span>\s*\)\s*:\s*\(\s*<span>\{formatNumber\(supportTeamCount\.count, locale\)\}<\/span>\s*\)/u,
+  );
+
+  const en = createTranslator(englishTenantMessages);
+  const ar = createTranslator(arabicTenantMessages);
+  assert.equal(
+    en("tenant.team.tabs.moreCountLabel", { count: "50" }),
+    "50 or more loaded",
+  );
+  assert.equal(
+    ar("tenant.team.tabs.moreCountLabel", { count: "٥٠" }),
+    "٥٠ أو أكثر محمّلة",
   );
 });
 
