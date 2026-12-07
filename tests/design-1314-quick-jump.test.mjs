@@ -9,7 +9,7 @@ import {
   hasOpenModalDialog,
   isEditableShortcutTarget,
 } from "../app/quick-jump-commands.ts";
-import { arabicMessages, englishMessages } from "../lib/i18n/messages/index.ts";
+import * as messages from "../lib/i18n/messages/index.ts";
 import { translateMessage } from "../lib/i18n/translate.ts";
 import { can, tenantRoles } from "../packages/core/src/tenant-permissions.ts";
 
@@ -192,8 +192,8 @@ const EXPECTED_DEMO_VIEWS = {
   ],
 };
 
-test("quick-jump role matrix fails closed for every tenant role and blocks unauthorized or platform routes", () => {
-  const t = translatorFor(englishMessages);
+test("quick-jump role matrix fails closed for every role", () => {
+  const t = translatorFor(messages.englishMessages);
   const forbiddenRoute = /platform|privacy|support-access|admin/iu;
   const reviewId = "triage:review-queue";
 
@@ -241,7 +241,8 @@ test("quick-jump role matrix fails closed for every tenant role and blocks unaut
     assert.equal(demoCommands.some((c) => c.id === reviewId), false);
   }
 
-  for (const forbidden of ["cases", "team", "support", "audit", "settings"]) {
+  const agentForbidden = ["cases", "team", "support", "audit", "settings"];
+  for (const forbidden of agentForbidden) {
     assert.equal(
       canAccessTenantView(forbidden, "agent", false),
       false,
@@ -289,11 +290,26 @@ test("quick-jump role matrix fails closed for every tenant role and blocks unaut
   }
 });
 
-test("quick-jump search filters EN and AR commands, handles workspaces safely, and returns empty state when unmatched", () => {
+test("quick-jump filters EN and AR commands safely", () => {
   const workspaces = [
-    { id: "ws-1", name: "Current Org", role: "tenant_owner", current: true },
-    { id: "ws-2", name: "Acme Support", role: "tenant_admin", current: false },
-    { id: "ws-2", name: "Dup Org", role: "tenant_admin", current: false },
+    {
+      id: "ws-1",
+      name: "Current Org",
+      role: "tenant_owner",
+      current: true,
+    },
+    {
+      id: "ws-2",
+      name: "Acme Support",
+      role: "tenant_admin",
+      current: false,
+    },
+    {
+      id: "ws-2",
+      name: "Dup Org",
+      role: "tenant_admin",
+      current: false,
+    },
     {
       id: "ws-3",
       name: "دعم الشرق الأوسط",
@@ -306,7 +322,12 @@ test("quick-jump search filters EN and AR commands, handles workspaces safely, a
       role: "platform_admin",
       current: false,
     },
-    { id: "", name: "Empty ID Org", role: "tenant_owner", current: false },
+    {
+      id: "",
+      name: "Empty ID Org",
+      role: "tenant_owner",
+      current: false,
+    },
   ];
 
   const enCommands = buildQuickJumpCommands({
@@ -318,7 +339,7 @@ test("quick-jump search filters EN and AR commands, handles workspaces safely, a
     canSwitchWorkspace: true,
     attentionDeliveryCount: 2,
     openReviewCount: 3,
-    t: translatorFor(englishMessages),
+    t: translatorFor(messages.englishMessages),
   });
   const currentInbox = enCommands.find((c) => c.id === "view:inbox");
   assert.equal(currentInbox?.group === "views" && currentInbox.current, true);
@@ -342,7 +363,7 @@ test("quick-jump search filters EN and AR commands, handles workspaces safely, a
     navigation: ALL_NAV,
     workspaces,
     canSwitchWorkspace: false,
-    t: translatorFor(englishMessages),
+    t: translatorFor(messages.englishMessages),
   });
   assert.equal(noSwitch.some((c) => c.group === "workspaces"), false);
 
@@ -355,7 +376,7 @@ test("quick-jump search filters EN and AR commands, handles workspaces safely, a
     canSwitchWorkspace: true,
     attentionDeliveryCount: 4,
     openReviewCount: 1,
-    t: translatorFor(arabicMessages),
+    t: translatorFor(messages.arabicMessages),
   });
   assert.ok(hasMatch(arCommands, "اعدادات", "view:settings"));
   assert.ok(hasMatch(arCommands, "قائمة مراجعة", "triage:review-queue"));
@@ -363,7 +384,7 @@ test("quick-jump search filters EN and AR commands, handles workspaces safely, a
   assert.deepEqual(filterQuickJumpCommands(arCommands, "وجهة-مفقودة"), []);
 });
 
-test("shortcut target and open-modal guards protect editable inputs and active dialogs", () => {
+test("shortcut guards protect inputs and open modals", () => {
   assert.equal(isEditableShortcutTarget(null), false);
   assert.equal(isEditableShortcutTarget({ tagName: "BODY" }), false);
   assert.equal(isEditableShortcutTarget({ tagName: "BUTTON" }), false);
@@ -388,7 +409,7 @@ test("shortcut target and open-modal guards protect editable inputs and active d
   assert.equal(hasOpenModalDialog(openDialogDoc), true);
 });
 
-test("QuickJumpDialog reuses ModalDialog and MarketingIcon with <= 520 px width, ARIA combobox keyboard nav, RTL isolation, and lazy loading", async () => {
+test("QuickJumpDialog reuses shared primitives lazily", async () => {
   const [dialog, dialogCss, triggerCss, app, tenantUi] = await Promise.all([
     read("app/QuickJumpDialog.tsx"),
     read("app/QuickJumpDialog.module.css"),
