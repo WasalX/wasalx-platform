@@ -3,10 +3,10 @@
 ## Project facts
 
 - Repos: [WasalX/wasalx-platform](https://github.com/WasalX/wasalx-platform) (trunk `main`) and [WasalX/wasalx-zammad-addon](https://github.com/WasalX/wasalx-zammad-addon). The private [project board](https://github.com/orgs/WasalX/projects/1) holds the Project brief.
-- `dev` is in service. `stg` and `prod` are not in service yet. Stable releases require owner approval. [Environment rules](DELIVERY.md#environments) · [Release rules](DELIVERY.md#releases) · [Release milestones](https://github.com/WasalX/wasalx-platform/milestones)
+- `ci` and `dev` are in service. `stg` and `prod` are not in service yet. Stable releases require owner approval. [Environment rules](DELIVERY.md#environments) · [Release rules](DELIVERY.md#releases) · [Release milestones](https://github.com/WasalX/wasalx-platform/milestones)
 - Lead threads: WasalX Master, WasalX Delivery, WasalX QA and WasalX Design. UI project: yes.
 - Links: [DELIVERY.md](DELIVERY.md), [DESIGN.md](DESIGN.md) and [SECURITY.md](SECURITY.md). The project follows the private portfolio engineering standard and delivery-orchestration skill.
-- Only the owner decides money (any paid service), access only the owner can grant, production deployments, destructive operations on real data, making private things public, and closing the project. Leads decide the rest within their scopes.
+- Only the owner decides money (any paid service), access only the owner can grant, production deployments and release dates, destructive operations on real data, making private things public, and closing the project. Leads decide the rest within their scopes.
 
 ## Product, vision and current goal
 
@@ -38,24 +38,24 @@ See the [development commands](docs/development.md) for setup, checks, builds, a
 2. Keep Zammad core untouched. Use package-owned code at verified extension points to protect upgrades. Check the [Zammad compatibility workflow](.github/workflows/zammad-compatibility.yml).
 3. Keep personal names, private hosts and paths, credentials, secrets, and real customer or staff data out of public Git history. Use synthetic fixtures and config. Run the private pre-push check and the [privacy workflow](.github/workflows/privacy.yml).
 4. Preserve applied migrations. Add migrations and use expand/contract for destructive changes. CI guards applied migrations.
-5. Require one review for critical changes, none for any other change. The independent reviewer checks the full diff at the exact head and returns every finding at once. Fix every finding and its whole class, and test each fix before pushing again. The same reviewer posts a new verdict on re-check, `NO_GO` if any listed finding remains open. `ci-gate` enforces the verdict.
-6. Never skip, retry or weaken tests to get green. Use a controlled clock and no sleeps. Show the regression failing before the fix and passing after, then verify on `main`. Keep [`test-quarantine.json`](scripts/test-quarantine.json) empty and check Playwright `retries: 0` and the CI guard.
+5. Critical changes require one independent full-diff review returning every finding at once; fix each finding and its class before pushing again. Other changes need no review. `ci-gate` enforces the verdict ([review rules](DELIVERY.md#branching-and-merging)).
+6. Never skip, quarantine, retry or weaken tests to get green. Use a controlled clock and no sleeps. Show regressions failing before and passing after, then verify on `main`. Enforce Playwright `retries: 0` and the CI guard.
 
 ## Coding rules
 
 - If these instructions disagree with code or configuration, the code wins and this file is fixed in the same PR.
-- One reviewable PR per change. Write a specific, imperative title of at most 70 characters without status tags or dates. Complete the [PR template](.github/pull_request_template.md). Keep unrelated changes, secrets, generated artifacts and test evidence out of source commits. Search for something to reuse before adding a module, table, configuration key, workflow or dependency, and say what you searched.
-- Use configured environment, host and tenant values. Version business config rows, validate them against schemas, name rejected rows, use optimistic concurrency and keep activated rows immutable.
-- Fail closed at tenant, identity, authorization, secret and external-action boundaries. Deny by default on the server and test each role. Validate trust-boundary inputs against schemas. Keep durable leases and redacted audit evidence.
-- Store and compare instants in UTC. Display time in the user's zone. Make jobs, webhooks and handlers idempotent. Set outbound timeouts and bound retries with backoff.
-- Include a request or trace ID in runtime warnings. Identify people and records by ID only.
+- One reviewable PR per change using the [PR template](.github/pull_request_template.md) (imperative title <=70 chars, no status tags or dates); keep secrets, generated artifacts and test evidence out of commits. Search for reuse before adding modules, tables, config keys, workflows or dependencies, and note what you searched.
+- Configure environment, host and tenant values; version business config rows with schema validation, named rejections, optimistic concurrency and immutable active rows.
+- Fail closed at tenant, identity, authorization, secret and external boundaries; deny by default on the server (test each role), validate inputs against schemas, and keep durable leases and redacted audit logs.
+- Store and compare instants in UTC (display in the user's zone), make jobs and handlers idempotent, and bound outbound timeouts and retries with backoff.
+- Include request or trace IDs in runtime logs and warnings; identify people and records by ID only.
 - UI work loads Impeccable and applicable UI/frontend skills, checks RTL, and verifies affected operator journeys in a real browser ([verification guide](docs/verification.md)).
 - Trace affected journeys across UI, API, database, workers and integrations, and say whether evidence is simulated, live-provider or deployed. Docs change in the same PR.
 - Run admin writes to tenant tables in a transaction after `SELECT set_config('app.tenant_id', $1, true)`.
 
 ## Critical paths
 
-[.github/critical-paths.json](.github/critical-paths.json) maps critical classes, including every `package.json` change. Classes cover production and its hosts and VMs, secrets and credentials, real people's or customer data and hosts holding it (the server is the exposure boundary), making anything public, network or access rules opening outside access, and repo settings and release gates, including removing, skipping or weakening tests. Unlisted changes in these classes need review. WasalX has no safety-critical domain rules. Other changes merge on green required CI, with a ready rollback for DEV, CI and test host changes. See [DELIVERY.md](DELIVERY.md#branching-and-merging).
+[.github/critical-paths.json](.github/critical-paths.json) maps critical classes: production and its hosts/VMs, secrets and credentials, real people's or customer data and hosts holding it (the server is the exposure boundary), making anything public, network or access rules opening outside access, and repo settings and release gates (including non-dependency `package.json` edits and removing, skipping or weakening tests). Unlisted changes in these classes need review. Routine dependency changes merge on green required CI and dependency review. WasalX has no safety-critical domain rules. Other changes merge on green required CI, with a ready rollback for DEV, CI and test host changes. See [DELIVERY.md](DELIVERY.md#branching-and-merging).
 
 ## Data safety
 

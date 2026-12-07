@@ -60,6 +60,18 @@ PATCH_HUNK = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 COUNT = re.compile(r"\d(?:_?\d)*")
+PACKAGE_MANIFEST = "package.json"
+PACKAGE_STRING_DEPENDENCY_FIELDS = frozenset(
+    {
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    }
+)
+PACKAGE_DEPENDENCY_FIELDS = PACKAGE_STRING_DEPENDENCY_FIELDS | {
+    "peerDependenciesMeta"
+}
 QUEUE_ENTRY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -273,7 +285,7 @@ def changed_files(endpoint, number, head, branch):
 def patch_lines(file):
     additions, deletions = file["additions"], file["deletions"]
     if type(additions) is not int or type(deletions) is not int:
-        raise ValueError("Invalid test diff counts")
+        raise ValueError("Invalid diff counts")
     hunks = [
         (int(start) if count == "0" else int(start) - 1, body.split("\n"))
         for start, count, body in PATCH_HUNK.findall(file["patch"])
@@ -436,11 +448,11 @@ def python_skip_markers(source):
     return markers
 
 
-def python_skips_changed(repo, file, hunks):
+def reconstruct_before_after(repo, file, hunks):
     sha = commit_sha(file["sha"])
     blob = github(f"{repo}/git/blobs/{sha}")
     if blob["sha"] != sha or blob["encoding"] != "base64":
-        return True
+        return None
     try:
         content = base64.b64decode("".join(blob["content"].split()), validate=True)
         after = [
@@ -460,7 +472,7 @@ def python_skips_changed(repo, file, hunks):
                 or start > len(after)
                 or after[start : start + len(new)] != new
             ):
-                return True
+                return None
             before.extend(after[end:start])
             before.extend(
                 line[1:].removesuffix("\r")
@@ -469,12 +481,108 @@ def python_skips_changed(repo, file, hunks):
             )
             end = start + len(new)
         before.extend(after[end:])
-        return bool(
-            python_skip_markers("\n".join(after).removeprefix("\ufeff"))
-            - python_skip_markers("\n".join(before).removeprefix("\ufeff"))
-        )
+    except ValueError:
+        return None
+    return (
+        "\n".join(before).removeprefix("\ufeff"),
+        "\n".join(after).removeprefix("\ufeff"),
+    )
+
+
+def python_skips_changed(repo, file, hunks):
+    reconstructed = reconstruct_before_after(repo, file, hunks)
+    if reconstructed is None:
+        return True
+    before, after = reconstructed
+    try:
+        return bool(python_skip_markers(after) - python_skip_markers(before))
     except (SyntaxError, ValueError):
         return True
+
+
+def reject_json_constant(token):
+    raise ValueError(f"Unsupported JSON constant {token}")
+
+
+def parse_unique_json_object(source):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Duplicate JSON key {key}")
+            result[key] = value
+        return result
+
+    parsed = json.loads(
+        source,
+        object_pairs_hook=unique_object,
+        parse_constant=reject_json_constant,
+    )
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected a JSON object")
+    return parsed
+
+
+def valid_dependency_section(field, value):
+    if not isinstance(value, dict):
+        return False
+    if field in PACKAGE_STRING_DEPENDENCY_FIELDS:
+        return all(
+            isinstance(name, str) and isinstance(spec, str)
+            for name, spec in value.items()
+        )
+    return all(
+        isinstance(name, str) and isinstance(meta, dict)
+        for name, meta in value.items()
+    )
+
+
+def package_manifest_requires_review(repo, file):
+    if file["status"] != "modified":
+        return True
+    patch = patch_lines(file) if file.get("patch") else None
+    if patch is None:
+        return True
+    _, _, hunks = patch
+    reconstructed = reconstruct_before_after(repo, file, hunks)
+    if reconstructed is None:
+        return True
+    before_text, after_text = reconstructed
+    try:
+        before = parse_unique_json_object(before_text)
+        after = parse_unique_json_object(after_text)
+    except ValueError:
+        return True
+    before_non_dep = {
+        key: value
+        for key, value in before.items()
+        if key not in PACKAGE_DEPENDENCY_FIELDS
+    }
+    after_non_dep = {
+        key: value
+        for key, value in after.items()
+        if key not in PACKAGE_DEPENDENCY_FIELDS
+    }
+    if before_non_dep != after_non_dep:
+        return True
+    return any(
+        field in after
+        and before.get(field) != after.get(field)
+        and not valid_dependency_section(field, after[field])
+        for field in PACKAGE_DEPENDENCY_FIELDS
+    )
+
+
+def package_manifest_review_paths(files, repo):
+    paths = set()
+    for file in files:
+        path = file["filename"]
+        old = file.get("previous_filename", path)
+        if path != PACKAGE_MANIFEST and old != PACKAGE_MANIFEST:
+            continue
+        if package_manifest_requires_review(repo, file):
+            paths.update({old, path})
+    return paths
 
 
 def disabled(source):
@@ -623,6 +731,14 @@ def check(event_name, event, repository, ref, candidate, base):
             flush=True,
         )
         critical.update(test_paths)
+    manifest_paths = package_manifest_review_paths(files, repo)
+    if manifest_paths:
+        print(
+            "Package manifest changes requiring independent review:",
+            ", ".join(sorted(manifest_paths)),
+            flush=True,
+        )
+        critical.update(manifest_paths)
     if not critical:
         print(f"PR #{number} changes no listed critical paths.")
         return
