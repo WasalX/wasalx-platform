@@ -65,6 +65,7 @@ tickets = UserInfo.with_user_id(owner.id) do
       same_ticket = ticket.group_id == group.id && ticket.customer_id == customer.id &&
                     ticket.wasalx_group_id == thread.fetch('externalGroup')
       raise 'Qualification ticket identity conflict' unless same_ticket
+
       queue = TicketPolicy::ReadScope.new(owner).resolve
       raise 'Qualification ticket is outside the operator queue' unless queue.exists?(ticket.id)
 
