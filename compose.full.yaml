@@ -874,6 +874,7 @@ services:
     environment:
       <<: *full-zammad-environment
       WASALX_ZAMMAD_BOOTSTRAP_EMAIL: ${WASALX_FULL_ZAMMAD_BOOTSTRAP_EMAIL:-fixture-0003@example.test}
+      WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: ${WASALX_FULL_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT:-}
       WASALX_ZAMMAD_BOOTSTRAP_NAME: Qualification Administrator
       # The Compose contract test checks this fallback against the shared application default.
       WASALX_ZAMMAD_DISPLAY_TIMEZONE: &zammad-display-time-zone ${WASALX_FULL_ZAMMAD_DISPLAY_TIMEZONE:-Asia/Riyadh}

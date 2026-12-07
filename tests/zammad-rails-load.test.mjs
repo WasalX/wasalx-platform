@@ -238,3 +238,357 @@ test("fresh runtime bootstrap rejects invalid display time zones and passes vali
     }
   }
 });
+
+test("runtime bootstrap binds valid OIDC subjects, ignores blank legacy subjects, and fails closed on invalid or missing fresh subjects", () => {
+  const bootstrap = fileURLToPath(new URL("../infra/docker/full/zammad/bootstrap-runtime.rb", import.meta.url));
+  const harness = `
+    require 'fileutils'
+    require 'json'
+    require 'pathname'
+    require 'tmpdir'
+
+    FRESH_DB = ENV.fetch('BOOTSTRAP_TEST_FRESH_DB', 'false') == 'true'
+    SETTINGS = {
+      'system_init_done' => !FRESH_DB,
+      'product_name' => 'WasalX Support',
+      'user_create_account' => false,
+      'http_type' => 'https',
+      'fqdn' => 'support.example.test',
+      'auth_third_party_auto_link_at_inital_login' => false,
+      'auth_third_party_linking_notification' => false,
+    }
+    BINDINGS = []
+    TOKENS = []
+    STATE = { fresh_provisioned: nil, in_transaction: false }
+
+    class IndifferentHash < Hash
+      def to_h = self
+      def with_indifferent_access = self
+    end
+
+    def Time.current = Time.now.utc
+
+    module TZInfo
+      InvalidTimezoneIdentifier = Class.new(StandardError)
+      class Timezone
+        def self.get(identifier)
+          raise InvalidTimezoneIdentifier unless identifier == 'Asia/Riyadh'
+        end
+      end
+    end
+
+    module Wasalx
+      class ServiceIdentity
+        def self.handover_evidence? = false
+        def self.legacy_bootstrap_allowed! = true
+        def self.provision_fresh!(owner:, subject:, email:, secrets:)
+          STATE[:fresh_provisioned] = {
+            owner_id: owner.id,
+            subject: subject,
+            email: email,
+            secret_keys: secrets.keys.sort,
+            transactional: STATE[:in_transaction],
+          }
+        end
+      end
+    end
+
+    class Transaction
+      def self.execute
+        STATE[:in_transaction] = true
+        yield
+      ensure
+        STATE[:in_transaction] = false
+      end
+    end
+
+    class User
+      attr_reader :id, :email, :login, :verified
+      def initialize(id:, email:)
+        @id = id
+        @email = email
+        @login = email
+        @verified = true
+      end
+      def self.owner = @owner ||= new(id: 1, email: ENV.fetch('WASALX_ZAMMAD_BOOTSTRAP_EMAIL'))
+      def self.find_by(email:)
+        email == owner.email ? owner : nil
+      end
+      def active? = true
+      def permissions?(name) = %w[admin ticket.agent].include?(name)
+      def lock! = self
+      def reload = self
+      def update!(attrs)
+        @login = attrs[:login] if attrs.key?(:login)
+        @email = attrs[:email] if attrs.key?(:email)
+        @verified = attrs[:verified] if attrs.key?(:verified)
+        self
+      end
+    end
+
+    class Auth
+      def initialize(_login, _password, only_verify_password: false) = nil
+      def valid! = true
+    end
+
+    class UserInfo
+      class << self
+        attr_accessor :current_user_id
+      end
+    end
+
+    class Setting
+      def self.find_by!(name:)
+        value = SETTINGS.fetch(name)
+        Struct.new(:state_current).new(IndifferentHash[value: value])
+      end
+      def self.exists?(name:) = SETTINGS.key?(name)
+      def self.get(name) = SETTINGS.fetch(name)
+      def self.set(name, value)
+        SETTINGS[name] = value
+      end
+    end
+
+    class AuthorizationRecord
+      attr_reader :user_id, :provider, :uid, :username
+      def initialize(user_id:, provider:, uid:, username:)
+        @user_id = user_id
+        @provider = provider
+        @uid = uid
+        @username = username
+      end
+      def to_h = { user_id: @user_id, provider: @provider, uid: @uid, username: @username }
+    end
+
+    class AuthorizationRelation
+      def initialize(records) = @records = records
+      def lock = self
+      def to_a = @records.dup
+      def where = self
+      def not(uid:) = AuthorizationRelation.new(@records.reject { |record| record.uid == uid })
+      def exists? = !@records.empty?
+    end
+
+    class Authorization
+      def self.transaction = yield
+      def self.where(filters)
+        AuthorizationRelation.new(BINDINGS.select do |record|
+          filters.all? { |key, value| record.public_send(key) == value }
+        end)
+      end
+      def self.create!(user:, provider:, uid:, username:)
+        record = AuthorizationRecord.new(user_id: user.id, provider: provider, uid: uid, username: username)
+        BINDINGS << record
+        record
+      end
+      def self.find_by!(provider:, uid:)
+        BINDINGS.find { |record| record.provider == provider && record.uid == uid } || raise('missing authorization')
+      end
+    end
+
+    class Token
+      attr_accessor :action, :persistent, :user_id, :name, :token, :preferences, :expires_at
+      def self.find_by(**filters)
+        TOKENS.find { |entry| filters.all? { |key, value| entry.public_send(key) == value } }
+      end
+      def self.find_or_initialize_by(**filters)
+        find_by(**filters) || new.tap { |entry| filters.each { |key, value| entry.public_send(:"#{key}=", value) } }
+      end
+      def save!
+        TOKENS << self unless TOKENS.include?(self)
+        true
+      end
+      def update_columns(token:, updated_at: nil)
+        @token = token
+        true
+      end
+    end
+
+    class Rails
+      def self.root = Pathname.new(Dir.pwd)
+      def self.cache = self
+      def self.clear = nil
+    end
+
+    class AutoWizard
+      def self.setup = true
+    end
+
+    if (raw_key = ENV.delete('BOOTSTRAP_TEST_RAW_ENV_KEY'))
+      ENV[raw_key] = [ENV.delete('BOOTSTRAP_TEST_RAW_ENV_HEX')].pack('H*')
+    end
+
+    Dir.mktmpdir do |root|
+      Dir.chdir(root) do
+        FileUtils.mkdir_p('lib/wasalx')
+        File.write('lib/wasalx/bootstrap_settings.rb', "module Wasalx; module BootstrapSettings; def self.apply!; end; end; end\\n")
+        load ARGV.fetch(0)
+        puts JSON.generate(bindings: BINDINGS.map(&:to_h), fresh_provisioned: STATE[:fresh_provisioned])
+      end
+    end
+  `;
+  const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:WASALX_|ZAMMAD_|BOOTSTRAP_TEST_)/iu.test(key)));
+  Object.assign(baseEnv, {
+    WASALX_ZAMMAD_BOOTSTRAP_EMAIL: "operator@example.test",
+    WASALX_ZAMMAD_BOOTSTRAP_NAME: "Fixture Operator",
+    WASALX_ZAMMAD_BOOTSTRAP_PASSWORD: "synthetic-owner-password",
+    WASALX_ZAMMAD_DISPLAY_TIMEZONE: "Asia/Riyadh",
+    ZAMMAD_SERVICE_TOKEN: "synthetic-service-token",
+    ZAMMAD_PRIVACY_TOKEN: "synthetic-privacy-token",
+    ZAMMAD_HTTP_TYPE: "https",
+    ZAMMAD_FQDN: "support.example.test",
+    AUTOWIZARD_RELATIVE_PATH: "auto_wizard.json",
+  });
+
+  const runCase = (overrides) => {
+    const env = { ...baseEnv };
+    for (const [key, value] of Object.entries(overrides)) {
+      if (value === undefined) delete env[key];
+      else env[key] = value;
+    }
+    const result = spawnSync("ruby", ["-e", harness, bootstrap], { env, encoding: "utf8", windowsHide: true });
+    assert.ifError(result.error);
+    return result;
+  };
+
+  for (const blankSubject of [undefined, ""]) {
+    const legacy = runCase({
+      BOOTSTRAP_TEST_FRESH_DB: "false",
+      WASALX_SERVICE_IDENTITY_MODE: "",
+      WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: blankSubject,
+    });
+    assert.equal(legacy.status, 0, legacy.stderr);
+    const lines = legacy.stdout.trim().split(/\r?\n/u);
+    assert.equal(lines[0], "WASALX_ZAMMAD_BOOTSTRAP_OK");
+    assert.deepEqual(JSON.parse(lines[1]), { bindings: [], fresh_provisioned: null });
+
+    const freshMissing = runCase({
+      BOOTSTRAP_TEST_FRESH_DB: "true",
+      WASALX_SERVICE_IDENTITY_MODE: "fresh",
+      WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: blankSubject,
+    });
+    assert.equal(freshMissing.status, 1, freshMissing.stderr);
+    assert.equal(freshMissing.stderr.trim(), "WASALX_ZAMMAD_BOOTSTRAP_FRESH_OWNER_SUBJECT_MISSING");
+  }
+
+  for (const subject of ["10000000-0000-4000-8000-000000000001", "s".repeat(250)]) {
+    const legacyBound = runCase({
+      BOOTSTRAP_TEST_FRESH_DB: "false",
+      WASALX_SERVICE_IDENTITY_MODE: "",
+      WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: subject,
+    });
+    assert.equal(legacyBound.status, 0, legacyBound.stderr);
+    const legacyLines = legacyBound.stdout.trim().split(/\r?\n/u);
+    assert.equal(legacyLines[0], "WASALX_ZAMMAD_BOOTSTRAP_OK");
+    assert.deepEqual(JSON.parse(legacyLines[1]), {
+      bindings: [{ user_id: 1, provider: "openid_connect", uid: subject, username: subject }],
+      fresh_provisioned: null,
+    });
+  }
+
+  const freshSubject = "10000000-0000-4000-8000-000000000002";
+  const freshBound = runCase({
+    BOOTSTRAP_TEST_FRESH_DB: "true",
+    WASALX_SERVICE_IDENTITY_MODE: "fresh",
+    WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: freshSubject,
+  });
+  assert.equal(freshBound.status, 0, freshBound.stderr);
+  const freshLines = freshBound.stdout.trim().split(/\r?\n/u);
+  assert.equal(freshLines[0], "WASALX_ZAMMAD_BOOTSTRAP_OK");
+  assert.deepEqual(JSON.parse(freshLines[1]), {
+    bindings: [{ user_id: 1, provider: "openid_connect", uid: freshSubject, username: freshSubject }],
+    fresh_provisioned: {
+      owner_id: 1,
+      subject: freshSubject,
+      email: "operator@example.test",
+      secret_keys: ["privacy", "runtime"],
+      transactional: true,
+    },
+  });
+
+  const invalidSubjects = [
+    "   ",
+    "\t",
+    " owner-subject",
+    "owner-subject ",
+    "\u00A0subject",
+    "subject\u00A0",
+    "\u3000",
+    "\u2003",
+    "owner\x07subject",
+    "owner\nsubject",
+    "owner\rsubject",
+    "owner\u200bsubject",
+    "sub\u2028ject",
+    "sub\u2029ject",
+    "a".repeat(251),
+  ];
+
+  for (const mode of [
+    { label: "legacy", BOOTSTRAP_TEST_FRESH_DB: "false", WASALX_SERVICE_IDENTITY_MODE: "" },
+    { label: "fresh", BOOTSTRAP_TEST_FRESH_DB: "true", WASALX_SERVICE_IDENTITY_MODE: "fresh" },
+  ]) {
+    for (const invalidSubject of invalidSubjects) {
+      const invalid = runCase({
+        BOOTSTRAP_TEST_FRESH_DB: mode.BOOTSTRAP_TEST_FRESH_DB,
+        WASALX_SERVICE_IDENTITY_MODE: mode.WASALX_SERVICE_IDENTITY_MODE,
+        WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: invalidSubject,
+      });
+      assert.equal(invalid.status, 1, `expected ${mode.label}-mode rejection for ${JSON.stringify(invalidSubject)}`);
+      assert.equal(invalid.stderr.trim(), "WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT");
+    }
+
+    for (const rawCase of [
+      { label: "invalid UTF-8 under UTF-8 locale", env: { LC_ALL: undefined, LC_CTYPE: undefined, LANG: "C.UTF-8" }, hex: "6162ff6364" },
+      { label: "invalid UTF-8 under C locale", env: { LC_ALL: "C", LC_CTYPE: undefined, LANG: "C" }, hex: "6162ff6364" },
+      { label: "leading NBSP under C locale", env: { LC_ALL: "C", LC_CTYPE: undefined, LANG: "C" }, hex: "c2a07375626a656374" },
+      { label: "line separator under C locale", env: { LC_ALL: "C", LC_CTYPE: undefined, LANG: "C" }, hex: "737562e280a86a656374" },
+    ]) {
+      const invalid = runCase({
+        ...rawCase.env,
+        BOOTSTRAP_TEST_FRESH_DB: mode.BOOTSTRAP_TEST_FRESH_DB,
+        WASALX_SERVICE_IDENTITY_MODE: mode.WASALX_SERVICE_IDENTITY_MODE,
+        BOOTSTRAP_TEST_RAW_ENV_KEY: "WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT",
+        BOOTSTRAP_TEST_RAW_ENV_HEX: rawCase.hex,
+      });
+      assert.equal(invalid.status, 1, `expected ${mode.label}-mode rejection for ${rawCase.label}`);
+      assert.equal(
+        invalid.stderr.trim(),
+        "WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT",
+        `expected named configuration error for ${mode.label}-mode ${rawCase.label}, got: ${invalid.stderr}`,
+      );
+    }
+
+    const cLocaleNonAscii = runCase({
+      LC_ALL: "C",
+      LC_CTYPE: undefined,
+      LANG: "C",
+      BOOTSTRAP_TEST_FRESH_DB: mode.BOOTSTRAP_TEST_FRESH_DB,
+      WASALX_SERVICE_IDENTITY_MODE: mode.WASALX_SERVICE_IDENTITY_MODE,
+      WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: "owner-caf\u00e9",
+    });
+    assert.equal(cLocaleNonAscii.status, 0, `expected ${mode.label}-mode C-locale valid UTF-8 subject to succeed, got: ${cLocaleNonAscii.stderr}`);
+    const cLocaleLines = cLocaleNonAscii.stdout.trim().split(/\r?\n/u);
+    assert.equal(cLocaleLines[0], "WASALX_ZAMMAD_BOOTSTRAP_OK");
+    assert.deepEqual(JSON.parse(cLocaleLines[1]).bindings, [
+      { user_id: 1, provider: "openid_connect", uid: "owner-caf\u00e9", username: "owner-caf\u00e9" },
+    ]);
+  }
+
+  const invalidEmailUtf8 = runCase({
+    LC_ALL: undefined,
+    LC_CTYPE: undefined,
+    LANG: "C.UTF-8",
+    BOOTSTRAP_TEST_FRESH_DB: "false",
+    WASALX_SERVICE_IDENTITY_MODE: "",
+    WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: "",
+    BOOTSTRAP_TEST_RAW_ENV_KEY: "WASALX_ZAMMAD_BOOTSTRAP_EMAIL",
+    BOOTSTRAP_TEST_RAW_ENV_HEX: "6162ff6364",
+  });
+  assert.equal(invalidEmailUtf8.status, 1, "expected rejection for invalid UTF-8 email");
+  assert.equal(
+    invalidEmailUtf8.stderr.trim(),
+    "WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:WASALX_ZAMMAD_BOOTSTRAP_EMAIL",
+    `expected named configuration error for invalid UTF-8 email, got: ${invalidEmailUtf8.stderr}`,
+  );
+});

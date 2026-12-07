@@ -5,15 +5,28 @@ require 'ipaddr'
 require 'pathname'
 
 def required_environment(name, minimum: 1, maximum: 4096)
-  value = ENV.fetch(name, '')
-  abort("WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:#{name}") if value.length < minimum || value.length > maximum || value.match?(/[\u0000\r\n]/)
+  value = ENV.fetch(name, '').dup.force_encoding(Encoding::UTF_8)
+  if !value.valid_encoding? || value.length < minimum || value.length > maximum || value.match?(/[\u0000\r\n]/)
+    abort("WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:#{name}")
+  end
+
+  value
+end
+
+def optional_oidc_subject
+  return nil if ENV.fetch('WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT', '').empty?
+
+  value = required_environment('WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT', maximum: 250)
+  if value.match?(/\A[[:space:]]|[[:space:]]\z/) || value.match?(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/)
+    abort('WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT')
+  end
 
   value
 end
 
 def external_authority!
   value = required_environment('ZAMMAD_FQDN', maximum: 259)
-  abort('WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:ZAMMAD_FQDN') if value.match?(/[\s\/?#@\\]/)
+  abort('WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:ZAMMAD_FQDN') if value.match?(/[[:space:]\/?#@\\]/)
 
   if value.start_with?('[')
     match = /\A\[([^\]]+)\](?::([0-9]+))?\z/.match(value)
@@ -87,7 +100,7 @@ if !handover_path.empty? || service_identity.handover_evidence?
 end
 service_identity.legacy_bootstrap_allowed!
 
-oidc_subject = required_environment('WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT', maximum: 250) if ENV.key?('WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT')
+oidc_subject = optional_oidc_subject
 bootstrap_email = required_environment('WASALX_ZAMMAD_BOOTSTRAP_EMAIL', maximum: 320)
 bootstrap_name = required_environment('WASALX_ZAMMAD_BOOTSTRAP_NAME', maximum: 120)
 bootstrap_password = required_environment('WASALX_ZAMMAD_BOOTSTRAP_PASSWORD', minimum: 16)
@@ -125,8 +138,8 @@ end
 
 # A receipt and both account markers being lost must still not move an existing
 # integration credential back from a different principal by matching an email.
-%w[ZAMMAD_SERVICE_TOKEN ZAMMAD_PRIVACY_TOKEN].each do |key|
-  existing_token = Token.find_by(action: 'api', token: ENV.fetch(key))
+[service_token, privacy_token].each do |token_value|
+  existing_token = Token.find_by(action: 'api', token: token_value)
   abort('WASALX_ZAMMAD_BOOTSTRAP_TOKEN_OWNER_CHANGED') if existing_token && (!owner || existing_token.user_id != owner.id)
 end
 
@@ -142,8 +155,10 @@ if fresh_database
   rescue TZInfo::InvalidTimezoneIdentifier
     abort('WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:WASALX_ZAMMAD_DISPLAY_TIMEZONE')
   end
-  wizard_relative_path = ENV.fetch('AUTOWIZARD_RELATIVE_PATH', 'tmp/auto_wizard.json')
-  abort('WASALX_ZAMMAD_BOOTSTRAP_WIZARD_PATH_INVALID') if Pathname.new(wizard_relative_path).absolute? || wizard_relative_path.split('/').include?('..')
+  wizard_relative_path = ENV.fetch('AUTOWIZARD_RELATIVE_PATH', 'tmp/auto_wizard.json').dup.force_encoding(Encoding::UTF_8)
+  if !wizard_relative_path.valid_encoding? || Pathname.new(wizard_relative_path).absolute? || wizard_relative_path.split('/').include?('..')
+    abort('WASALX_ZAMMAD_BOOTSTRAP_WIZARD_PATH_INVALID')
+  end
   wizard_path = Rails.root.join(wizard_relative_path)
   wizard = JSON.generate(
       Users: [{ login: bootstrap_email, firstname: first_name, lastname: last_name, email: bootstrap_email, password: bootstrap_password }],
