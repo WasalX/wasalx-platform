@@ -498,7 +498,12 @@ test("fresh held smoke rejects started holds and names the service", () => {
     }
     row.State = created;
     row.State.StartedAt = "2026-08-24T09:00:00Z";
-    assert.throws(() => projectStack(fixture), { message: service + " fresh hold has a start timestamp" });
+    assert.throws(() => projectStack(fixture), {
+      code: "ERR_ASSERTION",
+      actual: "2026-08-24T09:00:00Z",
+      expected: "0001-01-01T00:00:00Z",
+      message: new RegExp(`^${service} fresh hold has a start timestamp(?:\\n|$)`, "u"),
+    });
     row.State.StartedAt = "0001-01-01T00:00:00Z";
   }
 });
