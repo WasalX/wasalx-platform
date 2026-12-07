@@ -23,7 +23,9 @@ export function localeRequestOrigin(request: Request) {
     value.search ||
     value.hash
   ) {
-    throw new Error("PORTAL_PUBLIC_ORIGIN must be an HTTP(S) origin without a path");
+    throw new Error(
+      "PORTAL_PUBLIC_ORIGIN must be an HTTP(S) origin without a path",
+    );
   }
   return value.origin;
 }
@@ -35,7 +37,13 @@ export async function parseLocaleRequest(
   if (request.headers.get("origin") !== expectedOrigin) {
     return { ok: false, status: 403, code: "LOCALE_ORIGIN_INVALID" };
   }
-  if (request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
+  if (
+    request.headers
+      .get("content-type")
+      ?.split(";", 1)[0]
+      ?.trim()
+      .toLowerCase() !== "application/json"
+  ) {
     return { ok: false, status: 415, code: "LOCALE_CONTENT_TYPE_INVALID" };
   }
   const declaredHeader = request.headers.get("content-length");
@@ -51,7 +59,9 @@ export async function parseLocaleRequest(
 
   let raw: string;
   try {
-    raw = new TextDecoder("utf-8", { fatal: true }).decode(await readBoundedBody(request, localeRequestBodyLimit, 5_000));
+    raw = new TextDecoder("utf-8", { fatal: true }).decode(
+      await readBoundedBody(request, localeRequestBodyLimit, 5_000),
+    );
   } catch (error) {
     if (error instanceof BoundedBodyError && error.status === 413) {
       return { ok: false, status: 413, code: "LOCALE_REQUEST_TOO_LARGE" };

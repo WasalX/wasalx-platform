@@ -4,7 +4,8 @@ import type { englishPlatformMessages } from "../en/platform.ts";
 export const arabicPlatformMessages = {
   "platform.metaRouting.open": "مراجعة توجيه Meta",
   "platform.metaRouting.title": "ملاحظة توجيه Meta",
-  "platform.metaRouting.boundary": "حدّد الاتصال بدقة، ثم سجّل الإعداد الذي لاحظته شخصياً. لا يغيّر ذلك إعدادات Meta أو يعيّن التحكم بالمحادثة أو يثبت ملكية العميل أو يفعّل الفوترة. استخدم مرجع دليل غير حساس وبصمته فقط؛ لا تُدخل بيانات اعتماد.",
+  "platform.metaRouting.boundary":
+    "حدّد الاتصال بدقة، ثم سجّل الإعداد الذي لاحظته شخصياً. لا يغيّر ذلك إعدادات Meta أو يعيّن التحكم بالمحادثة أو يثبت ملكية العميل أو يفعّل الفوترة. استخدم مرجع دليل غير حساس وبصمته فقط؛ لا تُدخل بيانات اعتماد.",
   "platform.metaRouting.connectionReference": "مرجع الاتصال",
   "platform.metaRouting.resolve": "تحميل الاتصال الحالي",
   "platform.metaRouting.phone": "أصل رقم الهاتف",
@@ -28,18 +29,27 @@ export const arabicPlatformMessages = {
   "platform.metaRouting.field.standby": "رسائل وضع الانتظار",
   "platform.metaRouting.field.messaging_handovers": "تسليم التحكم",
   "platform.metaRouting.terms": "تم قبول شروط Meta المنطبقة",
-  "platform.metaRouting.controlEnabled": "التحكم بالمحادثة مفعّل في الإعداد الملحوظ",
+  "platform.metaRouting.controlEnabled":
+    "التحكم بالمحادثة مفعّل في الإعداد الملحوظ",
   "platform.metaRouting.evidenceReference": "مرجع الدليل الخاص",
   "platform.metaRouting.evidenceHash": "بصمة الدليل SHA-256",
-  "platform.metaRouting.personallyObserved": "لاحظت هذا الإعداد والدليل المحدّدين شخصياً.",
+  "platform.metaRouting.personallyObserved":
+    "لاحظت هذا الإعداد والدليل المحدّدين شخصياً.",
   "platform.metaRouting.save": "تسجيل الملاحظة",
-  "platform.metaRouting.saved": "تم تسجيل الملاحظة. أعد تحميل الاتصال لمراجعة حالته الحالية.",
-  "platform.metaRouting.unknown": "نتيجة الحفظ غير مؤكدة. حمّل الاتصال للتحقق من الملاحظة ذاتها دون إعادة إرسالها.",
-  "platform.metaRouting.authority": "صلاحية المشغّل غير متاحة أو تحتاج إلى تحقق حديث.",
-  "platform.metaRouting.notFound": "هذا الاتصال غير متاح في مساحة العمل المحدّدة.",
-  "platform.metaRouting.conflict": "تغيّر الاتصال أو المراجعة. أعد التحميل وافحص الحالة قبل تسجيل ملاحظة أخرى.",
-  "platform.metaRouting.unavailable": "تعذّر تأكيد الطلب. أعد تحميل حالة الاتصال الحالية.",
-  "platform.metaRouting.validation": "أكمل الملاحظة والدليل. يتطلب اعتماد المراجعة دوراً واحداً على الأقل وقبول الشروط واشتراكي الرسائل وتسليم التحكم.",
+  "platform.metaRouting.saved":
+    "تم تسجيل الملاحظة. أعد تحميل الاتصال لمراجعة حالته الحالية.",
+  "platform.metaRouting.unknown":
+    "نتيجة الحفظ غير مؤكدة. حمّل الاتصال للتحقق من الملاحظة ذاتها دون إعادة إرسالها.",
+  "platform.metaRouting.authority":
+    "صلاحية المشغّل غير متاحة أو تحتاج إلى تحقق حديث.",
+  "platform.metaRouting.notFound":
+    "هذا الاتصال غير متاح في مساحة العمل المحدّدة.",
+  "platform.metaRouting.conflict":
+    "تغيّر الاتصال أو المراجعة. أعد التحميل وافحص الحالة قبل تسجيل ملاحظة أخرى.",
+  "platform.metaRouting.unavailable":
+    "تعذّر تأكيد الطلب. أعد تحميل حالة الاتصال الحالية.",
+  "platform.metaRouting.validation":
+    "أكمل الملاحظة والدليل. يتطلب اعتماد المراجعة دوراً واحداً على الأقل وقبول الشروط واشتراكي الرسائل وتسليم التحكم.",
   "platform.metaRouting.mode.LIVE": "ملاحظة من مزوّد الخدمة",
   "platform.metaRouting.mode.SIMULATED": "ملاحظة محاكاة — ليست دليلاً فعلياً",
   "platform.metaRouting.role.ai_agent": "وكيل الذكاء الاصطناعي",
@@ -49,41 +59,55 @@ export const arabicPlatformMessages = {
   "platform.metaRouting.role.marketing": "التسويق",
   "platform.metaRouting.role.utility": "الخدمات",
   "platform.deletion.title": "طلب حذف البيانات",
-  "platform.deletion.description": "تحقق من حالة الطلب المرسل عبر فيسبوك. استلام الطلب لا يعني حذف بياناتك.",
+  "platform.deletion.description":
+    "تحقق من حالة الطلب المرسل عبر فيسبوك. استلام الطلب لا يعني حذف بياناتك.",
   "platform.deletion.code": "رمز التأكيد",
   "platform.deletion.policy": "اطّلع على سياسة الاحتفاظ",
   "platform.deletion.contact": "تواصل مع الدعم",
   "platform.deletion.find": "العثور على الطلب",
   "platform.deletion.check": "تحقق من الحالة",
   "platform.deletion.loading": "جارٍ التحقق…",
-  "platform.deletion.error": "الحالة غير متاحة مؤقتًا. حاول مجددًا؛ لم تتم إعادة إرسال طلبك.",
-  "platform.deletion.support": "للمساعدة أو لتقديم معلومات عن نطاق الطلب، تواصل مع WasalX عبر قناة الدعم المعتادة واذكر رمز التأكيد. لا ترسل كلمات المرور أو رموز الوصول.",
-  "platform.deletion.state.SCOPE_REVIEW_REQUIRED": "تم الاستلام — يلزم التحقق من النطاق",
-  "platform.deletion.detail.SCOPE_REVIEW_REQUIRED": "استلمنا طلبك. يجب التحقق من السجلات التي يشملها قانونيًا قبل اتخاذ إجراء. هذه ليست شهادة حذف.",
+  "platform.deletion.error":
+    "الحالة غير متاحة مؤقتًا. حاول مجددًا؛ لم تتم إعادة إرسال طلبك.",
+  "platform.deletion.support":
+    "للمساعدة أو لتقديم معلومات عن نطاق الطلب، تواصل مع WasalX عبر قناة الدعم المعتادة واذكر رمز التأكيد. لا ترسل كلمات المرور أو رموز الوصول.",
+  "platform.deletion.state.SCOPE_REVIEW_REQUIRED":
+    "تم الاستلام — يلزم التحقق من النطاق",
+  "platform.deletion.detail.SCOPE_REVIEW_REQUIRED":
+    "استلمنا طلبك. يجب التحقق من السجلات التي يشملها قانونيًا قبل اتخاذ إجراء. هذه ليست شهادة حذف.",
   "platform.deletion.state.NEEDS_INFORMATION": "يلزم تقديم معلومات إضافية",
-  "platform.deletion.detail.NEEDS_INFORMATION": "يحتاج المراجع إلى أدلة إضافية على السجلات التي يشملها طلبك. تواصل مع الدعم واذكر رمز التأكيد.",
+  "platform.deletion.detail.NEEDS_INFORMATION":
+    "يحتاج المراجع إلى أدلة إضافية على السجلات التي يشملها طلبك. تواصل مع الدعم واذكر رمز التأكيد.",
   "platform.deletion.state.HELD": "المراجعة معلّقة",
-  "platform.deletion.detail.HELD": "تنتظر المراجعة نطاقًا مثبتًا أو نتيجة لم تُحسم بعد. لم يتم تأكيد اكتمال أي حذف.",
+  "platform.deletion.detail.HELD":
+    "تنتظر المراجعة نطاقًا مثبتًا أو نتيجة لم تُحسم بعد. لم يتم تأكيد اكتمال أي حذف.",
   "platform.deletion.state.REFUSED": "تم رفض الطلب بعد المراجعة",
-  "platform.deletion.detail.REFUSED": "سجّل المراجع مبررًا للاحتفاظ بالبيانات. اطّلع على السياسة أدناه وتواصل مع الدعم واذكر رمز التأكيد لطلب تفسير الحالة أو الاعتراض.",
+  "platform.deletion.detail.REFUSED":
+    "سجّل المراجع مبررًا للاحتفاظ بالبيانات. اطّلع على السياسة أدناه وتواصل مع الدعم واذكر رمز التأكيد لطلب تفسير الحالة أو الاعتراض.",
   "platform.deletion.state.UNAVAILABLE": "الإيصال غير متاح",
-  "platform.deletion.detail.UNAVAILABLE": "الرمز غير معروف أو انتهت مدة إتاحة حالته. هذا لا يثبت حذف بياناتك. تواصل مع الدعم للمساعدة.",
+  "platform.deletion.detail.UNAVAILABLE":
+    "الرمز غير معروف أو انتهت مدة إتاحة حالته. هذا لا يثبت حذف بياناتك. تواصل مع الدعم للمساعدة.",
   "platform.deletion.reviewTitle": "طلبات حذف البيانات من فيسبوك",
-  "platform.deletion.reviewDescription": "راجع الطلبات المستلمة دون افتراض ملكية حساب أعمال أو حذف مساحة عمل.",
-  "platform.deletion.reviewNotice": "تحقق من أدلة النطاق بصورة مستقلة. عدم ربط هوية فيسبوك لا يثبت عدم وجود بيانات. لا ترفض إلا بعد مراجعة موثقة لمبرر الاحتفاظ القانوني؛ هذا الإجراء لا يحذف البيانات.",
+  "platform.deletion.reviewDescription":
+    "راجع الطلبات المستلمة دون افتراض ملكية حساب أعمال أو حذف مساحة عمل.",
+  "platform.deletion.reviewNotice":
+    "تحقق من أدلة النطاق بصورة مستقلة. عدم ربط هوية فيسبوك لا يثبت عدم وجود بيانات. لا ترفض إلا بعد مراجعة موثقة لمبرر الاحتفاظ القانوني؛ هذا الإجراء لا يحذف البيانات.",
   "platform.deletion.refresh": "عرض الطلبات",
   "platform.deletion.review": "مراجعة الطلب",
   "platform.deletion.empty": "لا توجد إيصالات سارية",
   "platform.deletion.more": "عرض المزيد",
   "platform.deletion.disposition": "قرار المراجعة",
   "platform.deletion.evidence": "ملف أدلة المراجعة",
-  "platform.deletion.evidenceHelp": "اختر المستند الذي تمت مراجعته، بحجم لا يتجاوز 1 ميغابايت. تُسجّل بصمته فقط؛ تبقى محتويات الملف على جهازك.",
+  "platform.deletion.evidenceHelp":
+    "اختر المستند الذي تمت مراجعته، بحجم لا يتجاوز 1 ميغابايت. تُسجّل بصمته فقط؛ تبقى محتويات الملف على جهازك.",
   "platform.deletion.saveReview": "تسجيل المراجعة",
   "platform.deletion.retry": "التحقق من نتيجة هذه المراجعة",
   "platform.deletion.cancel": "إلغاء",
-  "platform.deletion.reviewFailed": "لم يتم تأكيد المراجعة. تحقق من نتيجة المراجعة نفسها بعد تعطل الاتصال، أو أعد التحميل إذا تغيرت. لا ترسل قرارًا مختلفًا حتى تُحسم النتيجة.",
+  "platform.deletion.reviewFailed":
+    "لم يتم تأكيد المراجعة. تحقق من نتيجة المراجعة نفسها بعد تعطل الاتصال، أو أعد التحميل إذا تغيرت. لا ترسل قرارًا مختلفًا حتى تُحسم النتيجة.",
   "platform.title": "عمليات المنصة",
-  "platform.metadata.description": "صحة منصة WasalX وتهيئة مساحات العمل والدعم والاستخدام.",
+  "platform.metadata.description":
+    "صحة منصة WasalX وتهيئة مساحات العمل والدعم والاستخدام.",
   "platform.brand.badge": "المنصة",
   "platform.scope.title": "كل مساحات العمل",
   "platform.scope.description": "بيانات وصفية تشغيلية فقط",
@@ -105,7 +129,8 @@ export const arabicPlatformMessages = {
   "platform.theme.useDarkLabel": "استخدام المظهر الداكن",
   "platform.hero.eyebrow": "عمليات المنصة",
   "platform.hero.title": "تحكم تشغيلي دون كشف بيانات المستأجرين.",
-  "platform.hero.description": "هيّئ مساحات العمل، وراقب سعة الاتصالات، واطلب دعماً مصرحاً، وراجع عدادات الفوترة من واجهة محمية واحدة.",
+  "platform.hero.description":
+    "هيّئ مساحات العمل، وراقب سعة الاتصالات، واطلب دعماً مصرحاً، وراجع عدادات الفوترة من واجهة محمية واحدة.",
   "platform.actions.support": "طلب صلاحية الدعم",
   "platform.actions.newWorkspace": "مساحة عمل جديدة",
   "platform.actions.suspend": "تعليق مساحة العمل",
@@ -132,15 +157,23 @@ export const arabicPlatformMessages = {
   "platform.actions.cancelSupport": "إلغاء الطلب",
   "platform.actions.endSupport": "إنهاء الصلاحية",
   "platform.actions.keepSupport": "الإبقاء على الصلاحية",
-  "platform.feedback.accepted": "قُبلت عملية المنصة، وحالتها الحالية ظاهرة أدناه.",
-  "platform.feedback.acceptedRefreshFailed": "قُبلت العملية، لكن تعذر تحديث البيانات الحالية الآن. سيعيد WasalX المحاولة تلقائيًا.",
-  "platform.feedback.failed": "تعذر تأكيد العملية. يمكنك إعادة المحاولة بأمان دون بدء عملية مكررة.",
-  "platform.feedback.conflict": "غيّر شخص آخر هذا العنصر أولًا. تظهر الآن النسخة الحالية؛ راجعها ثم أرسل الطلب مرة أخرى.",
-  "platform.feedback.conflictRefreshFailed": "غيّر شخص آخر هذا العنصر أولًا، وتعذر تحميل النسخة الحالية. أعد تحميل الصفحة قبل المحاولة مرة أخرى.",
-  "platform.feedback.supportRequestConflict": "تعذّر طلب تصريح الدعم. أغلق هذا النموذج وراجع حالة مساحة العمل وأي طلبات دعم قائمة.",
+  "platform.feedback.accepted":
+    "قُبلت عملية المنصة، وحالتها الحالية ظاهرة أدناه.",
+  "platform.feedback.acceptedRefreshFailed":
+    "قُبلت العملية، لكن تعذر تحديث البيانات الحالية الآن. سيعيد WasalX المحاولة تلقائيًا.",
+  "platform.feedback.failed":
+    "تعذر تأكيد العملية. يمكنك إعادة المحاولة بأمان دون بدء عملية مكررة.",
+  "platform.feedback.conflict":
+    "غيّر شخص آخر هذا العنصر أولًا. تظهر الآن النسخة الحالية؛ راجعها ثم أرسل الطلب مرة أخرى.",
+  "platform.feedback.conflictRefreshFailed":
+    "غيّر شخص آخر هذا العنصر أولًا، وتعذر تحميل النسخة الحالية. أعد تحميل الصفحة قبل المحاولة مرة أخرى.",
+  "platform.feedback.supportRequestConflict":
+    "تعذّر طلب تصريح الدعم. أغلق هذا النموذج وراجع حالة مساحة العمل وأي طلبات دعم قائمة.",
   "platform.feedback.usageFailed": "تعذر تحميل الاستخدام.",
-  "platform.feedback.refreshFailed": "فشل التحديث في الخلفية. سيعيد WasalX المحاولة تلقائيًا.",
-  "platform.feedback.supportFailed": "تعذر تحميل طلب الدعم. لم تتغير حالة التصريح.",
+  "platform.feedback.refreshFailed":
+    "فشل التحديث في الخلفية. سيعيد WasalX المحاولة تلقائيًا.",
+  "platform.feedback.supportFailed":
+    "تعذر تحميل طلب الدعم. لم تتغير حالة التصريح.",
   "platform.summary.label": "ملخص المنصة",
   "platform.summary.activeTenants": "مساحات العمل النشطة",
   "platform.summary.total": "الإجمالي {count}",
@@ -155,9 +188,11 @@ export const arabicPlatformMessages = {
   "platform.summary.meteringDelayed": "متأخر",
   "platform.summary.meteringUnknown": "غير معروف",
   "platform.summary.monthCost": "{cost} هذا الشهر بتوقيت UTC",
-  "platform.summary.monthCostUnpriced": "{cost} هذا الشهر بتوقيت UTC · {quantity} دون تسعير",
+  "platform.summary.monthCostUnpriced":
+    "{cost} هذا الشهر بتوقيت UTC · {quantity} دون تسعير",
   "platform.tenants.title": "عمليات مساحات العمل",
-  "platform.tenants.description": "تقدم التهيئة والتعليق من مسار العمل المعتمد.",
+  "platform.tenants.description":
+    "تقدم التهيئة والتعليق من مسار العمل المعتمد.",
   "platform.tenants.count": "عدد مساحات العمل: {count}",
   "platform.tenants.count.one": "عدد مساحات العمل: {count}",
   "platform.tenants.searchLabel": "البحث في مساحات العمل",
@@ -171,15 +206,18 @@ export const arabicPlatformMessages = {
   "platform.tenants.empty": "لا توجد مساحات عمل تطابق هذا العرض.",
   "platform.tenants.loadMore": "تحميل المزيد من مساحات العمل",
   "platform.tenants.loadingMore": "جار تحميل مساحات العمل…",
-  "platform.tenants.loadFailed": "تعذّر تحميل المزيد من مساحات العمل. لم تتغيّر القائمة الحالية.",
+  "platform.tenants.loadFailed":
+    "تعذّر تحميل المزيد من مساحات العمل. لم تتغيّر القائمة الحالية.",
   "platform.tenants.tableLabel": "جدول عمليات مساحات العمل",
-  "platform.tenants.scrollHint": "مرّر أفقياً لمراجعة جميع حقول وإجراءات مساحة العمل.",
+  "platform.tenants.scrollHint":
+    "مرّر أفقياً لمراجعة جميع حقول وإجراءات مساحة العمل.",
   "platform.tenants.attempts": "المحاولة {attempts} من {maximum}",
   "platform.tenants.operationFailed": "أبلغت الخطوة الأخيرة عن خطأ.",
   "platform.zammad.notReady": "غير جاهز",
   "platform.zammad.pinned": "مثبّت أثناء التهيئة",
   "platform.workers.title": "سعة عوامل تشغيل WAHA",
-  "platform.workers.description": "الجلسات التي يتولاها كل عامل وآخر مرة أبلغ فيها عن حالته.",
+  "platform.workers.description":
+    "الجلسات التي يتولاها كل عامل وآخر مرة أبلغ فيها عن حالته.",
   "platform.workers.healthyRatio": "{healthy}/{total} سليمة",
   "platform.workers.assigned": "مخصص بنسبة {percent}",
   "platform.workers.keyLabel": "مفتاح العامل",
@@ -189,7 +227,8 @@ export const arabicPlatformMessages = {
   "platform.workers.lastHeartbeat": "آخر نبضة {time}",
   "platform.workers.noHeartbeat": "لم تصل أي نبضة",
   "platform.support.title": "تصريح الدعم",
-  "platform.support.description": "{active} نشطة · {pending} بانتظار موافقة المستأجر.",
+  "platform.support.description":
+    "{active} نشطة · {pending} بانتظار موافقة المستأجر.",
   "platform.support.newRequest": "طلب جديد",
   "platform.support.empty": "لا توجد طلبات دعم للمشغّلين.",
   "platform.support.inspect": "مراجعة",
@@ -202,41 +241,56 @@ export const arabicPlatformMessages = {
   "platform.support.accessExpires": "تنتهي الصلاحية",
   "platform.support.requestExpires": "ينتهي الطلب",
   "platform.support.reason": "السبب التشغيلي",
-  "platform.support.authorizedMetadata": "البيانات الوصفية التشغيلية المصرح بها",
+  "platform.support.authorizedMetadata":
+    "البيانات الوصفية التشغيلية المصرح بها",
   "platform.support.tenantState": "مساحة العمل",
   "platform.support.provisioningState": "التهيئة",
   "platform.support.connections": "الاتصالات",
   "platform.support.deliveries": "سجلات التسليم",
   "platform.support.inboundEvents": "السجلات الواردة",
-  "platform.support.overviewUnavailable": "التصريح نشط، لكن تعذر تحميل نظرة البيانات الوصفية. أعد المحاولة بفتح الطلب مجددًا.",
+  "platform.support.overviewUnavailable":
+    "التصريح نشط، لكن تعذر تحميل نظرة البيانات الوصفية. أعد المحاولة بفتح الطلب مجددًا.",
   "platform.support.authorization": "حالة التصريح",
-  "platform.support.awaitingApproval": "لم يوافق مالك المستأجر على هذا الطلب. لا تتوفر بيانات وصفية للمستأجر.",
-  "platform.support.inactive": "لم يعد هذا الطلب نشطًا. لا تتوفر بيانات وصفية للمستأجر.",
+  "platform.support.awaitingApproval":
+    "لم يوافق مالك المستأجر على هذا الطلب. لا تتوفر بيانات وصفية للمستأجر.",
+  "platform.support.inactive":
+    "لم يعد هذا الطلب نشطًا. لا تتوفر بيانات وصفية للمستأجر.",
   "platform.support.endConfirmTitle": "إنهاء الصلاحية المصرح بها؟",
-  "platform.support.endConfirmBody": "ستُلغى جلسة البيانات الوصفية الحالية فورًا وسيُسجّل الإجراء في سجل التدقيق.",
+  "platform.support.endConfirmBody":
+    "ستُلغى جلسة البيانات الوصفية الحالية فورًا وسيُسجّل الإجراء في سجل التدقيق.",
   "platform.support.cancelConfirmTitle": "إلغاء هذا الطلب؟",
-  "platform.support.cancelConfirmBody": "سيُلغى طلب موافقة المستأجر المعلّق وسيُسجّل الإجراء في سجل التدقيق.",
+  "platform.support.cancelConfirmBody":
+    "سيُلغى طلب موافقة المستأجر المعلّق وسيُسجّل الإجراء في سجل التدقيق.",
   "platform.boundary.title": "حدود مصممة لهذا الغرض",
-  "platform.boundary.description": "لا تعيد هذه الواجهة استخدام بيانات اعتماد المستأجرين. تبقى عروض الدعم وصفية فقط، ومحددة المدة، ومعتمدة من المستأجر، ومدققة.",
+  "platform.boundary.description":
+    "لا تعيد هذه الواجهة استخدام بيانات اعتماد المستأجرين. تبقى عروض الدعم وصفية فقط، ومحددة المدة، ومعتمدة من المستأجر، ومدققة.",
   "platform.dialog.workspace.title": "تهيئة مساحة عمل",
   "platform.dialog.workspace.eyebrow": "دورة حياة مساحة العمل",
   "platform.dialog.support.title": "طلب دعم مصرح من المستأجر",
   "platform.dialog.support.eyebrow": "بيانات وصفية فقط",
   "platform.dialog.support.consentTitle": "موافقة مالك المستأجر مطلوبة",
-  "platform.dialog.support.consentDescription": "لا يتضمن الطلب نصوص الرسائل أو الوسائط أو حمولات المزود أو الأسرار.",
+  "platform.dialog.support.consentDescription":
+    "لا يتضمن الطلب نصوص الرسائل أو الوسائط أو حمولات المزود أو الأسرار.",
   "platform.dialog.lifecycle.eyebrow": "دورة حياة محكومة",
   "platform.dialog.suspend.titlePrefix": "تعليق",
-  "platform.dialog.suspend.warningTitle": "تتوقف معالجة الرسائل الجديدة عند اكتمال التعليق.",
-  "platform.dialog.suspend.warningDescription": "يمكنك متابعة التعليق في صف مساحة العمل. وإذا فشل، فلن تظهر مساحة العمل على أنها معلّقة.",
+  "platform.dialog.suspend.warningTitle":
+    "تتوقف معالجة الرسائل الجديدة عند اكتمال التعليق.",
+  "platform.dialog.suspend.warningDescription":
+    "يمكنك متابعة التعليق في صف مساحة العمل. وإذا فشل، فلن تظهر مساحة العمل على أنها معلّقة.",
   "platform.dialog.resume.titlePrefix": "إعادة تفعيل",
-  "platform.dialog.resume.warningTitle": "لا تُستأنف الخدمة إلا بعد نجاح فحوصات جديدة للصحة وعزل مساحة العمل.",
-  "platform.dialog.resume.warningDescription": "تجري إعادة التفعيل في الخلفية، فلا تصبح مساحة العمل نشطة فورًا.",
+  "platform.dialog.resume.warningTitle":
+    "لا تُستأنف الخدمة إلا بعد نجاح فحوصات جديدة للصحة وعزل مساحة العمل.",
+  "platform.dialog.resume.warningDescription":
+    "تجري إعادة التفعيل في الخلفية، فلا تصبح مساحة العمل نشطة فورًا.",
   "platform.dialog.worker.eyebrow": "دورة حياة العامل",
   "platform.dialog.worker.drainPrefix": "إيقاف تدريجي للعامل",
   "platform.dialog.worker.reactivatePrefix": "إعادة تفعيل العامل",
-  "platform.dialog.worker.drainTitle": "سيتوقف إسناد الجلسات الجديدة إلى هذا العامل.",
-  "platform.dialog.worker.reactivateTitle": "يمكن للعامل استقبال جلسات جديدة بعد تغيير الوضع الدائم.",
-  "platform.dialog.worker.description": "تبقى الجلسات الحالية على هذا العامل وتظل ظاهرة. لا ينقل هذا الإجراء أي جلسة إلى عامل آخر.",
+  "platform.dialog.worker.drainTitle":
+    "سيتوقف إسناد الجلسات الجديدة إلى هذا العامل.",
+  "platform.dialog.worker.reactivateTitle":
+    "يمكن للعامل استقبال جلسات جديدة بعد تغيير الوضع الدائم.",
+  "platform.dialog.worker.description":
+    "تبقى الجلسات الحالية على هذا العامل وتظل ظاهرة. لا ينقل هذا الإجراء أي جلسة إلى عامل آخر.",
   "platform.dialog.discard.title": "تجاهل التغييرات غير المحفوظة؟",
   "platform.dialog.discard.body": "ستفقد المدخلات التي أضفتها في هذه النافذة.",
   "platform.dialog.discard.keepEditing": "متابعة التحرير",
@@ -255,7 +309,8 @@ export const arabicPlatformMessages = {
   "platform.form.workspace": "مساحة العمل",
   "platform.form.selectWorkspace": "اختر مساحة عمل",
   "platform.form.operationalReason": "السبب التشغيلي",
-  "platform.form.supportReasonPlaceholder": "التحقق من تكرار إخفاقات صحة الاتصال",
+  "platform.form.supportReasonPlaceholder":
+    "التحقق من تكرار إخفاقات صحة الاتصال",
   "platform.form.requestedDuration": "المدة المطلوبة",
   "platform.form.suspensionReason": "سبب التعليق",
   "platform.form.reactivationReason": "سبب إعادة التفعيل",
@@ -332,39 +387,51 @@ export const arabicPlatformMessages = {
   "platform.states.working": "قيد العمل",
   "platform.states.zammad": "خدمة التذاكر",
   "platform.states.zammad_cpu_core_hours": "ساعات أنوية معالج خدمة التذاكر",
-  "platform.states.zammad_memory_gib_hours": "ساعات ذاكرة خدمة التذاكر بالغيبيبايت",
-  "platform.states.zammad_storage_gib_hours": "ساعات تخزين خدمة التذاكر بالغيبيبايت",
+  "platform.states.zammad_memory_gib_hours":
+    "ساعات ذاكرة خدمة التذاكر بالغيبيبايت",
+  "platform.states.zammad_storage_gib_hours":
+    "ساعات تخزين خدمة التذاكر بالغيبيبايت",
   "platform.loading": "جار تحميل عمليات المنصة",
   "platform.loading.state": "جار تحميل الحالة التشغيلية…",
   "platform.error.title": "عمليات المنصة غير متاحة",
   "platform.error.eyebrow": "بيانات المنصة غير متاحة",
   "platform.error.heading": "تعذّر تحميل وحدة تحكم المنصة.",
-  "platform.error.description": "لم يُسجّل أي تغيير على أنه ناجح. أعد المحاولة، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
+  "platform.error.description":
+    "لم يُسجّل أي تغيير على أنه ناجح. أعد المحاولة، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
   "platform.error.retry": "إعادة المحاولة",
   "platform.error.signInAgain": "تسجيل الدخول مجددًا",
   "platform.auth.title": "دخول المشغّل",
   "platform.auth.eyebrow": "عمليات المنصة",
   "platform.auth.failed": "فشل دخول المشغّل",
-  "platform.auth.invalidState": "تعذر التحقق من حالة دخول المشغّل. ابدأ عملية دخول جديدة من هذا المتصفح.",
-  "platform.auth.verificationFailed": "تعذر على WasalX التحقق من جلسة حديثة لمشغّل المنصة ومحمية بالمصادقة متعددة العوامل.",
+  "platform.auth.invalidState":
+    "تعذر التحقق من حالة دخول المشغّل. ابدأ عملية دخول جديدة من هذا المتصفح.",
+  "platform.auth.verificationFailed":
+    "تعذر على WasalX التحقق من جلسة حديثة لمشغّل المنصة ومحمية بالمصادقة متعددة العوامل.",
   "platform.auth.authenticateAgain": "المصادقة مجددًا",
   "platform.auth.unavailable": "واجهة المنصة غير متاحة في وجهة البوابة هذه",
   "platform.metaTransition.open": "مراجعة نقل حساب Meta",
   "platform.metaTransition.title": "مراجعات نقل حساب Meta",
-  "platform.metaTransition.purpose": "سجّل اعتماد المتطلبات أو الحساب المستهدف أو الإكمال لمساحة العمل هذه. هذه المراجعات لا تبدأ النقل لدى Meta ولا تكمله.",
-  "platform.metaTransition.simulated": "تستخدم هذه المراجعة أدلة من مزوّد محاكى. وهي ليست اعتمادًا لنقل فعلي لدى Meta.",
+  "platform.metaTransition.purpose":
+    "سجّل اعتماد المتطلبات أو الحساب المستهدف أو الإكمال لمساحة العمل هذه. هذه المراجعات لا تبدأ النقل لدى Meta ولا تكمله.",
+  "platform.metaTransition.simulated":
+    "تستخدم هذه المراجعة أدلة من مزوّد محاكى. وهي ليست اعتمادًا لنقل فعلي لدى Meta.",
   "platform.metaTransition.loading": "جارٍ تحميل المراجعة الحالية…",
-  "platform.metaTransition.unavailable": "المراجعة الحالية غير متاحة. حدّث لقراءتها مجددًا. لم تُكرر الطلبات المحفوظة.",
-  "platform.metaTransition.authority": "تغيّرت صلاحية وصولك كمشغّل. سجّل الدخول مجددًا لمراجعة هذا الطلب.",
+  "platform.metaTransition.unavailable":
+    "المراجعة الحالية غير متاحة. حدّث لقراءتها مجددًا. لم تُكرر الطلبات المحفوظة.",
+  "platform.metaTransition.authority":
+    "تغيّرت صلاحية وصولك كمشغّل. سجّل الدخول مجددًا لمراجعة هذا الطلب.",
   "platform.metaTransition.plan": "خطة النقل",
   "platform.metaTransition.choose": "اختر…",
   "platform.metaTransition.empty": "لا توجد خطط نقل متاحة لمساحة العمل هذه.",
   "platform.metaTransition.refreshList": "تحديث الخطط",
   "platform.metaTransition.more": "تحميل المزيد من الخطط",
   "platform.metaTransition.refresh": "تحديث المراجعة الحالية",
-  "platform.metaTransition.uncertain": "نتيجة الطلب غير مؤكدة. احتفظ بالطلب الأصلي واقرأ حالته أو تحقّق من نتيجته.",
-  "platform.metaTransition.held": "ينتظر طلب أصلي نتيجة مؤكدة. الاعتمادات الإضافية موقوفة. التحقّق يفحص الطلب نفسه ويمنع تنفيذ طلب متأخر لم يُقبل؛ ولا يكرر الاعتماد.",
-  "platform.metaTransition.storage": "لا يستطيع هذا المتصفح حفظ الطلب أو قراءته بأمان. الاعتماد غير متاح. احتفظ بهذا التبويب واستعد تخزين المتصفح قبل المتابعة.",
+  "platform.metaTransition.uncertain":
+    "نتيجة الطلب غير مؤكدة. احتفظ بالطلب الأصلي واقرأ حالته أو تحقّق من نتيجته.",
+  "platform.metaTransition.held":
+    "ينتظر طلب أصلي نتيجة مؤكدة. الاعتمادات الإضافية موقوفة. التحقّق يفحص الطلب نفسه ويمنع تنفيذ طلب متأخر لم يُقبل؛ ولا يكرر الاعتماد.",
+  "platform.metaTransition.storage":
+    "لا يستطيع هذا المتصفح حفظ الطلب أو قراءته بأمان. الاعتماد غير متاح. احتفظ بهذا التبويب واستعد تخزين المتصفح قبل المتابعة.",
   "platform.metaTransition.resolve": "التحقّق من نتيجة الطلب المعلّق",
   "platform.metaTransition.mode": "مسؤولية الدفع",
   "platform.metaTransition.currencies": "عملة المصدر ← العملة المستهدفة",
@@ -374,8 +441,10 @@ export const arabicPlatformMessages = {
   "platform.metaTransition.mode.WASALX_MANAGED": "الدفع بإدارة WasalX",
   "platform.metaTransition.reviewKind": "الاعتماد المطلوب تسجيله",
   "platform.metaTransition.evidence": "بصمة الأدلة التي تمت مراجعتها (SHA-256)",
-  "platform.metaTransition.originalGrant": "يُحتفظ بالاعتماد التجاري الأصلي. لا يمكن استبدال مصدر الدفع أو الترتيب أو الشروط المستهدفة هنا.",
-  "platform.metaTransition.sourcePayment": "وسيلة دفع المصدر التي تم التحقّق منها",
+  "platform.metaTransition.originalGrant":
+    "يُحتفظ بالاعتماد التجاري الأصلي. لا يمكن استبدال مصدر الدفع أو الترتيب أو الشروط المستهدفة هنا.",
+  "platform.metaTransition.sourcePayment":
+    "وسيلة دفع المصدر التي تم التحقّق منها",
   "platform.metaTransition.payment.CARD": "بطاقة",
   "platform.metaTransition.payment.LINE": "خط ائتمان",
   "platform.metaTransition.arrangement": "ترتيب الدفع المُدار المعتمد",
@@ -384,31 +453,45 @@ export const arabicPlatformMessages = {
   "platform.metaTransition.receiver": "مرجع النشاط التجاري المستلم المعتمد",
   "platform.metaTransition.termsVersion": "إصدار الشروط المستهدفة",
   "platform.metaTransition.terms": "شروط الدفع المستهدفة المعتمدة",
-  "platform.metaTransition.acceptTerms": "راجعت الجهة المستلمة المحددة وشروط الدفع المستهدفة هذه.",
-  "platform.metaTransition.acceptTermsRequired": "أكّد أنك راجعت الجهة المستلمة المستهدفة وشروط الدفع.",
-  "platform.metaTransition.templates": "بصمة أدلة القوالب التي تمت مراجعتها (SHA-256)",
-  "platform.metaTransition.flows": "بصمة أدلة التدفقات التي تمت مراجعتها (SHA-256)",
-  "platform.metaTransition.confirmEvidence": "راجعت النطاق الحالي والأدلة الخاصة بهذا الاعتماد.",
-  "platform.metaTransition.confirmEvidenceRequired": "أكّد أنك راجعت النطاق والأدلة الخاصة بهذا الاعتماد.",
-  "platform.metaTransition.invalid": "تحقّق من الأدلة المطلوبة وخيار الدفع والشروط المستهدفة. استخدم القيم المعتمدة كما هي.",
+  "platform.metaTransition.acceptTerms":
+    "راجعت الجهة المستلمة المحددة وشروط الدفع المستهدفة هذه.",
+  "platform.metaTransition.acceptTermsRequired":
+    "أكّد أنك راجعت الجهة المستلمة المستهدفة وشروط الدفع.",
+  "platform.metaTransition.templates":
+    "بصمة أدلة القوالب التي تمت مراجعتها (SHA-256)",
+  "platform.metaTransition.flows":
+    "بصمة أدلة التدفقات التي تمت مراجعتها (SHA-256)",
+  "platform.metaTransition.confirmEvidence":
+    "راجعت النطاق الحالي والأدلة الخاصة بهذا الاعتماد.",
+  "platform.metaTransition.confirmEvidenceRequired":
+    "أكّد أنك راجعت النطاق والأدلة الخاصة بهذا الاعتماد.",
+  "platform.metaTransition.invalid":
+    "تحقّق من الأدلة المطلوبة وخيار الدفع والشروط المستهدفة. استخدم القيم المعتمدة كما هي.",
   "platform.metaTransition.confirmTitle": "هل تريد تسجيل هذا الاعتماد المحلي؟",
-  "platform.metaTransition.confirmBody": "يسجّل هذا المراجعة المحددة فقط لمساحة العمل والخطة المعروضتين. ولا يرسل طلب نقل إلى Meta.",
+  "platform.metaTransition.confirmBody":
+    "يسجّل هذا المراجعة المحددة فقط لمساحة العمل والخطة المعروضتين. ولا يرسل طلب نقل إلى Meta.",
   "platform.metaTransition.record": "تسجيل الاعتماد",
   "platform.metaTransition.review": "مراجعة الاعتماد",
-  "platform.metaTransition.result.APPLIED": "تم تسجيل الاعتماد. تظهر أهلية المتابعة الحالية أدناه.",
-  "platform.metaTransition.result.NO_EFFECT": "أُغلق الطلب الأصلي دون تسجيل اعتماد.",
+  "platform.metaTransition.result.APPLIED":
+    "تم تسجيل الاعتماد. تظهر أهلية المتابعة الحالية أدناه.",
+  "platform.metaTransition.result.NO_EFFECT":
+    "أُغلق الطلب الأصلي دون تسجيل اعتماد.",
   "platform.metaTransition.action.PREREQUISITES": "المتطلبات والدفع",
   "platform.metaTransition.action.TARGET": "مراجعة الحساب المستهدف",
   "platform.metaTransition.action.COMPLETION": "جاهزية الإكمال",
-  "platform.metaTransition.help.PREREQUISITES": "تحقّق من نطاق المصدر وأدلة الدفع. يتطلب الدفع المُدار أيضًا ترتيبًا مستهدفًا معتمدًا صراحة وشروطًا واضحة.",
-  "platform.metaTransition.help.TARGET": "راجع رصد الحساب المستهدف الحالي وأدلة قوالبه وتدفقاته. تستمد WasalX الحساب والراصد من الخطة الحالية.",
-  "platform.metaTransition.help.COMPLETION": "راجع الحساب المستهدف والدفع والقوالب والراصد المجدد قبل تسجيل الجاهزية. الإكمال إجراء منفصل ينفذه المستأجر.",
+  "platform.metaTransition.help.PREREQUISITES":
+    "تحقّق من نطاق المصدر وأدلة الدفع. يتطلب الدفع المُدار أيضًا ترتيبًا مستهدفًا معتمدًا صراحة وشروطًا واضحة.",
+  "platform.metaTransition.help.TARGET":
+    "راجع رصد الحساب المستهدف الحالي وأدلة قوالبه وتدفقاته. تستمد WasalX الحساب والراصد من الخطة الحالية.",
+  "platform.metaTransition.help.COMPLETION":
+    "راجع الحساب المستهدف والدفع والقوالب والراصد المجدد قبل تسجيل الجاهزية. الإكمال إجراء منفصل ينفذه المستأجر.",
   "platform.metaTransition.phase.PREVIEW": "معاينة",
   "platform.metaTransition.phase.RESERVED": "محجوزة",
   "platform.metaTransition.phase.IN_PROGRESS": "قيد التنفيذ",
   "platform.metaTransition.phase.READY_TO_COMPLETE": "جاهزة لمراجعة الإكمال",
   "platform.metaTransition.phase.PROVIDER_COMPLETED": "أبلغت Meta عن الإكمال",
-  "platform.metaTransition.phase.RECONCILED_PAUSED": "تمت المطابقة؛ تبقى الاتصالات متوقفة",
+  "platform.metaTransition.phase.RECONCILED_PAUSED":
+    "تمت المطابقة؛ تبقى الاتصالات متوقفة",
   "platform.metaTransition.phase.CANCELLED": "ملغاة",
   "platform.metaTransition.phase.HELD": "موقوفة للمراجعة",
   "platform.metaTransition.proof.sourceScope": "نطاق حساب المصدر",
@@ -432,12 +515,19 @@ export const arabicPlatformMessages = {
   "platform.metaTransition.outcome.SUCCEEDED": "نجح",
   "platform.metaTransition.outcome.REJECTED": "رُفض",
   "platform.metaTransition.reason.PLAN_CLOSED": "هذه الخطة مغلقة.",
-  "platform.metaTransition.reason.SOURCE_SCOPE_UNAVAILABLE": "نطاق المصدر الحالي غير متاح.",
-  "platform.metaTransition.reason.TARGET_READ_REQUIRED": "يلزم رصد حالي للحساب المستهدف.",
-  "platform.metaTransition.reason.PAYMENT_READ_REQUIRED": "تلزم أدلة دفع حالية.",
-  "platform.metaTransition.reason.OBSERVER_RENEWAL_REQUIRED": "يجب على المستأجر تجديد وصول الراصد.",
-  "platform.metaTransition.reason.ORIGINAL_INITIATION_UNRESOLVED": "نتيجة محاولة البدء الأصلية غير محسومة.",
-  "platform.metaTransition.reason.COMPLETE_ALREADY_ATTEMPTED": "سبق تنفيذ محاولة إكمال.",
+  "platform.metaTransition.reason.SOURCE_SCOPE_UNAVAILABLE":
+    "نطاق المصدر الحالي غير متاح.",
+  "platform.metaTransition.reason.TARGET_READ_REQUIRED":
+    "يلزم رصد حالي للحساب المستهدف.",
+  "platform.metaTransition.reason.PAYMENT_READ_REQUIRED":
+    "تلزم أدلة دفع حالية.",
+  "platform.metaTransition.reason.OBSERVER_RENEWAL_REQUIRED":
+    "يجب على المستأجر تجديد وصول الراصد.",
+  "platform.metaTransition.reason.ORIGINAL_INITIATION_UNRESOLVED":
+    "نتيجة محاولة البدء الأصلية غير محسومة.",
+  "platform.metaTransition.reason.COMPLETE_ALREADY_ATTEMPTED":
+    "سبق تنفيذ محاولة إكمال.",
   "platform.metaTransition.reason.APPROVAL_REQUIRED": "يلزم اعتماد سابق.",
-  "platform.metaTransition.reason.TRANSITION_BUSY": "لا تزال عملية نقل قيد التنفيذ.",
+  "platform.metaTransition.reason.TRANSITION_BUSY":
+    "لا تزال عملية نقل قيد التنفيذ.",
 } as const satisfies DictionaryFor<typeof englishPlatformMessages>;

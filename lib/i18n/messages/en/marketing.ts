@@ -2,7 +2,8 @@ import type { MessageDictionary } from "../../translate.ts";
 
 export const englishMarketingMessages = {
   "marketing.metadata.title": "One shared inbox for your team",
-  "marketing.metadata.description": "Customer requests from WhatsApp groups, bot handoffs and email become tickets your team can assign, reply to and track in one shared inbox.",
+  "marketing.metadata.description":
+    "Customer requests from WhatsApp groups, bot handoffs and email become tickets your team can assign, reply to and track in one shared inbox.",
   "marketing.navigation.skip": "Skip to content",
   "marketing.navigation.homeAria": "WasalX home",
   "marketing.navigation.primary": "Main navigation",
@@ -10,7 +11,8 @@ export const englishMarketingMessages = {
   "marketing.navigation.contact": "Pricing & trials",
   "marketing.hero.title": "All your conversations.",
   "marketing.hero.titleEnd": "One shared inbox.",
-  "marketing.hero.body": "Customer requests from WhatsApp groups, bot handoffs and email. Tickets your team can own, reply to and follow up—in one place.",
+  "marketing.hero.body":
+    "Customer requests from WhatsApp groups, bot handoffs and email. Tickets your team can own, reply to and follow up—in one place.",
   "marketing.hero.primaryAction": "See how it works",
   "marketing.channels.groups": "WhatsApp groups",
   "marketing.channels.chats": "WhatsApp chats",
@@ -35,9 +37,11 @@ export const englishMarketingMessages = {
   "marketing.inbox.botMessage": "I’d like a delivery quote for our store.",
   "marketing.inbox.handoff": "Handed over by bot",
   "marketing.inbox.email": "Update delivery address",
-  "marketing.inbox.emailMessage": "Can you change the address for order 4821 before it ships?",
+  "marketing.inbox.emailMessage":
+    "Can you change the address for order 4821 before it ships?",
   "marketing.inbox.support": "Shipment notifications",
-  "marketing.inbox.supportMessage": "Our shipment updates aren’t reaching us. Can you help?",
+  "marketing.inbox.supportMessage":
+    "Our shipment updates aren’t reaching us. Can you help?",
   "marketing.inbox.fahad": "Fahad",
   "marketing.inbox.sara": "Sara",
   "marketing.inbox.noura": "Noura",
@@ -55,7 +59,8 @@ export const englishMarketingMessages = {
   "marketing.inbox.reply": "We’ll check and update you here.",
   "marketing.inbox.send": "Send reply",
   "marketing.inbox.sent": "Example reply sent",
-  "marketing.inbox.caption": "Send a customer request, then follow its ticket. This example sends nothing externally.",
+  "marketing.inbox.caption":
+    "Send a customer request, then follow its ticket. This example sends nothing externally.",
   "marketing.demo.groups": "Groups",
   "marketing.demo.tickets": "Tickets",
   "marketing.demo.navigation": "Workspace views",
@@ -107,8 +112,10 @@ export const englishMarketingMessages = {
   "marketing.actions.monitor": "Monitor",
   "marketing.actions.monitorDetail": "Know what needs attention.",
   "marketing.groups.title": "Customer groups. Every request tracked.",
-  "marketing.groups.body": "Add your bot to customer groups. When a message matches your rule, WasalX automatically opens a ticket for your team.",
-  "marketing.groups.rules": "Match a number, a prefix or specific text. You choose the rule for each group.",
+  "marketing.groups.body":
+    "Add your bot to customer groups. When a message matches your rule, WasalX automatically opens a ticket for your team.",
+  "marketing.groups.rules":
+    "Match a number, a prefix or specific text. You choose the rule for each group.",
   "marketing.groups.ruleLabel": "Ticket trigger",
   "marketing.groups.ruleExample": "Reference number · 10 digits",
   "marketing.groups.context": "See open and closed tickets from the group",
@@ -120,7 +127,8 @@ export const englishMarketingMessages = {
   "marketing.groups.opening": "Creating ticket automatically…",
   "marketing.groups.followUp": "Follow-up · Same ticket",
   "marketing.workflows.title": "Workflows, your way.",
-  "marketing.workflows.body": "Automate group requests, bot conversations and ticket updates. Run actions, connect your APIs and keep the response in the conversation.",
+  "marketing.workflows.body":
+    "Automate group requests, bot conversations and ticket updates. Run actions, connect your APIs and keep the response in the conversation.",
   "marketing.workflows.example": "Example workflows",
   "marketing.workflows.group": "WhatsApp group",
   "marketing.workflows.bot": "Bot conversation",
@@ -142,7 +150,8 @@ export const englishMarketingMessages = {
   "marketing.workflows.notify": "Update the group",
   "marketing.workflows.quoted": "Quote the latest ticket message",
   "marketing.email.title": "Email belongs here too.",
-  "marketing.email.body": "Customer emails become tickets. Your team replies and tracks them alongside group and bot requests.",
+  "marketing.email.body":
+    "Customer emails become tickets. Your team replies and tracks them alongside group and bot requests.",
   "marketing.contact.title": "Let’s find the right fit for your team.",
   "marketing.contact.body": "Contact us for pricing or to arrange a trial.",
   "marketing.contact.action": "Talk to us",
@@ -165,9 +174,11 @@ export const englishMarketingMessages = {
   "marketing.demo.closed": "Closed",
   "marketing.demo.all": "All",
   "marketing.demo.status": "Ticket status",
-  "marketing.demo.statusFilterCleared": "Status filter cleared to keep this ticket in view.",
+  "marketing.demo.statusFilterCleared":
+    "Status filter cleared to keep this ticket in view.",
   "marketing.demo.quoteEmail": "Monthly delivery quote",
-  "marketing.demo.quoteRequest": "Could you quote 200 deliveries a month for our store?",
+  "marketing.demo.quoteRequest":
+    "Could you quote 200 deliveries a month for our store?",
   "marketing.demo.quoteReply": "Of course. Which cities do you deliver to?",
   "marketing.demo.invoiceEmail": "Invoice period",
   "marketing.demo.invoiceRequest": "Which month does our latest invoice cover?",
@@ -193,38 +204,51 @@ export const englishMarketingMessages = {
   "marketing.demo.warehouseRequest": "Please confirm dispatch for {reference}.",
   "marketing.demo.technicalRequest": "We can’t sign in. Incident {reference}.",
   "marketing.demo.storeTitle": "Stock check",
-  "marketing.demo.storeResolved": "Stock is available. The order is ready for collection.",
+  "marketing.demo.storeResolved":
+    "Stock is available. The order is ready for collection.",
   "marketing.demo.salesTitle": "Quote request",
-  "marketing.demo.salesResolved": "We’ve emailed your quote. Thank you for confirming receipt.",
+  "marketing.demo.salesResolved":
+    "We’ve emailed your quote. Thank you for confirming receipt.",
   "marketing.demo.customerTitle": "Return follow-up",
-  "marketing.demo.customerResolved": "The return is approved. Collection is booked for tomorrow.",
+  "marketing.demo.customerResolved":
+    "The return is approved. Collection is booked for tomorrow.",
   "marketing.demo.warehouseTitle": "Dispatch confirmation",
-  "marketing.demo.warehouseResolved": "Dispatch is confirmed. The order has left the warehouse.",
+  "marketing.demo.warehouseResolved":
+    "Dispatch is confirmed. The order has left the warehouse.",
   "marketing.demo.technicalTitle": "Sign-in problem",
-  "marketing.demo.technicalResolved": "Your access is restored. Thank you for confirming you can sign in.",
+  "marketing.demo.technicalResolved":
+    "Your access is restored. Thank you for confirming you can sign in.",
   "marketing.demo.botQuestion": "How many shipments do you send each month?",
   "marketing.demo.botAnswer": "About 200, mostly within Riyadh.",
-  "marketing.demo.botHandoff": "I’ll pass your request to the sales team with these details.",
-  "marketing.demo.botReply": "Hi Ahmed, I’m Sara. I have your request for 200 shipments. I’ll prepare your quote.",
-  "marketing.demo.addressReply": "Of course. Please send the new address so we can confirm the change before dispatch.",
+  "marketing.demo.botHandoff":
+    "I’ll pass your request to the sales team with these details.",
+  "marketing.demo.botReply":
+    "Hi Ahmed, I’m Sara. I have your request for 200 shipments. I’ll prepare your quote.",
+  "marketing.demo.addressReply":
+    "Of course. Please send the new address so we can confirm the change before dispatch.",
   "marketing.demo.active": "Active",
   "marketing.demo.activate": "Save & activate",
-  "marketing.demo.activated": "Trigger activated for new messages in this group.",
-  "marketing.demo.activationHint": "Applies to new messages. Existing tickets stay linked.",
+  "marketing.demo.activated":
+    "Trigger activated for new messages in this group.",
+  "marketing.demo.activationHint":
+    "Applies to new messages. Existing tickets stay linked.",
   "marketing.demo.cancel": "Cancel",
-  "marketing.demo.ruleError": "Enter a prefix or text, and a whole digit count from 1 to 64.",
+  "marketing.demo.ruleError":
+    "Enter a prefix or text, and a whole digit count from 1 to 64.",
   "marketing.demo.ruleDigits": "{count} digits",
   "marketing.demo.rulePrefix": "{prefix} + {count} digits",
   "marketing.demo.ruleContains": "Contains: {text}",
   "marketing.demo.memberMessage": "Send as {name} · Customer",
   "marketing.demo.matchedTickets": "Message linked to {count} tickets.",
-  "marketing.demo.referenceLimit": "Use up to 100 different references per message.",
+  "marketing.demo.referenceLimit":
+    "Use up to 100 different references per message.",
   "marketing.demo.origin": "Original request",
   "marketing.demo.viewOrigin": "Show original message",
   "marketing.demo.botsSoon": "Bot handoffs · Coming soon",
   "marketing.demo.groupsSoon": "More groups · Coming soon",
-  "marketing.groups.availability": "WhatsApp groups today. Slack groups coming soon.",
+  "marketing.groups.availability":
+    "WhatsApp groups today. Slack groups coming soon.",
   "marketing.bot.upcoming": "More bots · Coming soon",
   "marketing.footer.body": "Connected conversations. Clear responsibility.",
-  "marketing.footer.built": "Built with ❤️ in Riyadh"
+  "marketing.footer.built": "Built with ❤️ in Riyadh",
 } as const satisfies MessageDictionary;

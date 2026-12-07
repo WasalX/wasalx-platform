@@ -2,33 +2,44 @@ import type { DictionaryFor } from "../../translate.ts";
 import type { englishAutomationMessages } from "../en/automation.ts";
 
 export const arabicAutomationMessages = {
-  "bot.entry.invalid": "تحقق من عبارات الدخول: استخدم من {min} إلى {max} عبارات، بحد أقصى {length} حرفًا لكل عبارة. تجنّب التكرار والأرقام وأوامر العميل المحجوزة والتعارض مع الخيارات المعروضة.",
+  "bot.entry.invalid":
+    "تحقق من عبارات الدخول: استخدم من {min} إلى {max} عبارات، بحد أقصى {length} حرفًا لكل عبارة. تجنّب التكرار والأرقام وأوامر العميل المحجوزة والتعارض مع الخيارات المعروضة.",
   "bot.mainMenu.destinationError": "اختر خطوة خيارات موجودة للقائمة الرئيسية.",
 
   "bot.welcome.title": "الترحيب والقائمة الرئيسية",
   "bot.welcome.mode": "إعادة إرسال الترحيب",
   "bot.welcome.off": "متوقف",
   "bot.welcome.on": "عند عودة العميل",
-  "bot.welcome.help": "بعد هذه المدة، يمكن لرسالة العميل المؤهلة التالية إظهار خيارات الترحيب مجددًا. لا يرسل ذلك رسائل مجدولة ولا يعيد تنفيذ الإجراءات.",
-  "bot.welcome.choiceRequired": "اختر خطوة خيارات كنقطة بداية قبل تفعيل إعادة الترحيب.",
+  "bot.welcome.help":
+    "بعد هذه المدة، يمكن لرسالة العميل المؤهلة التالية إظهار خيارات الترحيب مجددًا. لا يرسل ذلك رسائل مجدولة ولا يعيد تنفيذ الإجراءات.",
+  "bot.welcome.choiceRequired":
+    "اختر خطوة خيارات كنقطة بداية قبل تفعيل إعادة الترحيب.",
   "bot.welcome.minutes": "مدة الترحيب (بالدقائق)",
   "bot.welcome.minutesError": "أدخل عددًا صحيحًا من {min} إلى {max} دقيقة.",
-  "bot.welcome.summary": "قد يتكرر الترحيب عند رسالة مؤهلة بعد {minutes} دقيقة.",
-  "bot.welcome.previewHelp": "لا يقدّم العرض التجريبي الوقت ولا يثبت إرسال رسالة ترحيب.",
+  "bot.welcome.summary":
+    "قد يتكرر الترحيب عند رسالة مؤهلة بعد {minutes} دقيقة.",
+  "bot.welcome.previewHelp":
+    "لا يقدّم العرض التجريبي الوقت ولا يثبت إرسال رسالة ترحيب.",
   "bot.mainMenu.destination": "وجهة القائمة الرئيسية",
   "bot.mainMenu.start": "خطوة البداية (الافتراضية)",
-  "bot.mainMenu.destinationHelp": "اختر خطوة خيارات موجودة. يستخدم الإعداد الافتراضي خطوة البداية.",
+  "bot.mainMenu.destinationHelp":
+    "اختر خطوة خيارات موجودة. يستخدم الإعداد الافتراضي خطوة البداية.",
   "bot.mainMenu.handoff": "القائمة الرئيسية بعد التحويل",
   "bot.mainMenu.generated": "الرسالة التلقائية الحالية",
   "bot.mainMenu.custom": "تسمية مخصصة للقائمة الرئيسية",
   "bot.mainMenu.defaultLabel": "القائمة الرئيسية",
-  "bot.mainMenu.handoffHelp": "استخدم تسمية قصيرة تظهر للعميل للعودة إلى القائمة الرئيسية المحددة.",
-  "bot.mainMenu.enableHelp": "فعّل القائمة الرئيسية للعميل في سياسة التذكرة المفتوحة لاستخدام تسمية مخصصة. أزل التسميات المخصصة قبل تعطيلها.",
+  "bot.mainMenu.handoffHelp":
+    "استخدم تسمية قصيرة تظهر للعميل للعودة إلى القائمة الرئيسية المحددة.",
+  "bot.mainMenu.enableHelp":
+    "فعّل القائمة الرئيسية للعميل في سياسة التذكرة المفتوحة لاستخدام تسمية مخصصة. أزل التسميات المخصصة قبل تعطيلها.",
   "bot.mainMenu.label": "تسمية زر القائمة الرئيسية",
-  "bot.mainMenu.labelError": "استخدم من {min} إلى {max} حرفًا دون مسافات في البداية أو النهاية، مع تفعيل القائمة الرئيسية للعميل.",
-  "bot.mainMenu.previewHelp": "عرض تجريبي فقط: ينتقل إلى وجهة القائمة الرئيسية دون إتمام تحويل فعلي.",
+  "bot.mainMenu.labelError":
+    "استخدم من {min} إلى {max} حرفًا دون مسافات في البداية أو النهاية، مع تفعيل القائمة الرئيسية للعميل.",
+  "bot.mainMenu.previewHelp":
+    "عرض تجريبي فقط: ينتقل إلى وجهة القائمة الرئيسية دون إتمام تحويل فعلي.",
   "bot.entry.title": "أوامر الدخول النصية",
-  "bot.entry.help": "أدخل عبارة مطابقة في كل سطر. لا تُقبل الأرقام أو أوامر العميل المحجوزة أو العبارات الملتبسة. تبدأ الأوامر الجديدة معطلة وتبقى وجهتها جزءًا من المسار.",
+  "bot.entry.help":
+    "أدخل عبارة مطابقة في كل سطر. لا تُقبل الأرقام أو أوامر العميل المحجوزة أو العبارات الملتبسة. تبدأ الأوامر الجديدة معطلة وتبقى وجهتها جزءًا من المسار.",
   "bot.entry.row": "أمر دخول {number}",
   "bot.entry.aliases": "عبارات المطابقة",
   "bot.entry.target": "وجهة الدخول",
@@ -42,7 +53,8 @@ export const arabicAutomationMessages = {
   "bot.entry.none": "لا توجد أوامر دخول",
   "bot.entry.summary": "{aliases} ← {target} · {state}",
   "bot.entry.preview": "تجربة عبارة عميل",
-  "bot.entry.previewHelp": "يستخدم قواعد المطابقة نفسها للبوت. تتقدم الخيارات المعروضة على الأوامر، ولا تطابق الأوامر المعطلة.",
+  "bot.entry.previewHelp":
+    "يستخدم قواعد المطابقة نفسها للبوت. تتقدم الخيارات المعروضة على الأوامر، ولا تطابق الأوامر المعطلة.",
   "bot.entry.try": "معاينة العبارة",
   "bot.comparison.setting.welcomeResendMinutes": "إعادة الترحيب",
   "bot.comparison.setting.mainMenuNodeId": "وجهة القائمة الرئيسية",
@@ -52,16 +64,23 @@ export const arabicAutomationMessages = {
   "routing.availability.queue": "القائمة {id}",
   "routing.availability.unavailable": "غير متاحة في دليل مساحة العمل الحالي",
   "routing.availability.inactive": "غير نشطة في مساحة العمل",
-  "routing.availability.noServiceAccess": "لا يستطيع WasalX إنشاء تذاكر في هذه القائمة",
-  "routing.availability.help": "تبقى مراجع القوائم دون تغيير. أعد إتاحة القوائم أو صلاحية حساب الخدمة من إدارة مساحة العمل، أو اختر قوائم متاحة في إصدار توجيه جديد.",
+  "routing.availability.noServiceAccess":
+    "لا يستطيع WasalX إنشاء تذاكر في هذه القائمة",
+  "routing.availability.help":
+    "تبقى مراجع القوائم دون تغيير. أعد إتاحة القوائم أو صلاحية حساب الخدمة من إدارة مساحة العمل، أو اختر قوائم متاحة في إصدار توجيه جديد.",
   "routing.editor.supportEntries": "قوائم استقبال الدعم",
-  "routing.editor.supportFromActive": "مُنقولة من الإصدار النشط. راجع القوائم المحددة قبل الحفظ.",
-  "routing.editor.supportSingle": "محددة مسبقًا: هذه هي قائمة الدعم الوحيدة في مساحة العمل.",
-  "routing.editor.supportEntriesHelp": "يُطبّق إسناد العملاء والمسؤول الاحتياطي فقط على الطلبات الواردة إلى هذه القوائم. تحتفظ الأقسام الأخرى بإسناد البريد أو المجموعة أو البوت.",
-  "routing.editor.targetAccessHelp": "إذا لم تظهر قائمة، امنح حساب خدمة WasalX صلاحية الوصول إليها من إدارة مساحة العمل. يحتاج المسؤول إلى صلاحية كاملة لقائمته. تُحفظ الصلاحيات الحالية.",
+  "routing.editor.supportFromActive":
+    "مُنقولة من الإصدار النشط. راجع القوائم المحددة قبل الحفظ.",
+  "routing.editor.supportSingle":
+    "محددة مسبقًا: هذه هي قائمة الدعم الوحيدة في مساحة العمل.",
+  "routing.editor.supportEntriesHelp":
+    "يُطبّق إسناد العملاء والمسؤول الاحتياطي فقط على الطلبات الواردة إلى هذه القوائم. تحتفظ الأقسام الأخرى بإسناد البريد أو المجموعة أو البوت.",
+  "routing.editor.targetAccessHelp":
+    "إذا لم تظهر قائمة، امنح حساب خدمة WasalX صلاحية الوصول إليها من إدارة مساحة العمل. يحتاج المسؤول إلى صلاحية كاملة لقائمته. تُحفظ الصلاحيات الحالية.",
   "routing.simulator.entryGroup": "القائمة الأولية",
   "routing.simulator.department": "الاحتفاظ بإسناد القسم",
-  "routing.simulator.departmentBody": "هذه القائمة ليست قائمة دخول دعم في هذا الإصدار، لذلك لا يغيّر توجيه العملاء تعيينها.",
+  "routing.simulator.departmentBody":
+    "هذه القائمة ليست قائمة دخول دعم في هذا الإصدار، لذلك لا يغيّر توجيه العملاء تعيينها.",
   "bot.starter.support.name": "دعم العملاء",
   "bot.starter.support.prompt": "كيف يمكننا مساعدتك؟",
   "bot.starter.support.agent": "التحدث إلى شخص",
@@ -81,10 +100,14 @@ export const arabicAutomationMessages = {
   "bot.notice.newVersion": "أُنشئت مسودة جديدة، وتبقى الإصدارات السابقة كما هي.",
   "bot.notice.created": "أُنشئت مسودة تدفق البوت.",
   "bot.notice.activated": "إصدار تدفق البوت نشط.",
-  "bot.notice.recovered": "تمت استعادة تغييرات مسار العمل غير المحفوظة على هذا الجهاز.",
-  "bot.notice.resume": "سيستأنف البوت من التدفق المعيّن عند رسالة العميل التالية.",
-  "bot.notice.retryAction": "أُعيدت جدولة الإجراء الخارجي باستخدام حماية الطلب الأصلية.",
-  "bot.notice.handoff": "أصبح شخص مسؤولا عن المحادثة، ولم يُرسل الإجراء الخارجي مجددًا.",
+  "bot.notice.recovered":
+    "تمت استعادة تغييرات مسار العمل غير المحفوظة على هذا الجهاز.",
+  "bot.notice.resume":
+    "سيستأنف البوت من التدفق المعيّن عند رسالة العميل التالية.",
+  "bot.notice.retryAction":
+    "أُعيدت جدولة الإجراء الخارجي باستخدام حماية الطلب الأصلية.",
+  "bot.notice.handoff":
+    "أصبح شخص مسؤولا عن المحادثة، ولم يُرسل الإجراء الخارجي مجددًا.",
   "bot.notice.closed": "أُغلقت المحادثة.",
   "bot.loading": "جار تحميل مسارات العمل",
   "bot.versionShort": "الإصدار {version}",
@@ -94,7 +117,8 @@ export const arabicAutomationMessages = {
   "bot.summary.assignedOne": "رقم معيّن",
   "bot.summary.actions": "إجراءات نشطة",
   "bot.summary.human": "بملكية بشرية",
-  "bot.summary.help": "تحتفظ كل محادثة فردية بإصدار التدفق المعيّن وبحالة دعم واحدة متصلة خلال التسليم إلى شخص.",
+  "bot.summary.help":
+    "تحتفظ كل محادثة فردية بإصدار التدفق المعيّن وبحالة دعم واحدة متصلة خلال التسليم إلى شخص.",
   "bot.tabs.label": "إعداد البوت",
   "bot.tabs.flows": "التدفقات",
   "bot.tabs.conversations": "المحادثات",
@@ -102,17 +126,22 @@ export const arabicAutomationMessages = {
   "bot.tabs.actions": "الإجراءات الخارجية",
   "bot.tabs.routing": "توجيه العملاء",
   "bot.activation.title": "تفعيل الإصدار {version}؟",
-  "bot.activation.description": "ستنتقل المحادثات الجديدة وكل تعيينات الأرقام النشطة إلى هذا الإصدار. تبقى المحادثات الحالية على إصدارها الأصلي.",
+  "bot.activation.description":
+    "ستنتقل المحادثات الجديدة وكل تعيينات الأرقام النشطة إلى هذا الإصدار. تبقى المحادثات الحالية على إصدارها الأصلي.",
   "bot.activation.activating": "جار التفعيل…",
   "bot.activation.confirm": "تفعيل الإصدار",
   "bot.command.resumeTitle": "استئناف أتمتة البوت؟",
   "bot.command.retryTitle": "إعادة محاولة هذا الإجراء الخارجي غير المؤكد؟",
   "bot.command.handoffTitle": "تسليم هذه المحادثة إلى شخص؟",
   "bot.command.closeTitle": "إغلاق هذه المحادثة؟",
-  "bot.command.resumeHelp": "تعيد رسالة العميل التالية تشغيل التدفق المعيّن وتمسح تفاصيل المحادثة المؤقتة. تنتهي الملكية البشرية.",
-  "bot.command.retryHelp": "سيعيد WasalX استخدام حماية الطلب الأصلية. تحقق من الوجهة أولا لأن الطلب السابق قد يكون نجح بالفعل.",
-  "bot.command.handoffHelp": "يمكن لشخص المتابعة في مساحة الدعم من دون إعادة إرسال الإجراء الخارجي غير المؤكد. تبقى نتيجته المجهولة في سجل التدقيق.",
-  "bot.command.closeHelp": "ينهي هذا المحادثة الحالية. تبدأ رسالة عميل لاحقة محادثة جديدة على إصدار التدفق النشط مع الاحتفاظ بسجل حالة الدعم نفسه.",
+  "bot.command.resumeHelp":
+    "تعيد رسالة العميل التالية تشغيل التدفق المعيّن وتمسح تفاصيل المحادثة المؤقتة. تنتهي الملكية البشرية.",
+  "bot.command.retryHelp":
+    "سيعيد WasalX استخدام حماية الطلب الأصلية. تحقق من الوجهة أولا لأن الطلب السابق قد يكون نجح بالفعل.",
+  "bot.command.handoffHelp":
+    "يمكن لشخص المتابعة في مساحة الدعم من دون إعادة إرسال الإجراء الخارجي غير المؤكد. تبقى نتيجته المجهولة في سجل التدقيق.",
+  "bot.command.closeHelp":
+    "ينهي هذا المحادثة الحالية. تبدأ رسالة عميل لاحقة محادثة جديدة على إصدار التدفق النشط مع الاحتفاظ بسجل حالة الدعم نفسه.",
   "bot.command.saving": "جار الحفظ…",
   "bot.command.resume": "استئناف البوت",
   "bot.command.retry": "إعادة محاولة الإجراء الخارجي",
@@ -125,7 +154,8 @@ export const arabicAutomationMessages = {
   "bot.flows.supportMenu": "قائمة الدعم",
   "bot.flows.externalLookup": "بحث خارجي",
   "bot.flows.humanHandoff": "تسليم إلى شخص",
-  "bot.flows.versionSummary": "الإصدار {version} · التعيينات النشطة: {assignments}",
+  "bot.flows.versionSummary":
+    "الإصدار {version} · التعيينات النشطة: {assignments}",
   "bot.flows.emptyTitle": "لا توجد تدفقات بوت",
   "bot.flows.emptyBody": "أنشئ مسودة من قالب بداية للبدء.",
   "bot.flows.chooseTitle": "اختر تدفقا",
@@ -141,27 +171,33 @@ export const arabicAutomationMessages = {
   "bot.flow.clone": "نسخ كمسودة",
   "bot.flow.review": "مراجعة التفعيل",
   "bot.flow.behavior": "سلوك WhatsApp",
-  "bot.flow.engineNotice": "يدير WasalX تدفق البوت هذا بالكامل وبإصدار ثابت. نماذج المزوّد خطوات عرض اختيارية ولا تتحكم أبداً في التوجيه أو التسليم إلى شخص.",
+  "bot.flow.engineNotice":
+    "يدير WasalX تدفق البوت هذا بالكامل وبإصدار ثابت. نماذج المزوّد خطوات عرض اختيارية ولا تتحكم أبداً في التوجيه أو التسليم إلى شخص.",
   "bot.flow.linked": "اتصال جهاز مرتبط",
   "bot.flow.official": "اتصال WhatsApp رسمي",
-  "bot.flow.capability": "الخيارات: {choices} · الموقع: مدعوم · القوالب المعتمدة: {templates} · النماذج التفاعلية: {forms}",
+  "bot.flow.capability":
+    "الخيارات: {choices} · الموقع: مدعوم · القوالب المعتمدة: {templates} · النماذج التفاعلية: {forms}",
   "bot.flow.numberedText": "ردود نصية مرقمة",
   "bot.flow.buttons": "أزرار رد أو قوائم، ونص مرقم عندما يكون العنوان طويلا",
   "bot.flow.formsAvailable": "متاحة بعد اعتماد الحساب",
   "bot.flow.formsUnavailable": "غير متاحة على هذا الاتصال",
   "bot.flow.templatesAvailable": "متاحة",
   "bot.flow.templatesUnavailable": "غير متاحة على هذا الاتصال",
-  "bot.flow.assignHelp": "لا يستخدم أي رقم نشط هذا التدفق. عيّن رقما من «الأرقام والتسليم» لرؤية خيارات التفاعل المدعومة.",
+  "bot.flow.assignHelp":
+    "لا يستخدم أي رقم نشط هذا التدفق. عيّن رقما من «الأرقام والتسليم» لرؤية خيارات التفاعل المدعومة.",
   "bot.flow.schema.title": "تفاصيل متقدمة",
-  "bot.flow.schema.help": "عرض تقني للقراءة فقط لهذا الإصدار، مخصص لمسؤولي مساحة العمل. لا تحتاج إليه لتعديل هذا التدفق أو استخدامه.",
+  "bot.flow.schema.help":
+    "عرض تقني للقراءة فقط لهذا الإصدار، مخصص لمسؤولي مساحة العمل. لا تحتاج إليه لتعديل هذا التدفق أو استخدامه.",
   "bot.flow.schema.label": "العرض التقني لهذا الإصدار",
   "bot.comparison.title": "مقارنة الإصدارات",
-  "bot.comparison.help": "راجع ما تغيّر بين الإصدارات قبل استعادة مسودة أو تفعيلها.",
+  "bot.comparison.help":
+    "راجع ما تغيّر بين الإصدارات قبل استعادة مسودة أو تفعيلها.",
   "bot.comparison.loading": "جار تحميل المقارنة…",
   "bot.comparison.compareWith": "المقارنة مع",
   "bot.comparison.versionOption": "الإصدار {version} · {state}",
   "bot.comparison.noOtherVersion": "أنشئ إصدارًا آخر لمقارنة التغييرات.",
-  "bot.comparison.unavailable": "تعذر إعداد مقارنة هذا الإصدار. حدّث الصفحة وحاول مجددًا.",
+  "bot.comparison.unavailable":
+    "تعذر إعداد مقارنة هذا الإصدار. حدّث الصفحة وحاول مجددًا.",
   "bot.comparison.summary": "{added} مضاف · {removed} محذوف · {changed} متغير",
   "bot.comparison.identical": "لهذين الإصدارين سلوك سير العمل نفسه.",
   "bot.comparison.added": "مضاف",
@@ -171,25 +207,31 @@ export const arabicAutomationMessages = {
   "bot.comparison.setting.start": "تغيرت الخطوة الأولى",
   "bot.comparison.setting.maxSteps": "تغير الحد الأقصى للخطوات",
   "bot.simulator.title": "محاكي آمن",
-  "bot.simulator.help": "لن تُنشأ رسالة WhatsApp أو حالة دعم أو بيانات اعتماد أو طلب خارجي.",
+  "bot.simulator.help":
+    "لن تُنشأ رسالة WhatsApp أو حالة دعم أو بيانات اعتماد أو طلب خارجي.",
   "bot.simulator.start": "بدء المحاكاة",
   "bot.simulator.values": "قيم مثال",
-  "bot.simulator.valuesInvalid": "تحقّق من قيم المثال، والتزم بتنسيق المثال الأصلي: كل اسم وقيمته بين علامتَي تنصيص، مع الفصل بينها بفواصل.",
+  "bot.simulator.valuesInvalid":
+    "تحقّق من قيم المثال، والتزم بتنسيق المثال الأصلي: كل اسم وقيمته بين علامتَي تنصيص، مع الفصل بينها بفواصل.",
   "bot.simulator.bot": "البوت",
   "bot.simulator.customer": "العميل",
   "bot.simulator.boundary": "الحد الفاصل",
   "bot.simulator.emptyTitle": "لم تبدأ المحاكاة",
-  "bot.simulator.emptyBody": "استخدم قيم المثال لفحص كل فرع من دون التواصل مع العملاء أو الخدمات المتصلة.",
+  "bot.simulator.emptyBody":
+    "استخدم قيم المثال لفحص كل فرع من دون التواصل مع العملاء أو الخدمات المتصلة.",
   "bot.simulator.exampleLocation": "موقع مثال تمت مشاركته",
   "bot.simulator.actionBoundary": "لن يُستدعى الإجراء المهيأ {action} هنا.",
   "bot.simulator.success": "محاكاة النجاح",
   "bot.simulator.failure": "محاكاة الفشل",
-  "bot.simulator.actionsAvailable": "الإجراءات المهيأة المتاحة في مساحة العمل: {count}.",
-  "bot.simulator.actionsAvailableOne": "الإجراء المهيأ المتاح في مساحة العمل: {count}.",
+  "bot.simulator.actionsAvailable":
+    "الإجراءات المهيأة المتاحة في مساحة العمل: {count}.",
+  "bot.simulator.actionsAvailableOne":
+    "الإجراء المهيأ المتاح في مساحة العمل: {count}.",
   "bot.simulator.reply": "رد العميل",
   "bot.simulator.shareRiyadh": "مشاركة موقع مثال في الرياض",
   "bot.conversations.title": "المحادثات المباشرة",
-  "bot.conversations.help": "تُعرض الحالة التشغيلية الآمنة فقط. لا تُعرض هويات العملاء أو محتوى الرسائل هنا.",
+  "bot.conversations.help":
+    "تُعرض الحالة التشغيلية الآمنة فقط. لا تُعرض هويات العملاء أو محتوى الرسائل هنا.",
   "bot.conversations.operator": "عناصر تحكم المشغل",
   "bot.conversations.retryNotice": "أُعيدت جدولة التسليم البشري.",
   "bot.conversations.case": "حالة الدعم {ticket}",
@@ -199,38 +241,48 @@ export const arabicAutomationMessages = {
   "bot.conversations.steps": "خطوات التدفق",
   "bot.conversations.handoff": "التسليم",
   "bot.conversations.notRequested": "لم يُطلب",
-  "bot.conversations.unknownAction": "نتيجة الإجراء الخارجي مجهولة. تحقق من الوجهة قبل إعادة المحاولة أو التسليم أو إغلاق المحادثة.",
-  "bot.conversations.handoffFailed": "تعذر إكمال التسليم البشري. تحقق من اتصال مساحة الدعم قبل إعادة المحاولة.",
+  "bot.conversations.unknownAction":
+    "نتيجة الإجراء الخارجي مجهولة. تحقق من الوجهة قبل إعادة المحاولة أو التسليم أو إغلاق المحادثة.",
+  "bot.conversations.handoffFailed":
+    "تعذر إكمال التسليم البشري. تحقق من اتصال مساحة الدعم قبل إعادة المحاولة.",
   "bot.conversations.retryHandoff": "إعادة محاولة التسليم",
   "bot.conversations.timeline": "الخط الزمني للتنفيذ",
   "bot.conversations.viewExecution": "عرض سجل التنفيذ",
   "bot.conversations.executionTitle": "سجل التنفيذ · الحالة {ticket}",
-  "bot.conversations.executionHelp": "دليل سير عمل محفوظ للقراءة فقط. تبقى هوية العميل ومحتوى الرسائل وبيانات الإجراءات الخاصة مخفية.",
+  "bot.conversations.executionHelp":
+    "دليل سير عمل محفوظ للقراءة فقط. تبقى هوية العميل ومحتوى الرسائل وبيانات الإجراءات الخاصة مخفية.",
   "bot.conversations.closeExecution": "إغلاق سجل التنفيذ",
   "bot.conversations.close": "إغلاق",
   "bot.conversations.loadingExecution": "جارٍ تحميل سجل التنفيذ",
   "bot.conversations.executionFailed": "تعذر تحميل سجل التنفيذ. حاول مجددًا.",
   "bot.conversations.loadOlderEvents": "تحميل الأحداث الأقدم",
   "bot.conversations.loadingOlderEvents": "جارٍ تحميل الأحداث الأقدم…",
-  "bot.conversations.olderEventsFailed": "تعذّر تحميل الأحداث الأقدم. حاول مرة أخرى.",
+  "bot.conversations.olderEventsFailed":
+    "تعذّر تحميل الأحداث الأقدم. حاول مرة أخرى.",
   "bot.conversations.start": "البداية",
   "bot.conversations.end": "النهاية",
   "bot.conversations.noTimeline": "لا توجد أحداث في الخط الزمني.",
-  "bot.conversations.noTimelineHelp": "لا توجد أحداث سير عمل محفوظة لهذا التنفيذ.",
+  "bot.conversations.noTimelineHelp":
+    "لا توجد أحداث سير عمل محفوظة لهذا التنفيذ.",
   "bot.conversations.stepUnavailable": "خطوة سير العمل غير متاحة",
   "bot.conversations.emptyTitle": "لا توجد محادثات مباشرة",
-  "bot.conversations.emptyBody": "تظهر المحادثات هنا بعد استلام رقم معيّن لرسالة فردية.",
-  "bot.conversations.loadFailed": "تعذّر تحديث المحادثات. حاول مرة أخرى بعد قليل.",
+  "bot.conversations.emptyBody":
+    "تظهر المحادثات هنا بعد استلام رقم معيّن لرسالة فردية.",
+  "bot.conversations.loadFailed":
+    "تعذّر تحديث المحادثات. حاول مرة أخرى بعد قليل.",
   "bot.conversations.loadMore": "تحميل المزيد من المحادثات",
   "bot.conversations.loadingMore": "جارٍ تحميل المزيد من المحادثات…",
   "bot.conversations.loadedMore": "تم تحميل المزيد من المحادثات.",
-  "bot.conversations.loadMoreFailed": "تعذّر تحميل المزيد من المحادثات. حاول مرة أخرى.",
+  "bot.conversations.loadMoreFailed":
+    "تعذّر تحميل المزيد من المحادثات. حاول مرة أخرى.",
   "bot.executionOverlay.title": "دليل التنفيذ",
   "bot.executionOverlay.execution": "عرض تنفيذ واحد على اللوحة",
   "bot.executionOverlay.option": "الحالة {ticket} · {time}",
-  "bot.executionOverlay.help": "تعرض حالات العقد أدلة هذا التنفيذ فقط ولا تدمج أدلة محادثات أخرى.",
+  "bot.executionOverlay.help":
+    "تعرض حالات العقد أدلة هذا التنفيذ فقط ولا تدمج أدلة محادثات أخرى.",
   "bot.executionOverlay.loading": "جارٍ تحميل دليل التنفيذ المحدد…",
-  "bot.executionOverlay.failed": "دليل التنفيذ المحدد غير متاح. اختره مجددًا أو حدّث الصفحة.",
+  "bot.executionOverlay.failed":
+    "دليل التنفيذ المحدد غير متاح. اختره مجددًا أو حدّث الصفحة.",
   "bot.events.started": "بدأت المحادثة",
   "bot.events.message": "تم استلام رسالة",
   "bot.events.choice": "تم اختيار خيار",
@@ -246,7 +298,8 @@ export const arabicAutomationMessages = {
   "bot.events.resolved": "أُغلقت المحادثة",
   "bot.events.unavailable": "حدث سير العمل غير متاح",
   "bot.assignments.title": "الأرقام المعيّنة",
-  "bot.assignments.help": "يمكن للاتصال نفسه مواصلة خدمة المجموعات، فتوجيه المحادثات المباشرة مستقل.",
+  "bot.assignments.help":
+    "يمكن للاتصال نفسه مواصلة خدمة المجموعات، فتوجيه المحادثات المباشرة مستقل.",
   "bot.assignments.official": "WhatsApp رسمي",
   "bot.assignments.linked": "جهاز مرتبط",
   "bot.assignments.teamNamed": "فريق الدعم: {team}",
@@ -260,21 +313,27 @@ export const arabicAutomationMessages = {
   "bot.assignments.emptyBody": "فعّل تدفقا ثم عيّنه إلى اتصال حالي أو مخصص.",
   "bot.assignments.notice": "عُيّن تدفق البوت النشط إلى الرقم.",
   "bot.assignments.formTitle": "تعيين بوت",
-  "bot.assignments.formHelp": "ستدخل الرسائل المباشرة الجديدة إلى الإصدار النشط.",
+  "bot.assignments.formHelp":
+    "ستدخل الرسائل المباشرة الجديدة إلى الإصدار النشط.",
   "bot.assignments.connection": "اتصال WhatsApp",
   "bot.assignments.flow": "التدفق النشط",
   "bot.assignments.teamReference": "فريق دعم التسليم",
   "bot.assignments.selectTeam": "اختر فريق دعم",
-  "bot.assignments.teamHelp": "تنشئ كل محادثة مباشرة حالة دعم واحدة لهذا الفريق أو تحدثها.",
-  "bot.assignments.noConnection": "لا يوجد اتصال WhatsApp مؤهل. صِل رقما عاملا أو أوقف تعيين البوت المباشر الحالي مؤقتا.",
-  "bot.assignments.noActiveFlow": "لا يوجد تدفق نشط. فعّل تدفقا قبل تعيين البوت.",
-  "bot.assignments.noSupportTeam": "لا يوجد فريق دعم مؤهل للتسليم البشري. تحقق من اتصال مساحة الدعم وصلاحيات الفريق.",
+  "bot.assignments.teamHelp":
+    "تنشئ كل محادثة مباشرة حالة دعم واحدة لهذا الفريق أو تحدثها.",
+  "bot.assignments.noConnection":
+    "لا يوجد اتصال WhatsApp مؤهل. صِل رقما عاملا أو أوقف تعيين البوت المباشر الحالي مؤقتا.",
+  "bot.assignments.noActiveFlow":
+    "لا يوجد تدفق نشط. فعّل تدفقا قبل تعيين البوت.",
+  "bot.assignments.noSupportTeam":
+    "لا يوجد فريق دعم مؤهل للتسليم البشري. تحقق من اتصال مساحة الدعم وصلاحيات الفريق.",
   "bot.assignments.assigning": "جار التعيين…",
   "bot.assignments.confirm": "تعيين التدفق النشط",
   "bot.assignments.attribution.configure": "نسبة الرسالة",
   "bot.assignments.attribution.eyebrow": "هوية ظاهرة للعميل",
   "bot.assignments.attribution.title": "نسبة الرسالة · {name}",
-  "bot.assignments.attribution.help": "اختر كيفية إظهار هوية الموظف المعيّن في الرسائل المرسلة من المحادثات المباشرة.",
+  "bot.assignments.attribution.help":
+    "اختر كيفية إظهار هوية الموظف المعيّن في الرسائل المرسلة من المحادثات المباشرة.",
   "bot.assignments.attribution.prefix": "تسمية الموظف",
   "bot.assignments.attribution.prefixHelp": "تظهر مباشرة قبل اسم الموظف.",
   "bot.assignments.attribution.placement": "الموضع",
@@ -282,47 +341,59 @@ export const arabicAutomationMessages = {
   "bot.assignments.attribution.footer": "بعد الرسالة",
   "bot.assignments.attribution.off": "عدم إضافة النسبة",
   "bot.assignments.attribution.preview": "معاينة",
-  "bot.assignments.attribution.previewOff": "تُرسل الرسالة من دون إضافة تسمية للموظف.",
+  "bot.assignments.attribution.previewOff":
+    "تُرسل الرسالة من دون إضافة تسمية للموظف.",
   "bot.assignments.attribution.agentExample": "مايا",
   "bot.assignments.attribution.messageExample": "شحنتك جاهزة.",
   "bot.assignments.attribution.save": "حفظ النسبة",
   "bot.assignments.attribution.saving": "جار الحفظ…",
   "bot.assignments.attribution.notice": "تم تحديث نسبة الرسائل.",
   "bot.actions.title": "الإجراءات المسموح بها",
-  "bot.actions.help": "وجهات HTTPS ثابتة فقط. تُرفض عمليات إعادة التوجيه والعناوين الخاصة والاستجابات غير المحدودة والأسرار المضمنة.",
+  "bot.actions.help":
+    "وجهات HTTPS ثابتة فقط. تُرفض عمليات إعادة التوجيه والعناوين الخاصة والاستجابات غير المحدودة والأسرار المضمنة.",
   "bot.actions.new": "إجراء جديد",
   "bot.actions.revision": "الإصدار {revision}",
   "bot.actions.configure": "تهيئة",
   "bot.actions.emptyTitle": "لا توجد إجراءات خارجية",
-  "bot.actions.emptyBody": "أنشئ إجراء مسموحا عندما يحتاج التدفق إلى جلب بيانات أو إرسالها.",
+  "bot.actions.emptyBody":
+    "أنشئ إجراء مسموحا عندما يحتاج التدفق إلى جلب بيانات أو إرسالها.",
   "bot.actions.notice": "حُفظ إعداد الإجراء الخارجي.",
   "plugins.loading": "جار تحميل دليل الإضافات",
   "plugins.catalog.title": "دليل الإضافات",
-  "plugins.catalog.help": "أنشئ الإجراءات القابلة لإعادة الاستخدام مرة واحدة ثم استدعها من مسارات المحادثات الفردية وأوامر المجموعات والقنوات المستقبلية.",
+  "plugins.catalog.help":
+    "أنشئ الإجراءات القابلة لإعادة الاستخدام مرة واحدة ثم استدعها من مسارات المحادثات الفردية وأوامر المجموعات والقنوات المستقبلية.",
   "plugins.catalog.actionCount": "{count} إجراءات مهيأة",
   "plugins.catalog.actionCountOne": "{count} إجراء مهيأ",
   "plugins.catalog.kindHttps": "خدمة ويب آمنة",
   "plugins.catalog.kindNotion": "Notion",
   "plugins.catalog.loadMore": "تحميل المزيد من الإضافات",
   "plugins.catalog.loadingMore": "جار تحميل المزيد من الإضافات…",
-  "plugins.catalog.loadMoreFailed": "تعذر تحميل المزيد من الإضافات. حاول مجددًا.",
-  "plugins.catalog.detailUnavailable": "تعذر تحميل إعدادات هذه الإضافة. حاول مجددًا.",
+  "plugins.catalog.loadMoreFailed":
+    "تعذر تحميل المزيد من الإضافات. حاول مجددًا.",
+  "plugins.catalog.detailUnavailable":
+    "تعذر تحميل إعدادات هذه الإضافة. حاول مجددًا.",
   "plugins.actions.new": "إجراء إضافة جديد",
   "plugins.actions.configure": "تهيئة الإجراء",
   "plugins.form.pluginKey": "مفتاح الإضافة",
-  "plugins.form.pluginKeyHelp": "يجمع الإجراءات المرتبطة تحت إضافة ثابتة واحدة، مثل logestechs.",
+  "plugins.form.pluginKeyHelp":
+    "يجمع الإجراءات المرتبطة تحت إضافة ثابتة واحدة، مثل logestechs.",
   "plugins.form.actionKey": "مفتاح الإجراء",
   "plugins.form.actionKeyHelp": "تستخدمه مسارات العمل بالصيغة {key}.",
   "plugins.form.credential": "بيانات الاعتماد",
-  "plugins.form.credentialHelp": "أدخل رمز الوصول الخاص نفسه، وليس مرجع سر. يُخزّن بأمان ولا يُعرض مرة أخرى.",
-  "plugins.form.credentialRotateHelp": "اتركه فارغًا للاحتفاظ ببيانات الاعتماد المحفوظة، أو أدخل رمز وصول خاصًا جديدًا لاستبدالها.",
+  "plugins.form.credentialHelp":
+    "أدخل رمز الوصول الخاص نفسه، وليس مرجع سر. يُخزّن بأمان ولا يُعرض مرة أخرى.",
+  "plugins.form.credentialRotateHelp":
+    "اتركه فارغًا للاحتفاظ ببيانات الاعتماد المحفوظة، أو أدخل رمز وصول خاصًا جديدًا لاستبدالها.",
   "plugins.form.credentialRequired": "أدخل بيانات اعتماد لهذا الإجراء الموثّق.",
   "plugins.form.connectedAccount": "الحساب المرتبط",
   "plugins.form.chooseConnectedAccount": "اختر مساحة عمل Notion",
-  "plugins.form.connectedAccountHelp": "يستخدم الاتصال الآمن نفسه للتوجيه وإجراءات مسار العمل دون نسخ بيانات الاعتماد.",
-  "plugins.form.connectAccountHelp": "اربط مساحة عمل Notion أولا، أو أدخل رمزا خاصا أدناه كخيار استرداد احتياطي.",
+  "plugins.form.connectedAccountHelp":
+    "يستخدم الاتصال الآمن نفسه للتوجيه وإجراءات مسار العمل دون نسخ بيانات الاعتماد.",
+  "plugins.form.connectAccountHelp":
+    "اربط مساحة عمل Notion أولا، أو أدخل رمزا خاصا أدناه كخيار استرداد احتياطي.",
   "plugins.form.manageConnections": "إدارة اتصالات البيانات",
-  "plugins.form.opensInNewTab": "(يفتح في علامة تبويب جديدة لتبقى هذه المسودة هنا)",
+  "plugins.form.opensInNewTab":
+    "(يفتح في علامة تبويب جديدة لتبقى هذه المسودة هنا)",
   "plugins.form.reauthenticate": "التحقق من الهوية",
   "plugins.form.close": "إغلاق محرر الإجراء",
   "plugins.form.discardTitle": "هل تريد تجاهل التغييرات غير المحفوظة؟",
@@ -330,35 +401,48 @@ export const arabicAutomationMessages = {
   "plugins.form.keepEditing": "متابعة التعديل",
   "plugins.form.discard": "تجاهل التغييرات",
   "plugins.qualification.title": "فحص الجاهزية",
-  "plugins.qualification.help": "شغّل هذا الإصدار المحفوظ بالحماية نفسها التي تعمل بها مسارات العمل الفعلية.",
+  "plugins.qualification.help":
+    "شغّل هذا الإصدار المحفوظ بالحماية نفسها التي تعمل بها مسارات العمل الفعلية.",
   "plugins.qualification.addInput": "+ إضافة مدخل اختبار",
   "plugins.qualification.inputName": "اسم المدخل",
   "plugins.qualification.inputValue": "قيمة الاختبار",
-  "plugins.qualification.unavailable": "فحص الجاهزية غير متاح لهذا الإجراء في مساحة العمل الحالية.",
+  "plugins.qualification.unavailable":
+    "فحص الجاهزية غير متاح لهذا الإجراء في مساحة العمل الحالية.",
   "plugins.qualification.run": "تشغيل الفحص",
   "plugins.qualification.checkStatus": "التحقق من الحالة",
   "plugins.qualification.running": "جار التشغيل…",
-  "plugins.qualification.saveFirst": "احفظ تغييراتك أو تجاهلها قبل تشغيل هذا الفحص.",
-  "plugins.qualification.inProgress": "الفحص قيد التشغيل. يمكنك إبقاء هذه النافذة مفتوحة حتى يكتمل.",
+  "plugins.qualification.saveFirst":
+    "احفظ تغييراتك أو تجاهلها قبل تشغيل هذا الفحص.",
+  "plugins.qualification.inProgress":
+    "الفحص قيد التشغيل. يمكنك إبقاء هذه النافذة مفتوحة حتى يكتمل.",
   "plugins.qualification.success": "اكتمل الإجراء بنجاح.",
-  "plugins.qualification.failed": "تعذر إكمال الإجراء. راجع الاتصال والتهيئة قبل المحاولة مجددًا.",
-  "plugins.qualification.timeout": "تجاوز الإجراء المهلة المحددة له وتوقف بأمان.",
-  "plugins.qualification.unknown": "تعذر تأكيد النتيجة. تحقق من النظام الخارجي قبل تشغيل الإجراء مرة أخرى.",
-  "plugins.qualification.statusUnavailable": "توقفت تحديثات الحالة التلقائية مؤقتا. تحقق من الحالة للمتابعة.",
+  "plugins.qualification.failed":
+    "تعذر إكمال الإجراء. راجع الاتصال والتهيئة قبل المحاولة مجددًا.",
+  "plugins.qualification.timeout":
+    "تجاوز الإجراء المهلة المحددة له وتوقف بأمان.",
+  "plugins.qualification.unknown":
+    "تعذر تأكيد النتيجة. تحقق من النظام الخارجي قبل تشغيل الإجراء مرة أخرى.",
+  "plugins.qualification.statusUnavailable":
+    "توقفت تحديثات الحالة التلقائية مؤقتا. تحقق من الحالة للمتابعة.",
   "plugins.history.title": "سجل الإصدارات",
-  "plugins.history.help": "استعد إعدادًا سابقًا كإصدار جديد، وتبقى الإصدارات السابقة كما هي.",
+  "plugins.history.help":
+    "استعد إعدادًا سابقًا كإصدار جديد، وتبقى الإصدارات السابقة كما هي.",
   "plugins.history.loading": "جارٍ تحميل سجل الإصدارات…",
-  "plugins.history.unavailable": "تعذّر تحميل سجل الإصدارات. أغلق الإجراء وافتحه مجددًا للمحاولة.",
+  "plugins.history.unavailable":
+    "تعذّر تحميل سجل الإصدارات. أغلق الإجراء وافتحه مجددًا للمحاولة.",
   "plugins.history.current": "الحالية",
   "plugins.history.restore": "استعادة",
   "plugins.history.confirmTitle": "استعادة الإصدار {revision}؟",
-  "plugins.history.confirmBody": "يحتفظ WasalX بالإصدار الحالي ويحفظ هذا الإعداد كإصدار جديد.",
+  "plugins.history.confirmBody":
+    "يحتفظ WasalX بالإصدار الحالي ويحفظ هذا الإعداد كإصدار جديد.",
   "plugins.history.confirm": "استعادة كإصدار جديد",
   "plugins.history.restored": "استُعيد الإصدار {revision} كإصدار جديد.",
-  "bot.actionForm.jsonError": "يجب إدخال كل اسم رأس واسم متغير استجابة مرة واحدة فقط؛ أزل التكرار ثم أعد المحاولة.",
+  "bot.actionForm.jsonError":
+    "يجب إدخال كل اسم رأس واسم متغير استجابة مرة واحدة فقط؛ أزل التكرار ثم أعد المحاولة.",
   "bot.actionForm.configure": "تهيئة الإجراء",
   "bot.actionForm.new": "إجراء خارجي جديد",
-  "bot.actionForm.help": "اضبط الإجراء والمصادقة أدناه. تُخزّن بيانات الاعتماد المحفوظة بأمان ويُشار إليها بالاسم.",
+  "bot.actionForm.help":
+    "اضبط الإجراء والمصادقة أدناه. تُخزّن بيانات الاعتماد المحفوظة بأمان ويُشار إليها بالاسم.",
   "bot.actionForm.key": "مفتاح الإجراء",
   "bot.actionForm.name": "اسم المشغل",
   "bot.actionForm.connector": "الموصل",
@@ -375,7 +459,8 @@ export const arabicAutomationMessages = {
   "bot.actionForm.responseLimit": "الحد الأقصى لحجم الاستجابة (بالبايت)",
   "bot.actionForm.headers": "الرؤوس الثابتة",
   "bot.actionForm.mapping": "ربط الاستجابة",
-  "bot.actionForm.mappingHelp": "سمِّ كل قيمة تحتاجها من الاستجابة، ثم حدّد موضعها. ابدأ الموضع بشرطة مائلة وضع شرطة مائلة بين كل مستوى والذي يليه، مثل {example}.",
+  "bot.actionForm.mappingHelp":
+    "سمِّ كل قيمة تحتاجها من الاستجابة، ثم حدّد موضعها. ابدأ الموضع بشرطة مائلة وضع شرطة مائلة بين كل مستوى والذي يليه، مثل {example}.",
   "plugins.form.addHeader": "+ إضافة رأس",
   "plugins.form.headerName": "اسم الرأس",
   "plugins.form.headerValue": "قيمة الرأس",
@@ -383,42 +468,57 @@ export const arabicAutomationMessages = {
   "plugins.form.removeField": "إزالة الحقل",
   "plugins.form.variableName": "اسم المتغير",
   "plugins.form.jsonPointer": "الموضع في الاستجابة",
-  "plugins.form.keyTooLong": "يجب ألا يتجاوز مفتاح الإضافة والإجراء معًا 128 حرفًا.",
+  "plugins.form.keyTooLong":
+    "يجب ألا يتجاوز مفتاح الإضافة والإجراء معًا 128 حرفًا.",
   "bot.actionForm.save": "حفظ الإجراء",
   "bot.actionForm.invalidEndpoint": "نقطة نهاية غير صالحة",
   "bot.keepOpen.title": "التذاكر المفتوحة وعودة البوت",
   "bot.keepOpen.mode": "سلوك التذكرة",
   "bot.keepOpen.existing": "الإبقاء على السلوك الحالي",
   "bot.keepOpen.enabled": "إبقاء التذاكر مفتوحة",
-  "bot.keepOpen.existingHelp": "يحافظ هذا الإصدار على سلوكه الحالي. فعّل إبقاء التذاكر مفتوحة لضبط عودة البوت وخيارات العميل.",
-  "bot.keepOpen.help": "لا تُحل التذكرة بسبب عدم النشاط. تبقى هذه الإعدادات مرتبطة بإصدار التدفق المعيّن للمحادثة.",
+  "bot.keepOpen.existingHelp":
+    "يحافظ هذا الإصدار على سلوكه الحالي. فعّل إبقاء التذاكر مفتوحة لضبط عودة البوت وخيارات العميل.",
+  "bot.keepOpen.help":
+    "لا تُحل التذكرة بسبب عدم النشاط. تبقى هذه الإعدادات مرتبطة بإصدار التدفق المعيّن للمحادثة.",
   "bot.keepOpen.return": "عودة البوت تلقائيًا",
   "bot.keepOpen.returnOn": "بعد مهلة الرد",
   "bot.keepOpen.returnOff": "معطّلة",
-  "bot.keepOpen.returnHelp": "تبدأ المهلة عند نجاح التحويل إلى الموظف، وتبدأ من جديد بعد كل رد يرسله الموظف بنجاح. بعد انتهائها، تعيد رسالة العميل التالية المحادثة إلى البوت ضمن التذكرة المفتوحة نفسها.",
-  "bot.keepOpen.returnOffHelp": "لا توجد عودة تلقائية. يمكن العودة إلى البوت عبر خيار القائمة الرئيسية عند تفعيله أو بواسطة الموظف.",
+  "bot.keepOpen.returnHelp":
+    "تبدأ المهلة عند نجاح التحويل إلى الموظف، وتبدأ من جديد بعد كل رد يرسله الموظف بنجاح. بعد انتهائها، تعيد رسالة العميل التالية المحادثة إلى البوت ضمن التذكرة المفتوحة نفسها.",
+  "bot.keepOpen.returnOffHelp":
+    "لا توجد عودة تلقائية. يمكن العودة إلى البوت عبر خيار القائمة الرئيسية عند تفعيله أو بواسطة الموظف.",
   "bot.keepOpen.minutes": "مهلة رد الموظف (بالدقائق)",
-  "bot.keepOpen.minutesHelp": "أدخل عددًا صحيحًا من {min} إلى {max}. تبدأ التدفقات الجديدة بمهلة {default} دقيقة (ساعتين).",
-  "bot.keepOpen.minutesError": "أدخل عددًا صحيحًا للدقائق من {min} إلى {max}، أو عطّل عودة البوت تلقائيًا.",
+  "bot.keepOpen.minutesHelp":
+    "أدخل عددًا صحيحًا من {min} إلى {max}. تبدأ التدفقات الجديدة بمهلة {default} دقيقة (ساعتين).",
+  "bot.keepOpen.minutesError":
+    "أدخل عددًا صحيحًا للدقائق من {min} إلى {max}، أو عطّل عودة البوت تلقائيًا.",
   "bot.keepOpen.mainMenu": "القائمة الرئيسية للعميل",
-  "bot.keepOpen.mainMenuHelp": "اعرض خيار القائمة الرئيسية / Main menu لإعادة بدء هذا التدفق مع إبقاء التذكرة نفسها مفتوحة.",
+  "bot.keepOpen.mainMenuHelp":
+    "اعرض خيار القائمة الرئيسية / Main menu لإعادة بدء هذا التدفق مع إبقاء التذكرة نفسها مفتوحة.",
   "bot.keepOpen.customerResolution": "حل التذكرة بواسطة العميل",
-  "bot.keepOpen.customerResolutionHelp": "يمكن للعميل حل تذكرته المباشرة فقط بعد التأكيد. يبقي الإلغاء التذكرة مفتوحة.",
+  "bot.keepOpen.customerResolutionHelp":
+    "يمكن للعميل حل تذكرته المباشرة فقط بعد التأكيد. يبقي الإلغاء التذكرة مفتوحة.",
   "bot.keepOpen.available": "مفعّل",
   "bot.keepOpen.unavailable": "معطّل",
-  "bot.keepOpen.summary": "العودة بعد {minutes} دقيقة؛ القائمة الرئيسية {menu}؛ حل التذكرة بواسطة العميل {resolution}.",
-  "bot.keepOpen.summaryOne": "العودة بعد {minutes} دقيقة؛ القائمة الرئيسية {menu}؛ حل التذكرة بواسطة العميل {resolution}.",
-  "bot.keepOpen.summaryNoReturn": "العودة التلقائية معطّلة؛ القائمة الرئيسية {menu}؛ حل التذكرة بواسطة العميل {resolution}.",
+  "bot.keepOpen.summary":
+    "العودة بعد {minutes} دقيقة؛ القائمة الرئيسية {menu}؛ حل التذكرة بواسطة العميل {resolution}.",
+  "bot.keepOpen.summaryOne":
+    "العودة بعد {minutes} دقيقة؛ القائمة الرئيسية {menu}؛ حل التذكرة بواسطة العميل {resolution}.",
+  "bot.keepOpen.summaryNoReturn":
+    "العودة التلقائية معطّلة؛ القائمة الرئيسية {menu}؛ حل التذكرة بواسطة العميل {resolution}.",
   "bot.comparison.setting.keepOpenPolicy": "تغيّرت سياسة التذكرة المفتوحة",
   "bot.editor.title": "مسودة التدفق",
   "bot.editor.help": "هيّئ كل خطوة للعميل، ثم راجع وجهاتها وجميع الفروع.",
   "bot.canvas.title": "لوحة مسار العمل",
-  "bot.canvas.help": "اسحب العقد لاستعراض النظام، وصِل المخرج لتغيير مساره الدائم، أو اختر عقدة لتعديلها في النموذج الميسّر أدناه.",
+  "bot.canvas.help":
+    "اسحب العقد لاستعراض النظام، وصِل المخرج لتغيير مساره الدائم، أو اختر عقدة لتعديلها في النموذج الميسّر أدناه.",
   "bot.canvas.edit": "تعديل عقدة {name}",
   "bot.canvas.edge": "من {from} إلى {to}: {transition}",
   "bot.canvas.edgeRole": "انتقال في مسار العمل",
-  "bot.canvas.nodeKeyboardHelp": "حدّد الخطوة بمفتاح الإدخال أو المسافة، وحرّكها بمفاتيح الأسهم، وألغِ التحديد بمفتاح الهروب.",
-  "bot.canvas.edgeKeyboardHelp": "استخدم مفتاح الجدولة للانتقال إلى عنصر التحكم التالي.",
+  "bot.canvas.nodeKeyboardHelp":
+    "حدّد الخطوة بمفتاح الإدخال أو المسافة، وحرّكها بمفاتيح الأسهم، وألغِ التحديد بمفتاح الهروب.",
+  "bot.canvas.edgeKeyboardHelp":
+    "استخدم مفتاح الجدولة للانتقال إلى عنصر التحكم التالي.",
   "bot.canvas.nodeMoved": "تحريك خطوة مسار العمل من الموضع {x}، {y}.",
   "bot.canvas.destinations": "عقد مسار العمل التالية",
   "bot.canvas.complete": "مكتمل",
@@ -446,9 +546,11 @@ export const arabicAutomationMessages = {
   "bot.editor.directionAuto": "تلقائي من المحتوى",
   "bot.editor.directionLtr": "من اليسار إلى اليمين",
   "bot.editor.directionRtl": "من اليمين إلى اليسار · العربية",
-  "bot.editor.directionHelp": "عاين النص العربي والتخطيط المنطقي من دون تغيير المحتوى المحفوظ.",
+  "bot.editor.directionHelp":
+    "عاين النص العربي والتخطيط المنطقي من دون تغيير المحتوى المحفوظ.",
   "bot.editor.steps": "خطوات المحادثة",
-  "bot.editor.stepsHelp": "يقبل كل نص موجّه للعميل العربية وغيرها من نصوص Unicode.",
+  "bot.editor.stepsHelp":
+    "يقبل كل نص موجّه للعميل العربية وغيرها من نصوص Unicode.",
   "bot.editor.newStepType": "نوع الخطوة الجديدة",
   "bot.editor.addStep": "إضافة خطوة",
   "bot.editor.attention": "المسودة تحتاج إلى مراجعة.",
@@ -458,7 +560,8 @@ export const arabicAutomationMessages = {
   "bot.editor.draftSaved": "حُفظت المسودة",
   "bot.editor.close": "إغلاق المحرر",
   "bot.editor.discardTitle": "تجاهل تغييرات المسودة؟",
-  "bot.editor.discardHelp": "هذه التغييرات موجودة فقط في نسخة الاستعادة على هذا الجهاز. سيؤدي تجاهلها إلى حذفها.",
+  "bot.editor.discardHelp":
+    "هذه التغييرات موجودة فقط في نسخة الاستعادة على هذا الجهاز. سيؤدي تجاهلها إلى حذفها.",
   "bot.editor.keepEditing": "متابعة التحرير",
   "bot.editor.discard": "تجاهل التغييرات",
   "bot.editor.save": "حفظ كمسودة جديدة",
@@ -467,7 +570,8 @@ export const arabicAutomationMessages = {
   "bot.node.moveUp": "تحريك لأعلى",
   "bot.node.moveDown": "تحريك لأسفل",
   "bot.node.removeTitle": "إزالة هذه الخطوة",
-  "bot.node.removeBlocked": "غيّر خطوة البداية ووجهة القائمة الرئيسية وأوامر الدخول والانتقالات الواردة قبل إزالة هذه الخطوة",
+  "bot.node.removeBlocked":
+    "غيّر خطوة البداية ووجهة القائمة الرئيسية وأوامر الدخول والانتقالات الواردة قبل إزالة هذه الخطوة",
   "bot.node.remove": "إزالة",
   "bot.node.message": "الرسالة",
   "bot.node.question": "السؤال",
@@ -475,7 +579,8 @@ export const arabicAutomationMessages = {
   "bot.node.optionId": "معرّف الخيار",
   "bot.node.optionLabel": "عنوان الزر أو الاستطلاع",
   "bot.node.listButtonLabel": "عنوان زر القائمة",
-  "bot.node.listButtonLabelHelp": "يستخدم عندما تعرض القناة الرسمية أربعة خيارات أو أكثر. الحد الأقصى {max} حرفا.",
+  "bot.node.listButtonLabelHelp":
+    "يستخدم عندما تعرض القناة الرسمية أربعة خيارات أو أكثر. الحد الأقصى {max} حرفا.",
   "bot.node.removeOption": "إزالة الخيار",
   "bot.node.addOption": "إضافة خيار",
   "bot.node.requestMessage": "رسالة الطلب",
@@ -486,19 +591,22 @@ export const arabicAutomationMessages = {
   "bot.node.templateName": "اسم القالب المعتمد",
   "bot.node.templateLanguage": "رمز لغة القالب",
   "bot.node.templateTranscript": "نص سجل المحادثة",
-  "bot.node.templateTranscriptHelp": "يُحفظ في محادثة الدعم ليبقى سجل العميل كاملا وقابلا للقراءة.",
+  "bot.node.templateTranscriptHelp":
+    "يُحفظ في محادثة الدعم ليبقى سجل العميل كاملا وقابلا للقراءة.",
   "bot.node.templateParameters": "معاملات النص المرتبة",
   "bot.node.templateParameter": "المعامل {number}",
   "bot.node.newParameter": "قيمة جديدة",
   "bot.node.addParameter": "إضافة معامل",
-  "bot.node.templateParametersHelp": "يجب أن يطابق الترتيب القالب المعتمد. يمكن للقيم استخدام متغيرات مثل {{message.text}}.",
+  "bot.node.templateParametersHelp":
+    "يجب أن يطابق الترتيب القالب المعتمد. يمكن للقيم استخدام متغيرات مثل {{message.text}}.",
   "bot.node.flowId": "معرّف النموذج المنشور",
   "bot.node.flowScreen": "شاشة البداية (اختيارية)",
   "bot.node.flowPrompt": "رسالة النموذج",
   "bot.node.flowButton": "عنوان زر فتح النموذج",
   "bot.node.flowData": "بيانات بدء النموذج",
   "bot.node.addFlowData": "إضافة قيمة للنموذج",
-  "bot.node.flowDataHelp": "تُرسل القيم المهيأة فقط. تعود إجابات العميل إلى هذه المحادثة قبل تشغيل الخطوة التالية.",
+  "bot.node.flowDataHelp":
+    "تُرسل القيم المهيأة فقط. تعود إجابات العميل إلى هذه المحادثة قبل تشغيل الخطوة التالية.",
   "bot.simulator.completeForm": "إكمال نموذج تجريبي",
   "bot.simulator.formCompleted": "اكتمل النموذج",
   "bot.node.action": "الإجراء المسموح",
@@ -509,12 +617,14 @@ export const arabicAutomationMessages = {
   "bot.node.template": "القالب",
   "bot.node.removeValue": "إزالة القيمة",
   "bot.node.addValue": "إضافة قيمة طلب",
-  "bot.node.templateHelp": "يمكن للقوالب الإشارة إلى قيم صريحة مثل {example}. تبقى الأسرار في إعداد الإجراء.",
+  "bot.node.templateHelp":
+    "يمكن للقوالب الإشارة إلى قيم صريحة مثل {example}. تبقى الأسرار في إعداد الإجراء.",
   "bot.node.handoffDestination": "وجهة التسليم",
   "bot.node.clientPrimary": "مسار العميل الأساسي",
   "bot.node.clientEscalation": "مسار تصعيد العميل",
   "bot.node.fixedTeam": "فريق دعم ثابت",
-  "bot.node.escalationHelp": "يستخدم التصعيد مسار العميل الأساسي عند عدم تهيئة مسار تصعيد منفصل.",
+  "bot.node.escalationHelp":
+    "يستخدم التصعيد مسار العميل الأساسي عند عدم تهيئة مسار تصعيد منفصل.",
   "bot.node.teamReference": "فريق الدعم",
   "bot.node.unavailableTeam": "فريق غير متاح",
   "bot.node.priority": "أولوية التذكرة",
@@ -522,7 +632,8 @@ export const arabicAutomationMessages = {
   "bot.node.normal": "عادية",
   "bot.node.high": "عالية",
   "bot.node.customerMessage": "رسالة العميل",
-  "bot.node.endHelp": "تنتهي محادثة البوت بعد تسليم كل الردود المعلقة. لا تُغلق هذه الخطوة تذكرة الدعم.",
+  "bot.node.endHelp":
+    "تنتهي محادثة البوت بعد تسليم كل الردود المعلقة. لا تُغلق هذه الخطوة تذكرة الدعم.",
   "bot.node.next": "الخطوة التالية",
   "bot.node.newMessage": "رسالة جديدة",
   "bot.node.chooseOption": "اختر خيارا",
@@ -537,7 +648,8 @@ export const arabicAutomationMessages = {
   "bot.media.file": "الوسائط المحفوظة",
   "bot.media.choose": "اختر ملفا",
   "bot.media.upload": "إضافة ملف",
-  "bot.media.uploadHelp": "صور أو مستندات أو صوت أو فيديو MP4. تُفحص حدود مزود الخدمة قبل التفعيل.",
+  "bot.media.uploadHelp":
+    "صور أو مستندات أو صوت أو فيديو MP4. تُفحص حدود مزود الخدمة قبل التفعيل.",
   "bot.media.uploading": "جارٍ الفحص والحفظ…",
   "bot.media.uploadFailed": "تعذر رفع الملف.",
   "bot.media.caption": "التعليق (اختياري)",
@@ -557,9 +669,11 @@ export const arabicAutomationMessages = {
   "bot.node.description.pinnedLocation": "موقع مثبت",
   "bot.node.description.template": "القالب المعتمد {name} · {language}",
   "bot.node.description.flow": "النموذج المنشور {id} · {button}",
-  "bot.node.description.action": "{action} · النجاح ← {success} · الفشل ← {failure}",
+  "bot.node.description.action":
+    "{action} · النجاح ← {success} · الفشل ← {failure}",
   "bot.node.description.fixedTeam": "فريق الدعم الثابت {team}",
-  "bot.node.description.resolve": "تنهي محادثة البوت بعد تسليم الردود المعلقة. تبقى تذكرة الدعم مفتوحة.",
+  "bot.node.description.resolve":
+    "تنهي محادثة البوت بعد تسليم الردود المعلقة. تبقى تذكرة الدعم مفتوحة.",
   "bot.effect.location": "الموقع: {location}",
   "bot.effect.template": "القالب المعتمد {name}: {text}",
   "bot.effect.flow": "{prompt} · {button}",
@@ -608,36 +722,56 @@ export const arabicAutomationMessages = {
   "routing.sample.notionSource": "دليل عملاء Notion",
   "routing.errors.connectorStatus": "حالة الموصل غير متاحة.",
   "routing.errors.unavailable": "توجيه العملاء غير متاح.",
-  "routing.errors.externalDisabled": "اتصالات مصادر البيانات غير مفعلة لمساحة العمل هذه.",
+  "routing.errors.externalDisabled":
+    "اتصالات مصادر البيانات غير مفعلة لمساحة العمل هذه.",
   "routing.errors.create": "تعذر إنشاء مسودة التوجيه.",
-  "routing.errors.rejectedClient": "العميل {client} غير صالح. صحّح حقوله وقيم المطابقة، ثم أنشئ المسودة مرة أخرى.",
+  "routing.errors.rejectedClient":
+    "العميل {client} غير صالح. صحّح حقوله وقيم المطابقة، ثم أنشئ المسودة مرة أخرى.",
   "routing.errors.activate": "تعذر تفعيل إصدار التوجيه.",
-  "routing.errors.copy": "تعذر نسخ نقطة نهاية webhook. اسمح لهذا الموقع بالوصول إلى الحافظة ثم أعد المحاولة.",
-  "routing.errors.raw": "نص التوجيه غير صالح. صحّحه، أو حمّل الحقول الحالية للبدء من جديد.",
-  "routing.errors.rawConflict": "تغيّرت حقول النموذج بعد فتح هذا النص. حمّل الحقول الحالية، ثم أعد إجراء تعديلاتك على النص.",
-  "routing.errors.rawUnapplied": "طبّق نص التوجيه أو أعد تحميله قبل إنشاء هذه المسودة.",
+  "routing.errors.copy":
+    "تعذر نسخ نقطة نهاية webhook. اسمح لهذا الموقع بالوصول إلى الحافظة ثم أعد المحاولة.",
+  "routing.errors.raw":
+    "نص التوجيه غير صالح. صحّحه، أو حمّل الحقول الحالية للبدء من جديد.",
+  "routing.errors.rawConflict":
+    "تغيّرت حقول النموذج بعد فتح هذا النص. حمّل الحقول الحالية، ثم أعد إجراء تعديلاتك على النص.",
+  "routing.errors.rawUnapplied":
+    "طبّق نص التوجيه أو أعد تحميله قبل إنشاء هذه المسودة.",
   "routing.errors.simulate": "تعذر اختبار حالة التوجيه.",
   "routing.errors.sync": "تعذرت مزامنة المصدر. حدّث حالته ثم حاول مجددًا.",
   "routing.errors.integration": "تعذر ربط مساحة العمل. ابدأ الربط مجددًا.",
-  "routing.errors.integrationStatus": "تعذر تحميل خدمات البيانات المرتبطة. حاول مجددًا.",
-  "routing.errors.integrationCallback": "لم يكتمل الاتصال. راجع حالته أدناه ثم ابدأ مجددًا.",
-  "routing.errors.integrationNotReady": "عاد التفويض، لكن الاتصال ليس جاهزا بعد. حدّث حالته أو ابدأ مجددًا.",
-  "routing.errors.credential": "تعذر حفظ بيانات الاعتماد. تحقق من القيمة ثم حاول مجددًا.",
-  "routing.errors.credentialTest": "تعذر بدء اختبار الاتصال. حدّث الاتصال ثم حاول مجددًا.",
-  "routing.errors.credentialTestNeedsSource": "أضف هذا الاتصال إلى مصدر توجيه عملاء مفعّل قبل اختباره.",
-  "routing.errors.qualification": "تعذر بدء الفحص الآمن للمصدر. حدّث إصدار التوجيه ثم حاول مجددًا.",
+  "routing.errors.integrationStatus":
+    "تعذر تحميل خدمات البيانات المرتبطة. حاول مجددًا.",
+  "routing.errors.integrationCallback":
+    "لم يكتمل الاتصال. راجع حالته أدناه ثم ابدأ مجددًا.",
+  "routing.errors.integrationNotReady":
+    "عاد التفويض، لكن الاتصال ليس جاهزا بعد. حدّث حالته أو ابدأ مجددًا.",
+  "routing.errors.credential":
+    "تعذر حفظ بيانات الاعتماد. تحقق من القيمة ثم حاول مجددًا.",
+  "routing.errors.credentialTest":
+    "تعذر بدء اختبار الاتصال. حدّث الاتصال ثم حاول مجددًا.",
+  "routing.errors.credentialTestNeedsSource":
+    "أضف هذا الاتصال إلى مصدر توجيه عملاء مفعّل قبل اختباره.",
+  "routing.errors.qualification":
+    "تعذر بدء الفحص الآمن للمصدر. حدّث إصدار التوجيه ثم حاول مجددًا.",
   "routing.notice.created": "أُنشئت مسودة التوجيه. راجعها ثم فعّلها.",
-  "routing.notice.activated": "فُعّل إصدار التوجيه في WasalX. تحقّق من حالة مزامنة توجيه التذاكر أدناه.",
+  "routing.notice.activated":
+    "فُعّل إصدار التوجيه في WasalX. تحقّق من حالة مزامنة توجيه التذاكر أدناه.",
   "routing.notice.copied": "نُسخت نقطة نهاية webhook للمصدر {source}.",
   "routing.notice.syncRequested": "طُلبت مزامنة المصدر. ستتحدث الحالة تلقائيا.",
-  "routing.notice.integrationConnected": "رُبطت مساحة البيانات وأصبحت متاحة في الإضافات وتوجيه العملاء.",
-  "routing.notice.credentialConnected": "رُبطت خدمة البيانات. اخترها بالاسم داخل مصدر التوجيه.",
-  "routing.notice.credentialUpdated": "بيانات الاعتماد البديلة جاهزة. اختر الاتصال المحدّث في إصدار توجيه جديد.",
-  "routing.notice.credentialTestRequested": "بدأ اختبار الاتصال، وستتحدث حالته تلقائيا.",
-  "routing.notice.qualificationRequested": "بدأ فحص آمن للمصدر {source}، وستتحدث حالته تلقائيا.",
+  "routing.notice.integrationConnected":
+    "رُبطت مساحة البيانات وأصبحت متاحة في الإضافات وتوجيه العملاء.",
+  "routing.notice.credentialConnected":
+    "رُبطت خدمة البيانات. اخترها بالاسم داخل مصدر التوجيه.",
+  "routing.notice.credentialUpdated":
+    "بيانات الاعتماد البديلة جاهزة. اختر الاتصال المحدّث في إصدار توجيه جديد.",
+  "routing.notice.credentialTestRequested":
+    "بدأ اختبار الاتصال، وستتحدث حالته تلقائيا.",
+  "routing.notice.qualificationRequested":
+    "بدأ فحص آمن للمصدر {source}، وستتحدث حالته تلقائيا.",
   "routing.loading": "جار تحميل توجيه العملاء",
   "routing.integrations.title": "خدمات البيانات",
-  "routing.integrations.help": "اربط مساحة العمل مرة واحدة ثم أعد استخدامها بالاسم في الإضافات وتوجيه العملاء، مع بقاء بيانات الاعتماد محمية.",
+  "routing.integrations.help":
+    "اربط مساحة العمل مرة واحدة ثم أعد استخدامها بالاسم في الإضافات وتوجيه العملاء، مع بقاء بيانات الاعتماد محمية.",
   "routing.integrations.connectNotion": "ربط Notion",
   "routing.integrations.addZoho": "إضافة Zoho",
   "routing.integrations.addHttps": "إضافة خدمة HTTPS",
@@ -649,69 +783,94 @@ export const arabicAutomationMessages = {
   "routing.integrations.connectedService": "اتصال {provider}",
   "routing.integrations.addCredentialTitle": "ربط {provider}",
   "routing.integrations.updateCredentialTitle": "تحديث {provider}",
-  "routing.integrations.credentialHelp": "سمّ هذا الاتصال وأدخل بيانات اعتماده مرة واحدة. يحفظها WasalX بأمان ولا يعرضها مجددًا.",
+  "routing.integrations.credentialHelp":
+    "سمّ هذا الاتصال وأدخل بيانات اعتماده مرة واحدة. يحفظها WasalX بأمان ولا يعرضها مجددًا.",
   "routing.integrations.connectionName": "اسم الاتصال",
   "routing.integrations.authentication": "المصادقة",
   "routing.integrations.bearer": "رمز وصول",
   "routing.integrations.hmac": "توقيع الطلبات",
   "routing.integrations.accessToken": "رمز الوصول",
   "routing.integrations.signingSecret": "سر التوقيع",
-  "routing.integrations.writeOnlyHelp": "للكتابة فقط. يمكن اللصق، ولا يمكن عرض القيمة بعد حفظها.",
+  "routing.integrations.writeOnlyHelp":
+    "للكتابة فقط. يمكن اللصق، ولا يمكن عرض القيمة بعد حفظها.",
   "routing.integrations.saveCredential": "حفظ الاتصال",
   "routing.integrations.savingCredential": "جار الحفظ…",
   "routing.integrations.updateCredential": "تحديث بيانات الاعتماد",
   "routing.integrations.test": "اختبار الاتصال",
   "routing.integrations.testing": "جار بدء الاختبار…",
-  "routing.integrations.testReady": "يختبر مصدر التوجيه المفعّل عبر مسار المزامنة الآمن المعتاد.",
-  "routing.integrations.testNeedsSource": "اختر هذا الاتصال في مسودة توجيه وفعّلها قبل الاختبار.",
+  "routing.integrations.testReady":
+    "يختبر مصدر التوجيه المفعّل عبر مسار المزامنة الآمن المعتاد.",
+  "routing.integrations.testNeedsSource":
+    "اختر هذا الاتصال في مسودة توجيه وفعّلها قبل الاختبار.",
   "routing.integrations.lastTest": "آخر تحقق",
   "routing.integrations.reauthenticate": "التحقق من الهوية",
   "routing.integrations.reconnect": "إعادة الاتصال",
   "routing.integrations.reconnectNamed": "إعادة ربط {name}",
-  "routing.integrations.recoveryConnecting": "لا يزال التفويض جاريا. أكمله في النافذة المفتوحة أو ابدأ مجددًا.",
-  "routing.integrations.recoveryRevoked": "انتهى التفويض قبل ربط مساحة العمل. ابدأ مجددًا عندما تكون مستعدا.",
-  "routing.integrations.recoveryAttention": "تحتاج مساحة العمل إلى المراجعة قبل استخدامها. أعد ربطها.",
-  "routing.integrations.recoveryReadOnly": "مساحة العمل غير متاحة. اطلب من مسؤول مساحة العمل إعادة ربطها.",
-  "routing.integrations.recoveryCredentialConnecting": "لم يكتمل إعداد بيانات الاعتماد. أدخلها مجددًا لإنشاء اتصال جاهز.",
-  "routing.integrations.recoveryCredentialAttention": "هذا الاتصال غير متاح. أضفه مجددًا عندما تكون مستعدا.",
-  "routing.integrations.recoveryCredentialReadOnly": "هذا الاتصال غير متاح. اطلب من مسؤول مساحة العمل إضافته مجددًا.",
-  "routing.integrations.recoveryUnavailable": "استرداد الاتصال غير متاح مؤقتا. حدّث الحالة لاحقا.",
+  "routing.integrations.recoveryConnecting":
+    "لا يزال التفويض جاريا. أكمله في النافذة المفتوحة أو ابدأ مجددًا.",
+  "routing.integrations.recoveryRevoked":
+    "انتهى التفويض قبل ربط مساحة العمل. ابدأ مجددًا عندما تكون مستعدا.",
+  "routing.integrations.recoveryAttention":
+    "تحتاج مساحة العمل إلى المراجعة قبل استخدامها. أعد ربطها.",
+  "routing.integrations.recoveryReadOnly":
+    "مساحة العمل غير متاحة. اطلب من مسؤول مساحة العمل إعادة ربطها.",
+  "routing.integrations.recoveryCredentialConnecting":
+    "لم يكتمل إعداد بيانات الاعتماد. أدخلها مجددًا لإنشاء اتصال جاهز.",
+  "routing.integrations.recoveryCredentialAttention":
+    "هذا الاتصال غير متاح. أضفه مجددًا عندما تكون مستعدا.",
+  "routing.integrations.recoveryCredentialReadOnly":
+    "هذا الاتصال غير متاح. اطلب من مسؤول مساحة العمل إضافته مجددًا.",
+  "routing.integrations.recoveryUnavailable":
+    "استرداد الاتصال غير متاح مؤقتا. حدّث الحالة لاحقا.",
   "routing.integrations.emptyTitle": "لا توجد خدمات بيانات مرتبطة",
-  "routing.integrations.emptyBody": "اربط مساحة بيانات لإعادة استخدامها في الإضافات وتوجيه العملاء دون نسخ بيانات الاعتماد.",
-  "routing.integrations.emptyReadOnly": "لا توجد خدمات بيانات مرتبطة. اطلب من مسؤول مساحة العمل ربط واحدة.",
-  "routing.integrations.unavailable": "اتصالات مساحات البيانات غير متاحة مؤقتا.",
+  "routing.integrations.emptyBody":
+    "اربط مساحة بيانات لإعادة استخدامها في الإضافات وتوجيه العملاء دون نسخ بيانات الاعتماد.",
+  "routing.integrations.emptyReadOnly":
+    "لا توجد خدمات بيانات مرتبطة. اطلب من مسؤول مساحة العمل ربط واحدة.",
+  "routing.integrations.unavailable":
+    "اتصالات مساحات البيانات غير متاحة مؤقتا.",
   "routing.versions.title": "إصدارات التوجيه",
   "routing.versions.help": "يتحكم إصدار نشط واحد في العمل الجديد.",
   "routing.versions.noActiveTitle": "لا يوجد إصدار توجيه نشط.",
-  "routing.versions.noActiveBody": "يبقى عمل البريد الإلكتروني الجديد غير مهيأ حتى يتم تفعيل مسودة تمت مراجعتها.",
-  "routing.versions.noActiveWriterBody": "راجع مسودة ثم فعّلها قبل وصول عمل بريد إلكتروني جديد.",
+  "routing.versions.noActiveBody":
+    "يبقى عمل البريد الإلكتروني الجديد غير مهيأ حتى يتم تفعيل مسودة تمت مراجعتها.",
+  "routing.versions.noActiveWriterBody":
+    "راجع مسودة ثم فعّلها قبل وصول عمل بريد إلكتروني جديد.",
   "routing.versions.new": "مسودة جديدة",
   "routing.versions.version": "الإصدار {version}",
   "routing.versions.createdAt": "تاريخ الإنشاء",
   "routing.versions.emptyTitle": "لا توجد إصدارات توجيه",
-  "routing.versions.emptyBody": "أنشئ إصدارا بمسار احتياطي ومصدر واحد على الأقل.",
+  "routing.versions.emptyBody":
+    "أنشئ إصدارا بمسار احتياطي ومصدر واحد على الأقل.",
   "routing.versions.showOlder": "عرض {count} من الإصدارات الأقدم",
   "routing.versions.showRecent": "عرض الإصدارات الحديثة",
   "routing.versions.loadMore": "تحميل الإصدارات الأقدم",
   "routing.versions.loadingMore": "جار تحميل الإصدارات الأقدم…",
-  "routing.versions.loadMoreFailed": "تعذر تحميل إصدارات التوجيه الأقدم. حاول مجددًا.",
+  "routing.versions.loadMoreFailed":
+    "تعذر تحميل إصدارات التوجيه الأقدم. حاول مجددًا.",
   "routing.detail.loading": "جار تحميل تفاصيل التوجيه",
   "routing.detail.unavailable": "تفاصيل التوجيه غير متاحة",
   "routing.detail.title": "{name} · الإصدار {version}",
-  "routing.detail.summary": "العملاء: {clients} · المصادر: {sources} · فريق الدعم الاحتياطي مهيأ",
+  "routing.detail.summary":
+    "العملاء: {clients} · المصادر: {sources} · فريق الدعم الاحتياطي مهيأ",
   "routing.detail.activating": "جار التفعيل…",
   "routing.detail.review": "مراجعة التفعيل",
-  "routing.detail.externalGate": "الاتصالات غير مفعلة لمساحة العمل هذه. يظل التعيين اليدوي متاحًا.",
+  "routing.detail.externalGate":
+    "الاتصالات غير مفعلة لمساحة العمل هذه. يظل التعيين اليدوي متاحًا.",
   "routing.detail.raw": "عرض الإعداد المحفوظ",
   "routing.detail.chooseTitle": "اختر إصدار توجيه",
-  "routing.detail.chooseBody": "اختر إصدارا لفحص مصادره وارتباطات عملائه ومساره الاحتياطي.",
+  "routing.detail.chooseBody":
+    "اختر إصدارا لفحص مصادره وارتباطات عملائه ومساره الاحتياطي.",
   "routing.activation.title": "تفعيل إصدار التوجيه {version}؟",
-  "routing.activation.description": "سيستخدم العمل الجديد هذا الإصدار بدلًا من {activeVersion}. يحتوي على {clients} من إدخالات العملاء و{sources} من المصادر، وتنتقل الطلبات التي لا تطابق أي عميل إلى فريق الدعم الاحتياطي.",
+  "routing.activation.description":
+    "سيستخدم العمل الجديد هذا الإصدار بدلًا من {activeVersion}. يحتوي على {clients} من إدخالات العملاء و{sources} من المصادر، وتنتقل الطلبات التي لا تطابق أي عميل إلى فريق الدعم الاحتياطي.",
   "routing.activation.none": "التعيين الحالي (لا يوجد إصدار نشط)",
-  "routing.activation.noSupportEntries": "لم تُحدَّد أي قائمة دخول دعم، لذلك لن يغيّر هذا الإصدار أي تعيين. أنشئ مسودة جديدة واختر القوائم التي ينطبق عليها.",
+  "routing.activation.noSupportEntries":
+    "لم تُحدَّد أي قائمة دخول دعم، لذلك لن يغيّر هذا الإصدار أي تعيين. أنشئ مسودة جديدة واختر القوائم التي ينطبق عليها.",
   "routing.activation.confirm": "تفعيل التوجيه",
   "routing.sources.title": "مصادر الإعداد",
-  "routing.sources.help": "يمكن استبدال كل موصل. لا يفعّل WasalX إلا إصدارا مدمجا تم التحقق منه.",
+  "routing.sources.help":
+    "يمكن استبدال كل موصل. لا يفعّل WasalX إلا إصدارا مدمجا تم التحقق منه.",
   "routing.sources.reload": "إعادة تحميل حالة المصدر",
   "routing.sources.manualHelp": "تُراجَع التغييرات ثم تُفعَّل كإصدار جديد.",
   "routing.sources.lastPull": "آخر سحب مكتمل",
@@ -739,11 +898,14 @@ export const arabicAutomationMessages = {
   "routing.sources.sync.webhook": "إشارات webhook",
   "routing.sources.sync.interval": "كل {minutes} دقيقة",
   "routing.sources.sync.hybrid": "webhook + {interval}",
-  "routing.sources.syncFailed": "تعذرت مزامنة هذا المصدر. راجع اتصاله ثم أعد المحاولة.",
+  "routing.sources.syncFailed":
+    "تعذرت مزامنة هذا المصدر. راجع اتصاله ثم أعد المحاولة.",
   "routing.clients.title": "ملكية العملاء",
-  "routing.clients.help": "تسبق المجموعة والمعرّفات المطابقة تماما البريد والنطاق، وتُرفض التعارضات متساوية القوة.",
+  "routing.clients.help":
+    "تسبق المجموعة والمعرّفات المطابقة تماما البريد والنطاق، وتُرفض التعارضات متساوية القوة.",
   "routing.clients.searchLabel": "البحث في العملاء وقيم المطابقة",
-  "routing.clients.searchPlaceholder": "العميل أو النطاق أو البريد أو المسار أو المالك",
+  "routing.clients.searchPlaceholder":
+    "العميل أو النطاق أو البريد أو المسار أو المالك",
   "routing.clients.tableLabel": "جدول توجيه العملاء",
   "routing.clients.client": "العميل",
   "routing.clients.matches": "قيم المطابقة",
@@ -763,16 +925,21 @@ export const arabicAutomationMessages = {
   "routing.clients.unavailableOwner": "مالك غير متاح",
   "routing.clients.notConfigured": "غير مهيأ",
   "routing.clients.noMatchTitle": "لا يوجد عملاء مطابقون",
-  "routing.clients.noMatchBody": "جرّب اسم عميل أو معرّفا أو نطاقا أو مسار دعم أو مالكا أو تصعيدا.",
+  "routing.clients.noMatchBody":
+    "جرّب اسم عميل أو معرّفا أو نطاقا أو مسار دعم أو مالكا أو تصعيدا.",
   "routing.clients.fallbackTitle": "المسار الاحتياطي فقط",
-  "routing.clients.fallbackBody": "لا توجد ارتباطات خاصة بالعملاء في هذا الإصدار. يستخدم العمل الجديد فريق الدعم الاحتياطي.",
+  "routing.clients.fallbackBody":
+    "لا توجد ارتباطات خاصة بالعملاء في هذا الإصدار. يستخدم العمل الجديد فريق الدعم الاحتياطي.",
   "routing.editor.title": "إنشاء مسودة توجيه",
   "routing.editor.discardTitle": "تجاهل تغييرات مسودة التوجيه؟",
-  "routing.editor.discardHelp": "هذه التغييرات موجودة في هذا المتصفح فقط وستُفقد.",
+  "routing.editor.discardHelp":
+    "هذه التغييرات موجودة في هذا المتصفح فقط وستُفقد.",
   "routing.editor.keepEditing": "متابعة التحرير",
   "routing.editor.discard": "تجاهل التغييرات",
-  "routing.editor.helpExternal": "هيّئ الملكية هنا. Notion وZoho وخدمات الويب الموقّعة اتصالات اختيارية، ويحتفظ WasalX بالإصدار الذي جرى التحقق منه.",
-  "routing.editor.helpManual": "استخدم ملكية يدوية ذات إصدارات أو اربط مصدر بيانات من الاتصالات.",
+  "routing.editor.helpExternal":
+    "هيّئ الملكية هنا. Notion وZoho وخدمات الويب الموقّعة اتصالات اختيارية، ويحتفظ WasalX بالإصدار الذي جرى التحقق منه.",
+  "routing.editor.helpManual":
+    "استخدم ملكية يدوية ذات إصدارات أو اربط مصدر بيانات من الاتصالات.",
   "routing.editor.versionFallback": "الإصدار والمسار الاحتياطي",
   "routing.editor.versionName": "اسم الإصدار",
   "routing.editor.fallbackTeam": "فريق الدعم الاحتياطي",
@@ -783,7 +950,8 @@ export const arabicAutomationMessages = {
   "routing.editor.unavailableOwner": "المالك المحدد سابقا (غير متاح)",
   "routing.editor.noAvailableTeams": "لا توجد فرق دعم متاحة",
   "routing.editor.sources": "مصادر الإعداد",
-  "routing.editor.sourcesHelp": "المصدر اليدوي مضمّن. تستخدم المصادر الخارجية اتصالات آمنة مسماة تُهيأ في صفحة الاتصالات.",
+  "routing.editor.sourcesHelp":
+    "المصدر اليدوي مضمّن. تستخدم المصادر الخارجية اتصالات آمنة مسماة تُهيأ في صفحة الاتصالات.",
   "routing.editor.sourceId": "معرّف المصدر",
   "routing.editor.displayName": "اسم العرض",
   "routing.editor.connector": "الموصل",
@@ -793,15 +961,20 @@ export const arabicAutomationMessages = {
   "routing.editor.syncScheduled": "مجدول",
   "routing.editor.syncHybrid": "Webhook + مجدول",
   "routing.editor.secretReference": "مرجع السر",
-  "routing.editor.secretHelp": "سر محفوظ لمساحة العمل هذه يحتوي على بيانات اعتماد CRM ومفتاح التحقق من webhook.",
+  "routing.editor.secretHelp":
+    "سر محفوظ لمساحة العمل هذه يحتوي على بيانات اعتماد CRM ومفتاح التحقق من webhook.",
   "routing.editor.connectedWorkspace": "مساحة عمل Notion المرتبطة",
   "routing.editor.connectedService": "خدمة البيانات المرتبطة",
   "routing.editor.chooseWorkspace": "اختر مساحة عمل",
   "routing.editor.chooseService": "اختر اتصالا",
-  "routing.editor.connectedWorkspaceHelp": "تُعرض أسماء مساحات العمل فقط وتبقى بيانات الاعتماد في المخزن الآمن.",
-  "routing.editor.connectedServiceHelp": "تُعرض أسماء الاتصالات فقط وتبقى بيانات الاعتماد محمية.",
-  "routing.editor.connectWorkspaceFirst": "اربط مساحة عمل Notion من صفحة الاتصالات قبل إنشاء هذا المصدر.",
-  "routing.editor.connectServiceFirst": "أضف خدمة البيانات في صفحة الاتصالات قبل إنشاء المصدر.",
+  "routing.editor.connectedWorkspaceHelp":
+    "تُعرض أسماء مساحات العمل فقط وتبقى بيانات الاعتماد في المخزن الآمن.",
+  "routing.editor.connectedServiceHelp":
+    "تُعرض أسماء الاتصالات فقط وتبقى بيانات الاعتماد محمية.",
+  "routing.editor.connectWorkspaceFirst":
+    "اربط مساحة عمل Notion من صفحة الاتصالات قبل إنشاء هذا المصدر.",
+  "routing.editor.connectServiceFirst":
+    "أضف خدمة البيانات في صفحة الاتصالات قبل إنشاء المصدر.",
   "routing.editor.previouslyConfiguredCredential": "اتصال مهيأ سابقا",
   "routing.editor.advancedCredential": "ربط بيانات اعتماد متقدم",
   "routing.editor.advancedSource": "إعدادات المصدر المتقدمة",
@@ -839,7 +1012,8 @@ export const arabicAutomationMessages = {
   "routing.editor.newClient": "عميل جديد",
   "routing.editor.addClient": "إضافة عميل",
   "routing.editor.rawTitle": "متقدم: التعديل كنص",
-  "routing.editor.rawHelp": "استخدم هذا للتعديلات الكبيرة فقط، وتنطبق عليه عمليات التحقق نفسها المطبقة على النموذج.",
+  "routing.editor.rawHelp":
+    "استخدم هذا للتعديلات الكبيرة فقط، وتنطبق عليه عمليات التحقق نفسها المطبقة على النموذج.",
   "routing.editor.rawLabel": "إعدادات التوجيه كنص",
   "routing.editor.loadFields": "تحميل الحقول الحالية",
   "routing.editor.applyJson": "تطبيق النص",
@@ -870,7 +1044,8 @@ export const arabicAutomationMessages = {
   "routing.simulator.fallback": "المسار الاحتياطي",
   "routing.simulator.matchedBy": "{matcher} · فريق الدعم الأساسي",
   "routing.simulator.noWinner": "لم يفز أي تطابق خاص بعميل.",
-  "routing.simulator.reviewCount": "تحتاج {count} من ارتباطات العملاء إلى مراجعة.",
+  "routing.simulator.reviewCount":
+    "تحتاج {count} من ارتباطات العملاء إلى مراجعة.",
   "routing.simulator.reviewNames": "راجع: {clients}.",
   "ticketEvent.title": "سير عمل أحداث التذاكر",
   "ticketEvent.settings": "الحدث وسير العمل",
@@ -880,7 +1055,8 @@ export const arabicAutomationMessages = {
   "ticketEvent.currentEvent": "يعمل عند: {event}",
   "ticketEvent.starter": "البدء من حدث",
   "ticketEvent.applyStarter": "استبدال الحدث والخطوات",
-  "ticketEvent.starterHelp": "يستبدل هذه المسودة غير المحفوظة بالنموذج المحدد. استخدم أدوات سير العمل للحفظ والتفعيل عندما تكون جاهزة.",
+  "ticketEvent.starterHelp":
+    "يستبدل هذه المسودة غير المحفوظة بالنموذج المحدد. استخدم أدوات سير العمل للحفظ والتفعيل عندما تكون جاهزة.",
   "ticketEvent.event.reference_received": "استلام مرجع",
   "ticketEvent.event.before_agent_reply": "قبل رد الموظف",
   "ticketEvent.event.ticket_closed": "إغلاق التذكرة",
@@ -894,12 +1070,15 @@ export const arabicAutomationMessages = {
   "ticketEvent.permission.AGENTS": "الموظفون النشطون",
   "ticketEvent.permission.SPECIFIC": "أعضاء محددون",
   "ticketEvent.permission.ANYONE": "أي شخص في المحادثة المصرّح بها",
-  "ticketEvent.commandHelp": "استخدم شرطة مائلة تتبعها حروف إنجليزية أو أرقام أو شرطات، مثل ‎/close. يجب أن يقتبس الأمر رسالة مصرحًا بها في المحادثة.",
+  "ticketEvent.commandHelp":
+    "استخدم شرطة مائلة تتبعها حروف إنجليزية أو أرقام أو شرطات، مثل ‎/close. يجب أن يقتبس الأمر رسالة مصرحًا بها في المحادثة.",
   "ticketEvent.members": "الأعضاء المسموح لهم",
   "ticketEvent.membersRequired": "اختر عضوًا واحدًا على الأقل.",
-  "ticketEvent.membersUnavailable": "قائمة الأعضاء غير متاحة أو لم يعد أحد الأعضاء المحددين موجودًا فيها. حدّث القائمة وراجع الصلاحيات قبل النشر.",
+  "ticketEvent.membersUnavailable":
+    "قائمة الأعضاء غير متاحة أو لم يعد أحد الأعضاء المحددين موجودًا فيها. حدّث القائمة وراجع الصلاحيات قبل النشر.",
   "ticketEvent.steps": "الخطوات والاستثناءات",
-  "ticketEvent.stepsHelp": "تختار الشروط بين مسارين. وجّه الاستثناء إلى خطوة إنهاء لترك الحدث دون تغيير. يجب أن تكون جميع الخطوات قابلة للوصول، وألا تعود المسارات إلى نفسها.",
+  "ticketEvent.stepsHelp":
+    "تختار الشروط بين مسارين. وجّه الاستثناء إلى خطوة إنهاء لترك الحدث دون تغيير. يجب أن تكون جميع الخطوات قابلة للوصول، وألا تعود المسارات إلى نفسها.",
   "ticketEvent.stepLabel": "{number}. {type}",
   "ticketEvent.missingStep": "اختر خطوة موجودة",
   "ticketEvent.node.condition": "شرط",
@@ -921,35 +1100,44 @@ export const arabicAutomationMessages = {
   "ticketEvent.onTrue": "عند تحقق الشرط",
   "ticketEvent.onFalse": "خلاف ذلك",
   "ticketEvent.text": "نص الرسالة",
-  "ticketEvent.replyHelp": "أبقِ متغير نص الرد مرة واحدة فقط. يتجاوز نموذج الرد التنسيق عند وجود مرفقات؛ عدّل شرطه إذا كانت سياستك مختلفة.",
+  "ticketEvent.replyHelp":
+    "أبقِ متغير نص الرد مرة واحدة فقط. يتجاوز نموذج الرد التنسيق عند وجود مرفقات؛ عدّل شرطه إذا كانت سياستك مختلفة.",
   "ticketEvent.insertVariable": "المتغير المراد إدراجه",
   "ticketEvent.insert": "إدراج المتغير",
   "ticketEvent.emoji": "رمز التفاعل",
-  "ticketEvent.reactionHelp": "استخدم رمزًا تعبيريًا واحدًا. تتطلب التفاعلات اتصال مجموعات يدعمها، ولا تتاح في رسائل Meta المباشرة.",
+  "ticketEvent.reactionHelp":
+    "استخدم رمزًا تعبيريًا واحدًا. تتطلب التفاعلات اتصال مجموعات يدعمها، ولا تتاح في رسائل Meta المباشرة.",
   "ticketEvent.quote": "الرسالة المقتبسة",
   "ticketEvent.quote.LATEST": "أحدث رسالة مؤهلة",
   "ticketEvent.quote.ORIGINAL": "رسالة المرجع الأصلية",
   "ticketEvent.quote.CURRENT": "الرسالة التي أطلقت هذا الحدث",
   "ticketEvent.quote.REFERENCE_MESSAGES": "كل رسائل المرجع في هذه الحالة",
-  "ticketEvent.referenceMessagesHelp": "عند الإغلاق، تُحدَّث كل رسالة مرجع مقبولة في هذه الحالة. تُستثنى رسائل المتابعة العادية.",
-  "ticketEvent.preview.targetReferenceMessages": "يُحدِّث كل رسائل المرجع المقبولة في هذه الحالة؛ يعتمد العدد الفعلي على سجل الحالة.",
+  "ticketEvent.referenceMessagesHelp":
+    "عند الإغلاق، تُحدَّث كل رسالة مرجع مقبولة في هذه الحالة. تُستثنى رسائل المتابعة العادية.",
+  "ticketEvent.preview.targetReferenceMessages":
+    "يُحدِّث كل رسائل المرجع المقبولة في هذه الحالة؛ يعتمد العدد الفعلي على سجل الحالة.",
   "ticketEvent.quote.NONE": "دون اقتباس تلقائي",
-  "ticketEvent.quoteHelp": "للاقتباس الصريح الأولوية، إلا عند اختيار رسالة الحدث الحالي. إذا كانت الرسالة غير متاحة أو غير مصرح بها، يتوقف الإجراء دون استبدالها برسالة أخرى.",
+  "ticketEvent.quoteHelp":
+    "للاقتباس الصريح الأولوية، إلا عند اختيار رسالة الحدث الحالي. إذا كانت الرسالة غير متاحة أو غير مصرح بها، يتوقف الإجراء دون استبدالها برسالة أخرى.",
   "ticketEvent.missingVariable": "عندما يكون المتغير غير متاح",
   "ticketEvent.missing.ERROR": "التوقف مع تسجيل خطأ",
   "ticketEvent.missing.SKIP": "تجاوز هذه الرسالة",
   "ticketEvent.next": "المتابعة إلى",
   "ticketEvent.endHelp": "إنهاء هذا المسار دون إجراء إضافي.",
-  "ticketEvent.closeHelp": "إغلاق التذكرة المرتبطة بالرسالة المقتبسة. تُفحص صلاحية الأمر وملكية الرسالة قبل التخطيط للإجراء.",
+  "ticketEvent.closeHelp":
+    "إغلاق التذكرة المرتبطة بالرسالة المقتبسة. تُفحص صلاحية الأمر وملكية الرسالة قبل التخطيط للإجراء.",
   "ticketEvent.remove": "إزالة الخطوة",
-  "ticketEvent.removeHelp": "لإزالة هذه الخطوة، اختر أولًا خطوة بداية أخرى وأعد ربط جميع المسارات المؤدية إليها.",
+  "ticketEvent.removeHelp":
+    "لإزالة هذه الخطوة، اختر أولًا خطوة بداية أخرى وأعد ربط جميع المسارات المؤدية إليها.",
   "ticketEvent.addStep": "إضافة خطوة",
   "ticketEvent.stepType": "نوع الخطوة",
   "ticketEvent.insertBefore": "الإدراج قبل",
-  "ticketEvent.addHelp": "تُدرج الخطوة الجديدة قبل الخطوة المحددة في المسارات المؤدية إليها. يجب ربط خطوة الإنهاء الجديدة بأحد المسارات ليصبح سير العمل صالحًا.",
+  "ticketEvent.addHelp":
+    "تُدرج الخطوة الجديدة قبل الخطوة المحددة في المسارات المؤدية إليها. يجب ربط خطوة الإنهاء الجديدة بأحد المسارات ليصبح سير العمل صالحًا.",
   "ticketEvent.check": "فحص سير العمل",
   "ticketEvent.valid": "بنية سير العمل صالحة. عاين الشروط ذات الصلة قبل الحفظ.",
-  "ticketEvent.invalid": "راجع النصوص المطلوبة وصلاحيات الأمر وقيم الشروط والمسارات. استخدم المتغيرات المتاحة، واربط كل الخطوات، وتجنب الحلقات وتكرار تنسيق الرد أو الإغلاق في المسار نفسه.",
+  "ticketEvent.invalid":
+    "راجع النصوص المطلوبة وصلاحيات الأمر وقيم الشروط والمسارات. استخدم المتغيرات المتاحة، واربط كل الخطوات، وتجنب الحلقات وتكرار تنسيق الرد أو الإغلاق في المسار نفسه.",
   "ticketEvent.variable.event.kind": "الحدث",
   "ticketEvent.variable.provider.kind": "نوع الاتصال",
   "ticketEvent.variable.group.name": "اسم المجموعة",
@@ -961,7 +1149,8 @@ export const arabicAutomationMessages = {
   "ticketEvent.variable.case.closed_at": "وقت الإغلاق",
   "ticketEvent.variable.message.text": "نص الرسالة الواردة",
   "ticketEvent.variable.message.has_media": "الرسالة الواردة تحتوي على وسائط",
-  "ticketEvent.variable.message.matches_reference": "الرسالة الواردة تطابق قاعدة هذا المرجع",
+  "ticketEvent.variable.message.matches_reference":
+    "الرسالة الواردة تطابق قاعدة هذا المرجع",
   "ticketEvent.variable.sender.kind": "صفة المرسل",
   "ticketEvent.variable.reply.text": "نص الرد",
   "ticketEvent.variable.reply.has_attachments": "الرد يحتوي على مرفقات",
@@ -987,7 +1176,8 @@ export const arabicAutomationMessages = {
   "ticketEvent.value.ticket_closed": "إغلاق التذكرة",
   "ticketEvent.value.quoted_command": "استلام أمر يقتبس رسالة",
   "ticketEvent.preview.title": "معاينة الحدث",
-  "ticketEvent.preview.help": "تستخدم المعاينة مدخلات نموذجية لعرض خطة محلية. لا تُرسل رسائل أو تفاعلات، ولا تعدّل الردود أو تُغلق التذاكر. تظل فحوص صلاحيات التشغيل والاتصال مطلوبة.",
+  "ticketEvent.preview.help":
+    "تستخدم المعاينة مدخلات نموذجية لعرض خطة محلية. لا تُرسل رسائل أو تفاعلات، ولا تعدّل الردود أو تُغلق التذاكر. تظل فحوص صلاحيات التشغيل والاتصال مطلوبة.",
   "ticketEvent.preview.context": "سياق الحدث النموذجي",
   "ticketEvent.preview.provider": "نوع الاتصال",
   "ticketEvent.preview.actor": "مرسل الأمر",
@@ -1004,8 +1194,10 @@ export const arabicAutomationMessages = {
   "ticketEvent.preview.available": "القيمة متاحة",
   "ticketEvent.preview.value": "القيمة النموذجية",
   "ticketEvent.preview.run": "معاينة الخطة",
-  "ticketEvent.preview.blocked": "لا تتوفر خطة لهذه المدخلات. راجع سير العمل والقيم المفقودة وصلاحية الأمر والرسائل المقتبسة وإمكانات الاتصال.",
-  "ticketEvent.preview.summary": "تم التخطيط لـ {count} إجراء عبر {steps} خطوة، وتجاوز {skipped} رسالة.",
+  "ticketEvent.preview.blocked":
+    "لا تتوفر خطة لهذه المدخلات. راجع سير العمل والقيم المفقودة وصلاحية الأمر والرسائل المقتبسة وإمكانات الاتصال.",
+  "ticketEvent.preview.summary":
+    "تم التخطيط لـ {count} إجراء عبر {steps} خطوة، وتجاوز {skipped} رسالة.",
   "ticketEvent.preview.noEffects": "ينتهي هذا الحدث دون إجراء.",
   "ticketEvent.preview.targetExplicit": "يقتبس الرسالة المحددة صراحةً",
   "ticketEvent.preview.targetOriginal": "يقتبس رسالة المرجع الأصلية",
@@ -1016,15 +1208,23 @@ export const arabicAutomationMessages = {
   "ticketEvent.preview.sampleAgent": "موظف نموذجي",
   "ticketEvent.workspace.tab": "سير عمل التذاكر",
   "ticketEvent.workspace.title": "سير عمل أحداث التذاكر",
-  "ticketEvent.workspace.help": "أنشئ نسخة وانشرها، ثم حدد أين تعمل. تحتفظ إعدادات المجموعة بالنسخة المختارة حتى تغيّرها.",
-  "ticketEvent.workspace.loadFailed": "تعذر تحميل إعداد سير العمل. أعد التحميل للمحاولة مجددًا.",
+  "ticketEvent.workspace.help":
+    "أنشئ نسخة وانشرها، ثم حدد أين تعمل. تحتفظ إعدادات المجموعة بالنسخة المختارة حتى تغيّرها.",
+  "ticketEvent.workspace.loadFailed":
+    "تعذر تحميل إعداد سير العمل. أعد التحميل للمحاولة مجددًا.",
   "ticketEvent.workspace.saveFailed": "تعذر حفظ التغيير. لا تزال مسودتك متاحة.",
-  "ticketEvent.workspace.recovered": "استُعيدت آخر مسودة صالحة. راجعها قبل الحفظ.",
-  "ticketEvent.workspace.recoveryUnavailable": "تعذر استخدام نسخة الاستعادة الحالية، وقد احتُفظ بها. أبقِ المحرر مفتوحًا حتى تحفظ تغييراتك.",
-  "ticketEvent.workspace.saved": "حُفظت نسخة مسودة جديدة. راجعها وانشرها قبل إسنادها.",
-  "ticketEvent.workspace.savedReload": "حُفظت المسودة، لكن تعذر تحديث تفاصيلها. أعد تحميل النسخة دون إنشائها مجددًا.",
-  "ticketEvent.workspace.published": "نُشرت النسخة. تحتفظ إسنادات الأحداث الحالية بنسختها المثبتة؛ حدّث الإسناد لاستخدام هذه النسخة.",
-  "ticketEvent.workspace.publishedReload": "نجح النشر، لكن تعذر تحديث عرض النسخة. أعد التحميل قبل إجراء تغيير آخر.",
+  "ticketEvent.workspace.recovered":
+    "استُعيدت آخر مسودة صالحة. راجعها قبل الحفظ.",
+  "ticketEvent.workspace.recoveryUnavailable":
+    "تعذر استخدام نسخة الاستعادة الحالية، وقد احتُفظ بها. أبقِ المحرر مفتوحًا حتى تحفظ تغييراتك.",
+  "ticketEvent.workspace.saved":
+    "حُفظت نسخة مسودة جديدة. راجعها وانشرها قبل إسنادها.",
+  "ticketEvent.workspace.savedReload":
+    "حُفظت المسودة، لكن تعذر تحديث تفاصيلها. أعد تحميل النسخة دون إنشائها مجددًا.",
+  "ticketEvent.workspace.published":
+    "نُشرت النسخة. تحتفظ إسنادات الأحداث الحالية بنسختها المثبتة؛ حدّث الإسناد لاستخدام هذه النسخة.",
+  "ticketEvent.workspace.publishedReload":
+    "نجح النشر، لكن تعذر تحديث عرض النسخة. أعد التحميل قبل إجراء تغيير آخر.",
   "ticketEvent.workspace.bindingSaved": "حُفظ إسناد الحدث.",
   "ticketEvent.workspace.versions": "نسخ سير العمل",
   "ticketEvent.workspace.create": "إنشاء سير عمل للتذاكر",
@@ -1032,19 +1232,23 @@ export const arabicAutomationMessages = {
   "ticketEvent.workspace.state.DRAFT": "مسودة",
   "ticketEvent.workspace.state.ACTIVE": "منشورة",
   "ticketEvent.workspace.state.RETIRED": "نسخة سابقة",
-  "ticketEvent.workspace.empty": "لا توجد مسارات للتذاكر ضمن النسخ المحمّلة. أنشئ مسارًا أو حمّل المزيد من النسخ.",
+  "ticketEvent.workspace.empty":
+    "لا توجد مسارات للتذاكر ضمن النسخ المحمّلة. أنشئ مسارًا أو حمّل المزيد من النسخ.",
   "ticketEvent.workspace.choose": "اختر نسخة سير العمل",
   "ticketEvent.workspace.currentVersion": "النسخة المسندة حاليًا",
   "ticketEvent.workspace.edit": "التعديل كنسخة جديدة",
   "ticketEvent.workspace.publish": "نشر النسخة",
   "ticketEvent.workspace.publishTitle": "نشر هذه النسخة؟",
-  "ticketEvent.workspace.publishHelp": "ينشر هذا الإجراء النسخة التي راجعتها. إسنادات الأحداث مثبتة ولا تنتقل تلقائيًا. اختر النسخة في أدوات الإسناد لاستخدامها.",
+  "ticketEvent.workspace.publishHelp":
+    "ينشر هذا الإجراء النسخة التي راجعتها. إسنادات الأحداث مثبتة ولا تنتقل تلقائيًا. اختر النسخة في أدوات الإسناد لاستخدامها.",
   "ticketEvent.workspace.draft": "تعديل مسودة سير عمل التذاكر",
-  "ticketEvent.workspace.draftHelp": "تُحفظ المسودات الصالحة فقط للاستعادة. تبقى التعديلات غير المكتملة هنا ما دامت علامة التبويب مفتوحة. ينشئ تغيير الحدث سير عمل مستقلًا، وينشئ الحفظ نسخة جديدة.",
+  "ticketEvent.workspace.draftHelp":
+    "تُحفظ المسودات الصالحة فقط للاستعادة. تبقى التعديلات غير المكتملة هنا ما دامت علامة التبويب مفتوحة. ينشئ تغيير الحدث سير عمل مستقلًا، وينشئ الحفظ نسخة جديدة.",
   "ticketEvent.workspace.save": "حفظ نسخة المسودة",
   "ticketEvent.workspace.discardTitle": "تجاهل هذه التغييرات غير المحفوظة؟",
   "ticketEvent.workspace.bindings": "الإعدادات الافتراضية وتخصيص المجموعات",
-  "ticketEvent.workspace.bindingsHelp": "يمكن للمجموعة وراثة إعداد مساحة العمل، أو استخدام نسخة منشورة، أو إيقاف الحدث. احفظ كل حدث على حدة. إذا تغيّرت النسخة، أعد التحميل وراجعها قبل الحفظ مجددًا.",
+  "ticketEvent.workspace.bindingsHelp":
+    "يمكن للمجموعة وراثة إعداد مساحة العمل، أو استخدام نسخة منشورة، أو إيقاف الحدث. احفظ كل حدث على حدة. إذا تغيّرت النسخة، أعد التحميل وراجعها قبل الحفظ مجددًا.",
   "ticketEvent.workspace.scope": "التطبيق على",
   "ticketEvent.workspace.defaults": "الإعداد الافتراضي لمساحة العمل",
   "ticketEvent.workspace.event": "الحدث",
@@ -1055,18 +1259,23 @@ export const arabicAutomationMessages = {
   "ticketEvent.workspace.publishedVersion": "نسخة سير العمل المنشورة",
   "ticketEvent.workspace.effective": "سير العمل الفعلي: {name}",
   "ticketEvent.workspace.effectiveOff": "لا يعمل سير عمل لهذا الحدث.",
-  "ticketEvent.workspace.moreVersions": "توجد نسخ إضافية. استخدم تحميل المزيد في قائمة النسخ إذا لم تظهر النسخة المطلوبة.",
+  "ticketEvent.workspace.moreVersions":
+    "توجد نسخ إضافية. استخدم تحميل المزيد في قائمة النسخ إذا لم تظهر النسخة المطلوبة.",
   "ticketEvent.workspace.saveBinding": "حفظ إسناد الحدث",
   "ticketEvent.workspace.mode.LEGACY": "سلوك المجموعة الحالي",
-  "ticketEvent.workspace.effectiveLegacy": "لم يُسند سير عمل للتذاكر. تستمر إعدادات المجموعة وأوامرها الحالية في العمل.",
+  "ticketEvent.workspace.effectiveLegacy":
+    "لم يُسند سير عمل للتذاكر. تستمر إعدادات المجموعة وأوامرها الحالية في العمل.",
   "nativeRouting.title": "مزامنة توجيه التذاكر",
-  "nativeRouting.description": "تظهر إعدادات التوجيه المحفوظة في WasalX وآخر حالة متحقق منها لتوجيه التذاكر بشكل منفصل.",
+  "nativeRouting.description":
+    "تظهر إعدادات التوجيه المحفوظة في WasalX وآخر حالة متحقق منها لتوجيه التذاكر بشكل منفصل.",
   "nativeRouting.refresh": "تحديث الحالة",
   "nativeRouting.check": "تحقّق من توجيه التذاكر",
   "nativeRouting.retry": "إعادة المزامنة الآمنة",
   "nativeRouting.loading": "جارٍ تحميل حالة المزامنة…",
-  "nativeRouting.unavailable": "حالة المزامنة غير متاحة. حدّث الحالة قبل المتابعة.",
-  "nativeRouting.commandFailed": "تعذّر تأكيد الطلب. تحقّق من الحالة الحالية لتوجيه التذاكر قبل المحاولة مجددًا.",
+  "nativeRouting.unavailable":
+    "حالة المزامنة غير متاحة. حدّث الحالة قبل المتابعة.",
+  "nativeRouting.commandFailed":
+    "تعذّر تأكيد الطلب. تحقّق من الحالة الحالية لتوجيه التذاكر قبل المحاولة مجددًا.",
   "nativeRouting.checked": "آخر تحقّق من توجيه التذاكر: {time}",
   "nativeRouting.state.UNCONFIGURED": "لا توجد إعدادات لتوجيه التذاكر",
   "nativeRouting.state.PENDING": "محفوظ في WasalX · مزامنة توجيه التذاكر معلّقة",
@@ -1074,33 +1283,45 @@ export const arabicAutomationMessages = {
   "nativeRouting.state.SYNCED": "تم التحقّق من الإعدادات الحالية لتوجيه التذاكر",
   "nativeRouting.state.DRIFT": "إعدادات توجيه التذاكر مختلفة",
   "nativeRouting.state.FAILED": "فشلت مزامنة توجيه التذاكر",
-  "nativeRouting.state.OUTCOME_UNKNOWN": "نتيجة مزامنة توجيه التذاكر غير معروفة",
-  "nativeRouting.help.DRIFT": "تغيّر فريق دعم أو وكيل مسند إليه أو قاعدة توجيه مُدارة. تحقّق من إعدادات توجيه التذاكر الحالية وصحّحها؛ لن تستبدل إعادة المحاولة التغييرات اليدوية.",
-  "nativeRouting.help.FAILED": "تظل إعدادات WasalX محفوظة. تظهر إعادة المحاولة فقط عندما تؤكد الخدمة أنها آمنة.",
-  "nativeRouting.help.OUTCOME_UNKNOWN": "ربما طُبق الطلب السابق. تحقّق من توجيه التذاكر لتأكيد النتيجة؛ لا تكرر التغيير.",
+  "nativeRouting.state.OUTCOME_UNKNOWN":
+    "نتيجة مزامنة توجيه التذاكر غير معروفة",
+  "nativeRouting.help.DRIFT":
+    "تغيّر فريق دعم أو وكيل مسند إليه أو قاعدة توجيه مُدارة. تحقّق من إعدادات توجيه التذاكر الحالية وصحّحها؛ لن تستبدل إعادة المحاولة التغييرات اليدوية.",
+  "nativeRouting.help.FAILED":
+    "تظل إعدادات WasalX محفوظة. تظهر إعادة المحاولة فقط عندما تؤكد الخدمة أنها آمنة.",
+  "nativeRouting.help.OUTCOME_UNKNOWN":
+    "ربما طُبق الطلب السابق. تحقّق من توجيه التذاكر لتأكيد النتيجة؛ لا تكرر التغيير.",
   "nativeRouting.defaults.edit": "تعديل الإسناد الافتراضي للصفوف",
   "nativeRouting.defaults.title": "سياسات الإسناد الافتراضي للصفوف",
-  "nativeRouting.defaults.description": "أسند وكيلًا مؤهلًا للتذاكر الجديدة غير المسندة في فريق دعم قائم. لا تنشئ هذه السياسات فرق الدعم أو تعيد تسميتها أو تحذفها، ولا تستبدل مالك التذكرة المختار.",
+  "nativeRouting.defaults.description":
+    "أسند وكيلًا مؤهلًا للتذاكر الجديدة غير المسندة في فريق دعم قائم. لا تنشئ هذه السياسات فرق الدعم أو تعيد تسميتها أو تحذفها، ولا تستبدل مالك التذكرة المختار.",
   "nativeRouting.defaults.count": "السياسات الصريحة: {count}",
-  "nativeRouting.defaults.empty": "لا توجد سياسة إسناد افتراضي. لا يُستنتج وكيل من التوجيه الاحتياطي للعميل أو سير البوت.",
+  "nativeRouting.defaults.empty":
+    "لا توجد سياسة إسناد افتراضي. لا يُستنتج وكيل من التوجيه الاحتياطي للعميل أو سير البوت.",
   "nativeRouting.defaults.policy": "السياسة {number}",
   "nativeRouting.defaults.queue": "فريق الدعم",
   "nativeRouting.defaults.owner": "الوكيل الافتراضي",
   "nativeRouting.defaults.selectQueue": "اختر فريق دعم قائمًا",
   "nativeRouting.defaults.selectOwner": "اختر وكيلًا مؤهلًا",
-  "nativeRouting.defaults.unavailableQueue": "الصف المحفوظ غير متاح — اختر صفًا آخر",
-  "nativeRouting.defaults.unavailableOwner": "الوكيل المحفوظ غير متاح لهذا الصف — اختر وكيلًا آخر",
+  "nativeRouting.defaults.unavailableQueue":
+    "الصف المحفوظ غير متاح — اختر صفًا آخر",
+  "nativeRouting.defaults.unavailableOwner":
+    "الوكيل المحفوظ غير متاح لهذا الصف — اختر وكيلًا آخر",
   "nativeRouting.defaults.enabled": "تطبيق على التذاكر الجديدة غير المسندة",
   "nativeRouting.defaults.disabled": "السياسة غير مفعلة",
   "nativeRouting.defaults.remove": "إزالة السياسة",
   "nativeRouting.defaults.add": "إضافة سياسة",
   "nativeRouting.defaults.save": "حفظ الإسناد الافتراضي للصفوف",
   "nativeRouting.defaults.saving": "جارٍ حفظ الإسناد الافتراضي…",
-  "nativeRouting.defaults.invalid": "اختر صفًا ووكيلًا مؤهلًا لكل سياسة مفعلة، بسياسة واحدة فقط لكل صف.",
-  "nativeRouting.defaults.duplicate": "توجد سياسة لهذا الصف بالفعل. عدّل السياسة الحالية بدلًا من إضافة أخرى.",
-  "nativeRouting.defaults.stale": "تغير التوجيه أثناء التعديل. ألغِ التعديل وحدّث الحالة وراجع السياسات الحالية قبل الحفظ.",
+  "nativeRouting.defaults.invalid":
+    "اختر صفًا ووكيلًا مؤهلًا لكل سياسة مفعلة، بسياسة واحدة فقط لكل صف.",
+  "nativeRouting.defaults.duplicate":
+    "توجد سياسة لهذا الصف بالفعل. عدّل السياسة الحالية بدلًا من إضافة أخرى.",
+  "nativeRouting.defaults.stale":
+    "تغير التوجيه أثناء التعديل. ألغِ التعديل وحدّث الحالة وراجع السياسات الحالية قبل الحفظ.",
   "bot.node.fixedOwner": "وكيل محدد (اختياري)",
   "bot.node.automaticOwner": "استخدام سلوك الإسناد الحالي للصف",
   "bot.node.unavailableOwner": "الوكيل المحفوظ غير متاح لهذا الصف",
-  "bot.node.fixedOwnerHelp": "اختر وكيلًا نشطًا لديه وصول إلى هذا الصف. اتركه دون تحديد للحفاظ على سلوك الإسناد الحالي. تظل التدفقات المنشورة دون تغيير.",
+  "bot.node.fixedOwnerHelp":
+    "اختر وكيلًا نشطًا لديه وصول إلى هذا الصف. اتركه دون تحديد للحفاظ على سلوك الإسناد الحالي. تظل التدفقات المنشورة دون تغيير.",
 } as const satisfies DictionaryFor<typeof englishAutomationMessages>;
