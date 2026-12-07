@@ -48,6 +48,7 @@ jobs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
       portal-http: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.portal-http == 'false') && 'false' || 'true' }}
+      dev-install: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.dev-install == 'false') && 'false' || 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -276,9 +277,13 @@ jobs:
 
   dev-install-dryrun:
     needs: [changes, infra-validate]
-    if: *full-suite
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' &&
+      (needs.changes.result != 'success' || needs.changes.outputs.dev-install != 'false'))) }}
     concurrency:
-      group: ${{ format('non-pr-dev-install-dryrun-{0}', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-8' || format('non-pr-dev-install-dryrun-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1353,9 +1358,9 @@ jobs:
 
           jq -er --arg event "$EVENT" --arg tier3 "$TIER3" '
             ["changes", "workflow-lint", "privacy", "dependency-review"] as $pr
-            | ["checks", "infra-validate"] as $selected
+            | ["checks", "infra-validate", "dev-install-dryrun"] as $selected
             | ["portal-http"] as $prSelected
-            | ["storybook", "dev-install-dryrun", "integration", "portal-browser-build", "portal-integration",
+            | ["storybook", "integration", "portal-browser-build", "portal-integration",
                "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
                "images", "installer-portal", "zammad-compatibility"] as $suites
             | ["clamav-runtime", "codeql", "code-scanning-gate"] as $qualification
@@ -1364,9 +1369,9 @@ jobs:
             | def selection:
                 $needs.changes.outputs as $outputs
                 | if ($outputs.reason // "") == "" then error("Missing PR selection reason.")
-                  elif $outputs.full == "true" and ($outputs.checks != "true" or $outputs.infra != "true" or $outputs["portal-http"] != "true")
-                    then error("Full PR selection must include checks, portal HTTP, and infrastructure.")
-                  elif ([$outputs.full, $outputs.checks, $outputs.infra, $outputs["portal-http"]] | any(. != "true" and . != "false"))
+                  elif $outputs.full == "true" and ($outputs.checks != "true" or $outputs.infra != "true" or $outputs["portal-http"] != "true" or $outputs["dev-install"] != "true")
+                    then error("Full PR selection must include checks, portal HTTP, dev install, and infrastructure.")
+                  elif ([$outputs.full, $outputs.checks, $outputs.infra, $outputs["portal-http"], $outputs["dev-install"]] | any(. != "true" and . != "false"))
                     then error("Missing or invalid PR selection.")
                   else $outputs end;
             (if $event == "pull_request" then
@@ -1374,6 +1379,7 @@ jobs:
                | $pr + (["checks"] | map(select($outputs.checks == "true")))
                      + (["portal-http"] | map(select($outputs["portal-http"] == "true")))
                      + (["infra-validate"] | map(select($outputs.infra == "true")))
+                     + (["dev-install-dryrun"] | map(select($outputs["dev-install"] == "true")))
              elif $event == "merge_group" then
                ["changes", "workflow-lint", "privacy"] + $selected + $suites
              elif $tier3 == "true" and ($event == "schedule" or $event == "workflow_dispatch") then

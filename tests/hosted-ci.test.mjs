@@ -32,10 +32,10 @@ const tier3Events = "github.event_name == 'schedule' || " + fullDispatch;
 const fullSuiteEvents = "(github.event_name == 'merge_group' || " + tier3Events + ")";
 const fullSuiteCondition = "${{ !cancelled() && " + fullSuiteEvents + " }}";
 const requiredPrJobs = ["changes", "workflow-lint", "privacy", "dependency-review"];
-const selectedPrJobs = ["checks", "infra-validate"];
+const selectedPrJobs = ["checks", "infra-validate", "dev-install-dryrun"];
 const prOnlySelectedJobs = ["portal-http"];
 const fullSuiteJobs = [
-  "storybook", "dev-install-dryrun", "integration", "portal-browser-build", "portal-integration",
+  "storybook", "integration", "portal-browser-build", "portal-integration",
   "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
   "images", "installer-portal", "zammad-compatibility",
 ];
@@ -61,6 +61,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "ci.yml:workflow-lint": [["app-3"], "workflow-lint"],
     "ci.yml:portal-http": [["app-6"]],
     "ci.yml:infra-validate": [["app-8"], "infra-validate"],
+    "ci.yml:dev-install-dryrun": [["app-8"], "dev-install-dryrun"],
     "ci.yml:dependency-review": [["control"]],
     "ci.yml:ci-gate": [["control"], "ci-gate"],
     "typescript-comparison.yml:typescript-comparison": [["typescript-comparison"]],
@@ -75,7 +76,6 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "ci.yml:platform-operator-e2e": "platform-operator-e2e",
     "ci.yml:storybook": "storybook",
     "ci.yml:keycloak-identity": "keycloak-identity",
-    "ci.yml:dev-install-dryrun": "dev-install-dryrun",
     "zammad-compatibility.yml:compatibility": "zammad-compatibility",
     "zammad-compatibility.yml:source-checks": "zammad-source-checks",
     "zammad-compatibility.yml:database-upgrade": "zammad-upgrade",
@@ -2125,7 +2125,16 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.match(devCompose.run, /WASALX_TEST_COMPOSE=%s\\nWASALX_DEV_COMPOSE_BINARY=%s/u);
   assert.equal(portal.steps.find(step => step.name === devCompose.name)?.run, devCompose.run);
   assert.deepEqual(dryrun.needs, ["changes", "infra-validate"]);
-  assert.equal(dryrun.if, fullSuiteCondition);
+  assert.equal(
+    jobs.changes.outputs["dev-install"],
+    "${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.dev-install == 'false') && 'false' || 'true' }}",
+  );
+  assert.equal(
+    dryrun.if,
+    "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch +
+      " || github.event_name == 'merge_group' || (github.event_name == 'pull_request' &&" +
+      " (needs.changes.result != 'success' || needs.changes.outputs.dev-install != 'false'))) }}",
+  );
   const portalInstall = portal.steps.find(step => step.id === "pnpm");
   assert.equal(portalInstall?.uses, "./.github/actions/ci-pnpm");
   assert.equal(portalInstall.if, undefined);
@@ -3304,7 +3313,8 @@ ${lint.run}`, {});
     result: required.includes(id) ? "success" : "skipped",
   }]));
   const selection = {
-    full: "false", checks: "true", "portal-http": "true", infra: "true", reason: "verified diff and dependency graph",
+    full: "false", checks: "true", "portal-http": "true", infra: "true", "dev-install": "true",
+    reason: "verified diff and dependency graph",
   };
   const prRequired = [...requiredPrJobs, ...selectedPrJobs, ...prOnlySelectedJobs];
   const pr = expectations(prRequired);
@@ -3323,10 +3333,10 @@ ${lint.run}`, {});
   verify("pull_request", pr, 0);
   verify("pull_request", { ...pr, changes: { ...pr.changes, outputs: { ...selection, full: "true" } } }, 0);
   const optional = expectations(requiredPrJobs);
-  optional.changes.outputs = { ...selection, checks: "false", "portal-http": "false", infra: "false" };
+  optional.changes.outputs = { ...selection, checks: "false", "portal-http": "false", infra: "false", "dev-install": "false" };
   verify("pull_request", optional, 0);
   assert.match(await readFile(summary, "utf8"), /Tier 1 checks passed \(PR selection: verified diff and dependency graph\)/u);
-  for (const [id, key] of [["checks", "checks"], ["portal-http", "portal-http"], ["infra-validate", "infra"]]) {
+  for (const [id, key] of [["checks", "checks"], ["portal-http", "portal-http"], ["infra-validate", "infra"], ["dev-install-dryrun", "dev-install"]]) {
     verify("pull_request", {
       ...optional,
       changes: { ...optional.changes, outputs: { ...optional.changes.outputs, [key]: "true" } },
@@ -3339,8 +3349,10 @@ ${lint.run}`, {});
   for (const outputs of [
     {}, { ...selection, reason: "" }, { ...selection, checks: "" }, { ...selection, "portal-http": "" },
     { ...selection, "portal-http": "unknown" }, { ...selection, infra: "unknown" },
+    { ...selection, "dev-install": "" }, { ...selection, "dev-install": "unknown" },
     { ...selection, full: "" }, { ...optional.changes.outputs, full: "true" },
     { ...selection, full: "true", "portal-http": "false" },
+    { ...selection, full: "true", "dev-install": "false" },
   ]) {
     verify("pull_request", { ...optional, changes: { ...optional.changes, outputs } }, 5, "selection");
   }

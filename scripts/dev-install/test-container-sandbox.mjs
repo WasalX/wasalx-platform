@@ -421,9 +421,24 @@ test("nightly cleanup records the last failed health probe with redacted output"
 case "$1" in
   ps)
     case " $* " in
-      *" --filter health=starting --filter health=unhealthy "*) echo fake-container-id ;;
+      *" --filter label=com.docker.compose.project=wasalx-nightly --filter health=starting --filter health=unhealthy "*)
+        if [ -n "\${PRIMARY_HEALTH_FIXTURE:-}" ]; then echo primary-container-id; fi ;;
+      *" --filter label=com.docker.compose.project=wasalx-dev-nightly-held --filter health=starting --filter health=unhealthy "*)
+        if [ -n "\${HELD_HEALTH_FIXTURE:-}" ]; then echo held-container-id; fi ;;
+      *" --filter health="*) exit 2 ;;
     esac ;;
-  inspect) printf '%s\\n' "$HEALTH_FIXTURE" ;;
+  inspect)
+    shift
+    seen=0
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --type|--format) shift 2 ;;
+        primary-container-id) printf '%s\\n' "$PRIMARY_HEALTH_FIXTURE"; seen=1; shift ;;
+        held-container-id) printf '%s\\n' "$HELD_HEALTH_FIXTURE"; seen=1; shift ;;
+        *) exit 2 ;;
+      esac
+    done
+    [ "$seen" -eq 1 ] || exit 2 ;;
   compose) ;;
   container) exit 1 ;;
   *) exit 2 ;;
@@ -438,7 +453,8 @@ esac
       { ExitCode: 1, Output: output },
     ],
   });
-  const fixture = [
+  const serialize = (rows) => rows.map((row) => JSON.stringify(row)).join("\n");
+  const primaryFixture = serialize([
     [
       "zammad-scheduler",
       health("unhealthy", "Zammad scheduler process not found\n"),
@@ -446,41 +462,63 @@ esac
     ["portal", health("starting", "private probe output")],
     ["minio", { Status: "starting", Log: [] }],
     ["redis", health("healthy", "OK")],
-  ]
-    .map((row) => JSON.stringify(row))
-    .join("\n");
-  execFileSync("bash", ["scripts/release/installer-nightly.sh", "cleanup"], {
-    env: {
-      ...process.env,
-      PATH: `${temp}:${process.env.PATH}`,
-      GITHUB_ACTIONS: "true",
-      RUNNER_ENVIRONMENT: "github-hosted",
-      RUNNER_TEMP: temp,
-      HEALTH_FIXTURE: fixture,
+  ]);
+  const expectedPrimary = [
+    {
+      service: "zammad-scheduler",
+      health: "unhealthy",
+      lastProbe: { exit: 1, output: "Zammad scheduler process not found" },
     },
-    timeout: 5_000,
-  });
-  const report = readFileSync(
-    join(work, "diagnostics", "health.jsonl"),
-    "utf8",
-  );
-  assert.deepEqual(
-    report
+    {
+      service: "portal",
+      health: "starting",
+      lastProbe: { exit: 1, output: "[redacted]" },
+    },
+    { service: "minio", health: "starting", lastProbe: null },
+  ];
+  const runCleanup = (fixtures) => {
+    execFileSync("bash", ["scripts/release/installer-nightly.sh", "cleanup"], {
+      env: {
+        ...process.env,
+        PATH: `${temp}:${process.env.PATH}`,
+        GITHUB_ACTIONS: "true",
+        RUNNER_ENVIRONMENT: "github-hosted",
+        RUNNER_TEMP: temp,
+        ...fixtures,
+      },
+      timeout: 5_000,
+    });
+    assert.equal(readFileSync(join(work, "health.stderr"), "utf8"), "");
+    return readFileSync(join(work, "diagnostics", "health.jsonl"), "utf8")
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line)),
+      .map((line) => JSON.parse(line));
+  };
+
+  assert.deepEqual(
+    runCleanup({
+      PRIMARY_HEALTH_FIXTURE: primaryFixture,
+      HELD_HEALTH_FIXTURE: "",
+    }),
+    expectedPrimary,
+  );
+
+  const heldFixture = serialize([
+    ["control-api", health("unhealthy", "private held probe output")],
+    ["postgres", health("healthy", "OK")],
+  ]);
+  assert.deepEqual(
+    runCleanup({
+      PRIMARY_HEALTH_FIXTURE: primaryFixture,
+      HELD_HEALTH_FIXTURE: heldFixture,
+    }),
     [
+      ...expectedPrimary,
       {
-        service: "zammad-scheduler",
+        service: "control-api",
         health: "unhealthy",
-        lastProbe: { exit: 1, output: "Zammad scheduler process not found" },
-      },
-      {
-        service: "portal",
-        health: "starting",
         lastProbe: { exit: 1, output: "[redacted]" },
       },
-      { service: "minio", health: "starting", lastProbe: null },
     ],
   );
 });

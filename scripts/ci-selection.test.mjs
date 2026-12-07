@@ -365,6 +365,26 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
       (lanes) => assert.deepEqual(lanes, ["integration", "dev-install"]),
     ],
     [
+      "scripts/release/installer-nightly.sh",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
+      "scripts/dev-install/test-container-sandbox.mjs",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
+      "scripts/dev-install/test_pull_agent.py",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
+      "scripts/dev-install/pull-verify.mjs",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
+      "scripts/dev-install/startup-preflight.test.mjs",
+      (lanes) => assert.deepEqual(lanes, ["dev-install"]),
+    ],
+    [
       "app/platform/PlatformConsole.tsx",
       (lanes) => {
         application(lanes);
