@@ -2586,6 +2586,66 @@ test("test lint rejects fixed sleeps and accepts controlled clocks and failure d
   }
 });
 
+test("test lint rejects glob strings in Playwright URL assertions", async t => {
+  const { ESLint } = await import("eslint");
+  const eslint = new ESLint({ cwd: repository });
+  const filePath = "tests/playwright-url-fixture.ts";
+  const preamble = 'import { test } from "@playwright/test";\n';
+  for (const [expression, rejects] of [
+    ['test.expect(page).toHaveURL("**/app")', true],
+    ['test.expect(page).not["toHaveURL"]("/app/*")', true],
+    ['test.expect(page).toHaveURL(`**/app`)', true],
+    ['test.expect(page).toHaveURL(`${page.url()}/app/*`)', true],
+    ['test.expect(page).toHaveURL(`**/${page.url()}`)', true],
+    ['test.expect(page).toHaveURL(page.url() + "/app/*")', true],
+    ['test.expect(page).toHaveURL(page.url() + `/app/*`)', true],
+    ['test.expect(page).toHaveURL("/app")', false],
+    ['test.expect(page).toHaveURL(/.*app$/u)', false],
+    ['test.expect(page).toHaveURL(`${page.url()}/app`)', false],
+    ['test.expect(page).toHaveURL(page.url() + "/app")', false],
+    ['page.waitForURL("**/app")', false],
+  ]) {
+    await t.test(expression, async () => {
+      const source = preamble + `test("navigation", async ({ page }) => { await ${expression}; });`;
+      const [{ messages }] = await eslint.lintText(source, { filePath });
+      assert.deepEqual(messages.map(({ ruleId, severity }) => [ruleId, severity]),
+        rejects ? [["no-restricted-syntax", 2]] : [], expression);
+      if (rejects) assert.match(messages[0].message, /waitForURL/u, expression);
+    });
+  }
+});
+
+test("test lint rejects HTML injection APIs in Playwright page evaluation", async t => {
+  const { ESLint } = await import("eslint");
+  const eslint = new ESLint({ cwd: repository });
+  const filePath = "tests/playwright-dom-fixture.ts";
+  const preamble = 'import { test } from "@playwright/test";\n';
+  for (const [expression, rejects] of [
+    ['page.evaluate(() => { document.body.innerHTML = "<div>Test</div>"; })', true],
+    ['page.evaluate(function () { document.body["outerHTML"] = "<body>Test</body>"; })', true],
+    ['mobilePage["evaluate"](() => document.body.insertAdjacentHTML("beforeend", "<div>Test</div>"))', true],
+    ['({ page }).page.evaluate(() => { document.body.innerHTML = "<div>Test</div>"; })', true],
+    ['({ mobilePage: page }).mobilePage.evaluate(() => document.body.insertAdjacentHTML("beforeend", "<div>Test</div>"))', true],
+    ['({ page })["page"].evaluate(() => { document.body["outerHTML"] = "<body>Test</body>"; })', true],
+    ['page.evaluateHandle(() => { document.body.innerHTML = "<div>Test</div>"; })', true],
+    ['({ mobilePage: page })["mobilePage"]["evaluateHandle"](() => document.body.insertAdjacentHTML("beforeend", "<div>Test</div>"))', true],
+    ['page.evaluate(() => document.body.appendChild(document.createElement("div")))', false],
+    ['page.evaluateHandle(() => document.body.appendChild(document.createElement("div")))', false],
+    ['page.evaluate(() => document.body.textContent)', false],
+    ['page.locator("body").evaluate(element => element.outerHTML)', false],
+    ['({ body: page.locator("body") }).body.evaluate(element => element.innerHTML)', false],
+  ]) {
+    await t.test(expression, async () => {
+      const pageBinding = expression.startsWith("mobilePage") ? "page: mobilePage" : "page";
+      const source = preamble + `test("DOM fixture", async ({ ${pageBinding} }) => { await ${expression}; });`;
+      const [{ messages }] = await eslint.lintText(source, { filePath });
+      assert.deepEqual(messages.map(({ ruleId, severity }) => [ruleId, severity]),
+        rejects ? [["no-restricted-syntax", 2]] : [], expression);
+      if (rejects) assert.match(messages[0].message, /appendChild/u, expression);
+    });
+  }
+});
+
 test("a thrown readiness probe fails without being retried", { timeout: 2_000 }, async () => {
   const failure = new Error("service exited early");
   let probes = 0;
@@ -5054,6 +5114,12 @@ test("agent instructions resolve their links, anchors, scripts and size limit", 
     [clean.replace(codeWins, ""), /code wins/u],
     [clean + "x".repeat(8_500), /8,500 bytes/u],
   ]) await assert.rejects(checkAgentInstructions(bad, scripts), expected);
+});
+
+test("agent instructions use the shared PR body template", async () => {
+  const source = await read("AGENTS.md");
+  assert.match(source, /\[PR template\]\(\.github\/pull_request_template\.md\)/u);
+  assert.doesNotMatch(source, /`(?:Closes #n|Refs #n|No issue:|What:|Why:|Test:|Changelog:)/u);
 });
 
 function checkApplicationE2eCommand(script) {

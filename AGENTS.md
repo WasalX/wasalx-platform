@@ -3,7 +3,7 @@
 ## Project facts
 
 - Repos: [WasalX/wasalx-platform](https://github.com/WasalX/wasalx-platform) (trunk `main`) and [WasalX/wasalx-zammad-addon](https://github.com/WasalX/wasalx-zammad-addon). The private [project board](https://github.com/orgs/WasalX/projects/1) holds the Project brief.
-- Environments: `dev` is in service, `stg` is not in service, and `prod` is not in service yet ([use and data rules](DELIVERY.md#environments)). Release plan: the [repo milestones](https://github.com/WasalX/wasalx-platform/milestones).
+- `dev` is in service. `stg` and `prod` are not in service yet. Stable releases require owner approval. [Environment rules](DELIVERY.md#environments) · [Release rules](DELIVERY.md#releases) · [Release milestones](https://github.com/WasalX/wasalx-platform/milestones)
 - Lead threads: WasalX Master, WasalX Delivery, WasalX QA and WasalX Design. UI project: yes.
 - Links: [DELIVERY.md](DELIVERY.md), [DESIGN.md](DESIGN.md) and [SECURITY.md](SECURITY.md). The project follows the private portfolio engineering standard and delivery-orchestration skill.
 - Only the owner decides money (any paid service), access only the owner can grant, production deployments, destructive operations on real data, making private things public, and closing the project. Leads decide the rest within their scopes.
@@ -39,19 +39,19 @@ See the [development commands](docs/development.md) for setup, checks, builds, a
 3. Keep personal names, private hosts and paths, credentials, secrets, and real customer or staff data out of public Git history. Use synthetic fixtures and config. Run the private pre-push check and the [privacy workflow](.github/workflows/privacy.yml).
 4. Preserve applied migrations. Add migrations and use expand/contract for destructive changes. CI guards applied migrations.
 5. Require one review for critical changes, none for any other change. The independent reviewer checks the full diff at the exact head and returns every finding at once. Fix every finding and its whole class, and test each fix before pushing again. The same reviewer posts a new verdict on re-check, `NO_GO` if any listed finding remains open. `ci-gate` enforces the verdict.
-6. Never skip, retry or weaken tests to get green. Use a controlled clock and no sleeps. Show the regression failing before the fix and passing after, then verify on `main`. Check Playwright `retries: 0`, quarantine expiry and the CI guard.
+6. Never skip, retry or weaken tests to get green. Use a controlled clock and no sleeps. Show the regression failing before the fix and passing after, then verify on `main`. Keep [`test-quarantine.json`](scripts/test-quarantine.json) empty and check Playwright `retries: 0` and the CI guard.
 
 ## Coding rules
 
 - If these instructions disagree with code or configuration, the code wins and this file is fixed in the same PR.
 - One reviewable PR per change. Write a specific, imperative title of at most 70 characters without status tags or dates. Complete the [PR template](.github/pull_request_template.md). Keep unrelated changes, secrets, generated artifacts and test evidence out of source commits. Search for something to reuse before adding a module, table, configuration key, workflow or dependency, and say what you searched.
-- Read environment, host and tenant values from configuration. Store business configuration as schema-validated rows, versioned, changed through optimistic concurrency and immutable after activation; reject invalid rows and name the rejected row.
-- Fail closed at tenant, identity, authorization, secret and external-action boundaries. Deny by default on the server and test each role. Validate inputs against their schemas at every trust boundary. Preserve idempotency, durable leases and redacted audit evidence.
-- Instants are stored and compared in UTC and shown in the user's time zone. Jobs, webhooks and message handlers are idempotent; outbound calls have timeouts and bounded retries with backoff.
-- Runtime warnings carry a request or trace ID and identify people and records by ID only.
-- UI work uses Impeccable, checks RTL, and verifies affected operator journeys in a real browser.
+- Use configured environment, host and tenant values. Version business config rows, validate them against schemas, name rejected rows, use optimistic concurrency and keep activated rows immutable.
+- Fail closed at tenant, identity, authorization, secret and external-action boundaries. Deny by default on the server and test each role. Validate trust-boundary inputs against schemas. Keep durable leases and redacted audit evidence.
+- Store and compare instants in UTC. Display time in the user's zone. Make jobs, webhooks and handlers idempotent. Set outbound timeouts and bound retries with backoff.
+- Include a request or trace ID in runtime warnings. Identify people and records by ID only.
+- UI work loads Impeccable and applicable UI/frontend skills, checks RTL, and verifies affected operator journeys in a real browser ([verification guide](docs/verification.md)).
 - Trace affected journeys across UI, API, database, workers and integrations, and say whether evidence is simulated, live-provider or deployed. Docs change in the same PR.
-- In Playwright, string `toHaveURL` matches exactly. For patterns, use a regex or `page.waitForURL(glob)`. Run admin writes to tenant tables in a transaction after `SELECT set_config('app.tenant_id', $1, true)`. Inside `page.evaluate`, use `appendChild`.
+- Run admin writes to tenant tables in a transaction after `SELECT set_config('app.tenant_id', $1, true)`.
 
 ## Critical paths
 
