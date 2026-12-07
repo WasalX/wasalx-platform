@@ -3650,8 +3650,23 @@ test("every main push runs the Tier 2 build, HTTP integration, and typecheck", a
     "node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs",
   ]);
   assert.deepEqual(typecheck.steps.filter(step => step.run).map(step => step.run), [
-    "pnpm run zammad:package", "pnpm run typecheck",
+    "pnpm run zammad:package", "pnpm exec tsc --noEmit",
   ]);
+  const pnpm = typecheck.steps.find(step => step.uses === "./.github/actions/ci-pnpm" && !step.with);
+  const serviceBuild = typecheck.steps.find(step => step.uses === "./.github/actions/ci-pnpm" && step.with?.task === "build");
+  const saveBuild = typecheck.steps.find(step => step.uses === "./.github/actions/ci-pnpm" && step.with?.task === "save-build");
+  const dependencyKey = "${{ steps.pnpm.outputs.dependency-key }}";
+  assert.equal(pnpm?.id, "pnpm");
+  assert.deepEqual(serviceBuild?.with, {
+    task: "build", "dependency-key": dependencyKey, "force-build": "true",
+  });
+  assert.deepEqual(saveBuild?.with, { task: "save-build", "dependency-key": dependencyKey });
+  const zammadStep = typecheck.steps.findIndex(step => step.run === "pnpm run zammad:package");
+  const tscStep = typecheck.steps.findIndex(step => step.run === "pnpm exec tsc --noEmit");
+  assert(typecheck.steps.indexOf(pnpm) < zammadStep);
+  assert(zammadStep < typecheck.steps.indexOf(serviceBuild));
+  assert(typecheck.steps.indexOf(serviceBuild) < tscStep);
+  assert(tscStep < typecheck.steps.indexOf(saveBuild));
   const privacy = parse(await read(".github/workflows/privacy.yml"));
   assert.deepEqual(privacy.on.push, { "branches-ignore": ["gh-readonly-queue/**"] });
 });
@@ -3922,15 +3937,20 @@ node() { echo "$NODE_VERSION"; }
     });
   }
 
-  const mainOnly = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
+  const maintenanceMain = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
+  const buildSaveMain = "(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
+  const buildSaveScope = `inputs.task == 'save-build' && ${buildSaveMain} && github.repository == 'WasalX/wasalx-platform'`;
   const saveSteps = action.runs.steps.filter(step => step.uses?.startsWith("actions/cache/save@"));
   assert.equal(saveSteps.length, 3);
   assert.equal(saveSteps.find(step => step.with.key === modules.with.key)?.with.path, modules.with.path);
   for (const step of saveSteps) {
-    assert(step.if.startsWith(step.with.key === "${{ steps.build-key.outputs.key }}"
-      ? "inputs.task == 'save-build' && " : "inputs.task == 'install' && inputs.seed-dependencies == 'true' && "));
-    assert(step.if.includes(mainOnly));
-    assert(step.if.includes("github.repository == 'WasalX/wasalx-platform'"));
+    if (step.with.key === "${{ steps.build-key.outputs.key }}") {
+      assert.equal(step.if, `${buildSaveScope} && steps.existing-build.outputs.cache-hit != 'true'`);
+    } else {
+      assert(step.if.startsWith("inputs.task == 'install' && inputs.seed-dependencies == 'true' && "));
+      assert(step.if.includes(maintenanceMain));
+      assert(step.if.includes("github.repository == 'WasalX/wasalx-platform'"));
+    }
   }
 
   const build = jobs.checks.steps.find(step => step.with?.task === "build");
@@ -3945,6 +3965,17 @@ node() { echo "$NODE_VERSION"; }
   assert(restore.if.includes("github.event_name == 'pull_request'"));
   assert.equal(restore.with.key, "${{ steps.build-key.outputs.key }}");
   assert.equal(restore.with["restore-keys"], "${{ github.event_name == 'pull_request' && steps.build-key.outputs.prefix || '' }}");
+  const existingBuild = action.runs.steps.find(step => step.id === "existing-build");
+  const saveBuild = saveSteps.find(step => step.with.key === "${{ steps.build-key.outputs.key }}");
+  assert.match(existingBuild?.uses ?? "", /^actions\/cache\/restore@/u);
+  assert.equal(existingBuild.if, buildSaveScope);
+  assert.equal(existingBuild.with.path, restore.with.path);
+  assert.equal(existingBuild.with.key, "${{ steps.build-key.outputs.key }}");
+  assert.equal(existingBuild.with["lookup-only"], true);
+  assert(!Object.hasOwn(existingBuild.with, "restore-keys"), "Exact build lookup must not match prefix keys");
+  assert.equal(saveBuild?.with.path, restore.with.path);
+  assert(action.runs.steps.findIndex(step => step.id === "build-key") < action.runs.steps.indexOf(existingBuild));
+  assert(action.runs.steps.indexOf(existingBuild) < action.runs.steps.indexOf(saveBuild));
   assert.equal(action.runs.steps.find(step => step.id === "build-key").env.BUILD_CONFIG,
     "${{ hashFiles('tsconfig.json', 'services/*/tsconfig*.json', 'packages/*/tsconfig*.json', 'scripts/build-services.mjs', '.gitattributes') }}");
   assert.equal(action.runs.steps.find(step => step.name === "Report service build cache hit").if,

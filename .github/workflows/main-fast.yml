@@ -35,6 +35,7 @@ jobs:
           package-manager-cache: false
       - &pnpm
         name: Set up pnpm dependencies
+        id: pnpm
         uses: ./.github/actions/ci-pnpm
       - name: Build portal
         run: pnpm run build
@@ -52,5 +53,16 @@ jobs:
         env:
           GIT_TERMINAL_PROMPT: "0"
         run: pnpm run zammad:package
-      - name: Build services and typecheck
-        run: pnpm run typecheck
+      - name: Build services
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+          force-build: "true"
+      - name: Typecheck
+        run: pnpm exec tsc --noEmit
+      - name: Save service build cache
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: save-build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
