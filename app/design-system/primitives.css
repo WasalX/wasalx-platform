@@ -232,7 +232,7 @@
 .wx-data-panel td {
   border-bottom: 1px solid var(--wx-color-border);
   padding: var(--wx-space-3) var(--wx-space-4);
-  text-align: left;
+  text-align: start;
 }
 
 .wx-data-panel th {

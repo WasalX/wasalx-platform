@@ -103,7 +103,7 @@ test("every sidebar nav item belongs to one section and empty sections are omitt
   );
   assert.match(
     app,
-    /visibleNavigationSections[\s\S]*?\.filter\(\(section\) => section\.items\.length > 0\)/u,
+    /function groupVisibleNavigation[\s\S]*?\.filter\(\(section\) => section\.items\.length > 0\)/u,
     "empty sections are omitted instead of rendering bare headings",
   );
 
@@ -206,7 +206,7 @@ test("sidebar group CSS uses design tokens, logical properties, zero Arabic lett
   );
   assert.match(
     globals,
-    /@media\(max-width:760px\)\{[^\n]*\.sidebar nav\{grid-column:1\/-1;grid-row:3;display:flex;flex-direction:column;gap:var\(--wx-space-3\);[^\n]*\.sidebar-group\+\.sidebar-group\{margin-block-start:0\}\.sidebar-group-items\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:var\(--wx-space-1\)\}\.sidebar nav :is\(button,a\)\{width:100%;min-height:44px\}/u,
+    /@media\(max-width:760px\)\{[^\n]*\.sidebar nav\{grid-column:1\/-1;grid-row:3;display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:var\(--wx-space-3\);[^\n]*\.sidebar-group\{grid-column:1\/-1\}\.sidebar-group\+\.sidebar-group\{margin-block-start:0\}\.sidebar-group-items\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:var\(--wx-space-1\)\}\.sidebar nav :is\(button,a\)\{width:100%;min-height:44px\}/u,
     "mobile drawer stacks sections vertically with a 2-column item grid and 44 px targets",
   );
   assert.match(

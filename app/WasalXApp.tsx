@@ -162,6 +162,16 @@ const NAV_SECTIONS: readonly {
   },
 ];
 
+function groupVisibleNavigation(items: readonly NavItem[]) {
+  const byId = new Map<NavId, NavItem>(items.map((item) => [item[0], item]));
+  return NAV_SECTIONS.map((section) => ({
+    ...section,
+    items: section.items
+      .map((id) => byId.get(id))
+      .filter((item): item is NavItem => item !== undefined),
+  })).filter((section) => section.items.length > 0);
+}
+
 const SESSION_EXPIRED_EVENT = "wasalx:session-expired";
 const SIDEBAR_PIN_KEY = "wasalx.sidebar.pinned";
 const LOCALE_FOCUS_KEY = "wasalx.locale.restore-focus";
@@ -434,15 +444,7 @@ function TenantWasalXApp({
     (id !== "cases" || canReadCases) &&
     (id !== "inbox" || !isPrivateDemo && can(role, "ticket:read"))
   );
-  const visibleNavigationById = new Map<NavId, NavItem>(
-    visibleNavigation.map((item) => [item[0], item]),
-  );
-  const visibleNavigationSections = NAV_SECTIONS.map((section) => ({
-    ...section,
-    items: section.items
-      .map((id) => visibleNavigationById.get(id))
-      .filter((item): item is NavItem => item !== undefined),
-  })).filter((section) => section.items.length > 0);
+  const visibleNavigationSections = groupVisibleNavigation(visibleNavigation);
   const [liveData, setLiveData] = useState(initialData);
   const [dashboardFreshness, setDashboardFreshness] = useState<"confirmed" | "stale">("confirmed");
   const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView : "overview");
@@ -1012,7 +1014,7 @@ function TenantWasalXApp({
       },
     }));
   }, []);
-  const showToast = useCallback((notice: ToastNotice) => {
+  const showToast = (notice: ToastNotice) => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     setToast(notice);
     if (notice.tone === "success") {
@@ -1021,7 +1023,7 @@ function TenantWasalXApp({
         toastTimer.current = null;
       }, 3500);
     }
-  }, []);
+  };
   useEffect(() => () => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
   }, []);
