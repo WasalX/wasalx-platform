@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { arabicCaseMessages } from "../lib/i18n/messages/ar/cases.ts";
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
+import { englishCaseMessages } from "../lib/i18n/messages/en/cases.ts";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 import { createTranslator } from "../lib/i18n/translate.ts";
 import { can, tenantRoles } from "../lib/tenant-permissions.ts";
@@ -362,4 +364,134 @@ test("Overview and Inbox i18n plural and Arabic parity (#1311)", async () => {
       `Arabic product copy must use WasalX brand consistently (${key})`,
     );
   }
+});
+
+test("Inbox and GroupInbox guard deep-link loading before unavailable (#1347)", async () => {
+  const [inbox, groupInbox] = await Promise.all([
+    read("app/Inbox.tsx"),
+    read("app/GroupInbox.tsx"),
+  ]);
+
+  assert.match(
+    inbox,
+    /const conversationLoading = opening \|\| \(loading && Boolean\(selectedNumber\)\) \|\| Boolean\(active && selectedId && !detail && settledDetailId !== selectedId\);/u,
+  );
+  assert.match(
+    inbox,
+    /<div className=\{styles\.conversation\} aria-busy=\{conversationLoading\}>/u,
+  );
+  assert.match(
+    inbox,
+    /\{conversationLoading \? <p className=\{styles\.empty\}>\{t\("inbox\.loading"\)\}<\/p> : detail \? <>/u,
+  );
+  assert.match(
+    inbox,
+    /if \(!selectedId\) \{ setSettledDetailId\(null\); setOpening\(false\); return; \}/u,
+  );
+  assert.match(
+    inbox,
+    /setSettledDetailId\(selectedId\); setOpening\(false\);/u,
+  );
+
+  assert.match(
+    groupInbox,
+    /const \[loading, setLoading\] = useState\(\(\) => Boolean\(selectedGroup\)\)/u,
+  );
+  assert.match(
+    groupInbox,
+    /const groupLoading = loading \|\| Boolean\(active && selectedGroup && !group && settledGroupId !== selectedGroup && !denied\);/u,
+  );
+  assert.match(
+    groupInbox,
+    /<div className="wx-group-conversation" aria-busy=\{groupLoading\}>/u,
+  );
+  assert.match(
+    groupInbox,
+    /\{groupLoading \? <p>\{t\("groups\.loading"\)\}<\/p> : !group \? <p>\{t\(selectedGroup \? "groups\.unavailable" : "groups\.choose"\)\}<\/p> : <>/u,
+  );
+});
+
+test("Inbox and GroupInbox isolate mixed-script card text with inline bdi (#1347)", async () => {
+  const [inbox, groupInbox] = await Promise.all([
+    read("app/Inbox.tsx"),
+    read("app/GroupInbox.tsx"),
+  ]);
+
+  assert.match(
+    inbox,
+    /<strong><bdi dir="auto">\{row\.title\}<\/bdi><\/strong>/u,
+  );
+  assert.match(
+    inbox,
+    /<small><bdi dir="auto">\{row\.team\}<\/bdi> · <bdi dir="auto">\{row\.owner \|\| t\("inbox\.unassigned"\)\}<\/bdi><\/small>/u,
+  );
+  assert.match(
+    inbox,
+    /<h2 ref=\{heading\} tabIndex=\{-1\}><bdi dir="auto">\{detail\.title\}<\/bdi><\/h2>/u,
+  );
+  assert.doesNotMatch(
+    inbox,
+    /<(?:strong|small|h2)\b[^>]*\bdir="auto"/u,
+    "Inbox block titles and metadata inherit document direction and wrap dynamic text in bdi",
+  );
+
+  assert.match(groupInbox, /<b><bdi dir="auto">\{item\.name\}<\/bdi><\/b>/u);
+  assert.match(
+    groupInbox,
+    /<h2 ref=\{heading\} tabIndex=\{-1\}><bdi dir="auto">\{group\.name\}<\/bdi><\/h2>/u,
+  );
+  assert.doesNotMatch(
+    groupInbox,
+    /<(?:b|h2)\b[^>]*\bdir="auto"/u,
+    "GroupInbox card and header titles inherit document direction and wrap dynamic text in bdi",
+  );
+});
+
+test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)", async () => {
+  const [deliveries, app] = await Promise.all([
+    read("app/Deliveries.tsx"),
+    read("app/WasalXApp.tsx"),
+  ]);
+  const arTenant = createTranslator(arabicTenantMessages);
+  const arCases = createTranslator(arabicCaseMessages);
+  const enCases = createTranslator(englishCaseMessages);
+
+  assert.equal(
+    arTenant("tenant.notifications.deliveryReview", { reference: "#32003" }),
+    "يحتاج التسليم \u2068#32003\u2069 إلى الانتباه",
+  );
+  assert.equal(
+    arTenant("tenant.deliveries.table.openCase", { reference: "#32003" }),
+    "فتح الحالة \u2068#32003\u2069",
+  );
+  assert.equal(
+    arCases("groups.ticketSaved", { number: "32003" }),
+    "تم حفظ التذكرة \u2066#32003\u2069.",
+  );
+  assert.match(
+    app,
+    /typeof delivery\.ticket_number === "string" && delivery\.ticket_number/u,
+  );
+
+  assert.equal(
+    arTenant("tenant.notifications.needReview.one", { count: "١" }),
+    "يحتاج عنصر واحد إلى المراجعة",
+  );
+  assert.doesNotMatch(
+    arabicTenantMessages["tenant.notifications.needReview.one"],
+    /عناصر/u,
+  );
+  assert.equal(arTenant("tenant.deliveries.detail.receipts.one"), "تأكيد");
+  assert.notEqual(
+    arabicTenantMessages["tenant.deliveries.detail.receipts.one"],
+    arabicTenantMessages["tenant.deliveries.detail.receipts"],
+  );
+
+  assert.match(
+    deliveries,
+    /<dt>\{t\("tenant\.deliveries\.detail\.channel"\)\}<\/dt><dd>\{t\("inbox\.channel\.whatsapp"\)\}<\/dd>/u,
+  );
+  assert.doesNotMatch(deliveries, /<dd>WhatsApp<\/dd>/u);
+  assert.equal(enCases("inbox.channel.whatsapp"), "WhatsApp");
+  assert.equal(arCases("inbox.channel.whatsapp"), "واتساب");
 });

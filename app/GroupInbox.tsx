@@ -174,7 +174,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [recovery, setRecovery] = useState<Recovery[]>([]), [recoveryReady, setRecoveryReady] = useState(false);
   const [recoveryStates, setRecoveryStates] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [denied, setDenied] = useState(false);
+  const [loading, setLoading] = useState(() => Boolean(selectedGroup)), [settledGroupId, setSettledGroupId] = useState<string | null>(null), [busy, setBusy] = useState(false), [denied, setDenied] = useState(false);
   const [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
   const [following, setFollowing] = useState(true), [incoming, setIncoming] = useState(0), [contextMode, setContextMode] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]), [participantQuery, setParticipantQuery] = useState("");
@@ -396,14 +396,14 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     const sequenceFence = messageSequence;
     const timer = window.setTimeout(() => {
       setGroup(null); setMessages([]); setAction(null); setParticipants([]); setParticipantOpen(false); setIncoming(0); setFollowing(true); followingRef.current = true; setContextMode(false); setContextTarget(null); unreadSnapshot.current.clear(); lastRead.current = "";
-      if (!groupId) return;
+      if (!groupId) { setSettledGroupId(null); setLoading(false); return; }
       setLoading(true);
       void Promise.all([request("GROUP_SHOW", { group_id: groupId }, controller.signal), loadMessages(controller.signal, undefined, current.current.context ?? undefined)]).then(([value]) => {
         if (!controller.signal.aborted && relevant(groupId, boundary, generation, groupGeneration)) {
           setGroup(value); setDenied(false);
         }
       }).catch(failure => { if (!controller.signal.aborted && !isAbortError(failure)) setError(operatorFailureMessage(failure, t("groups.failed"))); })
-        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+        .finally(() => { if (!controller.signal.aborted) { setSettledGroupId(groupId); setLoading(false); } });
     }, 0);
     return () => { window.clearTimeout(resetRecording); window.clearTimeout(timer); controller.abort(); sequenceFence.current++; };
   }, [active, selectedGroup, selectedMessage, request, loadMessages, scope, t]);
@@ -619,6 +619,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   const button = "wx-button wx-button-secondary";
   const activeRecovery = recovery.filter(item => item.group_id === selectedGroup);
   const inlineListError = Boolean(error && !activeRecovery.length && !groups.length && !selectedGroup);
+  const groupLoading = loading || Boolean(active && selectedGroup && !group && settledGroupId !== selectedGroup && !denied);
   const reloadGroups = () => void run(async () => {
     const groupId = selectedGroup, boundary = scope, generation = authorization.current;
     const groupGeneration = groupId ? groupEpoch.current.get(groupId) ?? 0 : 0;
@@ -649,15 +650,15 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
         {inlineListError ? <div className="wx-group-feedback wx-group-inline-feedback" role="alert"><p>{error}</p><button type="button" className={button} disabled={busy} onClick={reloadGroups}>{t("groups.reload")}</button></div> :
           !groups.length ? <p>{t(isOwner ? "groups.emptyOwner" : "groups.empty")}</p> : <ul>{groups.map(item => <li key={item.id}><button type="button" className="wx-group-choice"
           aria-current={selectedGroup === item.id ? "true" : undefined} onClick={() => selectGroup(item.id)}>
-          <b dir="auto">{item.name}</b><span>{t(`groups.scope.${item.access_scope}`)}</span>
+          <b><bdi dir="auto">{item.name}</bdi></b><span>{t(`groups.scope.${item.access_scope}`)}</span>
           {item.unread_count ? <span>{t("groups.unread", { count: formatNumber(item.unread_count, locale) })}</span> : null}
         </button></li>)}</ul>}
         {groupCursor ? <button type="button" className={button} disabled={busy} onClick={() => void run(() => loadGroups(groupCursor))}>{t("groups.moreGroups")}</button> : null}
       </aside>
-      <div className="wx-group-conversation" aria-busy={loading}>
+      <div className="wx-group-conversation" aria-busy={groupLoading}>
         <button type="button" className={`${button} wx-group-back`} onClick={() => { selectGroup(null); requestAnimationFrame(() => chooser.current?.focus()); }}>{t("groups.back")}</button>
-        {loading ? <p>{t("groups.loading")}</p> : !group ? <p>{t(selectedGroup ? "groups.unavailable" : "groups.choose")}</p> : <>
-          <header className="wx-group-header"><h2 ref={heading} tabIndex={-1} dir="auto">{group.name}</h2><span>{t("groups.whatsapp")}</span></header>
+        {groupLoading ? <p>{t("groups.loading")}</p> : !group ? <p>{t(selectedGroup ? "groups.unavailable" : "groups.choose")}</p> : <>
+          <header className="wx-group-header"><h2 ref={heading} tabIndex={-1}><bdi dir="auto">{group.name}</bdi></h2><span>{t("groups.whatsapp")}</span></header>
           <ScrollRegion ref={timeline} className="wx-group-history" aria-label={t("groups.history")} onScroll={() => {
             const region = timeline.current; if (!region) return;
             const near = region.scrollHeight - region.scrollTop - region.clientHeight < 64;
