@@ -94,38 +94,15 @@ export async function captureTenantDesign(
           }),
         ).toHaveValue("Northstar Logistics");
         await expect(
-          page.getByText(messages["mailboxes.empty"], { exact: true }),
-        ).toBeVisible();
-        const mailbox = page.locator(
-          'section[aria-labelledby="mailboxes-heading"]',
-        );
-        await expect(
-          page
-            .locator("#main-content .content > .settings-grid + .settings-grid")
-            .filter({ has: mailbox }),
-          "the mailbox grid follows the settings grid as an adjacent sibling",
-        ).toHaveCount(1);
-        const [profile, card, note, prefix, slug] = await Promise.all(
+          page.locator('section[aria-labelledby="mailboxes-heading"]'),
+          "Customer email lives in its own Settings tab, not detached below General",
+        ).toHaveCount(0);
+        const [prefix, slug] = await Promise.all(
           [
-            ready.settings,
-            mailbox,
-            mailbox.getByText(messages["mailboxes.empty"], { exact: true }),
             ready.settings.locator(".input-prefix > span"),
             ready.settings.locator("#workspace-slug"),
           ].map(async (target) => (await readyBoundingBox(target))!),
         );
-        expect(Math.abs(card.x - profile.x)).toBeLessThanOrEqual(1);
-        expect(
-          Math.abs(card.x + card.width - profile.x - profile.width),
-        ).toBeLessThanOrEqual(1);
-        // The profile panel and the mailbox card sit one --wx-space-4 apart.
-        expect(
-          Math.abs(card.y - profile.y - profile.height - 16),
-        ).toBeLessThanOrEqual(1);
-        expect(note.x - card.x).toBeGreaterThanOrEqual(12);
-        expect(
-          card.x + card.width - note.x - note.width,
-        ).toBeGreaterThanOrEqual(12);
         expect(prefix.x + prefix.width).toBeLessThanOrEqual(slug.x + 1);
         await expect(page.locator(".profile b")).toHaveCSS("direction", "ltr");
         // The version badge is a copyable mono value in one script: a Latin "v" and Latin digits.
@@ -402,24 +379,40 @@ export async function captureTenantDesign(
             exact: true,
           }),
         ).toBeVisible();
-        const [panel, card] = await Promise.all(
-          [
-            privacy,
-            page.locator('section[aria-labelledby="mailboxes-heading"]'),
-          ].map(async (target) => (await readyBoundingBox(target))!),
-        );
-        expect(Math.abs(card.x - panel.x)).toBeLessThanOrEqual(1);
-        expect(
-          Math.abs(card.x + card.width - panel.x - panel.width),
-        ).toBeLessThanOrEqual(1);
-        expect(
-          Math.abs(card.y - panel.y - panel.height - 16),
-        ).toBeLessThanOrEqual(1);
+        await expect(
+          page.locator('section[aria-labelledby="mailboxes-heading"]'),
+        ).toHaveCount(0);
+        const panel = (await readyBoundingBox(privacy))!;
         // Every Settings section fills the same column, so General is as wide as Privacy & retention.
         expect(Math.abs(general.x - panel.x)).toBeLessThanOrEqual(1);
         expect(Math.abs(general.width - panel.width)).toBeLessThanOrEqual(1);
         await capture("tenant-settings-privacy");
-        // The selected tab persists in session storage; the next theme starts on General.
+        await tab("tenant.settings.sections.mailboxes").click();
+        const mailboxPanel = page.getByRole("tabpanel", {
+          name: messages["tenant.settings.sections.mailboxes"],
+          exact: true,
+        });
+        const mailbox = mailboxPanel.locator(
+          'section[aria-labelledby="mailboxes-heading"]',
+        );
+        await expect(
+          mailbox.getByText(messages["mailboxes.empty"], { exact: true }),
+        ).toBeVisible();
+        const [card, note] = await Promise.all(
+          [
+            mailbox,
+            mailbox.getByText(messages["mailboxes.empty"], { exact: true }),
+          ].map(async (target) => (await readyBoundingBox(target))!),
+        );
+        expect(Math.abs(card.x - general.x)).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(card.x + card.width - general.x - general.width),
+        ).toBeLessThanOrEqual(1);
+        expect(note.x - card.x).toBeGreaterThanOrEqual(12);
+        expect(
+          card.x + card.width - note.x - note.width,
+        ).toBeGreaterThanOrEqual(12);
+        // The selected tab persists in URL/session storage; the next theme starts on General.
         await tab("tenant.settings.sections.general").click();
         await expect(ready.settings).toBeVisible();
       }

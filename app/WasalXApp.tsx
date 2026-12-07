@@ -72,6 +72,7 @@ type NavigationTarget = {
   message?: string;
   workspace?: "review" | "groups";
   review?: string;
+  tab?: string;
 };
 type ToastNotice = {
   message: string;
@@ -209,12 +210,13 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
   if (currentView !== nextView) {
     for (const key of ["tab", "filter", "q"]) url.searchParams.delete(key);
   } else {
-    if (nextView !== "automation") url.searchParams.delete("tab");
-    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases") {
+    if (nextView !== "automation" && nextView !== "settings") url.searchParams.delete("tab");
+    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit") {
       url.searchParams.delete("filter");
     }
-    if (nextView !== "groups" && nextView !== "cases") url.searchParams.delete("q");
+    if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit") url.searchParams.delete("q");
   }
+  if (nextView === "settings" && target.tab) url.searchParams.set("tab", target.tab);
   if (nextView === "connections" && target.connection) url.searchParams.set("connection", target.connection);
   if (nextView === "deliveries" && target.delivery) url.searchParams.set("delivery", target.delivery);
   if (nextView === "deliveries" && target.workspace === "review") url.searchParams.set("workspace", "review");
@@ -903,15 +905,17 @@ function TenantWasalXApp({
       message: target.group ? safeNavigationTarget(target.message ?? null, "message") ?? undefined : undefined,
       workspace: target.workspace === "groups" ? "groups" : canReadReview&&target.workspace==="review"?"review":undefined,
       review: canReadReview?safeNavigationTarget(target.review??null,"review")??undefined:undefined,
+      tab: nextView === "settings" && typeof target.tab === "string" && /^[a-zA-Z0-9-]+$/u.test(target.tab) ? target.tab : undefined,
     };
     if(normalizedTarget.review){normalizedTarget.workspace="review";normalizedTarget.delivery=undefined}
-    if (viewChanged && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
+    if ((viewChanged || normalizedTarget.tab !== undefined) && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
     setView(nextView);
     setMobileNavigationOpen(false);
     if (viewChanged) setQuery("");
     applyNavigationTarget(nextView, normalizedTarget);
     if (typeof window !== "undefined") {
       window.history[replace ? "replaceState" : "pushState"]({ wasalxView: nextView }, "", navigationUrl(window.location.href, nextView, normalizedTarget));
+      if (!viewChanged && normalizedTarget.tab !== undefined) window.dispatchEvent(new Event("wasalx:settings-tab"));
       if (viewChanged || mobileNavigationOpen) focusPageHeading();
     }
   };
@@ -1559,7 +1563,6 @@ function TenantWasalXApp({
               </WorkspaceView>
             )}
             {view === "settings" && canReadSettings && (
-              <>
               <WorkspaceView view={view}>
               <Settings key={inboxScope} recoveryScope={inboxRecoveryScope}
                 editable={canWriteSettings}
@@ -1567,12 +1570,11 @@ function TenantWasalXApp({
                 isPrivateDemo={isPrivateDemo}
                 isFixturePreview={runtime === "FIXTURE"}
                 mutationHeaders={mutationHeaders}
+                mailboxAdministration={canWriteSettings ? <Suspense fallback={<SectionLoading />}>
+                  <MailboxAdministration key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} />
+                </Suspense> : null}
               />
               </WorkspaceView>
-              {canWriteSettings ? <div className="settings-grid"><div className="settings-mailbox"><Suspense fallback={<SectionLoading />}>
-                <MailboxAdministration key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} />
-              </Suspense></div></div> : null}
-              </>
             )}
           </section>
         </main>
