@@ -7,10 +7,7 @@ import type {
 } from "./rule-test-contract";
 
 type PresetMatcherType =
-  | "exact_length"
-  | "prefix_length"
-  | "starts_with"
-  | "contains";
+  "exact_length" | "prefix_length" | "starts_with" | "contains";
 
 type PresetRule = {
   id: string;
@@ -47,11 +44,7 @@ export class FixtureRuleTestError extends Error {
   readonly status: number;
   readonly code: string;
 
-  constructor(
-    message: string,
-    status = 400,
-    code = "INVALID_RULE_TEST",
-  ) {
+  constructor(message: string, status = 400, code = "INVALID_RULE_TEST") {
     super(message);
     this.name = "FixtureRuleTestError";
     this.status = status;
@@ -70,7 +63,11 @@ export function testFixtureRules(input: RuleTestRequest): RuleTestResult {
   const truncatedRules = new Set<string>();
 
   for (const rule of rules
-    .filter((candidate) => candidate.enabled && (candidate.teamSenderPolicy !== "exclude" || sender === "customer"))
+    .filter(
+      (candidate) =>
+        candidate.enabled &&
+        (candidate.teamSenderPolicy !== "exclude" || sender === "customer"),
+    )
     .sort((left, right) => left.priority - right.priority)) {
     const located = evaluatePreset(normalized, rule);
     if (located.length >= MAX_MATCHES_PER_RULE) truncatedRules.add(rule.id);
@@ -90,10 +87,11 @@ export function testFixtureRules(input: RuleTestRequest): RuleTestResult {
     }
     if (occurrences.length >= MAX_TOTAL_OCCURRENCES) break;
   }
-  occurrences.sort((left, right) =>
-    left.start - right.start ||
-    left.end - right.end ||
-    left.ruleId.localeCompare(right.ruleId),
+  occurrences.sort(
+    (left, right) =>
+      left.start - right.start ||
+      left.end - right.end ||
+      left.ruleId.localeCompare(right.ruleId),
   );
   const collisionPairs = findCollisionPairs(occurrences);
   return {
@@ -102,7 +100,13 @@ export function testFixtureRules(input: RuleTestRequest): RuleTestResult {
     spanSource: "normalized",
     matches: uniqueMatches(occurrences),
     highlights: buildHighlights(occurrences, collisionPairs),
-    warnings: buildWarnings(normalized, rules, occurrences, collisionPairs, truncatedRules),
+    warnings: buildWarnings(
+      normalized,
+      rules,
+      occurrences,
+      collisionPairs,
+      truncatedRules,
+    ),
     occurrenceCount: occurrences.length,
     truncated: truncatedRules.size > 0,
   };
@@ -117,13 +121,16 @@ export function normalizeFixtureRuleMessage(input: string): string {
   return Array.from(normalized)
     .filter((character) => {
       const code = character.codePointAt(0) ?? 0;
-      return code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127);
+      return (
+        code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)
+      );
     })
     .join("");
 }
 
 function validateRequest(input: RuleTestRequest) {
-  if (!isPlainObject(input)) throw new FixtureRuleTestError("Request body must be a JSON object");
+  if (!isPlainObject(input))
+    throw new FixtureRuleTestError("Request body must be a JSON object");
   if (typeof input.message !== "string" || input.message.trim().length === 0) {
     throw new FixtureRuleTestError("A non-empty sample message is required");
   }
@@ -131,25 +138,40 @@ function validateRequest(input: RuleTestRequest) {
     input.message.length > MAX_SAMPLE_CHARACTERS ||
     new TextEncoder().encode(input.message).byteLength > MAX_SAMPLE_BYTES
   ) {
-    throw new FixtureRuleTestError("Sample message exceeds the 10000-character limit", 413, "SAMPLE_TOO_LARGE");
+    throw new FixtureRuleTestError(
+      "Sample message exceeds the 10000-character limit",
+      413,
+      "SAMPLE_TOO_LARGE",
+    );
   }
   if (!Array.isArray(input.rules) || input.rules.length === 0) {
     throw new FixtureRuleTestError("At least one rule is required");
   }
   if (input.rules.length > MAX_RULES) {
-    throw new FixtureRuleTestError(`At most ${MAX_RULES} rules can be tested at once`);
+    throw new FixtureRuleTestError(
+      `At most ${MAX_RULES} rules can be tested at once`,
+    );
   }
   const identifiers = new Set<string>();
   const sender = input.sender === undefined ? "unknown" : input.sender;
   if (sender !== "team" && sender !== "customer" && sender !== "unknown") {
-    throw new FixtureRuleTestError("Sample sender must be team, customer or unknown");
+    throw new FixtureRuleTestError(
+      "Sample sender must be team, customer or unknown",
+    );
   }
-  const rules = input.rules.map((candidate, index) => validateRule(candidate, index, identifiers));
+  const rules = input.rules.map((candidate, index) =>
+    validateRule(candidate, index, identifiers),
+  );
   return { message: input.message, rules, sender };
 }
 
-function validateRule(candidate: unknown, index: number, identifiers: Set<string>): PresetRule {
-  if (!isPlainObject(candidate)) throw new FixtureRuleTestError(`Rule ${index + 1} must be an object`);
+function validateRule(
+  candidate: unknown,
+  index: number,
+  identifiers: Set<string>,
+): PresetRule {
+  if (!isPlainObject(candidate))
+    throw new FixtureRuleTestError(`Rule ${index + 1} must be an object`);
   if (candidate.matcherType === "advanced") {
     throw new FixtureRuleTestError(
       "Advanced expression testing requires the managed service; the preview workspace supports deterministic presets only.",
@@ -157,49 +179,105 @@ function validateRule(candidate: unknown, index: number, identifiers: Set<string
       "ADVANCED_RULE_REQUIRES_CONTROL_PLANE",
     );
   }
-  if (typeof candidate.matcherType !== "string" || !PRESET_TYPES.has(candidate.matcherType as PresetMatcherType)) {
-    throw new FixtureRuleTestError(`Rule ${index + 1} has an unsupported matcher type`);
+  if (
+    typeof candidate.matcherType !== "string" ||
+    !PRESET_TYPES.has(candidate.matcherType as PresetMatcherType)
+  ) {
+    throw new FixtureRuleTestError(
+      `Rule ${index + 1} has an unsupported matcher type`,
+    );
   }
   const id = optionalText(candidate.id, 160) ?? `test-rule-${index + 1}`;
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/u.test(id)) {
-    throw new FixtureRuleTestError(`Rule ${index + 1} has an invalid identifier`);
+    throw new FixtureRuleTestError(
+      `Rule ${index + 1} has an invalid identifier`,
+    );
   }
-  if (identifiers.has(id)) throw new FixtureRuleTestError("Rule identifiers must be unique");
+  if (identifiers.has(id))
+    throw new FixtureRuleTestError("Rule identifiers must be unique");
   identifiers.add(id);
   const name = optionalText(candidate.name, 160) ?? `Rule ${index + 1}`;
-  const pattern = optionalText(candidate.pattern, MAX_PATTERN_LENGTH, true) ?? "";
-  if (candidate.matcherOptions !== undefined && !isPlainObject(candidate.matcherOptions)) {
-    throw new FixtureRuleTestError(`Rule ${index + 1} matcher options must be an object`);
+  const pattern =
+    optionalText(candidate.pattern, MAX_PATTERN_LENGTH, true) ?? "";
+  if (
+    candidate.matcherOptions !== undefined &&
+    !isPlainObject(candidate.matcherOptions)
+  ) {
+    throw new FixtureRuleTestError(
+      `Rule ${index + 1} matcher options must be an object`,
+    );
   }
-  const options = isPlainObject(candidate.matcherOptions) ? candidate.matcherOptions : {};
-  const teamSenderPolicy = candidate.teamSenderPolicy === undefined ? options.teamSenderPolicy : candidate.teamSenderPolicy;
-  if (teamSenderPolicy !== undefined && teamSenderPolicy !== "include" && teamSenderPolicy !== "exclude") {
-    throw new FixtureRuleTestError("Team sender policy must be include or exclude");
+  const options = isPlainObject(candidate.matcherOptions)
+    ? candidate.matcherOptions
+    : {};
+  const teamSenderPolicy =
+    candidate.teamSenderPolicy === undefined
+      ? options.teamSenderPolicy
+      : candidate.teamSenderPolicy;
+  if (
+    teamSenderPolicy !== undefined &&
+    teamSenderPolicy !== "include" &&
+    teamSenderPolicy !== "exclude"
+  ) {
+    throw new FixtureRuleTestError(
+      "Team sender policy must be include or exclude",
+    );
   }
-  if (candidate.teamSenderPolicy !== undefined && options.teamSenderPolicy !== undefined && candidate.teamSenderPolicy !== options.teamSenderPolicy) {
+  if (
+    candidate.teamSenderPolicy !== undefined &&
+    options.teamSenderPolicy !== undefined &&
+    candidate.teamSenderPolicy !== options.teamSenderPolicy
+  ) {
     throw new FixtureRuleTestError("Conflicting team sender policies");
   }
   const priority = candidate.priority ?? index + 1;
-  if (!Number.isSafeInteger(priority) || Number(priority) < 1 || Number(priority) > 10_000) {
-    throw new FixtureRuleTestError(`Rule ${index + 1} priority must be an integer between 1 and 10000`);
+  if (
+    !Number.isSafeInteger(priority) ||
+    Number(priority) < 1 ||
+    Number(priority) > 10_000
+  ) {
+    throw new FixtureRuleTestError(
+      `Rule ${index + 1} priority must be an integer between 1 and 10000`,
+    );
   }
-  if (candidate.enabled !== undefined && typeof candidate.enabled !== "boolean") {
-    throw new FixtureRuleTestError(`Rule ${index + 1} enabled must be a boolean`);
+  if (
+    candidate.enabled !== undefined &&
+    typeof candidate.enabled !== "boolean"
+  ) {
+    throw new FixtureRuleTestError(
+      `Rule ${index + 1} enabled must be a boolean`,
+    );
   }
 
   let prefix: string | null = null;
   let digitLength: number | null = null;
-  if (candidate.matcherType === "exact_length" || candidate.matcherType === "prefix_length") {
+  if (
+    candidate.matcherType === "exact_length" ||
+    candidate.matcherType === "prefix_length"
+  ) {
     const value = candidate.digitLength ?? options.digitLength;
-    if (!Number.isSafeInteger(value) || Number(value) < 1 || Number(value) > 64) {
-      throw new FixtureRuleTestError(`Rule ${index + 1} digit length must be between 1 and 64`);
+    if (
+      !Number.isSafeInteger(value) ||
+      Number(value) < 1 ||
+      Number(value) > 64
+    ) {
+      throw new FixtureRuleTestError(
+        `Rule ${index + 1} digit length must be between 1 and 64`,
+      );
     }
     digitLength = Number(value);
   }
   if (candidate.matcherType === "prefix_length") {
-    prefix = requiredText(candidate.prefix ?? options.prefix, MAX_PREFIX_LENGTH, `Rule ${index + 1} prefix`);
+    prefix = requiredText(
+      candidate.prefix ?? options.prefix,
+      MAX_PREFIX_LENGTH,
+      `Rule ${index + 1} prefix`,
+    );
   }
-  if (candidate.matcherType === "starts_with" || candidate.matcherType === "contains") {
+  if (
+    candidate.matcherType === "starts_with" ||
+    candidate.matcherType === "contains"
+  ) {
     requiredText(pattern, MAX_PATTERN_LENGTH, `Rule ${index + 1} pattern`);
   }
   return {
@@ -230,24 +308,35 @@ function evaluatePreset(input: string, rule: PresetRule) {
 
 function exactLengthMatches(input: string, length: number): LocatedMatch[] {
   const matches: LocatedMatch[] = [];
-  for (let index = 0; index < input.length && matches.length < MAX_MATCHES_PER_RULE; ) {
+  for (
+    let index = 0;
+    index < input.length && matches.length < MAX_MATCHES_PER_RULE;
+  ) {
     if (!isAsciiDigit(input[index])) {
       index += 1;
       continue;
     }
     const start = index;
     while (isAsciiDigit(input[index])) index += 1;
-    if (index - start === length) matches.push({ value: input.slice(start, index), start, end: index });
+    if (index - start === length)
+      matches.push({ value: input.slice(start, index), start, end: index });
   }
   return matches;
 }
 
-function prefixLengthMatches(input: string, prefix: string, length: number): LocatedMatch[] {
+function prefixLengthMatches(
+  input: string,
+  prefix: string,
+  length: number,
+): LocatedMatch[] {
   const matches: LocatedMatch[] = [];
   const upperInput = input.toUpperCase();
   const upperPrefix = prefix.toUpperCase();
   let cursor = 0;
-  while (cursor <= input.length - prefix.length - length && matches.length < MAX_MATCHES_PER_RULE) {
+  while (
+    cursor <= input.length - prefix.length - length &&
+    matches.length < MAX_MATCHES_PER_RULE
+  ) {
     const start = upperInput.indexOf(upperPrefix, cursor);
     if (start < 0) break;
     const digitsStart = start + prefix.length;
@@ -271,12 +360,19 @@ function startsWithMatches(input: string, literal: string): LocatedMatch[] {
   const upperInput = input.toUpperCase();
   const upperLiteral = literal.toUpperCase();
   let cursor = 0;
-  while (cursor <= input.length - literal.length && matches.length < MAX_MATCHES_PER_RULE) {
+  while (
+    cursor <= input.length - literal.length &&
+    matches.length < MAX_MATCHES_PER_RULE
+  ) {
     const start = upperInput.indexOf(upperLiteral, cursor);
     if (start < 0) break;
     let end = start + literal.length;
     if (!isAsciiWord(input[start - 1])) {
-      while (end < input.length && (isAsciiWord(input[end]) || input[end] === "-")) end += 1;
+      while (
+        end < input.length &&
+        (isAsciiWord(input[end]) || input[end] === "-")
+      )
+        end += 1;
       matches.push({ value: input.slice(start, end), start, end });
     }
     cursor = start + Math.max(1, literal.length);
@@ -289,7 +385,10 @@ function containsMatches(input: string, literal: string): LocatedMatch[] {
   const upperInput = input.toUpperCase();
   const upperLiteral = literal.toUpperCase();
   let cursor = 0;
-  while (cursor <= input.length - literal.length && matches.length < MAX_MATCHES_PER_RULE) {
+  while (
+    cursor <= input.length - literal.length &&
+    matches.length < MAX_MATCHES_PER_RULE
+  ) {
     const start = upperInput.indexOf(upperLiteral, cursor);
     if (start < 0) break;
     const end = start + literal.length;
@@ -313,20 +412,32 @@ function findCollisionPairs(occurrences: Occurrence[]) {
   const pairs = new Set<string>();
   for (let leftIndex = 0; leftIndex < occurrences.length; leftIndex += 1) {
     const left = occurrences[leftIndex]!;
-    for (let rightIndex = leftIndex + 1; rightIndex < occurrences.length; rightIndex += 1) {
+    for (
+      let rightIndex = leftIndex + 1;
+      rightIndex < occurrences.length;
+      rightIndex += 1
+    ) {
       const right = occurrences[rightIndex]!;
-      if (right.start >= left.end && right.normalizedValue !== left.normalizedValue) break;
+      if (
+        right.start >= left.end &&
+        right.normalizedValue !== left.normalizedValue
+      )
+        break;
       if (left.ruleId === right.ruleId) continue;
       if (
         (left.start < right.end && right.start < left.end) ||
         left.normalizedValue === right.normalizedValue
-      ) pairs.add([left.ruleId, right.ruleId].sort().join(":"));
+      )
+        pairs.add([left.ruleId, right.ruleId].sort().join(":"));
     }
   }
   return pairs;
 }
 
-function buildHighlights(occurrences: Occurrence[], collisionPairs: Set<string>): RuleTestHighlight[] {
+function buildHighlights(
+  occurrences: Occurrence[],
+  collisionPairs: Set<string>,
+): RuleTestHighlight[] {
   const grouped = new Map<string, Omit<RuleTestHighlight, "collision">>();
   for (const occurrence of occurrences) {
     const key = `${occurrence.start}:${occurrence.end}:${occurrence.normalizedValue}`;
@@ -338,8 +449,10 @@ function buildHighlights(occurrences: Occurrence[], collisionPairs: Set<string>)
       ruleIds: [],
       ruleNames: [],
     };
-    if (!current.ruleIds.includes(occurrence.ruleId)) current.ruleIds.push(occurrence.ruleId);
-    if (!current.ruleNames.includes(occurrence.ruleName)) current.ruleNames.push(occurrence.ruleName);
+    if (!current.ruleIds.includes(occurrence.ruleId))
+      current.ruleIds.push(occurrence.ruleId);
+    if (!current.ruleNames.includes(occurrence.ruleName))
+      current.ruleNames.push(occurrence.ruleName);
     grouped.set(key, current);
   }
   return [...grouped.values()].map((highlight) => ({
@@ -368,12 +481,18 @@ function buildWarnings(
     });
   }
   for (const rule of rules.filter((candidate) => candidate.enabled)) {
-    const matches = occurrences.filter((occurrence) => occurrence.ruleId === rule.id);
-    const covered = matches.reduce((total, occurrence) => total + occurrence.end - occurrence.start, 0);
+    const matches = occurrences.filter(
+      (occurrence) => occurrence.ruleId === rule.id,
+    );
+    const covered = matches.reduce(
+      (total, occurrence) => total + occurrence.end - occurrence.start,
+      0,
+    );
     const shortLiteral =
       (rule.matcherType === "contains" || rule.matcherType === "starts_with") &&
       rule.pattern.length < 3;
-    const shortDigits = rule.matcherType === "exact_length" && (rule.digitLength ?? 0) < 4;
+    const shortDigits =
+      rule.matcherType === "exact_length" && (rule.digitLength ?? 0) < 4;
     if (
       shortLiteral ||
       shortDigits ||
@@ -390,7 +509,8 @@ function buildWarnings(
   if (truncatedRules.size > 0) {
     warnings.push({
       code: "MATCH_LIMIT_REACHED",
-      message: "The bounded tester reached its match limit; narrow the rule before activation.",
+      message:
+        "The bounded tester reached its match limit; narrow the rule before activation.",
       ruleIds: [...truncatedRules],
     });
   }
@@ -398,16 +518,28 @@ function buildWarnings(
 }
 
 function requiredText(value: unknown, maximum: number, label: string) {
-  if (typeof value !== "string" || value.trim().length === 0 || value.trim().length > maximum) {
-    throw new FixtureRuleTestError(`${label} must contain between 1 and ${maximum} characters`);
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0 ||
+    value.trim().length > maximum
+  ) {
+    throw new FixtureRuleTestError(
+      `${label} must contain between 1 and ${maximum} characters`,
+    );
   }
   return value.trim();
 }
 
 function optionalText(value: unknown, maximum: number, allowEmpty = false) {
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string" || value.length > maximum || (!allowEmpty && value.trim().length === 0)) {
-    throw new FixtureRuleTestError(`Text fields must not exceed ${maximum} characters`);
+  if (
+    typeof value !== "string" ||
+    value.length > maximum ||
+    (!allowEmpty && value.trim().length === 0)
+  ) {
+    throw new FixtureRuleTestError(
+      `Text fields must not exceed ${maximum} characters`,
+    );
   }
   return value.trim();
 }
@@ -428,6 +560,11 @@ function isAsciiWord(character: string | undefined) {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    (Object.getPrototypeOf(value) === Object.prototype ||
+      Object.getPrototypeOf(value) === null)
+  );
 }

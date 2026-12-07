@@ -4,7 +4,8 @@ export type DateValue = Date | number | string;
 
 function dateValue(value: DateValue) {
   const result = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(result.getTime())) throw new RangeError("Invalid date value");
+  if (Number.isNaN(result.getTime()))
+    throw new RangeError("Invalid date value");
   return result;
 }
 
@@ -22,11 +23,17 @@ export function formatDateTime(
   options?: Intl.DateTimeFormatOptions,
 ) {
   const date = dateValue(value);
-  const selectedOptions = options ?? { dateStyle: "medium", timeStyle: "short" };
+  const selectedOptions = options ?? {
+    dateStyle: "medium",
+    timeStyle: "short",
+  };
   const timeZone = selectedOptions.timeZone ?? displayTimeZone;
   // Render nothing rather than a time in a zone that is not the user's.
   if (timeZone === null) return "";
-  return new Intl.DateTimeFormat(languageTag(locale), { ...selectedOptions, timeZone }).format(date);
+  return new Intl.DateTimeFormat(languageTag(locale), {
+    ...selectedOptions,
+    timeZone,
+  }).format(date);
 }
 
 export function formatNumber(
@@ -37,7 +44,11 @@ export function formatNumber(
   return new Intl.NumberFormat(languageTag(locale), options).format(value);
 }
 
-export function formatCurrency(value: number, currency: string, locale: Locale) {
+export function formatCurrency(
+  value: number,
+  currency: string,
+  locale: Locale,
+) {
   return formatNumber(value, locale, {
     style: "currency",
     currency,
@@ -57,13 +68,13 @@ export function formatRelativeTime(
   locale: Locale,
   relativeTo: DateValue,
 ) {
-  const seconds = (dateValue(value).getTime() - dateValue(relativeTo).getTime()) / 1_000;
+  const seconds =
+    (dateValue(value).getTime() - dateValue(relativeTo).getTime()) / 1_000;
   const absolute = Math.abs(seconds);
   if (absolute < 30) {
-    return new Intl.RelativeTimeFormat(languageTag(locale), { numeric: "auto" }).format(
-      0,
-      "second",
-    );
+    return new Intl.RelativeTimeFormat(languageTag(locale), {
+      numeric: "auto",
+    }).format(0, "second");
   }
   const [divisor, unit]: [number, Intl.RelativeTimeFormatUnit] =
     absolute < 60
@@ -79,10 +90,9 @@ export function formatRelativeTime(
               : absolute < 31_557_600
                 ? [2_629_800, "month"]
                 : [31_557_600, "year"];
-  return new Intl.RelativeTimeFormat(languageTag(locale), { numeric: "auto" }).format(
-    Math.round(seconds / divisor),
-    unit,
-  );
+  return new Intl.RelativeTimeFormat(languageTag(locale), {
+    numeric: "auto",
+  }).format(Math.round(seconds / divisor), unit);
 }
 
 export function formatPastRelativeTime(
@@ -132,15 +142,30 @@ export function formatDuration(totalSeconds: number, locale: Locale) {
 
 // Avatar initials skip name parts that start with a separator such as "·", so the mark shows only letters or digits.
 export function formatInitials(name: string, locale: Locale) {
-  return name.split(/\s+/u).filter((part) => /^[\p{L}\p{N}]/u.test(part)).slice(0, 2).map((part) => Array.from(part)[0]).join("").toLocaleUpperCase(locale);
+  return name
+    .split(/\s+/u)
+    .filter((part) => /^[\p{L}\p{N}]/u.test(part))
+    .slice(0, 2)
+    .map((part) => Array.from(part)[0])
+    .join("")
+    .toLocaleUpperCase(locale);
 }
 
 export function formatBytes(bytes: number, locale: Locale) {
   if (!Number.isFinite(bytes) || bytes < 0) {
     throw new RangeError("Bytes must be a finite non-negative number");
   }
-  const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
-  const unitIndex = bytes === 0 ? 0 : Math.min(Math.floor(Math.log(bytes) / Math.log(1_024)), 4);
+  const units = [
+    "byte",
+    "kilobyte",
+    "megabyte",
+    "gigabyte",
+    "terabyte",
+  ] as const;
+  const unitIndex =
+    bytes === 0
+      ? 0
+      : Math.min(Math.floor(Math.log(bytes) / Math.log(1_024)), 4);
   const value = bytes / 1_024 ** unitIndex;
   return new Intl.NumberFormat(languageTag(locale), {
     style: "unit",

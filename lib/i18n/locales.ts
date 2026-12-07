@@ -22,7 +22,9 @@ export const localeMetadata = {
 >;
 
 export function isLocale(value: unknown): value is Locale {
-  return typeof value === "string" && supportedLocales.includes(value as Locale);
+  return (
+    typeof value === "string" && supportedLocales.includes(value as Locale)
+  );
 }
 
 export function localeFromLanguageTag(value: unknown): Locale | null {
@@ -31,7 +33,9 @@ export function localeFromLanguageTag(value: unknown): Locale | null {
   return isLocale(primaryLanguage) ? primaryLanguage : null;
 }
 
-export function parseAcceptLanguage(value: string | null | undefined): Locale | null {
+export function parseAcceptLanguage(
+  value: string | null | undefined,
+): Locale | null {
   if (!value) return null;
   const preferences = value
     .split(",")
@@ -39,13 +43,18 @@ export function parseAcceptLanguage(value: string | null | undefined): Locale | 
       const [rawTag, ...parameters] = entry.trim().split(";");
       let quality = 1;
       for (const parameter of parameters) {
-        const match = /^\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*$/iu.exec(parameter);
-        if (/^\s*q\s*=/iu.test(parameter)) quality = match ? Number(match[1]) : 0;
+        const match = /^\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*$/iu.exec(
+          parameter,
+        );
+        if (/^\s*q\s*=/iu.test(parameter))
+          quality = match ? Number(match[1]) : 0;
       }
       return { tag: rawTag?.trim() ?? "", quality, index };
     })
     .filter(({ tag, quality }) => tag !== "*" && quality > 0)
-    .sort((left, right) => right.quality - left.quality || left.index - right.index);
+    .sort(
+      (left, right) => right.quality - left.quality || left.index - right.index,
+    );
 
   for (const preference of preferences) {
     const locale = localeFromLanguageTag(preference.tag);

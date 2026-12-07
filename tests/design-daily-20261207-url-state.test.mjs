@@ -434,12 +434,45 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
   assert.equal(directReview.searchParams.get("filter"), null);
 
   // Unrelated views strip disallowed view-state params.
+  const cleanSupport = navigationUrl(
+    `${origin}/app?view=support&tab=assignments&filter=failed&q=test`,
+    "support",
+    {},
+  );
+  assert.equal(cleanSupport.href, `${origin}/app?view=support`);
+
+  // Settings preserves tab (and applies explicit tab targets) while stripping filter and q.
   const cleanSettings = navigationUrl(
-    `${origin}/app?view=settings&tab=assignments&filter=failed&q=test`,
+    `${origin}/app?view=settings&tab=privacy&filter=failed&q=test`,
     "settings",
     {},
   );
-  assert.equal(cleanSettings.href, `${origin}/app?view=settings`);
+  assert.equal(cleanSettings.href, `${origin}/app?view=settings&tab=privacy`);
+
+  const quickJumpSettings = navigationUrl(
+    `${origin}/app?view=overview`,
+    "settings",
+    { tab: "mailboxes" },
+  );
+  assert.equal(
+    quickJumpSettings.href,
+    `${origin}/app?view=settings&tab=mailboxes`,
+  );
+
+  const fromSettingsToAudit = navigationUrl(
+    `${origin}/app?view=settings&tab=mailboxes`,
+    "audit",
+    {},
+  );
+  assert.equal(fromSettingsToAudit.href, `${origin}/app?view=audit`);
+
+  // Audit preserves filter and q while stripping disallowed tab.
+  const cleanAudit = navigationUrl(
+    `${origin}/app?view=audit&tab=mailboxes&filter=all&q=team`,
+    "audit",
+    {},
+  );
+  assert.equal(cleanAudit.href, `${origin}/app?view=audit&filter=all&q=team`);
 
   // Team view keeps tab and q on same-view updates, strips filter, and clears on switch (#1380).
   const teamKeep = navigationUrl(
@@ -559,6 +592,216 @@ test("Portal views wire guarded URL state sync safely for SSR", async () => {
     /syncUrlViewParams\(\{ q: normalized \|\| null \}, "team"\)/u,
   );
   assert.match(team, /window\.addEventListener\("popstate", restoreUrlState\)/u);
+});
+
+test("Settings and Audit URL state round-trip, fall back cleanly, and preserve popstate isolation", () => {
+  const ownerTabs = [
+    "general",
+    "identity",
+    "security",
+    "groupHistory",
+    "privacy",
+    "mailboxes",
+  ];
+  const supervisorTabs = ["general", "identity", "security", "groupHistory"];
+  const auditFilters = ["relevant", "all"];
+
+  // Settings tab validation + unknown/unauthorized fallback.
+  assert.equal(
+    readUrlEnumParam("?view=settings&tab=mailboxes", "tab", ownerTabs, "general"),
+    "mailboxes",
+  );
+  assert.equal(
+    readUrlEnumParam("?view=settings&tab=privacy", "tab", ownerTabs, "general"),
+    "privacy",
+  );
+  assert.equal(
+    readUrlEnumParam(
+      "?view=settings&tab=mailboxes",
+      "tab",
+      supervisorTabs,
+      "general",
+    ),
+    "general",
+  );
+  assert.equal(
+    readUrlEnumParam(
+      "?view=settings&tab=unknown",
+      "tab",
+      ownerTabs,
+      "general",
+    ),
+    "general",
+  );
+
+  // Audit filter + q validation + unknown fallback.
+  assert.equal(
+    readUrlEnumParam("?view=audit&filter=all&q=team", "filter", auditFilters, "relevant"),
+    "all",
+  );
+  assert.equal(
+    readUrlEnumParam("?view=audit&filter=unknown", "filter", auditFilters, "relevant"),
+    "relevant",
+  );
+  assert.equal(readUrlQueryParam("?view=audit&filter=all&q=%20team%20", "q"), "team");
+
+  withMockWindow(
+    `${origin}/app?view=settings`,
+    { wasalxView: "settings" },
+    ({ replaceCalls, triggerPopstate, getHref }) => {
+      let settingsTab = "general";
+      let auditFilter = "relevant";
+      let auditQuery = "";
+
+      window.addEventListener("popstate", () => {
+        const search = readWindowSearch();
+        if (!isCurrentUrlView(search, "settings")) return;
+        const params = new URLSearchParams(search);
+        const next = readUrlEnumParam(params, "tab", ownerTabs, "general");
+        settingsTab = next;
+        if (params.has("tab") && next === "general") {
+          syncUrlViewParams({ tab: null }, "settings");
+        }
+      });
+
+      window.addEventListener("popstate", () => {
+        const search = readWindowSearch();
+        const params = new URLSearchParams(search);
+        if (!isCurrentUrlView(params, "audit")) return;
+        const nextFilter = readUrlEnumParam(
+          params,
+          "filter",
+          auditFilters,
+          "relevant",
+        );
+        const nextQuery = readUrlQueryParam(params, "q");
+        auditFilter = nextFilter;
+        auditQuery = nextQuery;
+        const cleanup = {};
+        if (params.has("filter") && nextFilter === "relevant") {
+          cleanup.filter = null;
+        }
+        if (params.has("q") && !nextQuery) cleanup.q = null;
+        if (Object.keys(cleanup).length) syncUrlViewParams(cleanup, "audit");
+      });
+
+      // Round-trip Settings tab=mailboxes and persist across reload.
+      assert.equal(syncUrlViewParams({ tab: "mailboxes" }, "settings"), true);
+      assert.equal(getHref(), `${origin}/app?view=settings&tab=mailboxes`);
+      assert.equal(
+        readUrlEnumParam(readWindowSearch(), "tab", ownerTabs, "general"),
+        "mailboxes",
+      );
+
+      // Audit cannot clobber Settings params while on Settings.
+      assert.equal(
+        syncUrlViewParams({ filter: "all", q: "team" }, "audit"),
+        false,
+      );
+      assert.equal(getHref(), `${origin}/app?view=settings&tab=mailboxes`);
+
+      // Popstate Settings -> Audit preserves Audit filter & q.
+      const auditHref = `${origin}/app?view=audit&filter=all&q=security`;
+      const beforeAuditPop = replaceCalls.length;
+      triggerPopstate(auditHref);
+      assert.equal(getHref(), auditHref);
+      assert.equal(auditFilter, "all");
+      assert.equal(auditQuery, "security");
+      assert.equal(replaceCalls.length, beforeAuditPop);
+
+      // Popstate Audit -> Settings with unknown tab cleans to default General.
+      triggerPopstate(`${origin}/app?view=settings&tab=invalid`);
+      assert.equal(settingsTab, "general");
+      assert.equal(getHref(), `${origin}/app?view=settings`);
+
+      // Popstate Settings -> Audit with unknown filter & blank q cleans URL.
+      triggerPopstate(`${origin}/app?view=audit&filter=bogus&q=%20%20`);
+      assert.equal(auditFilter, "relevant");
+      assert.equal(auditQuery, "");
+      assert.equal(getHref(), `${origin}/app?view=audit`);
+    },
+  );
+});
+
+test("Customer email lives in .settings-nav with RBAC, URL sync, and RTL keyboard parity", async () => {
+  const [shell, settings, audit] = await Promise.all([
+    read("app/WasalXApp.tsx"),
+    read("app/TenantSettings.tsx"),
+    read("app/Audit.tsx"),
+  ]);
+
+  // Customer email is passed into Settings instead of detached below .settings-grid.
+  assert.doesNotMatch(
+    shell,
+    /<div className="settings-grid">\s*<div className="settings-mailbox">/u,
+  );
+  assert.match(
+    shell,
+    /mailboxAdministration=\{canWriteSettings \? <Suspense fallback=\{<SectionLoading \/>\}>\s*<MailboxAdministration/u,
+  );
+  assert.match(shell, /window\.dispatchEvent\(new Event\("wasalx:settings-tab"\)\)/u);
+
+  // Settings owns the 6th mailboxes tab with strict RBAC gating and RTL arrow parity.
+  assert.match(settings, /from "\.\/url-view-state"/u);
+  assert.match(
+    settings,
+    /const canManageMailboxes = editable && !isPrivateDemo && Boolean\(mailboxAdministration\);/u,
+  );
+  assert.match(
+    settings,
+    /\.\.\.\(canManageMailboxes \? \(\["mailboxes"\] as const\) : \[\]\)/u,
+  );
+  assert.match(
+    settings,
+    /aria-labelledby="settings-tab-mailboxes"/u,
+  );
+  assert.match(
+    settings,
+    /if \(!isCurrentUrlView\(search, "settings"\)\) return;/u,
+  );
+  assert.match(
+    settings,
+    /readUrlEnumParam\(params, "tab", settingsSections, "general"\)/u,
+  );
+  assert.match(
+    settings,
+    /syncUrlViewParams\(\{ tab: next === "general" \? null : next \}, "settings"\)/u,
+  );
+  assert.match(settings, /window\.addEventListener\("popstate", onUrlChange\)/u);
+  assert.match(
+    settings,
+    /window\.addEventListener\("wasalx:settings-tab", onUrlChange\)/u,
+  );
+  assert.match(
+    settings,
+    /const isRtl=window\.getComputedStyle\(event\.currentTarget\)\.direction==="rtl"\|\|document\.documentElement\.dir==="rtl";/u,
+  );
+  assert.match(
+    settings,
+    /const step=event\.key==="ArrowDown"\?1:event\.key==="ArrowUp"\?-1:event\.key==="ArrowRight"\?\(isRtl\?-1:1\):\(isRtl\?1:-1\);/u,
+  );
+
+  // Audit wires guarded filter & q URL sync safely for SSR and popstate.
+  assert.match(audit, /from "\.\/url-view-state"/u);
+  assert.match(audit, /const AUDIT_FILTERS = \["relevant", "all"\] as const;/u);
+  assert.match(audit, /if \(!isCurrentUrlView\(params, "audit"\)\) return;/u);
+  assert.match(
+    audit,
+    /readUrlEnumParam\(params, "filter", AUDIT_FILTERS, "relevant"\)/u,
+  );
+  assert.match(audit, /readUrlQueryParam\(params, "q"\)/u);
+  assert.match(
+    audit,
+    /syncUrlViewParams\(\{ filter: next \? "all" : null \}, "audit"\)/u,
+  );
+  assert.match(
+    audit,
+    /syncUrlViewParams\(\{ q: normalized \|\| null \}, "audit"\)/u,
+  );
+  assert.match(
+    audit,
+    /window\.addEventListener\("popstate", restoreUrlState\)/u,
+  );
 });
 
 test("Audit Trail categorizes actions, renders inline exact timestamps, clears filters, and hides decorative glyphs (#1378)", async () => {

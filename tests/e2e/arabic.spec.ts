@@ -272,7 +272,17 @@ if (role === "tenant_owner") {
       });
       await open(page, view);
       if (view === "team") {
-        await page.getByRole("tab", { name: arabicMessages["tenant.team.tabs.teams"] }).click();
+        await page
+          .getByRole("tab", { name: arabicMessages["tenant.team.tabs.teams"] })
+          .click();
+      }
+      if (view === "settings") {
+        await page
+          .getByRole("tab", {
+            name: arabicMessages["tenant.settings.sections.mailboxes"],
+            exact: true,
+          })
+          .click();
       }
       const panel = page.getByRole("region", { name: title, exact: true });
       await expect(panel.getByRole("alert")).toHaveText(expected);

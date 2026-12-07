@@ -5,8 +5,10 @@ export const arabicCommonMessages = {
   "common.brand.name": "WasalX",
   "common.metadata.defaultTitle": "WasalX — عمليات دعم مترابطة",
   "common.metadata.titleTemplate": "%s · WasalX",
-  "common.metadata.description": "البريد الإلكتروني ومجموعات واتساب وتحويلات البوت في صندوق وارد واحد. وزّع المحادثات، وردّ وتابع، ولكل محادثة مسؤول.",
-  "common.metadata.openGraphDescription": "البريد الإلكتروني ومجموعات واتساب وتحويلات البوت. صندوق وارد واحد لفريقك.",
+  "common.metadata.description":
+    "البريد الإلكتروني ومجموعات واتساب وتحويلات البوت في صندوق وارد واحد. وزّع المحادثات، وردّ وتابع، ولكل محادثة مسؤول.",
+  "common.metadata.openGraphDescription":
+    "البريد الإلكتروني ومجموعات واتساب وتحويلات البوت. صندوق وارد واحد لفريقك.",
   "common.metadata.openGraphAlt": "صندوق وارد WasalX للبريد الإلكتروني وواتساب",
   "common.actions.cancel": "إلغاء",
   "common.actions.close": "إغلاق",
@@ -39,13 +41,15 @@ export const arabicCommonMessages = {
   "common.errors.forbidden": "ليست لديك صلاحية لتنفيذ هذا الإجراء.",
   "common.errors.notFound": "تعذر العثور على العنصر المطلوب.",
   "common.errors.conflict": "تم تغيير هذا العنصر. أعد التحميل وحاول مرة أخرى.",
-  "common.errors.rateLimited": "هناك طلبات كثيرة. انتظر قليلا ثم حاول مرة أخرى.",
+  "common.errors.rateLimited":
+    "هناك طلبات كثيرة. انتظر قليلا ثم حاول مرة أخرى.",
   "common.errors.invalid": "تحقق من المعلومات وحاول مرة أخرى.",
   "common.errors.unavailable": "هذه الخدمة غير متاحة مؤقتا.",
   "common.errors.network": "تحقق من اتصالك ثم حاول مرة أخرى.",
   "common.errors.timeout": "استغرق الطلب وقتا طويلا. حاول مرة أخرى.",
   "common.boundary.error.heading": "WasalX غير متاح مؤقتًا",
-  "common.boundary.error.description": "لم يُسجّل أي إجراء على أنه مكتمل. حاول مجددًا، أو سجّل الدخول إذا استمرت المشكلة.",
+  "common.boundary.error.description":
+    "لم يُسجّل أي إجراء على أنه مكتمل. حاول مجددًا، أو سجّل الدخول إذا استمرت المشكلة.",
   "common.notFound.title": "الصفحة غير موجودة",
   "common.notFound.body": "ربما نُقلت الصفحة أو ليست لديك صلاحية للوصول إليها.",
 } as const satisfies DictionaryFor<typeof englishCommonMessages>;

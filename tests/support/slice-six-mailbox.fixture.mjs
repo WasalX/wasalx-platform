@@ -63,6 +63,13 @@ export async function assertSignedMailboxPaging(
               "dir",
               textDirection(locale),
             );
+            const mailboxTab = page.getByRole("tab", {
+              name: copy["tenant.settings.sections.mailboxes"],
+              exact: true,
+            });
+            await mailboxTab.click();
+            await expect(mailboxTab).toHaveAttribute("aria-selected", "true");
+            await expect(page).toHaveURL(/[?&]tab=mailboxes(?:&|$)/u);
             const mailboxSettings = page.getByRole("region", {
               name: copy["mailboxes.title"],
               exact: true,
@@ -126,6 +133,15 @@ export async function assertSignedMailboxTablet(
   });
   const openMailbox = async () => {
     const settings = await waitForTenantView(page, "settings");
+    const mailboxTab = settings.getByRole("tab", {
+      name: copy["tenant.settings.sections.mailboxes"],
+      exact: true,
+    });
+    if ((await mailboxTab.getAttribute("aria-selected")) !== "true") {
+      await mailboxTab.click();
+    }
+    await expect(mailboxTab).toHaveAttribute("aria-selected", "true");
+    await expect(page).toHaveURL(/[?&]tab=mailboxes(?:&|$)/u);
     await settings
       .getByRole("region", { name: copy["mailboxes.title"], exact: true })
       .getByRole("button")
@@ -181,6 +197,13 @@ export async function assertSignedMailboxTablet(
       },
     ]);
     await page.reload();
+    await expect(page).toHaveURL(/[?&]tab=mailboxes(?:&|$)/u);
+    await expect(
+      page.getByRole("tab", {
+        name: copy["tenant.settings.sections.mailboxes"],
+        exact: true,
+      }),
+    ).toHaveAttribute("aria-selected", "true");
     await openMailbox();
     await expect(editor).toHaveValue(name);
   } finally {

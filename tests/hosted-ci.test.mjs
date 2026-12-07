@@ -1771,12 +1771,12 @@ test("hosted fixture images reach every consumer through the workflow environmen
 
   for (const path of ["tests/multitenant-e2e.test.mjs", "tests/support/signed-platform-fixture.mjs"]) {
     const source = await read(path);
-    assert.match(source, /const postgresImage = fixtureImage\("WASALX_CI_POSTGRES_IMAGE", /u, path);
-    assert.match(source, /const redisImage = fixtureImage\("WASALX_CI_REDIS_IMAGE", /u, path);
+    assert.match(source, /const postgresImage = fixtureImage\(\s*"WASALX_CI_POSTGRES_IMAGE",\s*[^\s),]/u, path);
+    assert.match(source, /const redisImage = fixtureImage\(\s*"WASALX_CI_REDIS_IMAGE",\s*[^\s),]/u, path);
   }
   const mailbox = await read("tests/zammad-image-browser-compat.test.mjs");
-  assert.match(mailbox, /const mailboxImage = fixtureImage\("WASALX_CI_MAILBOX_IMAGE"\);/u);
-  assert.match(mailbox, /prepareMailboxFixture\(directory, \{ image: mailboxImage \}\)/u);
+  assert.match(mailbox, /const mailboxImage = fixtureImage\(\s*"WASALX_CI_MAILBOX_IMAGE",?\s*\);/u);
+  assert.match(mailbox, /prepareMailboxFixture\(\s*directory,\s*\{\s*image:\s*mailboxImage,?\s*\},?\s*\)/u);
 
   for (const name of ["WASALX_CI_POSTGRES_IMAGE", "WASALX_CI_REDIS_IMAGE", "WASALX_CI_MAILBOX_IMAGE"]) {
     for (const hosted of [{ GITHUB_ACTIONS: "true" }, { CI: "true" }]) {

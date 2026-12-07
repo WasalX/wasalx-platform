@@ -11,15 +11,26 @@ export type PluralForms = Readonly<
   { other: string } & Partial<Record<Exclude<PluralCategory, "other">, string>>
 >;
 
-export function interpolateMessage(template: string, values: TranslationValues = {}) {
-  return template.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/gu, (placeholder, name: string) =>
-    Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : placeholder,
+export function interpolateMessage(
+  template: string,
+  values: TranslationValues = {},
+) {
+  return template.replace(
+    /\{([a-zA-Z][a-zA-Z0-9_]*)\}/gu,
+    (placeholder, name: string) =>
+      Object.prototype.hasOwnProperty.call(values, name)
+        ? String(values[name])
+        : placeholder,
   );
 }
 
-export function createTranslator<const Dictionary extends MessageDictionary>(dictionary: Dictionary) {
-  return <Key extends keyof Dictionary & string>(key: Key, values?: TranslationValues) =>
-    interpolateMessage(dictionary[key], values);
+export function createTranslator<const Dictionary extends MessageDictionary>(
+  dictionary: Dictionary,
+) {
+  return <Key extends keyof Dictionary & string>(
+    key: Key,
+    values?: TranslationValues,
+  ) => interpolateMessage(dictionary[key], values);
 }
 
 export function translateMessage(
@@ -32,7 +43,9 @@ export function translateMessage(
 }
 
 export function pluralCategory(locale: Locale, count: number): PluralCategory {
-  return new Intl.PluralRules(languageTag(locale)).select(count) as PluralCategory;
+  return new Intl.PluralRules(languageTag(locale)).select(
+    count,
+  ) as PluralCategory;
 }
 
 export function translatePlural(

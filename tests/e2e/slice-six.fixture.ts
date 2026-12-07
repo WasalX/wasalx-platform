@@ -816,6 +816,12 @@ export function registerSliceSixJourneys(
         return route.fulfill({ json: fixture.execute(operation, input) });
       });
       await open(page, "settings");
+      await page
+        .getByRole("tab", {
+          name: t("tenant.settings.sections.mailboxes"),
+          exact: true,
+        })
+        .click();
       const region = page.getByRole("region", { name: t("mailboxes.title") });
       const openMailbox = region
         .getByRole("button")
