@@ -117,6 +117,13 @@ const connectionNeedsAttention = (row: RecordRow) =>
   ["CONNECTING", "ACTION_REQUIRED", "FAILED", "DEGRADED"].includes(connectionDisplayState(row))
   || (connectionDisplayState(row) === "WORKING" && !connectionIsReady(row));
 
+const connectionNotReadyReasonKey = (row: RecordRow) =>
+  String(row.provider).toUpperCase() === "META" && row.meta_routing_configuration_ready !== true
+    ? row.meta_routing_reason === "CONFIGURATION_REQUIRED"
+      ? "tenant.connection.guidance.metaRoutingRequired.title"
+      : "tenant.connection.guidance.metaRoutingHeld.title"
+    : "tenant.connections.inboundNotVerified";
+
 const NAV = [
   ["overview", "tenant.navigation.overview", "group"],
   ["inbox", "inbox.title", "chat"],
@@ -199,9 +206,11 @@ function SessionExpired({
 function NotificationCenter({
   data,
   navigate,
+  canReadReview,
 }: {
   data: DashboardData;
   navigate: (view: string, target?: NavigationTarget) => void;
+  canReadReview: boolean;
 }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
@@ -231,26 +240,30 @@ function NotificationCenter({
         title: t("tenant.notifications.deliveryReview", { reference: typeof delivery.ticket_number === "string" ? delivery.ticket_number : t("tenant.deliveries.table.noCase") }),
         body: t("tenant.notifications.deliveryReviewBody"),
         view: "deliveries",
-        target: String(delivery.state)==="OUTCOME_UNKNOWN"&&safeNavigationTarget(typeof delivery.outcome_review_id==="string"?delivery.outcome_review_id:null,"review")
-          ? { workspace:"review" as const,review:String(delivery.outcome_review_id) }
+        target: canReadReview && String(delivery.state) === "OUTCOME_UNKNOWN" && safeNavigationTarget(typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null, "review")
+          ? { workspace: "review" as const, review: String(delivery.outcome_review_id) }
           : { delivery: String(delivery.id) },
         tone: "danger",
       })),
-    ...unmatchedReviews(data).map((review) => ({
-      id: `review-${String(review.id)}`,
-      title: reviewReason(review, t),
-      body: t("tenant.notifications.reviewQueueBody"),
-      view: "deliveries",
-      target: { workspace:"review" as const,review:String(review.id) },
-      tone: "warning",
-    })),
-    ...(data.reviewQueueAvailable === false
+    ...(canReadReview
+      ? [
+          ...unmatchedReviews(data).map((review) => ({
+            id: `review-${String(review.id)}`,
+            title: reviewReason(review, t),
+            body: t("tenant.notifications.reviewQueueBody"),
+            view: "deliveries",
+            target: { workspace: "review" as const, review: String(review.id) },
+            tone: "warning",
+          })),
+        ]
+      : []),
+    ...(canReadReview && data.reviewQueueAvailable === false
       ? [{
           id: "review-queue-unavailable",
           title: t("tenant.notifications.reviewQueueUnavailable"),
           body: t("tenant.notifications.reviewQueueUnavailableBody"),
           view: "deliveries",
-          target: { workspace:"review" as const },
+          target: { workspace: "review" as const },
           tone: "danger",
         }]
       : []),
@@ -1175,16 +1188,18 @@ function TenantWasalXApp({
             <span>
               <b>{coreHealthy ? t("tenant.health.coreOperational") : t("tenant.health.coreAttention")}</b>
               <small>
-                {zammadState === "WORKING"
-                  ? connectionActionCount
+                {zammadState !== "WORKING"
+                  ? t("tenant.notifications.caseAttentionBody")
+                  : connectionActionCount
                     ? t(
                         connectionActionCount === 1
                           ? "tenant.overview.requireAction.one"
                           : "tenant.overview.requireAction",
                         { count: formatNumber(connectionActionCount, locale) },
                       )
-                    : t("tenant.health.allServicesReady")
-                  : t("tenant.notifications.caseAttentionBody")}
+                    : coreHealthy
+                      ? t("tenant.health.allServicesReady")
+                      : t("tenant.health.reviewSystemHealth")}
               </small>
             </span>
           </div>
@@ -1218,7 +1233,7 @@ function TenantWasalXApp({
               >
                 <MarketingIcon name={theme === "dark" ? "sun" : "moon"} />
               </button>
-              <NotificationCenter data={dashboardData} navigate={navigate} />
+              <NotificationCenter data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
               {canConfigure ? (
                 <button
                   className="button primary connect-number-action"
@@ -1259,7 +1274,9 @@ function TenantWasalXApp({
                 <Overview
                   data={dashboardData}
                   navigate={navigate}
+                  canConfigure={canConfigure}
                   canReadCases={can(role, "ticket:read")}
+                  canReadReview={canReadReview}
                   canManageTeam={canReadTeam && canManageTeam}
                 />
               </WorkspaceView>
@@ -1506,12 +1523,16 @@ function TenantWasalXApp({
 function Overview({
   data,
   navigate,
+  canConfigure,
   canReadCases,
+  canReadReview,
   canManageTeam,
 }: {
   data: DashboardData;
   navigate: (view: string, target?: NavigationTarget) => void;
+  canConfigure: boolean;
   canReadCases: boolean;
+  canReadReview: boolean;
   canManageTeam: boolean;
 }) {
   const { t, locale } = useI18n();
@@ -1530,8 +1551,10 @@ function Overview({
       ).length,
   );
   const success=data.deliveries.length?Math.round(successful/data.deliveries.length*1000)/10:null;
-  const openUnmatchedReviews = unmatchedReviews(data);
-  const reviewIssues=data.reviewSummary?data.reviewSummary.attention:openUnmatchedReviews.length;
+  const openUnmatchedReviews = canReadReview ? unmatchedReviews(data) : [];
+  const reviewIssues = canReadReview
+    ? (data.reviewSummary ? data.reviewSummary.attention : openUnmatchedReviews.length)
+    : 0;
   const attentionConnections = data.connections.filter((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
   const connectionIssues = attentionConnections.length;
   const zammadState=String(zammadHealth.state??"").toUpperCase();
@@ -1547,21 +1570,24 @@ function Overview({
   }> = [
     ...attentionConnections.map((connection) => {
       const state = connectionDisplayState(connection);
+      const notReadyWorking = state === "WORKING" && !connectionIsReady(connection);
       const [statusKey, presentedTone] = statusPresentation(state);
       return {
         id: `connection-${String(connection.id)}`,
         title: <bdi>{String(connection.name)}</bdi>,
-        detail: t(statusKey),
-        tone: presentedTone === "danger" ? ("danger" as const) : ("warning" as const),
+        detail: t(notReadyWorking ? connectionNotReadyReasonKey(connection) : statusKey),
+        tone: notReadyWorking ? ("warning" as const) : presentedTone === "danger" ? ("danger" as const) : ("warning" as const),
         actionLabel: t("tenant.overview.attention.viewConnection"),
         onOpen: () => navigate("connections", { connection: String(connection.id) }),
       };
     }),
     ...attentionDeliveries.map((delivery) => {
-      const review = safeNavigationTarget(
-        typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null,
-        "review",
-      );
+      const review = canReadReview
+        ? safeNavigationTarget(
+            typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null,
+            "review",
+          )
+        : null;
       const [statusKey] = statusPresentation(delivery.state);
       const reference =
         typeof delivery.ticket_number === "string" && delivery.ticket_number
@@ -1576,11 +1602,11 @@ function Overview({
         onOpen: () =>
           navigate(
             "deliveries",
-            review ? { workspace: "review", review } : { delivery: String(delivery.id) },
+            canReadReview && review ? { workspace: "review", review } : { delivery: String(delivery.id) },
           ),
       };
     }),
-    ...(openUnmatchedReviews.length > 0
+    ...(canReadReview && openUnmatchedReviews.length > 0
       ? openUnmatchedReviews.map((review) => ({
           id: `review-${String(review.id)}`,
           title: reviewReason(review, t),
@@ -1589,7 +1615,7 @@ function Overview({
           actionLabel: t("tenant.overview.attention.openReviews"),
           onOpen: () => navigate("deliveries", { workspace: "review", review: String(review.id) }),
         }))
-      : reviewIssues > 0
+      : canReadReview && reviewIssues > 0
         ? [
             {
               id: "review-queue-summary",
@@ -1625,10 +1651,12 @@ function Overview({
     const delivery = data.deliveries.find((row) => String(row.state).includes("FAILED") || String(row.state) === "OUTCOME_UNKNOWN");
     const connection = data.connections.find((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
     if (delivery) {
-      const review=safeNavigationTarget(typeof delivery.outcome_review_id==="string"?delivery.outcome_review_id:null,"review");
-      navigate("deliveries",review?{workspace:"review",review}:{delivery:String(delivery.id)});
+      const review = canReadReview
+        ? safeNavigationTarget(typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null, "review")
+        : null;
+      navigate("deliveries", canReadReview && review ? { workspace: "review", review } : { delivery: String(delivery.id) });
     }
-    else if (reviewIssues) navigate("deliveries",{workspace:"review"});
+    else if (canReadReview && reviewIssues) navigate("deliveries", { workspace: "review" });
     else if (connection) navigate("connections", { connection: String(connection.id) });
     else document.getElementById("system-health")?.scrollIntoView({ block: "center" });
   };
@@ -1657,7 +1685,7 @@ function Overview({
                   : noneWorking?t("tenant.health.noWorkingConnections"):t("tenant.overview.healthy")}
             </b>
             <span>
-              {t(noConnections ? "tenant.connections.connect" : "tenant.actions.viewAll")}{" "}
+              {t(noConnections && canConfigure ? "tenant.overview.openConnections" : "tenant.actions.viewAll")}{" "}
               <span className="reading-arrow" aria-hidden="true">
                 <MarketingIcon name="arrow" />
               </span>
@@ -1777,7 +1805,7 @@ function Overview({
                   </small>
                 </span>
                 <button type="button" className="text-button" onClick={() => navigate("connections")}>
-                  {t("tenant.connections.connect")}{" "}
+                  {t(canConfigure ? "tenant.overview.openConnections" : "tenant.actions.viewAll")}{" "}
                   <span className="reading-arrow" aria-hidden="true">
                     <MarketingIcon name="arrow" />
                   </span>
@@ -1937,9 +1965,7 @@ function Connections({
                       {/* A working number that is not ready yet shows its badge and reason in one warning tone. */}
                       <Status value={connectionDisplayState(row)} tone={connectionDisplayState(row) === "WORKING" && !connectionIsReady(row) ? "warning" : undefined} />
                       {connectionDisplayState(row) === "WORKING" && !connectionIsReady(row) ? (
-                        <small className="warning-text">{t(String(row.provider).toUpperCase()==="META" && row.meta_routing_configuration_ready!==true
-                          ? row.meta_routing_reason==="CONFIGURATION_REQUIRED" ? "tenant.connection.guidance.metaRoutingRequired.title" : "tenant.connection.guidance.metaRoutingHeld.title"
-                          : "tenant.connections.inboundNotVerified")}</small>
+                        <small className="warning-text">{t(connectionNotReadyReasonKey(row))}</small>
                       ) : null}
                       {row.action_reason && (row.state !== "PAUSED" || isDuplicateIdentityRejection(row.action_reason)) ? (
                         <small className="danger-text">

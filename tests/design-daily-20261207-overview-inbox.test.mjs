@@ -23,7 +23,14 @@ test("Overview empty deliveries and 0/0 connections (#1311)", async () => {
     /\{data\.deliveries\.length \? \(\s*<DeliveryTable rows=\{data\.deliveries\.slice\(0, 4\)\} compact openCase=\{canReadCases \? \(ticket\) => navigate\("inbox", \{ ticket \}\) : undefined\} \/>\s*\) : \(\s*<Empty\s+title=\{t\("tenant\.deliveries\.empty\.title"\)\}\s+body=\{t\("tenant\.deliveries\.empty\.body"\)\}\s*\/>\s*\)\}/u,
   );
 
-  // 0/0 connections uses a neutral setup state with a direct Connect link.
+  // Only owners and admins have connection:write for connection setup CTAs.
+  assert.deepEqual(
+    tenantRoles.filter((role) => can(role, "connection:write")),
+    ["tenant_owner", "tenant_admin"],
+  );
+  assert.match(app, /<Overview[\s\S]*?canConfigure=\{canConfigure\}/u);
+
+  // 0/0 connections uses a neutral setup state with a role-gated CTA.
   assert.match(
     overview,
     /const noConnections = data\.connections\.length === 0;/u,
@@ -38,11 +45,16 @@ test("Overview empty deliveries and 0/0 connections (#1311)", async () => {
   );
   assert.match(
     overview,
-    /\{t\(noConnections \? "tenant\.connections\.connect" : "tenant\.actions\.viewAll"\)\}/u,
+    /\{t\(noConnections && canConfigure \? "tenant\.overview\.openConnections" : "tenant\.actions\.viewAll"\)\}/u,
   );
   assert.match(
     overview,
-    /\{noConnections \? \(\s*<div className="health-row">[\s\S]*?<span className="status status-neutral">[\s\S]*?\{t\("tenant\.overview\.noNumbersConnected"\)\}[\s\S]*?<button type="button" className="text-button" onClick=\{\(\) => navigate\("connections"\)\}>[\s\S]*?\{t\("tenant\.connections\.connect"\)\}/u,
+    /\{noConnections \? \(\s*<div className="health-row">[\s\S]*?<span className="status status-neutral">[\s\S]*?\{t\("tenant\.overview\.noNumbersConnected"\)\}[\s\S]*?<button type="button" className="text-button" onClick=\{\(\) => navigate\("connections"\)\}>[\s\S]*?\{t\(canConfigure \? "tenant\.overview\.openConnections" : "tenant\.actions\.viewAll"\)\}/u,
+  );
+  assert.doesNotMatch(
+    overview,
+    /tenant\.connections\.connect/u,
+    "Overview must not duplicate the topbar Connect number action name",
   );
   // Existing warning tones for length > 0 && working === 0 remain intact.
   assert.match(
@@ -50,14 +62,29 @@ test("Overview empty deliveries and 0/0 connections (#1311)", async () => {
     /const noneWorking = data\.connections\.length > 0 && working === 0;/u,
   );
   assert.match(overview, /warn=\{connectionIssues>0\|\|noneWorking\}/u);
+
+  // Sidebar health subtitle stays consistent when coreHealthy is false.
+  assert.match(
+    app,
+    /zammadState !== "WORKING"\s*\?\s*t\("tenant\.notifications\.caseAttentionBody"\)[\s\S]*?:\s*coreHealthy\s*\?\s*t\("tenant\.health\.allServicesReady"\)\s*:\s*t\("tenant\.health\.reviewSystemHealth"\)/u,
+  );
 });
 
 test("Overview pending delivery dedupe and attention (#1311)", async () => {
   const app = await read("app/WasalXApp.tsx");
+  const notificationsStart = app.indexOf("function NotificationCenter(");
   const overviewStart = app.indexOf("function Overview(");
   const healthStart = app.indexOf("function Health(", overviewStart);
-  assert.ok(overviewStart > 0 && healthStart > overviewStart);
+  const connectionsStart = app.indexOf("function Connections(", healthStart);
+  assert.ok(
+    notificationsStart > 0 &&
+      overviewStart > notificationsStart &&
+      healthStart > overviewStart &&
+      connectionsStart > healthStart,
+  );
+  const notifications = app.slice(notificationsStart, overviewStart);
   const overview = app.slice(overviewStart, healthStart);
+  const connections = app.slice(connectionsStart);
 
   // Oldest pending delivery appears once in System health only.
   assert.equal(
@@ -79,6 +106,44 @@ test("Overview pending delivery dedupe and attention (#1311)", async () => {
     /<Health name=\{t\("tenant\.health\.pendingDeliveries"\)\} value=\{duration\(deliveryHealth\.queue_age_seconds, locale\)\} detail=\{t\("tenant\.overview\.oldestPendingDelivery"\)\} warn=\{Number\(deliveryHealth\.queue_age_seconds\?\?0\)>60\}\/>/u,
   );
 
+  // Review workspace targets and review-queue items are gated on review:read.
+  assert.equal(can("agent", "review:read"), false);
+  assert.deepEqual(
+    tenantRoles.filter((role) => can(role, "review:read")),
+    ["tenant_owner", "tenant_admin", "supervisor", "auditor"],
+  );
+  assert.match(
+    app,
+    /<NotificationCenter data=\{dashboardData\} navigate=\{navigate\} canReadReview=\{canReadReview\} \/>/u,
+  );
+  assert.match(app, /<Overview[\s\S]*?canReadReview=\{canReadReview\}/u);
+  assert.match(
+    notifications,
+    /target:\s*canReadReview && String\(delivery\.state\) === "OUTCOME_UNKNOWN"/u,
+  );
+  assert.match(
+    notifications,
+    /\.\.\.\(canReadReview\s*\?\s*\[\s*\.\.\.unmatchedReviews\(data\)\.map/u,
+  );
+  assert.match(
+    notifications,
+    /\.\.\.\(canReadReview && data\.reviewQueueAvailable === false/u,
+  );
+
+  // Working-but-not-ready connections reuse one reason helper in both views.
+  assert.match(
+    app,
+    /const connectionNotReadyReasonKey = \(row: RecordRow\) =>[\s\S]*?"tenant\.connection\.guidance\.metaRoutingRequired\.title"[\s\S]*?"tenant\.connection\.guidance\.metaRoutingHeld\.title"[\s\S]*?"tenant\.connections\.inboundNotVerified"/u,
+  );
+  assert.match(
+    overview,
+    /const notReadyWorking = state === "WORKING" && !connectionIsReady\(connection\);[\s\S]*?detail: t\(notReadyWorking \? connectionNotReadyReasonKey\(connection\) : statusKey\)/u,
+  );
+  assert.match(
+    connections,
+    /<small className="warning-text">\{t\(connectionNotReadyReasonKey\(row\)\)\}<\/small>/u,
+  );
+
   // Inline attention breakdown links directly to affected views.
   assert.match(
     overview,
@@ -90,11 +155,15 @@ test("Overview pending delivery dedupe and attention (#1311)", async () => {
   );
   assert.match(
     overview,
-    /navigate\(\s*"deliveries",\s*review \? \{ workspace: "review", review \} : \{ delivery: String\(delivery\.id\) \},\s*\)/u,
+    /navigate\(\s*"deliveries",\s*canReadReview && review \? \{ workspace: "review", review \} : \{ delivery: String\(delivery\.id\) \},\s*\)/u,
   );
   assert.match(
     overview,
-    /navigate\("deliveries", \{ workspace: "review", review: String\(review\.id\) \}\)/u,
+    /canReadReview && openUnmatchedReviews\.length > 0[\s\S]*?navigate\("deliveries", \{ workspace: "review", review: String\(review\.id\) \}\)/u,
+  );
+  assert.match(
+    overview,
+    /else if \(canReadReview && reviewIssues\) navigate\("deliveries", \{ workspace: "review" \}\);/u,
   );
   assert.match(overview, /if \(canManageTeam\) navigate\("team"\);/u);
   assert.match(
@@ -180,6 +249,16 @@ test("Overview and Inbox i18n plural and Arabic parity (#1311)", async () => {
     "No numbers connected",
   );
   assert.equal(ar("tenant.overview.noNumbersConnected"), "لا توجد أرقام متصلة");
+  assert.equal(en("tenant.overview.openConnections"), "Open connections");
+  assert.equal(ar("tenant.overview.openConnections"), "فتح الاتصالات");
+  assert.equal(
+    en("tenant.health.reviewSystemHealth"),
+    "Review connection and delivery health",
+  );
+  assert.equal(
+    ar("tenant.health.reviewSystemHealth"),
+    "راجع سلامة الاتصالات وعمليات التسليم",
+  );
   assert.equal(en("tenant.actions.openTeamAccess"), "Open Team & access");
   assert.equal(ar("tenant.actions.openTeamAccess"), "فتح الفريق والصلاحيات");
 
@@ -187,6 +266,7 @@ test("Overview and Inbox i18n plural and Arabic parity (#1311)", async () => {
     "tenant.actions.openTeamAccess",
     "tenant.overview.requireAction.one",
     "tenant.overview.noNumbersConnected",
+    "tenant.overview.openConnections",
     "tenant.overview.inProgressDeliveries",
     "tenant.overview.attention.title",
     "tenant.overview.attention.description",
@@ -196,6 +276,7 @@ test("Overview and Inbox i18n plural and Arabic parity (#1311)", async () => {
     "tenant.overview.attention.more",
     "tenant.overview.attention.more.one",
     "tenant.health.allServicesReady",
+    "tenant.health.reviewSystemHealth",
     "tenant.health.requireRecovery.one",
     "tenant.inbox.newTicketAccessRequired",
   ];
