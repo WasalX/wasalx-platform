@@ -1293,6 +1293,23 @@ jobs:
       security-events: write
     uses: ./.github/workflows/codeql.yml
 
+  code-scanning-gate:
+    if: *tier3-full
+    needs: [codeql]
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions: {contents: read, security-events: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require no open blocking code-scanning alerts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source scripts/release/image-manifest.sh
+          require_clean_code_scanning
+
   test-coverage:
     if: >-
       (github.event_name == 'push' || github.event.schedule == '43 */6 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))
@@ -1372,6 +1389,7 @@ jobs:
       - zammad-compatibility
       - clamav-runtime
       - codeql
+      - code-scanning-gate
       - publish
     concurrency:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-ci-gate-{0}', github.run_id) }}
@@ -1391,6 +1409,10 @@ jobs:
           REQUIRED_JOBS: ${{ toJSON(needs) }}
         run: |
           if [[ "$EVENT" == push ]]; then
+            if ! jq -e '."code-scanning-gate".result == "skipped"' <<< "$REQUIRED_JOBS" >/dev/null; then
+              echo '::error::code-scanning-gate: expected skipped on push' >&2
+              exit 1
+            fi
             case "$PUBLICATION_EXPECTED:$PUBLICATION" in
               true:success|false:skipped) exit 0 ;;
               *) echo "::error::Main image publication result: expected=$PUBLICATION_EXPECTED result=$PUBLICATION"; exit 1 ;;
@@ -1417,7 +1439,7 @@ jobs:
             | ["storybook", "dev-install-dryrun", "integration", "portal-browser-build", "portal-integration",
                "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
                "images", "installer-portal", "zammad-compatibility"] as $suites
-            | ["clamav-runtime", "codeql"] as $qualification
+            | ["clamav-runtime", "codeql", "code-scanning-gate"] as $qualification
             | ($pr + $selected + $suites + $qualification + ["publish"]) as $known
             | . as $needs
             | def selection:

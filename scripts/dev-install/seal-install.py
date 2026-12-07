@@ -87,13 +87,17 @@ def verify_main_publication(api, deploy, offer, manifest, token, work):
         or RECEIPTS["main_tree"](api, commit) != tree
     ):
         raise ValueError("main run identity, result or tree mismatch")
-    if not deploy["forward"](api, previous, commit):
-        raise ValueError("main candidate must descend from the installed commit")
-
-    deploy["PULL"]["require_publication_job"](api, exact, commit)
-    # Reuse the agent's artifact, run-attempt and OCI provenance checks. Compare
-    # the verified bytes rather than trusting the local checkout or manifest alone.
-    admitted = deploy["fetch_manifest"](api, offer, work, token)
+    try:
+        if not deploy["forward"](api, previous, commit):
+            raise ValueError("main candidate must descend from the installed commit")
+        if deploy["qualified_tier3_run"](api, commit) is None:
+            raise ValueError("missing successful exact-SHA Tier 3 CI run")
+        deploy["PULL"]["require_publication_job"](api, exact, commit)
+        # Verify the admitted artifact and compare its verified bytes with the local manifest.
+        admitted = deploy["fetch_manifest"](api, offer, work, token)
+    except deploy["PULL"]["Pending"]:
+        # The deployment module loads its own copy of the pull agent.
+        raise ValueError("invalid or incomplete main CI evidence") from None
     checked = work / RECEIPTS["ASSET"]
     checked.write_bytes(admitted)
     refs = deploy["verify_manifest"](work, offer, token)

@@ -9,6 +9,9 @@ test "$GITHUB_REF" = "refs/tags/$GITHUB_REF_NAME"
 source scripts/release/image-manifest.sh
 commit=$(git rev-parse HEAD)
 require_tag_commit "$GITHUB_REF" "$commit"
+if [[ "$GITHUB_REF_NAME" == v*-rc.* ]]; then
+  require_tier3_lkgr "$commit"
+fi
 directory=$(mktemp -d "$RUNNER_TEMP/wasalx-release.XXXXXX")
 download_main_image_manifest "$commit" "$directory"
 manifest="$directory/images-manifest.json"

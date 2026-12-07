@@ -20,9 +20,15 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
    The CI checks include unit tests, type checking, lint, PostgreSQL and
    browser integration, and infrastructure validation for Helm, promtool,
    OpenTofu, migrations, and the secret adapter. Dependency review runs on the
-   pull request.
+   pull request. RC promotion also requires a successful scheduled or full
+   manual Tier 3 run on `main` for the exact tag commit. That run attempt must
+   have successful `ci-gate` and `code-scanning-gate` jobs for the same SHA.
 3. **Clean security state.** This platform repository and its Zammad add-on
    repository each have zero open high or critical CodeQL and Dependabot alerts.
+   In full Tier 3 CI, `code-scanning-gate` runs after CodeQL and blocks on any
+   open platform alert with high or critical security severity or error rule
+   severity. RC promotion rechecks the platform's current alerts with the same
+   gate. An unavailable or invalid API response blocks qualification.
 4. **Proven as an RC.** After [RC publication](../.github/workflows/release.yml),
    qualify its exact commit and digests on DEV under the
    [staging mode](../DELIVERY.md#environments). Use the [unattended DEV deployment
@@ -50,6 +56,15 @@ commit's push to `main`.
 The [image publication runbook](runbooks/images-by-digest.md) describes the
 independent `:main` discovery alias workflow. Release admission uses the
 exact commit's immutable publication and CI evidence.
+
+The [unattended DEV deployment template](../scripts/dev-install/templates/dev-deploy.py)
+starts with up to ten successful scheduled runs and ten successful manual runs
+on `main`. It checks ancestry against the installed commit before verifying both
+gate jobs and a successful main push publication for the exact candidate SHA.
+Host sealing verifies Tier 3 qualification again before admitting the candidate.
+DEV holds the last-good deployment when no newer candidate qualifies. Activation on the live DEV host
+(`dev-pull.py`) and the Tier 3 check for the pinned Zammad add-on are tracked
+in [#1280](https://github.com/WasalX/wasalx-platform/issues/1280).
 
 Live-provider qualification with real WhatsApp or Meta services and real
 customers is a separate milestone that requires the owner's approval for the

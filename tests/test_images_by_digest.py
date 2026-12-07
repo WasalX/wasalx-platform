@@ -116,6 +116,276 @@ def receipt_metadata(image, artifact_id, payload):
             "digest": images.sha256(payload), "size_in_bytes": len(payload)}
 
 
+class Tier3PromotionTests(unittest.TestCase):
+    commit = "a" * 40
+    repo = "WasalX/wasalx-platform"
+    compare = f"repos/{repo}/compare/{commit}...main"
+    alerts = f"repos/{repo}/code-scanning/alerts?state=open&per_page=100"
+    jobs = f"repos/{repo}/actions/runs/42/attempts/3/jobs?per_page=100"
+
+    def runs(self, event):
+        return (
+            f"repos/{self.repo}/actions/workflows/ci.yml/runs"
+            f"?branch=main&head_sha={self.commit}&event={event}&status=success&per_page=100"
+        )
+
+    def run_gate(self, function, replies):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            gh = fixture / "gh"
+            gh.write_text(
+                textwrap.dedent("""\
+                #!/usr/bin/env python3
+                import json
+                import sys
+                from pathlib import Path
+
+                fixture = Path(__file__).parent
+                args = sys.argv[1:]
+                if args[0] != "api":
+                    raise SystemExit(90)
+                if args[1:3] == ["--paginate", "--slurp"]:
+                    route, = args[3:]
+                else:
+                    route, *options = args[1:]
+                    if options != ["--jq", ".status"]:
+                        raise SystemExit(91)
+                log = fixture / "calls"
+                calls = log.read_text().splitlines() if log.exists() else []
+                with log.open("a") as stream:
+                    stream.write(route + "\\n")
+                responses = json.loads((fixture / "responses.json").read_text())[route]
+                code, output, diagnostic = responses[calls.count(route)]
+                print(output)
+                print(diagnostic, file=sys.stderr)
+                raise SystemExit(code)
+                """),
+                encoding="utf-8",
+            )
+            gh.chmod(0o700)
+            (fixture / "responses.json").write_text(
+                json.dumps(replies), encoding="utf-8"
+            )
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    'source scripts/release/image-manifest.sh; sleep() { return 0; }; "$@"',
+                    "gate",
+                    function,
+                    self.commit,
+                ],
+                cwd=ROOT,
+                env=os.environ
+                | {
+                    "PATH": f"{fixture}{os.pathsep}{os.environ['PATH']}",
+                    "GITHUB_REPOSITORY": self.repo,
+                },
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            calls = fixture / "calls"
+            return result, calls.read_text().splitlines() if calls.exists() else []
+
+    @staticmethod
+    def reply(value):
+        return [(0, json.dumps(value), "")]
+
+    @staticmethod
+    def alert(number, security, severity):
+        return {
+            "number": number,
+            "rule": {
+                "id": "fixture-rule",
+                "security_severity_level": security,
+                "severity": severity,
+            },
+            "most_recent_instance": {"message": {"text": "private fixture snippet"}},
+        }
+
+    def test_code_scanning_checks_every_page_and_logs_only_alert_metadata(self):
+        nonblocking = [self.alert(1, "Low", "warning"), self.alert(2, "medium", "note")]
+        for security, severity in (
+            (None, None),
+            ("HIGH", "warning"),
+            ("critical", "note"),
+            ("low", "ERROR"),
+        ):
+            with self.subTest(security=security, severity=severity):
+                blocking = [self.alert(3, security, severity)] if severity else []
+                result, calls = self.run_gate(
+                    "require_clean_code_scanning",
+                    {self.alerts: self.reply([nonblocking, blocking])},
+                )
+                self.assertEqual(result.returncode, int(bool(blocking)), result.stderr)
+                self.assertEqual(calls, [self.alerts])
+                output = result.stdout + result.stderr
+                self.assertNotIn("private fixture snippet", output)
+                if blocking:
+                    self.assertIn("fixture-rule", output)
+                    self.assertIn("1 open blocking code-scanning alert", output)
+
+    def test_code_scanning_retries_only_transient_errors_and_fails_closed(self):
+        server = (1, "partial response", "gh: server error (HTTP 503)")
+        network = (1, "", 'Get "https://example.invalid/private": unexpected EOF')
+        for responses, status, attempts in (
+            (self.reply([[]]), 0, 1),
+            ([server, network, *self.reply([[]])], 0, 3),
+            ([(124, "", ""), *self.reply([[]])], 0, 2),
+            ([server, server, server], 1, 3),
+            ([(1, "", "gh: private body (HTTP 403)")], 1, 1),
+            ([(1, "", "gh: private body (HTTP 429)")], 1, 1),
+            ([(0, "[[]] broken", "")], 1, 1),
+            (self.reply([]), 1, 1),
+            (self.reply([[{"rule": "invalid"}]]), 1, 1),
+        ):
+            with self.subTest(responses=responses):
+                result, calls = self.run_gate(
+                    "require_clean_code_scanning", {self.alerts: responses}
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(calls, [self.alerts] * attempts)
+                self.assertNotIn("private", result.stdout + result.stderr)
+                self.assertNotIn("partial response", result.stdout + result.stderr)
+
+    def qualification_fixture(self, event, *, run_fields=None, jobs=None):
+        run = {
+            "head_sha": self.commit,
+            "head_branch": "main",
+            "event": event,
+            "path": ".github/workflows/ci.yml",
+            "head_repository": {"full_name": self.repo},
+            "id": 42,
+            "run_attempt": 3,
+            "status": "completed",
+            "conclusion": "success",
+        } | (run_fields or {})
+        if jobs is None:
+            jobs = [
+                {
+                    "name": name,
+                    "head_sha": self.commit,
+                    "status": "completed",
+                    "conclusion": "success",
+                }
+                for name in ("ci-gate", "code-scanning-gate")
+            ]
+        pages = [{"jobs": jobs, "total_count": len(jobs)}]
+        return {
+            self.compare: [(0, "ahead", "")],
+            **{
+                self.runs(kind): self.reply(
+                    [
+                        {
+                            "workflow_runs": [run] if kind == event else [],
+                            "total_count": int(kind == event),
+                        }
+                    ]
+                )
+                for kind in ("schedule", "workflow_dispatch")
+            },
+            self.jobs: self.reply(pages),
+            self.alerts: self.reply([[]]),
+        }
+
+    def test_tier3_accepts_green_schedule_or_dispatch_and_rechecks_current_alerts(self):
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                replies = self.qualification_fixture(event)
+                result, calls = self.run_gate("require_tier3_lkgr", replies)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls[0], self.compare)
+                self.assertEqual(calls[-2:], [self.jobs, self.alerts])
+                replies[self.alerts] = self.reply([[self.alert(1, "high", "warning")]])
+                result, calls = self.run_gate("require_tier3_lkgr", replies)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(calls[-1], self.alerts)
+
+    def test_tier3_requires_complete_attempt_job_pages(self):
+        replies = self.qualification_fixture("schedule")
+        [ci_gate, scanning_gate] = json.loads(replies[self.jobs][0][1])[0]["jobs"]
+        unrelated = [{"name": f"suite-{index}"} for index in range(99)]
+        first_page = {"jobs": [*unrelated, ci_gate], "total_count": 101}
+        second_page = {"jobs": [scanning_gate], "total_count": 101}
+        for pages, expected in (([first_page, second_page], 0), ([first_page], 1)):
+            with self.subTest(expected=expected):
+                replies[self.jobs] = self.reply(pages)
+                result, calls = self.run_gate("require_tier3_lkgr", replies)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(self.alerts in calls, expected == 0)
+                self.assertEqual(calls.count(self.jobs), 1)
+
+    def test_tier3_retries_transient_run_and_job_lookups(self):
+        replies = self.qualification_fixture("schedule")
+        runs = self.runs("schedule")
+        replies[runs][:0] = [
+            (1, "", "gh: server error (HTTP 503)"),
+            (1, "", 'Get "https://example.invalid/private": unexpected EOF'),
+        ]
+        replies[self.jobs][:0] = [(124, "", "")]
+        result, calls = self.run_gate("require_tier3_lkgr", replies)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            calls, [self.compare, runs, runs, runs, self.jobs, self.jobs, self.alerts]
+        )
+        self.assertNotIn("private", result.stdout + result.stderr)
+
+    def test_tier3_fails_closed_without_retrying_http_4xx_or_invalid_json(self):
+        for endpoint, failure in (
+            (self.runs("schedule"), (1, "", "gh: private timed out (HTTP 403)")),
+            (self.jobs, (1, "", "gh: private response (HTTP 429)")),
+            (self.jobs, (0, "invalid private JSON", "")),
+        ):
+            with self.subTest(endpoint=endpoint, failure=failure):
+                replies = self.qualification_fixture("schedule")
+                replies[endpoint].insert(0, failure)
+                result, calls = self.run_gate("require_tier3_lkgr", replies)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(calls.count(endpoint), 1)
+                self.assertNotIn(self.alerts, calls)
+                self.assertNotIn("private", result.stdout + result.stderr)
+
+    def test_tier3_rejects_push_only_wrong_sha_maintenance_and_api_errors(self):
+        skipped = {
+            "name": "ci-gate",
+            "head_sha": self.commit,
+            "status": "completed",
+            "conclusion": "skipped",
+        }
+        green = {
+            "name": "code-scanning-gate",
+            "head_sha": self.commit,
+            "status": "completed",
+            "conclusion": "success",
+        }
+        for replies in (
+            self.qualification_fixture("push"),
+            self.qualification_fixture("schedule", run_fields={"head_sha": "b" * 40}),
+            self.qualification_fixture("workflow_dispatch", jobs=[skipped, green]),
+            self.qualification_fixture("workflow_dispatch", jobs=[green]),
+            self.qualification_fixture(
+                "workflow_dispatch",
+                jobs=[
+                    skipped | {"conclusion": "success"},
+                    green | {"head_sha": "b" * 40},
+                ],
+            ),
+            self.qualification_fixture("schedule")
+            | {self.jobs: [(1, "", "gh: HTTP 503")] * 3},
+            self.qualification_fixture("schedule")
+            | {self.runs("schedule"): self.reply([{}])},
+            self.qualification_fixture("schedule")
+            | {self.compare: [(0, "diverged", "")]},
+        ):
+            with self.subTest(replies=replies):
+                result, calls = self.run_gate("require_tier3_lkgr", replies)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertNotIn(self.alerts, calls)
+
+
 class ImagePublicationTests(unittest.TestCase):
     def test_git_archives_disable_autocrlf(self):
         script_paths = subprocess.check_output(

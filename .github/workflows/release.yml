@@ -21,7 +21,7 @@ jobs:
     environment: stg
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions: {actions: read, contents: write, packages: write}
+    permissions: {actions: read, contents: write, packages: write, security-events: read}
     steps:
       - name: Require a release candidate tag
         run: '[[ "$GITHUB_REF_NAME" == v*-rc.* ]]'
