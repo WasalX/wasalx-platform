@@ -414,6 +414,10 @@ test("runtime bootstrap binds valid OIDC subjects, ignores blank legacy subjects
       def self.setup = true
     end
 
+    if (raw_key = ENV.delete('BOOTSTRAP_TEST_RAW_ENV_KEY'))
+      ENV[raw_key] = [ENV.delete('BOOTSTRAP_TEST_RAW_ENV_HEX')].pack('H*')
+    end
+
     Dir.mktmpdir do |root|
       Dir.chdir(root) do
         FileUtils.mkdir_p('lib/wasalx')
@@ -502,23 +506,89 @@ test("runtime bootstrap binds valid OIDC subjects, ignores blank legacy subjects
     },
   });
 
-  for (const invalidSubject of ["   ", "\t", " owner-subject", "owner-subject ", "owner\x07subject", "owner\nsubject", "owner\rsubject", "owner\u200bsubject", "a".repeat(251)]) {
-    const invalid = runCase({
-      BOOTSTRAP_TEST_FRESH_DB: "false",
-      WASALX_SERVICE_IDENTITY_MODE: "",
-      WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: invalidSubject,
+  const invalidSubjects = [
+    "   ",
+    "\t",
+    " owner-subject",
+    "owner-subject ",
+    "\u00A0subject",
+    "subject\u00A0",
+    "\u3000",
+    "\u2003",
+    "owner\x07subject",
+    "owner\nsubject",
+    "owner\rsubject",
+    "owner\u200bsubject",
+    "sub\u2028ject",
+    "sub\u2029ject",
+    "a".repeat(251),
+  ];
+
+  for (const mode of [
+    { label: "legacy", BOOTSTRAP_TEST_FRESH_DB: "false", WASALX_SERVICE_IDENTITY_MODE: "" },
+    { label: "fresh", BOOTSTRAP_TEST_FRESH_DB: "true", WASALX_SERVICE_IDENTITY_MODE: "fresh" },
+  ]) {
+    for (const invalidSubject of invalidSubjects) {
+      const invalid = runCase({
+        BOOTSTRAP_TEST_FRESH_DB: mode.BOOTSTRAP_TEST_FRESH_DB,
+        WASALX_SERVICE_IDENTITY_MODE: mode.WASALX_SERVICE_IDENTITY_MODE,
+        WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: invalidSubject,
+      });
+      assert.equal(invalid.status, 1, `expected ${mode.label}-mode rejection for ${JSON.stringify(invalidSubject)}`);
+      assert.equal(invalid.stderr.trim(), "WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT");
+    }
+
+    for (const rawCase of [
+      { label: "invalid UTF-8 under UTF-8 locale", env: { LC_ALL: undefined, LC_CTYPE: undefined, LANG: "C.UTF-8" }, hex: "6162ff6364" },
+      { label: "invalid UTF-8 under C locale", env: { LC_ALL: "C", LC_CTYPE: undefined, LANG: "C" }, hex: "6162ff6364" },
+      { label: "leading NBSP under C locale", env: { LC_ALL: "C", LC_CTYPE: undefined, LANG: "C" }, hex: "c2a07375626a656374" },
+      { label: "line separator under C locale", env: { LC_ALL: "C", LC_CTYPE: undefined, LANG: "C" }, hex: "737562e280a86a656374" },
+    ]) {
+      const invalid = runCase({
+        ...rawCase.env,
+        BOOTSTRAP_TEST_FRESH_DB: mode.BOOTSTRAP_TEST_FRESH_DB,
+        WASALX_SERVICE_IDENTITY_MODE: mode.WASALX_SERVICE_IDENTITY_MODE,
+        BOOTSTRAP_TEST_RAW_ENV_KEY: "WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT",
+        BOOTSTRAP_TEST_RAW_ENV_HEX: rawCase.hex,
+      });
+      assert.equal(invalid.status, 1, `expected ${mode.label}-mode rejection for ${rawCase.label}`);
+      assert.equal(
+        invalid.stderr.trim(),
+        "WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT",
+        `expected named configuration error for ${mode.label}-mode ${rawCase.label}, got: ${invalid.stderr}`,
+      );
+    }
+
+    const cLocaleNonAscii = runCase({
+      LC_ALL: "C",
+      LC_CTYPE: undefined,
+      LANG: "C",
+      BOOTSTRAP_TEST_FRESH_DB: mode.BOOTSTRAP_TEST_FRESH_DB,
+      WASALX_SERVICE_IDENTITY_MODE: mode.WASALX_SERVICE_IDENTITY_MODE,
+      WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: "owner-caf\u00e9",
     });
-    assert.equal(invalid.status, 1, `expected rejection for ${JSON.stringify(invalidSubject)}`);
-    assert.equal(invalid.stderr.trim(), "WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT");
+    assert.equal(cLocaleNonAscii.status, 0, `expected ${mode.label}-mode C-locale valid UTF-8 subject to succeed, got: ${cLocaleNonAscii.stderr}`);
+    const cLocaleLines = cLocaleNonAscii.stdout.trim().split(/\r?\n/u);
+    assert.equal(cLocaleLines[0], "WASALX_ZAMMAD_BOOTSTRAP_OK");
+    assert.deepEqual(JSON.parse(cLocaleLines[1]).bindings, [
+      { user_id: 1, provider: "openid_connect", uid: "owner-caf\u00e9", username: "owner-caf\u00e9" },
+    ]);
   }
 
-  for (const invalidFreshSubject of ["   ", "a".repeat(251)]) {
-    const invalid = runCase({
-      BOOTSTRAP_TEST_FRESH_DB: "true",
-      WASALX_SERVICE_IDENTITY_MODE: "fresh",
-      WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: invalidFreshSubject,
-    });
-    assert.equal(invalid.status, 1, `expected fresh-mode rejection for ${JSON.stringify(invalidFreshSubject)}`);
-    assert.equal(invalid.stderr.trim(), "WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT");
-  }
+  const invalidEmailUtf8 = runCase({
+    LC_ALL: undefined,
+    LC_CTYPE: undefined,
+    LANG: "C.UTF-8",
+    BOOTSTRAP_TEST_FRESH_DB: "false",
+    WASALX_SERVICE_IDENTITY_MODE: "",
+    WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT: "",
+    BOOTSTRAP_TEST_RAW_ENV_KEY: "WASALX_ZAMMAD_BOOTSTRAP_EMAIL",
+    BOOTSTRAP_TEST_RAW_ENV_HEX: "6162ff6364",
+  });
+  assert.equal(invalidEmailUtf8.status, 1, "expected rejection for invalid UTF-8 email");
+  assert.equal(
+    invalidEmailUtf8.stderr.trim(),
+    "WASALX_ZAMMAD_BOOTSTRAP_CONFIGURATION_INVALID:WASALX_ZAMMAD_BOOTSTRAP_EMAIL",
+    `expected named configuration error for invalid UTF-8 email, got: ${invalidEmailUtf8.stderr}`,
+  );
 });
