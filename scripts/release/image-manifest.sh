@@ -82,18 +82,21 @@ require_main_ancestor() {
   [[ "$status" == ahead || "$status" == identical ]] || { echo '::error::Commit is outside main'; return 1; }
 }
 
-require_clean_code_scanning() (
-  local endpoint="repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=open&per_page=100"
-  local diagnostics response blockers count attempt status
+read_paginated_github_api() (
+  local endpoint=$1 diagnostics response attempt status
   local http_error='^gh: (.* \()?HTTP'
   local network_error='deadline exceeded|timed out|connection (reset|refused|aborted|closed)|no such host|network (error|is unreachable)|temporary failure|: EOF$|unexpected EOF|broken pipe|server misbehaving|GOAWAY|TLS handshake'
   diagnostics=$(mktemp) || return
   trap 'rm -f -- "$diagnostics"' EXIT
 
   for attempt in 1 2 3; do
-    status=0
-    response=$(timeout --kill-after=1s 20s gh api --paginate --slurp "$endpoint" 2>"$diagnostics") || status=$?
-    if ((status == 0 || attempt == 3)); then break; fi
+    if response=$(timeout --kill-after=1s 20s gh api --paginate --slurp "$endpoint" 2>"$diagnostics"); then
+      printf '%s\n' "$response"
+      return
+    else
+      status=$?
+    fi
+    if ((attempt == 3)); then break; fi
     if grep -Eq "$http_error 4[0-9]{2}\)?$" "$diagnostics"; then break; fi
     if ((status != 124 && status != 137)) &&
       ! grep -Eiq "$http_error 5[0-9]{2}\)?$|$network_error" "$diagnostics"; then
@@ -101,10 +104,16 @@ require_clean_code_scanning() (
     fi
     sleep "$attempt" || return
   done
-  if ((status != 0)); then
+  return 1
+)
+
+require_clean_code_scanning() {
+  local endpoint="repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=open&per_page=100"
+  local response blockers count
+  response=$(read_paginated_github_api "$endpoint") || {
     echo '::error::Could not read open code-scanning alerts' >&2
     return 1
-  fi
+  }
 
   blockers=$(jq -ces '
     def valid_alert:
@@ -129,11 +138,11 @@ require_clean_code_scanning() (
     jq -c '.[]' <<<"$blockers"
     return 1
   fi
-)
+}
 
 tier3_records() {
   local endpoint=$1 field=$2 pages
-  pages=$(timeout --kill-after=1s 20s gh api --paginate --slurp "$endpoint" 2>/dev/null) || {
+  pages=$(read_paginated_github_api "$endpoint") || {
     echo '::error::Could not read Tier 3 workflow evidence' >&2
     return 1
   }

@@ -3277,7 +3277,7 @@ test("code-scanning admission runs only after Tier 3 CodeQL and before RC promot
   assert.equal(release.stg.permissions["security-events"], "read");
   assert.equal(release.prod.permissions["security-events"], undefined);
   const promote = await read("scripts/release/promote-tag.sh");
-  assert.match(promote, /if \[\[ "\$GITHUB_REF_NAME" == v\*-rc\.\* \]\]; then\n  require_tier3_lkgr "\$commit"\nfi/u);
+  assert.match(promote, /if \[\[ "\$GITHUB_REF_NAME" == v\*-rc\.\* \]\]; then\n {2}require_tier3_lkgr "\$commit"\nfi/u);
   assert(promote.indexOf("require_tier3_lkgr") < promote.indexOf("download_main_image_manifest"));
 });
 

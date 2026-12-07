@@ -58,10 +58,11 @@ independent `:main` discovery alias workflow. Release admission uses the
 exact commit's immutable publication and CI evidence.
 
 The [unattended DEV deployment template](../scripts/dev-install/templates/dev-deploy.py)
-selects the newest candidate in its main push publication window whose exact
-commit also has a successful Tier 3 attempt with both gate jobs green. If the
-tip lacks Tier 3 evidence, it checks earlier candidates and holds the last-good
-deployment when no newer candidate qualifies. Activation on the live DEV host
+starts with up to ten successful scheduled runs and ten successful manual runs
+on `main`. It checks ancestry against the installed commit before verifying both
+gate jobs and a successful main push publication for the exact candidate SHA.
+Host sealing verifies Tier 3 qualification again before admitting the candidate.
+DEV holds the last-good deployment when no newer candidate qualifies. Activation on the live DEV host
 (`dev-pull.py`) and the Tier 3 check for the pinned Zammad add-on are tracked
 in [#1280](https://github.com/WasalX/wasalx-platform/issues/1280).
 

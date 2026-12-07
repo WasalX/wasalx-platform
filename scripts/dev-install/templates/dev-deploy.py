@@ -24,8 +24,8 @@ ATTEMPT = "images-manifest-attempt.json"
 DEV_COMPOSE = "dev-compose.json"
 DEV_COMPOSE_PROVENANCE = "dev-compose-attestation"
 DEV_COMPOSE_BUNDLE = "dev-compose.sigstore.json"
-RUNS = "/actions/workflows/ci.yml/runs?status=success&event=push&branch=main&per_page=5"
-TIER3_EVENTS = {"schedule", "workflow_dispatch"}
+RUNS = "/actions/workflows/ci.yml/runs?status=success&branch=main&per_page=10"
+TIER3_EVENTS = ("schedule", "workflow_dispatch")
 TIER3_GATES = ["ci-gate", "code-scanning-gate"]
 JOB_PAGE_SIZE = 100
 MAX_JOB_PAGES = 10
@@ -68,69 +68,88 @@ def command(args, work, timeout, *, env=None):
     )
 
 
-def green_main_ci(run):
-    return (
-        run["status"] == "completed"
+def green_main_ci_runs(api, event, commit=None):
+    path = f"{RUNS}&event={event}"
+    if commit is not None:
+        path += f"&head_sha={PULL['object_sha'](commit)}"
+    runs = [
+        run
+        for run in api.json(path)["workflow_runs"]
+        if run["event"] == event
+        and run["status"] == "completed"
         and run["conclusion"] == "success"
         and run["head_branch"] == "main"
         and run["path"] == ".github/workflows/ci.yml"
         and run["head_repository"]["full_name"] == REPO
+        and (commit is None or run["head_sha"] == commit)
+    ]
+    PULL["require"](all(PULL["positive_int"](run["run_number"]) for run in runs))
+    return runs
+
+
+def tier3_runs(api, commit=None):
+    return sorted(
+        (
+            run
+            for event in TIER3_EVENTS
+            for run in green_main_ci_runs(api, event, commit)
+        ),
+        key=lambda run: run["run_number"],
+        reverse=True,
+    )
+
+
+def tier3_attempt_passed(api, run, commit):
+    run_id, attempt = run["id"], run["run_attempt"]
+    PULL["require"](PULL["positive_int"](run_id) and PULL["positive_int"](attempt))
+    path = f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page={JOB_PAGE_SIZE}"
+    response = api.json(path)
+    total, jobs = response["total_count"], response["jobs"]
+    PULL["require"](
+        type(total) is int
+        and 0 <= total <= MAX_JOB_PAGES * JOB_PAGE_SIZE
+        and isinstance(jobs, list)
+    )
+    for offset in range(JOB_PAGE_SIZE, total, JOB_PAGE_SIZE):
+        page = api.json(f"{path}&page={1 + offset // JOB_PAGE_SIZE}")
+        PULL["require"](page["total_count"] == total and isinstance(page["jobs"], list))
+        jobs = jobs + page["jobs"]
+    PULL["require"](len(jobs) == total)
+    gates = [job for job in jobs if job["name"] in TIER3_GATES]
+    return sorted(job["name"] for job in gates) == TIER3_GATES and all(
+        job["head_sha"] == commit
+        and job["status"] == "completed"
+        and job["conclusion"] == "success"
+        for job in gates
     )
 
 
 def qualified_tier3_run(api, commit):
-    filters = f"status=success&branch=main&head_sha={commit}&per_page=10"
-    runs = api.json(f"/actions/workflows/ci.yml/runs?{filters}")["workflow_runs"]
-    for run in runs:
-        if (
-            run["head_sha"] != commit
-            or run["event"] not in TIER3_EVENTS
-            or not green_main_ci(run)
-        ):
-            continue
-        run_id, attempt = run["id"], run["run_attempt"]
-        PULL["require"](PULL["positive_int"](run_id) and PULL["positive_int"](attempt))
-        path = (
-            f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page={JOB_PAGE_SIZE}"
-        )
-        response = api.json(path)
-        total, jobs = response["total_count"], response["jobs"]
-        PULL["require"](
-            type(total) is int
-            and 0 <= total <= MAX_JOB_PAGES * JOB_PAGE_SIZE
-            and isinstance(jobs, list)
-        )
-        for offset in range(JOB_PAGE_SIZE, total, JOB_PAGE_SIZE):
-            page = api.json(f"{path}&page={1 + offset // JOB_PAGE_SIZE}")
-            PULL["require"](
-                page["total_count"] == total and isinstance(page["jobs"], list)
-            )
-            jobs = jobs + page["jobs"]
-        PULL["require"](len(jobs) == total)
-        gates = [job for job in jobs if job["name"] in TIER3_GATES]
-        if sorted(job["name"] for job in gates) == TIER3_GATES and all(
-            job["head_sha"] == commit
-            and job["status"] == "completed"
-            and job["conclusion"] == "success"
-            for job in gates
-        ):
-            return run
-    return None
+    return next(
+        (
+            run
+            for run in tier3_runs(api, commit)
+            if tier3_attempt_passed(api, run, commit)
+        ),
+        None,
+    )
 
 
 def latest(api, baseline=None):
-    runs = [
-        run
-        for run in api.json(RUNS)["workflow_runs"]
-        if run["event"] == "push" and green_main_ci(run)
-    ]
-    PULL["require"](all(PULL["positive_int"](run["run_number"]) for run in runs))
-    for run in sorted(runs, key=lambda item: item["run_number"], reverse=True):
+    candidates = {}
+    for run in tier3_runs(api):
         commit = PULL["object_sha"](run["head_sha"])
-        if commit == baseline or qualified_tier3_run(api, commit) is None:
+        candidates.setdefault(commit, []).append(run)
+    for commit, runs in candidates.items():
+        if commit == baseline:
+            break
+        if baseline is not None and not forward(api, baseline, commit):
             continue
-        if baseline is None or forward(api, baseline, commit):
-            return commit, run
+        if not any(tier3_attempt_passed(api, run, commit) for run in runs):
+            continue
+        pushes = green_main_ci_runs(api, "push", commit)
+        if pushes:
+            return commit, max(pushes, key=lambda run: run["run_number"])
     return None
 
 

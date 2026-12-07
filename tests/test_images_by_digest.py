@@ -316,6 +316,37 @@ class Tier3PromotionTests(unittest.TestCase):
                 result, calls = self.run_gate("require_tier3_lkgr", replies)
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual(self.alerts in calls, expected == 0)
+                self.assertEqual(calls.count(self.jobs), 1)
+
+    def test_tier3_retries_transient_run_and_job_lookups(self):
+        replies = self.qualification_fixture("schedule")
+        runs = self.runs("schedule")
+        replies[runs][:0] = [
+            (1, "", "gh: server error (HTTP 503)"),
+            (1, "", 'Get "https://example.invalid/private": unexpected EOF'),
+        ]
+        replies[self.jobs][:0] = [(124, "", "")]
+        result, calls = self.run_gate("require_tier3_lkgr", replies)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            calls, [self.compare, runs, runs, runs, self.jobs, self.jobs, self.alerts]
+        )
+        self.assertNotIn("private", result.stdout + result.stderr)
+
+    def test_tier3_fails_closed_without_retrying_http_4xx_or_invalid_json(self):
+        for endpoint, failure in (
+            (self.runs("schedule"), (1, "", "gh: private timed out (HTTP 403)")),
+            (self.jobs, (1, "", "gh: private response (HTTP 429)")),
+            (self.jobs, (0, "invalid private JSON", "")),
+        ):
+            with self.subTest(endpoint=endpoint, failure=failure):
+                replies = self.qualification_fixture("schedule")
+                replies[endpoint].insert(0, failure)
+                result, calls = self.run_gate("require_tier3_lkgr", replies)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(calls.count(endpoint), 1)
+                self.assertNotIn(self.alerts, calls)
+                self.assertNotIn("private", result.stdout + result.stderr)
 
     def test_tier3_rejects_push_only_wrong_sha_maintenance_and_api_errors(self):
         skipped = {
@@ -343,7 +374,7 @@ class Tier3PromotionTests(unittest.TestCase):
                 ],
             ),
             self.qualification_fixture("schedule")
-            | {self.jobs: [(1, "", "gh: HTTP 503")]},
+            | {self.jobs: [(1, "", "gh: HTTP 503")] * 3},
             self.qualification_fixture("schedule")
             | {self.runs("schedule"): self.reply([{}])},
             self.qualification_fixture("schedule")

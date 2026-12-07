@@ -52,10 +52,12 @@ test("release promotion uses existing tags and the intended environment protecti
   assert.equal(jobs.prod.needs, "stable-preflight");
   assert(!Object.hasOwn(jobs.stg, "needs"));
   const commands = [script, helper, ...preflight.steps.map(step => step.run ?? "")];
+  const promotionPermissions = { actions: "read", contents: "write", packages: "write" };
+  assert.deepEqual(jobs.prod.permissions, promotionPermissions);
+  assert.deepEqual(jobs.stg.permissions, { ...promotionPermissions, "security-events": "read" });
   for (const name of ["prod", "stg"]) {
     const job = jobs[name];
     assert.equal(job.environment, name);
-    assert.deepEqual(job.permissions, { actions: "read", contents: "write", packages: "write" });
     assert(job.steps.some(step => step.run === "bash scripts/release/promote-tag.sh"));
     commands.push(...job.steps.map(step => step.run ?? ""));
   }
@@ -144,18 +146,25 @@ generate_release_notes "$manifest" "$FIXTURE_TAG" "$FIXTURE_COMMIT" "$GITHUB_REP
   }
 });
 
-test("release promotion verifies the registry's exact manifest bytes", () => {
+test("release promotion gates the exact RC commit and verifies the registry's manifest bytes", () => {
   const image = "registry.example/fixture/worker";
-  const tag = "v1.2.3-rc.1";
+  const rc = "v1.2.3-rc.1";
+  const stable = "v1.2.3";
+  const commit = "a".repeat(40);
   const manifest =
     '{"schemaVersion":2,"mediaType":"application/vnd.docker.distribution.manifest.v2+json"}';
   const digest = `sha256:${createHash("sha256").update(manifest).digest("hex")}`;
   const fixture = String.raw`
 source() { [[ "$1" == scripts/release/image-manifest.sh ]]; }
-git() { printf 'fixture-commit\n'; }
-require_tag_commit() { :; }
-download_main_image_manifest() { :; }
-attest_release_manifest() { [[ "$2" == fixture-commit ]]; }
+git() { [[ "$*" == 'rev-parse HEAD' ]] && printf '%s\n' "$FIXTURE_COMMIT"; }
+require_tag_commit() { [[ "$*" == "$GITHUB_REF $FIXTURE_COMMIT" ]]; }
+require_tier3_lkgr() {
+  [[ "$#" == 1 && "$1" == "$FIXTURE_COMMIT" ]] || return 2
+  printf 'Tier 3 lookup for %s\n' "$1"
+  return "$FIXTURE_TIER3_STATUS"
+}
+download_main_image_manifest() { [[ "$1" == "$FIXTURE_COMMIT" && -d "$2" ]]; }
+attest_release_manifest() { [[ "$2" == "$FIXTURE_COMMIT" ]]; }
 generate_release_notes() { printf 'Fixture release notes\n'; }
 cosign() { :; }
 python3() { :; }
@@ -185,14 +194,27 @@ gh() {
     'release view') printf 'release not found\n'; return 1 ;;
     'release create')
       [[ "$6" == --notes-file && "$7" == "$directory/release-notes.md" && "$(cat -- "$7")" == 'Fixture release notes' ]] || return 2
-      printf 'prerelease created\n'
+      if [[ "$GITHUB_REF_NAME" == v*-rc.* ]]; then
+        [[ "$8" == --prerelease && "$9" == "$GITHUB_REF_NAME" ]] || return 2
+      else
+        [[ "$8" == "$GITHUB_REF_NAME" ]] || return 2
+      fi
+      printf 'release created\n'
       ;;
     *) return 2 ;;
   esac
 }
 builtin source scripts/release/promote-tag.sh
 `;
-  for (const bytes of [manifest, `${manifest}\n`]) {
+  const tier3 = `Tier 3 lookup for ${commit}`;
+  const changedBytes = `${manifest}\n`;
+  const actual = `sha256:${createHash("sha256").update(changedBytes).digest("hex")}`;
+  for (const [tag, bytes, tier3Status, status, output] of [
+    [rc, manifest, 0, 0, [tier3, "release created"]],
+    [rc, manifest, 1, 1, [tier3]],
+    [rc, changedBytes, 0, 1, [tier3, `::error::Digest mismatch for ${image}:${rc} (expected ${digest}, got ${actual})`]],
+    [stable, manifest, 1, 0, ["release created"]],
+  ]) {
     const result = spawnSync(bash, ["--noprofile", "--norc", "-c", fixture], {
       cwd: fileURLToPath(new URL("../", import.meta.url)),
       encoding: "utf8",
@@ -205,23 +227,16 @@ builtin source scripts/release/promote-tag.sh
         GITHUB_REF: `refs/tags/${tag}`,
         GITHUB_REF_NAME: tag,
         RUNNER_TEMP: "/tmp",
+        FIXTURE_COMMIT: commit,
+        FIXTURE_TIER3_STATUS: String(tier3Status),
         FIXTURE_IMAGE: image,
         FIXTURE_DIGEST: digest,
         FIXTURE_MANIFEST: bytes,
       },
     });
     assert.ifError(result.error);
-    if (bytes === manifest) {
-      assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-      assert.equal(result.stdout.trim(), "prerelease created");
-    } else {
-      assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
-      const actual = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-      assert.equal(
-        result.stdout.trim(),
-        `::error::Digest mismatch for ${image}:${tag} (expected ${digest}, got ${actual})`,
-      );
-    }
+    assert.equal(result.status, status, `${result.stdout}${result.stderr}`);
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/u), output);
   }
 });
 

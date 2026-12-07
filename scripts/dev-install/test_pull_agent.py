@@ -132,6 +132,7 @@ class MainDeploymentTests(unittest.TestCase):
         ]
         self.tier3 = dict(self.run, id=20, run_attempt=2, event="schedule")
         self.qualifications = {COMMIT: [self.tier3]}
+        self.direction = {"status": "ahead", "base_commit": {"sha": MOVED}}
         self.tier3_jobs = [
             {
                 "name": name,
@@ -155,17 +156,32 @@ class MainDeploymentTests(unittest.TestCase):
         self.receipt = self.state / "records" / f"{self.identifier}.json"
 
     def api_result(self, path):
-        if path == self.module["RUNS"]:
-            return {"workflow_runs": self.pushes}
         if path.startswith("/actions/workflows/ci.yml/runs?"):
             filters = dict(part.split("=", 1) for part in path.split("?")[1].split("&"))
             self.assertEqual(filters["branch"], "main")
             self.assertEqual(filters["status"], "success")
-            return {"workflow_runs": self.qualifications.get(filters["head_sha"], [])}
+            commit, event = filters.get("head_sha"), filters.get("event")
+            if event == "push":
+                runs = [
+                    run for run in self.pushes if not commit or run["head_sha"] == commit
+                ]
+            else:
+                runs = [
+                    run
+                    for rows in self.qualifications.values()
+                    for run in rows
+                    if (not commit or run["head_sha"] == commit)
+                    and (not event or run["event"] == event)
+                ]
+            return {
+                "workflow_runs": sorted(
+                    runs, key=lambda run: run["run_number"], reverse=True
+                )[: int(filters["per_page"])]
+            }
         if path == "/actions/runs/20/attempts/2/jobs?per_page=100":
             return {"jobs": self.tier3_jobs, "total_count": len(self.tier3_jobs)}
         if path.startswith(f"/compare/{MOVED}...{COMMIT}"):
-            return {"status": "ahead", "base_commit": {"sha": MOVED}}
+            return self.direction
         if path.startswith(f"/compare/{COMMIT}...main"):
             return {
                 "status": "ahead",
@@ -199,22 +215,72 @@ class MainDeploymentTests(unittest.TestCase):
             self.subject.tick()
         return install
 
-    def test_push_tip_without_tier3_falls_back_to_newest_qualified_commit(self):
-        self.pushes.append(dict(self.run, head_sha="5" * 40, run_number=14))
+    def test_tier3_discovery_reaches_qualified_commit_beyond_five_newer_pushes(self):
+        self.pushes.extend(
+            dict(self.run, head_sha=f"{number:040x}", run_number=number)
+            for number in range(14, 21)
+        )
         install = self.tick([self.module["PREPARED"], b"DEV_DEPLOY_HEALTHY"])
         self.assertEqual(
             [call.args[0] for call in install.call_args_list], ["prepare", "install"]
         )
         self.assertEqual(json.loads(self.subject.good.read_bytes())["commit"], COMMIT)
+        publication_queries = [
+            call.args[0]
+            for call in self.api.json.call_args_list
+            if "event=push" in call.args[0]
+        ]
+        self.assertEqual(len(publication_queries), 1)
+        self.assertIn(f"head_sha={COMMIT}", publication_queries[0])
 
     def test_push_only_tip_and_qualification_on_baseline_hold_last_good(self):
         self.qualifications = {MOVED: [dict(self.tier3, head_sha=MOVED)]}
         last_good = {"commit": MOVED}
         self.module["record"](self.subject.good, last_good)
+        self.assertIsNone(self.module["latest"](self.api, MOVED))
         self.tick([]).assert_not_called()
         self.assertEqual(json.loads(self.subject.good.read_bytes()), last_good)
         self.assertEqual(list(self.subject.records.iterdir()), [])
         self.assertFalse(self.subject.active.exists())
+
+    def test_at_or_behind_baseline_never_queries_jobs_or_push_publications(self):
+        self.tier3["run_number"] = 13
+        self.qualifications[MOVED] = [dict(self.tier3, head_sha=MOVED, run_number=12)]
+        self.direction.update(status="behind", base_commit={"sha": COMMIT})
+        latest = self.module["latest"]
+        self.assertIsNone(latest(self.api, MOVED))
+        queries = [call.args[0] for call in self.api.json.call_args_list]
+        self.assertEqual(len(queries), 3)
+        self.assertIn(f"/compare/{MOVED}...{COMMIT}?per_page=1", queries)
+        self.assertFalse(
+            any("/jobs?" in query or "event=push" in query for query in queries)
+        )
+
+    def test_maintenance_attempt_does_not_hide_the_full_run_for_the_same_commit(self):
+        maintenance = dict(self.tier3, event="workflow_dispatch", id=21, run_number=12)
+        api = Mock()
+        api.json.side_effect = [
+            {"workflow_runs": [self.tier3]},
+            {"workflow_runs": [maintenance]},
+            self.direction,
+            {"jobs": [], "total_count": 0},
+            {"jobs": self.tier3_jobs, "total_count": len(self.tier3_jobs)},
+            {"workflow_runs": [self.run]},
+        ]
+        self.assertEqual(self.module["latest"](api, MOVED), (COMMIT, self.run))
+        queries = [call.args[0] for call in api.json.call_args_list]
+        self.assertEqual(len(queries), 6)
+        self.assertEqual(queries[2], f"/compare/{MOVED}...{COMMIT}?per_page=1")
+        self.assertEqual(queries[3:5], [
+            "/actions/runs/21/attempts/2/jobs?per_page=100",
+            "/actions/runs/20/attempts/2/jobs?per_page=100",
+        ])
+
+    def test_tier3_qualification_without_a_main_push_publication_holds(self):
+        self.pushes.remove(self.run)
+        self.assertIsNone(self.module["latest"](self.api, MOVED))
+        self.tick([]).assert_not_called()
+        self.assertFalse(self.subject.good.exists())
 
     def test_tier3_requires_both_successful_exact_sha_jobs_in_one_attempt(self):
         first, second = self.tier3_jobs
@@ -249,6 +315,7 @@ class MainDeploymentTests(unittest.TestCase):
                 api = Mock()
                 api.json.side_effect = [
                     {"workflow_runs": [self.tier3]},
+                    {"workflow_runs": []},
                     first_page,
                     second_page,
                 ]
@@ -259,6 +326,12 @@ class MainDeploymentTests(unittest.TestCase):
                     with self.assertRaises(self.module["PULL"]["Pending"]):
                         qualify(api, COMMIT)
                 api.json.assert_called_with(f"{path}&page=2")
+                queries = [call.args[0] for call in api.json.call_args_list[:2]]
+                for query, event in zip(
+                    queries, ("schedule", "workflow_dispatch"), strict=True
+                ):
+                    self.assertIn(f"event={event}", query)
+                    self.assertIn(f"head_sha={COMMIT}", query)
 
     def test_success_records_exact_images_and_does_not_redeploy(self):
         self.assertEqual(
@@ -2298,7 +2371,7 @@ class PullTest(unittest.TestCase):
 class MainPublicationTest(unittest.TestCase):
     def test_exact_green_run_and_manifest_are_required(self):
         verify = run_path(str(HERE / "seal-install.py"))["verify_main_publication"]
-        forward = run_path(str(HERE / "templates/dev-deploy.py"))["forward"]
+        implementation = run_path(str(HERE / "templates/dev-deploy.py"))
         offer = {
             "version": 1,
             "id": f"{COMMIT}-42-3",
@@ -2337,14 +2410,35 @@ class MainPublicationTest(unittest.TestCase):
             }.__getitem__
             fetch = Mock(return_value=RAW)
             job = Mock()
+            tier3 = Mock(return_value=dict(run, event="schedule"))
+            pending = implementation["PULL"]["Pending"]
             deploy = {
-                "PULL": {"require_publication_job": job},
+                "PULL": {"require_publication_job": job, "Pending": pending},
                 "fetch_manifest": fetch,
-                "forward": forward,
+                "forward": implementation["forward"],
+                "qualified_tier3_run": tier3,
                 "verify_manifest": Mock(return_value=PRODUCT_REFS),
             }
             verify(api, deploy, offer, RAW, "fixture", work)
+            tier3.assert_called_once_with(api, COMMIT)
             job.assert_called_once_with(api, run, COMMIT)
+            fetch.reset_mock()
+            job.reset_mock()
+            for qualify, diagnostic in (
+                (Mock(return_value=None), "Tier 3"),
+                (Mock(side_effect=pending), "incomplete main CI evidence"),
+            ):
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    verify(
+                        api,
+                        deploy | {"qualified_tier3_run": qualify},
+                        offer,
+                        RAW,
+                        "fixture",
+                        work,
+                    )
+                job.assert_not_called()
+                fetch.assert_not_called()
             for field, value, coordinate in (
                 ("run", 43, {"id": f"{COMMIT}-43-3"}),
                 ("attempt", 4, {"id": f"{COMMIT}-42-4"}),
