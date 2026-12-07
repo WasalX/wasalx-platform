@@ -34,11 +34,15 @@ export function isSelectionTest(file, source = "") {
   );
 }
 
+const portalHttpTests = [
+  "tests/portal-security-headers.test.mjs",
+  "tests/rendered-html.test.mjs",
+];
+
 const portalIntegrationTests = [
   "tests/multitenant-e2e.test.mjs",
   "tests/platform-invitation-e2e.test.mjs",
-  "tests/portal-security-headers.test.mjs",
-  "tests/rendered-html.test.mjs",
+  ...portalHttpTests,
   "tests/installer-preimage.test.mjs",
 ];
 
@@ -51,6 +55,7 @@ const runners = {
     "tests/helpers/operator-input-fixtures.mjs",
     ...portalIntegrationTests,
   ],
+  "portal-http": portalHttpTests,
   "application-e2e": [
     "playwright.application.config.ts",
     "scripts/run-application-e2e.mjs",
@@ -230,6 +235,17 @@ function dependencyGraph(tracked, cwd) {
     ) {
       addDirectory("app", () => true);
       addDirectory("public", () => true);
+      addDirectory("worker");
+      addDirectory("build");
+      addDirectory("drizzle", () => true);
+      for (const config of [
+        "hosting.json",
+        "wrangler.jsonc",
+        "wrangler.toml",
+        "wrangler.json",
+      ]) {
+        if (tracked.has(config)) entryInputs.add(config);
+      }
     }
     if (testDir) {
       const namedSpecs = contents.includes("testMatch:") ? tokens : null;

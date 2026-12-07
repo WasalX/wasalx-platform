@@ -33,13 +33,14 @@ const fullSuiteEvents = "(github.event_name == 'merge_group' || " + tier3Events 
 const fullSuiteCondition = "${{ !cancelled() && " + fullSuiteEvents + " }}";
 const requiredPrJobs = ["changes", "workflow-lint", "privacy", "dependency-review"];
 const selectedPrJobs = ["checks", "infra-validate"];
+const prOnlySelectedJobs = ["portal-http"];
 const fullSuiteJobs = [
   "storybook", "dev-install-dryrun", "integration", "portal-browser-build", "portal-integration",
   "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
   "images", "installer-portal", "zammad-compatibility",
 ];
 const qualificationJobs = ["clamav-runtime", "codeql", "code-scanning-gate"];
-const gateJobs = [...requiredPrJobs, ...selectedPrJobs, ...fullSuiteJobs, ...qualificationJobs, "publish"];
+const gateJobs = [...requiredPrJobs, ...selectedPrJobs, ...prOnlySelectedJobs, ...fullSuiteJobs, ...qualificationJobs, "publish"];
 const applicationCapturePart = "${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}";
 const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
@@ -58,6 +59,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "ci.yml:checks": [appSlots(coreOrder), "core-checks", index],
     "ci.yml:changes": [["control"], "changes"],
     "ci.yml:workflow-lint": [["app-3"], "workflow-lint"],
+    "ci.yml:portal-http": [["app-6"]],
     "ci.yml:infra-validate": [["app-8"], "infra-validate"],
     "ci.yml:dependency-review": [["control"]],
     "ci.yml:ci-gate": [["control"], "ci-gate"],
@@ -131,7 +133,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
   assert.deepEqual([...queues.keys()], []);
   assert.deepEqual([...fullSuiteQueues.keys()], []);
-  assert.equal(slotUsers.size, 11);
+  assert.equal(slotUsers.size, 12);
   const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
   const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
@@ -665,8 +667,11 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     "clamav-runtime": ["clamav-runtime.yml", "clamav-runtime", 3],
     codeql: ["codeql.yml", "analyze", Math.ceil(timing.codeql.p95_minutes * 1.25)],
   };
-  // The alert gate uses a fixed request budget until hosted measurements exist.
-  const fixedBudgets = { "code-scanning-gate": 2 };
+  // Unmeasured jobs use a bounded initial budget until hosted ci.yml runs exist.
+  const fixedBudgets = {
+    "code-scanning-gate": 2,
+    "portal-http": jobs["portal-browser-build"]["timeout-minutes"],
+  };
   const requiredTimings = Object.keys(measuredJobs).filter(id =>
     !Object.hasOwn(scheduledCalls, id) && !Object.hasOwn(fixedBudgets, id));
   const retiredTimings = new Set(["pr-images", "pr-image-results"]);
@@ -3298,8 +3303,10 @@ ${lint.run}`, {});
   const expectations = required => Object.fromEntries(gateJobs.map(id => [id, {
     result: required.includes(id) ? "success" : "skipped",
   }]));
-  const selection = { full: "false", checks: "true", infra: "true", reason: "verified diff and dependency graph" };
-  const prRequired = [...requiredPrJobs, ...selectedPrJobs];
+  const selection = {
+    full: "false", checks: "true", "portal-http": "true", infra: "true", reason: "verified diff and dependency graph",
+  };
+  const prRequired = [...requiredPrJobs, ...selectedPrJobs, ...prOnlySelectedJobs];
   const pr = expectations(prRequired);
   pr.changes.outputs = selection;
   const runResults = (event, needs, prelude = "curl() { return 1; }\n", env = {}) =>
@@ -3316,10 +3323,10 @@ ${lint.run}`, {});
   verify("pull_request", pr, 0);
   verify("pull_request", { ...pr, changes: { ...pr.changes, outputs: { ...selection, full: "true" } } }, 0);
   const optional = expectations(requiredPrJobs);
-  optional.changes.outputs = { ...selection, checks: "false", infra: "false" };
+  optional.changes.outputs = { ...selection, checks: "false", "portal-http": "false", infra: "false" };
   verify("pull_request", optional, 0);
   assert.match(await readFile(summary, "utf8"), /Tier 1 checks passed \(PR selection: verified diff and dependency graph\)/u);
-  for (const [id, key] of [["checks", "checks"], ["infra-validate", "infra"]]) {
+  for (const [id, key] of [["checks", "checks"], ["portal-http", "portal-http"], ["infra-validate", "infra"]]) {
     verify("pull_request", {
       ...optional,
       changes: { ...optional.changes, outputs: { ...optional.changes.outputs, [key]: "true" } },
@@ -3330,13 +3337,15 @@ ${lint.run}`, {});
     }
   }
   for (const outputs of [
-    {}, { ...selection, reason: "" }, { ...selection, checks: "" }, { ...selection, infra: "unknown" },
+    {}, { ...selection, reason: "" }, { ...selection, checks: "" }, { ...selection, "portal-http": "" },
+    { ...selection, "portal-http": "unknown" }, { ...selection, infra: "unknown" },
     { ...selection, full: "" }, { ...optional.changes.outputs, full: "true" },
+    { ...selection, full: "true", "portal-http": "false" },
   ]) {
     verify("pull_request", { ...optional, changes: { ...optional.changes, outputs } }, 5, "selection");
   }
 
-  const queueRequired = [...prRequired.filter(id => id !== "dependency-review"), ...fullSuiteJobs];
+  const queueRequired = [...requiredPrJobs.filter(id => id !== "dependency-review"), ...selectedPrJobs, ...fullSuiteJobs];
   const queue = expectations(queueRequired);
   verify("merge_group", queue, 0);
   for (const [event, expected, required] of [["pull_request", pr, prRequired], ["merge_group", queue, queueRequired]]) {
@@ -3448,7 +3457,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
     "zammad-compatibility", ...qualificationJobs,
   ];
   const inapplicable = [
-    "privacy", "dependency-review", "publish",
+    "privacy", "dependency-review", "portal-http", "publish",
   ];
   assert.deepEqual([...gate.needs].sort(), [...required, ...inapplicable].sort());
   const results = Object.fromEntries(gate.needs.map(id => [id, {
@@ -4548,6 +4557,35 @@ test("main alias updates report independently and use the exact successful CI at
     assert.equal(result.status, accepted ? 0 : 1, result.stderr);
     assert.equal(await readFile(output, "utf8"), accepted ? "id=412\n" : "");
   }
+});
+
+test("Tier 1 PR portal HTTP job builds and checks bundle budget and security headers when selected", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const { jobs: mainFast } = parse(await read(".github/workflows/main-fast.yml"));
+  const { changes, "portal-http": portalHttp, "ci-gate": gate } = jobs;
+  assert.equal(
+    changes.outputs["portal-http"],
+    "${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.portal-http == 'false') && 'false' || 'true' }}",
+  );
+  assert.ok(portalHttp, "ci.yml must define a portal-http job");
+  assert.equal(portalHttp.needs, "changes");
+  assert.equal(
+    portalHttp.if,
+    "${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.portal-http != 'false') }}",
+  );
+  assert.deepEqual(portalHttp.concurrency, { group: "wasalx-pr-app-6", queue: "max" });
+  assert.equal(portalHttp["runs-on"], "ubuntu-24.04");
+  assert.equal(portalHttp["continue-on-error"], undefined);
+  assert.equal(portalHttp["timeout-minutes"], mainFast["build-integration"]["timeout-minutes"]);
+  assert.deepEqual(
+    portalHttp.steps.filter(step => step.run).map(step => step.run),
+    mainFast["build-integration"].steps.filter(step => step.run).map(step => step.run),
+  );
+  for (const step of portalHttp.steps) {
+    assert.equal(step.if, undefined);
+    assert.equal(step["continue-on-error"], undefined);
+  }
+  assert(gate.needs.includes("portal-http"));
 });
 
 test("PR infrastructure validation selects affected paths and runs on diff errors", async t => {

@@ -116,10 +116,9 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   );
   assert.deepEqual(selectedLanes(change(pkg)), ["integration"]);
   assert.deepEqual(selectedLanes(change(served)), ["application-e2e"]);
-  assert.deepEqual(
-    selectedLanes(change("tests/helpers/start-service.mjs")),
-    ["application-e2e"],
-  );
+  assert.deepEqual(selectedLanes(change("tests/helpers/start-service.mjs")), [
+    "application-e2e",
+  ]);
   assert.deepEqual(
     selectedLanes(change("tests/helpers/public-browser-trace.py")),
     ["application-e2e"],
@@ -160,6 +159,84 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   assert.equal(planSelection("push", base, cwd).full, true);
 });
 
+test("portal runners trace worker, Vite build plugin, drizzle, and hosting inputs", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ci-selection-portal-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const fixtures = {
+    "package.json": "{}",
+    "app/page.tsx": "export default function Page() {}",
+    "public/favicon.svg": "<svg />",
+    "worker/index.ts": `
+      import { safeRequestId } from "@wasalx/observability";
+      import { portalContentSecurityPolicy } from "../lib/portal-security";
+      export default { fetch: () => new Response(safeRequestId(portalContentSecurityPolicy("/"))) };
+    `,
+    "lib/portal-security.ts":
+      "export const portalContentSecurityPolicy = (path) => `default-src ${path}`;",
+    "packages/observability/package.json": '{"name":"@wasalx/observability"}',
+    "packages/observability/src/index.ts":
+      "export const safeRequestId = (value) => value;",
+    "build/sites-vite-plugin.ts":
+      'export const sites = () => ({ name: "sites" });',
+    // Unit-test references ensure none of these files rely on unmapped full-tier fallback.
+    "tests/portal-build-inputs.test.mjs": `
+      import worker from "../worker/index.ts";
+      import { portalContentSecurityPolicy } from "../lib/portal-security.ts";
+      import { sites } from "../build/sites-vite-plugin.ts";
+      const configs = ["hosting.json", "wrangler.jsonc", "drizzle/meta/_journal.json"];
+      console.log(worker, portalContentSecurityPolicy, sites, configs);
+    `,
+    "hosting.json": '{"d1":null,"r2":null}\n',
+    "wrangler.jsonc": '{"name":"wasalx-portal"}\n',
+    "drizzle/meta/_journal.json": '{"version":"7","entries":[]}\n',
+    "tests/portal-security-headers.test.mjs":
+      'const cmd = "node_modules/vinext/dist/cli.js start"; console.log(cmd);',
+    "tests/rendered-html.test.mjs":
+      'const cmd = "node_modules/vinext/dist/cli.js start"; console.log(cmd);',
+    "playwright.application.config.ts":
+      'export default { testDir: "./tests/e2e", webServer: { command: "node_modules/vinext/dist/cli.js start" } };',
+    "tests/e2e/app.spec.ts": 'page.goto("/");',
+    "services/example/package.json": '{"name":"@wasalx/example"}',
+    "services/example/src/query.ts": "export const query = 1;",
+    "scripts/test-postgres-integration.mjs": 'import "@wasalx/example";',
+    "docs/guide.md": "# Guide\n",
+  };
+  for (const [file, contents] of Object.entries(fixtures))
+    write(join(cwd, file), contents);
+  git(cwd, "init", "--quiet");
+  git(cwd, "add", ".");
+  git(cwd, "commit", "--quiet", "-m", "Base");
+  const base = git(cwd, "rev-parse", "HEAD");
+  const change = (file) => select(cwd, base, file);
+
+  const expectedPortalLanes = ["integration", "portal-http", "application-e2e"];
+  for (const file of [
+    "worker/index.ts",
+    "lib/portal-security.ts",
+    "packages/observability/src/index.ts",
+    "build/sites-vite-plugin.ts",
+    "hosting.json",
+    "wrangler.jsonc",
+    "drizzle/meta/_journal.json",
+  ]) {
+    await t.test(file, () => {
+      assert.deepEqual(
+        selectedLanes(change(file)),
+        expectedPortalLanes,
+        `${file} must select portal-http, integration, and application-e2e`,
+      );
+    });
+  }
+  await t.test("unrelated backend and docs stay off portal-http", () => {
+    assert.deepEqual(selectedLanes(change("services/example/src/query.ts")), [
+      "integration",
+    ]);
+    const docs = change("docs/guide.md");
+    assert.deepEqual(selectedLanes(docs), []);
+    assert.equal(docs.checks, false);
+  });
+});
+
 test("single-file changes in the PR tree reach only affected lanes", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ci-selection-tree-"));
   const cwd = join(directory, "tree");
@@ -176,19 +253,109 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     assert.deepEqual(lanes, ["application-e2e"]);
   const integration = (lanes) =>
     assert(lanes.includes("integration"), lanes.join(", "));
+  const portalHttp = (lanes) =>
+    assert(lanes.includes("portal-http"), lanes.join(", "));
+  const noPortalHttp = (lanes) =>
+    assert(!lanes.includes("portal-http"), lanes.join(", "));
   const cases = [
     ["tests/e2e/team-actions.fixture.ts", onlyApplication],
     [
       "app/api/team/route.ts",
       (lanes) => {
         application(lanes);
-        assert.deepEqual(lanes, ["integration", "application-e2e"]);
+        assert.deepEqual(lanes, [
+          "integration",
+          "portal-http",
+          "application-e2e",
+        ]);
       },
     ],
-    ["app/platform/page.tsx", integration],
-    ["app/api/connections/[id]/disconnect/route.ts", integration],
-    ["public/favicon.svg", integration],
-    ["tests/multitenant-e2e.test.mjs", integration],
+    [
+      "app/platform/page.tsx",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+      },
+    ],
+    [
+      "app/api/connections/[id]/disconnect/route.ts",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+      },
+    ],
+    [
+      "public/favicon.svg",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+      },
+    ],
+    [
+      "worker/index.ts",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+        application(lanes);
+      },
+    ],
+    [
+      "lib/portal-security.ts",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+        application(lanes);
+      },
+    ],
+    [
+      "hosting.json",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+        application(lanes);
+      },
+    ],
+    [
+      "build/sites-vite-plugin.ts",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+        application(lanes);
+      },
+    ],
+    [
+      "drizzle/meta/_journal.json",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+        application(lanes);
+      },
+    ],
+    [
+      "tests/app-first-load-js-budget.json",
+      (lanes) => {
+        assert.deepEqual(lanes, ["integration", "portal-http"]);
+      },
+    ],
+    [
+      "tests/rendered-html.test.mjs",
+      (lanes) => {
+        assert.deepEqual(lanes, ["integration", "portal-http"]);
+      },
+    ],
+    [
+      "tests/portal-security-headers.test.mjs",
+      (lanes) => {
+        assert.deepEqual(lanes, ["integration", "portal-http"]);
+      },
+    ],
+    [
+      "tests/multitenant-e2e.test.mjs",
+      (lanes) => {
+        integration(lanes);
+        noPortalHttp(lanes);
+      },
+    ],
     [
       "tests/support/notion-token-provider.fixture.mjs",
       (lanes) => assert.deepEqual(lanes, ["integration"]),
@@ -197,17 +364,43 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
       "tests/support/compose-readiness.mjs",
       (lanes) => assert.deepEqual(lanes, ["integration", "dev-install"]),
     ],
-    ["app/platform/PlatformConsole.tsx", application],
-    ["app/page.tsx", application],
-    ["app/not-found.tsx", application],
+    [
+      "app/platform/PlatformConsole.tsx",
+      (lanes) => {
+        application(lanes);
+        portalHttp(lanes);
+      },
+    ],
+    [
+      "app/page.tsx",
+      (lanes) => {
+        application(lanes);
+        portalHttp(lanes);
+      },
+    ],
+    [
+      "app/not-found.tsx",
+      (lanes) => {
+        application(lanes);
+        portalHttp(lanes);
+      },
+    ],
     [
       "services/control-api/src/audit.ts",
       (lanes) => {
         application(lanes);
         integration(lanes);
+        noPortalHttp(lanes);
       },
     ],
     ["docs/control-api-pagination.md", (lanes) => assert.deepEqual(lanes, [])],
+    [
+      "infra/helm/wasalx/values.yaml",
+      (lanes) => {
+        assert.deepEqual(lanes, ["infra"]);
+        noPortalHttp(lanes);
+      },
+    ],
     [
       "services/workspace-provider/src/repository.ts",
       (lanes) => {
@@ -215,6 +408,7 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
           lanes.includes("integration") && lanes.length <= 3,
           lanes.join(", "),
         );
+        noPortalHttp(lanes);
       },
     ],
   ];
@@ -224,6 +418,13 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
       const lanes = selectedLanes(plan);
       subtest.diagnostic(`${file}: ${lanes.join(", ") || "no lanes"}`);
       check(lanes);
+    });
+  }
+  for (const sharedConfig of ["vite.config.ts", "next.config.ts"]) {
+    await t.test(`${sharedConfig} selects full tier`, () => {
+      const plan = select(cwd, base, sharedConfig);
+      assert.equal(plan.full, true, plan.reason);
+      assert.equal(plan.checks, true);
     });
   }
 });
