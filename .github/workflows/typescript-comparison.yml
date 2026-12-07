@@ -2,7 +2,8 @@ name: TypeScript comparison
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    # A closed event joins the PR's run group and cancels its queued comparison.
+    types: [opened, synchronize, reopened, closed]
 
 permissions:
   contents: read
@@ -20,6 +21,7 @@ env:
 
 jobs:
   select-comparison:
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     env:
@@ -50,7 +52,8 @@ jobs:
 
   typescript-comparison:
     needs: select-comparison
-    if: ${{ !cancelled() && needs.select-comparison.outputs.needed != 'false' }}
+    # !cancelled() also runs after a skipped selection, so closed events opt out here too.
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.select-comparison.outputs.needed != 'false' }}
     name: TypeScript comparison
     concurrency:
       group: wasalx-pr-typescript-comparison
