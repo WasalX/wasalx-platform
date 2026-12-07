@@ -210,11 +210,11 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
   if (currentView !== nextView) {
     for (const key of ["tab", "filter", "q"]) url.searchParams.delete(key);
   } else {
-    if (nextView !== "automation" && nextView !== "settings") url.searchParams.delete("tab");
+    if (nextView !== "automation" && nextView !== "settings" && nextView !== "team") url.searchParams.delete("tab");
     if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit") {
       url.searchParams.delete("filter");
     }
-    if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit") url.searchParams.delete("q");
+    if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team") url.searchParams.delete("q");
   }
   if (nextView === "settings" && target.tab) url.searchParams.set("tab", target.tab);
   if (nextView === "connections" && target.connection) url.searchParams.set("connection", target.connection);
@@ -964,6 +964,10 @@ function TenantWasalXApp({
     if (!response.ok) throw Object.assign(new Error(t("teamsAdmin.failed")), { status: response.status, code: result.code });
     return result as T;
   }, [mutationHeaders, t]);
+  const [supportTeamCount, setSupportTeamCount] = useState<{ scope: string; count: number; hasMore: boolean } | null>(null);
+  const reportSupportTeamCount = useCallback((summary: { count: number; hasMore: boolean } | null) => {
+    setSupportTeamCount(summary === null ? null : { scope: inboxScope, ...summary });
+  }, [inboxScope]);
   // Unsaved settings drafts mark themselves data-unsaved; warn before a reload, tab close or language switch discards them.
   // Capture runs before the screens' own guards, so a confirmed sign-out stops them and asks only once.
   useEffect(() => {
@@ -1539,8 +1543,9 @@ function TenantWasalXApp({
                 currentUserId={user.userId}
                 canManage={canManageTeam}
                 mutationHeaders={mutationHeaders}
+                supportTeamCount={supportTeamCount?.scope === inboxScope ? supportTeamCount : null}
                 supportTeams={canManageTeam ? <Suspense fallback={<SectionLoading />}>
-                  <SupportTeams key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} owner={role === "tenant_owner"} />
+                  <SupportTeams key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} owner={role === "tenant_owner"} onCountChange={reportSupportTeamCount} />
                 </Suspense> : null}
               />
               </WorkspaceView>

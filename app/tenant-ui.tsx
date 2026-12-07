@@ -161,12 +161,21 @@ export function Status({ value, tone: toneOverride }: { value: unknown; tone?: s
   );
 }
 
-export function Empty({ title, body }: { title: string; body: string }) {
+export function Empty({
+  title,
+  body,
+  action,
+}: {
+  title: string;
+  body: string;
+  action?: React.ReactNode;
+}) {
   return (
     <div className="empty">
       <span className="empty-icon" aria-hidden="true">◇</span>
       <strong>{title}</strong>
       <p>{body}</p>
+      {action}
     </div>
   );
 }

@@ -234,7 +234,7 @@ export async function assertSignedWorkspaceAccessPaging(
               if (url.searchParams.has("userId")) return;
               statusReads.push(url.searchParams.get("cursor"));
             });
-            await page.goto(`${origin}/app?view=team`);
+            await page.goto(`${origin}/app?view=team&tab=accounts`);
             const ready = page.locator('[data-application-ready="true"]');
             await expect(ready).toBeVisible();
             await expect(page.locator("html")).toHaveAttribute("lang", locale);

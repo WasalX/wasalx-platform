@@ -13,6 +13,12 @@ import { englishCaseMessages } from "../lib/i18n/messages/en/cases.ts";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 import { createTranslator } from "../lib/i18n/translate.ts";
 import { can, tenantRoles } from "../lib/tenant-permissions.ts";
+import {
+  buildUpdatedViewUrl,
+  isCurrentUrlView,
+  readUrlEnumParam,
+  readUrlQueryParam,
+} from "../app/url-view-state.ts";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
@@ -631,6 +637,257 @@ test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)
   assert.doesNotMatch(deliveries, /<dd>WhatsApp<\/dd>/u);
   assert.equal(enCases("inbox.channel.whatsapp"), "WhatsApp");
   assert.equal(arCases("inbox.channel.whatsapp"), "واتساب");
+});
+
+test("Team view organizes 3 URL-synced tabs, count badges, member search, and RBAC (#1380)", async () => {
+  const [app, team, supportTeams, teamCss, tenantUi] = await Promise.all([
+    read("app/WasalXApp.tsx"),
+    read("app/TeamAccess.tsx"),
+    read("app/SupportTeams.tsx"),
+    read("app/TeamAccess.css"),
+    read("app/tenant-ui.tsx"),
+  ]);
+
+  // URL round-trip and unknown/restricted tab fallbacks.
+  const allTeamTabs = ["members", "teams", "accounts"];
+  const readOnlyTeamTabs = ["members", "accounts"];
+  assert.equal(
+    readUrlEnumParam("?view=team&tab=teams", "tab", allTeamTabs, "members"),
+    "teams",
+  );
+  assert.equal(
+    readUrlEnumParam("?view=team&tab=accounts", "tab", allTeamTabs, "members"),
+    "accounts",
+  );
+  assert.equal(
+    readUrlEnumParam("?view=team&tab=unknown", "tab", allTeamTabs, "members"),
+    "members",
+  );
+  assert.equal(
+    readUrlEnumParam("?view=team", "tab", allTeamTabs, "members"),
+    "members",
+  );
+  assert.equal(
+    readUrlEnumParam(
+      "?view=team&tab=teams",
+      "tab",
+      readOnlyTeamTabs,
+      "members",
+    ),
+    "members",
+  );
+  assert.equal(readUrlQueryParam("?view=team&q=%20amal%20"), "amal");
+  assert.equal(
+    readUrlQueryParam("?view=team&q=%20%D8%A3%D9%85%D9%84%20"),
+    "أمل",
+  );
+  assert.equal(isCurrentUrlView("?view=team&tab=accounts", "team"), true);
+  assert.equal(isCurrentUrlView("?view=cases&q=vip", "team"), false);
+
+  const origin = "https://portal.example.test";
+  assert.equal(
+    buildUpdatedViewUrl(`${origin}/app?view=team`, {
+      tab: "accounts",
+      q: "amal",
+    }).href,
+    `${origin}/app?view=team&tab=accounts&q=amal`,
+  );
+  assert.equal(
+    buildUpdatedViewUrl(`${origin}/app?view=team&tab=teams&q=amal`, {
+      tab: null,
+      q: null,
+    }).href,
+    `${origin}/app?view=team`,
+  );
+
+  // 3-tab .tabs workspace with ARIA roles, RTL-aware arrow keyboarding, and count/attention badges.
+  assert.match(
+    team,
+    /const TEAM_TABS = \["members", "teams", "accounts"\] as const;/u,
+  );
+  assert.match(
+    team,
+    /className="tabs team-tabs"\s+role="tablist"\s+aria-label=\{t\("tenant\.team\.tabs\.label"\)\}/u,
+  );
+  assert.match(
+    team,
+    /role="tab"\s+aria-selected=\{activeTab === item\}\s+aria-controls=\{`team-panel-\$\{item\}`\}/u,
+  );
+  assert.match(
+    team,
+    /id=\{`team-panel-\$\{activeTab\}`\}\s+role="tabpanel"\s+aria-labelledby=\{`team-tab-\$\{activeTab\}`\}/u,
+  );
+  assert.match(
+    team,
+    /event\.key === "ArrowRight"\s*\?\s*\(direction === "rtl" \? -1 : 1\)\s*:\s*\(direction === "rtl" \? 1 : -1\)/u,
+  );
+  assert.match(team, /tenant\.team\.tabs\.pendingBadge/u);
+  assert.match(team, /tenant\.team\.tabs\.attentionLabel/u);
+  assert.match(team, /team-tab-badge-warning/u);
+  assert.match(team, /team-tab-badge-danger/u);
+  assert.match(
+    supportTeams,
+    /onCountChange\?\.\(\{ count: teams\.length, hasMore: cursor !== null \}\)/u,
+  );
+  assert.match(
+    app,
+    /supportTeamCount=\{supportTeamCount\?\.scope === inboxScope \? supportTeamCount : null\}/u,
+  );
+  assert.match(
+    app,
+    /if \(nextView !== "automation" && nextView !== "settings" && nextView !== "team"\) url\.searchParams\.delete\("tab"\);/u,
+  );
+  assert.match(
+    app,
+    /if \(nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team"\) url\.searchParams\.delete\("q"\);/u,
+  );
+
+  // In-page / Toolbar member search filter + Empty no-matches state with one-click clear.
+  assert.match(
+    team,
+    /<Toolbar query=\{memberQuery\} setQuery=\{updateMemberQuery\} placeholder=\{t\("tenant\.team\.search\.placeholder"\)\}>/u,
+  );
+  assert.match(team, /tenant\.team\.search\.noMembersTitle/u);
+  assert.match(team, /tenant\.team\.search\.noInvitationsTitle/u);
+  assert.match(team, /tenant\.team\.search\.clear/u);
+  assert.match(tenantUi, /export function Empty\(\{\s*title,\s*body,\s*action,/u);
+
+  // Forced-colors and mobile parity rules live in TeamAccess.css.
+  assert.match(teamCss, /@media \(forced-colors: active\)/u);
+  assert.match(teamCss, /\.team-tab-panel > \.panel/u);
+
+  // Existing RBAC boundaries remain fail-closed and untouched.
+  assert.deepEqual(
+    tenantRoles.filter((role) => can(role, "team:read")),
+    ["tenant_owner", "tenant_admin", "supervisor", "auditor"],
+  );
+  assert.deepEqual(
+    tenantRoles.filter((role) => can(role, "team:write")),
+    ["tenant_owner", "tenant_admin"],
+  );
+  assert.match(app, /const canReadTeam = !isPrivateDemo && can\(role, "team:read"\);/u);
+  assert.match(app, /const canManageTeam = can\(role, "team:write"\);/u);
+  assert.match(
+    team,
+    /const activeTab: TeamTab = tab === "teams" && !hasSupportTeams \? "members" : tab;/u,
+  );
+  assert.match(team, /data\.capabilities\.can_invite/u);
+  assert.match(
+    team,
+    /data\.capabilities\.can_manage_members && !\(role === "tenant_admin" && member\.role === "tenant_owner"\)/u,
+  );
+  assert.match(team, /owner=\{role==="tenant_owner"\}/u);
+
+  // EN and AR copy parity for all new Team tab & search keys.
+  const en = createTranslator(englishTenantMessages);
+  const ar = createTranslator(arabicTenantMessages);
+  const teamKeys = [
+    "tenant.team.tabs.label",
+    "tenant.team.tabs.members",
+    "tenant.team.tabs.teams",
+    "tenant.team.tabs.accounts",
+    "tenant.team.tabs.pendingBadge",
+    "tenant.team.tabs.attentionLabel",
+    "tenant.team.search.placeholder",
+    "tenant.team.search.count",
+    "tenant.team.search.clear",
+    "tenant.team.search.noMembersTitle",
+    "tenant.team.search.noMembersBody",
+    "tenant.team.search.noInvitationsTitle",
+    "tenant.team.search.noInvitationsBody",
+  ];
+  for (const key of teamKeys) {
+    assert.ok(englishTenantMessages[key], `Missing EN key: ${key}`);
+    assert.ok(arabicTenantMessages[key], `Missing AR key: ${key}`);
+    assert.notEqual(englishTenantMessages[key], arabicTenantMessages[key]);
+  }
+  assert.equal(en("tenant.team.tabs.members"), "Members & invitations");
+  assert.equal(en("tenant.team.tabs.teams"), "Support teams");
+  assert.equal(en("tenant.team.tabs.accounts"), "Ticket accounts");
+  assert.equal(ar("tenant.team.tabs.members"), "الأعضاء والدعوات");
+  assert.equal(ar("tenant.team.tabs.teams"), "فرق الدعم");
+  assert.equal(ar("tenant.team.tabs.accounts"), "حسابات التذاكر");
+  assert.equal(en("tenant.team.tabs.pendingBadge", { count: "2" }), "2 pending");
+  assert.equal(ar("tenant.team.tabs.pendingBadge", { count: "٢" }), "٢ معلّقة");
+  assert.equal(
+    en("tenant.team.search.count", { visible: "1", total: "4" }),
+    "1 of 4",
+  );
+  assert.equal(
+    ar("tenant.team.search.count", { visible: "١", total: "٤" }),
+    "١ من ٤",
+  );
+});
+
+test("Team tab badge resets nested span cascade for tone and forced-colors parity (#1380)", async () => {
+  const teamCss = await read("app/TeamAccess.css");
+
+  // Nested spans inside .team-tab-badge (such as the ! glyph) reset globals.css .tabs button span margin and inherit badge tone + forced-colors text.
+  assert.match(
+    teamCss,
+    /\.team-tabs button \.team-tab-badge span \{\s*margin-inline-start: 0;\s*color: inherit;\s*\}/u,
+  );
+  const dangerBadgeIndex = teamCss.indexOf(
+    ".team-tabs button .team-tab-badge-danger",
+  );
+  const nestedSpanIndex = teamCss.indexOf(
+    ".team-tabs button .team-tab-badge span",
+  );
+  assert.ok(
+    dangerBadgeIndex > 0 && nestedSpanIndex > dangerBadgeIndex,
+    "Nested badge span rule follows badge variant rules in non-descending specificity order",
+  );
+});
+
+test("Team active-tab scrollIntoView depends on boolean hasData, not data identity (#1380)", async () => {
+  const team = await read("app/TeamAccess.tsx");
+
+  assert.match(team, /const hasData = Boolean\(data\);/u);
+  assert.match(
+    team,
+    /useLayoutEffect\(\(\) => \{\s*if \(hasData\) tabsRef\.current\?\.querySelector<HTMLElement>\(`#team-tab-\$\{activeTab\}`\)\?\.scrollIntoView\(\{ block: "nearest", inline: "nearest" \}\);\s*\}, \[activeTab, hasData\]\);/u,
+  );
+  assert.doesNotMatch(team, /scrollIntoView[\s\S]{0,80}\[activeTab,\s*data\]/u);
+});
+
+test("SupportTeams reports paginated hasMore count, renders partial badge, and clears on 401/403 denial (#1380)", async () => {
+  const [app, team, supportTeams] = await Promise.all([
+    read("app/WasalXApp.tsx"),
+    read("app/TeamAccess.tsx"),
+    read("app/SupportTeams.tsx"),
+  ]);
+
+  assert.match(
+    supportTeams,
+    /onCountChange\?: \(summary: \{ count: number; hasMore: boolean \} \| null\) => void/u,
+  );
+  assert.match(
+    supportTeams,
+    /useEffect\(\(\) => \{\s*if \(denied\) onCountChange\?\.\(null\);\s*else if \(teams !== null\) onCountChange\?\.\(\{ count: teams\.length, hasMore: cursor !== null \}\);\s*\}, \[cursor, denied, onCountChange, teams\]\);/u,
+  );
+  assert.match(
+    app,
+    /const reportSupportTeamCount = useCallback\(\(summary: \{ count: number; hasMore: boolean \} \| null\) => \{\s*setSupportTeamCount\(summary === null \? null : \{ scope: inboxScope, \.\.\.summary \}\);\s*\}, \[inboxScope\]\);/u,
+  );
+  assert.match(
+    team,
+    /supportTeamCount\?: \{ count: number; hasMore: boolean \} \| null/u,
+  );
+  assert.match(
+    team,
+    /supportTeamCount\.hasMore\s*\?\s*\(\s*<span title=\{t\("tenant\.list\.loadedRecords"\)\}>\s*<bdi dir="ltr" aria-hidden="true">\{formatNumber\(supportTeamCount\.count, locale\)\}\+<\/bdi>\s*<span className="sr-only">[\s\S]{0,160}tenant\.team\.tabs\.moreCountLabel[\s\S]{0,160}<\/span>\s*<\/span>\s*\)\s*:\s*\(\s*<span>\{formatNumber\(supportTeamCount\.count, locale\)\}<\/span>\s*\)/u,
+  );
+
+  const en = createTranslator(englishTenantMessages);
+  const ar = createTranslator(arabicTenantMessages);
+  assert.equal(
+    en("tenant.team.tabs.moreCountLabel", { count: "50" }),
+    "50 or more loaded",
+  );
+  assert.equal(
+    ar("tenant.team.tabs.moreCountLabel", { count: "٥٠" }),
+    "٥٠ أو أكثر محمّلة",
+  );
 });
 
 test("Team copy avoids control API leaks and matches E.164 validation (#1377)", async () => {

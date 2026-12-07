@@ -148,7 +148,7 @@ export async function runNativeAccountLinkingChecks(s, { namespace, inputs, star
 // Shared owner-review action. An uncertain response is held; this function never replays enable.
 export async function enableNativeWorkspaceAccessUi(s,{namespace,minimumReview=2}) {
   assert(Number.isSafeInteger(minimumReview)&&minimumReview>=1&&minimumReview<=2);
-  await s.ownerPage.goto(s.portalOrigin + '/app?view=team');
+  await s.ownerPage.goto(s.portalOrigin + '/app?view=team&tab=accounts');
   const section = s.ownerPage.locator('section[aria-labelledby="workspace-access-title"]');
   await section.waitFor({ state: 'visible' });
   await section.locator('button.primary').click();

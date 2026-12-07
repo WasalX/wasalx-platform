@@ -53,13 +53,26 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   });
   await page.goto("/app?view=team");
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  const membersTab = page.getByRole("tab", { name: t("tenant.team.tabs.members") });
+  const accountsTab = page.getByRole("tab", { name: t("tenant.team.tabs.accounts") });
   const workspace = page.getByRole("region", { name: t("tenant.workspaceAccess.title"), exact: true });
   const member = page.locator(".team-panel tbody tr").filter({ hasText: "amal@northstar.example" });
   const workspaceMember = workspace.locator(".team-invite").filter({ hasText: "amal@northstar.example" });
-  const verify = async (state: NativeAccountObservation["state"]) => {
-    await expect(member.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", state);
+  const openMembersTab = async () => {
+    if ((await membersTab.getAttribute("aria-selected")) !== "true") await membersTab.click();
+  };
+  const openAccountsTab = async () => {
+    if ((await accountsTab.getAttribute("aria-selected")) !== "true") await accountsTab.click();
+  };
+  const verifyWorkspace = async (state: NativeAccountObservation["state"]) => {
+    await openAccountsTab();
     await expect(workspaceMember.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", state);
     await expect(workspace.getByRole("button", { name: t("tenant.workspaceAccess.review"), exact: true })).toHaveCount(0);
+  };
+  const verify = async (state: NativeAccountObservation["state"]) => {
+    await verifyWorkspace(state);
+    await openMembersTab();
+    await expect(member.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", state);
     await expect(member.locator(".status")).toHaveCount(1);
   };
   await verify("VERIFIED");
@@ -69,6 +82,7 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
     await page.reload();
     await verify(state);
     await expect(member.locator(".status")).toHaveText(sourceState);
+    await openAccountsTab();
     await expect(workspace).toContainText(t("tenant.workspaceAccess.state.READY"));
   }
   observation = undefined;
@@ -78,6 +92,7 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   await page.reload();
   await verify("VERIFIED");
   // The older successful status response must not replace a later drift result.
+  await openAccountsTab();
   let started!: () => void; let release!: () => void;
   const readStarted = new Promise<void>(resolve => { started = resolve; });
   hold = { started, release: new Promise<void>(resolve => { release = resolve; }) };
@@ -85,22 +100,26 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   await reload.click(); await readStarted;
   observation = { ...observation, state: "DRIFT" };
   await reload.click();
-  await verify("DRIFT");
+  await verifyWorkspace("DRIFT");
   const lateResponse = page.waitForResponse(response => new URL(response.url()).pathname === "/api/team/workspace-access");
   release(); await (await lateResponse).finished();
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
   await verify("DRIFT");
+  await openAccountsTab();
   failWorkspace = true;
   await reload.click();
   await verify("UNAVAILABLE");
   failWorkspace = false;
+  await openAccountsTab();
   await reload.click();
   await verify("DRIFT");
   // A new native revision for suspended Source membership must not turn the stale ACTIVE Team row green.
   sourceMemberState = "SUSPENDED";
   observation = { ...observation, state: "VERIFIED", revision: 8 };
+  await openAccountsTab();
   await reload.click();
   await expect(workspaceMember.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", "VERIFIED");
+  await openMembersTab();
   await expect(member.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", "UNVERIFIED");
   await expect(member.locator(".status")).toHaveText(sourceState);
   await page.reload();
@@ -142,6 +161,8 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   });
   await page.goto("/app?view=team");
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  await page.getByRole("tab", { name: t("tenant.team.tabs.accounts") }).click();
+  await expect(page).toHaveURL(/[?&]view=team&tab=accounts(?:&|$)/u);
   const section = page.getByRole("region", { name: t("tenant.workspaceAccess.title"), exact: true });
   await expect(section).toContainText(t("tenant.workspaceAccess.onboarding"));
   await expect(section).toContainText(t("tenant.workspaceAccess.disabled"));

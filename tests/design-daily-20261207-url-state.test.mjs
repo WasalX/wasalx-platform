@@ -434,12 +434,12 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
   assert.equal(directReview.searchParams.get("filter"), null);
 
   // Unrelated views strip disallowed view-state params.
-  const cleanTeam = navigationUrl(
-    `${origin}/app?view=team&tab=assignments&filter=failed&q=test`,
-    "team",
+  const cleanSupport = navigationUrl(
+    `${origin}/app?view=support&tab=assignments&filter=failed&q=test`,
+    "support",
     {},
   );
-  assert.equal(cleanTeam.href, `${origin}/app?view=team`);
+  assert.equal(cleanSupport.href, `${origin}/app?view=support`);
 
   // Settings preserves tab (and applies explicit tab targets) while stripping filter and q.
   const cleanSettings = navigationUrl(
@@ -473,6 +473,21 @@ test("navigationUrl cleans stale view-state params on switch", async () => {
     {},
   );
   assert.equal(cleanAudit.href, `${origin}/app?view=audit&filter=all&q=team`);
+
+  // Team view keeps tab and q on same-view updates, strips filter, and clears on switch (#1380).
+  const teamKeep = navigationUrl(
+    `${origin}/app?view=team&tab=accounts&q=amal&filter=stale`,
+    "team",
+    {},
+  );
+  assert.equal(teamKeep.href, `${origin}/app?view=team&tab=accounts&q=amal`);
+
+  const fromTeamToOverview = navigationUrl(
+    `${origin}/app?view=team&tab=teams&q=amal`,
+    "overview",
+    {},
+  );
+  assert.equal(fromTeamToOverview.href, `${origin}/app`);
 });
 
 test("Portal views wire guarded URL state sync safely for SSR", async () => {
@@ -559,6 +574,24 @@ test("Portal views wire guarded URL state sync safely for SSR", async () => {
     /setQuery\(next === "groups" \? readUrlQueryParam\(url\.searchParams, "q"\) : ""\)/u,
   );
   assert.match(shell, /if \(viewChanged\) setQuery\(""\)/u);
+
+  const team = await read("app/TeamAccess.tsx");
+  assert.match(team, /from "\.\/url-view-state"/u);
+  assert.match(team, /if \(!isCurrentUrlView\(params, "team"\)\) return;/u);
+  assert.match(
+    team,
+    /readUrlEnumParam\(params, "tab", allowed, "members"\)/u,
+  );
+  assert.match(team, /readUrlQueryParam\(params, "q"\)/u);
+  assert.match(
+    team,
+    /syncUrlViewParams\(\{ tab: next === "members" \? null : next \}, "team"\)/u,
+  );
+  assert.match(
+    team,
+    /syncUrlViewParams\(\{ q: normalized \|\| null \}, "team"\)/u,
+  );
+  assert.match(team, /window\.addEventListener\("popstate", restoreUrlState\)/u);
 });
 
 test("Settings and Audit URL state round-trip, fall back cleanly, and preserve popstate isolation", () => {

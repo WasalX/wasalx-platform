@@ -1,6 +1,6 @@
 "use client";
 import "./TeamAccess.css";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NativeAccountObservation } from "../lib/control-plane-data";
 import { NativeAccountStatus, nativeAccountStatusState, nativeAccountTone } from "./NativeAccountStatus";
 import { teamNativeAccountObservation } from "../lib/native-account-observation";
@@ -9,12 +9,13 @@ import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { formatDuration, formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { pluralCategory } from "../lib/i18n/translate.ts";
-import { operatorFailureMessage, operatorLocalFailure, createLatestRequestFence } from "../lib/operator-ui.ts";
+import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence } from "../lib/operator-ui.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { ListPagingControl, useListPaging } from "./list-paging";
 import { listAccessDenied } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
-import { type RecordRow, RelativeTime, exactTime, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, SectionLoading, WideTable, ScrollRegion, useDialogCloseGuard, DirtyCloseConfirmation } from "./tenant-ui";
+import { type RecordRow, RelativeTime, exactTime, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, SectionLoading, WideTable, ScrollRegion, Toolbar, useDialogCloseGuard, DirtyCloseConfirmation } from "./tenant-ui";
+import { isCurrentUrlView, normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
 const WorkspaceAccess = lazy(async () => ({ default: (await import("./WorkspaceAccess")).WorkspaceAccess }));
 
@@ -30,10 +31,67 @@ type TeamInvitation = {
   delivery_attempts?: number; delivery_error_code?: string | null; delivery_error?: string | null; delivery_updated_at?: string | null;
 };
 type TeamData = { members: TeamMember[]; invitations: TeamInvitation[]; capabilities: { can_invite: boolean; can_manage_members: boolean; can_manage_owners: boolean } };
+const TEAM_TABS = ["members", "teams", "accounts"] as const;
+type TeamTab = (typeof TEAM_TABS)[number];
 const invitationDeliveryUnknown = (invitation: TeamInvitation) => invitation.delivery_state === "FAILED_TERMINAL" && invitation.delivery_error_code === "INVITATION_DELIVERY_OUTCOME_UNKNOWN";
 
-export function TeamAccess({ role, currentUserId, canManage, mutationHeaders, supportTeams = null }: { role: string; currentUserId: string; canManage: boolean; mutationHeaders: Record<string,string>; supportTeams?: ReactNode }) {
-  const { locale, t } = useI18n();
+export function TeamAccess({ role, currentUserId, canManage, mutationHeaders, supportTeams = null, supportTeamCount = null }: { role: string; currentUserId: string; canManage: boolean; mutationHeaders: Record<string,string>; supportTeams?: ReactNode; supportTeamCount?: { count: number; hasMore: boolean } | null }) {
+  const { direction, locale, t } = useI18n();
+  const hasSupportTeams = Boolean(supportTeams);
+  const [tab, setTab] = useState<TeamTab>("members");
+  const [memberQuery, setMemberQuery] = useState("");
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const visibleTabs: readonly TeamTab[] = hasSupportTeams ? TEAM_TABS : ["members", "accounts"];
+  const activeTab: TeamTab = tab === "teams" && !hasSupportTeams ? "members" : tab;
+  useEffect(() => {
+    let active = true;
+    const restoreUrlState = () => {
+      if (!active) return;
+      const search = readWindowSearch();
+      const params = new URLSearchParams(search);
+      if (!isCurrentUrlView(params, "team")) return;
+      const allowed: readonly TeamTab[] = hasSupportTeams ? TEAM_TABS : ["members", "accounts"];
+      const nextTab = readUrlEnumParam(params, "tab", allowed, "members");
+      const nextQuery = readUrlQueryParam(params, "q");
+      setTab(nextTab);
+      setMemberQuery(nextQuery);
+      const cleanup: Record<string, string | null> = {};
+      if (params.has("tab") && nextTab === "members") cleanup.tab = null;
+      if (params.has("q") && !nextQuery) cleanup.q = null;
+      if (Object.keys(cleanup).length) syncUrlViewParams(cleanup, "team");
+    };
+    queueMicrotask(restoreUrlState);
+    window.addEventListener("popstate", restoreUrlState);
+    return () => {
+      active = false;
+      window.removeEventListener("popstate", restoreUrlState);
+    };
+  }, [hasSupportTeams]);
+  const selectTab = useCallback((next: TeamTab) => {
+    if (next === activeTab) return true;
+    if (activeTab === "teams" && !confirmUnsavedNavigation(t("teamsAdmin.discard"))) return false;
+    setTab(next);
+    syncUrlViewParams({ tab: next === "members" ? null : next }, "team");
+    return true;
+  }, [activeTab, t]);
+  const updateMemberQuery = useCallback((value: string) => {
+    setMemberQuery(value);
+    const normalized = normalizeUrlQueryValue(value);
+    syncUrlViewParams({ q: normalized || null }, "team");
+  }, []);
+  const clearMemberQuery = useCallback(() => {
+    setMemberQuery("");
+    syncUrlViewParams({ q: null }, "team");
+  }, []);
+  const moveTab = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const current = Math.max(0, visibleTabs.indexOf(activeTab));
+    const step = event.key === "ArrowRight" ? (direction === "rtl" ? -1 : 1) : (direction === "rtl" ? 1 : -1);
+    const index = event.key === "Home" ? 0 : event.key === "End" ? visibleTabs.length - 1 : (current + step + visibleTabs.length) % visibleTabs.length;
+    const next = visibleTabs[index]!;
+    if (selectTab(next)) window.requestAnimationFrame(() => document.getElementById(`team-tab-${next}`)?.focus());
+  };
   const [data, setData] = useState<TeamData | null>(null);
   const [nativeAccountRead, setNativeAccountRead] = useState<{ observations: Record<string, NativeAccountObservation | undefined>; unavailable: boolean }>({ observations: {}, unavailable: false });
   const nativeObservationFence = useRef(createLatestRequestFence());
@@ -75,8 +133,43 @@ export function TeamAccess({ role, currentUserId, canManage, mutationHeaders, su
     finally { setBusyId(null); }
   };
   const closeResendConfirmation = () => { setResendConfirmation(null); setResendText(""); window.requestAnimationFrame(() => resendTrigger.current?.focus()); };
-  const active = data ? data.members.filter((member) => member.state === "ACTIVE").length : 0;
+  const hasData = Boolean(data);
+  useLayoutEffect(() => {
+    if (hasData) tabsRef.current?.querySelector<HTMLElement>(`#team-tab-${activeTab}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeTab, hasData]);
+  const activeMembers = useMemo(() => (data ? data.members.filter((member) => member.state === "ACTIVE") : []), [data]);
+  const active = activeMembers.length;
   const pending = data ? data.invitations.filter((invitation) => invitation.state === "PENDING").length : 0;
+  const ticketStates = useMemo(
+    () =>
+      activeMembers.map((member) =>
+        nativeAccountStatusState(
+          teamNativeAccountObservation(nativeAccountRead.observations[member.user_id], member.nativeObservation),
+          undefined,
+          nativeAccountRead.unavailable,
+        ),
+      ),
+    [activeMembers, nativeAccountRead.observations, nativeAccountRead.unavailable],
+  );
+  const ticketAttention = ticketStates.filter((state) => state !== "VERIFIED").length;
+  const ticketDanger = ticketStates.some((state) => state === "DRIFT" || state === "UNAVAILABLE");
+  const searchNeedle = memberQuery.trim().toLocaleLowerCase(locale);
+  const filteredMembers = useMemo(() => {
+    if (!data) return [];
+    if (!searchNeedle) return data.members;
+    return data.members.filter((member) =>
+      [member.display_name, member.email, t(`tenant.role.${member.role}`), member.role.replaceAll("_", " ")]
+        .some((value) => value.toLocaleLowerCase(locale).includes(searchNeedle)),
+    );
+  }, [data, locale, searchNeedle, t]);
+  const filteredInvitations = useMemo(() => {
+    if (!data || !data.capabilities.can_invite) return [];
+    if (!searchNeedle) return data.invitations;
+    return data.invitations.filter((invitation) =>
+      [invitation.display_name ?? "", invitation.email, t(`tenant.role.${invitation.role}`), invitation.role.replaceAll("_", " ")]
+        .some((value) => value.toLocaleLowerCase(locale).includes(searchNeedle)),
+    );
+  }, [data, locale, searchNeedle, t]);
   return <div className="team-layout">
     {loading && !data ? <section className="panel team-skeleton" aria-busy="true"><p className="sr-only" role="status" aria-label={t("tenant.team.loading")}>{t("tenant.team.loading")}</p><span aria-hidden="true" className="group-skeleton group-skeleton-title" /><span aria-hidden="true" className="group-skeleton" /><span aria-hidden="true" className="group-skeleton" /></section>
       : !data ? <section className="panel settings-load-error" role="alert"><span aria-hidden="true">!</span><div><b>{t("tenant.team.errors.unavailable")}</b><p>{error ?? t("tenant.team.errors.empty")}</p><button className="button small" onClick={() => void load()}>{t("tenant.team.actions.tryAgain")}</button></div></section>
@@ -84,17 +177,93 @@ export function TeamAccess({ role, currentUserId, canManage, mutationHeaders, su
         <section className="team-summary" aria-label={t("tenant.team.summary.label")}><div><small>{t("tenant.team.summary.active")}</small><strong>{formatNumber(active, locale)}</strong><span>{t(`tenant.team.summary.identities.${pluralCategory(locale, data.members.length)}`, { count: formatNumber(data.members.length, locale) })}</span></div><div><small>{t("tenant.team.summary.pending")}</small><strong className={data.capabilities.can_invite ? undefined : "team-role-value"}>{data.capabilities.can_invite ? formatNumber(pending, locale) : t("tenant.team.readOnly")}</strong><span>{t(data.capabilities.can_invite ? pending ? "tenant.team.summary.awaiting" : "tenant.team.summary.none" : "tenant.team.invitations.restrictedTitle")}</span></div><div><small>{t("tenant.team.summary.yourRole")}</small><strong className="team-role-value">{t(`tenant.role.${role}`)}</strong><span>{t(canManage ? "tenant.team.summary.management" : "tenant.team.summary.readOnly")}</span></div></section>
         {error ? <div className="settings-feedback error team-feedback" role="alert"><span aria-hidden="true">!</span><p>{error}</p><button className="button small" onClick={() => void load()}>{t("tenant.team.actions.reload")}</button></div> : null}
         {notice ? <div className="settings-feedback success team-feedback" role="status"><span aria-hidden="true">✓</span><p>{notice}</p></div> : null}
-        <section className="panel table-panel team-panel">
-          <div className="panel-heading"><div><h2>{t("tenant.team.members.title")}</h2><p>{t("tenant.team.members.body")}</p></div>{data.capabilities.can_invite ? <button className="button primary icon-action" onClick={() => setInviteOpen(true)}><MarketingIcon name="plus" />{t("tenant.team.actions.invite")}</button> : <span className="tag">{t("tenant.team.readOnly")}</span>}</div>
-          <WideTable><table className={data.members.length ? "stacked-table team-members-table" : undefined}><thead><tr><th>{t("tenant.team.columns.member")}</th><th>{t("tenant.team.columns.role")}</th><th>{t("tenant.team.columns.access")}</th><th>{t("tenant.team.columns.changed")}</th><th><span className="sr-only">{t("tenant.team.columns.actions")}</span></th></tr></thead><tbody>{data.members.map((member) => <tr key={member.id}><td><div className="cell-main"><span className="avatar" aria-hidden="true">{formatInitials(member.display_name, locale) || "U"}</span><span><b><bdi>{member.display_name}</bdi>{member.user_id === currentUserId || member.is_current_user ? ` (${t("tenant.team.you")})` : ""}</b><small dir="ltr"><bdi>{member.email}</bdi></small></span></div></td><td><span className="tag">{t(`tenant.role.${member.role}`)}</span></td><td data-label={t("tenant.team.columns.access")}><Status value={member.state} tone={member.state === "ACTIVE" ? nativeAccountTone[nativeAccountStatusState(teamNativeAccountObservation(nativeAccountRead.observations[member.user_id], member.nativeObservation), undefined, nativeAccountRead.unavailable)] : undefined} /><br/><NativeAccountStatus observation={teamNativeAccountObservation(nativeAccountRead.observations[member.user_id], member.nativeObservation)} unavailable={nativeAccountRead.unavailable}/></td><td data-label={t("tenant.team.columns.changed")}><RelativeTime value={member.updated_at} pastOnly/></td><td className="team-row-actions">{data.capabilities.can_manage_members && !(role === "tenant_admin" && member.role === "tenant_owner") ? <button className="button small secondary" onClick={() => setEditing(member)}>{t("tenant.team.actions.manage")}</button> : <span className="team-protected">{t(member.is_current_user ? "tenant.team.protected" : !data.capabilities.can_manage_members ? "tenant.team.readOnly" : "tenant.team.ownerOnly")}</span>}</td></tr>)}</tbody></table></WideTable>
-        </section>
-        <section className="panel table-panel team-panel">
-          <div className="panel-heading"><div><h2>{t("tenant.team.invitations.title")}</h2><p>{t("tenant.team.invitations.body")}</p></div></div>
-          {data.capabilities.can_invite ? data.invitations.length ? <div className="team-invitations">{data.invitations.map((invitation) => <article key={invitation.id}><span className="team-invite-icon mirror-rtl" aria-hidden="true">↗</span><div><b><bdi>{invitation.display_name || invitation.email}</bdi></b>{invitation.display_name ? <small dir="ltr"><bdi>{invitation.email}</bdi></small> : null}<p><Status value={invitation.state} /> <span className="tag">{t(`tenant.role.${invitation.role}`)}</span> <span className="team-delivery">{t("tenant.team.invitations.emailState")} <Status value={invitation.delivery_state ?? "UNKNOWN"} /></span></p>{invitationDeliveryUnknown(invitation) ? <em>{t("tenant.team.errors.deliveryUnknown")}</em> : invitation.delivery_state === "SENDING" ? <em>{t("tenant.team.invitations.deliveryInProgress")}</em> : invitation.delivery_error ? <em>{t("tenant.team.errors.delivery")}</em> : null}</div><div className="team-invite-meta">{invitation.state === "PENDING" ? <small>{t("tenant.team.invitations.expires")} <RelativeTime value={invitation.expires_at} /></small> : null}{invitation.state !== "ACCEPTED" && invitation.state !== "REVOKED" && !(role === "tenant_admin" && invitation.role === "tenant_owner") ? <span><button className="button small secondary" disabled={busyId !== null || invitation.delivery_state === "SENDING"} onClick={(event) => { if (invitationDeliveryUnknown(invitation)) { resendTrigger.current=event.currentTarget; setResendText(""); setResendConfirmation(invitation); } else void mutateInvitation(invitation,"resend"); }}>{t(busyId === `resend:${invitation.id}` ? "tenant.team.actions.scheduling" : invitationDeliveryUnknown(invitation) ? "tenant.team.actions.reviewResend" : invitation.delivery_state === "SENDING" ? "tenant.team.actions.sending" : "tenant.team.actions.resend")}</button><button className="button small connection-detail-danger-button" disabled={busyId !== null || invitation.delivery_state === "SENDING"} onClick={() => void mutateInvitation(invitation,"revoke")}>{t(busyId === `revoke:${invitation.id}` ? "tenant.team.actions.revoking" : "tenant.team.actions.revoke")}</button></span> : null}</div></article>)}</div> : <Empty title={t("tenant.team.invitations.emptyTitle")} body={t("tenant.team.invitations.emptyBody")} /> : <div className="team-readonly-invitations"><span aria-hidden="true">◉</span><p><b>{t("tenant.team.invitations.restrictedTitle")}</b><small>{t("tenant.team.invitations.restrictedBody")}</small></p></div>}
-        </section>
+        <div ref={tabsRef} className="tabs team-tabs" role="tablist" aria-label={t("tenant.team.tabs.label")}>
+          {visibleTabs.map((item) => (
+            <button
+              key={item}
+              id={`team-tab-${item}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === item}
+              aria-controls={`team-panel-${item}`}
+              tabIndex={activeTab === item ? 0 : -1}
+              className={activeTab === item ? "active" : ""}
+              onKeyDown={moveTab}
+              onClick={() => selectTab(item)}
+            >
+              {t(`tenant.team.tabs.${item}`)}
+              {item === "members" ? (
+                <>
+                  <span>{formatNumber(data.members.length, locale)}</span>
+                  {data.capabilities.can_invite && pending > 0 ? (
+                    <span className="team-tab-badge team-tab-badge-warning">
+                      {t("tenant.team.tabs.pendingBadge", { count: formatNumber(pending, locale) })}
+                    </span>
+                  ) : null}
+                </>
+              ) : item === "teams" ? (
+                supportTeamCount !== null ? (
+                  supportTeamCount.hasMore ? (
+                    <span title={t("tenant.list.loadedRecords")}>
+                      <bdi dir="ltr" aria-hidden="true">{formatNumber(supportTeamCount.count, locale)}+</bdi>
+                      <span className="sr-only">
+                        {" "}
+                        {t("tenant.team.tabs.moreCountLabel", {
+                          count: formatNumber(supportTeamCount.count, locale),
+                        })}
+                      </span>
+                    </span>
+                  ) : (
+                    <span>{formatNumber(supportTeamCount.count, locale)}</span>
+                  )
+                ) : null
+              ) : ticketAttention > 0 ? (
+                <span className={`team-tab-badge ${ticketDanger ? "team-tab-badge-danger" : "team-tab-badge-warning"}`}>
+                  <span aria-hidden="true">!</span>
+                  {formatNumber(ticketAttention, locale)}
+                  <span className="sr-only"> {t("tenant.team.tabs.attentionLabel")}</span>
+                </span>
+              ) : (
+                <span>{formatNumber(active, locale)}</span>
+              )}
+            </button>
+          ))}
+        </div>
+        <div id={`team-panel-${activeTab}`} role="tabpanel" aria-labelledby={`team-tab-${activeTab}`} className="team-tab-panel">
+          {activeTab === "members" ? (
+            <>
+              <section className="panel table-panel team-panel">
+                <div className="panel-heading"><div><h2>{t("tenant.team.members.title")}</h2><p>{t("tenant.team.members.body")}</p></div>{data.capabilities.can_invite ? <button className="button primary icon-action" onClick={() => setInviteOpen(true)}><MarketingIcon name="plus" />{t("tenant.team.actions.invite")}</button> : <span className="tag">{t("tenant.team.readOnly")}</span>}</div>
+                <Toolbar query={memberQuery} setQuery={updateMemberQuery} placeholder={t("tenant.team.search.placeholder")}>
+                  {searchNeedle ? (
+                    <span className="team-search-meta">
+                      <span>{t("tenant.team.search.count", { visible: formatNumber(filteredMembers.length, locale), total: formatNumber(data.members.length, locale) })}</span>
+                      <button type="button" className="button small secondary" onClick={clearMemberQuery}>{t("tenant.team.search.clear")}</button>
+                    </span>
+                  ) : null}
+                </Toolbar>
+                {filteredMembers.length || !searchNeedle ? (
+                  <WideTable><table className={filteredMembers.length ? "stacked-table team-members-table" : undefined}><thead><tr><th>{t("tenant.team.columns.member")}</th><th>{t("tenant.team.columns.role")}</th><th>{t("tenant.team.columns.access")}</th><th>{t("tenant.team.columns.changed")}</th><th><span className="sr-only">{t("tenant.team.columns.actions")}</span></th></tr></thead><tbody>{filteredMembers.map((member) => <tr key={member.id}><td><div className="cell-main"><span className="avatar" aria-hidden="true">{formatInitials(member.display_name, locale) || "U"}</span><span><b><bdi>{member.display_name}</bdi>{member.user_id === currentUserId || member.is_current_user ? ` (${t("tenant.team.you")})` : ""}</b><small dir="ltr"><bdi>{member.email}</bdi></small></span></div></td><td><span className="tag">{t(`tenant.role.${member.role}`)}</span></td><td data-label={t("tenant.team.columns.access")}><Status value={member.state} tone={member.state === "ACTIVE" ? nativeAccountTone[nativeAccountStatusState(teamNativeAccountObservation(nativeAccountRead.observations[member.user_id], member.nativeObservation), undefined, nativeAccountRead.unavailable)] : undefined} /><br/><NativeAccountStatus observation={teamNativeAccountObservation(nativeAccountRead.observations[member.user_id], member.nativeObservation)} unavailable={nativeAccountRead.unavailable}/></td><td data-label={t("tenant.team.columns.changed")}><RelativeTime value={member.updated_at} pastOnly/></td><td className="team-row-actions">{data.capabilities.can_manage_members && !(role === "tenant_admin" && member.role === "tenant_owner") ? <button className="button small secondary" onClick={() => setEditing(member)}>{t("tenant.team.actions.manage")}</button> : <span className="team-protected">{t(member.is_current_user ? "tenant.team.protected" : !data.capabilities.can_manage_members ? "tenant.team.readOnly" : "tenant.team.ownerOnly")}</span>}</td></tr>)}</tbody></table></WideTable>
+                ) : (
+                  <Empty
+                    title={t("tenant.team.search.noMembersTitle")}
+                    body={t("tenant.team.search.noMembersBody")}
+                    action={<button type="button" className="button secondary" onClick={clearMemberQuery}>{t("tenant.team.search.clear")}</button>}
+                  />
+                )}
+              </section>
+              <section className="panel table-panel team-panel">
+                <div className="panel-heading"><div><h2>{t("tenant.team.invitations.title")}</h2><p>{t("tenant.team.invitations.body")}</p></div></div>
+                {data.capabilities.can_invite ? data.invitations.length ? filteredInvitations.length ? <div className="team-invitations">{filteredInvitations.map((invitation) => <article key={invitation.id}><span className="team-invite-icon mirror-rtl" aria-hidden="true">↗</span><div><b><bdi>{invitation.display_name || invitation.email}</bdi></b>{invitation.display_name ? <small dir="ltr"><bdi>{invitation.email}</bdi></small> : null}<p><Status value={invitation.state} /> <span className="tag">{t(`tenant.role.${invitation.role}`)}</span> <span className="team-delivery">{t("tenant.team.invitations.emailState")} <Status value={invitation.delivery_state ?? "UNKNOWN"} /></span></p>{invitationDeliveryUnknown(invitation) ? <em>{t("tenant.team.errors.deliveryUnknown")}</em> : invitation.delivery_state === "SENDING" ? <em>{t("tenant.team.invitations.deliveryInProgress")}</em> : invitation.delivery_error ? <em>{t("tenant.team.errors.delivery")}</em> : null}</div><div className="team-invite-meta">{invitation.state === "PENDING" ? <small>{t("tenant.team.invitations.expires")} <RelativeTime value={invitation.expires_at} /></small> : null}{invitation.state !== "ACCEPTED" && invitation.state !== "REVOKED" && !(role === "tenant_admin" && invitation.role === "tenant_owner") ? <span><button className="button small secondary" disabled={busyId !== null || invitation.delivery_state === "SENDING"} onClick={(event) => { if (invitationDeliveryUnknown(invitation)) { resendTrigger.current=event.currentTarget; setResendText(""); setResendConfirmation(invitation); } else void mutateInvitation(invitation,"resend"); }}>{t(busyId === `resend:${invitation.id}` ? "tenant.team.actions.scheduling" : invitationDeliveryUnknown(invitation) ? "tenant.team.actions.reviewResend" : invitation.delivery_state === "SENDING" ? "tenant.team.actions.sending" : "tenant.team.actions.resend")}</button><button className="button small connection-detail-danger-button" disabled={busyId !== null || invitation.delivery_state === "SENDING"} onClick={() => void mutateInvitation(invitation,"revoke")}>{t(busyId === `revoke:${invitation.id}` ? "tenant.team.actions.revoking" : "tenant.team.actions.revoke")}</button></span> : null}</div></article>)}</div> : <Empty title={t("tenant.team.search.noInvitationsTitle")} body={t("tenant.team.search.noInvitationsBody")} action={<button type="button" className="button secondary" onClick={clearMemberQuery}>{t("tenant.team.search.clear")}</button>} /> : <Empty title={t("tenant.team.invitations.emptyTitle")} body={t("tenant.team.invitations.emptyBody")} /> : <div className="team-readonly-invitations"><span aria-hidden="true">◉</span><p><b>{t("tenant.team.invitations.restrictedTitle")}</b><small>{t("tenant.team.invitations.restrictedBody")}</small></p></div>}
+              </section>
+            </>
+          ) : activeTab === "teams" && hasSupportTeams ? (
+            supportTeams
+          ) : (
+            <Suspense fallback={<SectionLoading />}><WorkspaceAccess members={data.members} owner={role==="tenant_owner"} mutationHeaders={mutationHeaders} nativeObservations={nativeAccountRead.observations} nativeObservationUnavailable={nativeAccountRead.unavailable} beginNativeObservationRead={beginNativeObservationRead} completeNativeObservationRead={completeNativeObservationRead}/></Suspense>
+          )}
+        </div>
       </>}
-    {supportTeams}
-    {data ? <Suspense fallback={<SectionLoading />}><WorkspaceAccess members={data.members} owner={role==="tenant_owner"} mutationHeaders={mutationHeaders} nativeObservations={nativeAccountRead.observations} nativeObservationUnavailable={nativeAccountRead.unavailable} beginNativeObservationRead={beginNativeObservationRead} completeNativeObservationRead={completeNativeObservationRead}/></Suspense> : null}
     {data && resendConfirmation ? <InlineConfirmation className="team-remove-confirm" aria-labelledby="invitation-resend-title" cancel={closeResendConfirmation}><div><b id="invitation-resend-title">{t("tenant.team.resendConfirmation.title")}</b><p>{t("tenant.team.resendConfirmation.body")}</p><label htmlFor="invitation-resend-confirmation">{t("tenant.team.resendConfirmation.type")} <code dir="ltr">{t("tenant.team.resendConfirmation.token")}</code><input id="invitation-resend-confirmation" data-inline-confirm-initial-focus dir="ltr" required pattern="RESEND" maxLength={6} autoComplete="off" spellCheck={false} value={resendText} onChange={(event)=>setResendText(event.target.value)} /></label><span><button className="button secondary" onClick={closeResendConfirmation}>{t("tenant.team.actions.cancel")}</button><button className="button connection-detail-danger-button" disabled={resendText!=="RESEND"} onClick={()=>{const invitation=resendConfirmation;setResendConfirmation(null);setResendText("");void mutateInvitation(invitation,"resend",true)}}>{t("tenant.team.actions.verifiedResend")}</button></span></div></InlineConfirmation> : null}
     {data && inviteOpen ? <InviteMemberDialog role={role} mutationHeaders={mutationHeaders} idempotencyKey={inviteKey} close={() => setInviteOpen(false)} complete={async () => { setInviteKey(crypto.randomUUID()); setInviteOpen(false); setNotice(t("tenant.team.notice.scheduled")); await load(); }} /> : null}
     {data && editing ? <MemberAccessDialog member={editing} role={role} mutationHeaders={mutationHeaders} close={() => setEditing(null)} complete={async (message) => { setEditing(null); setNotice(message); await load(); }} /> : null}

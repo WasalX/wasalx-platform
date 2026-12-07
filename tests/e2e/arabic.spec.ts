@@ -271,6 +271,11 @@ if (role === "tenant_owner") {
         await route.fulfill({ status, json: { error: englishError } });
       });
       await open(page, view);
+      if (view === "team") {
+        await page
+          .getByRole("tab", { name: arabicMessages["tenant.team.tabs.teams"] })
+          .click();
+      }
       if (view === "settings") {
         await page
           .getByRole("tab", {

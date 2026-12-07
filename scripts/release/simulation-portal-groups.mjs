@@ -83,7 +83,7 @@ export async function findPortalTeamMember(read,{teamId,memberId}){
 export async function openPortalSupportTeam(owner,{nativeGroupId,detail,navigate=true}){
  assert.equal(owner.role,'tenant_owner');assert.match(String(nativeGroupId),/^[1-9][0-9]{0,15}$/u);await owner.verify();
  const s=owner.session,page=owner.page;if(!detail)detail=await readPortalOperation(owner,'TEAM_SHOW',{team_id:String(nativeGroupId)});assert.equal(detail.id,String(nativeGroupId));
- if(navigate)await page.goto(`${s.portalOrigin}/app?view=team`);
+ if(navigate)await page.goto(`${s.portalOrigin}/app?view=team&tab=teams`);
  const teams=page.locator('section[aria-labelledby="support-teams-heading"]');
  await teams.locator('nav li').first().waitFor();
  const choice=teams.getByRole('navigation',{name:'Support teams'}).getByRole('button').filter({hasText:detail.name});
