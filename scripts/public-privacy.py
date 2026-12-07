@@ -218,7 +218,11 @@ def scan(event, payload):
         body = item["body"]
         if body is not None:
             yield from findings(body, f"{field}.body")
-        if event == "issues" or payload.get("action") == "edited":
+        # The stand-alone edit run screens the event. Required CI also screens the commits.
+        if event == "issues" or (
+            payload.get("action") == "edited"
+            and os.environ.get("PR_METADATA_ONLY") == "true"
+        ):
             return
         yield from findings(item["head"]["ref"], "pull_request.head.ref")
         base, head = item["base"]["sha"], os.environ["GITHUB_SHA"]

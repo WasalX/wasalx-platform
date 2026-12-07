@@ -49,12 +49,8 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
    deployment as the `prod` GitHub environment's required reviewer. That
    approval gives GO for the deployment. See [Deploys](../DELIVERY.md#deploys).
 6. **Immutable.** GitHub release immutability is enabled and the `v*` tag
-   ruleset blocks updates and deletions. For each new release, promotion
-   writes deterministic notes with the release type, tag, verified source
-   repository and commit, and a sorted list of verified image digests. The
-   notes omit contributor handles, author and committer names, and contributor
-   sections. The workflow also attaches `images-manifest.json` with the
-   verified digests.
+   ruleset blocks updates and deletions. Promotion writes [release notes](#release-notes)
+   and attaches `images-manifest.json` with the verified digests.
 
 Before requesting `prod` approval, the release workflow checks for a successful,
 published RC for the exact commit and a successful `ci.yml` run from that
@@ -86,6 +82,18 @@ send with positional body parameters. WasalX checks approval and content again
 before dispatch and holds the send when signed template safety changes before
 admission. Marketing preferences are checked at the same boundary. The ticket
 tracks the exact delivery, including after a lost response or tab reload.
+
+## Release notes
+
+Promotion renders notes from the release tag, verified source commit and sorted
+image digests. **Highlights** lists that release metadata. **Milestone & Full Diff**
+links to issues in the version's milestone and compares the new tag with the
+highest reachable stable version from a preceding milestone. The first release
+links to the source history.
+
+Promotion omits empty sections and keeps contributor details and PR text out of
+the release notes. The [release configuration](../.github/release.yml) defines
+the label mapping for Added, Fixed, Breaking & Upgrade Notes, and Security.
 
 ## Nightly installer evidence
 
