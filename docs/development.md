@@ -26,3 +26,15 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - In browser tests that send consecutive native scroll keys, register the scroll region's `scrollend` listener before the first key and await the event before pressing the next key. The delivery timeline exercises this sequence in English and Arabic at large text sizes.
 - The Zammad mobile compatibility journey waits for the Ticket actions sheet to finish opening before clicking Ticket info. It checks that the sheet closes and the ticket information route commits before opening the WasalX operations tab.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [compatibility workflow](../.github/workflows/zammad-compatibility.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
+
+## Synthetic DEV qualification fixtures
+
+Use the command on the host of an approved synthetic DEV or disposable full Compose stack. Run it after the stack's `zammad-activation` job succeeds. In **WasalX Qualification Workspace**, sign in as the synthetic owner, enable account linking, and finish **WasalX automation access** setup. Choose an active Zammad support team the owner can read and the automation identity can create tickets in. Use that team's numeric ID from the routing catalog.
+
+```sh
+node scripts/dev-install/seed-qualification-fixtures.mjs --synthetic-dev <compose-project> <zammad-group-id>
+```
+
+The command adds two synced group snapshots, routing rules and team bindings, three historical delivery records, and English and Arabic Inbox tickets with native articles. It reuses the same records on subsequent runs. The fixture connection is revoked and the delivery records have terminal or sent states. **WasalX Isolation Workspace** stays available for empty-state checks.
+
+After seeding, verify Inbox and the routing catalog as the linked owner, then check Groups and Deliveries in English and Arabic. Switch to **WasalX Isolation Workspace** to verify the empty groups and deliveries lists. The PostgreSQL CI scenario checks both seed runs and tenant visibility using a simulated native ticket receipt.
