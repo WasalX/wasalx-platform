@@ -5,7 +5,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const workspace = fileURLToPath(new URL("../", import.meta.url));
-const harness = path.join(workspace, ".zammad-addon/tests/zammad-sidebar-component");
+const harness = path.join(
+  workspace,
+  ".zammad-addon/tests/zammad-sidebar-component",
+);
 
 function runNodeModule(relativeEntry, args) {
   const entry = path.join(harness, "node_modules", relativeEntry);
@@ -31,5 +34,9 @@ test("mounted Zammad sidebar passes interaction and accessibility contracts", ()
     "--no-file-parallelism",
   ]);
 
-  runNodeModule("typescript/bin/tsc", ["--noEmit", "--project", "tsconfig.json"]);
+  runNodeModule("typescript/bin/tsc", [
+    "--noEmit",
+    "--project",
+    "tsconfig.json",
+  ]);
 });

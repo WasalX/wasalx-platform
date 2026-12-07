@@ -5,14 +5,16 @@ import test from "node:test";
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
 test("only the isolated fixture can expose portal ingress and service endpoints", async () => {
-  const files = await Promise.all([
-    "app/webhooks/meta/route.ts",
-    "app/webhooks/waha/[token]/route.ts",
-    "app/internal/v1/zammad/outbound/route.ts",
-    "app/internal/v1/zammad/article-status/route.ts",
-    "app/internal/v1/zammad/health/route.ts",
-    "app/internal/v1/zammad/retry/route.ts",
-  ].map(read));
+  const files = await Promise.all(
+    [
+      "app/webhooks/meta/route.ts",
+      "app/webhooks/waha/[token]/route.ts",
+      "app/internal/v1/zammad/outbound/route.ts",
+      "app/internal/v1/zammad/article-status/route.ts",
+      "app/internal/v1/zammad/health/route.ts",
+      "app/internal/v1/zammad/retry/route.ts",
+    ].map(read),
+  );
 
   for (const source of files) {
     assert.doesNotMatch(source, /from\s+["']cloudflare:workers["']/u);
