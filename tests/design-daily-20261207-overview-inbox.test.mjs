@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import {
+  arabicMessages,
+  englishMessages,
+} from "../lib/i18n/messages/index.ts";
 import { arabicCaseMessages } from "../lib/i18n/messages/ar/cases.ts";
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
 import { englishCaseMessages } from "../lib/i18n/messages/en/cases.ts";
@@ -501,4 +505,140 @@ test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)
   assert.doesNotMatch(deliveries, /<dd>WhatsApp<\/dd>/u);
   assert.equal(enCases("inbox.channel.whatsapp"), "WhatsApp");
   assert.equal(arCases("inbox.channel.whatsapp"), "واتساب");
+});
+
+test("Team copy avoids control API leaks and matches E.164 validation (#1377)", async () => {
+  const team = await read("app/TeamAccess.tsx");
+
+  for (const [key, value] of Object.entries(englishMessages)) {
+    assert.doesNotMatch(
+      value,
+      /control[- ]api/iu,
+      `English catalog key ${key} must not expose internal control API copy`,
+    );
+  }
+  for (const [key, value] of Object.entries(arabicMessages)) {
+    assert.doesNotMatch(
+      value,
+      /control[- ]api|واجهة التحكم/iu,
+      `Arabic catalog key ${key} must not expose internal control API copy`,
+    );
+  }
+  assert.doesNotMatch(
+    arabicTenantMessages["tenant.team.member.protection"],
+    /وصل إكس/u,
+  );
+
+  const enHelp = englishTenantMessages["tenant.team.member.whatsappHelp"];
+  const arHelp = arabicTenantMessages["tenant.team.member.whatsappHelp"];
+  assert.match(enHelp, /\+12025550102/u);
+  assert.doesNotMatch(enHelp, /(?<!\+)12025550102/u);
+  assert.ok(
+    arHelp.includes("\u2066+12025550102\u2069"),
+    "Arabic WhatsApp help must wrap the E.164 example in LTR isolate",
+  );
+  assert.doesNotMatch(arHelp, /(?<!\+)12025550102/u);
+
+  assert.match(team, /\/\^\\\+\[1-9\]\[0-9\]\{1,14\}\$\//u);
+  assert.ok(
+    /^\+[1-9][0-9]{1,14}$/u.test("+12025550102"),
+    "Documented WhatsApp example must pass the E.164 validation pattern",
+  );
+  assert.match(
+    team,
+    /<textarea\s+id="member-whatsapp"\s+rows=\{3\}\s+dir="ltr"/u,
+    "WhatsApp numbers textarea keeps dir=ltr for international numbers",
+  );
+});
+
+test("ServiceAccess uses defined panel inset classes and BiDi legacy-account isolation (#1377)", async () => {
+  const [serviceAccess, globals] = await Promise.all([
+    read("app/ServiceAccess.tsx"),
+    read("app/globals.css"),
+  ]);
+
+  assert.doesNotMatch(
+    serviceAccess,
+    /\bsettings-section\b/u,
+    "ServiceAccess must not use undefined settings-section class",
+  );
+  assert.match(
+    serviceAccess,
+    /<section\s+className="team-members-panel"\s+aria-labelledby="service-access-title">/u,
+  );
+  assert.match(globals, /\.team-members-panel\s*>\s*\.panel-heading\b/u);
+  assert.match(globals, /\.workspace-access-state\{/u);
+  assert.match(
+    serviceAccess,
+    /<div className="workspace-access-state">\s*<p role="status">\{t\(/u,
+  );
+  assert.match(
+    serviceAccess,
+    /teamId \? <p className="workspace-access-state">\{t\("serviceAccess\.teamUnavailable"\)\}<\/p> : <p className="workspace-access-state">\{t\("serviceAccess\.chooseTeam"\)\}<\/p>/u,
+  );
+  assert.match(
+    serviceAccess,
+    /<p className="workspace-access-state" role="status">\{t\("teamsAdmin\.loading"\)\}<\/p>/u,
+  );
+  assert.match(
+    serviceAccess,
+    /<bdi dir="auto">\{status\.legacy_member\.name\}<\/bdi> · <bdi dir="ltr">\{status\.legacy_member\.email\}<\/bdi>/u,
+  );
+});
+
+test("Team and Mailbox secondary section CTAs stay secondary while Invite remains primary (#1377)", async () => {
+  const [team, supportTeams, mailbox] = await Promise.all([
+    read("app/TeamAccess.tsx"),
+    read("app/SupportTeams.tsx"),
+    read("app/MailboxSettings.tsx"),
+  ]);
+
+  assert.match(
+    team,
+    /<button className="button primary icon-action" onClick=\{\(\) => setInviteOpen\(true\)\}><MarketingIcon name="plus" \/>\{t\("tenant\.team\.actions\.invite"\)\}<\/button>/u,
+  );
+  assert.match(
+    supportTeams,
+    /<button type="button" className="button secondary icon-action" disabled=\{blocked\} onClick=\{\(\) => void open\("new"\)\}><MarketingIcon name="plus" \/>\{t\("teamsAdmin\.createTeam"\)\}<\/button>/u,
+  );
+  assert.match(
+    mailbox,
+    /<button type="button" className="button secondary icon-action" disabled=\{disabled \|\| !canCreate\} onClick=\{\(\) => void open\(null\)\}><MarketingIcon name="plus" \/>\{t\("mailboxes\.create"\)\}<\/button>/u,
+  );
+});
+
+test("Decorative status glyphs and avatars in TeamAccess and WorkspaceAccess are aria-hidden (#1377)", async () => {
+  const [team, workspaceAccess] = await Promise.all([
+    read("app/TeamAccess.tsx"),
+    read("app/WorkspaceAccess.tsx"),
+  ]);
+
+  assert.match(
+    team,
+    /<span className="avatar small" aria-hidden="true">\{formatInitials\(item\.operator_display_name, locale\) \|\| "OP"\}<\/span>/u,
+  );
+  assert.doesNotMatch(
+    team,
+    /<span(?:\s+className="warning-box")?>[!✓◉i]<\/span>/u,
+    "TeamAccess decorative status glyphs must set aria-hidden=true",
+  );
+  assert.doesNotMatch(
+    team,
+    /<span className="avatar small">/u,
+    "SupportAccess avatar.small must set aria-hidden=true",
+  );
+  assert.match(
+    team,
+    /<p className="support-origin-note"><span aria-hidden="true">i<\/span>\{t\("tenant\.support\.originNote"\)\}<\/p>/u,
+  );
+
+  assert.doesNotMatch(
+    workspaceAccess,
+    /<span>[!✓i]<\/span>/u,
+    "WorkspaceAccess decorative status glyphs must set aria-hidden=true",
+  );
+  assert.match(
+    workspaceAccess,
+    /<div className="team-access-note"><span aria-hidden="true">i<\/span>/u,
+  );
 });
