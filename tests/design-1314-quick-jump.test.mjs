@@ -238,7 +238,8 @@ test("quick-jump role matrix fails closed for every role", () => {
     });
     const demoIds = viewIdsOf(demoCommands);
     assert.deepEqual(demoIds, EXPECTED_DEMO_VIEWS[role]);
-    assert.equal(demoCommands.some((c) => c.id === reviewId), false);
+    const demoHasReview = demoCommands.some((c) => c.id === reviewId);
+    assert.equal(demoHasReview, false);
   }
 
   const blocked = ["cases", "team", "support", "audit", "settings"];
@@ -322,7 +323,8 @@ test("quick-jump filters EN and AR commands safely", () => {
     canSwitchWorkspace: false,
     t: translatorFor(messages.englishMessages),
   });
-  assert.equal(noSwitch.some((c) => c.group === "workspaces"), false);
+  const hasWorkspaces = noSwitch.some((c) => c.group === "workspaces");
+  assert.equal(hasWorkspaces, false);
 
   const arCommands = buildQuickJumpCommands({
     role: "tenant_owner",
