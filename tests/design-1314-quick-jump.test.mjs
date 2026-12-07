@@ -457,3 +457,33 @@ test("QuickJumpDialog reuses shared primitives lazily", async () => {
   assert.match(tenantUi, /hasOpenModalDialog\(document\)/u);
   assert.match(tenantUi, /t\("common\.shortcut\.filter"\)/u);
 });
+
+test("eager shell keeps quick-jump-commands lazy", async () => {
+  const app = await read("app/WasalXApp.tsx");
+  const tenantUi = await read("app/tenant-ui.tsx");
+  const dialog = await read("app/QuickJumpDialog.tsx");
+
+  const staticCommandsImport =
+    /from\s+["']\.\/quick-jump-commands(?:\.ts)?["']/u;
+  assert.doesNotMatch(app, staticCommandsImport);
+  assert.doesNotMatch(tenantUi, staticCommandsImport);
+  assert.match(app, /from\s+"\.\/quick-jump-access\.ts";/u);
+  assert.match(tenantUi, /from\s+"\.\/quick-jump-access\.ts";/u);
+  assert.match(dialog, /from\s+"\.\/quick-jump-commands\.ts";/u);
+
+  const access = await read("app/quick-jump-access.ts");
+  assert.doesNotMatch(access, /quick-jump-commands|tenant-view-titles/u);
+  for (const helper of [
+    "buildQuickJumpCommands",
+    "filterQuickJumpCommands",
+    "normalizeQuickJumpText",
+    "canAccessReviewQueue",
+  ]) {
+    assert.doesNotMatch(access, new RegExp(`\\b${helper}\\b`, "u"));
+  }
+
+  const accessMod = await import("../app/quick-jump-access.ts");
+  assert.equal(accessMod.canAccessTenantView, canAccessTenantView);
+  assert.equal(accessMod.hasOpenModalDialog, hasOpenModalDialog);
+  assert.equal(accessMod.isEditableShortcutTarget, isEditableShortcutTarget);
+});

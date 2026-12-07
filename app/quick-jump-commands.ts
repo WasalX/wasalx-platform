@@ -1,21 +1,13 @@
 import { can, isTenantRole } from "../lib/tenant-permissions.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
+import { canAccessTenantView, type TenantViewId } from "./quick-jump-access.ts";
 
-export type TenantViewId =
-  | "overview"
-  | "inbox"
-  | "connections"
-  | "groups"
-  | "rules"
-  | "automation"
-  | "plugins"
-  | "routing"
-  | "cases"
-  | "deliveries"
-  | "team"
-  | "support"
-  | "audit"
-  | "settings";
+export {
+  canAccessTenantView,
+  hasOpenModalDialog,
+  isEditableShortcutTarget,
+  type TenantViewId,
+} from "./quick-jump-access.ts";
 
 export type QuickJumpIconName =
   | "group"
@@ -106,45 +98,6 @@ export type BuildQuickJumpCommandsInput = {
   openReviewCount?: number;
   t: QuickJumpTranslator;
 };
-
-/** Single source of truth for tenant view access (fail-closed). */
-export function canAccessTenantView(
-  viewId: string,
-  role: unknown,
-  isPrivateDemo: boolean,
-): viewId is TenantViewId {
-  if (!isTenantRole(role)) return false;
-  switch (viewId) {
-    case "overview":
-      return true;
-    case "inbox":
-      return !isPrivateDemo && can(role, "ticket:read");
-    case "connections":
-      return can(role, "connection:read");
-    case "groups":
-      return can(role, "group:read");
-    case "rules":
-      return can(role, "rule:read");
-    case "automation":
-    case "plugins":
-    case "routing":
-      return can(role, "bot:read");
-    case "cases":
-      return !isPrivateDemo && can(role, "case:read");
-    case "deliveries":
-      return can(role, "delivery:read");
-    case "team":
-      return !isPrivateDemo && can(role, "team:read");
-    case "support":
-      return !isPrivateDemo && can(role, "support:read");
-    case "audit":
-      return can(role, "audit:read");
-    case "settings":
-      return can(role, "settings:read");
-    default:
-      return false;
-  }
-}
 
 export function canAccessReviewQueue(
   role: unknown,
@@ -306,52 +259,4 @@ export function filterQuickJumpCommands(
     );
     return tokens.every((token) => haystack.includes(token));
   });
-}
-
-const EDITABLE_SELECTOR = [
-  "input",
-  "textarea",
-  "select",
-  '[contenteditable=""]',
-  '[contenteditable="true"]',
-  '[contenteditable="plaintext-only"]',
-  '[role="textbox"]',
-  '[role="combobox"]',
-  '[role="searchbox"]',
-].join(",");
-
-export function isEditableShortcutTarget(target: EventTarget | null): boolean {
-  if (!target || typeof target !== "object") return false;
-  const element = target as {
-    tagName?: unknown;
-    isContentEditable?: unknown;
-    getAttribute?: (name: string) => string | null;
-    closest?: (selector: string) => unknown;
-  };
-  if (element.isContentEditable === true) return true;
-  const tagName =
-    typeof element.tagName === "string" ? element.tagName.toUpperCase() : "";
-  if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
-    return true;
-  }
-  const contentEditable = element.getAttribute?.("contenteditable");
-  if (
-    contentEditable === "" ||
-    contentEditable === "true" ||
-    contentEditable === "plaintext-only"
-  ) {
-    return true;
-  }
-  const role = element.getAttribute?.("role")?.toLowerCase();
-  if (role === "textbox" || role === "combobox" || role === "searchbox") {
-    return true;
-  }
-  return Boolean(
-    typeof element.closest === "function" && element.closest(EDITABLE_SELECTOR),
-  );
-}
-
-export function hasOpenModalDialog(doc?: Document | null): boolean {
-  if (!doc || typeof doc.querySelector !== "function") return false;
-  return Boolean(doc.querySelector('dialog[open], [aria-modal="true"]'));
 }

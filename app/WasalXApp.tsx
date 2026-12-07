@@ -30,7 +30,7 @@ import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts
 import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
-import { canAccessTenantView, hasOpenModalDialog } from "./quick-jump-commands.ts";
+import { canAccessTenantView, hasOpenModalDialog } from "./quick-jump-access.ts";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, duration, connectionMethod, apiError, statusPresentation, Status, Empty, WorkspaceLoading, SectionLoading, WideTable, Toolbar, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
 import { readUrlQueryParam } from "./url-view-state";

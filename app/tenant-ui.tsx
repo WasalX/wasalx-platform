@@ -6,7 +6,7 @@ import { useI18n, useRelativeClock } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { formatDateTime, formatDuration, formatPastRelativeTime, formatRelativeTime } from "../lib/i18n/format.ts";
 import { localizedUiError } from "../lib/ui-error.ts";
-import { hasOpenModalDialog, isEditableShortcutTarget } from "./quick-jump-commands.ts";
+import { hasOpenModalDialog, isEditableShortcutTarget } from "./quick-jump-access.ts";
 
 export type RecordRow = Record<string, unknown>;
 export type ConnectionDetailRow = RecordRow & {
