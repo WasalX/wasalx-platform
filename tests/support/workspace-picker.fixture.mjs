@@ -33,112 +33,131 @@ export async function assertWorkspacePicker(
   }));
   const first = [...options, current];
   const cursor = "fixture+/=cursor";
-  for (const outcome of ["authorized", "revoked"]) {
-    await t.test(
-      `workspace picker restarts after a stale cursor: ${outcome}`,
-      async () => {
-        const context = await browser.newContext({
-          storageState: await signedIn.storageState(),
-        });
-        const releaseRestart = Promise.withResolvers();
-        try {
-          const page = await context.newPage();
-          const shell = page
-            .locator("[data-shell-validation]")
-            .filter({ visible: true });
-          const ready = page.locator('[data-application-ready="true"]');
-          const picker = shell.locator(".workspace-select");
-          const more = picker.getByRole("button", {
-            name: "Load more workspaces",
-            exact: true,
+  for (const locale of ["en", "ar"]) {
+    for (const outcome of ["authorized", "revoked"]) {
+      await t.test(
+        `workspace picker restarts after a stale cursor: ${locale}, ${outcome}`,
+        async () => {
+          const context = await browser.newContext({
+            storageState: await signedIn.storageState(),
           });
-          const stale = picker.getByRole("button", {
-            name: other.name,
-            exact: true,
-            includeHidden: true,
-          });
-          let conflict = false;
-          let restarts = 0;
-          let continuations = 0;
-          await page.route(
-            (url) =>
-              url.origin === origin && url.pathname === "/api/workspaces",
-            async (route) => {
-              assert.equal(route.request().method(), "GET");
-              const params = new URL(route.request().url()).searchParams;
-              if (params.size) {
-                continuations++;
-                if (params.get("cursor") === cursor)
+          const releaseRestart = Promise.withResolvers();
+          try {
+            await context.addCookies([
+              { name: "wasalx_locale", value: locale, url: origin },
+            ]);
+            const page = await context.newPage();
+            const shell = page
+              .locator("[data-shell-validation]")
+              .filter({ visible: true });
+            const ready = page.locator('[data-application-ready="true"]');
+            const picker = shell.locator(".workspace-select");
+            const more = picker.getByRole("button", {
+              name:
+                locale === "en"
+                  ? "Load more workspaces"
+                  : "تحميل المزيد من مساحات العمل",
+              exact: true,
+            });
+            const stale = picker.getByRole("button", {
+              name: other.name,
+              exact: true,
+              includeHidden: true,
+            });
+            let conflict = false;
+            let restarts = 0;
+            let continuations = 0;
+            await page.route(
+              (url) =>
+                url.origin === origin && url.pathname === "/api/workspaces",
+              async (route) => {
+                assert.equal(route.request().method(), "GET");
+                const params = new URL(route.request().url()).searchParams;
+                if (params.size) {
+                  continuations++;
+                  if (params.get("cursor") === cursor)
+                    return route.fulfill({
+                      json: { data: [other] },
+                      headers: { "X-Next-Cursor": "fixture-stale" },
+                    });
+                  assert.ok(params.get("cursor") === "fixture-stale");
+                  conflict = true;
+                  return route.fulfill({ status: 409, json: {} });
+                }
+                if (!conflict)
                   return route.fulfill({
-                    json: { data: [other] },
-                    headers: { "X-Next-Cursor": "fixture-stale" },
+                    json: { data: [current] },
+                    headers: { "X-Next-Cursor": cursor },
                   });
-                assert.ok(params.get("cursor") === "fixture-stale");
-                conflict = true;
-                return route.fulfill({ status: 409, json: {} });
-              }
-              if (!conflict)
+                restarts++;
+                await releaseRestart.promise;
+                if (outcome === "revoked")
+                  return route.fulfill({ status: 403, json: {} });
                 return route.fulfill({
-                  json: { data: [current] },
-                  headers: { "X-Next-Cursor": cursor },
+                  json: { data: [current, options[0]] },
                 });
-              restarts++;
-              await releaseRestart.promise;
-              if (outcome === "revoked")
-                return route.fulfill({ status: 403, json: {} });
-              return route.fulfill({ json: { data: [current, options[0]] } });
-            },
-          );
-          await page.goto(`${origin}/app`);
-          await expect(ready).toBeVisible();
-          await picker.locator("summary").click();
-          await more.click();
-          await expect(stale).toBeVisible();
-          await more.click();
-          // Hold the fresh response so the discarded choices and closed access gate can be observed.
-          await expect(
-            shell.and(page.locator('[data-shell-validation="checking"]')),
-          ).toBeVisible();
-          await expect(stale).toHaveCount(0);
-          releaseRestart.resolve();
-          if (outcome === "revoked") {
-            await expect(
-              page.locator("#session-expired-title").filter({ visible: true }),
-            ).toBeVisible();
-            await expect(ready).toHaveCount(0);
-          } else {
+              },
+            );
+            await page.goto(`${origin}/app`);
             await expect(ready).toBeVisible();
+            await expect(page.locator("html")).toHaveAttribute(
+              "dir",
+              locale === "en" ? "ltr" : "rtl",
+            );
+            await picker.locator("summary").click();
+            await more.click();
+            await expect(stale).toBeVisible();
+            await more.focus();
+            await expect(more).toBeFocused();
+            await more.press("Enter");
+            // Hold the fresh response so the discarded choices and closed access gate can be observed.
             await expect(
-              picker.locator('[aria-current="true"]'),
-            ).toHaveAttribute("aria-label", current.name);
-            await expect(
-              picker.locator("button", { hasText: options[0].name }),
-            ).toHaveCount(1);
-            await expect(picker.locator("button[aria-label]")).toHaveCount(2);
+              shell.and(page.locator('[data-shell-validation="checking"]')),
+            ).toBeVisible();
             await expect(stale).toHaveCount(0);
-            await expect(more).toHaveCount(0);
+            releaseRestart.resolve();
+            if (outcome === "revoked") {
+              await expect(
+                page.locator("#session-expired-title").filter({ visible: true }),
+              ).toBeVisible();
+              await expect(ready).toHaveCount(0);
+            } else {
+              await expect(ready).toBeVisible();
+              await expect(picker.locator("summary")).toBeFocused();
+              await expect(
+                picker.locator('[aria-current="true"]'),
+              ).toHaveAttribute("aria-label", current.name);
+              await expect(
+                picker.locator("button", { hasText: options[0].name }),
+              ).toHaveCount(1);
+              await expect(picker.locator("button[aria-label]")).toHaveCount(2);
+              await expect(stale).toHaveCount(0);
+              await expect(more).toHaveCount(0);
+            }
+            assert.equal(restarts, 1);
+            assert.equal(continuations, 2);
+          } finally {
+            releaseRestart.resolve();
+            await context.close();
           }
-          assert.equal(restarts, 1);
-          assert.equal(continuations, 2);
-        } finally {
-          releaseRestart.resolve();
-          await context.close();
-        }
-      },
-    );
+        },
+      );
+    }
   }
-  for (const [locale, width] of [
-    ["en", 1440],
-    ["ar", 390],
-    ["en", 390],
-    ["ar", 1440],
+  for (const [locale, width, height] of [
+    ["en", 1440, 844],
+    ["en", 820, 1180],
+    ["ar", 820, 1180],
+    ["ar", 390, 844],
+    ["en", 390, 844],
+    ["ar", 1440, 844],
   ]) {
     await t.test(
       `workspace picker beyond the first page, ${locale} at ${width}px`,
       async () => {
         const context = await browser.newContext({
           storageState: await signedIn.storageState(),
-          viewport: { width, height: 844 },
+          viewport: { width, height },
         });
         try {
           await context.addCookies([
@@ -147,6 +166,7 @@ export async function assertWorkspacePicker(
           const page = await context.newPage();
           const ready = page.locator('[data-application-ready="true"]');
           const details = ready.locator(".workspace-select");
+          const choices = details.locator("button[aria-label]");
           const more = details.getByRole("button", {
             name:
               locale === "en"
@@ -160,19 +180,10 @@ export async function assertWorkspacePicker(
           });
           const status = details.getByRole("status");
           let pageCount = 0;
-          let responseMode = "paged";
           let continuation = "error";
           let switches = 0;
           const held = Promise.withResolvers();
           const released = Promise.withResolvers();
-          page.on("request", (request) => {
-            if (
-              request.isNavigationRequest() &&
-              new URL(request.url()).pathname === "/app" &&
-              responseMode.startsWith("mismatch")
-            )
-              responseMode = "legacy";
-          });
           await page.route(
             (url) =>
               url.origin === origin && url.pathname === "/api/workspaces",
@@ -180,22 +191,9 @@ export async function assertWorkspacePicker(
               assert.equal(route.request().method(), "GET");
               const params = new URL(route.request().url()).searchParams;
               if (!params.size) {
-                if (responseMode === "revoked")
-                  return route.fulfill({ status: 403, json: {} });
-                const cases = {
-                  missing: [other],
-                  duplicate: [current, current],
-                  legacy: [current, other],
-                  single: [current],
-                  mismatchRole: [{ ...current, role: "auditor" }],
-                  mismatchTenant: [{ ...other, current: true }],
-                };
-                const rows = cases[responseMode] ?? first;
                 return route.fulfill({
-                  json: { data: rows },
-                  headers: ["paged", "single"].includes(responseMode)
-                    ? { "X-Next-Cursor": cursor }
-                    : {},
+                  json: { data: first },
+                  headers: { "X-Next-Cursor": cursor },
                 });
               }
               assert.deepEqual([...params.keys()], ["cursor"]);
@@ -209,12 +207,6 @@ export async function assertWorkspacePicker(
               if (continuation === "oversized")
                 return route.fulfill({
                   json: { data: [{ ...other, name: "x".repeat(262144) }] },
-                });
-              if (continuation === "denied")
-                return route.fulfill({ status: 403, json: {} });
-              if (continuation === "wrong-current")
-                return route.fulfill({
-                  json: { data: [{ ...other, current: true }] },
                 });
               await held.promise;
               try {
@@ -239,12 +231,9 @@ export async function assertWorkspacePicker(
               });
             },
           );
-          const open = async () => {
-            await expect(ready).toBeVisible();
-            await details.locator("summary").click();
-          };
           await page.goto(`${origin}/app`);
-          await open();
+          await expect(ready).toBeVisible();
+          await details.locator("summary").click();
           await expect(page.locator("html")).toHaveAttribute(
             "dir",
             locale === "en" ? "ltr" : "rtl",
@@ -252,6 +241,7 @@ export async function assertWorkspacePicker(
           await expect(
             details.locator('[aria-current="true"]'),
           ).toHaveAccessibleName(current.name);
+          await expect(choices).toHaveCount(first.length);
           await expect(nextOption).toHaveCount(0);
           assert.equal(pageCount, 0);
           await expect(more).toBeVisible();
@@ -262,6 +252,8 @@ export async function assertWorkspacePicker(
               ? "Couldn’t load more workspaces. Try again."
               : "تعذّر تحميل المزيد من مساحات العمل. حاول مجددًا.",
           );
+          await expect(choices).toHaveCount(first.length);
+          await expect(more).toBeVisible();
           await expect(more).toBeFocused();
           await expect(ready).toBeVisible();
           assert.equal(pageCount, 1);
@@ -276,6 +268,7 @@ export async function assertWorkspacePicker(
               ? "Couldn’t load more workspaces. Try again."
               : "تعذّر تحميل المزيد من مساحات العمل. حاول مجددًا.",
           );
+          await expect(choices).toHaveCount(first.length);
           continuation = "held";
           const pending = page.waitForRequest((request) =>
             new URL(request.url()).searchParams.has("cursor"),
@@ -285,77 +278,10 @@ export async function assertWorkspacePicker(
           try {
             await expect(more).toHaveAttribute("aria-disabled", "true");
             await more.dispatchEvent("click");
-            if (locale === "en" && width === 1440) {
-              responseMode = "legacy";
-              const fresh = page.waitForResponse(
-                (response) =>
-                  new URL(response.url()).pathname === "/api/workspaces" &&
-                  !new URL(response.url()).search,
-              );
-              await page.evaluate(() =>
-                window.dispatchEvent(new Event("focus")),
-              );
-              await fresh;
-              await expect(more).toHaveCount(0);
-            }
           } finally {
             held.resolve();
           }
           await released.promise;
-          if (responseMode === "legacy") {
-            await page.evaluate(
-              () =>
-                new Promise((resolve) =>
-                  requestAnimationFrame(() => requestAnimationFrame(resolve)),
-                ),
-            );
-            await expect(details.getByRole("button")).toHaveCount(2);
-            await expect(ready).toBeVisible();
-            for (const invalid of [
-              "mismatchRole",
-              "mismatchTenant",
-              "duplicate",
-              "missing",
-              "revoked",
-            ]) {
-              responseMode = invalid;
-              if (invalid.startsWith("mismatch")) {
-                const reload = page.waitForEvent("domcontentloaded");
-                await page.evaluate(() =>
-                  window.dispatchEvent(new Event("focus")),
-                );
-                await reload;
-                await expect(ready).toBeVisible();
-              } else {
-                await page.reload();
-                await expect(
-                  page
-                    .locator("#session-expired-title")
-                    .filter({ visible: true }),
-                ).toBeVisible();
-                await expect(ready).toHaveCount(0);
-              }
-            }
-            for (const rejected of ["wrong-current", "denied"]) {
-              responseMode = "single";
-              continuation = rejected;
-              await page.reload();
-              await open();
-              await expect(
-                details.locator('[aria-current="true"]'),
-              ).toHaveAccessibleName(current.name);
-              await expect(nextOption).toHaveCount(0);
-              responseMode = "revoked";
-              await more.click();
-              await expect(
-                page
-                  .locator("#session-expired-title")
-                  .filter({ visible: true }),
-              ).toBeVisible();
-              await expect(ready).toHaveCount(0);
-            }
-            return;
-          }
           await expect(nextOption).toBeFocused();
           await expect(status).toHaveText(
             locale === "en"
@@ -380,4 +306,155 @@ export async function assertWorkspacePicker(
       },
     );
   }
+  await t.test(
+    "workspace picker cancels held continuation on focus refresh and rejects invalid pages",
+    async () => {
+      const context = await browser.newContext({
+        storageState: await signedIn.storageState(),
+        viewport: { width: 1440, height: 844 },
+      });
+      const held = Promise.withResolvers();
+      const released = Promise.withResolvers();
+      try {
+        await context.addCookies([
+          { name: "wasalx_locale", value: "en", url: origin },
+        ]);
+        const page = await context.newPage();
+        const ready = page.locator('[data-application-ready="true"]');
+        const details = ready.locator(".workspace-select");
+        const more = details.getByRole("button", {
+          name: "Load more workspaces",
+          exact: true,
+        });
+        const nextOption = details.getByRole("button", {
+          name: other.name,
+          exact: true,
+        });
+        let responseMode = "paged";
+        let continuation = "held";
+        page.on("request", (request) => {
+          if (
+            request.isNavigationRequest() &&
+            new URL(request.url()).pathname === "/app" &&
+            responseMode.startsWith("mismatch")
+          )
+            responseMode = "legacy";
+        });
+        await page.route(
+          (url) => url.origin === origin && url.pathname === "/api/workspaces",
+          async (route) => {
+            assert.equal(route.request().method(), "GET");
+            const params = new URL(route.request().url()).searchParams;
+            if (!params.size) {
+              if (responseMode === "revoked")
+                return route.fulfill({ status: 403, json: {} });
+              const cases = {
+                missing: [other],
+                duplicate: [current, current],
+                legacy: [current, other],
+                single: [current],
+                mismatchRole: [{ ...current, role: "auditor" }],
+                mismatchTenant: [{ ...other, current: true }],
+              };
+              const rows = cases[responseMode] ?? first;
+              return route.fulfill({
+                json: { data: rows },
+                headers: ["paged", "single"].includes(responseMode)
+                  ? { "X-Next-Cursor": cursor }
+                  : {},
+              });
+            }
+            if (continuation === "denied")
+              return route.fulfill({ status: 403, json: {} });
+            if (continuation === "wrong-current")
+              return route.fulfill({
+                json: { data: [{ ...other, current: true }] },
+              });
+            await held.promise;
+            try {
+              await route.fulfill({
+                json: { data: [options[0], other, other] },
+              });
+            } finally {
+              released.resolve();
+            }
+          },
+        );
+        const open = async () => {
+          await expect(ready).toBeVisible();
+          await details.locator("summary").click();
+        };
+        await page.goto(`${origin}/app`);
+        await open();
+        const pending = page.waitForRequest((request) =>
+          new URL(request.url()).searchParams.has("cursor"),
+        );
+        await more.click();
+        await pending;
+        try {
+          await expect(more).toHaveAttribute("aria-disabled", "true");
+          responseMode = "legacy";
+          const fresh = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === "/api/workspaces" &&
+              !new URL(response.url()).search,
+          );
+          await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+          await fresh;
+          await expect(more).toHaveCount(0);
+        } finally {
+          held.resolve();
+        }
+        await released.promise;
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+        );
+        await expect(details.getByRole("button")).toHaveCount(2);
+        await expect(ready).toBeVisible();
+        for (const invalid of [
+          "mismatchRole",
+          "mismatchTenant",
+          "duplicate",
+          "missing",
+          "revoked",
+        ]) {
+          responseMode = invalid;
+          if (invalid.startsWith("mismatch")) {
+            const reload = page.waitForEvent("domcontentloaded");
+            await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+            await reload;
+            await expect(ready).toBeVisible();
+          } else {
+            await page.reload();
+            await expect(
+              page.locator("#session-expired-title").filter({ visible: true }),
+            ).toBeVisible();
+            await expect(ready).toHaveCount(0);
+          }
+        }
+        for (const rejected of ["wrong-current", "denied"]) {
+          responseMode = "single";
+          continuation = rejected;
+          await page.reload();
+          await open();
+          await expect(
+            details.locator('[aria-current="true"]'),
+          ).toHaveAccessibleName(current.name);
+          await expect(nextOption).toHaveCount(0);
+          responseMode = "revoked";
+          await more.click();
+          await expect(
+            page.locator("#session-expired-title").filter({ visible: true }),
+          ).toBeVisible();
+          await expect(ready).toHaveCount(0);
+        }
+      } finally {
+        held.resolve();
+        await context.close();
+      }
+    },
+  );
 }
