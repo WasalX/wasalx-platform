@@ -69,7 +69,6 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | [Nightly install](.github/workflows/nightly-install.yml) | `nightly-guard` | 3 | Checks whether a recent successful installer run covers the scheduled slot. |
 | Nightly install | `zammad-compatibility` | 3 | Runs compatibility in the installer lane. |
 | Nightly install | `docker-smoke` | 3 | Validates the live disposable Docker stack. |
-| Nightly install | `frozen-disk-qemu` | 3 | Rehearses immutable disk handling in QEMU. |
 | Nightly install | `nightly-install` | 3 | Rehearses installation and recreation using published artifacts. |
 | [Privacy](.github/workflows/privacy.yml) | `privacy-scan` | 1 | Screens PRs and keeps independent coverage for repository events. |
 | [Release](.github/workflows/release.yml) | `stg` | 3 | Verifies candidate provenance before publishing RC digests. |
@@ -149,7 +148,7 @@ The [deployment workflow](.github/workflows/deploy.yml) records the exact commit
 
 ## DEV safety rules
 
-Verify the DEV guard after boot and confirm that held services remain stopped. Preserve the preimage guard's budget. A failed proof stops admission. Preserve the failed proof and use the authorized recovery path. The separate legacy installer rehearsal is documented in the [installer runbook](scripts/dev-install/README.md#legacy-vm-installer).
+Verify the DEV guard after boot and confirm that held services remain stopped. Preserve the preimage guard's budget. A failed proof stops admission. Preserve the failed proof and use the authorized recovery path.
 
 ## Hotfixes
 
@@ -185,7 +184,7 @@ The sample preserves existing job-limit evidence. Workflow YAML defines the limi
 | Design principles: FreeMarker formatter and linter | The Keycloak theme runs in hosted identity checks while compatible tooling for its directives and expressions remains unverified. | 2026-12-21 |
 | Design principles: Dockerfile formatter | Hadolint checks Dockerfiles. Formatting still needs compatibility proof for BuildKit flags and multiline commands. | 2026-12-21 |
 | Design principles: YAML and HCL linters | Prettier formats non-workflow YAML and actionlint checks workflow YAML. OpenTofu formats and validates HCL. Non-workflow YAML and HCL lint coverage remain open. | 2026-12-21 |
-| Principles and practice: Source-style coverage | Existing-file coverage expands with language baselines. Control API migrations remain outside SQLFluff pending hosted grammar coverage. [#233](https://github.com/WasalX/wasalx-platform/issues/233) | 2026-12-14 |
+| Principles and practice: Source-style coverage | Existing-file coverage expands with language baselines. Control API migrations remain outside SQLFluff pending hosted grammar coverage. [#876](https://github.com/WasalX/wasalx-platform/issues/876) | 2026-12-14 |
 | CI/CD: Sparse selection checkout and prebuilt toolchain images | The selector checks out the repository to compare revisions and guard migrations. Hosted CI installs the pinned toolchain and uses caches. | 2026-12-21 |
 | CI/CD: Agent context budget | Hosted tests limit `AGENTS.md` size. Total always-loaded bytes and growth against `main` are pending. | 2026-12-21 |
 | Security and privacy: Per-RC rollback rehearsal on DEV | Installer recovery and disposable RC-tagged installer checks exist. Each RC still needs a DEV rollback, health check, and deployment record. [#235](https://github.com/WasalX/wasalx-platform/issues/235) | 2026-12-14 |

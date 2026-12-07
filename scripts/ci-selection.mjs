@@ -75,7 +75,6 @@ const runners = {
   "dev-install": [
     "scripts/dev-install/test_container_install.py",
     "scripts/dev-install/test-container-sandbox.mjs",
-    "scripts/dev-install/test_dryrun.py",
     // The DEV Compose preflight runs this test via test-docker-stack.sh.
     "tests/installer-dev-recreatability.test.mjs",
   ],

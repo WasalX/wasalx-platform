@@ -61,10 +61,7 @@ repos:
         args: [--check]
         exclude: |
           (?x)^(?:
-            scripts/dev-install/templates/dispatch\.py  # Sealed host packets hash this template.
-            | scripts/dev-install/templates/probe\.py  # Sealed host packets hash this template.
-            | scripts/dev-install/templates/receive\.py  # Sealed host packets hash this template.
-            | scripts/release/generate-simulation-env\.py  # Privacy screening flags rewrapped existing lines.
+            scripts/release/generate-simulation-env\.py  # Privacy screening flags rewrapped existing lines.
             | tests/ci-postgres-runtime\.py  # Privacy screening flags rewrapped existing lines.
             | tests/test_images_by_digest\.py  # Privacy screening flags rewrapped existing lines.
           )$
