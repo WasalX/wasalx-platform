@@ -27,6 +27,13 @@ test("tenant deep links use the canonical localized view title", async () => {
   ]);
   assert.match(page, /tenantViewTitle\(requested\)/u);
   assert.doesNotMatch(page, /· WasalX/u);
-  for (const view of ["connections", "groups", "automation", "plugins", "routing", "deliveries"])
+  for (const view of [
+    "connections",
+    "groups",
+    "automation",
+    "plugins",
+    "routing",
+    "deliveries",
+  ])
     assert.match(titles, new RegExp(`\\b${view}:`));
 });
