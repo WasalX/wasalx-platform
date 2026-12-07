@@ -1136,7 +1136,7 @@ test("ambiguous action operator UI offers a no-reissue human handoff",async()=>{
   assert.match(source,/bot\.notice\.handoff/);
   assert.match(messages,/without sending the uncertain external action again/);
   assert.match(messages,/external action was not sent again/);
-  assert.match(fixture,/input\.action==="HANDOFF_TO_HUMAN"\)row\.state="HUMAN"/);
+  assert.match(fixture,/input\.action\s*===\s*"HANDOFF_TO_HUMAN"\s*\)\s*\{?\s*row\.state\s*=\s*"HUMAN"/);
 });
 
 test("portal conversation controls are permissioned, idempotent, and no-store",async()=>{

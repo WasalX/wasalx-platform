@@ -292,7 +292,7 @@ test("WAHA onboarding exposes only the qualified immutable engine and fails clos
   assert.match(repository, /\[sessionId, engine, leaseForSeconds\]/);
   assert.match(migration, /connections_provider_engine_check/);
   assert.match(migration, /connections_provider_engine_immutable/);
-  assert.match(fixture, /input\.engine!==undefined&&input\.engine!=="GOWS"/u);
+  assert.match(fixture, /input\.engine\s*!==\s*undefined\s*&&\s*input\.engine\s*!==\s*"GOWS"/u);
   assert.match(fixture, /Created \$\{input\.provider\} connection with \$\{engine\}/);
 });
 
