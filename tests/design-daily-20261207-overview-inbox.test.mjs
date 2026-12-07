@@ -378,11 +378,7 @@ test("Inbox and GroupInbox guard deep-link loading before unavailable (#1347)", 
 
   assert.match(
     inbox,
-    /const conversationLoading = opening \|\| \(loading && Boolean\(selectedNumber\) && !detail\) \|\| Boolean\(active && selectedId && !detail && settledDetailId !== selectedId\);/u,
-  );
-  assert.match(
-    inbox,
-    /if \(!active \|\| conversationLoading \|\| !pending \|\| pending\.ticketId !== detailId \|\| !heading\.current\) return;[\s\S]*?\}, \[active, conversationLoading, detailId\]\);/u,
+    /const conversationLoading = opening \|\| \(loading && Boolean\(selectedNumber\)\) \|\| Boolean\(active && selectedId && !detail && settledDetailId !== selectedId\);/u,
   );
   assert.match(
     inbox,

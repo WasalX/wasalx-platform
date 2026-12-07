@@ -77,7 +77,6 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
   const selectedId = selected?.id;
   const detail = loadedDetail?.number === selectedNumber ? loadedDetail : null;
   const detailId = detail?.id;
-  const conversationLoading = opening || (loading && Boolean(selectedNumber) && !detail) || Boolean(active && selectedId && !detail && settledDetailId !== selectedId);
   const owner = detail ? assignments[detail.id]?.owner ?? null : null;
   const state = detail ? assignments[detail.id]?.state ?? null : null;
   const targetTeam = detail ? assignments[detail.id]?.team ?? detail.team_id : "";
@@ -186,14 +185,14 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
 
   useLayoutEffect(() => {
     const pending = pendingHeadingFocus.current;
-    if (!active || conversationLoading || !pending || pending.ticketId !== detailId || !heading.current) return;
+    if (!active || opening || !pending || pending.ticketId !== detailId || !heading.current) return;
     pendingHeadingFocus.current = null;
     // Keep focus if the operator moved to another control during the load.
     const focused = document.activeElement;
     if (!focused || focused === document.body || focused === pending.from) {
       heading.current.focus({ preventScroll: true });
     }
-  }, [active, conversationLoading, detailId]);
+  }, [active, opening, detailId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -477,6 +476,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     <button type="button" className="wx-button wx-button-secondary" disabled={createBusy || !canWrite || denied} onClick={() => void reconcileCreate("CANCEL_IF_UNADMITTED")}>{t("ticketExtras.cancelUnstarted")}</button>
   </div>;
   const inlineListError = Boolean(error && !unknown && !rows.length && !selectedNumber);
+  const conversationLoading = opening || (loading && Boolean(selectedNumber)) || Boolean(active && selectedId && !detail && settledDetailId !== selectedId);
   const newTicketAccessNote = denied ? t("tenant.inbox.newTicketAccessRequired") : undefined;
   return <section className={styles.workspace} data-unsaved={dirty || Boolean(unknown) || Boolean(pendingCreate) || undefined} aria-label={t("inbox.title")}>
     {(error || unknown) && !inlineListError ? <div className={styles.feedback} role="alert"><p>{error || t("inbox.unknown")}</p>{unknown ?
