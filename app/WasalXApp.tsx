@@ -31,6 +31,7 @@ import { connectionDisplayState, connectionIsReady } from "../lib/connection-rea
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, duration, connectionMethod, apiError, statusPresentation, Status, Empty, WorkspaceLoading, SectionLoading, WideTable, Toolbar, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
+import { readUrlQueryParam } from "./url-view-state";
 
 const InboxWorkspace = lazy(async () => ({ default: (await import("./InboxWorkspace")).InboxWorkspace }));
 const SupportTeams = lazy(async () => ({ default: (await import("./SupportTeams")).SupportTeams }));
@@ -198,9 +199,19 @@ const NAVIGATION_TARGET_KEYS = ["connection", "delivery", "ticket", "group", "me
 
 function navigationUrl(currentHref: string, nextView: string, target: NavigationTarget = {}) {
   const url = new URL(currentHref);
+  const currentView = url.searchParams.get("view") ?? "overview";
   if (nextView === "overview") url.searchParams.delete("view");
   else url.searchParams.set("view", nextView);
   for (const key of NAVIGATION_TARGET_KEYS) url.searchParams.delete(key);
+  if (currentView !== nextView) {
+    for (const key of ["tab", "filter", "q"]) url.searchParams.delete(key);
+  } else {
+    if (nextView !== "automation") url.searchParams.delete("tab");
+    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases") {
+      url.searchParams.delete("filter");
+    }
+    if (nextView !== "groups" && nextView !== "cases") url.searchParams.delete("q");
+  }
   if (nextView === "connections" && target.connection) url.searchParams.set("connection", target.connection);
   if (nextView === "deliveries" && target.delivery) url.searchParams.set("delivery", target.delivery);
   if (nextView === "deliveries" && target.workspace === "review") url.searchParams.set("workspace", "review");
@@ -900,7 +911,7 @@ function TenantWasalXApp({
     if (viewChanged && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return;
     setView(nextView);
     setMobileNavigationOpen(false);
-    setQuery("");
+    if (viewChanged) setQuery("");
     applyNavigationTarget(nextView, normalizedTarget);
     if (typeof window !== "undefined") {
       window.history[replace ? "replaceState" : "pushState"]({ wasalxView: nextView }, "", navigationUrl(window.location.href, nextView, normalizedTarget));
@@ -923,16 +934,17 @@ function TenantWasalXApp({
         }));
         return;
       }
-      setView(next);
-      setQuery("");
       const url = new URL(window.location.href);
+      setView(next);
+      setQuery(next === "groups" ? readUrlQueryParam(url.searchParams, "q") : "");
       const rawTarget={connection:url.searchParams.get("connection"),delivery:url.searchParams.get("delivery"),ticket:url.searchParams.get("ticket"),group:url.searchParams.get("group"),message:url.searchParams.get("message"),workspace:url.searchParams.get("workspace"),review:url.searchParams.get("review")};
       const normalizedTarget:NavigationTarget={connection:safeNavigationTarget(rawTarget.connection,"connection")??undefined,delivery:safeNavigationTarget(rawTarget.delivery,"delivery")??undefined,ticket:safeNavigationTarget(rawTarget.ticket,"ticket")??undefined,group:safeNavigationTarget(rawTarget.group,"group")??undefined,message:rawTarget.group?safeNavigationTarget(rawTarget.message,"message")??undefined:undefined,workspace:rawTarget.workspace==="groups"?"groups":canReadReview&&rawTarget.workspace==="review"?"review":undefined,review:canReadReview?safeNavigationTarget(rawTarget.review,"review")??undefined:undefined};
       if(normalizedTarget.review){normalizedTarget.workspace="review";normalizedTarget.delivery=undefined}
       applyNavigationTarget(next, normalizedTarget);
       const invalidTarget=Object.entries(rawTarget).some(([key,value])=>value!==null&&!normalizedTarget[key as keyof NavigationTarget]);
-      if (requested !== next || invalidTarget) {
-        window.history.replaceState({ wasalxView: next }, "", navigationUrl(window.location.href,next,normalizedTarget));
+      const nextUrl = navigationUrl(window.location.href, next, normalizedTarget);
+      if (requested !== next || invalidTarget || nextUrl.search !== url.search) {
+        window.history.replaceState({ wasalxView: next }, "", nextUrl);
       }
       if (event && next !== view) focusPageHeading();
     };

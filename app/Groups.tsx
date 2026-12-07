@@ -8,6 +8,7 @@ import { operatorFailureMessage, operatorLocalFailure, createLatestRequestFence 
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { isAbortError } from "../lib/bot-conversations";
 import { type RecordRow, RelativeTime, type TenantTranslator, connectionMethod, apiError, isOpaqueIdentifier, Status, Empty, SectionLoading, WideTable, Toolbar } from "./tenant-ui";
+import { isCurrentUrlView, normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
 const NativeRoutingSync = lazy(async () => ({ default: (await import("./NativeRoutingSync")).NativeRoutingSync }));
 const GROUP_DISPLAY_PAGE_SIZE=50;
@@ -102,6 +103,47 @@ export function Groups({
   });
   const connectionNames = new Map(connections.map((connection) => [String(connection.id), String(connection.name)]));
   const connectionIds = connections.map((connection) => String(connection.id));
+  const connectionIdsJson = JSON.stringify(connectionIds);
+  useEffect(() => {
+    let active = true;
+    const restoreQuery = () => {
+      if (!active) return;
+      const search = readWindowSearch();
+      if (!isCurrentUrlView(search, "groups")) return;
+      const nextQuery = readUrlQueryParam(search, "q");
+      setQuery(nextQuery);
+      if (new URLSearchParams(search).has("q") && !nextQuery) {
+        syncUrlViewParams({ q: null }, "groups");
+      }
+    };
+    queueMicrotask(restoreQuery);
+    window.addEventListener("popstate", restoreQuery);
+    return () => {
+      active = false;
+      window.removeEventListener("popstate", restoreQuery);
+    };
+  }, [setQuery]);
+  useEffect(() => {
+    let active = true;
+    const restoreConnectionFilter = () => {
+      if (!active) return;
+      const search = readWindowSearch();
+      if (!isCurrentUrlView(search, "groups")) return;
+      const parsedIds = JSON.parse(connectionIdsJson) as string[];
+      const allowed = ["all", ...parsedIds];
+      const next = readUrlEnumParam(search, "filter", allowed, "all");
+      setConnectionFilter(next);
+      if (new URLSearchParams(search).has("filter") && next === "all") {
+        syncUrlViewParams({ filter: null }, "groups");
+      }
+    };
+    queueMicrotask(restoreConnectionFilter);
+    window.addEventListener("popstate", restoreConnectionFilter);
+    return () => {
+      active = false;
+      window.removeEventListener("popstate", restoreConnectionFilter);
+    };
+  }, [connectionIdsJson]);
   const remoteFilter=Boolean(query.trim()||connectionFilter!=="all");
   const filterKey=`${query.trim()}\0${connectionFilter}`;
   const filterLoading=remoteFilter&&filteredResultKey!==filterKey;
@@ -217,10 +259,22 @@ export function Groups({
       <section className="panel table-panel">
         <Toolbar
           query={query}
-          setQuery={(value)=>{setVisibleGroupCount(GROUP_DISPLAY_PAGE_SIZE);setSelected(new Set());setQuery(value)}}
+          setQuery={(value)=>{
+            setVisibleGroupCount(GROUP_DISPLAY_PAGE_SIZE);
+            setSelected(new Set());
+            setQuery(value);
+            const normalized = normalizeUrlQueryValue(value);
+            syncUrlViewParams({ q: normalized || null }, "groups");
+          }}
           placeholder={t("tenant.group.search")}
         >
-          <label className="filter-select"><span className="sr-only">{t("tenant.group.filterByConnection")}</span><select value={connectionFilter} onChange={(event) => {setVisibleGroupCount(GROUP_DISPLAY_PAGE_SIZE);setSelected(new Set());setConnectionFilter(event.target.value)}}><option value="all">{t("tenant.group.allConnections")}</option>{connectionIds.map((connection) => <option value={connection} key={connection}>{connectionNames.get(connection) ?? t("tenant.group.connectionUnavailable")}</option>)}</select></label>
+          <label className="filter-select"><span className="sr-only">{t("tenant.group.filterByConnection")}</span><select value={connectionFilter} onChange={(event) => {
+            const next = event.target.value;
+            setVisibleGroupCount(GROUP_DISPLAY_PAGE_SIZE);
+            setSelected(new Set());
+            setConnectionFilter(next);
+            syncUrlViewParams({ filter: next === "all" ? null : next }, "groups");
+          }}><option value="all">{t("tenant.group.allConnections")}</option>{connectionIds.map((connection) => <option value={connection} key={connection}>{connectionNames.get(connection) ?? t("tenant.group.connectionUnavailable")}</option>)}</select></label>
         </Toolbar>
         {selected.size && canToggle ? <div className="bulk-action-bar" role="region" aria-label={t("tenant.group.bulk.actionsLabel")}><span><b>{t("tenant.group.bulk.selected", { count: formatNumber(selected.size, locale) })}</b><small>{t("tenant.group.bulk.selectionSummary", { active: formatNumber(selectedRows.filter((row) => Boolean(row.enabled)).length, locale), paused: formatNumber(selectedRows.filter((row) => !row.enabled).length, locale) })}</small>{bulkSelectionTooLarge?<small className="danger-text" role="status">{t("tenant.group.bulk.limit", { count: formatNumber(100, locale) })}</small>:selectedActivationCodes.length?<small className="danger-text">{t("tenant.group.bulk.notReady")}</small>:null}</span><div><button className="button small secondary" onClick={() => setSelected(new Set())}>{t("tenant.group.bulk.clear")}</button><button className="button small secondary" disabled={bulkSelectionTooLarge} onClick={() => setBulkAction(false)}>{t("tenant.group.bulk.pauseSelectedOpen")}</button><button className="button small primary" disabled={bulkSelectionTooLarge||selectedActivationCodes.length>0} onClick={() => setBulkAction(true)}>{t("tenant.group.bulk.activateSelectedOpen")}</button></div></div> : null}
         {bulkFeedback ? <div className={`bulk-feedback ${bulkFeedback.tone}`} role={bulkFeedback.tone === "error" ? "alert" : "status"}><span>{bulkFeedback.tone === "success" ? "✓" : "!"}</span><p>{bulkFeedback.message}</p><button className="text-button" aria-label={t("tenant.group.bulk.dismissLabel")} onClick={() => setBulkFeedback(null)}>{t("tenant.connection.dismiss")}</button></div> : null}
