@@ -108,3 +108,112 @@ test("Managed Groups hides select-all controls when no groups are visible (#1310
     2,
   );
 });
+
+test("Managed Groups checkboxes keep >= 24 px fine and >= 44 px coarse targets with forced-colors support (#1346)", async () => {
+  const globals = await read("app/globals.css");
+
+  assert.match(
+    globals,
+    /\.select-column label\{display:grid;min-inline-size:24px;min-block-size:24px;place-items:center;cursor:pointer\}/u,
+  );
+  assert.match(
+    globals,
+    /\.select-column input\{[^}]*inline-size:24px;block-size:24px;min-inline-size:24px;min-block-size:24px;[^}]*appearance:none;cursor:pointer\}/u,
+  );
+  assert.match(
+    globals,
+    /\.select-column input::before\{inline-size:16px;block-size:16px;border:1px solid var\(--subtle\);/u,
+  );
+  assert.match(
+    globals,
+    /@media\(any-pointer:coarse\)\{\.select-column\{padding-inline:0\}\.select-column label\{min-inline-size:44px;min-block-size:44px\}\}/u,
+  );
+
+  const coarseBlock =
+    globals.match(
+      /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),.*?\}\}/u,
+    )?.[0] ?? "";
+  assert.match(
+    coarseBlock,
+    /\.select-column input\{inline-size:44px;block-size:44px;min-inline-size:44px;min-block-size:44px\}/u,
+  );
+
+  const forcedGlobals =
+    globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ??
+    "";
+  assert.match(
+    forcedGlobals,
+    /\.select-column input \{ forced-color-adjust: none; \}/u,
+  );
+  assert.match(
+    forcedGlobals,
+    /\.select-column input:checked::before \{ border-color: Highlight; background: Highlight; \}/u,
+  );
+  assert.match(
+    forcedGlobals,
+    /\.select-column input:focus-visible \{ outline: 2px solid Highlight; outline-offset: 2px; \}/u,
+  );
+});
+
+test("Deliveries tab strip applies logical scroll padding and mobile breathing room (#1346)", async () => {
+  const globals = await read("app/globals.css");
+
+  assert.match(
+    globals,
+    /\.tabs\{height:50px;display:flex;flex-direction:row;align-items:end;gap:var\(--wx-space-4\);padding-block:0;padding-inline:var\(--wx-space-4\) var\(--wx-space-6\);border-bottom:1px solid var\(--border\);overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scroll-padding-inline:var\(--wx-space-4\);scrollbar-width:thin;scrollbar-color:var\(--border-strong\) transparent\}/u,
+  );
+  assert.match(
+    globals,
+    /\.tabs button\{height:50px;min-inline-size:24px;flex-shrink:0;/u,
+  );
+
+  const mobileTabsBlock =
+    globals.match(/@media\(max-width:760px\)\{\.operational-drawer[^\n]*\}/u)?.[0] ??
+    "";
+  assert.match(
+    mobileTabsBlock,
+    /\.tabs\{gap:var\(--wx-space-3\);padding-inline:var\(--wx-space-3\) var\(--wx-space-6\);scroll-padding-inline:var\(--wx-space-3\)\}/u,
+  );
+});
+
+test("Groups filter select stacks full-width on mobile and keeps logical RTL chevron inset (#1346)", async () => {
+  const [globals, casesCss] = await Promise.all([
+    read("app/globals.css"),
+    read("app/CaseLifecycle.module.css"),
+  ]);
+
+  assert.match(
+    globals,
+    /\.filter-select\{position:relative;display:inline-flex;align-items:center\}/u,
+  );
+  assert.match(
+    globals,
+    /\.filter-select::after\{[^}]*inset-inline-end:var\(--wx-space-3\);[^}]*pointer-events:none\}/u,
+  );
+  assert.match(
+    globals,
+    /\.filter-select select\{block-size:var\(--wx-control-height\);[^}]*padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-8\);[^}]*appearance:none\}/u,
+  );
+  assert.match(
+    globals,
+    /\.tester select\{block-size:var\(--wx-control-height\);padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-6\)\}/u,
+  );
+  assert.match(
+    casesCss,
+    /\.toolbar select \{\s*padding-block: 0;\s*padding-inline: var\(--wx-space-3\) var\(--wx-space-6\);\s*\}/u,
+  );
+
+  const mobileShellBlock =
+    globals.match(/@media\(max-width:760px\)\{\.app-shell\{[^\n]*\}/u)?.[0] ??
+    "";
+  assert.match(
+    mobileShellBlock,
+    /\.toolbar \.filter-select\{flex:1 1 100%;inline-size:100%;min-inline-size:0\}\.toolbar \.filter-select select\{inline-size:100%\}/u,
+  );
+
+  const forcedGlobals =
+    globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ??
+    "";
+  assert.match(forcedGlobals, /\.filter-select::after \{ display: none; \}/u);
+  assert.match(forcedGlobals, /\.filter-select select \{ appearance: auto; \}/u);
+});

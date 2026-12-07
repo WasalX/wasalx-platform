@@ -63,6 +63,10 @@
   padding-inline: var(--wx-space-2);
   font-size: var(--wx-font-size-1);
 }
+.toolbar select {
+  padding-block: 0;
+  padding-inline: var(--wx-space-3) var(--wx-space-6);
+}
 .toolbar input:focus,
 .toolbar select:focus {
   border-color: var(--accent);
