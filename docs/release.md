@@ -63,8 +63,7 @@ Unattended DEV promotion is live and uses the exact Tier 3 last known good
 revision on `main`. It checks ancestry against the installed commit and requires
 both platform gates in the same Tier 3 attempt and a successful main push
 publication for the exact candidate SHA. The platform code-scanning gate includes
-Tier 3 qualification for the pinned Zammad add-on. Host sealing verifies Tier 3
-qualification again before admitting the candidate. DEV holds the last-good
+Tier 3 qualification for the pinned Zammad add-on. DEV holds the last-good
 deployment when no newer candidate qualifies. See the
 [unattended DEV deployment template](../scripts/dev-install/templates/dev-deploy.py).
 
