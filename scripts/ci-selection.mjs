@@ -81,8 +81,8 @@ const runners = {
     "scripts/dev-install/test_container_install.py",
     "scripts/dev-install/test-container-sandbox.mjs",
     "scripts/dev-install/test_pull_agent.py",
+    "scripts/test-docker-stack.sh",
     "scripts/dev-install/startup-preflight.test.mjs",
-    // The DEV Compose preflight runs this test via test-docker-stack.sh.
     "tests/installer-dev-recreatability.test.mjs",
   ],
 };
@@ -247,6 +247,20 @@ function dependencyGraph(tracked, cwd) {
         "wrangler.json",
       ]) {
         if (tracked.has(config)) entryInputs.add(config);
+      }
+    }
+    if (file === "scripts/dev-install/container-stack.mjs") {
+      // render() packages every Compose bind-mounted file and directory into dev-assets.
+      for (const composeFile of ["compose.yaml", "compose.full.yaml"]) {
+        if (!tracked.has(composeFile)) continue;
+        const composeSource = sources.get(composeFile) ?? read(composeFile);
+        for (const match of composeSource.matchAll(
+          /^\s*(?:-\s+\.\/([^:\s]+):|source:\s*(?:\$\{[^}:]+:-)?\.\/([^}\s]+)\}?\s*$)/gmu,
+        )) {
+          const target = (match[1] ?? match[2]).replace(/\/$/u, "");
+          if (tracked.has(target)) edges.add(target);
+          for (const input of directories.get(target) ?? []) edges.add(input);
+        }
       }
     }
     if (testDir) {
