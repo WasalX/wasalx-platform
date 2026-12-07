@@ -5,7 +5,7 @@ import { MarketingIcon } from "./MarketingIcon";
 import { useI18n } from "./I18nProvider";
 import { formatDateTime, formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
-import { type RecordRow, RelativeTime, type TenantTranslator, apiError, isOpaqueIdentifier, Empty, Toolbar } from "./tenant-ui";
+import { type RecordRow, RelativeTime, type TenantTranslator, apiError, exactTime, isOpaqueIdentifier, Empty, Toolbar } from "./tenant-ui";
 
 function friendlyAuditAction(value: unknown, t: TenantTranslator) {
   const action = String(value ?? "");
@@ -44,10 +44,50 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
   ].includes(category) ? `tenant.audit.category.${category}` : "tenant.audit.category.workspace");
 }
 
+const AUDIT_CATEGORY_LABELS = {
+  team: "tenant.navigation.team",
+  invitation: "tenant.team.invitations.title",
+  support: "tenant.navigation.support",
+  settings: "tenant.navigation.settings",
+  privacy: "tenant.navigation.privacy",
+  connection: "tenant.navigation.connections",
+  group: "tenant.navigation.groups",
+  routing: "tenant.navigation.routing",
+  rule: "tenant.navigation.rules",
+  bot: "tenant.navigation.automation",
+  plugin: "tenant.navigation.plugins",
+  case: "tenant.navigation.cases",
+  delivery: "tenant.navigation.deliveries",
+  review: "tenant.navigation.reviews",
+  workspaceIntegration: "common.filters.supportWorkspace",
+  audit: "tenant.navigation.audit",
+  workspace: "tenant.navigation.sections.workspace",
+} as const;
+
+type AuditCategory = keyof typeof AUDIT_CATEGORY_LABELS;
+const AUDIT_CATEGORY_ORDER = Object.keys(AUDIT_CATEGORY_LABELS) as AuditCategory[];
+
+function auditActionCategory(value: unknown): AuditCategory {
+  const action = String(value ?? "");
+  const root = action.startsWith("bot_action.") ? "plugin" : action.split(/[._]/u, 1)[0];
+  const category = ({
+    audit: "audit",
+    case: "case",
+    client: "routing",
+    conversation: "bot",
+    meta: "connection",
+    review: "review",
+    waha: "connection",
+    zammad: "workspaceIntegration",
+  } as Record<string, string>)[root] ?? root;
+  return Object.hasOwn(AUDIT_CATEGORY_LABELS, category) ? (category as AuditCategory) : "workspace";
+}
+
 export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[]; showDiagnostics: boolean; canExport: boolean }) {
   const { locale, t } = useI18n();
   const [entries, setEntries] = useState(rows);
   const [query, setQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | AuditCategory>("all");
   const [canLoadOlder, setCanLoadOlder] = useState(rows.length === 100);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadedOlder, setLoadedOlder] = useState(false);
@@ -97,10 +137,26 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
       target: visibleDetail || showDiagnostics ? visibleTarget : "",
     };
   };
+  const availableCategories = AUDIT_CATEGORY_ORDER.filter((category) =>
+    entries.some((row) => auditActionCategory(row.action) === category),
+  );
+  const activeCategory: "all" | AuditCategory =
+    categoryFilter === "all" || availableCategories.includes(categoryFilter)
+      ? categoryFilter
+      : "all";
   const normalizedQuery = query.trim().toLocaleLowerCase(locale);
+  const categoryEntries =
+    activeCategory === "all"
+      ? entries
+      : entries.filter((row) => auditActionCategory(row.action) === activeCategory);
   const filteredEntries = normalizedQuery
-    ? entries.filter((row) => Object.values(presentation(row)).some((value) => value.toLocaleLowerCase(locale).includes(normalizedQuery)))
-    : entries;
+    ? entries.filter((row) => Object.values(presentation(row)).some((value) => value.toLocaleLowerCase(locale).includes(normalizedQuery)) && (activeCategory === "all" || auditActionCategory(row.action) === activeCategory))
+    : categoryEntries;
+  const hasActiveFilters = Boolean(query.trim() || activeCategory !== "all");
+  const clearFilters = () => {
+    setQuery("");
+    setCategoryFilter("all");
+  };
   const loadOlder = async () => {
     const last = entries.at(-1);
     if (!last || loadingOlder) return;
@@ -179,7 +235,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
     <section className="panel table-panel" aria-busy={scopeLoading||loadingOlder||undefined}>
       <div className="toolbar">
         <div className="audit-note">
-          <span>◫</span>
+          <span aria-hidden="true">◫</span>
           <span>
             <b>{t("tenant.audit.appendOnly")}</b>
             <small>
@@ -189,8 +245,19 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
         </div>
         {canExport ? <button className="button secondary" onClick={() => { setExportError(null); setExportOpen(true); }}>{t("tenant.audit.export.open")}</button> : null}
       </div>
-      {exportNotice ? <div className="bulk-feedback success" role="status"><span>✓</span><p>{exportNotice}</p><button className="text-button" aria-label={t("tenant.audit.export.dismissLabel")} onClick={() => setExportNotice(null)}>{t("tenant.audit.actions.dismiss")}</button></div> : null}
+      {exportNotice ? <div className="bulk-feedback success" role="status"><span aria-hidden="true">✓</span><p>{exportNotice}</p><button className="text-button" aria-label={t("tenant.audit.export.dismissLabel")} onClick={() => setExportNotice(null)}>{t("tenant.audit.actions.dismiss")}</button></div> : null}
       <Toolbar query={query} setQuery={setQuery} placeholder={t("tenant.audit.search")}>
+        <label className="filter-select">
+          <span className="sr-only">{t("common.filters.categoryLabel")}</span>
+          <select value={activeCategory} onChange={(event) => setCategoryFilter(event.target.value as "all" | AuditCategory)}>
+            <option value="all">{t("common.filters.allCategories")}</option>
+            {availableCategories.map((category) => (
+              <option key={category} value={category}>
+                {t(AUDIT_CATEGORY_LABELS[category])}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="filter-select">
           <span className="sr-only">{t("tenant.audit.scope.label")}</span>
           <select disabled={!scopeReady || scopeLoading} value={includeRoutine ? "include" : "exclude"} onChange={(event) => void changeRoutineScope(event.target.value === "include")}>
@@ -203,6 +270,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
       <ol className="timeline" role="list">
         {filteredEntries.map((row) => {
           const { action, actor, detail, target } = presentation(row);
+          const exactTimestamp = exactTime(row.created_at, locale, "");
           // Only a named person gets initials; generic WasalX actors share one product mark.
           const person = String(row.actor_type ?? "") === "USER" ? String(row.actor_display_name ?? row.actor ?? "").trim() : "";
           return <li className="audit-row" key={String(row.id)}>
@@ -214,17 +282,30 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
               <b><bdi>{actor}</bdi></b> <span><bdi>{action}</bdi></span>
               {detail ? <p><bdi>{detail}</bdi>{target ? <> · <strong><bdi>{target}</bdi></strong></> : null}</p> : target ? <p><strong><bdi>{target}</bdi></strong></p> : null}
               <small>
-                <RelativeTime value={row.created_at} pastOnly/>
+                <RelativeTime value={row.created_at} pastOnly />
+                {exactTimestamp ? (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <bdi>{exactTimestamp}</bdi>
+                  </>
+                ) : null}
               </small>
             </div>
           </li>;
         })}
       </ol>
       {!filteredEntries.length ? <Empty title={t(entries.length ? "tenant.audit.noMatchesTitle" : "tenant.audit.emptyTitle")} body={t(entries.length ? "tenant.audit.noMatchesBody" : "tenant.audit.emptyBody")} /> : null}
+      {entries.length && !filteredEntries.length && hasActiveFilters ? (
+        <div className="audit-pagination">
+          <button type="button" className="button secondary" onClick={clearFilters}>
+            {t("common.actions.clearFilters")}
+          </button>
+        </div>
+      ) : null}
       {loadError ? <p className="audit-load-error" role="alert">{loadError}</p> : null}
       {canLoadOlder ? <div className="audit-pagination"><button className="button secondary" disabled={loadingOlder} onClick={() => void loadOlder()}>{t(loadingOlder ? "tenant.audit.loadingOlder" : "tenant.audit.loadOlder")}</button></div> : loadedOlder ? <p className="audit-all-loaded" role="status">{t("tenant.audit.allLoaded")}</p> : null}
     </section>
-    {canExport && exportOpen ? <ModalDialog close={() => setExportOpen(false)} className="modal-backdrop" aria-labelledby="audit-export-title"><form className="modal audit-export-dialog" onSubmit={exportCsv}><div className="modal-head"><div><span className="eyebrow">{t("tenant.audit.export.eyebrow")}</span><h2 id="audit-export-title">{t("tenant.audit.export.title")}</h2><p>{t("tenant.audit.export.body")}</p></div><button type="button" aria-label={t("tenant.audit.export.close")} onClick={() => setExportOpen(false)}>×</button></div>{exportError ? <div className="settings-feedback error" role="alert"><span>!</span><p>{exportError}</p></div> : null}<div className="audit-export-fields"><label>{t("tenant.audit.export.from")}<input type="date" required value={from} max={to} onChange={(event) => setFrom(event.target.value)} /></label><label>{t("tenant.audit.export.through")}<input type="date" required value={to} min={from} max={today} onChange={(event) => setTo(event.target.value)} /></label><label>{t("tenant.audit.export.maximumRows")}<select value={limit} onChange={(event) => setLimit(event.target.value)}><option value="1000">{formatNumber(1000,locale)}</option><option value="5000">{formatNumber(5000,locale)}</option><option value="10000">{formatNumber(10000,locale)}</option></select></label></div><div className="audit-export-note"><span aria-hidden="true"><MarketingIcon name="shield" /></span><p><b>{t("tenant.audit.export.audited")}</b><small>{t("tenant.audit.export.auditedBody")}</small></p></div><div className="modal-actions"><button type="button" className="button secondary" disabled={exporting} onClick={() => setExportOpen(false)}>{t("tenant.audit.actions.cancel")}</button><button className="button primary" disabled={exporting || !from || !to || from > to}>{t(exporting ? "tenant.audit.export.preparing" : "tenant.audit.export.download")}</button></div></form></ModalDialog> : null}
+    {canExport && exportOpen ? <ModalDialog close={() => setExportOpen(false)} className="modal-backdrop" aria-labelledby="audit-export-title"><form className="modal audit-export-dialog" onSubmit={exportCsv}><div className="modal-head"><div><span className="eyebrow">{t("tenant.audit.export.eyebrow")}</span><h2 id="audit-export-title">{t("tenant.audit.export.title")}</h2><p>{t("tenant.audit.export.body")}</p></div><button type="button" aria-label={t("tenant.audit.export.close")} onClick={() => setExportOpen(false)}>×</button></div>{exportError ? <div className="settings-feedback error" role="alert"><span aria-hidden="true">!</span><p>{exportError}</p></div> : null}<div className="audit-export-fields"><label>{t("tenant.audit.export.from")}<input type="date" required value={from} max={to} onChange={(event) => setFrom(event.target.value)} /></label><label>{t("tenant.audit.export.through")}<input type="date" required value={to} min={from} max={today} onChange={(event) => setTo(event.target.value)} /></label><label>{t("tenant.audit.export.maximumRows")}<select value={limit} onChange={(event) => setLimit(event.target.value)}><option value="1000">{formatNumber(1000,locale)}</option><option value="5000">{formatNumber(5000,locale)}</option><option value="10000">{formatNumber(10000,locale)}</option></select></label></div><div className="audit-export-note"><span aria-hidden="true"><MarketingIcon name="shield" /></span><p><b>{t("tenant.audit.export.audited")}</b><small>{t("tenant.audit.export.auditedBody")}</small></p></div><div className="modal-actions"><button type="button" className="button secondary" disabled={exporting} onClick={() => setExportOpen(false)}>{t("tenant.audit.actions.cancel")}</button><button className="button primary" disabled={exporting || !from || !to || from > to}>{t(exporting ? "tenant.audit.export.preparing" : "tenant.audit.export.download")}</button></div></form></ModalDialog> : null}
     </>
   );
 }

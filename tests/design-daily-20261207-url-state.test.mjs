@@ -527,3 +527,172 @@ test("Portal views wire guarded URL state sync safely for SSR", async () => {
   );
   assert.match(shell, /if \(viewChanged\) setQuery\(""\)/u);
 });
+
+test("Audit Trail categorizes actions, renders inline exact timestamps, clears filters, and hides decorative glyphs (#1378)", async () => {
+  const [auditSource, enModule, arModule, formatModule] = await Promise.all([
+    read("app/Audit.tsx"),
+    import("../lib/i18n/messages/index.ts"),
+    import("../lib/i18n/messages/ar/common.ts"),
+    import("../lib/i18n/format.ts"),
+  ]);
+  const { englishMessages, arabicMessages } = enModule;
+  const { arabicCommonMessages } = arModule;
+  const { formatDateTime, setDisplayTimeZone } = formatModule;
+
+  // 1. EN/AR key parity for net-new Audit filter & clear-action common keys.
+  const requiredCommonKeys = [
+    "common.actions.clearFilters",
+    "common.filters.categoryLabel",
+    "common.filters.allCategories",
+    "common.filters.supportWorkspace",
+  ];
+  for (const key of requiredCommonKeys) {
+    assert.ok(englishMessages[key]?.trim(), `Missing English key: ${key}`);
+    assert.ok(arabicMessages[key]?.trim(), `Missing Arabic key: ${key}`);
+    assert.ok(
+      arabicCommonMessages[key]?.trim(),
+      `Missing Arabic common key: ${key}`,
+    );
+    assert.notEqual(
+      englishMessages[key],
+      arabicMessages[key],
+      `Arabic translation for ${key} must be localized`,
+    );
+  }
+
+  // 2. Transpile and test auditActionCategory and AUDIT_CATEGORY_LABELS directly from app/Audit.tsx.
+  const parsed = ts.createSourceFile(
+    "Audit.tsx",
+    auditSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const labelsStmt = parsed.statements.find(
+    (node) =>
+      ts.isVariableStatement(node) &&
+      node.declarationList.declarations.some(
+        (decl) => decl.name.getText(parsed) === "AUDIT_CATEGORY_LABELS",
+      ),
+  );
+  const categoryFn = parsed.statements.find(
+    (node) =>
+      ts.isFunctionDeclaration(node) &&
+      node.name?.text === "auditActionCategory",
+  );
+  assert.ok(labelsStmt, "AUDIT_CATEGORY_LABELS must be defined in Audit.tsx");
+  assert.ok(categoryFn, "auditActionCategory must be defined in Audit.tsx");
+
+  const compilerOptions = { target: ts.ScriptTarget.ES2022 };
+  const labelsJs = ts.transpileModule(
+    labelsStmt.getText(parsed).replace(/^export /u, ""),
+    { compilerOptions },
+  ).outputText;
+  const categoryJs = ts.transpileModule(
+    categoryFn.getText(parsed).replace(/^export /u, ""),
+    { compilerOptions },
+  ).outputText;
+  const { AUDIT_CATEGORY_LABELS, auditActionCategory } = new Function(
+    `${labelsJs}\n${categoryJs}\nreturn { AUDIT_CATEGORY_LABELS, auditActionCategory };`,
+  )();
+
+  for (const [category, key] of Object.entries(AUDIT_CATEGORY_LABELS)) {
+    assert.ok(
+      englishMessages[key]?.trim(),
+      `Missing English label for category ${category}: ${key}`,
+    );
+    assert.ok(
+      arabicMessages[key]?.trim(),
+      `Missing Arabic label for category ${category}: ${key}`,
+    );
+  }
+
+  const expectedCategories = {
+    "team.member_updated": "team",
+    "invitation.created": "invitation",
+    "support.access_approved": "support",
+    "settings.updated": "settings",
+    "privacy.export_requested": "privacy",
+    "connection.reauth_requested": "connection",
+    "connection.meta_number_released": "connection",
+    "waha.session_started": "connection",
+    "meta_signup.started": "connection",
+    "group_workspace.ticket_linked": "group",
+    "client_routing.updated": "routing",
+    "routing.updated": "routing",
+    "rule.published": "rule",
+    "bot_flow.updated": "bot",
+    "conversation.created": "bot",
+    "bot_action.created": "plugin",
+    "case.linked": "case",
+    "delivery.retry_scheduled": "delivery",
+    "review.resolved": "review",
+    "zammad.sync_updated": "workspaceIntegration",
+    "audit.exported": "audit",
+    "workspace_email.route_pinned": "workspace",
+    "unknown.updated": "workspace",
+    "__proto__.test": "workspace",
+    "": "workspace",
+  };
+  for (const [action, expected] of Object.entries(expectedCategories)) {
+    assert.equal(
+      auditActionCategory(action),
+      expected,
+      `Expected ${action} to map to ${expected}`,
+    );
+  }
+  assert.equal(auditActionCategory(null), "workspace");
+  assert.equal(auditActionCategory(undefined), "workspace");
+
+  // 3. Category filter dropdown, combined filtering, and one-click Clear filters in no-matches Empty state.
+  assert.match(
+    auditSource,
+    /<label className="filter-select">\s*<span className="sr-only">\{t\("common\.filters\.categoryLabel"\)\}<\/span>\s*<select value=\{activeCategory\}/u,
+  );
+  assert.match(
+    auditSource,
+    /<option value="all">\{t\("common\.filters\.allCategories"\)\}<\/option>/u,
+  );
+  assert.match(auditSource, /availableCategories\.map\(\(category\) =>/u);
+  assert.match(
+    auditSource,
+    /activeCategory === "all" \|\| auditActionCategory\(row\.action\) === activeCategory/u,
+  );
+  assert.match(
+    auditSource,
+    /const clearFilters = \(\) => \{\s*setQuery\(""\);\s*setCategoryFilter\("all"\);\s*\};/u,
+  );
+  assert.match(
+    auditSource,
+    /entries\.length && !filteredEntries\.length && hasActiveFilters \? \(\s*<div className="audit-pagination">\s*<button type="button" className="button secondary" onClick=\{clearFilters\}>\s*\{t\("common\.actions\.clearFilters"\)\}\s*<\/button>\s*<\/div>\s*\) : null/u,
+  );
+
+  // 4. Inline exact timestamps alongside RelativeTime (SSR-safe + localized EN/AR).
+  assert.match(auditSource, /\bexactTime\b/u);
+  assert.match(
+    auditSource,
+    /const exactTimestamp = exactTime\(row\.created_at, locale, ""\);/u,
+  );
+  assert.match(
+    auditSource,
+    /<RelativeTime value=\{row\.created_at\} pastOnly\s*\/>\s*\{exactTimestamp \? \(\s*<>\s*<span aria-hidden="true"> · <\/span>\s*<bdi>\{exactTimestamp\}<\/bdi>\s*<\/>\s*\) : null\}/u,
+  );
+  setDisplayTimeZone(null);
+  try {
+    assert.equal(formatDateTime("2026-12-07T12:04:00.000Z", "en"), "");
+    setDisplayTimeZone("Asia/Riyadh");
+    const enExact = formatDateTime("2026-12-07T12:04:00.000Z", "en");
+    const arExact = formatDateTime("2026-12-07T12:04:00.000Z", "ar");
+    assert.match(enExact, /Dec 7, 2026/u);
+    assert.match(arExact, /٢٠٢٦/u);
+    assert.notEqual(enExact, arExact);
+  } finally {
+    setDisplayTimeZone(undefined);
+  }
+
+  // 5. A1.5 polish: decorative audit status glyphs carry aria-hidden="true".
+  assert.match(auditSource, /<span aria-hidden="true">◫<\/span>/u);
+  assert.match(auditSource, /<span aria-hidden="true">✓<\/span>/u);
+  assert.match(auditSource, /<span aria-hidden="true">!<\/span>/u);
+  assert.doesNotMatch(auditSource, /<span>(?:◫|✓|!)<\/span>/u);
+});
