@@ -127,17 +127,18 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
     }
     return route.fallback();
   });
+  const details = page.getByRole("dialog", { name: t("tenant.connection.detailsLabel"), exact: true });
   const openEditor = async () => {
-    const button = page.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true });
+    const button = details.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true });
     if (!["tenant_owner", "tenant_admin"].includes(role)) {
-      await expect(page.getByRole("heading", { name: "Access Alpha", exact: true })).toBeVisible();
+      await expect(details.getByRole("heading", { name: "Access Alpha", exact: true })).toBeVisible();
       await expect(button).toHaveCount(0);
-      await expect(page.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toHaveCount(0);
+      await expect(details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toHaveCount(0);
       return null;
     }
-    await expect(page.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toBeDisabled();
+    await expect(details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toBeDisabled();
     await pressWhenReady(button, "Enter");
-    return page.locator('section[aria-labelledby="meta-signup-heading"]');
+    return details.locator('section[aria-labelledby="meta-signup-heading"]');
   };
   const open = async () => {
     await page.goto(`/app?view=connections&connection=${alpha}`, { waitUntil: "commit" });
@@ -151,7 +152,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   const reopen = async () => {
     // These fixture states need a fresh drawer. The explicit reload cases still open a new document.
     await navigate(null);
-    await expect(page.getByRole("dialog", { name: t("tenant.connection.detailsLabel"), exact: true })).toHaveCount(0);
+    await expect(details).toHaveCount(0);
     await navigate(alpha);
     return openEditor();
   };
@@ -194,7 +195,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   expect(writes.filter(write => write.path.endsWith("/exchange"))).toHaveLength(1);
   expect(writes.filter(write => write.path === "attempts")).toHaveLength(1);
   await section!.getByRole("button", { name: t("tenant.metaSignup.view"), exact: true }).click();
-  await expect(page.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true })).toBeFocused();
+  await expect(details.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true })).toBeFocused();
 
   // Existing Business App renewal uses auth-only SDK and never asks for new import consent.
   targetMode = "COEXISTENCE"; setView(alpha, null); section = await reopen();
@@ -269,8 +270,8 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   await navigate(beta);
   await expect(section!).toHaveCount(0); await callback("late-after-navigation");
   expect(writes.filter(write => write.path.endsWith("/exchange"))).toHaveLength(exchanges);
-  await page.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true }).click();
-  await expect(page.locator('#meta-signup-heading').locator('..').getByText("Access Beta", { exact: true })).toBeVisible();
+  await details.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true }).click();
+  await expect(details.locator('#meta-signup-heading').locator('..').getByText("Access Beta", { exact: true })).toBeVisible();
 
   // Even an actor-readable view from another target/purpose is never accepted by this surface.
   for (const wrong of [initial(beta), { ...initial(), purpose: "NEW_NUMBER" as const, target: undefined }]) {
@@ -317,28 +318,28 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
     lifecycle = "REVOKED";
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await page.clock.runFor(32);
-    const history = page.locator(`section[aria-labelledby="saved-access-${alpha}"]`);
+    const history = details.locator(`section[aria-labelledby="saved-access-${alpha}"]`);
     await expect(section!).toHaveCount(0);
     await expect(history.getByText(t("tenant.metaActivation.completed"), { exact: true })).toBeVisible();
     await expect(history.getByText(t("tenant.connection.guidance.revoked.body"), { exact: true })).toBeVisible();
     await expect(history.getByRole("button", { name: t("tenant.metaActivation.activate"), exact: true })).toHaveCount(0);
     await expect(history.getByText(t("tenant.metaActivation.reason.PAUSE_REQUIRED"), { exact: true })).toHaveCount(0);
-    const release = page.locator(`section[aria-labelledby="number-release-${alpha}"]`);
+    const release = details.locator(`section[aria-labelledby="number-release-${alpha}"]`);
     await expect(release.getByText(t("tenant.metaNumberRelease.disconnectPending"), { exact: true })).toBeVisible();
     await expect(release.getByRole("button", { name: t("tenant.metaNumberRelease.action"), exact: true })).toBeDisabled();
     await history.getByRole("button", { name: t("tenant.metaActivation.refresh"), exact: true }).click();
     if (status === "AWAITING_AUTHORIZATION") await callback("late-after-retirement");
     expect(views.get(alpha)).toEqual(durableAttempt);
     expect(writes).toHaveLength(beforeRetirement);
-    await expect(page.locator('.connection-detail-shell')).not.toHaveAttribute("data-unsaved");
-    await page.getByRole("button", { name: t("tenant.connection.closeDetails"), exact: true }).click();
-    await expect(page.getByRole("dialog", { name: t("tenant.connection.detailsLabel"), exact: true })).toHaveCount(0);
+    await expect(details.locator('.connection-detail-shell')).not.toHaveAttribute("data-unsaved");
+    await details.getByRole("button", { name: t("tenant.connection.closeDetails"), exact: true }).click();
+    await expect(details).toHaveCount(0);
   }
   lifecycle = "WORKING";
   await page.goto(`/app?view=connections&connection=${alpha}`, { waitUntil: "commit" });
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
-  await expect(page.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true })).toHaveCount(0);
+  await expect(details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toBeDisabled();
+  await expect(details.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true })).toHaveCount(0);
   expect(reads.filter(path => path.endsWith("/attempts?targetConnectionId=" + alpha)).length).toBeGreaterThan(0);
   expect(reads.some(path => path.endsWith("/signup/attempts"))).toBe(false);
   const storage = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));

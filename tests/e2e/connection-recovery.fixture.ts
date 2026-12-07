@@ -200,40 +200,45 @@ export function registerConnectionRecoveryJourneys(
     });
 
     await opener.click();
-    await page.getByLabel(t("tenant.setup.name.label")).fill(connectionName);
-    await page
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel(t("tenant.setup.name.label")).fill(connectionName);
+    await dialog
       .getByRole("button", {
         name: t("tenant.setup.actions.continue"),
         exact: true,
       })
       .click();
-    await page.getByLabel(t("tenant.setup.review.accept")).check();
-    await page
+    await dialog.getByLabel(t("tenant.setup.review.accept")).check();
+    await dialog
       .getByRole("button", {
         name: t("tenant.setup.actions.continue"),
         exact: true,
       })
       .click();
     await expect(
-      page.getByRole("heading", { name: t("tenant.setup.steps.readyTitle") }),
+      dialog.getByRole("heading", { name: t("tenant.setup.steps.readyTitle") }),
     ).toBeVisible();
-    await page
+    await dialog
       .getByRole("button", { name: t("tenant.setup.actions.start") })
       .click();
-    await expect(page.getByRole("alert")).toContainText(
+    await expect(dialog.getByRole("alert")).toContainText(
       t("common.errors.unavailable"),
     );
     holdDashboard = true;
-    await page
+    await dialog
       .getByRole("button", { name: t("tenant.setup.actions.start") })
       .click();
     await expect(
-      page.getByRole("heading", { name: t("tenant.setup.steps.startedTitle") }),
+      dialog.getByRole("heading", { name: t("tenant.setup.steps.startedTitle") }),
     ).toBeVisible();
     expect(keys).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/u), keys[0]]);
     await dashboardPending;
-    const viewConnection = page.getByRole("button", {
+    const viewConnection = dialog.getByRole("button", {
       name: t("tenant.setup.actions.view"),
+    });
+    const details = page.getByRole("dialog", {
+      name: t("tenant.connection.detailsLabel"),
+      exact: true,
     });
     try {
       if (admin) {
@@ -257,12 +262,12 @@ export function registerConnectionRecoveryJourneys(
       await expect(viewConnection).toBeEnabled();
       await viewConnection.click();
       await expect(
-        page.getByRole("heading", { name: connectionName }),
+        details.getByRole("heading", { name: connectionName }),
       ).toBeVisible();
     } finally {
       releaseDashboard();
     }
-    await page
+    await details
       .getByRole("button", { name: t("tenant.connection.closeDetails") })
       .click();
   });

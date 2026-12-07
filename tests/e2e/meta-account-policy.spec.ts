@@ -38,7 +38,8 @@ test('Customer responsibility is explicit, funding readiness stays separate, sta
  });
   await installMetaRoutingReadFixture(page);
  await page.goto(`/app?view=connections&connection=${alpha}`);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
- const section=page.locator('section').filter({has:page.getByRole('heading',{name:t('tenant.connection.paymentPolicy.title'),exact:true})});
+ const details=page.getByRole('dialog',{name:t('tenant.connection.detailsLabel'),exact:true});
+ const section=details.locator('section').filter({has:details.getByRole('heading',{name:t('tenant.connection.paymentPolicy.title'),exact:true})});
  const select=section.getByRole('button',{name:t('tenant.connection.paymentPolicy.select'),exact:true});
  const checkbox=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.customer'),exact:true});
  await expect(section.getByText(t('tenant.connection.paymentPolicy.legacy'),{exact:true})).toBeVisible();
@@ -65,8 +66,8 @@ test('Customer responsibility is explicit, funding readiness stays separate, sta
   views[alpha]={...empty,enrolled:true,mode:'CUSTOMER',revision:3,paymentMethod:'PRESENT',sendReady:true,state:'SUCCEEDED'};
   await page.reload();await expect(section.getByText(t('tenant.connection.paymentPolicy.ready'),{exact:true})).toBeVisible();
   await checkbox.check();const beforeCredentialRefresh=posts.length;
-  await page.locator(`#meta-access-token-${alpha}`).fill('synthetic-policy-rotation-token');
-  await page.getByRole('button',{name:t('tenant.connection.metaCredential.replace'),exact:true}).click();
+  await details.locator(`#meta-access-token-${alpha}`).fill('synthetic-policy-rotation-token');
+  await details.getByRole('button',{name:t('tenant.connection.metaCredential.replace'),exact:true}).click();
   await expect(checkbox).not.toBeChecked();await expect(select).toBeDisabled();expect(credentialRefreshes).toBe(1);expect(posts).toHaveLength(beforeCredentialRefresh);
   await checkbox.check();delay=true;await select.click();await expect.poll(()=>Boolean(release)).toBe(true);
   await page.evaluate(id=>{history.pushState({},'',`/app?view=connections&connection=${id}`);dispatchEvent(new PopStateEvent('popstate'));},beta);

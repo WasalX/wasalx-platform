@@ -974,7 +974,7 @@ export function registerSliceFourJourneys(
             name: t(label),
             exact: true,
           });
-          const close = page.getByRole("button", {
+          const close = dialog.getByRole("button", {
             name: t("tenant.deliveries.review.closeItem"),
             exact: true,
           });

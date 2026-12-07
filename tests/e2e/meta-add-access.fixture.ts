@@ -103,13 +103,15 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
     }
     return route.fallback();
   });
-  const section = () => page.locator('section[aria-labelledby="meta-signup-heading"]');
+  const setupDialog = () => page.getByRole("dialog", { name: t("tenant.setup.ariaLabel"), exact: true });
+  const detailsDialog = () => page.getByRole("dialog", { name: t("tenant.connection.detailsLabel"), exact: true });
+  const section = () => setupDialog().locator('section[aria-labelledby="meta-signup-heading"]');
   const open = async (purpose: "NEW_NUMBER" | "ADD_ACCESS" = "ADD_ACCESS") => {
     await page.goto("/app?view=connections"); await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
     const connect = page.getByRole("button", { name: t("tenant.connections.connect"), exact: true });
     if (!["tenant_owner", "tenant_admin"].includes(role)) { await expect(connect).toHaveCount(0); return; }
     await connect.click();
-    const dialog = page.getByRole("dialog", { name: t("tenant.setup.ariaLabel") });
+    const dialog = setupDialog();
     await dialog.getByLabel(t("tenant.setup.name.label")).fill("Existing Access");
     await dialog.getByText(t("tenant.setup.providers.metaTitle"), { exact: true }).click();
     await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
@@ -120,7 +122,7 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   if (!["tenant_owner", "tenant_admin"].includes(role)) { expect(reads).toEqual([]); expect(writes).toEqual([]); return; }
   await section().getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true }).click();
   await section().getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }).click();
-  await page.getByRole("radio", { name: t("tenant.metaSignup.addAccess.purpose.ADD_ACCESS"), exact: true }).check();
+  await setupDialog().getByRole("radio", { name: t("tenant.metaSignup.addAccess.purpose.ADD_ACCESS"), exact: true }).check();
   await expect(section().getByRole("heading", { name: t("tenant.metaSignup.addAccess.title"), exact: true })).toBeVisible();
   await emit("late-new-number-code"); expect(writes.filter(item => item.path.endsWith("/exchange"))).toHaveLength(0);
   const prepare = section().getByRole("button", { name: t("tenant.metaSignup.addAccess.prepare"), exact: true });
@@ -152,9 +154,10 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   await testInfo.attach("add-access-paused-completion", { body: await page.screenshot(), contentType: "image/png" });
   await section().getByRole("button", { name: t("tenant.metaSignup.view"), exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`connection=${alpha}`));
-  await page.getByRole("button", { name: t("tenant.connection.lifecycle.action.start"), exact: true }).click();
-  await expect(page.getByText(t("tenant.metaSignup.reason.META_SIGNUP_ADD_ACCESS_ACTIVATION_REQUIRED"), { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: t("tenant.actions.retrySameRequest"), exact: true })).toHaveCount(0);
+  const details = detailsDialog();
+  await details.getByRole("button", { name: t("tenant.connection.lifecycle.action.start"), exact: true }).click();
+  await expect(details.getByText(t("tenant.metaSignup.reason.META_SIGNUP_ADD_ACCESS_ACTIVATION_REQUIRED"), { exact: true })).toBeVisible();
+  await expect(details.getByRole("button", { name: t("tenant.actions.retrySameRequest"), exact: true })).toHaveCount(0);
   expect(writes.filter(item => item.path.endsWith("/start"))).toHaveLength(1);
 
   // Bound stage recovery stays exact and offers no number registration or re-discovery.
@@ -195,14 +198,14 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   await expect(section().getByRole("button", { name: t("tenant.metaSignup.addAccess.prepare"), exact: true })).toHaveCount(0);
   wrongPurpose = false; delayLatest = true;
   await open(); await expect.poll(() => Boolean(pendingLatest.release)).toBe(true);
-  await page.getByRole("radio", { name: t("tenant.metaSignup.addAccess.purpose.NEW_NUMBER"), exact: true }).check();
+  await setupDialog().getByRole("radio", { name: t("tenant.metaSignup.addAccess.purpose.NEW_NUMBER"), exact: true }).check();
   releasePendingLatest();
   await expect(section().getByRole("heading", { name: t("tenant.metaSignup.title"), exact: true })).toBeVisible();
   await expect(section().getByText(t("tenant.metaSignup.addAccess.status.COMPLETED"), { exact: true })).toHaveCount(0);
   // Finish loading the shared SDK before the request clock also advances its load timer.
   await expect(section().getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true })).toBeEnabled();
   delayLatest = true;
-  await page.getByRole("radio", { name: t("tenant.metaSignup.addAccess.purpose.ADD_ACCESS"), exact: true }).check();
+  await setupDialog().getByRole("radio", { name: t("tenant.metaSignup.addAccess.purpose.ADD_ACCESS"), exact: true }).check();
   await expect.poll(() => Boolean(pendingLatest.release)).toBe(true);
   const deadlineAlert = section().getByRole("alert");
   await expect(deadlineAlert).toHaveCount(0);
@@ -211,7 +214,7 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   await expect(section().getByText(t("tenant.metaSignup.loading"), { exact: true })).toHaveCount(0);
   releasePendingLatest();
   await section().getByRole("button", { name: t("tenant.setup.actions.back"), exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
+  await setupDialog().getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
   await expect(prepare).toBeEnabled();
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes("add-access-code"))).toBe(false);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);

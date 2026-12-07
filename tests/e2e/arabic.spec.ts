@@ -378,7 +378,8 @@ test("Arabic modal focus, cancellation, and bidi values stay isolated", async ({
   await expect(historyButton).toBeFocused();
   const resume = page.getByRole("button", { name: arabicMessages["bot.command.resume"] }).first();
   await resume.click();
-  await expect(page.getByRole("button", { name: arabicMessages["automation.common.cancel"] })).toBeFocused();
+  const resumeDialog = page.getByRole("dialog", { name: arabicMessages["bot.command.resumeTitle"] });
+  await expect(resumeDialog.getByRole("button", { name: arabicMessages["automation.common.cancel"] })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(resume).toBeFocused();
   await expect(page.locator("bdi").first()).toBeVisible();

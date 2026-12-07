@@ -47,14 +47,15 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
     return route.continue();
   });
   await installMetaRoutingReadFixture(page);
-  const open=async()=>{await page.goto(`/app?view=connections&connection=${id}`,{waitUntil:"commit"});await expect(page.locator('[data-application-ready="true"]')).toBeVisible();return page.locator(`section[aria-labelledby="number-release-${id}"]`);};
+  const detail=page.getByRole('dialog',{name:copy['tenant.connection.detailsLabel'],exact:true});
+  const open=async()=>{await page.goto(`/app?view=connections&connection=${id}`,{waitUntil:"commit"});await expect(page.locator('[data-application-ready="true"]')).toBeVisible();return detail.locator(`section[aria-labelledby="number-release-${id}"]`);};
   let section=await open();const act=()=>section.getByRole('button',{name:t('action'),exact:true}),refresh=()=>section.getByRole('button',{name:t('refresh'),exact:true});
   const dialog=()=>page.getByRole('dialog',{name:t('confirmTitle'),exact:true}),confirm=()=>dialog().getByRole('button',{name:t('action'),exact:true});
   const retiredAccess=async()=>{
-    const saved=page.locator(`section[aria-labelledby="saved-access-${id}"]`);
+    const saved=detail.locator(`section[aria-labelledby="saved-access-${id}"]`);
     await expect(saved.getByText(copy['tenant.metaActivation.completed'],{exact:true})).toBeVisible();
-    await expect.soft(page.getByRole('heading',{name:copy['tenant.metaSignup.reconnect.title'],exact:true})).toHaveCount(0,{timeout:500});
-    await expect.soft(page.getByRole('button',{name:copy['tenant.connection.metaCredential.replace'],exact:true})).toHaveCount(0,{timeout:500});
+    await expect.soft(detail.getByRole('heading',{name:copy['tenant.metaSignup.reconnect.title'],exact:true})).toHaveCount(0,{timeout:500});
+    await expect.soft(detail.getByRole('button',{name:copy['tenant.connection.metaCredential.replace'],exact:true})).toHaveCount(0,{timeout:500});
     await expect.soft(saved.getByText(copy['tenant.metaActivation.reason.PAUSE_REQUIRED'],{exact:true})).toHaveCount(0,{timeout:500});
     await expect.soft(saved.getByRole('button',{name:copy['tenant.metaActivation.activate'],exact:true})).toHaveCount(0,{timeout:500});
     await expect.soft(saved.getByText(copy['tenant.connection.guidance.revoked.body'],{exact:true})).toBeVisible({timeout:500});
@@ -106,7 +107,6 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
   await expect(section.getByRole('status').filter({hasText:t('released')})).toBeVisible();
   await expect(act()).toHaveCount(0);
   await expect(section.getByRole('button')).toHaveText([t('refresh')]);
-  const detail=page.getByRole('dialog',{name:copy['tenant.connection.detailsLabel'],exact:true});
   await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.start'],exact:true})).toBeDisabled();
   await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.restart'],exact:true})).toBeDisabled();
   expect(view).toMatchObject({state:'REVOKED',releaseId,reconnectRequiresNewConnection:true});
