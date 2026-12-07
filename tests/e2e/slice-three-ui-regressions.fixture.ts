@@ -1,4 +1,10 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+  type Route,
+  type TestInfo,
+} from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
@@ -133,7 +139,7 @@ export function registerSliceThreeUiRegressions(
   async function verifyInboxDeniedRecovery(page: Page) {
     const canOpenTeamAccess =
       role === "tenant_owner" || role === "tenant_admin";
-    await page.route("**/api/inbox", async (route) => {
+    const denyInboxRoute = async (route: Route) => {
       if (route.request().method() !== "POST") return route.fallback();
       const body = route.request().postDataJSON() as {
         operation?: string;
@@ -148,7 +154,8 @@ export function registerSliceThreeUiRegressions(
           error: "Conversation access is not ready for this account",
         },
       });
-    });
+    };
+    await page.route("**/api/inbox", denyInboxRoute);
 
     try {
       await open(page, "inbox");
@@ -177,7 +184,7 @@ export function registerSliceThreeUiRegressions(
       });
       if (canOpenTeamAccess) {
         await expect(openTeam).toBeVisible();
-        await page.unroute("**/api/inbox");
+        await page.unroute("**/api/inbox", denyInboxRoute);
         await openTeam.click();
         await waitForTenantView(page, "team");
         await expect(page).toHaveURL(/[?&]view=team(?:&|$)/u);
@@ -191,7 +198,7 @@ export function registerSliceThreeUiRegressions(
         await expect(openTeam).toHaveCount(0);
       }
     } finally {
-      await page.unroute("**/api/inbox");
+      await page.unroute("**/api/inbox", denyInboxRoute);
     }
   }
 
@@ -408,10 +415,10 @@ export function registerSliceThreeUiRegressions(
     const groupSearch = page.getByLabel(t("tenant.group.search"), {
       exact: true,
     });
-    const groupConnection = page.getByLabel(
-      t("tenant.group.filterByConnection"),
-      { exact: true },
-    );
+    const groupConnection = page.getByRole("combobox", {
+      name: t("tenant.group.filterByConnection"),
+      exact: true,
+    });
     await groupSearch.fill("Riyadh");
     await groupConnection.selectOption(operationsConnectionId);
     await expect(page).toHaveURL(/[?&]q=Riyadh(?:&|$)/u);
@@ -462,7 +469,8 @@ export function registerSliceThreeUiRegressions(
     const caseSearch = page.getByLabel(t("cases.search.label"), {
       exact: true,
     });
-    const caseFilter = page.getByLabel(t("cases.filter.label"), {
+    const caseFilter = page.getByRole("combobox", {
+      name: t("cases.filter.label"),
       exact: true,
     });
     await expect(caseSearch).toHaveValue("10382");
@@ -504,7 +512,7 @@ export function registerSliceThreeUiRegressions(
   async function verifyGroupInboxEmptyAndErrors(page: Page) {
     const isOwner = role === "tenant_owner";
     let mode: "empty" | "403" | "503" = "empty";
-    await page.route("**/api/inbox", async (route) => {
+    const groupInboxRoute = async (route: Route) => {
       if (route.request().method() !== "POST") return route.fallback();
       const body = route.request().postDataJSON() as {
         operation?: string;
@@ -532,7 +540,8 @@ export function registerSliceThreeUiRegressions(
               : "Group conversations are temporarily unavailable",
         },
       });
-    });
+    };
+    await page.route("**/api/inbox", groupInboxRoute);
 
     try {
       await page.goto("/app?view=inbox&workspace=groups");
@@ -592,7 +601,7 @@ export function registerSliceThreeUiRegressions(
         ),
       ).toBeLessThanOrEqual(1);
     } finally {
-      await page.unroute("**/api/inbox");
+      await page.unroute("**/api/inbox", groupInboxRoute);
     }
   }
 

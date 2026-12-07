@@ -39,7 +39,7 @@ test('Customer responsibility is explicit, funding readiness stays separate, sta
   await installMetaRoutingReadFixture(page);
  await page.goto(`/app?view=connections&connection=${alpha}`);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
  const details=page.getByRole('dialog',{name:t('tenant.connection.detailsLabel'),exact:true});
- const section=details.locator('section').filter({has:details.getByRole('heading',{name:t('tenant.connection.paymentPolicy.title'),exact:true})});
+ const section=details.locator('section').filter({has:page.getByRole('heading',{name:t('tenant.connection.paymentPolicy.title'),exact:true})});
  const select=section.getByRole('button',{name:t('tenant.connection.paymentPolicy.select'),exact:true});
  const checkbox=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.customer'),exact:true});
  await expect(section.getByText(t('tenant.connection.paymentPolicy.legacy'),{exact:true})).toBeVisible();
