@@ -1302,18 +1302,6 @@ function TenantWasalXApp({
                 <MarketingIcon name={theme === "dark" ? "sun" : "moon"} />
               </button>
               <NotificationCenter data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
-              {canConfigure ? (
-                <button
-                  className="button primary connect-number-action"
-                  type="button"
-                  aria-label={t("tenant.connections.connect")}
-                  title={t("tenant.connections.connect")}
-                  onClick={() => setConnectionModal(true)}
-                >
-                  <MarketingIcon name="plus" />
-                  <span className="connect-number-action-label">{t("tenant.connections.connect")}</span>
-                </button>
-              ) : null}
             </div>
           </header>
 
@@ -1342,6 +1330,7 @@ function TenantWasalXApp({
                 <Overview
                   data={dashboardData}
                   navigate={navigate}
+                  onConnect={canConfigure ? () => setConnectionModal(true) : undefined}
                   canConfigure={canConfigure}
                   canReadCases={can(role, "ticket:read")}
                   canReadReview={canReadReview}
@@ -1356,6 +1345,7 @@ function TenantWasalXApp({
                   query={query}
                   setQuery={setQuery}
                   open={(id) => navigate("connections", { connection: id })}
+                  onConnect={canConfigure ? () => setConnectionModal(true) : undefined}
                   canConfigure={canConfigure}
                   mutationHeaders={mutationHeaders}
                 />
@@ -1591,6 +1581,7 @@ function TenantWasalXApp({
 function Overview({
   data,
   navigate,
+  onConnect,
   canConfigure,
   canReadCases,
   canReadReview,
@@ -1598,6 +1589,7 @@ function Overview({
 }: {
   data: DashboardData;
   navigate: (view: string, target?: NavigationTarget) => void;
+  onConnect?: () => void;
   canConfigure: boolean;
   canReadCases: boolean;
   canReadReview: boolean;
@@ -1795,6 +1787,33 @@ function Overview({
           </footer>
         </button>
       </div>
+      {noConnections && canConfigure && onConnect ? (
+        <section
+          className="panel recent connections-panel overview-setup-panel"
+          aria-labelledby="overview-connect-setup-title"
+        >
+          <div className="panel-heading">
+            <div>
+              <h2 id="overview-connect-setup-title">
+                {t("tenant.overview.noNumbersConnected")}
+              </h2>
+              <p>{t("tenant.connections.messagingHelp")}</p>
+            </div>
+            <button
+              className="button primary icon-action connect-number-action"
+              type="button"
+              aria-label={t("tenant.connections.connect")}
+              title={t("tenant.connections.connect")}
+              onClick={onConnect}
+            >
+              <MarketingIcon name="plus" />
+              <span className="connect-number-action-label">
+                {t("tenant.connections.connect")}
+              </span>
+            </button>
+          </div>
+        </section>
+      ) : null}
       {visibleAttentionItems.length > 0 ? (
         <section className="panel recent" aria-labelledby="overview-attention-title">
           <div className="panel-heading">
@@ -1958,6 +1977,7 @@ function Connections({
   query,
   setQuery,
   open,
+  onConnect,
   canConfigure,
   mutationHeaders,
 }: {
@@ -1965,6 +1985,7 @@ function Connections({
   query: string;
   setQuery: (q: string) => void;
   open: (id: string) => void;
+  onConnect?: () => void;
   canConfigure: boolean;
   mutationHeaders: Record<string, string>;
 }) {
@@ -1983,12 +2004,24 @@ function Connections({
   });
   return (
     <div className="connections-workspace">
-      <section className="panel table-panel" aria-labelledby="messaging-connections-title">
+      <section className="panel table-panel connections-panel" aria-labelledby="messaging-connections-title">
         <div className="panel-heading">
           <div>
             <h2 id="messaging-connections-title">{t("tenant.connections.messagingTitle")}</h2>
             <p>{t("tenant.connections.messagingHelp")}</p>
           </div>
+          {canConfigure && onConnect ? (
+            <button
+              className="button primary icon-action connect-number-action"
+              type="button"
+              aria-label={t("tenant.connections.connect")}
+              title={t("tenant.connections.connect")}
+              onClick={onConnect}
+            >
+              <MarketingIcon name="plus" />
+              <span className="connect-number-action-label">{t("tenant.connections.connect")}</span>
+            </button>
+          ) : null}
         </div>
         <Toolbar
           query={query}

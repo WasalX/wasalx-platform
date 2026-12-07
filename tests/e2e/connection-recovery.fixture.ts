@@ -128,7 +128,7 @@ export function registerConnectionRecoveryJourneys(
   test("owner onboarding is keyboard-contained and recovers an idempotent failed request", async ({
     page,
   }, testInfo) => {
-    await open(page, "overview");
+    await open(page, "connections");
     const connectionName = `QA recovery ${locale} ${testInfo.project.name}`;
     const opener = page.getByRole("button", {
       name: t("tenant.connections.connect"),
