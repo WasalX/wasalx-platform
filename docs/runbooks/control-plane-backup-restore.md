@@ -57,3 +57,20 @@ node scripts/dr/rehearse-postgres-restore.mjs --cleanup-interrupted "$rehearsal_
 ```
 
 Recovery uses the same lock and refuses a stale UUID, a malformed record, or ambiguous ownership. If volume allocation or container creation was interrupted before the resource was observed, an empty inventory leaves the drill pending because the engine may still register it. Recover the scoped resource when it appears. When the recorded container is already gone, recovery can still verify and remove its recorded volume. If ownership or creation cannot be resolved, escalate to Delivery and Servers with the record intact. Keep archive contents, identities, host paths and raw logs in private custody.
+
+## Assemble the disaster recovery readiness report
+
+From the reviewed checkout, use [the readiness CLI](../../scripts/dr/check-readiness.mjs) to assemble the report from the target environment's evidence. Collect fresh PostgreSQL point-in-time recovery (PITR) and object protection evidence from the live environment using the [evidence contracts](../../scripts/dr/contracts.mjs). Set `evidence_dir` to a private directory containing the JSON files shown below, including `active-tenants.json` with a `tenantIds` array of active tenant UUIDs. Put the backup manifests and restore rehearsal evidence for the control plane and active tenants in the two indicated directories as `.json` files.
+
+```bash
+node scripts/dr/check-readiness.mjs \
+  --pitr-evidence "$evidence_dir/pitr.json" \
+  --object-protection-evidence "$evidence_dir/object-protection.json" \
+  --active-tenants "$evidence_dir/active-tenants.json" \
+  --backup-manifests "$evidence_dir/backup-manifests" \
+  --restore-evidence "$evidence_dir/restore-evidence" \
+  --stage pilot \
+  --output "$evidence_dir/readiness.json"
+```
+
+The default stage is `pilot`. Use `--stage commercial` to apply the commercial restore rehearsal freshness objective. The CLI prints JSON to standard output and optionally writes a copy to a new file when `--output` is supplied. Treat the check as passed only when it exits zero and reports `READY`. Exit code `2` means `BLOCKED`. Review the report's `issues` before rerunning. Keep the evidence and report private.
