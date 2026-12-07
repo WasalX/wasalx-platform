@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  SETTINGS_QUICK_JUMP_TABS,
   buildQuickJumpCommands,
   canAccessReviewQueue,
+  canAccessSettingsTab,
   canAccessTenantView,
   filterQuickJumpCommands,
   hasOpenModalDialog,
@@ -27,6 +29,11 @@ function ws(id, name, role, current = false) {
 function viewIdsOf(commands) {
   const views = commands.filter((c) => c.group === "views");
   return views.map((c) => c.viewId);
+}
+
+function settingsTabsOf(commands) {
+  const sections = commands.filter((c) => c.group === "sections");
+  return sections.map((c) => c.tab);
 }
 
 function hasMatch(commands, query, id) {
@@ -199,9 +206,33 @@ const EXPECTED_DEMO_VIEWS = {
   ],
 };
 
+const EXPECTED_LIVE_SETTINGS_TABS = {
+  tenant_owner: [
+    "general",
+    "identity",
+    "security",
+    "groupHistory",
+    "privacy",
+    "mailboxes",
+  ],
+  tenant_admin: ["general", "identity", "security", "groupHistory", "privacy"],
+  supervisor: ["general", "identity", "security", "groupHistory"],
+  agent: [],
+  auditor: ["general", "identity", "security", "groupHistory", "privacy"],
+};
+
+const EXPECTED_DEMO_SETTINGS_TABS = {
+  tenant_owner: ["privacy"],
+  tenant_admin: ["privacy"],
+  supervisor: [],
+  agent: [],
+  auditor: ["privacy"],
+};
+
 test("quick-jump role matrix fails closed for every role", () => {
   const t = translatorFor(messages.englishMessages);
   const forbiddenRoute = /platform|privacy|support-access|admin/iu;
+  const forbiddenCommand = /platform|support-access|admin/iu;
   const reviewId = "triage:review-queue";
 
   for (const role of tenantRoles) {
@@ -216,11 +247,20 @@ test("quick-jump role matrix fails closed for every role", () => {
     });
     const liveIds = viewIdsOf(liveCommands);
     assert.deepEqual(liveIds, EXPECTED_LIVE_VIEWS[role]);
+    assert.deepEqual(
+      settingsTabsOf(liveCommands),
+      EXPECTED_LIVE_SETTINGS_TABS[role],
+    );
     for (const command of liveCommands) {
-      assert.doesNotMatch(command.id, forbiddenRoute);
+      assert.doesNotMatch(command.id, forbiddenCommand);
       assert.notEqual(command.icon, "arrow");
       if (command.group === "views") {
+        assert.doesNotMatch(command.id, forbiddenRoute);
         assert.ok(canAccessTenantView(command.viewId, role, false));
+      }
+      if (command.group === "sections") {
+        assert.equal(command.action.view, "settings");
+        assert.ok(canAccessSettingsTab(command.tab, role, false));
       }
     }
     const hasReview = liveCommands.some((c) => c.id === reviewId);
@@ -239,6 +279,10 @@ test("quick-jump role matrix fails closed for every role", () => {
     });
     const demoIds = viewIdsOf(demoCommands);
     assert.deepEqual(demoIds, EXPECTED_DEMO_VIEWS[role]);
+    assert.deepEqual(
+      settingsTabsOf(demoCommands),
+      EXPECTED_DEMO_SETTINGS_TABS[role],
+    );
     const demoHasReview = demoCommands.some((c) => c.id === reviewId);
     assert.equal(demoHasReview, false);
   }
@@ -250,6 +294,19 @@ test("quick-jump role matrix fails closed for every role", () => {
   assert.equal(canAccessReviewQueue("agent", false), false);
   assert.equal(canAccessTenantView("support", "supervisor", false), false);
   assert.equal(canAccessTenantView("inbox", "auditor", false), false);
+
+  // Settings sub-section RBAC fails closed for unauthorized roles, demo mode, and unknown tabs.
+  for (const tab of SETTINGS_QUICK_JUMP_TABS) {
+    assert.equal(canAccessSettingsTab(tab, "agent", false), false);
+  }
+  assert.equal(canAccessSettingsTab("mailboxes", "tenant_owner", false), true);
+  assert.equal(canAccessSettingsTab("mailboxes", "tenant_owner", true), false);
+  for (const nonOwner of ["tenant_admin", "supervisor", "agent", "auditor"]) {
+    assert.equal(canAccessSettingsTab("mailboxes", nonOwner, false), false);
+  }
+  assert.equal(canAccessSettingsTab("privacy", "supervisor", false), false);
+  assert.equal(canAccessSettingsTab("privacy", "supervisor", true), false);
+  assert.equal(canAccessSettingsTab("unknown", "tenant_owner", false), false);
 
   const invalidRoles = [
     null,
@@ -264,6 +321,8 @@ test("quick-jump role matrix fails closed for every role", () => {
     const canOverview = canAccessTenantView("overview", invalidRole, false);
     assert.equal(canOverview, false);
     assert.equal(canAccessReviewQueue(invalidRole, false), false);
+    assert.equal(canAccessSettingsTab("general", invalidRole, false), false);
+    assert.equal(canAccessSettingsTab("mailboxes", invalidRole, false), false);
     const denied = buildQuickJumpCommands({
       role: invalidRole,
       isPrivateDemo: false,
@@ -315,6 +374,15 @@ test("quick-jump filters EN and AR commands safely", () => {
   }
 
   assert.ok(hasMatch(enCommands, "review queue", "triage:review-queue"));
+  assert.ok(hasMatch(enCommands, "customer email", "settings:mailboxes"));
+  assert.ok(hasMatch(enCommands, "privacy", "settings:privacy"));
+  assert.ok(hasMatch(enCommands, "security", "settings:security"));
+  const mailboxJump = enCommands.find((c) => c.id === "settings:mailboxes");
+  assert.deepEqual(mailboxJump?.action, {
+    type: "navigate",
+    view: "settings",
+    target: { tab: "mailboxes" },
+  });
   assert.ok(hasMatch(enCommands, "acme", "workspace:ws-2"));
   const missingEn = filterQuickJumpCommands(enCommands, "no-such-route");
   assert.deepEqual(missingEn, []);
@@ -343,6 +411,11 @@ test("quick-jump filters EN and AR commands safely", () => {
     t: translatorFor(messages.arabicMessages),
   });
   assert.ok(hasMatch(arCommands, "اعدادات", "view:settings"));
+  assert.ok(
+    hasMatch(arCommands, "البريد الالكتروني للعملاء", "settings:mailboxes"),
+  );
+  assert.ok(hasMatch(arCommands, "الخصوصية", "settings:privacy"));
+  assert.ok(hasMatch(arCommands, "الامان", "settings:security"));
   assert.ok(hasMatch(arCommands, "قائمة مراجعة", "triage:review-queue"));
   assert.ok(hasMatch(arCommands, "الشرق", "workspace:ws-3"));
   const missingAr = filterQuickJumpCommands(arCommands, "وجهة-مفقودة");
@@ -478,6 +551,8 @@ test("eager shell keeps quick-jump-commands lazy", async () => {
     "filterQuickJumpCommands",
     "normalizeQuickJumpText",
     "canAccessReviewQueue",
+    "canAccessSettingsTab",
+    "SETTINGS_QUICK_JUMP_TABS",
   ]) {
     assert.doesNotMatch(access, new RegExp(`\\b${helper}\\b`, "u"));
   }

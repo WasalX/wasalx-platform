@@ -1,6 +1,6 @@
 "use client";
 import { createReplaceableRequestController } from "../lib/meta-capability-request";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ModalDialog } from "./ModalDialog";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
@@ -11,6 +11,7 @@ import { ListPagingControl, useListPaging } from "./list-paging";
 import { listAccessDenied } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
 import { RelativeTime, exactTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, WideTable, useDialogCloseGuard, DirtyCloseConfirmation } from "./tenant-ui";
+import { isCurrentUrlView, readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
 type WorkspaceSettings = {
   id: string;
@@ -34,7 +35,7 @@ type WorkspaceSettings = {
   updated_at: string;
 };
 
-type SettingsSection = "general" | "identity" | "security" | "groupHistory" | "privacy";
+type SettingsSection = "general" | "identity" | "security" | "groupHistory" | "privacy" | "mailboxes";
 const SETTINGS_SECTION_STORAGE_KEY = "wasalx:settings-section";
 
 type WorkspaceForm = {
@@ -93,6 +94,7 @@ export function Settings({
   isPrivateDemo,
   isFixturePreview,
   mutationHeaders,
+  mailboxAdministration,
 }: {
   recoveryScope: string;
   editable: boolean;
@@ -100,35 +102,89 @@ export function Settings({
   isPrivateDemo: boolean;
   isFixturePreview: boolean;
   mutationHeaders: Record<string, string>;
+  mailboxAdministration?: ReactNode;
 }) {
   const { locale, t } = useI18n();
   const canReadPrivacy = role === "tenant_owner" || role === "tenant_admin" || role === "auditor";
+  const canManageMailboxes = editable && !isPrivateDemo && Boolean(mailboxAdministration);
   const [section, setSection] = useState<SettingsSection>(isPrivateDemo ? "privacy" : "general");
   const [settings, setSettings] = useState<WorkspaceSettings | null>(null);
   const [form, setForm] = useState<WorkspaceForm | null>(null);
   const [savedForm, setSavedForm] = useState<WorkspaceForm | null>(null);
+  const savedFormRef = useRef<WorkspaceForm | null>(null);
+  useLayoutEffect(() => {
+    savedFormRef.current = savedForm;
+  }, [savedForm]);
   const [loading, setLoading] = useState(!isPrivateDemo);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const settingsNav = useRef<HTMLDivElement>(null);
-  const settingsSections: SettingsSection[] = canReadPrivacy
-    ? ["general","identity","security","groupHistory","privacy"]
-    : ["general","identity","security","groupHistory"];
+  const settingsSections = useMemo<SettingsSection[]>(
+    () => [
+      "general",
+      "identity",
+      "security",
+      "groupHistory",
+      ...(canReadPrivacy ? (["privacy"] as const) : []),
+      ...(canManageMailboxes ? (["mailboxes"] as const) : []),
+    ],
+    [canManageMailboxes, canReadPrivacy],
+  );
+  const activeSection: SettingsSection = isPrivateDemo
+    ? "privacy"
+    : settingsSections.includes(section)
+      ? section
+      : "general";
   const settingsPanelId = "settings-panel";
   useEffect(() => {
-    if (isPrivateDemo) return;
-    const timer = window.setTimeout(() => {
+    let active = true;
+    const restoreSection = (useStorageFallback: boolean) => {
+      if (!active) return;
+      const search = readWindowSearch();
+      if (!isCurrentUrlView(search, "settings")) return;
+      const params = new URLSearchParams(search);
+      if (isPrivateDemo) {
+        if (params.has("tab") && params.get("tab") !== "privacy") {
+          syncUrlViewParams({ tab: null }, "settings");
+        }
+        return;
+      }
+      let next: SettingsSection = "general";
+      if (params.has("tab")) {
+        next = readUrlEnumParam(params, "tab", settingsSections, "general");
+      } else if (useStorageFallback) {
+        try {
+          const stored = window.sessionStorage.getItem(SETTINGS_SECTION_STORAGE_KEY);
+          const allowed = stored === "general" || stored === "identity" || stored === "security" || stored === "groupHistory" || stored === "privacy" || stored === "mailboxes";
+          next = allowed && (stored !== "privacy" || canReadPrivacy) && (stored !== "mailboxes" || canManageMailboxes) ? stored : "general";
+        } catch { /* Storage is optional; the safe default remains General. */ }
+      }
+      setSection(next);
+      if (!useStorageFallback && savedFormRef.current) {
+        setForm(savedFormRef.current);
+        setError(null);
+        setNotice(null);
+      }
       try {
-        const stored = window.sessionStorage.getItem(SETTINGS_SECTION_STORAGE_KEY);
-        const allowed = stored === "general" || stored === "identity" || stored === "security" || stored === "groupHistory" || stored === "privacy";
-        setSection(allowed && (stored !== "privacy" || canReadPrivacy) ? stored : "general");
-      } catch { /* Storage is optional; the safe default remains General. */ }
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [canReadPrivacy, isPrivateDemo]);
-  const selectSection = (next: typeof section) => {
-    if (section === next) return true;
+        window.sessionStorage.setItem(SETTINGS_SECTION_STORAGE_KEY, next);
+      } catch { /* Navigation still works when storage is unavailable. */ }
+      if ((params.has("tab") && next === "general") || (!params.has("tab") && next !== "general")) {
+        syncUrlViewParams({ tab: next === "general" ? null : next }, "settings");
+      }
+    };
+    queueMicrotask(() => restoreSection(true));
+    const onUrlChange = () => restoreSection(false);
+    window.addEventListener("popstate", onUrlChange);
+    window.addEventListener("wasalx:settings-tab", onUrlChange);
+    return () => {
+      active = false;
+      window.removeEventListener("popstate", onUrlChange);
+      window.removeEventListener("wasalx:settings-tab", onUrlChange);
+    };
+  }, [canManageMailboxes, canReadPrivacy, isPrivateDemo, settingsSections]);
+  const selectSection = (next: SettingsSection) => {
+    if (activeSection === next) return true;
     if (!confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) return false;
     if (dirty) {
       setForm(savedForm);
@@ -137,15 +193,16 @@ export function Settings({
     }
     try { window.sessionStorage.setItem(SETTINGS_SECTION_STORAGE_KEY, next); } catch { /* Navigation still works when storage is unavailable. */ }
     setSection(next);
+    syncUrlViewParams({ tab: next === "general" ? null : next }, "settings");
     return true;
   };
-  useLayoutEffect(()=>{if(!loading)settingsNav.current?.querySelector<HTMLElement>(`#settings-tab-${section}`)?.scrollIntoView({block:"nearest",inline:"nearest"})},[loading,section]);
+  useLayoutEffect(()=>{if(!loading)settingsNav.current?.querySelector<HTMLElement>(`#settings-tab-${activeSection}`)?.scrollIntoView({block:"nearest",inline:"nearest"})},[activeSection,loading]);
   const moveSettingsTab=(event:React.KeyboardEvent<HTMLElement>)=>{
     if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(event.key))return;
     event.preventDefault();
     const isRtl=window.getComputedStyle(event.currentTarget).direction==="rtl"||document.documentElement.dir==="rtl";
     const step=event.key==="ArrowDown"?1:event.key==="ArrowUp"?-1:event.key==="ArrowRight"?(isRtl?-1:1):(isRtl?1:-1);
-    const current=Math.max(0,settingsSections.indexOf(section));
+    const current=Math.max(0,settingsSections.indexOf(activeSection));
     const index=event.key==="Home"?0:event.key==="End"?settingsSections.length-1:(current+step+settingsSections.length)%settingsSections.length;
     const next=settingsSections[index]!;
     if(selectSection(next))window.requestAnimationFrame(()=>document.getElementById(`settings-tab-${next}`)?.focus());
@@ -233,20 +290,20 @@ export function Settings({
     return <section className="panel settings-load-error" role="alert"><span aria-hidden="true">!</span><div><b>{t("tenant.settings.errors.unavailable")}</b><p>{error ?? t("tenant.settings.errors.empty")}</p><button className="button small" onClick={() => void load()}>{t("tenant.settings.actions.tryAgain")}</button></div></section>;
   }
   return (
-    <div className={`settings-grid ${section === "privacy" ? "settings-grid-privacy" : ""}`}>
+    <div className={`settings-grid ${activeSection === "privacy" ? "settings-grid-privacy" : ""}`}>
       <div ref={settingsNav} className="panel settings-nav" role="tablist" aria-label={t("tenant.settings.sections.label")}>
-        {settingsSections.map(item=><button key={item} id={`settings-tab-${item}`} type="button" role="tab" aria-selected={section===item} aria-controls={settingsPanelId} tabIndex={section===item?0:-1} className={section===item?"active":""} onKeyDown={moveSettingsTab} onClick={()=>{if(!selectSection(item))window.requestAnimationFrame(()=>document.getElementById(`settings-tab-${section}`)?.focus())}}>{t(`tenant.settings.sections.${item}`)}</button>)}
+        {settingsSections.map(item=><button key={item} id={`settings-tab-${item}`} type="button" role="tab" aria-selected={activeSection===item} aria-controls={settingsPanelId} tabIndex={activeSection===item?0:-1} className={activeSection===item?"active":""} onKeyDown={moveSettingsTab} onClick={()=>{if(!selectSection(item))window.requestAnimationFrame(()=>document.getElementById(`settings-tab-${activeSection}`)?.focus())}}>{t(`tenant.settings.sections.${item}`)}</button>)}
       </div>
-      {section === "privacy" && canReadPrivacy ? <div id={settingsPanelId} role="tabpanel" aria-labelledby="settings-tab-privacy"><PrivacySettings recoveryScope={recoveryScope} role={role} isPrivateDemo={isPrivateDemo} isFixturePreview={isFixturePreview} mutationHeaders={mutationHeaders} /></div> : section === "groupHistory" ? <div id={settingsPanelId} role="tabpanel" aria-labelledby="settings-tab-groupHistory"><GroupHistoryDefaults editable={editable} mutationHeaders={mutationHeaders}/></div> : <form id={settingsPanelId} role="tabpanel" aria-labelledby={`settings-tab-${section}`} className="panel settings-form" data-unsaved={dirty||undefined} onSubmit={save}>
+      {activeSection === "privacy" && canReadPrivacy ? <div id={settingsPanelId} role="tabpanel" aria-labelledby="settings-tab-privacy"><PrivacySettings recoveryScope={recoveryScope} role={role} isPrivateDemo={isPrivateDemo} isFixturePreview={isFixturePreview} mutationHeaders={mutationHeaders} /></div> : activeSection === "groupHistory" ? <div id={settingsPanelId} role="tabpanel" aria-labelledby="settings-tab-groupHistory"><GroupHistoryDefaults editable={editable} mutationHeaders={mutationHeaders}/></div> : activeSection === "mailboxes" && canManageMailboxes ? <div id={settingsPanelId} role="tabpanel" aria-labelledby="settings-tab-mailboxes" className="settings-mailbox">{mailboxAdministration}</div> : <form id={settingsPanelId} role="tabpanel" aria-labelledby={`settings-tab-${activeSection}`} className="panel settings-form" data-unsaved={dirty||undefined} onSubmit={save}>
         <div className="panel-heading settings-heading">
           <div>
-            <h2>{t(`tenant.settings.heading.${section}`)}</h2>
-            <p>{t(`tenant.settings.description.${section}`)}</p>
+            <h2>{t(`tenant.settings.heading.${activeSection}`)}</h2>
+            <p>{t(`tenant.settings.description.${activeSection}`)}</p>
           </div>
           <span className="settings-version mono"><bdi>v{settings.version}</bdi></span>
         </div>
         {!editable ? <div className="settings-readonly"><span aria-hidden="true">◉</span><p><b>{t("tenant.settings.readOnly.title")}</b><small>{t("tenant.settings.readOnly.body")}</small></p></div> : null}
-        {section === "general" ? (
+        {activeSection === "general" ? (
           <div className="settings-fields">
             <label htmlFor="workspace-name">{t("tenant.settings.general.name")}<input id="workspace-name" dir="auto" value={form.name} maxLength={100} readOnly={!editable} onChange={(event) => update("name", event.target.value)} /></label>
             <label htmlFor="workspace-slug">{t("tenant.settings.general.slug")}<div className="input-prefix" dir="ltr"><span><bdi>{t("tenant.settings.general.slugPrefix")}</bdi></span><input id="workspace-slug" dir="ltr" value={form.slug} maxLength={48} readOnly={!editable} onChange={(event) => update("slug", event.target.value.toLowerCase())} /></div></label>
@@ -255,7 +312,7 @@ export function Settings({
             <div className="setting-row settings-toggle-row"><span><b>{t("tenant.settings.general.disclosureTitle")}</b><small>{t("tenant.settings.general.disclosureBody")}</small></span><button type="button" className={`switch ${form.groupDisclosureEnabled ? "on" : ""}`} aria-pressed={form.groupDisclosureEnabled} aria-label={t("tenant.settings.general.disclosureToggle")} disabled={!editable} onClick={() => update("groupDisclosureEnabled", !form.groupDisclosureEnabled)}><span /></button></div>
             <label htmlFor="workspace-disclosure" className="settings-wide">{t("tenant.settings.general.disclosureMessage")}<textarea id="workspace-disclosure" dir="auto" value={form.groupDisclosureMessage} maxLength={500} readOnly={!editable} rows={4} onChange={(event) => update("groupDisclosureMessage", event.target.value)} /><small>{t("tenant.settings.general.disclosureHelp", { count: formatNumber(form.groupDisclosureMessage.length, locale), max: formatNumber(500, locale) })}</small></label>
           </div>
-        ) : section === "identity" ? (
+        ) : activeSection === "identity" ? (
           <div className="settings-fields">
             <div className="setting-row settings-toggle-row settings-wide"><span><b>{t("tenant.settings.identity.enforceTitle")}</b><small>{t(settings.sso_enforcement_state === "ACTIVE" ? "tenant.settings.identity.enforceActive" : "tenant.settings.identity.enforcePending")}</small></span><button type="button" className={`switch ${form.ssoEnforcementRequested ? "on" : ""}`} aria-pressed={form.ssoEnforcementRequested} aria-label={t("tenant.settings.identity.enforceToggle")} disabled={!editable} onClick={() => update("ssoEnforcementRequested", !form.ssoEnforcementRequested)}><span /></button></div>
             <label htmlFor="sso-provider">{t("tenant.settings.identity.provider")}<input id="sso-provider" dir="auto" value={form.ssoProviderName} maxLength={100} readOnly={!editable} placeholder={t("tenant.settings.identity.providerPlaceholder")} onChange={(event) => update("ssoProviderName", event.target.value)} /></label>

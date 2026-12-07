@@ -17,6 +17,7 @@ import styles from "./QuickJumpDialog.module.css";
 
 const GROUP_ORDER: readonly QuickJumpCommandGroup[] = [
   "views",
+  "sections",
   "triage",
   "workspaces",
 ];
@@ -34,7 +35,10 @@ type QuickJumpDialogProps = {
   canSwitchWorkspace: boolean;
   attentionDeliveryCount: number;
   openReviewCount: number;
-  onNavigate: (view: string, target?: { workspace?: "review" }) => void;
+  onNavigate: (
+    view: string,
+    target?: { workspace?: "review"; tab?: string },
+  ) => void;
   onSwitchWorkspace: (tenantId: string) => void;
   close: () => void;
 };

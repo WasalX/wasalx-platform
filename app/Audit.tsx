@@ -1,11 +1,15 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ModalDialog } from "./ModalDialog";
 import { MarketingIcon } from "./MarketingIcon";
 import { useI18n } from "./I18nProvider";
 import { formatDateTime, formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
+import { isAbortError } from "../lib/bot-conversations";
 import { type RecordRow, RelativeTime, type TenantTranslator, apiError, exactTime, isOpaqueIdentifier, Empty, Toolbar } from "./tenant-ui";
+import { isCurrentUrlView, normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
+
+const AUDIT_FILTERS = ["relevant", "all"] as const;
 
 function friendlyAuditAction(value: unknown, t: TenantTranslator) {
   const action = String(value ?? "");
@@ -86,7 +90,12 @@ function auditActionCategory(value: unknown): AuditCategory {
 export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[]; showDiagnostics: boolean; canExport: boolean }) {
   const { locale, t } = useI18n();
   const [entries, setEntries] = useState(rows);
-  const [query, setQuery] = useState("");
+  const [query, setQueryState] = useState("");
+  const setQuery = useCallback((value: string) => {
+    setQueryState(value);
+    const normalized = normalizeUrlQueryValue(value);
+    syncUrlViewParams({ q: normalized || null }, "audit");
+  }, []);
   const [categoryFilter, setCategoryFilter] = useState<"all" | AuditCategory>("all");
   const [canLoadOlder, setCanLoadOlder] = useState(rows.length === 100);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -103,6 +112,71 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
   const [includeRoutine, setIncludeRoutine] = useState(false);
   const [scopeReady, setScopeReady] = useState(false);
   const [scopeLoading, setScopeLoading] = useState(false);
+  const includeRoutineRef = useRef(false);
+  const scopeRequestRef = useRef<AbortController | null>(null);
+  const scopeSeqRef = useRef(0);
+  const loadRoutineScope = useCallback(async (next: boolean, syncUrl: boolean) => {
+    const sequence = ++scopeSeqRef.current;
+    scopeRequestRef.current?.abort();
+    const controller = new AbortController();
+    scopeRequestRef.current = controller;
+    setScopeLoading(true);
+    setLoadError(null);
+    try {
+      const response = await fetch(`/api/audit?routine=${next ? "include" : "exclude"}`, { cache: "no-store", signal: controller.signal });
+      if (!response.ok) throw operatorLocalFailure(await apiError(response));
+      const replacement = await response.json() as RecordRow[];
+      if (controller.signal.aborted || scopeSeqRef.current !== sequence) return;
+      setEntries(replacement);
+      setCanLoadOlder(replacement.length === 100);
+      setLoadedOlder(false);
+      includeRoutineRef.current = next;
+      setIncludeRoutine(next);
+      if (syncUrl) {
+        syncUrlViewParams({ filter: next ? "all" : null }, "audit");
+      }
+    } catch (problem) {
+      if (isAbortError(problem) || scopeSeqRef.current !== sequence) return;
+      setLoadError(t("tenant.audit.errors.refresh"));
+    } finally {
+      if (scopeSeqRef.current === sequence) {
+        scopeRequestRef.current = null;
+        setScopeLoading(false);
+      }
+    }
+  }, [t]);
+  useEffect(() => {
+    let active = true;
+    const restoreUrlState = () => {
+      if (!active) return;
+      const search = readWindowSearch();
+      const params = new URLSearchParams(search);
+      if (!isCurrentUrlView(params, "audit")) return;
+      const nextFilter = readUrlEnumParam(params, "filter", AUDIT_FILTERS, "relevant");
+      const urlQuery = readUrlQueryParam(params, "q");
+      setQueryState(urlQuery);
+      const cleanup: Record<string, string | null> = {};
+      if (params.has("filter") && nextFilter === "relevant") cleanup.filter = null;
+      if (params.has("q") && !urlQuery) cleanup.q = null;
+      if (Object.keys(cleanup).length) syncUrlViewParams(cleanup, "audit");
+      const nextInclude = nextFilter === "all";
+      if (nextInclude !== includeRoutineRef.current) {
+        void loadRoutineScope(nextInclude, false);
+      } else if (scopeRequestRef.current) {
+        scopeSeqRef.current += 1;
+        scopeRequestRef.current.abort();
+        scopeRequestRef.current = null;
+        setScopeLoading(false);
+      }
+    };
+    queueMicrotask(restoreUrlState);
+    window.addEventListener("popstate", restoreUrlState);
+    return () => {
+      active = false;
+      scopeRequestRef.current?.abort();
+      window.removeEventListener("popstate", restoreUrlState);
+    };
+  }, [loadRoutineScope]);
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
@@ -181,21 +255,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
   };
   const changeRoutineScope = async (next: boolean) => {
     if (scopeLoading || next === includeRoutine) return;
-    setScopeLoading(true);
-    setLoadError(null);
-    try {
-      const response = await fetch(`/api/audit?routine=${next ? "include" : "exclude"}`, { cache: "no-store" });
-      if (!response.ok) throw operatorLocalFailure(await apiError(response));
-      const replacement = await response.json() as RecordRow[];
-      setEntries(replacement);
-      setCanLoadOlder(replacement.length === 100);
-      setLoadedOlder(false);
-      setIncludeRoutine(next);
-    } catch {
-      setLoadError(t("tenant.audit.errors.refresh"));
-    } finally {
-      setScopeLoading(false);
-    }
+    await loadRoutineScope(next, true);
   };
   const exportCsv = async (event: React.FormEvent) => {
     event.preventDefault();

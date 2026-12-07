@@ -39,7 +39,22 @@ export type QuickJumpWorkspaceOption = {
   current: boolean;
 };
 
-export type QuickJumpCommandGroup = "views" | "triage" | "workspaces";
+export type QuickJumpCommandGroup =
+  | "views"
+  | "sections"
+  | "triage"
+  | "workspaces";
+
+export const SETTINGS_QUICK_JUMP_TABS = [
+  "general",
+  "identity",
+  "security",
+  "groupHistory",
+  "privacy",
+  "mailboxes",
+] as const;
+
+export type SettingsQuickJumpTab = (typeof SETTINGS_QUICK_JUMP_TABS)[number];
 
 export type QuickJumpCommand =
   | {
@@ -53,6 +68,22 @@ export type QuickJumpCommand =
       current: boolean;
       isolatedLabel?: false;
       action: { type: "navigate"; view: TenantViewId };
+    }
+  | {
+      id: string;
+      group: "sections";
+      viewId: "settings";
+      tab: SettingsQuickJumpTab;
+      label: string;
+      description: string;
+      keywords: readonly string[];
+      icon: QuickJumpIconName;
+      isolatedLabel?: false;
+      action: {
+        type: "navigate";
+        view: "settings";
+        target: { tab: SettingsQuickJumpTab };
+      };
     }
   | {
       id: string;
@@ -107,6 +138,64 @@ export function canAccessReviewQueue(
   return can(role, "review:read") && can(role, "delivery:read");
 }
 
+export function canAccessSettingsTab(
+  tab: string,
+  role: unknown,
+  isPrivateDemo: boolean,
+): tab is SettingsQuickJumpTab {
+  if (!canAccessTenantView("settings", role, isPrivateDemo)) return false;
+  if (!isTenantRole(role)) return false;
+  switch (tab) {
+    case "general":
+    case "identity":
+    case "security":
+    case "groupHistory":
+      return !isPrivateDemo;
+    case "privacy":
+      return can(role, "privacy:read");
+    case "mailboxes":
+      return !isPrivateDemo && can(role, "settings:write");
+    default:
+      return false;
+  }
+}
+
+const SETTINGS_SECTION_SPECS: ReadonlyArray<
+  readonly [
+    tab: SettingsQuickJumpTab,
+    labelKey: string,
+    descriptionKey: string,
+    headingKey?: string,
+  ]
+> = [
+  [
+    "general",
+    "tenant.settings.sections.general",
+    "tenant.settings.description.general",
+    "tenant.settings.heading.general",
+  ],
+  [
+    "identity",
+    "tenant.settings.sections.identity",
+    "tenant.settings.description.identity",
+    "tenant.settings.heading.identity",
+  ],
+  [
+    "security",
+    "tenant.settings.sections.security",
+    "tenant.settings.description.security",
+    "tenant.settings.heading.security",
+  ],
+  [
+    "groupHistory",
+    "tenant.settings.sections.groupHistory",
+    "tenant.settings.groupHistory.body",
+    "tenant.settings.groupHistory.title",
+  ],
+  ["privacy", "tenant.settings.sections.privacy", "tenant.privacy.policy.body"],
+  ["mailboxes", "tenant.settings.sections.mailboxes", "mailboxes.body"],
+];
+
 export function buildQuickJumpCommands({
   role,
   isPrivateDemo,
@@ -147,6 +236,36 @@ export function buildQuickJumpCommands({
       current: id === currentView,
       action: { type: "navigate", view: id },
     });
+  }
+
+  if (seenViews.has("settings")) {
+    const settingsLabel = t("tenant.navigation.settings");
+    for (const [
+      tab,
+      labelKey,
+      descriptionKey,
+      headingKey,
+    ] of SETTINGS_SECTION_SPECS) {
+      if (!canAccessSettingsTab(tab, role, isPrivateDemo)) continue;
+      const label = t(labelKey);
+      const description = t(descriptionKey);
+      const heading = headingKey ? t(headingKey) : "";
+      const keywords =
+        heading && heading !== label
+          ? [settingsLabel, label, heading, description]
+          : [settingsLabel, label, description];
+      commands.push({
+        id: `settings:${tab}`,
+        group: "sections",
+        viewId: "settings",
+        tab,
+        label,
+        description,
+        keywords,
+        icon: "settings",
+        action: { type: "navigate", view: "settings", target: { tab } },
+      });
+    }
   }
 
   if (canAccessTenantView("deliveries", role, isPrivateDemo)) {
