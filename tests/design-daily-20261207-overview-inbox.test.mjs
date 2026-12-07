@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 
 import {
   arabicMessages,
@@ -378,7 +379,7 @@ test("Inbox and GroupInbox guard deep-link loading before unavailable (#1347)", 
 
   assert.match(
     inbox,
-    /const conversationLoading = opening \|\| \(loading && Boolean\(selectedNumber\)\) \|\| Boolean\(active && selectedId && !detail && settledDetailId !== selectedId\);/u,
+    /const conversationLoading = opening \|\| \(loading && Boolean\(selectedNumber\) && !detail\) \|\| Boolean\(active && selectedId && !detail && settledDetailId !== selectedId\);/u,
   );
   assert.match(
     inbox,
@@ -403,7 +404,7 @@ test("Inbox and GroupInbox guard deep-link loading before unavailable (#1347)", 
   );
   assert.match(
     groupInbox,
-    /const groupLoading = loading \|\| Boolean\(active && selectedGroup && !group && settledGroupId !== selectedGroup && !denied\);/u,
+    /const groupLoading = \(loading && Boolean\(selectedGroup\) && group\?\.id !== selectedGroup\) \|\| Boolean\(active && selectedGroup && group\?\.id !== selectedGroup && settledGroupId !== selectedGroup && !denied\);/u,
   );
   assert.match(
     groupInbox,
@@ -412,6 +413,131 @@ test("Inbox and GroupInbox guard deep-link loading before unavailable (#1347)", 
   assert.match(
     groupInbox,
     /\{groupLoading \? <p>\{t\("groups\.loading"\)\}<\/p> : !group \? <p>\{t\(selectedGroup \? "groups\.unavailable" : "groups\.choose"\)\}<\/p> : <>/u,
+  );
+});
+
+test("Inbox and GroupInbox keep loaded detail mounted during list refresh (#1383)", async () => {
+  const [inbox, groupInbox] = await Promise.all([
+    read("app/Inbox.tsx"),
+    read("app/GroupInbox.tsx"),
+  ]);
+
+  const conversationExpr = inbox.match(
+    /const conversationLoading = ([^;]+);/u,
+  )?.[1];
+  assert.ok(conversationExpr, "Missing conversationLoading in app/Inbox.tsx");
+  const evalConversationLoading = (context) =>
+    runInNewContext(`Boolean(${conversationExpr})`, context);
+
+  // Background sidebar LIST refresh while detail is loaded must not unmount detail or FullTicketArticle.
+  assert.equal(
+    evalConversationLoading({
+      opening: false,
+      loading: true,
+      selectedNumber: "1042",
+      active: true,
+      selectedId: "42",
+      detail: { id: "42", number: "1042" },
+      settledDetailId: "42",
+    }),
+    false,
+    "Background LIST refresh must keep already-loaded Inbox detail mounted",
+  );
+  // Initial deep-link LIST load before detail resolves must still show loading (#1347).
+  assert.equal(
+    evalConversationLoading({
+      opening: false,
+      loading: true,
+      selectedNumber: "1042",
+      active: true,
+      selectedId: undefined,
+      detail: null,
+      settledDetailId: null,
+    }),
+    true,
+    "Initial deep-link LIST load must keep showing loading before detail arrives",
+  );
+  // Switching to a different ticket clears detail and shows loading until SHOW settles.
+  assert.equal(
+    evalConversationLoading({
+      opening: false,
+      loading: false,
+      selectedNumber: "1043",
+      active: true,
+      selectedId: "43",
+      detail: null,
+      settledDetailId: "42",
+    }),
+    true,
+  );
+  // Settled missing deep-link stops loading so unavailable copy renders.
+  assert.equal(
+    evalConversationLoading({
+      opening: false,
+      loading: false,
+      selectedNumber: "9999",
+      active: true,
+      selectedId: undefined,
+      detail: null,
+      settledDetailId: null,
+    }),
+    false,
+  );
+
+  const groupExpr = groupInbox.match(/const groupLoading = ([^;]+);/u)?.[1];
+  assert.ok(groupExpr, "Missing groupLoading in app/GroupInbox.tsx");
+  const evalGroupLoading = (context) =>
+    runInNewContext(`Boolean(${groupExpr})`, context);
+
+  // Background refresh while selected group detail is loaded must keep group detail mounted.
+  assert.equal(
+    evalGroupLoading({
+      loading: true,
+      active: true,
+      selectedGroup: "g1",
+      group: { id: "g1" },
+      settledGroupId: "g1",
+      denied: false,
+    }),
+    false,
+    "Background refresh must keep already-loaded GroupInbox detail mounted",
+  );
+  // Initial deep-link load before group detail arrives must still show loading (#1347).
+  assert.equal(
+    evalGroupLoading({
+      loading: true,
+      active: true,
+      selectedGroup: "g1",
+      group: null,
+      settledGroupId: null,
+      denied: false,
+    }),
+    true,
+    "Initial deep-link load must keep showing loading before group detail arrives",
+  );
+  // Switching to another group shows loading immediately even before the prior group clears.
+  assert.equal(
+    evalGroupLoading({
+      loading: false,
+      active: true,
+      selectedGroup: "g2",
+      group: { id: "g1" },
+      settledGroupId: "g1",
+      denied: false,
+    }),
+    true,
+  );
+  // Settled unavailable deep-link stops loading so unavailable copy renders.
+  assert.equal(
+    evalGroupLoading({
+      loading: false,
+      active: true,
+      selectedGroup: "g9",
+      group: null,
+      settledGroupId: "g9",
+      denied: false,
+    }),
+    false,
   );
 });
 
