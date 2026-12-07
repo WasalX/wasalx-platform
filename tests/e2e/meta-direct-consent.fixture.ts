@@ -152,8 +152,9 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   for (const body of creates) expect(body).toEqual(creates[0]);
   await expect.poll(() => expectedFailures.length).toBe(0);
   await expect.poll(() => Boolean(releaseOldCapability)).toBe(true);
-  const optIn = page.getByRole("checkbox", { name: t("tenant.setup.review.metaGroupsAccept") });
-  const sync = page.getByRole("button", { name: t("tenant.connection.lifecycle.action.sync"), exact: true });
+  const details = page.getByRole("dialog", { name: t("tenant.connection.detailsLabel"), exact: true });
+  const optIn = details.getByRole("checkbox", { name: t("tenant.setup.review.metaGroupsAccept") });
+  const sync = details.getByRole("button", { name: t("tenant.connection.lifecycle.action.sync"), exact: true });
   await expect(sync).toBeDisabled();
   await optIn.check();
   // Refresh replaces this exact held request; an aborted fetch has no response.
@@ -162,7 +163,7 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   const oldAborted = page.waitForEvent("requestfailed", { predicate: request => request === oldRequest });
   await sync.click();
   expect((await oldAborted).failure()?.errorText).toBe("net::ERR_ABORTED");
-  const subject = page.getByLabel(t("tenant.connection.officialGroups.subject"), { exact: true });
+  const subject = details.getByLabel(t("tenant.connection.officialGroups.subject"), { exact: true });
   await expect(subject).toBeVisible();
   releaseOldCapability!();
   await expect.poll(() => oldCapabilitySettled).toBe(true);
@@ -187,13 +188,13 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   await expect(optIn).not.toBeChecked();
   await expect(sync).toBeDisabled();
   expect(syncs).toHaveLength(1);
-  const latestOperation = page.locator('[aria-labelledby="latest-operation-title"]');
+  const latestOperation = details.locator('[aria-labelledby="latest-operation-title"]');
   await expect(latestOperation.locator(".connection-detail-operation")).toBeVisible();
   await expect(latestOperation.getByText(t("tenant.connection.latestOperation.emptyTitle"), { exact: true })).toHaveCount(0);
 
   // Include disabled actions: coarse-pointer minimum sizing must not shrink
   // their actual text outside the button, card or viewport in either locale.
-  const headerButtons = page.locator(".connection-detail-section-head > .button").filter({ visible: true });
+  const headerButtons = details.locator(".connection-detail-section-head > .button").filter({ visible: true });
   expect(await headerButtons.count()).toBeGreaterThanOrEqual(2);
   for (const button of await headerButtons.all()) {
     await button.scrollIntoViewIfNeeded();
@@ -227,6 +228,6 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
       expect(layout.button.height).toBeGreaterThanOrEqual(44);
     }
   }
-  await page.getByRole("button", { name: t("tenant.connection.disconnect.open"), exact: true }).scrollIntoViewIfNeeded();
+  await details.getByRole("button", { name: t("tenant.connection.disconnect.open"), exact: true }).scrollIntoViewIfNeeded();
   expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
 }

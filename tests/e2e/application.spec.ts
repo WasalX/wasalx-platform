@@ -1044,23 +1044,27 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   if(role==="auditor"){await expect(page.getByRole("button",{name:"Resume bot"})).toHaveCount(0);await expect(page.getByRole("button",{name:"Retry external action"})).toHaveCount(0)}
   else {
     await humanConversation.getByRole("button",{name:"Resume bot"}).click();
-    await expect(page.getByRole("heading",{name:"Resume bot automation?"})).toBeVisible();
-    await expect(page.getByRole("button",{name:"Cancel"})).toBeFocused();
-    await page.getByRole("button",{name:"Cancel"}).click();
+    const resumeBotDialog=page.getByRole("dialog",{name:"Resume bot automation?"});
+    await expect(resumeBotDialog.getByRole("heading",{name:"Resume bot automation?"})).toBeVisible();
+    await expect(resumeBotDialog.getByRole("button",{name:"Cancel"})).toBeFocused();
+    await resumeBotDialog.getByRole("button",{name:"Cancel"}).click();
     await expect(humanConversation.getByRole("button",{name:"Resume bot"})).toBeFocused();
     await humanConversation.getByRole("button",{name:"Close conversation"}).click();
-    await expect(page.getByRole("heading",{name:"Close this conversation?"})).toBeVisible();
-    await page.getByRole("button",{name:"Cancel"}).click();
+    const closeConversationDialog=page.getByRole("dialog",{name:"Close this conversation?"});
+    await expect(closeConversationDialog.getByRole("heading",{name:"Close this conversation?"})).toBeVisible();
+    await closeConversationDialog.getByRole("button",{name:"Cancel"}).click();
     await expect(humanConversation.getByRole("button",{name:"Close conversation"})).toBeFocused();
     await unknownConversation.getByRole("button",{name:"Retry external action"}).click();
-    await expect(page.getByRole("heading",{name:"Retry this uncertain external action?"})).toBeVisible();
-    await expect(page.getByRole("button",{name:"Cancel"})).toBeFocused();
-    await page.getByRole("button",{name:"Cancel"}).click();
+    const retryActionDialog=page.getByRole("dialog",{name:"Retry this uncertain external action?"});
+    await expect(retryActionDialog.getByRole("heading",{name:"Retry this uncertain external action?"})).toBeVisible();
+    await expect(retryActionDialog.getByRole("button",{name:"Cancel"})).toBeFocused();
+    await retryActionDialog.getByRole("button",{name:"Cancel"}).click();
     await expect(unknownConversation.getByRole("button",{name:"Retry external action"})).toBeFocused();
     await unknownConversation.getByRole("button",{name:"Hand off to person"}).click();
-    await expect(page.getByRole("heading",{name:"Hand this conversation to a person?"})).toBeVisible();
-    await expect(page.getByRole("button",{name:"Cancel"})).toBeFocused();
-    await page.getByRole("button",{name:"Cancel"}).click();
+    const handoffDialog=page.getByRole("dialog",{name:"Hand this conversation to a person?"});
+    await expect(handoffDialog.getByRole("heading",{name:"Hand this conversation to a person?"})).toBeVisible();
+    await expect(handoffDialog.getByRole("button",{name:"Cancel"})).toBeFocused();
+    await handoffDialog.getByRole("button",{name:"Cancel"}).click();
     await expect(unknownConversation.getByRole("button",{name:"Hand off to person"})).toBeFocused();
   }
   await conversationsTab.press("ArrowLeft");
@@ -1286,13 +1290,14 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(page.getByText("Routing draft created. Review it, then activate it.")).toBeVisible();
     await page.getByRole("button",{name:new RegExp(`^Version ${createdRouting.version} Created `,"u")}).click();
     await page.getByRole("button",{name:"Review activation"}).click();
-    await expect(page.getByRole("heading",{name:`Activate routing version ${createdRouting.version}?`})).toBeVisible();
-    await expect(page.getByRole("button",{name:"Cancel"})).toBeFocused();
-    await page.getByRole("button",{name:"Cancel"}).click();
+    const activateRoutingDialog=page.getByRole("dialog",{name:`Activate routing version ${createdRouting.version}?`});
+    await expect(activateRoutingDialog.getByRole("heading",{name:`Activate routing version ${createdRouting.version}?`})).toBeVisible();
+    await expect(activateRoutingDialog.getByRole("button",{name:"Cancel"})).toBeFocused();
+    await activateRoutingDialog.getByRole("button",{name:"Cancel"}).click();
     await expect(page.getByRole("button",{name:"Review activation"})).toBeFocused();
     await page.getByRole("button",{name:"Review activation"}).click();
     const activatedRoutingResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/client-routing/${createdRouting!.id}/activate` && response.request().method() === "POST" && response.ok());
-    await page.getByRole("button",{name:"Activate routing"}).click();
+    await activateRoutingDialog.getByRole("button",{name:"Activate routing"}).click();
     await activatedRoutingResponse;
     await expect(page.getByText("Routing version activated in WasalX. Check the ticket routing sync status below.")).toBeVisible();
   }
@@ -1302,19 +1307,20 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(page.getByRole("button", { name: "New plugin action" })).toBeVisible();
     if (testInfo.project.name === "desktop") {
       await page.getByRole("button", { name: "Configure action" }).click();
-      await expect(page.getByRole("heading", { name: "Configure action" })).toBeVisible();
+      const actionDialog = page.getByRole("dialog", { name: "Configure action" });
+      await expect(actionDialog.getByRole("heading", { name: "Configure action" })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(page.getByRole("heading", { name: "Configure action" })).toHaveCount(0);
       await page.getByRole("button", { name: "Configure action" }).click();
-      await expect(page.getByLabel("Fixed HTTPS endpoint")).toHaveValue("https://api.notion.com/v1/pages");
-      await expect(page.getByLabel("Request timeout (milliseconds)")).toHaveValue("5000");
-      await expect(page.getByLabel("Maximum response size (bytes)")).toHaveValue("262144");
-      const actionForm = page.locator(".bot-action-form");
+      await expect(actionDialog.getByLabel("Fixed HTTPS endpoint")).toHaveValue("https://api.notion.com/v1/pages");
+      await expect(actionDialog.getByLabel("Request timeout (milliseconds)")).toHaveValue("5000");
+      await expect(actionDialog.getByLabel("Maximum response size (bytes)")).toHaveValue("262144");
+      const actionForm = actionDialog.locator(".bot-action-form");
       await actionForm.getByLabel("Connected account").selectOption({ label: "Northstar workspace" });
       await expect(actionForm.getByLabel("Credential", { exact: true })).toHaveCount(0);
       await expect(actionForm.getByText("Uses the same secure connection for routing and workflow actions. No credential is copied.", { exact: true })).toBeVisible();
-      await page.getByRole("button", { name: "Cancel" }).click();
-      const discardActionChanges = page.getByRole("alertdialog", { name: "Discard unsaved changes?" });
+      await actionDialog.getByRole("button", { name: "Cancel" }).click();
+      const discardActionChanges = actionDialog.getByRole("alertdialog", { name: "Discard unsaved changes?" });
       await expect(discardActionChanges).toBeVisible();
       await expect(discardActionChanges.getByRole("button", { name: "Keep editing" })).toBeFocused();
       await discardActionChanges.getByRole("button", { name: "Discard changes" }).click();
@@ -1324,14 +1330,16 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       await expect(page.locator("#bot-assignment-zammad")).toHaveValue("2");
       await expect(page.locator("#bot-assignment-zammad option:checked")).toHaveText("Riyadh Operations");
       await page.getByRole("button", { name: "Pause" }).click();
-      await expect(page.getByRole("heading", { name: /^Pause ·/u })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
-      await page.getByRole("dialog").getByRole("button", { name: "Pause" }).click();
+      const pauseDialog = page.getByRole("dialog", { name: /^Pause ·/u });
+      await expect(pauseDialog.getByRole("heading", { name: /^Pause ·/u })).toBeVisible();
+      await expect(pauseDialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+      await pauseDialog.getByRole("button", { name: "Pause" }).click();
       await expect(page.getByRole("status").filter({ hasText: "Direct bot intake is paused for this number." })).toBeVisible();
       await page.getByRole("button", { name: "Resume" }).click();
-      await expect(page.getByRole("heading", { name: /^Resume ·/u })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
-      await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
+      const resumeDialog = page.getByRole("dialog", { name: /^Resume ·/u });
+      await expect(resumeDialog.getByRole("heading", { name: /^Resume ·/u })).toBeVisible();
+      await expect(resumeDialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+      await resumeDialog.getByRole("button", { name: "Resume" }).click();
       await expect(page.getByRole("status").filter({ hasText: "Direct bot intake is active for this number." })).toBeVisible();
       await page.reload();
       await open(page,"audit");
@@ -1475,10 +1483,11 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
 
   await open(page, "groups");
   await page.getByRole("button", { name: "Configure Riyadh · Last mile" }).click();
-  await expect(page.getByRole("heading", { name: /Riyadh · Last mile/u })).toBeVisible();
-  await page.getByRole("combobox", { name: "Group state", exact: true }).selectOption("DRAFT");
-  await page.getByLabel("Agent reply label").fill("E2E Support");
-  await page.getByRole("button", { name: "Save draft" }).click();
+  const groupDialog = page.getByRole("dialog", { name: "Riyadh · Last mile" });
+  await expect(groupDialog.getByRole("heading", { name: /Riyadh · Last mile/u })).toBeVisible();
+  await groupDialog.getByRole("combobox", { name: "Group state", exact: true }).selectOption("DRAFT");
+  await groupDialog.getByLabel("Agent reply label").fill("E2E Support");
+  await groupDialog.getByRole("button", { name: "Save draft" }).click();
   await expect(page.locator(".toast")).toContainText("Group configuration saved");
 
   await open(page, "rules");
@@ -1578,16 +1587,18 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
 
   await open(page, "deliveries");
   await page.getByRole("button", { name: "Inspect" }).first().click();
-  await expect(page.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Current delivery state" })).toBeVisible();
-  await page.getByRole("button", { name: "Close delivery details" }).click();
+  const deliveryDialog = page.getByRole("dialog", { name: "Delivery timeline" });
+  await expect(deliveryDialog.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
+  await expect(deliveryDialog.getByRole("heading", { name: "Current delivery state" })).toBeVisible();
+  await deliveryDialog.getByRole("button", { name: "Close delivery details" }).click();
   await page.getByRole("button", { name: "Operator review" }).click();
   await expect(page.getByText("Manual review queue")).toBeVisible();
   const identifierReview = page.getByRole("row", { name: /Identifier limit exceeded/iu });
   await identifierReview.getByRole("button", { name: "Review" }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(page.getByRole("heading", { name: /Identifier limit exceeded/iu })).toBeVisible();
-  await page.getByRole("button", { name: "Close review item" }).click();
+  const reviewDialog = page.getByRole("dialog", { name: /Identifier limit exceeded/iu });
+  await expect(reviewDialog).toBeVisible();
+  await expect(reviewDialog.getByRole("heading", { name: /Identifier limit exceeded/iu })).toBeVisible();
+  await reviewDialog.getByRole("button", { name: "Close review item" }).click();
 });
 
 (role === "tenant_owner" ? test : test.skip)("closed reviews show their disposition while retaining the original reason", async ({ page }, testInfo) => {
@@ -1605,7 +1616,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText("This review is closed. Original reason: Delivery outcome unknown.", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "I verified delivery", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Close review item", exact: true }).click();
+    await dialog.getByRole("button", { name: "Close review item", exact: true }).click();
     await page.unroute("**/api/reviews");
     await page.unroute(`**/api/reviews/${review.id}`);
   }
@@ -1630,9 +1641,10 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
     await open(page, "deliveries");
     await page.getByRole("button", { name: "Operator review", exact: true }).click();
     await page.getByRole("row").filter({ hasText: item.reason }).getByRole("button", { name: "Review", exact: true }).click();
-    const trigger = page.getByRole("button", { name: item.action, exact: true });
+    const reviewDialog = page.getByRole("dialog", { name: item.reason, exact: true });
+    const trigger = reviewDialog.getByRole("button", { name: item.action, exact: true });
     await trigger.click();
-    const confirmation = page.getByRole("alertdialog", { name: item.title, exact: true });
+    const confirmation = reviewDialog.getByRole("alertdialog", { name: item.title, exact: true });
     await expect(confirmation).toBeVisible();
     await expect(confirmation.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     expect(requests).toHaveLength(0);
@@ -1654,7 +1666,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
     expect(requests[1].key).toBe(requests[0].key);
     expect(requests[0].key).toMatch(/^[0-9a-f-]{36}$/u);
     await expect(confirmation).toBeHidden();
-    await expect(page.getByRole("button", { name: "Close review item", exact: true })).toBeHidden();
+    await expect(reviewDialog.getByRole("button", { name: "Close review item", exact: true })).toBeHidden();
     await page.unroute("**/api/reviews/*/resolve");
   }
 });
@@ -1795,15 +1807,16 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
 
   await page.goto("/app?view=deliveries&delivery=16000000-0000-4000-8000-000000000003");
   await waitForTenantView(page, "deliveries");
-  await expect(page.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
-  await page.getByRole("button", { name: "Close delivery details" }).click();
+  const deliveryDialog = page.getByRole("dialog", { name: "Delivery timeline" });
+  await expect(deliveryDialog.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
+  await deliveryDialog.getByRole("button", { name: "Close delivery details" }).click();
   await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$)/u);
   await expect(page).not.toHaveURL(/[?&]delivery=/u);
 
   await open(page);
   await page.getByRole("button", { name: /Needs attention/u }).click();
   await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$).*delivery=16000000-0000-4000-8000-000000000002/u);
-  await expect(page.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
+  await expect(deliveryDialog.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
   await expectAxeClean(page);
 });
 
@@ -1863,17 +1876,19 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await open(page, "team");
   await expect(page.getByRole("region", { name: "Team access summary" })).toContainText("Tenant owner");
   await page.getByRole("button", { name: /Invite member/u }).click();
-  await page.getByLabel("Email address").fill(`e2e.operator+retry-${testInfo.retry}@example.test`);
-  await page.getByLabel("Display name").fill("E2E Operator");
-  await page.getByRole("button", { name: "Send invitation" }).click();
+  const inviteDialog = page.getByRole("dialog", { name: "Invite a team member" });
+  await inviteDialog.getByLabel("Email address").fill(`e2e.operator+retry-${testInfo.retry}@example.test`);
+  await inviteDialog.getByLabel("Display name").fill("E2E Operator");
+  await inviteDialog.getByRole("button", { name: "Send invitation" }).click();
   const invitationFeedback = page.locator(".team-feedback[role=\"status\"]");
   await expect(invitationFeedback).toBeVisible();
   await expect(invitationFeedback).toContainText("Invitation scheduled.");
 
   await open(page, "support");
   await page.getByRole("button", { name: "Review" }).first().click();
-  await expect(page.getByRole("button", { name: "Approve metadata access…" })).toBeVisible();
-  await page.getByRole("button", { name: "Close support access" }).click();
+  const supportDialog = page.getByRole("dialog");
+  await expect(supportDialog.getByRole("button", { name: "Approve metadata access…" })).toBeVisible();
+  await supportDialog.getByRole("button", { name: "Close support access" }).click();
 
   await open(page, "settings");
   await page.getByRole("tab", { name: "Privacy & retention" }).click();
@@ -1892,7 +1907,8 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
 
   await open(page, "audit");
   await page.getByRole("button", { name: "Export CSV…" }).click();
-  await expect(page.getByRole("heading", { name: "Download a redacted CSV" })).toBeVisible();
+  const auditExportDialog = page.getByRole("dialog", { name: "Download a redacted CSV" });
+  await expect(auditExportDialog.getByRole("heading", { name: "Download a redacted CSV" })).toBeVisible();
   await page.keyboard.press("Escape");
 });
 
@@ -1906,8 +1922,9 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expect(page.getByRole("button", { name: /Invite member/u })).toBeVisible();
   await open(page, "support");
   await page.getByRole("button", { name: "Review" }).first().click();
-  await expect(page.getByText("Read-only access")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Approve metadata access/u })).toHaveCount(0);
+  const supportDialog = page.getByRole("dialog");
+  await expect(supportDialog.getByText("Read-only access")).toBeVisible();
+  await expect(supportDialog.getByRole("button", { name: /Approve metadata access/u })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await open(page, "settings");
   await expect(page.getByText("Read-only policy view")).toBeVisible();
@@ -1919,8 +1936,9 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await open(page, "cases");
   const detach = page.getByRole("button", { name: /Prepare the next case for/ }).first();
   await detach.click();
-  await expect(page.getByRole("alertdialog", { name: "Prepare the next case?" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Cancel" })).toBeFocused();
+  const detachDialog = page.getByRole("alertdialog", { name: "Prepare the next case?" });
+  await expect(detachDialog).toBeVisible();
+  await expect(detachDialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await expectAxeClean(page);
   await page.keyboard.press("Escape");
   await expect(detach).toBeFocused();

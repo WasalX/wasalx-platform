@@ -103,8 +103,9 @@ test('approved managed terms record intent without a funding or send-ready claim
   await expect(rates).toBeDisabled();await section.getByRole('button',{name:t('common.actions.retry'),exact:true}).click();
   await expect(section.getByRole('table')).toContainText('0.005123 KWD');
   const pendingPosts=posts.length;
-  await page.locator(`#meta-access-token-${id}`).fill('synthetic-policy-rotation-token');
-  await page.getByRole('button',{name:t('tenant.connection.metaCredential.replace'),exact:true}).click();
+  const activeDetails=page.getByRole('dialog',{name:t('tenant.connection.detailsLabel'),exact:true});
+  await activeDetails.locator(`#meta-access-token-${id}`).fill('synthetic-policy-rotation-token');
+  await activeDetails.getByRole('button',{name:t('tenant.connection.metaCredential.replace'),exact:true}).click();
   await expect.poll(()=>credentialRefreshes).toBe(1);await expect(consent).toBeChecked();await expect(rates).toBeDisabled();
   await expect(section.getByRole('table')).toContainText('0.005123 KWD');expect(posts).toHaveLength(pendingPosts);
   // Exercise the actual locale control, which reloads this document. Storage is
