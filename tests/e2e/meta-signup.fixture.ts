@@ -51,6 +51,7 @@ export async function metaSignupJourney(
   let capabilityError: string | null = null;
   let mutationError: string | null = null;
   const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const statusReads: string[] = [];
   let current: MetaSignupAttemptView | null = null;
   let attemptSequence = 0;
   const initial = (): MetaSignupAttemptView => ({ purpose: "NEW_NUMBER", attemptId: `44000000-0000-4000-8000-${String(++attemptSequence).padStart(12, "0")}`, revision: 1,
@@ -66,6 +67,7 @@ export async function metaSignupJourney(
     };
     const path = new URL(route.request().url()).pathname.split("/signup/")[1];
     if (route.request().method() === "GET") {
+      if (path.startsWith("attempts/")) statusReads.push(path);
       if (path === "capabilities" && capabilityError) return deny(403, capabilityError);
       return route.fulfill({ json: path === "capabilities" ? { enabled: true, payerModes: ["CUSTOMER"], sdk }
         : path === "attempts" ? { attempt: current } : current });
@@ -207,6 +209,14 @@ export async function metaSignupJourney(
   dialog = await open();
   await expect(dialog!.getByText(t("tenant.metaSignup.status.COMPLETED"), { exact: true })).toBeVisible();
   expect(calls.filter(call => call.path === "attempts")).toHaveLength(1);
+
+  // Tablet covers the primary callback and recovery without repeating the edge-case matrix.
+  if (testInfo.project.name === "tablet-820") {
+    const attempt = "attempts/44000000-0000-4000-8000-000000000001";
+    expect(statusReads).toContain(attempt);
+    expect(calls.map(call => call.path)).toEqual(["attempts", `${attempt}/exchange`, `${attempt}/select`]);
+    return;
+  }
 
   // A bound STAGED operation resumes the same number; it cannot rediscover assets.
   for (const pinRequired of [false, true]) {
