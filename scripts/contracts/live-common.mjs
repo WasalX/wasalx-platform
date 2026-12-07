@@ -7,7 +7,8 @@ export const MAX_LIVE_JSON_BYTES = 1_048_576;
 
 export function required(env, name) {
   const value = env[name];
-  if (typeof value !== "string" || !value.trim()) throw new Error(`${name} is required`);
+  if (typeof value !== "string" || !value.trim())
+    throw new Error(`${name} is required`);
   return value.trim();
 }
 
@@ -28,7 +29,9 @@ export function liveBaseUrl(raw, label, allowInsecure = false) {
     url.hash ||
     (url.protocol !== "https:" && !(local || allowInsecure))
   ) {
-    throw new Error(`${label} must be an HTTPS origin without embedded credentials`);
+    throw new Error(
+      `${label} must be an HTTPS origin without embedded credentials`,
+    );
   }
   return url;
 }
@@ -47,7 +50,9 @@ export async function boundedJsonRequest(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
-    throw new Error(`${label ?? "Provider"} request failed before a response was received`);
+    throw new Error(
+      `${label ?? "Provider"} request failed before a response was received`,
+    );
   }
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maximumBytes) {
@@ -57,13 +62,18 @@ export async function boundedJsonRequest(
   const bytes = await boundedBytes(response, maximumBytes, label ?? "Provider");
   let value;
   try {
-    value = bytes.byteLength === 0 ? null : JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    value =
+      bytes.byteLength === 0
+        ? null
+        : JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
     throw new Error(`${label ?? "Provider"} returned invalid JSON`);
   }
   if (!response.ok) {
     // Provider bodies can contain phone numbers, message bodies, invite links, or tokens.
-    throw new Error(`${label ?? "Provider"} request was rejected with HTTP ${response.status}`);
+    throw new Error(
+      `${label ?? "Provider"} request was rejected with HTTP ${response.status}`,
+    );
   }
   return value;
 }
@@ -97,11 +107,15 @@ async function boundedBytes(response, maximumBytes, label) {
 }
 
 export function opaqueDigest(value) {
-  if (typeof value !== "string" || !value) throw new Error("Cannot digest an empty identifier");
+  if (typeof value !== "string" || !value)
+    throw new Error("Cannot digest an empty identifier");
   return createHash("sha256").update(value).digest("hex");
 }
 
-export async function readBoundedJsonFile(path, maximumBytes = MAX_LIVE_JSON_BYTES) {
+export async function readBoundedJsonFile(
+  path,
+  maximumBytes = MAX_LIVE_JSON_BYTES,
+) {
   const stats = await lstat(path);
   if (!stats.isFile() || stats.isSymbolicLink() || stats.size > maximumBytes) {
     throw new Error("Evidence input must be a bounded regular file");
@@ -115,7 +129,10 @@ export async function readBoundedJsonFile(path, maximumBytes = MAX_LIVE_JSON_BYT
 }
 
 export function isMain(importMetaUrl) {
-  return Boolean(process.argv[1]) && fileURLToPath(importMetaUrl) === resolve(process.argv[1]);
+  return (
+    Boolean(process.argv[1]) &&
+    fileURLToPath(importMetaUrl) === resolve(process.argv[1])
+  );
 }
 
 export function writeEvidence(value) {

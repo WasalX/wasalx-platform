@@ -415,7 +415,9 @@ function configureDevSmtp(services, repository) {
       SMTP_PASSWORD: requiredEnvironment(
         "WASALX_FULL_INVITATION_EMAIL_PROVIDER_API_KEY",
       ),
-      SMTP_RECIPIENTS: requiredEnvironment("WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST"),
+      SMTP_RECIPIENTS: requiredEnvironment(
+        "WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST",
+      ),
       SMTP_CERT_PEM: requiredEnvironment("WASALX_DEV_SMTP_CERT_PEM"),
       SMTP_KEY_PEM: requiredEnvironment("WASALX_DEV_SMTP_KEY_PEM"),
     },
@@ -452,7 +454,9 @@ function configureDevSmtp(services, repository) {
   });
   mailer.networks[smtpNetwork] = null;
   mailer.depends_on["alpha-smtp"] = { condition: "service_healthy" };
-  mailer.depends_on[smtpTrust] = { condition: "service_completed_successfully" };
+  mailer.depends_on[smtpTrust] = {
+    condition: "service_completed_successfully",
+  };
   mailer.volumes = [
     ...(mailer.volumes ?? []),
     { ...trustMount, read_only: true },

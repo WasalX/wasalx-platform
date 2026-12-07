@@ -118,7 +118,9 @@ export async function assertWorkspacePicker(
             releaseRestart.resolve();
             if (outcome === "revoked") {
               await expect(
-                page.locator("#session-expired-title").filter({ visible: true }),
+                page
+                  .locator("#session-expired-title")
+                  .filter({ visible: true }),
               ).toBeVisible();
               await expect(ready).toHaveCount(0);
             } else {

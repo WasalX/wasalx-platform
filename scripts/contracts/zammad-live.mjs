@@ -9,36 +9,57 @@ import {
   writeEvidence,
 } from "./live-common.mjs";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const SUCCESS_STATES = new Set(["SENT", "DELIVERED", "READ"]);
-const FAILURE_STATES = new Set(["FAILED_RETRYABLE", "FAILED_TERMINAL", "OUTCOME_UNKNOWN"]);
+const FAILURE_STATES = new Set([
+  "FAILED_RETRYABLE",
+  "FAILED_TERMINAL",
+  "OUTCOME_UNKNOWN",
+]);
 
-export async function runZammadContract({ env = process.env, fetchImpl = fetch } = {}) {
+export async function runZammadContract({
+  env = process.env,
+  fetchImpl = fetch,
+} = {}) {
   const baseUrl = liveBaseUrl(
     required(env, "ZAMMAD_BASE_URL"),
     "ZAMMAD_BASE_URL",
     explicitBoolean(env, "ZAMMAD_LIVE_ALLOW_INSECURE"),
   );
   const token = required(env, "ZAMMAD_API_TOKEN");
-  assert.ok(token.length >= 16 && token.length <= 4_096, "ZAMMAD_API_TOKEN has an invalid length");
-  const request = (path, init = {}) => boundedJsonRequest(fetchImpl, new URL(path, baseUrl), {
-    ...init,
-    headers: {
-      authorization: `Token token=${token}`,
-      accept: "application/json",
-      ...(init.body === undefined ? {} : { "content-type": "application/json" }),
-      ...init.headers,
-    },
-  }, { label: "Zammad", timeoutMs: 20_000 });
+  assert.ok(
+    token.length >= 16 && token.length <= 4_096,
+    "ZAMMAD_API_TOKEN has an invalid length",
+  );
+  const request = (path, init = {}) =>
+    boundedJsonRequest(
+      fetchImpl,
+      new URL(path, baseUrl),
+      {
+        ...init,
+        headers: {
+          authorization: `Token token=${token}`,
+          accept: "application/json",
+          ...(init.body === undefined
+            ? {}
+            : { "content-type": "application/json" }),
+          ...init.headers,
+        },
+      },
+      { label: "Zammad", timeoutMs: 20_000 },
+    );
 
   await request("/api/v1/online-notification-count");
 
   let fixtureTicketDigest = null;
   if (explicitBoolean(env, "ZAMMAD_CONTRACT_ALLOW_WRITE")) {
-    const ticket = record(await request("/api/v1/tickets", {
-      method: "POST",
-      body: JSON.stringify(providerFixture(env)),
-    }));
+    const ticket = record(
+      await request("/api/v1/tickets", {
+        method: "POST",
+        body: JSON.stringify(providerFixture(env)),
+      }),
+    );
     const ticketId = positiveIdentifier(ticket.id, "Zammad fixture ticket ID");
     await request("/api/v1/ticket_articles", {
       method: "POST",
@@ -58,13 +79,22 @@ export async function runZammadContract({ env = process.env, fetchImpl = fetch }
   let outboundTicketDigest = null;
   let outboundRoundtrip = "not-requested";
   if (explicitBoolean(env, "ZAMMAD_CONTRACT_ALLOW_OUTBOUND")) {
-    const ticket = record(await request("/api/v1/tickets", {
-      method: "POST",
-      body: JSON.stringify(outboundFixture(env)),
-    }));
+    const ticket = record(
+      await request("/api/v1/tickets", {
+        method: "POST",
+        body: JSON.stringify(outboundFixture(env)),
+      }),
+    );
     const ticketId = positiveIdentifier(ticket.id, "Zammad outbound ticket ID");
-    const terminalState = await waitForDelivery(request, ticketId, timeoutSeconds(env));
-    assert.ok(SUCCESS_STATES.has(terminalState), "Zammad package delivery did not reach a successful provider state");
+    const terminalState = await waitForDelivery(
+      request,
+      ticketId,
+      timeoutSeconds(env),
+    );
+    assert.ok(
+      SUCCESS_STATES.has(terminalState),
+      "Zammad package delivery did not reach a successful provider state",
+    );
     outboundRoundtrip = "passed";
     outboundTicketDigest = opaqueDigest(String(ticketId));
   }
@@ -105,9 +135,16 @@ function providerFixture(env) {
 
 function outboundFixture(env) {
   const connectionId = required(env, "ZAMMAD_CONTRACT_CONNECTION_ID");
-  assert.match(connectionId, UUID, "ZAMMAD_CONTRACT_CONNECTION_ID must be a UUID");
+  assert.match(
+    connectionId,
+    UUID,
+    "ZAMMAD_CONTRACT_CONNECTION_ID must be a UUID",
+  );
   const providerGroupId = required(env, "ZAMMAD_CONTRACT_PROVIDER_GROUP_ID");
-  assert.ok(providerGroupId.length <= 255 && !hasControlCharacters(providerGroupId), "ZAMMAD_CONTRACT_PROVIDER_GROUP_ID is invalid");
+  assert.ok(
+    providerGroupId.length <= 255 && !hasControlCharacters(providerGroupId),
+    "ZAMMAD_CONTRACT_PROVIDER_GROUP_ID is invalid",
+  );
   const reference = `CONTRACT${Date.now()}`;
   return {
     title: `WasalX outbound contract ${reference}`,
@@ -132,24 +169,35 @@ function outboundFixture(env) {
 async function waitForDelivery(request, ticketId, timeout) {
   const deadline = Date.now() + timeout * 1_000;
   while (Date.now() < deadline) {
-    const ticket = record(await request(`/api/v1/tickets/${encodeURIComponent(ticketId)}`));
-    const state = typeof ticket.wasalx_delivery_status === "string"
-      ? ticket.wasalx_delivery_status.toUpperCase()
-      : "";
+    const ticket = record(
+      await request(`/api/v1/tickets/${encodeURIComponent(ticketId)}`),
+    );
+    const state =
+      typeof ticket.wasalx_delivery_status === "string"
+        ? ticket.wasalx_delivery_status.toUpperCase()
+        : "";
     if (SUCCESS_STATES.has(state)) return state;
     if (FAILURE_STATES.has(state)) {
       throw new Error(`Zammad package delivery reached ${state}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
-  throw new Error(`Zammad package delivery did not reach a terminal state within ${timeout} seconds`);
+  throw new Error(
+    `Zammad package delivery did not reach a terminal state within ${timeout} seconds`,
+  );
 }
 
 function timeoutSeconds(env) {
   const value = env.ZAMMAD_CONTRACT_TIMEOUT_SECONDS ?? "180";
-  if (!/^\d{2,3}$/u.test(value)) throw new Error("ZAMMAD_CONTRACT_TIMEOUT_SECONDS must be an integer from 30 to 600");
+  if (!/^\d{2,3}$/u.test(value))
+    throw new Error(
+      "ZAMMAD_CONTRACT_TIMEOUT_SECONDS must be an integer from 30 to 600",
+    );
   const parsed = Number(value);
-  if (parsed < 30 || parsed > 600) throw new Error("ZAMMAD_CONTRACT_TIMEOUT_SECONDS must be an integer from 30 to 600");
+  if (parsed < 30 || parsed > 600)
+    throw new Error(
+      "ZAMMAD_CONTRACT_TIMEOUT_SECONDS must be an integer from 30 to 600",
+    );
   return parsed;
 }
 
@@ -167,7 +215,9 @@ function hasControlCharacters(value) {
 }
 
 function record(value) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value
+    : {};
 }
 
 if (isMain(import.meta.url)) {
