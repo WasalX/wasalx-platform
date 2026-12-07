@@ -485,7 +485,7 @@ test("portal BFF and premium case UI expose complete loading, error, empty, and 
   assert.match(component,/return_to=%2Fapp%3Fview%3Dcases/u);
   assert.doesNotMatch(component,/reauthenticate\|authentication\|sign in again|إعادة المصادقة\|المصادقة/u);
   for(const keyboardContract of ["aria-modal=\"true\"","showModal","closedby","restoreFocus"] )assert.match(modal,new RegExp(keyboardContract.replace(/[?.]/g,"\\$&")));
-  for(const fixtureContract of ["caseDetachOperations","idempotencyKey","duplicate:true","predecessor_correlation_id","replaced_by_correlation_id"])assert.match(fixture,new RegExp(fixtureContract));
+  for(const fixtureContract of ["caseDetachOperations","idempotencyKey","duplicate\\s*:\\s*true","predecessor_correlation_id","replaced_by_correlation_id"])assert.match(fixture,new RegExp(fixtureContract));
   assert.match(style,/var\(--border\)/);assert.doesNotMatch(style,/#(?:[0-9a-f]{3}){1,2}\b/i);
 });
 
