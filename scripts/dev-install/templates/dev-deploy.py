@@ -25,6 +25,10 @@ DEV_COMPOSE = "dev-compose.json"
 DEV_COMPOSE_PROVENANCE = "dev-compose-attestation"
 DEV_COMPOSE_BUNDLE = "dev-compose.sigstore.json"
 RUNS = "/actions/workflows/ci.yml/runs?status=success&event=push&branch=main&per_page=5"
+TIER3_EVENTS = {"schedule", "workflow_dispatch"}
+TIER3_GATES = ["ci-gate", "code-scanning-gate"]
+JOB_PAGE_SIZE = 100
+MAX_JOB_PAGES = 10
 LIMIT = 1024 * 1024
 NATIVE_TIMEOUT = 18 * 3600
 PRE_CUTOVER_ATTEMPTS = 3
@@ -64,22 +68,70 @@ def command(args, work, timeout, *, env=None):
     )
 
 
-def latest(api):
-    runs = [
-        run
-        for run in api.json(RUNS)["workflow_runs"]
-        if run["status"] == "completed"
+def green_main_ci(run):
+    return (
+        run["status"] == "completed"
         and run["conclusion"] == "success"
-        and run["event"] == "push"
         and run["head_branch"] == "main"
         and run["path"] == ".github/workflows/ci.yml"
         and run["head_repository"]["full_name"] == REPO
+    )
+
+
+def qualified_tier3_run(api, commit):
+    filters = f"status=success&branch=main&head_sha={commit}&per_page=10"
+    runs = api.json(f"/actions/workflows/ci.yml/runs?{filters}")["workflow_runs"]
+    for run in runs:
+        if (
+            run["head_sha"] != commit
+            or run["event"] not in TIER3_EVENTS
+            or not green_main_ci(run)
+        ):
+            continue
+        run_id, attempt = run["id"], run["run_attempt"]
+        PULL["require"](PULL["positive_int"](run_id) and PULL["positive_int"](attempt))
+        path = (
+            f"/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page={JOB_PAGE_SIZE}"
+        )
+        response = api.json(path)
+        total, jobs = response["total_count"], response["jobs"]
+        PULL["require"](
+            type(total) is int
+            and 0 <= total <= MAX_JOB_PAGES * JOB_PAGE_SIZE
+            and isinstance(jobs, list)
+        )
+        for offset in range(JOB_PAGE_SIZE, total, JOB_PAGE_SIZE):
+            page = api.json(f"{path}&page={1 + offset // JOB_PAGE_SIZE}")
+            PULL["require"](
+                page["total_count"] == total and isinstance(page["jobs"], list)
+            )
+            jobs = jobs + page["jobs"]
+        PULL["require"](len(jobs) == total)
+        gates = [job for job in jobs if job["name"] in TIER3_GATES]
+        if sorted(job["name"] for job in gates) == TIER3_GATES and all(
+            job["head_sha"] == commit
+            and job["status"] == "completed"
+            and job["conclusion"] == "success"
+            for job in gates
+        ):
+            return run
+    return None
+
+
+def latest(api, baseline=None):
+    runs = [
+        run
+        for run in api.json(RUNS)["workflow_runs"]
+        if run["event"] == "push" and green_main_ci(run)
     ]
-    if not runs:
-        return None
     PULL["require"](all(PULL["positive_int"](run["run_number"]) for run in runs))
-    run = max(runs, key=lambda item: item["run_number"])
-    return PULL["object_sha"](run["head_sha"]), run
+    for run in sorted(runs, key=lambda item: item["run_number"], reverse=True):
+        commit = PULL["object_sha"](run["head_sha"])
+        if commit == baseline or qualified_tier3_run(api, commit) is None:
+            continue
+        if baseline is None or forward(api, baseline, commit):
+            return commit, run
+    return None
 
 
 def forward(api, previous, commit):
@@ -397,21 +449,23 @@ class Deployment:
             else:
                 self.recover(candidate)
             return
-        selected = latest(self.api)
+        current = self.baseline
+        if self.good.exists():
+            current = PULL["object_sha"](json.loads(self.good.read_bytes())["commit"])
+        selected = latest(self.api, None if prepare_only else current)
         if selected is None:
             return
         commit, run = selected
         run_id, attempt = run["id"], run["run_attempt"]
         PULL["require"](PULL["positive_int"](run_id) and PULL["positive_int"](attempt))
-        current = self.baseline
-        if self.good.exists():
-            current = json.loads(self.good.read_bytes())["commit"]
         identifier = f"{commit}-{run_id}-{attempt}"
         receipt = self.records / f"{identifier}.json"
         if prepare_only:
             if commit != self.baseline:
-                raise ValueError("approved baseline is not the latest publication")
-        elif receipt.exists() or not forward(self.api, current, commit):
+                raise ValueError(
+                    "approved baseline is not the latest qualified publication"
+                )
+        elif receipt.exists():
             return
         candidate = {
             "version": 1,

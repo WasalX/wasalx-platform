@@ -82,6 +82,111 @@ require_main_ancestor() {
   [[ "$status" == ahead || "$status" == identical ]] || { echo '::error::Commit is outside main'; return 1; }
 }
 
+require_clean_code_scanning() (
+  local endpoint="repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=open&per_page=100"
+  local diagnostics response blockers count attempt status
+  local http_error='^gh: (.* \()?HTTP'
+  local network_error='deadline exceeded|timed out|connection (reset|refused|aborted|closed)|no such host|network (error|is unreachable)|temporary failure|: EOF$|unexpected EOF|broken pipe|server misbehaving|GOAWAY|TLS handshake'
+  diagnostics=$(mktemp) || return
+  trap 'rm -f -- "$diagnostics"' EXIT
+
+  for attempt in 1 2 3; do
+    status=0
+    response=$(timeout --kill-after=1s 20s gh api --paginate --slurp "$endpoint" 2>"$diagnostics") || status=$?
+    if ((status == 0 || attempt == 3)); then break; fi
+    if grep -Eq "$http_error 4[0-9]{2}\)?$" "$diagnostics"; then break; fi
+    if ((status != 124 && status != 137)) &&
+      ! grep -Eiq "$http_error 5[0-9]{2}\)?$|$network_error" "$diagnostics"; then
+      break
+    fi
+    sleep "$attempt" || return
+  done
+  if ((status != 0)); then
+    echo '::error::Could not read open code-scanning alerts' >&2
+    return 1
+  fi
+
+  blockers=$(jq -ces '
+    def valid_alert:
+      (.number | type == "number" and . > 0 and . == floor)
+      and (.rule.id | type == "string" and length > 0)
+      and (.rule.security_severity_level | . == null or type == "string")
+      and (.rule.severity | . == null or type == "string");
+    if length != 1 or (.[0] | type != "array" or length == 0 or any(.[]; type != "array"))
+      then error("Invalid alert pages") else .[0] | add end
+    | if all(.[]; valid_alert) then . else error("Invalid alert metadata") end
+    | map({number, rule: .rule.id, severity: [
+          (.rule.security_severity_level // "" | ascii_downcase | select(IN("high", "critical"))),
+          (.rule.severity // "" | ascii_downcase | select(. == "error"))
+        ]} | select(.severity | length > 0))
+  ' <<<"$response" 2>/dev/null) || {
+    echo '::error::Invalid code-scanning alert response' >&2
+    return 1
+  }
+  count=$(jq -er 'length' <<<"$blockers") || return
+  printf '%s open blocking code-scanning alerts.\n' "$count"
+  if ((count > 0)); then
+    jq -c '.[]' <<<"$blockers"
+    return 1
+  fi
+)
+
+tier3_records() {
+  local endpoint=$1 field=$2 pages
+  pages=$(timeout --kill-after=1s 20s gh api --paginate --slurp "$endpoint" 2>/dev/null) || {
+    echo '::error::Could not read Tier 3 workflow evidence' >&2
+    return 1
+  }
+  jq -ces --arg field "$field" '
+    if length != 1 or (.[0] | type != "array" or length == 0 or length > 10
+        or any(.[]; (.[$field] | type != "array" or length > 100)))
+      then error("Invalid evidence pages") else .[0] end
+    | [.[] | .[$field][]] as $rows
+    | if all(.[]; .total_count == ($rows | length)) and all($rows[]; type == "object")
+      then $rows else error("Incomplete evidence pages") end
+  ' <<<"$pages" 2>/dev/null || {
+    echo '::error::Invalid or incomplete Tier 3 workflow evidence' >&2
+    return 1
+  }
+}
+
+require_tier3_lkgr() {
+  local commit=$1 event records candidates run attempt jobs passed
+  local endpoint="repos/$GITHUB_REPOSITORY/actions"
+  require_main_ancestor "$commit" || return
+  for event in schedule workflow_dispatch; do
+    records=$(tier3_records "$endpoint/workflows/ci.yml/runs?branch=main&head_sha=$commit&event=$event&status=success&per_page=100" workflow_runs) || return
+    candidates=$(jq -er --arg commit "$commit" --arg repo "$GITHUB_REPOSITORY" --arg event "$event" '
+      def positive_integer: type == "number" and . > 0 and . == floor;
+      map(select(.head_sha == $commit and .head_branch == "main" and .head_repository.full_name == $repo
+        and .path == ".github/workflows/ci.yml" and .event == $event
+        and .status == "completed" and .conclusion == "success"))
+      | if all(.[]; (.id | positive_integer) and (.run_attempt | positive_integer))
+        then . else error("Invalid CI run or attempt ID") end
+      | sort_by(.id) | reverse | .[:10]
+      | map([.id, .run_attempt] | @tsv) | join("\n")
+    ' <<<"$records") || return
+    [[ -n "$candidates" ]] || continue
+    while IFS=$'\t' read -r run attempt; do
+      [[ "$run" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || return 1
+      jobs=$(tier3_records "$endpoint/runs/$run/attempts/$attempt/jobs?per_page=100" jobs) || return
+      passed=$(jq -er --arg commit "$commit" '
+        map(select(.name | IN("ci-gate", "code-scanning-gate")))
+        | ((map(.name) | sort) == ["ci-gate", "code-scanning-gate"]
+          and all(.[]; .head_sha == $commit and .status == "completed" and .conclusion == "success"))
+        | tostring
+      ' <<<"$jobs") || return
+      if [[ "$passed" == true ]]; then
+        printf 'Tier 3 CI passed for %s in run %s (attempt %s).\n' "$commit" "$run" "$attempt"
+        require_clean_code_scanning
+        return "$?"
+      fi
+    done <<<"$candidates"
+  done
+  echo "::error::No successful exact-SHA Tier 3 CI run for $commit" >&2
+  return 1
+}
+
 green_main_run() {
   local commit=$1
   gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \

@@ -38,7 +38,7 @@ const fullSuiteJobs = [
   "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
   "images", "installer-portal", "zammad-compatibility",
 ];
-const qualificationJobs = ["clamav-runtime", "codeql"];
+const qualificationJobs = ["clamav-runtime", "codeql", "code-scanning-gate"];
 const gateJobs = [...requiredPrJobs, ...selectedPrJobs, ...fullSuiteJobs, ...qualificationJobs, "publish"];
 const applicationCapturePart = "${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}";
 const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
@@ -612,7 +612,10 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     "clamav-runtime": ["clamav-runtime.yml", "clamav-runtime", 3],
     codeql: ["codeql.yml", "analyze", Math.ceil(timing.codeql.p95_minutes * 1.25)],
   };
-  const requiredTimings = Object.keys(jobs).filter(id => !Object.hasOwn(scheduledCalls, id));
+  // The alert gate uses a fixed request budget until hosted measurements exist.
+  const fixedBudgets = { "code-scanning-gate": 2 };
+  const requiredTimings = Object.keys(jobs).filter(id =>
+    !Object.hasOwn(scheduledCalls, id) && !Object.hasOwn(fixedBudgets, id));
   const retiredTimings = new Set(["pr-images", "pr-image-results"]);
   assert.deepEqual(Object.keys(timing.jobs).filter(id => !retiredTimings.has(id)).sort(), requiredTimings.sort());
   // The recorded sample covers the published image legs. The CI-only sidecar uses their shared default cap.
@@ -791,6 +794,10 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const observedZammadSeconds = zammadUpgradeJobs.map(({ seconds }) => seconds);
   const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
   for (const [id, job] of Object.entries(jobs)) {
+    if (Object.hasOwn(fixedBudgets, id)) {
+      assert.equal(job["timeout-minutes"], fixedBudgets[id], id);
+      continue;
+    }
     if (Object.hasOwn(scheduledCalls, id)) {
       const [file, calledJob, timeout] = scheduledCalls[id];
       assert.equal(job.uses, "./" + workflowDir + "/" + file, id);
@@ -3212,7 +3219,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
     "changes", "workflow-lint", "storybook", "checks", "images", "installer-portal", "integration",
     "portal-browser-build", "portal-integration", "application-e2e", "platform-operator-e2e",
     "keycloak-identity", "integration-coverage", "infra-validate", "dev-install-dryrun",
-    "zammad-compatibility", "clamav-runtime", "codeql",
+    "zammad-compatibility", ...qualificationJobs,
   ];
   const inapplicable = [
     "privacy", "dependency-review", "publish",
@@ -3250,6 +3257,28 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
     }
     assert.notEqual(run(event, results, "false").status, 0);
   }
+});
+
+test("code-scanning admission runs only after Tier 3 CodeQL and before RC promotion", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const job = jobs["code-scanning-gate"];
+  assert(job, "Missing Tier 3 code-scanning-gate");
+  assert.equal(job.if, jobs.codeql.if);
+  assert.deepEqual(job.needs, ["codeql"]);
+  assert.equal(job["runs-on"], "ubuntu-slim");
+  assert.equal(job["timeout-minutes"], 2);
+  assert.deepEqual(job.permissions, { contents: "read", "security-events": "read" });
+  const [checkout, scan] = job.steps;
+  assert.deepEqual(checkout.with, { "persist-credentials": false });
+  assert.equal(scan.env.GH_TOKEN, "${{ github.token }}");
+  assert.equal(scan.run.trim(), "source scripts/release/image-manifest.sh\nrequire_clean_code_scanning");
+
+  const { jobs: release } = parse(await read(".github/workflows/release.yml"));
+  assert.equal(release.stg.permissions["security-events"], "read");
+  assert.equal(release.prod.permissions["security-events"], undefined);
+  const promote = await read("scripts/release/promote-tag.sh");
+  assert.match(promote, /if \[\[ "\$GITHUB_REF_NAME" == v\*-rc\.\* \]\]; then\n  require_tier3_lkgr "\$commit"\nfi/u);
+  assert(promote.indexOf("require_tier3_lkgr") < promote.indexOf("download_main_image_manifest"));
 });
 
 test("browser jobs share the pinned Chromium archive installer and only main seeds the caches", async () => {
@@ -3467,12 +3496,20 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     for (const publication of ["success", "failure", "cancelled", "skipped", ""]) {
       const result = runWorkflowScript(gate.steps[0].run, {
         EVENT: "push", PUBLICATION_EXPECTED: expected, PUBLICATION: publication,
-        REQUIRED_JOBS: "{}",
+        REQUIRED_JOBS: JSON.stringify({ "code-scanning-gate": { result: "skipped" } }),
       });
       const passed = expected === "true" && publication === "success" ||
         expected === "false" && publication === "skipped";
       assert.equal(result.status, passed ? 0 : 1, `${expected}/${publication}: ${result.stderr}`);
     }
+  }
+  for (const result of ["success", "failure", "cancelled", ""]) {
+    const execution = runWorkflowScript(gate.steps[0].run, {
+      EVENT: "push", PUBLICATION_EXPECTED: "true", PUBLICATION: "success",
+      REQUIRED_JOBS: JSON.stringify({ "code-scanning-gate": { result } }),
+    });
+    assert.equal(execution.status, 1, execution.stderr);
+    assert.match(execution.stderr, /code-scanning-gate.*expected skipped/u);
   }
   const imageSeed = jobs["seed-zammad-cache"];
   assert.equal(imageSeed.if, mainMaintenance);
