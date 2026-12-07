@@ -84,7 +84,7 @@ export type QuickJumpCommand =
       label: string;
       description: string;
       keywords: readonly string[];
-      icon: "arrow";
+      icon: "group";
       current: false;
       isolatedLabel: true;
       action: { type: "switch_workspace"; tenantId: string };
