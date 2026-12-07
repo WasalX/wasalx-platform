@@ -70,7 +70,7 @@ class PublicPrivacyTest(unittest.TestCase):
         self.git("commit", "--allow-empty", "-m", message)
         return self.git("rev-parse", "HEAD")
 
-    def scan(self, event, payload, expected, head=None):
+    def scan(self, event, payload, expected, head=None, *, metadata_only=False):
         event_path = self.root / "event.json"
         event_path.write_text(json.dumps(payload), encoding="utf-8")
         run = subprocess.run(
@@ -83,6 +83,7 @@ class PublicPrivacyTest(unittest.TestCase):
                 "GITHUB_EVENT_NAME": event,
                 "GITHUB_EVENT_PATH": str(event_path),
                 "GITHUB_SHA": head or self.base,
+                "PR_METADATA_ONLY": str(metadata_only).lower(),
             },
         )
         self.assertEqual(
@@ -212,10 +213,20 @@ class PublicPrivacyTest(unittest.TestCase):
         payload = self.pr(body=f"https://operator@{HOST}:8443/path")
         payload["action"] = "edited"
         self.assertEqual(
-            self.scan("pull_request", payload, 1, "f" * 40),
+            self.scan("pull_request", payload, 1, "f" * 40, metadata_only=True),
             [
                 'privacy "pull_request.body":1 private-host',
             ],
+        )
+
+    def test_edited_pr_still_checks_commits_for_the_merge_gate(self):
+        (self.repo / "fixture.txt").write_text(f"https://{HOST}\n", encoding="utf-8")
+        head = self.commit("add a fixture file")
+        payload = self.pr()
+        payload["action"] = "edited"
+        self.assertEqual(
+            self.scan("pull_request", payload, 1, head),
+            ['privacy "fixture.txt":1 private-host'],
         )
 
     def test_merge_from_main_scans_resolution_without_rescanning_main(self):
