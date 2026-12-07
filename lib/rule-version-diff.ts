@@ -35,7 +35,9 @@ export function describeRuleChange(change: RuleRecord): RuleFieldDiff[] {
   const presentKeys = new Set([...Object.keys(before), ...Object.keys(after)]);
   const ordered = ORDERED_MATERIAL_FIELDS.filter((key) => presentKeys.has(key));
   const extras = [...presentKeys]
-    .filter((key) => !NON_MATERIAL_FIELDS.has(key) && !ordered.includes(key as never))
+    .filter(
+      (key) => !NON_MATERIAL_FIELDS.has(key) && !ordered.includes(key as never),
+    )
     .sort();
 
   return [...ordered, ...extras].flatMap((key) => {
@@ -46,19 +48,23 @@ export function describeRuleChange(change: RuleRecord): RuleFieldDiff[] {
     const fieldLabel = ruleFieldLabel(key);
     const beforeText = displayFieldValue(key, previous);
     const afterText = displayFieldValue(key, next);
-    return [{
-      key,
-      label: fieldLabel,
-      before: beforeText,
-      after: afterText,
-      summary: savedExampleSummary(previous, next) ?? `${fieldLabel} ${beforeText} → ${afterText}`,
-    }];
+    return [
+      {
+        key,
+        label: fieldLabel,
+        before: beforeText,
+        after: afterText,
+        summary:
+          savedExampleSummary(previous, next) ??
+          `${fieldLabel} ${beforeText} → ${afterText}`,
+      },
+    ];
   });
 }
 
 function asRecord(value: unknown): RuleRecord | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as RuleRecord
+    ? (value as RuleRecord)
     : null;
 }
 
@@ -68,7 +74,10 @@ function normalizeFieldValue(key: string, value: unknown): unknown {
     if (!options) return {};
     return Object.fromEntries(
       Object.entries(options)
-        .filter(([, option]) => option !== null && option !== undefined && option !== "")
+        .filter(
+          ([, option]) =>
+            option !== null && option !== undefined && option !== "",
+        )
         .sort(([left], [right]) => left.localeCompare(right)),
     );
   }
@@ -81,16 +90,22 @@ function savedExampleSummary(previous: unknown, next: unknown) {
   if (previous.length !== next.length) {
     return `Saved examples ${previous.length} → ${next.length}`;
   }
-  const names = (values: unknown[]) => values
-    .map((value) => asRecord(value)?.name)
-    .filter((value): value is string => typeof value === "string" && value.length > 0)
-    .sort();
+  const names = (values: unknown[]) =>
+    values
+      .map((value) => asRecord(value)?.name)
+      .filter(
+        (value): value is string =>
+          typeof value === "string" && value.length > 0,
+      )
+      .sort();
   const beforeNames = names(previous);
   const afterNames = names(next);
   if (canonical(beforeNames) !== canonical(afterNames)) {
     return `Saved examples ${beforeNames.join(", ") || "None"} → ${afterNames.join(", ") || "None"}`;
   }
-  const subject = afterNames.length ? afterNames.join(", ") : `${next.length} saved examples`;
+  const subject = afterNames.length
+    ? afterNames.join(", ")
+    : `${next.length} saved examples`;
   return `Saved example content updated: ${subject}`;
 }
 
@@ -104,7 +119,10 @@ function displayFieldValue(key: string, value: unknown): string {
     if (!options || Object.keys(options).length === 0) return "None";
     return Object.entries(options)
       .sort(([left], [right]) => left.localeCompare(right))
-      .map(([option, optionValue]) => `${humanize(option)}: ${displayScalar(optionValue)}`)
+      .map(
+        ([option, optionValue]) =>
+          `${humanize(option)}: ${displayScalar(optionValue)}`,
+      )
       .join(", ");
   }
   if (key === "savedExamples") {
@@ -118,7 +136,8 @@ function displayScalar(value: unknown): string {
   if (value === null || value === undefined) return "None";
   if (value === "") return "Empty";
   if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (typeof value === "string" || typeof value === "number")
+    return String(value);
   const serialized = canonical(value);
   return serialized.length > 160 ? `${serialized.slice(0, 157)}…` : serialized;
 }
@@ -143,7 +162,8 @@ function humanize(value: string) {
 }
 
 function canonical(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (value === null || typeof value !== "object")
+    return JSON.stringify(value) ?? "null";
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   const record = value as RuleRecord;
   return `{${Object.keys(record)

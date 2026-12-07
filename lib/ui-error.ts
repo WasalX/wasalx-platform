@@ -32,12 +32,17 @@ const errorMessageKeys = {
   UNKNOWN: "common.errors.generic",
 } as const satisfies Record<UiErrorCode, CommonMessageKey>;
 
-const knownCodes = new Set<UiErrorCode>(Object.keys(errorMessageKeys) as UiErrorCode[]);
+const knownCodes = new Set<UiErrorCode>(
+  Object.keys(errorMessageKeys) as UiErrorCode[],
+);
 
 export function normalizeUiErrorCode(error: unknown): UiErrorCode {
   if (typeof error === "object" && error !== null) {
     const value = error as { code?: unknown; status?: unknown; name?: unknown };
-    if (typeof value.code === "string" && knownCodes.has(value.code as UiErrorCode)) {
+    if (
+      typeof value.code === "string" &&
+      knownCodes.has(value.code as UiErrorCode)
+    ) {
       return value.code as UiErrorCode;
     }
     if (value.name === "AbortError") return "TIMEOUT";
@@ -47,7 +52,8 @@ export function normalizeUiErrorCode(error: unknown): UiErrorCode {
     if (value.status === 409) return "CONFLICT";
     if (value.status === 422 || value.status === 400) return "VALIDATION_ERROR";
     if (value.status === 429) return "RATE_LIMITED";
-    if (typeof value.status === "number" && value.status >= 500) return "SERVICE_UNAVAILABLE";
+    if (typeof value.status === "number" && value.status >= 500)
+      return "SERVICE_UNAVAILABLE";
     if (error instanceof TypeError) return "NETWORK_ERROR";
   }
   return "UNKNOWN";
