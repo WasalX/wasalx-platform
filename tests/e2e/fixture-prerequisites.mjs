@@ -33,7 +33,7 @@ export async function requireSignedOperatorFixture({
   if (tenantName) requireFixtureInput("WASALX_E2E_PLATFORM_TENANT_NAME");
   if (tenantId) {
     const id = requireFixtureInput("WASALX_E2E_PLATFORM_TENANT_ID");
-    if (!/^[0-9a-f-]{36}$/u.test(id)) {
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id)) {
       throw new Error(
         "Invalid E2E prerequisite: WASALX_E2E_PLATFORM_TENANT_ID must be a seeded tenant ID.",
       );

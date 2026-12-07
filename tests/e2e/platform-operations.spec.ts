@@ -26,7 +26,13 @@ const worker = process.env.WASALX_E2E_PLATFORM_WORKER_KEY ?? "";
 const api = "/api/platform-console";
 const createdAt = "2026-11-28T12:00:00.000Z";
 
-test.beforeAll(() => requireSignedOperatorFixture({ tenantName: true, worker: true }));
+test.beforeAll(() =>
+  requireSignedOperatorFixture({
+    tenantId: true,
+    tenantName: true,
+    worker: true,
+  }),
+);
 
 test.beforeEach(async ({ page }) => {
   await page.context().addCookies([

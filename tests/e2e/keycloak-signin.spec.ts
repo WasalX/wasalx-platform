@@ -20,6 +20,11 @@ test.beforeAll(async () => {
   await requireFixtureFile('WASALX_AUTH_TEST_FIXTURES');
 });
 
+let recoveryJournal: string;
+async function requireRecoveryJournal() {
+  recoveryJournal = await requireFixtureFile('WASALX_AUTH_TEST_RECOVERY_MAIL');
+}
+
 async function expectPaintedMask(
   button: Locator,
   mask: 'password' | 'preference',
@@ -356,18 +361,21 @@ for (const locale of ['en', 'ar']) {
   }
 }
 
-test('native password recovery delivers one reset link and signs in with the new password', async ({ page }) => {
-  await assertRecovery(page, 'en', 1440, 'recovery');
+test.describe(() => {
+  test.beforeAll(requireRecoveryJournal);
+
+  test('native password recovery delivers one reset link and signs in with the new password', async ({ page }) => {
+    await assertRecovery(page, 'en', 1440, 'recovery');
+  });
+
+  for (const [locale, width] of [['en', 390], ['ar', 1440], ['ar', 390]] as const) {
+    test('native password recovery delivers one reset link in ' + locale + ' at ' + width + 'px', async ({ page }) => {
+      await assertRecovery(page, locale, width, 'recovery-' + locale + '-' + width);
+    });
+  }
 });
 
-for (const [locale, width] of [['en', 390], ['ar', 1440], ['ar', 390]] as const) {
-  test('native password recovery delivers one reset link in ' + locale + ' at ' + width + 'px', async ({ page }) => {
-    await assertRecovery(page, locale, width, 'recovery-' + locale + '-' + width);
-  });
-}
-
 async function assertRecovery(page: Page, locale: 'en' | 'ar', width: number, fixture: string) {
-  const journal = await requireFixtureFile('WASALX_AUTH_TEST_RECOVERY_MAIL');
   await page.setViewportSize({ width, height: 900 });
   const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
   const actor = fixtures[fixture];
@@ -389,7 +397,7 @@ async function assertRecovery(page: Page, locale: 'en' | 'ar', width: number, fi
   if (locale === 'en') await expect(page.getByText('If this account is eligible for recovery and delivery succeeds, reset instructions will arrive shortly.', { exact: true })).toBeVisible();
   else await expect(page.getByText('إذا كان الحساب مؤهلاً للاستعادة ونجح الإرسال، فستصل تعليمات إعادة التعيين قريباً.', { exact: true })).toBeVisible();
 
-  const mail = await readFile(journal, 'utf8');
+  const mail = await readFile(recoveryJournal, 'utf8');
   const accepted = mail.trim().split('\n').map(line => JSON.parse(line)).filter(row => row.type === 'accepted' && row.recipients.includes(recipient));
   expect(accepted.map(row => row.recipients)).toEqual([[recipient]]);
   const raw: string = Buffer.from(accepted[0].bytesBase64, 'base64').toString('utf8');
@@ -470,47 +478,50 @@ test.describe('native recovery and MFA locale parity', () => {
     return `${base}/realms/signin-review/protocol/openid-connect/auth?${query}`;
   };
 
-  test('Arabic password reset delivers one link and accepts the new password', async ({ page }) => {
-    const journal = await requireFixtureFile('WASALX_AUTH_TEST_RECOVERY_MAIL');
-    const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
-    const actor = fixtures['recovery-ar'];
-    const recipient = actor.username + '@example.test';
-    await page.goto(authorize('ar', 'recovery-ar-request'));
-    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-    await page.getByRole('link', { name: 'نسيت كلمة المرور؟', exact: true }).click();
-    await page.locator('#username').fill(actor.username);
-    await page.locator('#kc-reset-password-form #kc-form-buttons').click();
-    await expect(page.getByText('إذا كان الحساب مؤهلاً للاستعادة ونجح الإرسال، فستصل تعليمات إعادة التعيين قريباً.', { exact: true })).toBeVisible();
+  test.describe(() => {
+    test.beforeAll(requireRecoveryJournal);
 
-    const mail = await readFile(journal, 'utf8');
-    const accepted = mail.trim().split('\n').map(line => JSON.parse(line))
-      .filter(row => row.type === 'accepted' && row.recipients.includes(recipient));
-    expect(accepted.map(row => row.recipients)).toEqual([[recipient]]);
-    const { text } = await parsePrivateMail(Buffer.from(accepted[0].bytesBase64, 'base64'));
-    const link = text.match(/https?:\/\/[^\s<>"]+\/realms\/signin-review\/login-actions\/action-token\?[^\s<>"]+/u)?.[0];
-    expect(Boolean(link), 'reset email contains the action link').toBe(true);
-    const action = new URL(link!);
-    expect(action.origin).toBe(base);
-    expect(action.searchParams.has('key')).toBe(true);
-    await page.goto(action.href);
-    await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
-    const password = 'Qa9!' + randomBytes(24).toString('hex');
-    await page.locator('#password-new').fill(password);
-    await page.locator('#password-confirm').fill(password);
-    await page.locator('#kc-passwd-update-form #kc-submit').click();
-    await expect(page.locator('#password-new')).toHaveCount(0);
+    test('Arabic password reset delivers one link and accepts the new password', async ({ page }) => {
+      const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
+      const actor = fixtures['recovery-ar'];
+      const recipient = actor.username + '@example.test';
+      await page.goto(authorize('ar', 'recovery-ar-request'));
+      await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+      await page.getByRole('link', { name: 'نسيت كلمة المرور؟', exact: true }).click();
+      await page.locator('#username').fill(actor.username);
+      await page.locator('#kc-reset-password-form #kc-form-buttons').click();
+      await expect(page.getByText('إذا كان الحساب مؤهلاً للاستعادة ونجح الإرسال، فستصل تعليمات إعادة التعيين قريباً.', { exact: true })).toBeVisible();
 
-    await page.context().clearCookies();
-    const state = 'recovery-ar-completed-signin';
-    await page.goto(authorize('ar', state));
-    await page.locator('#username').fill(actor.username);
-    await page.locator('#password').fill(password);
-    const authorization = page.waitForResponse(response => {
-      const url = new URL(response.url());
-      return isCallback(url) && url.searchParams.has('code') && url.searchParams.get('state') === state;
+      const mail = await readFile(recoveryJournal, 'utf8');
+      const accepted = mail.trim().split('\n').map(line => JSON.parse(line))
+        .filter(row => row.type === 'accepted' && row.recipients.includes(recipient));
+      expect(accepted.map(row => row.recipients)).toEqual([[recipient]]);
+      const { text } = await parsePrivateMail(Buffer.from(accepted[0].bytesBase64, 'base64'));
+      const link = text.match(/https?:\/\/[^\s<>"]+\/realms\/signin-review\/login-actions\/action-token\?[^\s<>"]+/u)?.[0];
+      expect(Boolean(link), 'reset email contains the action link').toBe(true);
+      const action = new URL(link!);
+      expect(action.origin).toBe(base);
+      expect(action.searchParams.has('key')).toBe(true);
+      await page.goto(action.href);
+      await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+      const password = 'Qa9!' + randomBytes(24).toString('hex');
+      await page.locator('#password-new').fill(password);
+      await page.locator('#password-confirm').fill(password);
+      await page.locator('#kc-passwd-update-form #kc-submit').click();
+      await expect(page.locator('#password-new')).toHaveCount(0);
+
+      await page.context().clearCookies();
+      const state = 'recovery-ar-completed-signin';
+      await page.goto(authorize('ar', state));
+      await page.locator('#username').fill(actor.username);
+      await page.locator('#password').fill(password);
+      const authorization = page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return isCallback(url) && url.searchParams.has('code') && url.searchParams.get('state') === state;
+      });
+      await page.locator('#kc-login').click();
+      expect((await authorization).status()).toBe(200);
     });
-    await page.locator('#kc-login').click();
-    expect((await authorization).status()).toBe(200);
   });
 
   for (const [locale, rejection] of [['en', 'expired'], ['ar', 'wrong']] as const) {

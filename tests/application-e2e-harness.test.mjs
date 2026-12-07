@@ -100,6 +100,7 @@ test("fixture locale and role combinations have separate registry, log and artif
 test("fixture setup fails during execution while Playwright can list cases without fixtures", async (t) => {
   const operatorSpecs = [
     ["meta-cost-operator", "tablet-820"],
+    ["meta-deletion-operator", "tablet-820"],
     ["meta-transition-operator", "tablet-820"],
     ["platform-operations", "tablet-820"],
     ["platform-worker-conflict", "desktop"],
@@ -117,7 +118,11 @@ test("fixture setup fails during execution while Playwright can list cases witho
     "--reporter=json", ...args,
   ], { cwd, env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: undefined, PLAYWRIGHT_JSON_OUTPUT_FILE: undefined, ...env } });
 
-  const identityEnv = { WASALX_AUTH_TEST_ORIGIN: "", WASALX_AUTH_TEST_FIXTURES: "" };
+  const identityEnv = {
+    WASALX_AUTH_TEST_ORIGIN: "",
+    WASALX_AUTH_TEST_FIXTURES: "",
+    WASALX_AUTH_TEST_RECOVERY_MAIL: "",
+  };
   const discovery = await runPlaywright("identity", ["--list"], identityEnv);
   assert.equal(discovery.code, 0, discovery.output);
   const { errors, suites } = JSON.parse(discovery.stdout);
@@ -135,21 +140,41 @@ test("fixture setup fails during execution while Playwright can list cases witho
   const identityCase = ["--grep", "native sign-in remains usable without appearance JavaScript"];
   await assertSetupFailure("identity", identityCase, identityEnv,
     "Missing E2E prerequisite: WASALX_AUTH_TEST_ORIGIN.");
-  await assertSetupFailure("identity", identityCase,
-    { ...identityEnv, WASALX_AUTH_TEST_ORIGIN: "http://127.0.0.1:5191" },
+  for (const origin of ["https://identity.example.test", "invalid-url"]) {
+    await assertSetupFailure("identity", identityCase,
+      { ...identityEnv, WASALX_AUTH_TEST_ORIGIN: origin },
+      "Invalid E2E prerequisite: WASALX_AUTH_TEST_ORIGIN must be a loopback HTTP(S) origin.");
+  }
+  const loopbackIdentity = { ...identityEnv, WASALX_AUTH_TEST_ORIGIN: "http://127.0.0.1:5191" };
+  await assertSetupFailure("identity", identityCase, loopbackIdentity,
     "Missing E2E prerequisite: WASALX_AUTH_TEST_FIXTURES.");
+  const identityFixtures = join(cwd, "identity-fixtures.json");
+  await writeFile(identityFixtures, "{}");
+  const recoveryEnv = { ...loopbackIdentity, WASALX_AUTH_TEST_FIXTURES: identityFixtures };
+  await assertSetupFailure("identity", ["--grep", "native password recovery delivers one reset link and signs in"],
+    recoveryEnv, "Missing E2E prerequisite: WASALX_AUTH_TEST_RECOVERY_MAIL.");
+  await assertSetupFailure("identity", identityCase,
+    { ...loopbackIdentity, WASALX_AUTH_TEST_FIXTURES: join(cwd, "missing-identity-fixtures.json") },
+    "Invalid E2E prerequisite: WASALX_AUTH_TEST_FIXTURES must be a readable file.");
+  await assertSetupFailure("identity", ["--grep", "Arabic password reset delivers one link"],
+    { ...recoveryEnv, WASALX_AUTH_TEST_RECOVERY_MAIL: join(cwd, "missing-journal.jsonl") },
+    "Invalid E2E prerequisite: WASALX_AUTH_TEST_RECOVERY_MAIL must be a readable file.");
 
   const operatorEnv = {
     WASALX_E2E_LOCALE: "en",
     WASALX_E2E_ROLE: "tenant_owner",
     WASALX_E2E_PLATFORM_URL: "http://127.0.0.1:5191/platform",
     WASALX_E2E_PLATFORM_STORAGE_STATE: "",
+    WASALX_E2E_PLATFORM_TENANT_ID: "",
     WASALX_E2E_REUSE_SERVER: "1",
   };
   for (const [name, project] of operatorSpecs) {
     await assertSetupFailure("application", ["--project", project, `${name}.spec.ts`], operatorEnv,
       "Missing E2E prerequisite: WASALX_E2E_PLATFORM_STORAGE_STATE.");
   }
+  await assertSetupFailure("application", ["--project", "tablet-820", "meta-deletion-operator.spec.ts"],
+    { ...operatorEnv, WASALX_E2E_REUSE_SERVER: "0" },
+    "Signed operator E2E requires WASALX_E2E_REUSE_SERVER=1.");
   await assertSetupFailure("application", ["--project", "desktop", "platform-worker-conflict.spec.ts"],
     { ...operatorEnv, WASALX_E2E_PLATFORM_STORAGE_STATE: join(cwd, "missing-state.json") },
     "Invalid E2E prerequisite: WASALX_E2E_PLATFORM_STORAGE_STATE must be a readable file.");
@@ -161,6 +186,14 @@ test("fixture setup fails during execution while Playwright can list cases witho
     seededEnv, "Missing E2E prerequisite: WASALX_E2E_PLATFORM_TENANT_NAME.");
   await assertSetupFailure("application", ["--project", "desktop", "platform-worker-conflict.spec.ts"],
     seededEnv, "Missing E2E prerequisite: WASALX_E2E_PLATFORM_WORKER_KEY.");
+  const operationsEnv = { ...seededEnv, WASALX_E2E_PLATFORM_TENANT_NAME: "Synthetic workspace",
+    WASALX_E2E_PLATFORM_WORKER_KEY: "fixture-operations-worker" };
+  const operationsCase = ["--project", "tablet-820", "platform-operations.spec.ts"];
+  await assertSetupFailure("application", operationsCase, operationsEnv,
+    "Missing E2E prerequisite: WASALX_E2E_PLATFORM_TENANT_ID.");
+  await assertSetupFailure("application", operationsCase,
+    { ...operationsEnv, WASALX_E2E_PLATFORM_TENANT_ID: "-".repeat(36) },
+    "Invalid E2E prerequisite: WASALX_E2E_PLATFORM_TENANT_ID must be a seeded tenant ID.");
 });
 
 test("application runner forwards explicit server reuse only in operator mode", async (t) => {

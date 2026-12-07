@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { languageTag } from "../../lib/i18n/locales.ts";
+import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
 const copy = getMessages(locale);
 const platformUrl = process.env.WASALX_E2E_PLATFORM_URL;
-const storageState = process.env.WASALX_E2E_PLATFORM_STORAGE_STATE;
 const listPath = "/api/platform-console/meta-deletion";
 const receiptId = "64000000-0000-4000-8000-000000000531";
 const reviewPath = `${listPath}/${receiptId}/review`;
@@ -26,7 +26,8 @@ const decision = {
 };
 
 const timezoneId = "America/Los_Angeles";
-test.use({ storageState, timezoneId });
+test.use({ timezoneId });
+test.beforeAll(() => requireSignedOperatorFixture());
 
 for (const scenario of [
   {
@@ -48,13 +49,6 @@ for (const scenario of [
     `Meta deletion review ${scenario.title}`,
     { tag: scenario.result === 502 ? "@tablet" : [] },
     async ({ page }) => {
-      expect(
-        Boolean(
-          platformUrl &&
-          storageState &&
-          process.env.WASALX_E2E_REUSE_SERVER === "1",
-        ),
-      ).toBe(true);
       const origin = new URL(platformUrl!).origin;
       await page
         .context()

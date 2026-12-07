@@ -137,8 +137,19 @@ function value(node, bindings) {
   }
   if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
   if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
-  if (ts.isArrayLiteralExpression(node))
-    return node.elements.map((element) => value(element, bindings));
+  if (ts.isArrayLiteralExpression(node)) {
+    const items = [];
+    for (const element of node.elements) {
+      if (ts.isSpreadElement(element)) {
+        const spread = value(element.expression, bindings);
+        if (!Array.isArray(spread)) return;
+        items.push(...spread);
+      } else {
+        items.push(value(element, bindings));
+      }
+    }
+    return items;
+  }
   if (ts.isTemplateExpression(node)) {
     return (
       node.head.text +
@@ -1168,18 +1179,35 @@ export function uiCoverage({
     matches && ts.isConditionalExpression(matches),
     "Expected platform and tenant Playwright test matches",
   );
-  function specs(node, locale) {
-    if (!ts.isConditionalExpression(node)) return value(node, new Map());
-    const branch = value(node.condition, new Map([["language", locale]]));
+  function specs(node, bindings) {
+    node = unwrap(node);
+    if (!ts.isConditionalExpression(node)) {
+      const names = value(node, bindings);
+      assert(
+        Array.isArray(names) && names.every((name) => typeof name === "string"),
+        `Unsupported Playwright test match: ${node.getText()}`,
+      );
+      return names;
+    }
+    const branch = value(node.condition, bindings);
     if (branch === undefined)
       return [
-        ...specs(node.whenTrue, locale),
-        ...specs(node.whenFalse, locale),
+        ...specs(node.whenTrue, bindings),
+        ...specs(node.whenFalse, bindings),
       ];
-    return specs(branch ? node.whenTrue : node.whenFalse, locale);
+    return specs(branch ? node.whenTrue : node.whenFalse, bindings);
   }
-  const e2eSpecs = (node) => (locale) =>
-    specs(node, locale).map((name) => "tests/e2e/" + name);
+  const e2eSpecs = (node, role) => (locale) => {
+    const bindings = new Map(
+      Object.entries(
+        role === undefined ? { language: locale } : { language: locale, role },
+      ),
+    );
+    for (const [name, initializer] of declarations) {
+      if (!bindings.has(name)) bindings.set(name, value(initializer, bindings));
+    }
+    return specs(node, bindings).map((name) => "tests/e2e/" + name);
+  };
   const projectsOption = property(options, "projects");
   const projectList = projectsOption?.expression?.expression ?? projectsOption;
   const projects = projectList?.elements.flatMap((entry) => {
@@ -1222,7 +1250,7 @@ export function uiCoverage({
   );
   const groups = roles.map((role) => ({
     role,
-    specs: e2eSpecs(matches.whenFalse),
+    specs: e2eSpecs(matches.whenFalse, role),
     projects,
   }));
   const platformFixture = read("tests/hosted-platform-operator.mjs");
