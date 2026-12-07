@@ -147,18 +147,25 @@ function GroupMedia({ groupId, message, headers, accessDenied, visible }: { grou
   </div>;
 }
 
+// Owners are never told to ask the owner; a held workspace (503) is unavailable, not missing access.
+function groupFailureKey(status: number | undefined, owner: boolean) {
+  if (status === 401 || status === 403) return owner ? "groups.deniedOwner" : "groups.denied";
+  return status === 503 ? "groups.serviceUnavailable" : "groups.failed";
+}
+
 type GroupInboxProps = {
   selectedGroup: string | null; selectedMessage?: string | null; selectGroup: (groupId: string | null) => void;
   selectTicket: (ticketNumber: string) => void; mutationHeaders: Record<string, string>;
-  canWrite: boolean; scope: string; recoveryScope: string; active?: boolean;
+  canWrite: boolean; scope: string; recoveryScope: string; active?: boolean; isOwner?: boolean;
 };
 
 export function GroupInbox(props: GroupInboxProps) {
   return <GroupInboxSession key={JSON.stringify([props.scope, props.recoveryScope])} {...props} />;
 }
 
-function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup, selectTicket, mutationHeaders, canWrite, scope, recoveryScope, active = true }: GroupInboxProps) {
+function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup, selectTicket, mutationHeaders, canWrite, scope, recoveryScope, active = true, isOwner = false }: GroupInboxProps) {
   const { t, locale, direction } = useI18n();
+  const deniedKey = groupFailureKey(403, isOwner);
   const [groups, setGroups] = useState<Group[]>([]), [groupCursor, setGroupCursor] = useState<string | null>(null);
   const [filter, setFilter] = useState<Scope>("MY"), [group, setGroup] = useState<Group | null>(null);
   const [messages, setMessages] = useState<Message[]>([]), [older, setOlder] = useState<string | null>(null);
@@ -220,8 +227,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     submittedSends.current.clear(); setParticipants([]); setParticipantQuery(""); setAction(null); setTitle(""); setNumber(""); setTeam("");
     const active = recorder.current;
     if (active) { active.discard = true; clearTimeout(active.timer); if (active.instance.state !== "inactive") active.instance.stop(); active.stream.getTracks().forEach(track => track.stop()); }
-    setRecording(false); setError(t("groups.denied"));
-  }, [t]);
+    setRecording(false); setError(t(deniedKey));
+  }, [t, deniedKey]);
   const clearGroupAccess = useCallback((groupId: string) => {
     groupEpoch.current.set(groupId, (groupEpoch.current.get(groupId) ?? 0) + 1);
     deniedGroups.current.add(groupId);
@@ -234,8 +241,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     setTitle(""); setNumber(""); setParticipantQuery("");
     const active = recorder.current;
     if (active?.group === groupId) { active.discard = true; clearTimeout(active.timer); active.stream.getTracks().forEach(track => track.stop()); if (active.instance.state !== "inactive") active.instance.stop(); }
-    setRecording(false); setError(t("groups.denied"));
-  }, [t]);
+    setRecording(false); setError(t(deniedKey));
+  }, [t, deniedKey]);
   const request = useCallback(async <K extends keyof Contract>(operation: K, input: Contract[K]["input"], signal?: AbortSignal): Promise<Contract[K]["output"]> => {
     const boundary = scope, generation = authorization.current;
     const groupId = "group_id" in input && typeof input.group_id === "string" ? input.group_id : null;
@@ -255,12 +262,12 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
         else clearAccess();
       }
       const noEffect = failure?.code === "GROUP_OPERATION_REJECTED" && failure.effect === "NONE" && failure.terminal === true;
-      throw Object.assign(operatorLocalFailure(t(response.status === 409 ? "groups.conflict" : "groups.failed")), { status: response.status, noEffect });
+      throw Object.assign(operatorLocalFailure(t(response.status === 409 ? "groups.conflict" : groupFailureKey(response.status, isOwner))), { status: response.status, noEffect });
     }
     const value = await response.json();
     if (!currentAccess()) throw stale();
     return value as Contract[K]["output"];
-  }, [clearAccess, clearGroupAccess, mutationHeaders, scope, t]);
+  }, [clearAccess, clearGroupAccess, isOwner, mutationHeaders, scope, t]);
   const updateDraft = (groupId: string, change: (value: Draft) => Draft) => setDrafts(values => ({ ...values, [groupId]: change(values[groupId] ?? emptyDraft()) }));
   const persistRecovery = (items: Recovery[]) => {
     // No customer text, filenames, uploads, phone numbers or authentication material.
@@ -610,21 +617,24 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   const formatTime = (value: string) => formatDateTime(value, locale);
   const actionable = (message: Message) => message.latest_mutation !== "REVOKED";
   const button = "wx-button wx-button-secondary";
+  const activeRecovery = recovery.filter(item => item.group_id === selectedGroup);
+  const inlineListError = Boolean(error && !activeRecovery.length && !groups.length && !selectedGroup);
+  const reloadGroups = () => void run(async () => {
+    const groupId = selectedGroup, boundary = scope, generation = authorization.current;
+    const groupGeneration = groupId ? groupEpoch.current.get(groupId) ?? 0 : 0;
+    await request("GROUP_CHECK", groupId ? { group_id: groupId } : {});
+    const value = groupId ? await request("GROUP_SHOW", { group_id: groupId }) : null;
+    if (!mounted.current || current.current.scope !== boundary || current.current.group !== groupId || authorization.current !== generation
+      || (groupId && (groupEpoch.current.get(groupId) ?? 0) !== groupGeneration)) return;
+    if (groupId) deniedGroups.current.delete(groupId);
+    setDenied(false); setError(null); if (value) setGroup(value);
+    await loadGroups();
+    if (groupId) { await loadMessages(undefined, undefined, current.current.context ?? undefined); await loadTickets(); }
+  });
   return <section className="wx-group" dir={direction} aria-label={t("groups.title")}>
-    {error ? <div className="wx-group-feedback" role="alert"><p>{error}</p><button type="button" className={button} disabled={busy} onClick={() => void run(async () => {
-      const groupId = selectedGroup, boundary = scope, generation = authorization.current;
-      const groupGeneration = groupId ? groupEpoch.current.get(groupId) ?? 0 : 0;
-      await request("GROUP_CHECK", groupId ? { group_id: groupId } : {});
-      const value = groupId ? await request("GROUP_SHOW", { group_id: groupId }) : null;
-      if (!mounted.current || current.current.scope !== boundary || current.current.group !== groupId || authorization.current !== generation
-        || (groupId && (groupEpoch.current.get(groupId) ?? 0) !== groupGeneration)) return;
-      if (groupId) deniedGroups.current.delete(groupId);
-      setDenied(false); setError(null); if (value) setGroup(value);
-      await loadGroups();
-      if (groupId) { await loadMessages(undefined, undefined, current.current.context ?? undefined); await loadTickets(); }
-    })}>{t("groups.reload")}</button></div> : null}
+    {error && !inlineListError ? <div className="wx-group-feedback" role="alert"><p>{error}</p><button type="button" className={button} disabled={busy} onClick={reloadGroups}>{t("groups.reload")}</button></div> : null}
     <p role="status" className="wx-group-notice">{notice}</p>
-    {recovery.filter(item => item.group_id === selectedGroup).map(item => <div className="wx-group-feedback" key={item.operation_id}>
+    {activeRecovery.map(item => <div className="wx-group-feedback" key={item.operation_id}>
       <p>{t("groups.unknown")}</p><button type="button" className={button} disabled={busy} onClick={() => void run(() => reconcile(item))}>{t("groups.checkSubmission")}</button>
       {recoveryStates[item.operation_id] === "PARTIAL" ? <button type="button" className={button} disabled={busy || !canWrite || denied}
         onClick={() => void run(() => reconcile(item, "repair"))}>{t("groups.finishTicketLink")}</button>
@@ -636,7 +646,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
         <label htmlFor="wx-group-scope">{t("groups.scope")}<select id="wx-group-scope" ref={chooser} value={filter} onChange={event => setFilter(event.target.value as Scope)}>
           {(["MY", "TEAM", "UNASSIGNED", "ALL"] as const).map(value => <option key={value} value={value}>{t(`groups.scope.${value}`)}</option>)}
         </select></label>
-        {!groups.length ? <p>{t("groups.empty")}</p> : <ul>{groups.map(item => <li key={item.id}><button type="button" className="wx-group-choice"
+        {inlineListError ? <div className="wx-group-feedback wx-group-inline-feedback" role="alert"><p>{error}</p><button type="button" className={button} disabled={busy} onClick={reloadGroups}>{t("groups.reload")}</button></div> :
+          !groups.length ? <p>{t(isOwner ? "groups.emptyOwner" : "groups.empty")}</p> : <ul>{groups.map(item => <li key={item.id}><button type="button" className="wx-group-choice"
           aria-current={selectedGroup === item.id ? "true" : undefined} onClick={() => selectGroup(item.id)}>
           <b dir="auto">{item.name}</b><span>{t(`groups.scope.${item.access_scope}`)}</span>
           {item.unread_count ? <span>{t("groups.unread", { count: formatNumber(item.unread_count, locale) })}</span> : null}

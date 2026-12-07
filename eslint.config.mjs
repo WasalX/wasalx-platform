@@ -7,6 +7,10 @@ import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+const globStringLiteral = "Literal:not([regex])[value=/[*]/]";
+const globTemplateElement = "TemplateElement[value.cooked=/[*]/]";
+const pageName = "/(^page$|Page$)/";
+
 const eslintConfig = defineConfig([
   globalIgnores([
     ".next/**",
@@ -81,14 +85,19 @@ const eslintConfig = defineConfig([
         },
         {
           selector: "CallExpression:matches([callee.name='toHaveURL'], [callee.computed=false][callee.property.name='toHaveURL'], [callee.property.value='toHaveURL'])"
-            + ":matches([arguments.0.type='Literal'][arguments.0.value=/[*]/], [arguments.0.type='TemplateLiteral'][arguments.0.expressions.length=0][arguments.0.quasis.0.value.cooked=/[*]/])",
+            + ` > .arguments:first-child:matches(${globStringLiteral}, TemplateLiteral:has(${globTemplateElement}), `
+            + `BinaryExpression[operator='+']:has(${globStringLiteral}, ${globTemplateElement}))`,
           message: "String arguments to toHaveURL match literally. Use a regular expression or page.waitForURL(glob).",
         },
         {
-          selector: "CallExpression[callee.object.name=/(^page$|Page$)/]:matches([callee.computed=false][callee.property.name='evaluate'], [callee.property.value='evaluate'])"
+          selector: `CallExpression:matches([callee.object.name=${pageName}], `
+            + "[callee.object.type='MemberExpression']:matches("
+            + `[callee.object.computed=false][callee.object.property.name=${pageName}], `
+            + `[callee.object.computed=true][callee.object.property.value=${pageName}]))`
+            + ":matches([callee.computed=false][callee.property.name=/^evaluate(Handle)?$/], [callee.computed=true][callee.property.value=/^evaluate(Handle)?$/])"
             + " > :matches(ArrowFunctionExpression, FunctionExpression).arguments:first-child"
             + " MemberExpression:matches([computed=false][property.name=/^(innerHTML|outerHTML|insertAdjacentHTML)$/], [computed=true][property.value=/^(innerHTML|outerHTML|insertAdjacentHTML)$/])",
-          message: "Use appendChild or other safe DOM APIs inside page.evaluate().",
+          message: "Use appendChild or other safe DOM APIs inside page.evaluate() and page.evaluateHandle().",
         },
       ],
     },

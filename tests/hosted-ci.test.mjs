@@ -1993,7 +1993,14 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert(gate.needs.includes("dev-install-dryrun"));
   assert(gate.needs.includes("workflow-lint"));
   assert(gate.needs.includes("privacy"));
-  assert(!on.pull_request.types.includes("edited"));
+  assert.deepEqual(on.pull_request.types, ["opened", "synchronize", "reopened", "edited"]);
+  const format = jobs["workflow-lint"].steps.find(step =>
+    runsFile(step.run ?? "", "scripts/pr-format-check.py", "--event"));
+  assert.equal(format?.if, "github.event_name == 'pull_request'");
+  assert.equal(format.run, 'python3 -I -B scripts/pr-format-check.py --event "$GITHUB_EVENT_PATH"');
+  assert.equal(format["continue-on-error"], undefined);
+  assert(jobs["workflow-lint"].steps.some(step =>
+    !step.if && runsFile(step.run ?? "", "tests/test_pr_format_check.py")), "PR format tests must run in workflow-lint");
   const metadataWorkflow = parse(await read(".github/workflows/privacy.yml"));
   assert.deepEqual(metadataWorkflow.on.pull_request.types, ["edited"]);
   assert.deepEqual(metadataWorkflow.concurrency, {
@@ -2001,6 +2008,10 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
     "cancel-in-progress": false,
   });
   assert.equal(jobs.privacy.uses, "./.github/workflows/privacy.yml");
+  assert.equal(metadataWorkflow.jobs["privacy-scan"].env.PR_METADATA_ONLY,
+    "${{ github.event_name == 'pull_request' && github.event.action == 'edited' && github.workflow == 'privacy' }}");
+  assert.equal(metadataWorkflow.jobs["privacy-scan"].steps.find(step => step.uses?.startsWith("actions/checkout@")).with["fetch-depth"],
+    "${{ (github.event_name == 'issues' || env.PR_METADATA_ONLY == 'true') && '1' || '0' }}");
   assert(gate.needs.includes("installer-portal"));
   assert.equal(jobs.checks.needs, "changes");
   assert.equal(jobs.checks.if, "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch +
@@ -2471,7 +2482,7 @@ test("test lint rejects fixed sleeps and accepts controlled clocks and failure d
   }
 });
 
-test("test lint rejects glob strings in Playwright URL assertions", async () => {
+test("test lint rejects glob strings in Playwright URL assertions", async t => {
   const { ESLint } = await import("eslint");
   const eslint = new ESLint({ cwd: repository });
   const filePath = "tests/playwright-url-fixture.ts";
@@ -2480,19 +2491,27 @@ test("test lint rejects glob strings in Playwright URL assertions", async () => 
     ['test.expect(page).toHaveURL("**/app")', true],
     ['test.expect(page).not["toHaveURL"]("/app/*")', true],
     ['test.expect(page).toHaveURL(`**/app`)', true],
+    ['test.expect(page).toHaveURL(`${page.url()}/app/*`)', true],
+    ['test.expect(page).toHaveURL(`**/${page.url()}`)', true],
+    ['test.expect(page).toHaveURL(page.url() + "/app/*")', true],
+    ['test.expect(page).toHaveURL(page.url() + `/app/*`)', true],
     ['test.expect(page).toHaveURL("/app")', false],
     ['test.expect(page).toHaveURL(/.*app$/u)', false],
+    ['test.expect(page).toHaveURL(`${page.url()}/app`)', false],
+    ['test.expect(page).toHaveURL(page.url() + "/app")', false],
     ['page.waitForURL("**/app")', false],
   ]) {
-    const source = preamble + `test("navigation", async ({ page }) => { await ${expression}; });`;
-    const [{ messages }] = await eslint.lintText(source, { filePath });
-    assert.deepEqual(messages.map(({ ruleId, severity }) => [ruleId, severity]),
-      rejects ? [["no-restricted-syntax", 2]] : [], expression);
-    if (rejects) assert.match(messages[0].message, /waitForURL/u, expression);
+    await t.test(expression, async () => {
+      const source = preamble + `test("navigation", async ({ page }) => { await ${expression}; });`;
+      const [{ messages }] = await eslint.lintText(source, { filePath });
+      assert.deepEqual(messages.map(({ ruleId, severity }) => [ruleId, severity]),
+        rejects ? [["no-restricted-syntax", 2]] : [], expression);
+      if (rejects) assert.match(messages[0].message, /waitForURL/u, expression);
+    });
   }
 });
 
-test("test lint rejects HTML injection APIs in Playwright page evaluation", async () => {
+test("test lint rejects HTML injection APIs in Playwright page evaluation", async t => {
   const { ESLint } = await import("eslint");
   const eslint = new ESLint({ cwd: repository });
   const filePath = "tests/playwright-dom-fixture.ts";
@@ -2501,16 +2520,25 @@ test("test lint rejects HTML injection APIs in Playwright page evaluation", asyn
     ['page.evaluate(() => { document.body.innerHTML = "<div>Test</div>"; })', true],
     ['page.evaluate(function () { document.body["outerHTML"] = "<body>Test</body>"; })', true],
     ['mobilePage["evaluate"](() => document.body.insertAdjacentHTML("beforeend", "<div>Test</div>"))', true],
+    ['({ page }).page.evaluate(() => { document.body.innerHTML = "<div>Test</div>"; })', true],
+    ['({ mobilePage: page }).mobilePage.evaluate(() => document.body.insertAdjacentHTML("beforeend", "<div>Test</div>"))', true],
+    ['({ page })["page"].evaluate(() => { document.body["outerHTML"] = "<body>Test</body>"; })', true],
+    ['page.evaluateHandle(() => { document.body.innerHTML = "<div>Test</div>"; })', true],
+    ['({ mobilePage: page })["mobilePage"]["evaluateHandle"](() => document.body.insertAdjacentHTML("beforeend", "<div>Test</div>"))', true],
     ['page.evaluate(() => document.body.appendChild(document.createElement("div")))', false],
+    ['page.evaluateHandle(() => document.body.appendChild(document.createElement("div")))', false],
     ['page.evaluate(() => document.body.textContent)', false],
     ['page.locator("body").evaluate(element => element.outerHTML)', false],
+    ['({ body: page.locator("body") }).body.evaluate(element => element.innerHTML)', false],
   ]) {
-    const pageBinding = expression.startsWith("mobilePage") ? "page: mobilePage" : "page";
-    const source = preamble + `test("DOM fixture", async ({ ${pageBinding} }) => { await ${expression}; });`;
-    const [{ messages }] = await eslint.lintText(source, { filePath });
-    assert.deepEqual(messages.map(({ ruleId, severity }) => [ruleId, severity]),
-      rejects ? [["no-restricted-syntax", 2]] : [], expression);
-    if (rejects) assert.match(messages[0].message, /appendChild/u, expression);
+    await t.test(expression, async () => {
+      const pageBinding = expression.startsWith("mobilePage") ? "page: mobilePage" : "page";
+      const source = preamble + `test("DOM fixture", async ({ ${pageBinding} }) => { await ${expression}; });`;
+      const [{ messages }] = await eslint.lintText(source, { filePath });
+      assert.deepEqual(messages.map(({ ruleId, severity }) => [ruleId, severity]),
+        rejects ? [["no-restricted-syntax", 2]] : [], expression);
+      if (rejects) assert.match(messages[0].message, /appendChild/u, expression);
+    });
   }
 });
 
@@ -4981,6 +5009,12 @@ test("agent instructions resolve their links, anchors, scripts and size limit", 
     [clean.replace(codeWins, ""), /code wins/u],
     [clean + "x".repeat(8_500), /8,500 bytes/u],
   ]) await assert.rejects(checkAgentInstructions(bad, scripts), expected);
+});
+
+test("agent instructions use the shared PR body template", async () => {
+  const source = await read("AGENTS.md");
+  assert.match(source, /\[PR template\]\(\.github\/pull_request_template\.md\)/u);
+  assert.doesNotMatch(source, /`(?:Closes #n|Refs #n|No issue:|What:|Why:|Test:|Changelog:)/u);
 });
 
 function checkApplicationE2eCommand(script) {

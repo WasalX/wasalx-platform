@@ -44,7 +44,7 @@ See the [development commands](docs/development.md) for setup, checks, builds, a
 ## Coding rules
 
 - If these instructions disagree with code or configuration, the code wins and this file is fixed in the same PR.
-- One reviewable PR per change. Use an imperative title of at most 70 characters, without status tags or dates. Start the body with `Closes #n`, `Refs #n` or `No issue: <reason>`, then `What:`, `Why:`, `Test:` and `Changelog:` (one user line or `none`). Exclude unrelated changes, secrets, generated artifacts and test evidence from commits. Search for reuse before adding modules, tables, config keys, workflows or dependencies, and report the search.
+- One reviewable PR per change. Write a specific, imperative title of at most 70 characters without status tags or dates. Complete the [PR template](.github/pull_request_template.md). Keep unrelated changes, secrets, generated artifacts and test evidence out of source commits. Search for something to reuse before adding a module, table, configuration key, workflow or dependency, and say what you searched.
 - Use configured environment, host and tenant values. Version business config rows, validate them against schemas, name rejected rows, use optimistic concurrency and keep activated rows immutable.
 - Fail closed at tenant, identity, authorization, secret and external-action boundaries. Deny by default on the server and test each role. Validate trust-boundary inputs against schemas. Keep durable leases and redacted audit evidence.
 - Store and compare instants in UTC. Display time in the user's zone. Make jobs, webhooks and handlers idempotent. Set outbound timeouts and bound retries with backoff.
