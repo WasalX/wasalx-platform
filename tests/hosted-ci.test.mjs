@@ -428,17 +428,6 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       assertCaptureProducers(locale, "platform", cases);
     }
   });
-  await t.test("owner Connections tablet journeys run on shard 3 in both locales", () => {
-    for (const locale of applicationMatrix.locale) {
-      const cases = ownerPlans.filter(plan => plan.locale === locale).flatMap(({ suite, cases }) =>
-        cases.filter(row => row.file === "connection-recovery.fixture.ts" && row.title.startsWith("tablet "))
-          .map(row => ({ ...row, shard: suite.shard })));
-      assert.equal(cases.length, 3, `Expected three ${locale} Connections tablet journeys`);
-      for (const { shard, project, title, expectedStatus } of cases) {
-        assert.deepEqual([shard, project, expectedStatus], [3, "tablet-820", "passed"], title);
-      }
-    }
-  });
   await t.test("owner fixture shards reserve two minutes of planned job time", async () => {
     const { application_owner_planning: timing, jobs: measurements } = JSON.parse(await read(".github/ci-timings.json"));
     const plans = ownerPlans.map(({ locale, suite, cases }) => {

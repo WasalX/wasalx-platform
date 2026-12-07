@@ -1018,12 +1018,14 @@ export function registerConnectionTabletJourneys(
 
       const qr = await page.request.get(`${returnsPath}/auth/qr`);
       expect(qr.status(), "read-only QR request").toBe(403);
+      expect(await qr.json()).toEqual({ error: `Role ${role} lacks connection:write` });
       const before = await readSimulatedConnection(page, returnsPath);
       const denied = await page.request.post(`${returnsPath}/disconnect`, {
         headers: { "idempotency-key": "tablet-read-only-disconnect" },
         data: { confirmation: "DISCONNECT" },
       });
       expect(denied.status(), "read-only disconnect request").toBe(403);
+      expect(await denied.json()).toEqual({ error: `Role ${role} lacks connection:disconnect` });
       expect(await readSimulatedConnection(page, returnsPath)).toEqual(before);
     });
     return;
