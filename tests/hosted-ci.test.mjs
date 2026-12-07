@@ -145,6 +145,18 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
 });
 
+test("GitHub Actions workflow display names are unique", async () => {
+  const directory = ".github/workflows";
+  const names = new Map();
+  for (const file of await readdir(join(repository, directory))) {
+    if (!/\.ya?ml$/u.test(file)) continue;
+    const { name } = parse(await read(join(directory, file)));
+    assert(typeof name === "string" && name.trim(), file + " must have a display name");
+    assert(!names.has(name), file + " and " + names.get(name) + " share the display name " + JSON.stringify(name));
+    names.set(name, file);
+  }
+});
+
 test("CodeQL covers main pushes and Tier 3 within its measured budget", async () => {
   const { on, jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
   assert.deepEqual(on, { push: { branches: ["main"] }, workflow_call: null });
