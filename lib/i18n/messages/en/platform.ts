@@ -3,7 +3,8 @@ import type { MessageDictionary } from "../../translate.ts";
 export const englishPlatformMessages = {
   "platform.metaRouting.open": "Review Meta routing",
   "platform.metaRouting.title": "Meta routing observation",
-  "platform.metaRouting.boundary": "Resolve the exact connection, then record setup you personally observed. This does not change Meta settings, assign conversation control, verify customer ownership, or activate billing. Use only an opaque evidence reference and its hash; never enter credentials.",
+  "platform.metaRouting.boundary":
+    "Resolve the exact connection, then record setup you personally observed. This does not change Meta settings, assign conversation control, verify customer ownership, or activate billing. Use only an opaque evidence reference and its hash; never enter credentials.",
   "platform.metaRouting.connectionReference": "Connection reference",
   "platform.metaRouting.resolve": "Load current connection",
   "platform.metaRouting.phone": "Phone asset",
@@ -27,20 +28,30 @@ export const englishPlatformMessages = {
   "platform.metaRouting.field.standby": "Standby messages",
   "platform.metaRouting.field.messaging_handovers": "Control handovers",
   "platform.metaRouting.terms": "Applicable Meta terms were accepted",
-  "platform.metaRouting.controlEnabled": "Thread control is enabled in the observed setup",
+  "platform.metaRouting.controlEnabled":
+    "Thread control is enabled in the observed setup",
   "platform.metaRouting.evidenceReference": "Private evidence reference",
   "platform.metaRouting.evidenceHash": "Evidence SHA-256",
-  "platform.metaRouting.personallyObserved": "I personally observed this exact setup and evidence.",
+  "platform.metaRouting.personallyObserved":
+    "I personally observed this exact setup and evidence.",
   "platform.metaRouting.save": "Record observation",
-  "platform.metaRouting.saved": "Observation recorded. Reload the connection to review its current state.",
-  "platform.metaRouting.unknown": "The save result is unconfirmed. Load the connection to check for the exact observation. Do not submit it again.",
-  "platform.metaRouting.authority": "Operator authorization is unavailable or needs recent verification.",
-  "platform.metaRouting.notFound": "This connection is unavailable in the selected workspace.",
-  "platform.metaRouting.conflict": "The connection or review changed. Reload and inspect it before recording another observation.",
-  "platform.metaRouting.unavailable": "The request could not be confirmed. Reload the current connection status.",
-  "platform.metaRouting.validation": "Complete the observation and evidence. A reviewed setup requires at least one role, accepted terms, and messages plus control-handover subscriptions.",
+  "platform.metaRouting.saved":
+    "Observation recorded. Reload the connection to review its current state.",
+  "platform.metaRouting.unknown":
+    "The save result is unconfirmed. Load the connection to check for the exact observation. Do not submit it again.",
+  "platform.metaRouting.authority":
+    "Operator authorization is unavailable or needs recent verification.",
+  "platform.metaRouting.notFound":
+    "This connection is unavailable in the selected workspace.",
+  "platform.metaRouting.conflict":
+    "The connection or review changed. Reload and inspect it before recording another observation.",
+  "platform.metaRouting.unavailable":
+    "The request could not be confirmed. Reload the current connection status.",
+  "platform.metaRouting.validation":
+    "Complete the observation and evidence. A reviewed setup requires at least one role, accepted terms, and messages plus control-handover subscriptions.",
   "platform.metaRouting.mode.LIVE": "Provider observation",
-  "platform.metaRouting.mode.SIMULATED": "Simulated observation — not live evidence",
+  "platform.metaRouting.mode.SIMULATED":
+    "Simulated observation — not live evidence",
   "platform.metaRouting.role.ai_agent": "AI agent",
   "platform.metaRouting.role.ctwa": "Click-to-WhatsApp ads",
   "platform.metaRouting.role.customer_service": "Customer service",
@@ -48,41 +59,55 @@ export const englishPlatformMessages = {
   "platform.metaRouting.role.marketing": "Marketing",
   "platform.metaRouting.role.utility": "Utility",
   "platform.deletion.title": "Data deletion request",
-  "platform.deletion.description": "Check the status of the request sent through Facebook. A received request does not mean your data has been deleted.",
+  "platform.deletion.description":
+    "Check the status of the request sent through Facebook. A received request does not mean your data has been deleted.",
   "platform.deletion.code": "Confirmation code",
   "platform.deletion.policy": "Read the retention policy",
   "platform.deletion.contact": "Contact support",
   "platform.deletion.find": "Find request",
   "platform.deletion.check": "Check status",
   "platform.deletion.loading": "Checking…",
-  "platform.deletion.error": "Status is temporarily unavailable. Try again; your request has not been resubmitted.",
-  "platform.deletion.support": "For help or additional scope information, contact WasalX through your usual support channel and quote your confirmation code. Never send passwords or access tokens.",
-  "platform.deletion.state.SCOPE_REVIEW_REQUIRED": "Received — scope review needed",
-  "platform.deletion.detail.SCOPE_REVIEW_REQUIRED": "We received your request. We must verify which records it lawfully covers before taking action. This is not a deletion confirmation.",
+  "platform.deletion.error":
+    "Status is temporarily unavailable. Try again; your request has not been resubmitted.",
+  "platform.deletion.support":
+    "For help or additional scope information, contact WasalX through your usual support channel and quote your confirmation code. Never send passwords or access tokens.",
+  "platform.deletion.state.SCOPE_REVIEW_REQUIRED":
+    "Received — scope review needed",
+  "platform.deletion.detail.SCOPE_REVIEW_REQUIRED":
+    "We received your request. We must verify which records it lawfully covers before taking action. This is not a deletion confirmation.",
   "platform.deletion.state.NEEDS_INFORMATION": "More information needed",
-  "platform.deletion.detail.NEEDS_INFORMATION": "A reviewer needs additional evidence of the records covered by your request. Contact support with your confirmation code.",
+  "platform.deletion.detail.NEEDS_INFORMATION":
+    "A reviewer needs additional evidence of the records covered by your request. Contact support with your confirmation code.",
   "platform.deletion.state.HELD": "Review on hold",
-  "platform.deletion.detail.HELD": "The review is awaiting a verified scope or unresolved outcome. No deletion completion has been confirmed.",
+  "platform.deletion.detail.HELD":
+    "The review is awaiting a verified scope or unresolved outcome. No deletion completion has been confirmed.",
   "platform.deletion.state.REFUSED": "Request declined after review",
-  "platform.deletion.detail.REFUSED": "A reviewer recorded a retention justification. Read the policy linked below and contact support with your confirmation code for the case explanation or to contest the decision.",
+  "platform.deletion.detail.REFUSED":
+    "A reviewer recorded a retention justification. Read the policy linked below and contact support with your confirmation code for the case explanation or to contest the decision.",
   "platform.deletion.state.UNAVAILABLE": "Receipt unavailable",
-  "platform.deletion.detail.UNAVAILABLE": "The code is unknown or its status-access period has ended. This does not establish that your data was deleted. Contact support for help.",
+  "platform.deletion.detail.UNAVAILABLE":
+    "The code is unknown or its status-access period has ended. This does not establish that your data was deleted. Contact support for help.",
   "platform.deletion.reviewTitle": "Facebook deletion requests",
-  "platform.deletion.reviewDescription": "Review received requests without inferring business-account ownership or deleting a workspace.",
-  "platform.deletion.reviewNotice": "Verify scope evidence independently. An unmapped Facebook identity is not evidence that no data exists. Decline only after a documented lawful-retention review; this action never performs deletion.",
+  "platform.deletion.reviewDescription":
+    "Review received requests without inferring business-account ownership or deleting a workspace.",
+  "platform.deletion.reviewNotice":
+    "Verify scope evidence independently. An unmapped Facebook identity is not evidence that no data exists. Decline only after a documented lawful-retention review; this action never performs deletion.",
   "platform.deletion.refresh": "Load requests",
   "platform.deletion.review": "Review request",
   "platform.deletion.empty": "No deletion requests to review.",
   "platform.deletion.more": "Load more",
   "platform.deletion.disposition": "Review decision",
   "platform.deletion.evidence": "Review evidence file",
-  "platform.deletion.evidenceHelp": "Select the reviewed document, up to 1 MB. Only its fingerprint is recorded; the file contents stay on your device.",
+  "platform.deletion.evidenceHelp":
+    "Select the reviewed document, up to 1 MB. Only its fingerprint is recorded; the file contents stay on your device.",
   "platform.deletion.saveReview": "Record review",
   "platform.deletion.retry": "Reconcile this review",
   "platform.deletion.cancel": "Cancel",
-  "platform.deletion.reviewFailed": "The review was not confirmed. After a connection failure, reconcile the same review. If it was rejected or changed, reload, check the decision and evidence, and record it again.",
+  "platform.deletion.reviewFailed":
+    "The review was not confirmed. After a connection failure, reconcile the same review. If it was rejected or changed, reload, check the decision and evidence, and record it again.",
   "platform.title": "Platform operations",
-  "platform.metadata.description": "WasalX platform health, workspace provisioning, support, and usage.",
+  "platform.metadata.description":
+    "WasalX platform health, workspace provisioning, support, and usage.",
   "platform.brand.badge": "PLATFORM",
   "platform.scope.title": "All workspaces",
   "platform.scope.description": "Operational metadata only",
@@ -104,7 +129,8 @@ export const englishPlatformMessages = {
   "platform.theme.useDarkLabel": "Use dark theme",
   "platform.hero.eyebrow": "PLATFORM OPERATIONS",
   "platform.hero.title": "Operational control, without tenant data exposure.",
-  "platform.hero.description": "Provision workspaces, watch connection capacity, request authorized support, and review billing-ready counters from one guarded surface.",
+  "platform.hero.description":
+    "Provision workspaces, watch connection capacity, request authorized support, and review billing-ready counters from one guarded surface.",
   "platform.actions.support": "Request support access",
   "platform.actions.newWorkspace": "New workspace",
   "platform.actions.suspend": "Suspend workspace",
@@ -131,15 +157,23 @@ export const englishPlatformMessages = {
   "platform.actions.cancelSupport": "Cancel request",
   "platform.actions.endSupport": "End access",
   "platform.actions.keepSupport": "Keep access",
-  "platform.feedback.accepted": "The platform operation was accepted and its current state is visible below.",
-  "platform.feedback.acceptedRefreshFailed": "The operation was accepted. Current data could not refresh yet; WasalX will retry automatically.",
-  "platform.feedback.failed": "The operation could not be confirmed. You can safely try again without starting a duplicate.",
-  "platform.feedback.conflict": "Someone else changed this first. The current version is now shown; review it and submit again.",
-  "platform.feedback.conflictRefreshFailed": "Someone else changed this first, and the current version could not load. Reload the page before you try again.",
-  "platform.feedback.supportRequestConflict": "Support access could not be requested. Close this form and review the workspace state and any existing support requests.",
+  "platform.feedback.accepted":
+    "The platform operation was accepted and its current state is visible below.",
+  "platform.feedback.acceptedRefreshFailed":
+    "The operation was accepted. Current data could not refresh yet; WasalX will retry automatically.",
+  "platform.feedback.failed":
+    "The operation could not be confirmed. You can safely try again without starting a duplicate.",
+  "platform.feedback.conflict":
+    "Someone else changed this first. The current version is now shown; review it and submit again.",
+  "platform.feedback.conflictRefreshFailed":
+    "Someone else changed this first, and the current version could not load. Reload the page before you try again.",
+  "platform.feedback.supportRequestConflict":
+    "Support access could not be requested. Close this form and review the workspace state and any existing support requests.",
   "platform.feedback.usageFailed": "Usage could not be loaded.",
-  "platform.feedback.refreshFailed": "Background refresh failed. WasalX will retry automatically.",
-  "platform.feedback.supportFailed": "The support request could not be loaded. Its authorization state was not changed.",
+  "platform.feedback.refreshFailed":
+    "Background refresh failed. WasalX will retry automatically.",
+  "platform.feedback.supportFailed":
+    "The support request could not be loaded. Its authorization state was not changed.",
   "platform.summary.label": "Platform summary",
   "platform.summary.activeTenants": "Active workspaces",
   "platform.summary.total": "{count} total",
@@ -154,9 +188,11 @@ export const englishPlatformMessages = {
   "platform.summary.meteringDelayed": "Delayed",
   "platform.summary.meteringUnknown": "Unknown",
   "platform.summary.monthCost": "{cost} this month (UTC)",
-  "platform.summary.monthCostUnpriced": "{cost} this month (UTC) · {quantity} unpriced",
+  "platform.summary.monthCostUnpriced":
+    "{cost} this month (UTC) · {quantity} unpriced",
   "platform.tenants.title": "Workspace operations",
-  "platform.tenants.description": "Provisioning and suspension progress from the authoritative workflow.",
+  "platform.tenants.description":
+    "Provisioning and suspension progress from the authoritative workflow.",
   "platform.tenants.count": "{count} workspaces",
   "platform.tenants.count.one": "{count} workspace",
   "platform.tenants.searchLabel": "Search workspaces",
@@ -170,15 +206,18 @@ export const englishPlatformMessages = {
   "platform.tenants.empty": "No workspaces match this view.",
   "platform.tenants.loadMore": "Load more workspaces",
   "platform.tenants.loadingMore": "Loading workspaces…",
-  "platform.tenants.loadFailed": "More workspaces could not be loaded. Your current list is unchanged.",
+  "platform.tenants.loadFailed":
+    "More workspaces could not be loaded. Your current list is unchanged.",
   "platform.tenants.tableLabel": "Workspace operations table",
-  "platform.tenants.scrollHint": "Scroll horizontally to review every workspace field and action.",
+  "platform.tenants.scrollHint":
+    "Scroll horizontally to review every workspace field and action.",
   "platform.tenants.attempts": "Attempt {attempts} of {maximum}",
   "platform.tenants.operationFailed": "The latest step reported an error.",
   "platform.zammad.notReady": "Not ready",
   "platform.zammad.pinned": "Pinned during provisioning",
   "platform.workers.title": "WAHA worker capacity",
-  "platform.workers.description": "Which sessions each worker holds and when it last checked in.",
+  "platform.workers.description":
+    "Which sessions each worker holds and when it last checked in.",
   "platform.workers.healthyRatio": "{healthy}/{total} healthy",
   "platform.workers.assigned": "{percent} assigned",
   "platform.workers.keyLabel": "Worker key",
@@ -188,7 +227,8 @@ export const englishPlatformMessages = {
   "platform.workers.lastHeartbeat": "Heartbeat {time}",
   "platform.workers.noHeartbeat": "No heartbeat received",
   "platform.support.title": "Support authorization",
-  "platform.support.description": "{active} active · {pending} awaiting tenant approval.",
+  "platform.support.description":
+    "{active} active · {pending} awaiting tenant approval.",
   "platform.support.newRequest": "New request",
   "platform.support.empty": "No operator support requests.",
   "platform.support.inspect": "Review",
@@ -207,35 +247,49 @@ export const englishPlatformMessages = {
   "platform.support.connections": "Connections",
   "platform.support.deliveries": "Delivery records",
   "platform.support.inboundEvents": "Inbound records",
-  "platform.support.overviewUnavailable": "Authorization is active, but the metadata overview could not be loaded. Retry by reopening this request.",
+  "platform.support.overviewUnavailable":
+    "Authorization is active, but the metadata overview could not be loaded. Retry by reopening this request.",
   "platform.support.authorization": "Authorization status",
-  "platform.support.awaitingApproval": "The tenant owner has not approved this request. No tenant metadata is available.",
-  "platform.support.inactive": "This request is no longer active. No tenant metadata is available.",
+  "platform.support.awaitingApproval":
+    "The tenant owner has not approved this request. No tenant metadata is available.",
+  "platform.support.inactive":
+    "This request is no longer active. No tenant metadata is available.",
   "platform.support.endConfirmTitle": "End authorized access?",
-  "platform.support.endConfirmBody": "The current metadata session will be revoked immediately and the action will be audited.",
+  "platform.support.endConfirmBody":
+    "The current metadata session will be revoked immediately and the action will be audited.",
   "platform.support.cancelConfirmTitle": "Cancel this request?",
-  "platform.support.cancelConfirmBody": "The pending tenant approval request will be cancelled and the action will be audited.",
+  "platform.support.cancelConfirmBody":
+    "The pending tenant approval request will be cancelled and the action will be audited.",
   "platform.boundary.title": "Purpose-built boundary",
-  "platform.boundary.description": "This console never reuses tenant credentials. Support views stay metadata-only, time-limited, tenant-approved, and audited.",
+  "platform.boundary.description":
+    "This console never reuses tenant credentials. Support views stay metadata-only, time-limited, tenant-approved, and audited.",
   "platform.dialog.workspace.title": "Provision a workspace",
   "platform.dialog.workspace.eyebrow": "WORKSPACE LIFECYCLE",
   "platform.dialog.support.title": "Request tenant-authorized support",
   "platform.dialog.support.eyebrow": "METADATA ONLY",
   "platform.dialog.support.consentTitle": "Tenant owner approval required",
-  "platform.dialog.support.consentDescription": "No message bodies, media, provider payloads, or secrets are included.",
+  "platform.dialog.support.consentDescription":
+    "No message bodies, media, provider payloads, or secrets are included.",
   "platform.dialog.lifecycle.eyebrow": "CONTROLLED LIFECYCLE",
   "platform.dialog.suspend.titlePrefix": "Suspend",
-  "platform.dialog.suspend.warningTitle": "New messages stop being processed once the suspension finishes.",
-  "platform.dialog.suspend.warningDescription": "You can follow the suspension in the workspace row. If it fails, the workspace is not marked as suspended.",
+  "platform.dialog.suspend.warningTitle":
+    "New messages stop being processed once the suspension finishes.",
+  "platform.dialog.suspend.warningDescription":
+    "You can follow the suspension in the workspace row. If it fails, the workspace is not marked as suspended.",
   "platform.dialog.resume.titlePrefix": "Reactivate",
-  "platform.dialog.resume.warningTitle": "Service resumes only after fresh health and workspace isolation checks pass.",
-  "platform.dialog.resume.warningDescription": "Reactivation runs in the background, so the workspace is not active right away.",
+  "platform.dialog.resume.warningTitle":
+    "Service resumes only after fresh health and workspace isolation checks pass.",
+  "platform.dialog.resume.warningDescription":
+    "Reactivation runs in the background, so the workspace is not active right away.",
   "platform.dialog.worker.eyebrow": "WORKER LIFECYCLE",
   "platform.dialog.worker.drainPrefix": "Drain",
   "platform.dialog.worker.reactivatePrefix": "Reactivate",
-  "platform.dialog.worker.drainTitle": "New sessions will stop assigning to this worker.",
-  "platform.dialog.worker.reactivateTitle": "The worker can receive new sessions after the durable mode change.",
-  "platform.dialog.worker.description": "Existing sessions remain on this worker and stay visible. This action does not move any session to another worker.",
+  "platform.dialog.worker.drainTitle":
+    "New sessions will stop assigning to this worker.",
+  "platform.dialog.worker.reactivateTitle":
+    "The worker can receive new sessions after the durable mode change.",
+  "platform.dialog.worker.description":
+    "Existing sessions remain on this worker and stay visible. This action does not move any session to another worker.",
   "platform.dialog.discard.title": "Discard unsaved changes?",
   "platform.dialog.discard.body": "Your entries in this dialog will be lost.",
   "platform.dialog.discard.keepEditing": "Keep editing",
@@ -254,13 +308,16 @@ export const englishPlatformMessages = {
   "platform.form.workspace": "Workspace",
   "platform.form.selectWorkspace": "Select a workspace",
   "platform.form.operationalReason": "Operational reason",
-  "platform.form.supportReasonPlaceholder": "Investigating repeated connection health failures",
+  "platform.form.supportReasonPlaceholder":
+    "Investigating repeated connection health failures",
   "platform.form.requestedDuration": "Requested duration",
   "platform.form.suspensionReason": "Suspension reason",
   "platform.form.reactivationReason": "Reactivation reason",
-  "platform.form.reactivationPlaceholder": "Health and isolation checks are ready to run",
+  "platform.form.reactivationPlaceholder":
+    "Health and isolation checks are ready to run",
   "platform.form.drainPlaceholder": "Preparing worker for a canary upgrade",
-  "platform.form.workerReactivatePlaceholder": "Health checks passed after the upgrade",
+  "platform.form.workerReactivatePlaceholder":
+    "Health checks passed after the upgrade",
   "platform.resource.small": "Small",
   "platform.resource.medium": "Medium",
   "platform.resource.large": "Large",
@@ -338,32 +395,44 @@ export const englishPlatformMessages = {
   "platform.error.title": "Platform operations are unavailable",
   "platform.error.eyebrow": "Platform data unavailable",
   "platform.error.heading": "The platform console could not load.",
-  "platform.error.description": "No change was reported as successful. Try again, or sign in again if the problem continues.",
+  "platform.error.description":
+    "No change was reported as successful. Try again, or sign in again if the problem continues.",
   "platform.error.retry": "Retry",
   "platform.error.signInAgain": "Sign in again",
   "platform.auth.title": "Operator sign-in",
   "platform.auth.eyebrow": "PLATFORM OPERATIONS",
   "platform.auth.failed": "Operator sign-in failed",
-  "platform.auth.invalidState": "The operator sign-in state could not be verified. Start a new sign-in from this browser.",
-  "platform.auth.verificationFailed": "WasalX could not verify a recent MFA-authenticated platform operator session.",
+  "platform.auth.invalidState":
+    "The operator sign-in state could not be verified. Start a new sign-in from this browser.",
+  "platform.auth.verificationFailed":
+    "WasalX could not verify a recent MFA-authenticated platform operator session.",
   "platform.auth.authenticateAgain": "Authenticate again",
-  "platform.auth.unavailable": "The platform console is unavailable on this portal target",
+  "platform.auth.unavailable":
+    "The platform console is unavailable on this portal target",
   "platform.metaTransition.open": "Review Meta transition",
   "platform.metaTransition.title": "Meta account transition reviews",
-  "platform.metaTransition.purpose": "Record prerequisite, target or completion approval for this workspace. These reviews do not start or complete a Meta transfer.",
-  "platform.metaTransition.simulated": "This review uses simulated-provider evidence. It is not approval for a live Meta transfer.",
+  "platform.metaTransition.purpose":
+    "Record prerequisite, target or completion approval for this workspace. These reviews do not start or complete a Meta transfer.",
+  "platform.metaTransition.simulated":
+    "This review uses simulated-provider evidence. It is not approval for a live Meta transfer.",
   "platform.metaTransition.loading": "Loading current review…",
-  "platform.metaTransition.unavailable": "The current review is unavailable. Refresh to read it again. Saved requests have not been repeated.",
-  "platform.metaTransition.authority": "Your operator access changed. Sign in again to review this request.",
+  "platform.metaTransition.unavailable":
+    "The current review is unavailable. Refresh to read it again. Saved requests have not been repeated.",
+  "platform.metaTransition.authority":
+    "Your operator access changed. Sign in again to review this request.",
   "platform.metaTransition.plan": "Transition plan",
   "platform.metaTransition.choose": "Choose…",
-  "platform.metaTransition.empty": "No transition plans are available for this workspace.",
+  "platform.metaTransition.empty":
+    "No transition plans are available for this workspace.",
   "platform.metaTransition.refreshList": "Refresh plans",
   "platform.metaTransition.more": "Load more plans",
   "platform.metaTransition.refresh": "Refresh current review",
-  "platform.metaTransition.uncertain": "The request outcome is not confirmed. Keep the original request and read its status or resolve it.",
-  "platform.metaTransition.held": "An original request is awaiting a confirmed result. Further approvals are held. Resolve checks the same request and prevents a late unaccepted request from taking effect; it does not repeat the approval.",
-  "platform.metaTransition.storage": "This browser cannot safely retain or read this request. Approval is unavailable. Preserve this tab and restore browser storage before continuing.",
+  "platform.metaTransition.uncertain":
+    "The request outcome is not confirmed. Keep the original request and read its status or resolve it.",
+  "platform.metaTransition.held":
+    "An original request is awaiting a confirmed result. Further approvals are held. Resolve checks the same request and prevents a late unaccepted request from taking effect; it does not repeat the approval.",
+  "platform.metaTransition.storage":
+    "This browser cannot safely retain or read this request. Approval is unavailable. Preserve this tab and restore browser storage before continuing.",
   "platform.metaTransition.resolve": "Resolve pending request",
   "platform.metaTransition.mode": "Payment responsibility",
   "platform.metaTransition.currencies": "Source → target currency",
@@ -373,41 +442,59 @@ export const englishPlatformMessages = {
   "platform.metaTransition.mode.WASALX_MANAGED": "WasalX-managed payment",
   "platform.metaTransition.reviewKind": "Approval to record",
   "platform.metaTransition.evidence": "Reviewed evidence checksum (SHA-256)",
-  "platform.metaTransition.originalGrant": "The original commercial approval is retained. Its payment source, arrangement and target terms cannot be replaced here.",
+  "platform.metaTransition.originalGrant":
+    "The original commercial approval is retained. Its payment source, arrangement and target terms cannot be replaced here.",
   "platform.metaTransition.sourcePayment": "Verified source payment method",
   "platform.metaTransition.payment.CARD": "Card",
   "platform.metaTransition.payment.LINE": "Credit line",
   "platform.metaTransition.arrangement": "Approved managed-payment arrangement",
   "platform.metaTransition.arrangementExpiry": "Expires",
-  "platform.metaTransition.originalArrangement": "Original approved arrangement",
-  "platform.metaTransition.receiver": "Approved target receiving business reference",
+  "platform.metaTransition.originalArrangement":
+    "Original approved arrangement",
+  "platform.metaTransition.receiver":
+    "Approved target receiving business reference",
   "platform.metaTransition.termsVersion": "Target terms version",
   "platform.metaTransition.terms": "Approved target payment terms",
-  "platform.metaTransition.acceptTerms": "I have reviewed the explicit target receiver and these target payment terms.",
-  "platform.metaTransition.acceptTermsRequired": "Confirm that you reviewed the target receiver and payment terms.",
-  "platform.metaTransition.templates": "Reviewed template evidence checksum (SHA-256)",
+  "platform.metaTransition.acceptTerms":
+    "I have reviewed the explicit target receiver and these target payment terms.",
+  "platform.metaTransition.acceptTermsRequired":
+    "Confirm that you reviewed the target receiver and payment terms.",
+  "platform.metaTransition.templates":
+    "Reviewed template evidence checksum (SHA-256)",
   "platform.metaTransition.flows": "Reviewed flow evidence checksum (SHA-256)",
-  "platform.metaTransition.confirmEvidence": "I reviewed the current scope and the evidence for this approval.",
-  "platform.metaTransition.confirmEvidenceRequired": "Confirm that you reviewed the scope and evidence for this approval.",
-  "platform.metaTransition.invalid": "Check the required evidence, payment selection and target terms. Use the exact approved values.",
+  "platform.metaTransition.confirmEvidence":
+    "I reviewed the current scope and the evidence for this approval.",
+  "platform.metaTransition.confirmEvidenceRequired":
+    "Confirm that you reviewed the scope and evidence for this approval.",
+  "platform.metaTransition.invalid":
+    "Check the required evidence, payment selection and target terms. Use the exact approved values.",
   "platform.metaTransition.confirmTitle": "Record this local approval?",
-  "platform.metaTransition.confirmBody": "This records only the selected review for the displayed workspace and plan. It does not send a transfer request to Meta.",
+  "platform.metaTransition.confirmBody":
+    "This records only the selected review for the displayed workspace and plan. It does not send a transfer request to Meta.",
   "platform.metaTransition.record": "Record approval",
   "platform.metaTransition.review": "Review approval",
-  "platform.metaTransition.result.APPLIED": "The approval was recorded. Current eligibility is shown below.",
-  "platform.metaTransition.result.NO_EFFECT": "The original request was closed without recording an approval.",
+  "platform.metaTransition.result.APPLIED":
+    "The approval was recorded. Current eligibility is shown below.",
+  "platform.metaTransition.result.NO_EFFECT":
+    "The original request was closed without recording an approval.",
   "platform.metaTransition.action.PREREQUISITES": "Prerequisites and payment",
   "platform.metaTransition.action.TARGET": "Target account review",
   "platform.metaTransition.action.COMPLETION": "Completion readiness",
-  "platform.metaTransition.help.PREREQUISITES": "Verify the source scope and payment evidence. Managed payment also needs its explicitly approved target arrangement and readable terms.",
-  "platform.metaTransition.help.TARGET": "Review the current target observation and its template and flow evidence. WasalX derives the account and observer from the current plan.",
-  "platform.metaTransition.help.COMPLETION": "Review the current target, payment, templates and renewed observer before recording readiness. Completion is a separate tenant action.",
+  "platform.metaTransition.help.PREREQUISITES":
+    "Verify the source scope and payment evidence. Managed payment also needs its explicitly approved target arrangement and readable terms.",
+  "platform.metaTransition.help.TARGET":
+    "Review the current target observation and its template and flow evidence. WasalX derives the account and observer from the current plan.",
+  "platform.metaTransition.help.COMPLETION":
+    "Review the current target, payment, templates and renewed observer before recording readiness. Completion is a separate tenant action.",
   "platform.metaTransition.phase.PREVIEW": "Preview",
   "platform.metaTransition.phase.RESERVED": "Reserved",
   "platform.metaTransition.phase.IN_PROGRESS": "In progress",
-  "platform.metaTransition.phase.READY_TO_COMPLETE": "Ready for completion review",
-  "platform.metaTransition.phase.PROVIDER_COMPLETED": "Meta reported completion",
-  "platform.metaTransition.phase.RECONCILED_PAUSED": "Reconciled; connections remain paused",
+  "platform.metaTransition.phase.READY_TO_COMPLETE":
+    "Ready for completion review",
+  "platform.metaTransition.phase.PROVIDER_COMPLETED":
+    "Meta reported completion",
+  "platform.metaTransition.phase.RECONCILED_PAUSED":
+    "Reconciled; connections remain paused",
   "platform.metaTransition.phase.CANCELLED": "Cancelled",
   "platform.metaTransition.phase.HELD": "Held for review",
   "platform.metaTransition.proof.sourceScope": "Source account scope",
@@ -431,12 +518,20 @@ export const englishPlatformMessages = {
   "platform.metaTransition.outcome.SUCCEEDED": "Succeeded",
   "platform.metaTransition.outcome.REJECTED": "Rejected",
   "platform.metaTransition.reason.PLAN_CLOSED": "This plan is closed.",
-  "platform.metaTransition.reason.SOURCE_SCOPE_UNAVAILABLE": "Current source scope is unavailable.",
-  "platform.metaTransition.reason.TARGET_READ_REQUIRED": "A current target observation is required.",
-  "platform.metaTransition.reason.PAYMENT_READ_REQUIRED": "Current payment evidence is required.",
-  "platform.metaTransition.reason.OBSERVER_RENEWAL_REQUIRED": "The tenant must renew observer access.",
-  "platform.metaTransition.reason.ORIGINAL_INITIATION_UNRESOLVED": "The original initiation outcome is unresolved.",
-  "platform.metaTransition.reason.COMPLETE_ALREADY_ATTEMPTED": "Completion has already been attempted.",
-  "platform.metaTransition.reason.APPROVAL_REQUIRED": "An earlier approval is required.",
-  "platform.metaTransition.reason.TRANSITION_BUSY": "A transition operation is still in progress.",
+  "platform.metaTransition.reason.SOURCE_SCOPE_UNAVAILABLE":
+    "Current source scope is unavailable.",
+  "platform.metaTransition.reason.TARGET_READ_REQUIRED":
+    "A current target observation is required.",
+  "platform.metaTransition.reason.PAYMENT_READ_REQUIRED":
+    "Current payment evidence is required.",
+  "platform.metaTransition.reason.OBSERVER_RENEWAL_REQUIRED":
+    "The tenant must renew observer access.",
+  "platform.metaTransition.reason.ORIGINAL_INITIATION_UNRESOLVED":
+    "The original initiation outcome is unresolved.",
+  "platform.metaTransition.reason.COMPLETE_ALREADY_ATTEMPTED":
+    "Completion has already been attempted.",
+  "platform.metaTransition.reason.APPROVAL_REQUIRED":
+    "An earlier approval is required.",
+  "platform.metaTransition.reason.TRANSITION_BUSY":
+    "A transition operation is still in progress.",
 } as const satisfies MessageDictionary;
