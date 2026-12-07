@@ -442,7 +442,10 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    assert.equal(new Set(adminCaptures).size, 24, `Missing ${locale} administrator captures`);
+    assert.equal(new Set(adminCaptures).size, 38, `Missing ${locale} administrator captures`);
+    assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-light-${locale}.png`));
+    assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-dark-${locale}.png`));
+    assert(!adminCaptures.some(path => path.includes("tenant-quick-jump-mobile-390-")));
     assert.deepEqual(journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/supervisor/`))), []);
     assertCaptureProducers(locale, "tenant-owner", splitCases);
@@ -2586,7 +2589,9 @@ test("Successful owner, administrator and platform fixture shards retain every n
     }
 
     const adminScreens = ["support-access", "support-access-review", "support-teams",
-      "team-access-members", "team-access-invite", "team-access-invite-email-rejected"];
+      "team-access-members", "team-access-invite", "team-access-invite-email-rejected",
+      "tenant-group-inbox", "tenant-rules", "tenant-ticket-workflows"];
+    const desktopAdminScreens = [...adminScreens, "tenant-quick-jump"];
     const role = "tenant_admin";
     const output = join(directory, "admin-outputs");
     for (const [index, project] of [...viewports, null].entries()) {
@@ -2601,7 +2606,8 @@ test("Successful owner, administrator and platform fixture shards retain every n
       const report = browserReportPath(shard, locale, role);
       await mkdir(join(directory, posix.dirname(report)), { recursive: true });
       await writeFile(join(directory, report), JSON.stringify({ shard, locale, role, status: "passed", cases }));
-      const paths = project ? ["light", "dark"].flatMap(theme => adminScreens.map(screen =>
+      const screens = project === "desktop" ? desktopAdminScreens : adminScreens;
+      const paths = project ? ["light", "dark"].flatMap(theme => screens.map(screen =>
         `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
       )) : [];
       for (const path of paths) {
