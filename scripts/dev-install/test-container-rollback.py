@@ -14,16 +14,22 @@ PROJECT = "wasalx-nightly-rollback"
 PG_TOOLS = ("psql", "pg_dump", "pg_restore")
 
 
-def docker(*args):
-    return subprocess.run(
+def docker(*args, verb=None):
+    result = subprocess.run(
         ["docker", *args],
         stdin=subprocess.DEVNULL,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        check=True,
+        check=False,
         timeout=90,
-    ).stdout.strip("\n")
+    )
+    if result.returncode:
+        # Keep Docker's own error for the failure report.
+        raise RuntimeError(
+            f"docker {verb or args[0]} exited {result.returncode}: {result.stderr.strip()}"
+        )
+    return result.stdout.strip("\n")
 
 
 def compose(root, *args):
@@ -36,6 +42,7 @@ def compose(root, *args):
         "--file",
         str(root / "deploy/runtime.json"),
         *args,
+        verb="compose " + args[0],
     )
 
 
@@ -88,16 +95,20 @@ def fixture_command():
     (root / "deploy/runtime.json").write_text(json.dumps(model), encoding="utf-8")
     verb = args[0]
     if args == ["ps"]:
-        rows = compose(root, "ps", "--all", "--no-trunc").splitlines()
-        image, command = (rows[0].index(field) for field in ("IMAGE", "COMMAND"))
-        service, created = (rows[0].index(field) for field in ("SERVICE", "CREATED"))
-        print(rows[0])
-        for row in rows[1:]:
+        header, *rows = compose(root, "ps", "--all", "--no-trunc").splitlines()
+        image, command = (header.index(field) for field in ("IMAGE", "COMMAND"))
+        service, created = (header.index(field) for field in ("SERVICE", "CREATED"))
+        listed = [("IMAGE", header)]
+        for row in rows:
             name = row[service:created].strip()
             pinned = declared[name]
             if row[image:command].strip() != routes.get(pinned, pinned):
                 raise ValueError("Compose image disagrees with the fixture publication")
-            print(row[:image] + pinned.ljust(command - image) + row[command:])
+            listed.append((pinned, row))
+        # A published pin can be longer than the routed reference Compose printed.
+        width = max(command - image, *(len(pinned) + 3 for pinned, _ in listed))
+        for pinned, row in listed:
+            print(row[:image] + pinned.ljust(width) + row[command:])
     elif len(args) == 3 and verb == "exec" and args[2] == "health":
         compose(root, "exec", "-T", args[1], "test", "-f", "/tmp/healthy")
     elif args in (["config"], ["pull"], ["up", "-d", "--wait"], ["down"]):
@@ -172,6 +183,24 @@ def main(work):
                 {"postgres", "keycloak-postgresql", "zammad-postgresql"},
             )
             self.addCleanup(self.remove_stack)
+
+        def invoke(self, action, work, scenario="healthy"):
+            # Start a fresh installer log so a failure reports only this call.
+            (self.state / "installer.stderr.log").unlink(missing_ok=True)
+            return super().invoke(action, work, scenario)
+
+        def installer_failure(self, result):
+            log = self.state / "installer.stderr.log"
+            detail = log.read_text(errors="replace") if log.exists() else ""
+            return f"{result.stderr}installer stderr log:\n{detail[-8000:]}"
+
+        def expect(self, action, work, outcome, scenario="healthy"):
+            result = self.invoke(action, work, scenario)
+            self.assertEqual(
+                (result.returncode, result.stdout.strip()),
+                (0, "DEV_DEPLOY_" + outcome),
+                self.installer_failure(result),
+            )
 
         def remove_stack(self):
             if (self.root / "deploy/runtime.json").exists():
@@ -316,12 +345,13 @@ def main(work):
                 previous / "compose.prepared.json", self.root / "deploy/compose.yaml"
             )
             docker_wrapper = self.root / "compose-wrapper"
-            subprocess.run(
+            started = subprocess.run(
                 [docker_wrapper, "up", "-d", "--wait"],
                 capture_output=True,
-                check=True,
+                text=True,
                 timeout=90,
             )
+            self.assertEqual(started.returncode, 0, started.stderr)
             for name in self.databases:
                 self.sql(
                     name,
@@ -342,10 +372,10 @@ def main(work):
             current, _ = self.make_candidate(2, commit, pending=True)
             self.expect("prepare", current, "PREPARED")
             failed = self.invoke("install", current)
-            self.assertEqual((failed.returncode, failed.stdout), (1, ""), failed.stderr)
             self.assertEqual(
-                failed.stderr.strip(),
-                "DEV_CONTAINER_INSTALL_FAILED: Compose exec failed",
+                (failed.returncode, failed.stdout, failed.stderr.strip()),
+                (1, "", "DEV_CONTAINER_INSTALL_FAILED: Compose exec failed"),
+                self.installer_failure(failed),
             )
             journal = current / "container-install.json"
             state = json.loads(journal.read_bytes())

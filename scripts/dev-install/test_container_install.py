@@ -1,6 +1,8 @@
 """Exercise the installer using only the receiving wrapper's command surface."""
 
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -739,6 +741,125 @@ class ContainerInstallerTest(ContainerInstallerFixture, unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1)
         self.assertFalse((self.root / "deploy/compose.yaml").exists())
+
+
+class ContainerRollbackHarnessTest(unittest.TestCase):
+    """Check the nightly rollback proof's fixture wrapper without a Docker daemon."""
+
+    def setUp(self):
+        self.harness = run_path(str(HERE / "test-container-rollback.py"))
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_docker_failure_reports_the_compose_verb_and_daemon_error(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "docker"
+        fake.write_text("#!/bin/sh\necho 'synthetic daemon refusal' >&2\nexit 3\n")
+        fake.chmod(0o700)
+        with patch.dict(
+            os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, r"^docker compose up exited 3: synthetic daemon refusal$"
+            ):
+                self.harness["compose"](self.root, "up", "-d", "--wait")
+
+    def test_ps_keeps_columns_when_a_pin_is_longer_than_its_routed_image(self):
+        routed = "fixture@sha256:" + "1" * 64
+        pinned = "ghcr.io/wasalx/control-api@sha256:" + "2" * 64
+        model = {
+            "services": {
+                "control-api": {"image": pinned},
+                "postgres": {"image": routed},
+            }
+        }
+        (self.root / "deploy").mkdir()
+        write_json(self.root / "deploy/compose.yaml", model)
+        write_json(self.root / "images.json", {"postgres": routed, pinned: routed})
+        widths = (30, len(routed) + 3, 34, 14, 17, 27)
+
+        def row(*values):
+            return (
+                "".join(str(value).ljust(width) for value, width in zip(values, widths))
+                + values[-1]
+            )
+
+        table = "\n".join(
+            (
+                row(
+                    "NAME", "IMAGE", "COMMAND", "SERVICE", "CREATED", "STATUS", "PORTS"
+                ),
+                row(
+                    "fixture-control-api-1",
+                    routed,
+                    '"/bin/sh -ec true"',
+                    "control-api",
+                    "9 seconds ago",
+                    "Up 3 seconds",
+                    "",
+                ),
+                row(
+                    "fixture-postgres-1",
+                    routed,
+                    '"docker-entrypoint.sh postgres"',
+                    "postgres",
+                    "9 seconds ago",
+                    "Up 8 seconds (healthy)",
+                    "127.0.0.1:25432->5432/tcp",
+                ),
+            )
+        )
+        calls = []
+        fixture = self.harness["fixture_command"]
+
+        def compose(root, *args):
+            calls.append(args)
+            return table
+
+        output = io.StringIO()
+        with (
+            patch.dict(fixture.__globals__, {"compose": compose}),
+            patch.object(sys, "argv", [str(self.root / "compose-wrapper"), "ps"]),
+            redirect_stdout(output),
+        ):
+            fixture()
+        self.assertEqual(calls, [("ps", "--all", "--no-trunc")])
+        verified = subprocess.run(
+            [shutil.which("node"), HERE / "container-stack.mjs", "verify-stack"],
+            input=json.dumps({"model": model, "output": output.getvalue()}),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(
+            (verified.returncode, verified.stdout.strip()), (0, "true"), verified.stderr
+        )
+
+    def test_main_refuses_remote_docker_and_non_hosted_runners_before_docker(self):
+        main = self.harness["main"]
+        refused = MagicMock(side_effect=AssertionError("Docker must not be called"))
+        hosted = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}
+        for environment, reason in (
+            (
+                {**hosted, "DOCKER_HOST": "tcp://192.0.2.1:2376"},
+                "Remote Docker endpoints",
+            ),
+            ({**hosted, "DOCKER_CONTEXT": "remote"}, "Remote Docker endpoints"),
+            (
+                {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"},
+                "hosted runner",
+            ),
+        ):
+            with (
+                self.subTest(environment=environment),
+                patch.dict(os.environ, environment, clear=True),
+                patch.dict(main.__globals__, {"docker": refused}),
+                self.assertRaisesRegex(ValueError, reason),
+            ):
+                main(self.root)
+        refused.assert_not_called()
 
 
 if __name__ == "__main__":

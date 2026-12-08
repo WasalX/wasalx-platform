@@ -258,6 +258,13 @@ block_registry_egress() {
     for tool in iptables ip6tables; do
       sudo "$tool" -I OUTPUT 1 ! -o lo -m cgroup --path "${group#/}" -j REJECT
       sudo "$tool" -C OUTPUT ! -o lo -m cgroup --path "${group#/}" -j REJECT
+      [[ "$unit" == docker.service ]] || continue
+      # Docker's userland proxy serves loopback-published ports from this
+      # cgroup and reaches each container over its local bridge.
+      for bridge in docker0 br-+; do
+        sudo "$tool" -I OUTPUT 1 -o "$bridge" -m cgroup --path "${group#/}" -j ACCEPT
+        sudo "$tool" -C OUTPUT -o "$bridge" -m cgroup --path "${group#/}" -j ACCEPT
+      done
     done
   done
   for family in 4 6; do
@@ -320,7 +327,7 @@ if [[ "${1:-}" == fresh-held ]]; then
   held_stage=(--env-file "$held_env" --project-name "$held_project" --dev-simulator --local-registry "$registry")
   phase held-preflight 2m "${installer[@]}" preflight "${held_stage[@]}" --capture-preimage
   phase held-preload 4m "${installer[@]}" preload-hosted "${held_stage[@]}" "${hosted[@]}"
-  phase held-admission 3m "${installer[@]}" admit-hosted "${held_stage[@]}" "${hosted[@]}"
+  phase held-admission 4m "${installer[@]}" admit-hosted "${held_stage[@]}" "${hosted[@]}"
   phase held-install 8m "${installer[@]}" replace "${held_stage[@]}" "${hosted[@]}" --drained --dev-fresh-held
   phase held-smoke 2m "${installer[@]}" smoke "${held_stage[@]}" "${hosted[@]}" --dev-fresh-held
   # Publish only the lifecycle fields selected from the live Docker inspect receipt.
