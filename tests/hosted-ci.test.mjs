@@ -3821,7 +3821,8 @@ test("ci-gate requires a passing Tier 3 dispatch on the exact PR head", async t 
     }
   });
   await t.test("an unreadable run or job list fails closed", async () => {
-    const unreadableRuns = await run({ runs: null, expected: 1 });
+    // The fake API prints null and fails, and the run list cannot be read.
+    const unreadableRuns = await run({ runs: null, expected: 5 });
     assert.deepEqual(unreadableRuns.calls, [runsEndpoint]);
     const unreadableJobs = await run({ runs: [dispatch(7)], expected: 1 });
     assert.deepEqual(unreadableJobs.calls, [runsEndpoint, jobsEndpoint(7)]);

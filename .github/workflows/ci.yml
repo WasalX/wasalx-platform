@@ -1357,7 +1357,7 @@ jobs:
             if jq -e --argjson suites "$suites" '
               [.[].jobs[]] as $jobs
               | all($suites[]; . as $prefixes
-                | [$jobs[] | select(.name as $name | any($prefixes[]; $name == . or ($name | startswith(. + " "))))]
+                | [$jobs[] | select(.name as $name | any($prefixes[]; . as $prefix | $name == $prefix or ($name | startswith($prefix + " "))))]
                 | length > 0 and all(.[]; .conclusion == "success"))' <<< "$jobs" >/dev/null; then
               echo "Tier 3 evidence: ci.yml run $run passed $names on head $HEAD_SHA." | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
