@@ -1,5 +1,37 @@
+// Shared browser readiness. tests/browser-readiness.test.mjs enforces its use.
+// One rule it cannot detect reliably: after an action that mounts or remounts
+// a panel (tab switch, navigation, reload), wait for that panel's own read to
+// render before changing state that a `page.route` handler reads (#1407).
 import AxeBuilder from "@axe-core/playwright";
 import { expect } from "@playwright/test";
+
+/**
+ * The one settle check for measurements and audits: fonts are loaded and
+ * finite animations have finished. Looping animations never finish, so they
+ * are cancelled back to their base style. Unlike a Playwright screenshot with
+ * `animations: "disabled"`, they are not restored afterwards: `axeOnReady`
+ * returns before its caller runs the audit, so a restore would bring back the
+ * mid-animation state the audit must not see, and `play()` on a cancelled CSS
+ * animation restarts it rather than resuming it. A cancelled CSS animation
+ * starts again when its element remounts or its `animation-name` changes.
+ * @param {import("@playwright/test").Page} page
+ */
+function pageSettled(page) {
+  return page.evaluate(async () => {
+    await document.fonts.ready;
+    for (const animation of document.getAnimations()) {
+      if (animation.effect?.getComputedTiming().endTime === Infinity) {
+        animation.cancel();
+      }
+    }
+    return (
+      document.fonts.status === "loaded" &&
+      document
+        .getAnimations()
+        .every(({ pending, playState }) => !pending && playState !== "running")
+    );
+  });
+}
 
 /**
  * @template T
@@ -13,22 +45,20 @@ export async function readStableLayout(page, measure) {
   await expect
     .poll(
       async () => {
-        await page.evaluate(async () => {
-          await document.fonts.ready;
-        });
+        const pageReady = await pageSettled(page);
         measurement = await measure();
-        const fontsLoaded = await page.evaluate(
-          () => document.fonts.status === "loaded",
-        );
         const snapshot =
-          fontsLoaded && measurement != null
+          pageReady && measurement != null
             ? JSON.stringify(measurement)
             : undefined;
         const settled = snapshot !== undefined && snapshot === previous;
         previous = snapshot;
         return settled;
       },
-      { message: "Layout must settle before measuring" },
+      {
+        message:
+          "Fonts, finite animations and layout must settle before measuring",
+      },
     )
     .toBe(true);
   return measurement;
@@ -69,23 +99,9 @@ export async function axeOnReady(page, ...selectors) {
     audit.include(selector);
   }
   await expect
-    .poll(
-      () =>
-        page.evaluate(
-          () =>
-            document.fonts.status === "loaded" &&
-            document
-              .getAnimations()
-              .every(
-                ({ effect, pending, playState }) =>
-                  effect?.getComputedTiming().endTime === Infinity ||
-                  (!pending && playState !== "running"),
-              ),
-        ),
-      {
-        message: "Fonts and finite animations must settle before an axe audit",
-      },
-    )
+    .poll(() => pageSettled(page), {
+      message: "Fonts and finite animations must settle before an axe audit",
+    })
     .toBe(true);
   return audit;
 }

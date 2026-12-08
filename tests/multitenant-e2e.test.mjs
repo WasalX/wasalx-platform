@@ -28,6 +28,7 @@ import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { languageTag, textDirection } from "../lib/i18n/locales.ts";
 import { chromium, expect } from "@playwright/test";
+import { pressWhenReady } from "./helpers/browser-readiness.mjs";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
 import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
@@ -251,8 +252,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       name: "Tenant Beta",
       exact: true,
     });
-    await workspaceSwitch.focus();
-    await page.keyboard.press("Enter");
+    await pressWhenReady(workspaceSwitch, "Enter");
     assert.notEqual(await workspaceDetails.getAttribute("open"),null);
     await page.keyboard.press("Tab");
     await page.waitForFunction(()=>document.activeElement?.textContent?.includes("Tenant Beta"));

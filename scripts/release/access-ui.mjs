@@ -33,7 +33,7 @@ export async function runAccessUi({m,page,localRoot,request,control,observe,poll
   await page.goto(m.origin+'/app?view=connections'+(reconnect?'&connection='+m.target.connectionId:''),{waitUntil:'domcontentloaded'});
   assert.equal(await page.locator('html').getAttribute('lang'),context.locale);assert.equal(await page.locator('html').getAttribute('dir'),context.locale==='ar'?'rtl':'ltr');
   await page.locator('[data-application-ready="true"]').waitFor({state:'visible',timeout:20000});
-  if(reconnect){const open=page.getByRole('button',{name:t('tenant.metaSignup.reconnect.open'),exact:true});await open.focus();await page.keyboard.press('Enter');}
+  if(reconnect){const open=page.getByRole('button',{name:t('tenant.metaSignup.reconnect.open'),exact:true});await open.focus();await open.click({trial:true});await open.press('Enter');}
   else{
    await page.getByRole('button',{name:t('tenant.connections.connect'),exact:true}).click();const dialog=page.getByRole('dialog',{name:t('tenant.setup.ariaLabel')});
    await dialog.getByLabel(t('tenant.setup.name.label')).fill('Synthetic existing access '+m.runId);await dialog.getByText(t('tenant.setup.providers.metaTitle'),{exact:true}).click();
@@ -45,7 +45,7 @@ export async function runAccessUi({m,page,localRoot,request,control,observe,poll
   const key=reconnect?'tenant.metaSignup.reconnect.prepare':'tenant.metaSignup.addAccess.prepare',prepare=section.getByRole('button',{name:t(key),exact:true});
   await poll(async()=>prepare.isEnabled(),Boolean);await lease();await checkpoint({phase:'intent',step:'access-ui-start'});
   const startResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/connections/meta/signup/attempts'&&r.request().method()==='POST',{timeout:25000});
-  const [started]=await Promise.all([startResponse,prepare.focus().then(()=>page.keyboard.press('Enter'))]);assert(started.ok());let view=await started.json();
+  const [started]=await Promise.all([startResponse,prepare.focus().then(()=>prepare.click({trial:true})).then(()=>prepare.press('Enter'))]);assert(started.ok());let view=await started.json();
   const startBody=started.request().postDataJSON();assert.equal(startBody.name,reconnect?m.target.name:'Synthetic existing access '+m.runId);assert.equal(startBody.payerMode,'CUSTOMER');
   if(reconnect)assert.equal(startBody.targetConnectionId,m.target.connectionId);else assert.equal(startBody.purpose,'ADD_ACCESS');
   assert.equal(view.status,'AWAITING_AUTHORIZATION');const id=view.attemptId,path='/api/connections/meta/signup/attempts/'+id;
@@ -56,17 +56,18 @@ export async function runAccessUi({m,page,localRoot,request,control,observe,poll
   const issued=await control('POST','/signup/code',{});issuedCode=issued.code;assert(issued.expiresAt>Date.now());
   const [exchanged]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname===path+'/exchange'&&r.request().method()==='POST',{timeout:25000}),page.evaluate(code=>{const cb=window.__wasalxDevCallbacks.shift();if(!cb||window.__wasalxDevCallbacks.length)throw Error('Unexpected SDK callback');cb({authResponse:{code}});},issuedCode)]);assert(exchanged.ok());view=await exchanged.json();assert.equal(view.status,'SELECTION_REQUIRED');
   assert.equal(view.choices.length,1);assert.equal(view.choices[0].numberState,'REGISTERED');assert.equal(view.choices[0].selectable,true);assert.equal(await section.locator('input[type="password"]').count(),0);
-  const radio=section.getByRole('radio');assert.equal(await radio.count(),1);await radio.focus();await page.keyboard.press('Space');assert.equal(await radio.isChecked(),true);
+  const radio=section.getByRole('radio');assert.equal(await radio.count(),1);await radio.focus();await radio.click({trial:true});await radio.press('Space');assert.equal(await radio.isChecked(),true);
   const selectKey=reconnect?'tenant.metaSignup.reconnect.select':'tenant.metaSignup.addAccess.select',select=section.getByRole('button',{name:t(selectKey),exact:true});
   const snap=async(name,action=select)=>{await heading.scrollIntoViewIfNeeded();const record=async(n,bytes)=>{assert(bytes.length<10*1024*1024);await capture(n,bytes);names.push({name:n,sha256:createHash('sha256').update(bytes).digest('hex')});};
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Horizontal page overflow');
-   const box=await action.boundingBox();assert(box&&box.width>=24&&box.height>=24,'Action target smaller than 24 CSS px');
    if(!reconnect&&name==='add-access-paused-completion')await record(name,await page.screenshot());
    else if(context.width<=400||!reconnect){await record(name+'-top',await page.screenshot());await action.scrollIntoViewIfNeeded();await record(name+'-actions',await page.screenshot());}
    else await record(name,await section.screenshot());
+   // Measure after the captures so the ready read cannot move the -top evidence.
+   await action.scrollIntoViewIfNeeded();const box=await action.boundingBox();assert(box&&box.width>=24&&box.height>=24,'Action target smaller than 24 CSS px');
   };
   await snap(reconnect?'reconnect-exact-preview':'add-access-selection');await lease();await checkpoint({phase:'intent',step:'access-ui-select',attemptId:id});
-  const [selected]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname===path+'/select'&&r.request().method()==='POST',{timeout:25000}),select.focus().then(()=>page.keyboard.press('Enter'))]);assert(selected.ok());
+  const [selected]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname===path+'/select'&&r.request().method()==='POST',{timeout:25000}),select.focus().then(()=>select.click({trial:true})).then(()=>select.press('Enter'))]);assert(selected.ok());
   assert.deepEqual(selected.request().postDataJSON(),{expectedRevision:view.revision,selectionRevision:view.selectionRevision,choiceId:view.choices[0].choiceId});
   view=await poll(()=>request(path),v=>!['EXCHANGING','PROVISIONING'].includes(v.status));
   const proof=assertAccessOutcome(m,view,await control('GET','/signup'),await observe(id),before);
