@@ -153,6 +153,23 @@ export async function assertSignedMetaCostIsolation(
       "UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3",
       [restoreRole, tenantId, actor],
     );
+    // Later journeys count the subject's workspaces, so leave tenant A again.
+    if (f) {
+      await admin.query("BEGIN");
+      try {
+        await admin.query("SELECT set_config('app.tenant_id',$1,true)", [
+          f.tenantId,
+        ]);
+        await admin.query(
+          "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
+          [f.tenantId, actor],
+        );
+        await admin.query("COMMIT");
+      } catch (error) {
+        await admin.query("ROLLBACK");
+        throw error;
+      }
+    }
     await f?.close();
   }
 }
