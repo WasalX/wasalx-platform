@@ -25,15 +25,27 @@ import {
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 // Locale catalogues that test sources import directly, keyed by module path.
 const catalogRoot = new URL("../lib/i18n/messages/", import.meta.url);
+
+// Maps a recursive listing of the catalogue folder, with either path separator,
+// to [module path, file relative to the folder] pairs.
+export function catalogFiles(listing) {
+  return listing
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => /^[a-z]+\/[\w-]+\.ts$/u.test(file))
+    .map((file) => [
+      "lib/i18n/messages/" + file.replace(/(?:\/index)?\.ts$/u, ""),
+      file,
+    ]);
+}
+
 const catalogModules = new Map(
   await Promise.all(
-    readdirSync(catalogRoot, { recursive: true })
-      .map((file) => file.replaceAll("\\", "/"))
-      .filter((file) => /^[a-z]+\/[\w-]+\.ts$/u.test(file))
-      .map(async (file) => [
-        "lib/i18n/messages/" + file.replace(/(?:\/index)?\.ts$/u, ""),
+    catalogFiles(readdirSync(catalogRoot, { recursive: true })).map(
+      async ([module, file]) => [
+        module,
         { ...(await import(new URL(file, catalogRoot))) },
-      ]),
+      ],
+    ),
   ),
 );
 const parse = (file, text) =>

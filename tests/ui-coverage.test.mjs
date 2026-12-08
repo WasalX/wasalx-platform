@@ -96,24 +96,29 @@ test("real application and Storybook tests cover controls in the app inventory",
     );
 
   // Collection floors: the map once reported 2/1,175 while every role passed dozens of journeys (#1419).
-  // Set below the 35 total and 4 per role credited once scoped and positional queries block (#1433).
+  // Each floor is the exact count measured on the fix head (#1433). The analysis is deterministic, so
+  // floors only rise: raise one when a change credits more, and lower one only with a QA decision
+  // recorded on the PR that causes the drop.
+  const totalFloor = 35;
+  const desktopFloors = {
+    tenant_owner: { controls: 20, routes: 6 },
+    tenant_admin: { controls: 14, routes: 2 },
+    supervisor: { controls: 4, routes: 1 },
+    agent: { controls: 4, routes: 2 },
+    auditor: { controls: 7, routes: 1 },
+  };
   assert(
-    covered.size >= 25,
-    `Only ${covered.size} controls are credited across all profiles`,
+    covered.size >= totalFloor,
+    `Only ${covered.size} controls are credited across all profiles (floor ${totalFloor})`,
   );
-  for (const role of [
-    "tenant_owner",
-    "tenant_admin",
-    "supervisor",
-    "agent",
-    "auditor",
-  ]) {
+  for (const [role, floor] of Object.entries(desktopFloors)) {
     const row = rows.find(
       (entry) => entry.role === role && entry.viewport === "desktop",
     );
     assert(
-      row.coveredControls.size >= 3 && row.covered.length >= 1,
-      `${role}/desktop credits ${row.coveredControls.size} controls on ${row.covered.length} routes`,
+      row.coveredControls.size >= floor.controls &&
+        row.covered.length >= floor.routes,
+      `${role}/desktop credits ${row.coveredControls.size} controls on ${row.covered.length} routes (floor ${floor.controls} on ${floor.routes})`,
     );
   }
 

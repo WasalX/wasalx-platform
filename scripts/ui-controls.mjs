@@ -851,6 +851,13 @@ export function controlInventory({ files, read, pageRoute, messages }) {
   };
 }
 
+// Locator options the matcher models; text queries default to exact only.
+const modelledOptions = {
+  getByRole: ["name", "exact", "includeHidden"],
+  getByTestId: [],
+  locator: [],
+};
+
 export function controlLocator(node, bindings, value, originOf) {
   if (!node) return;
   const alias =
@@ -898,10 +905,11 @@ export function controlLocator(node, bindings, value, originOf) {
     options?.properties.findLast((entry) => entry.name.text === key);
   const optionValue = (entry) =>
     entry && value(entry.initializer ?? entry.name, bindings);
+  // Any other option (has, hasText, hasNot, hasNotText, checked, level…) narrows
+  // the query beyond the model, so such a query earns no credit, like filter().
   if (
-    method === "getByRole" &&
     options?.properties.some(
-      ({ name }) => !["name", "exact", "includeHidden"].includes(name.text),
+      ({ name }) => !(modelledOptions[method] ?? ["exact"]).includes(name.text),
     )
   )
     return;

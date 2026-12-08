@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { uiCoverage } from "../scripts/ui-coverage.mjs";
+import { catalogFiles, uiCoverage } from "../scripts/ui-coverage.mjs";
 
 // Journey shapes from the application suite that the coverage map once credited as zero (#1419).
 const app = `
@@ -9,7 +9,6 @@ const app = `
       <button>{t("save")}</button>
       <button>{t("refresh")}</button>
       <button>{row.title}</button>
-      <button>{t(\`\${group}\${suffix}\`)}</button>
       <a href="/platform">{t("operations")}</a>
       <button role="tab">{t(\`tabs.\${tab}\`)}</button>
       <button id="dynamic-tab" role="tab">{t("tabs.privacy")}</button>
@@ -165,13 +164,25 @@ test("route-neutral data calls and page listeners keep the route", () => {
 });
 
 test("an unbounded template key is an unknown name that neither earns nor blocks", () => {
-  const result = credited(`
+  const result = credited(
+    `
     test("unbounded", async ({ page }) => {
       await page.goto("/");
       await page.getByRole("button", { name: "Refresh status", exact: true }).click();
       await page.getByRole("button", { name: "General", exact: true }).click();
     });
-  `);
+  `,
+    {
+      "app/page.tsx": `
+        export default function Page() {
+          return <>
+            <button>{t("refresh")}</button>
+            <button>{t(\`\${group}\${suffix}\`)}</button>
+          </>;
+        }
+      `,
+    },
+  );
   assert.deepEqual(result.owner, ["Refresh status"]);
 });
 
@@ -214,28 +225,82 @@ test("scoped locators credit only when no other control on the route can match",
   for (const [label, locator, expected] of [
     [
       "data-named rows may be the scoped hit",
-      'locator("main").getByRole("button", { name: "Save", exact: true })',
+      'page.locator("main").getByRole("button", { name: "Save", exact: true })',
       [],
     ],
     [
-      "helper scope",
-      'getByRole("region").getByRole("button", { name: "Refresh status", exact: true })',
+      "chained region scope",
+      'page.getByRole("region").getByRole("button", { name: "Refresh status", exact: true })',
+      [],
+    ],
+    [
+      "helper-returned scope",
+      'section().getByRole("button", { name: "Refresh status", exact: true })',
       [],
     ],
     [
       "the only possible link",
-      'locator("main").getByRole("link", { name: "Operations", exact: true })',
+      'page.locator("main").getByRole("link", { name: "Operations", exact: true })',
       ["Operations"],
     ],
   ]) {
     await t.test(label, () => {
       const result = credited(`
         test("scoped", async ({ page }) => {
+          const section = () => page.locator("section");
           await page.goto("/");
-          await page.${locator}.click();
+          await ${locator}.click();
         });
       `);
       assert.deepEqual(result.owner, expected);
     });
   }
+});
+
+test("locator options that narrow the query earn no credit", async (t) => {
+  const page = `
+    export default function Page() {
+      return <>
+        <button data-action="delete">Delete</button>
+        {rows.map((row) => <button {...row.props}>{row.title}</button>)}
+      </>;
+    }
+  `;
+  for (const [label, locator, expected] of [
+    ["hasText", '{ hasText: "Invoice" }', []],
+    ["hasNotText", '{ hasNotText: "Delete" }', []],
+    ["has", '{ has: page.getByText("Invoice") }', []],
+    ["hasNot", '{ hasNot: page.getByText("Delete") }', []],
+    ["no option", "", ["Delete"]],
+  ]) {
+    await t.test(label, () => {
+      const result = credited(
+        `
+        test("options", async ({ page }) => {
+          await page.goto("/");
+          await page.locator("button[data-action=delete]"${locator && ", " + locator}).click();
+        });
+      `,
+        { "app/page.tsx": page },
+      );
+      assert.deepEqual(result.owner, expected);
+    });
+  }
+});
+
+test("catalogue discovery reads listings with either path separator", () => {
+  assert.deepEqual(
+    catalogFiles([
+      "en\\tenant.ts",
+      "en/index.ts",
+      "ar\\index.ts",
+      "en\\nested\\deep.ts",
+      "README.md",
+    ]),
+    [
+      ["lib/i18n/messages/en/tenant", "en/tenant.ts"],
+      ["lib/i18n/messages/en", "en/index.ts"],
+      ["lib/i18n/messages/ar", "ar/index.ts"],
+    ],
+  );
 });
