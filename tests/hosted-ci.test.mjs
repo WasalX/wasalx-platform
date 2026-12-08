@@ -292,7 +292,7 @@ inputs:
   dependency-key: {}
 outputs:
   dependency-key:
-    value: ${{ steps.key.outputs.key }}
+    value: \${{ steps.key.outputs.key }}
 runs:
   using: composite
   steps:
@@ -302,7 +302,7 @@ runs:
     - uses: actions/cache/restore@v6
       if: inputs.task == 'build' && inputs.force-build != 'true' && github.event_name == 'pull_request'
       with:
-        key: services-build-v1-${{ inputs.dependency-key }}
+        key: services-build-v1-\${{ inputs.dependency-key }}
 `) };
   const job = parse(`
 if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && needs.changes.outputs.checks != 'false')
@@ -314,14 +314,14 @@ strategy:
       - {reads: yes, node: *node}
 steps:
   - uses: actions/setup-node@v7
-    with: {node-version: "${{ matrix.node }}"}
+    with: {node-version: "\${{ matrix.node }}"}
   - uses: ${action}
     id: install
   - uses: ${action}
     with:
       task: build
-      force-build: ${{ matrix.reads == 'no' }}
-      dependency-key: ${{ steps.install.outputs.dependency-key }}
+      force-build: \${{ matrix.reads == 'no' }}
+      dependency-key: \${{ steps.install.outputs.dependency-key }}
 `);
   const pins = () => serviceBuildPins(job, ["schedule", "pull_request"], actions, "fixture");
   assert.deepEqual(pins(), ["24.13.1"]);
