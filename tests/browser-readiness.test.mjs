@@ -45,11 +45,19 @@ function isKeyboardActivation(call) {
   );
 }
 
+// A named key such as Tab, ArrowDown, F2 or Shift+Tab, as opposed to a selector.
+const keyName = /^(?:(?:Shift|Control|Alt|Meta|ControlOrMeta)\+)*[A-Z][A-Za-z0-9]*$/u;
+
 // locator.press(key, options) and elementHandle.press(key, options), or
 // page.press(selector, key, options) and frame.press(selector, key, options).
+// When neither form can be told apart, the second argument is the key, so an
+// unknown key is still flagged.
 function pressedKey(call) {
   const [first, second] = call.arguments;
-  return second && !ts.isObjectLiteralExpression(second) ? second : first;
+  if (!second || ts.isObjectLiteralExpression(second)) return first;
+  if (ts.isStringLiteralLike(second)) return second;
+  if (ts.isStringLiteralLike(first) && keyName.test(first.text)) return first;
+  return second;
 }
 
 const axeModule = /^(?:@axe-core\/|axe-core(?:\/|$))/u;
@@ -438,6 +446,7 @@ export const audit = (page) => new AxeBuilder({ page }).analyze();`,
     ],
   ];
   for (const [token, path, source, expected] of wrappers) {
+    assert(guardedOperation.test(source), `${path} not selected by the scan`);
     assert.deepEqual(
       guardedTokens.filter((candidate) =>
         new RegExp(candidate, "iu").test(source),
@@ -481,7 +490,7 @@ export { default as Wrapped, type Spec } from "@axe-core/playwright";`;
 });
 
 test("guard rejects locator presses without a readiness wait", () => {
-  const unready = `async function journey(page, frame, button, box, key) {
+  const unready = `async function journey(page, frame, button, box, key, options) {
   await button.press("Enter");
   await box.press('Space');
   await button.focus().then(() => button.press("Enter"));
@@ -489,6 +498,9 @@ test("guard rejects locator presses without a readiness wait", () => {
   await frame.press("#save", " ");
   await button.press(key);
   await button.press(" ", { delay: 10 });
+  await button.press("Enter", options);
+  await button.press(key, options);
+  await page.press("#save", key);
 }`;
   const press = "Use pressWhenReady to wait for keyboard activation to be actionable.";
   const violations = violationsIn("tests/press.test.mjs", unready);
@@ -500,6 +512,9 @@ test("guard rejects locator presses without a readiness wait", () => {
     `tests/press.test.mjs:6:9 ${press}`,
     `tests/press.test.mjs:7:9 ${press}`,
     `tests/press.test.mjs:8:9 ${press}`,
+    `tests/press.test.mjs:9:9 ${press}`,
+    `tests/press.test.mjs:10:9 ${press}`,
+    `tests/press.test.mjs:11:9 ${press}`,
   ]);
   assert.throws(() => assertReady(violations), { code: "ERR_ASSERTION" });
   const focusedKey = `async function journey(page, button, key) {
@@ -509,7 +524,7 @@ test("guard rejects locator presses without a readiness wait", () => {
   assert.deepEqual(violationsIn("tests/key.test.mjs", focusedKey), [
     `tests/key.test.mjs:2:9 ${press}`,
   ]);
-  const ready = `async function journey(page, button, key) {
+  const ready = `async function journey(page, button, key, options) {
   await pressWhenReady(button, "Enter");
   await pressWhenReady(button, "Space", { alreadyFocused: true });
   await pressWhenReady(button, " ");
@@ -517,6 +532,8 @@ test("guard rejects locator presses without a readiness wait", () => {
   await button.press("Tab");
   await button.press("Escape");
   await button.press("ArrowDown", { delay: 10 });
+  await button.press("Tab", options);
+  await button.press("Shift+Tab", options);
   await page.press("#search", "Tab");
   await page.keyboard.press(key);
 }`;

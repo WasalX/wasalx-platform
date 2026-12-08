@@ -4,6 +4,7 @@ import { captureViewport } from "./viewport-capture";
 import type { MetaCostUsageSnapshot } from "../../packages/core/src/meta-cost";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
+import { registerMetaCostCaptures } from "./meta-cost-captures.fixture";
 import { registerSliceFiveTabletJourney } from "./slice-five-tablet.fixture";
 import { waitForTenantView } from "./tenant-view-ready";
 
@@ -166,3 +167,4 @@ if (role === "auditor" || role === "tenant_admin") {
 }
 
 registerSliceFiveTabletJourney(result);
+registerMetaCostCaptures(result);
