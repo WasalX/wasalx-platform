@@ -577,7 +577,8 @@ export function registerGroupInviteJourneys(
               );
               return {
                 found: controls.length,
-                pageFits: document.documentElement.scrollWidth <= innerWidth + 1,
+                pageFits:
+                  document.documentElement.scrollWidth <= innerWidth + 1,
                 fits: controls.every((button) => {
                   const rect = button.getBoundingClientRect();
                   return (
@@ -592,7 +593,10 @@ export function registerGroupInviteJourneys(
             { names },
           );
         expect(
-          await insideDrawer([label.copy, label.show, label.reset], drawer(page)),
+          await insideDrawer(
+            [label.copy, label.show, label.reset],
+            drawer(page),
+          ),
         ).toEqual({ found: 3, pageFits: true, fits: true });
 
         await action(invite, label.show).click();
