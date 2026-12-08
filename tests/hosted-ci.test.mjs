@@ -768,6 +768,12 @@ test("job limits fail above their cap without an unexpired dated deviation", () 
   assert.throws(() => jobLimitDeviations(row("These limits stay " + link)), /names its job limits/u);
   assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) " + link, "2026-12-2")), /needs a review date/u);
   assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) " + link, "22 December 2026")), /needs a review date/u);
+  // A review date must name a real calendar day, so a row cannot dodge expiry with an impossible date.
+  for (const review of ["2026-02-30", "2026-02-29", "2026-04-31", "2026-13-01", "2026-00-10", "2026-12-00", "2026-12-32"]) {
+    assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) " + link, review)), /needs a review date/u, review);
+  }
+  assert.deepEqual(jobLimitDeviations(row("`ci.yml/a` (3 min) " + link, "2028-02-29")),
+    new Map([["ci.yml/a", { review: "2028-02-29", minutes: 3 }]]));
   assert.throws(() => jobLimitDeviations(row("`ci.yml/a` and `ci.yml/b` (4 min) " + link)), /holds minutes for each job limit/u);
   assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (0 min) " + link)), /holds minutes for each job limit/u);
 });
