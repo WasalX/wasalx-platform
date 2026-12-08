@@ -742,31 +742,52 @@ function jobLimitFindings(limits, deviations, today) {
   return findings;
 }
 
-test("job limits fail above their cap without an unexpired dated deviation", () => {
+test("job limits fail above their cap without an unexpired dated deviation", async t => {
   const label = "ci.yml/example";
   const overCap = new Map([[label, { minutes: 4, p95Seconds: 120 }]]);
   const holds = minutes => new Map([[label, { review: "2026-12-22", minutes }]]);
   const deviation = holds(4);
-  assert.deepEqual(jobLimitFindings(overCap, new Map(), "2026-12-08"), [label + ": 4 min must equal its 3 min cap (p95 120 s)"]);
-  assert.deepEqual(jobLimitFindings(overCap, deviation, "2026-12-22"), []);
-  assert.deepEqual(jobLimitFindings(overCap, deviation, "2026-12-23"), [label + ": deviation expired on 2026-12-22"]);
-  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 2, p95Seconds: 120 }]]), new Map(), "2026-12-08"),
-    [label + ": 2 min must equal its 3 min cap (p95 120 s)"]);
-  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 3, p95Seconds: 120 }]]), holds(3), "2026-12-08"),
-    [label + ": 3 min fits its 3 min cap, so remove its deviation"]);
-  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 3, p95Seconds: 120, slowestSeconds: 200 }]]), new Map(), "2026-12-08"),
-    [label + ": the slowest recorded success took 200 s, above the 3 min limit"]);
-  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 2 }]]), new Map(), "2026-12-08"),
-    [label + ": 2 min has no recorded sample and no deviation"]);
-  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 2 }]]), holds(2), "2026-12-08"), []);
-  assert.deepEqual(jobLimitFindings(new Map(), deviation, "2026-12-08"), [label + ": deviation names no job limit"]);
-  // A held limit never rises above the minutes its row holds, sampled or not, and a lowered limit lowers its row.
-  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 30, p95Seconds: 120 }]]), deviation, "2026-12-08"),
-    [label + ": 30 min is above the 4 min its deviation holds"]);
-  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 20 }]]), holds(5), "2026-12-08"),
-    [label + ": 20 min is above the 5 min its deviation holds"]);
-  assert.deepEqual(jobLimitFindings(overCap, holds(5), "2026-12-08"),
-    [label + ": 4 min is below the 5 min its deviation holds, so lower the row"]);
+  const limit = (minutes, measured = { p95Seconds: 120 }) => new Map([[label, { minutes, ...measured }]]);
+  await t.test("a limit above its cap needs an unexpired deviation that holds it", () => {
+    assert.deepEqual(jobLimitFindings(overCap, new Map(), "2026-12-08"),
+      [label + ": 4 min is above its 3 min cap (p95 120 s) and no deviation holds it"]);
+    assert.deepEqual(jobLimitFindings(overCap, deviation, "2026-12-22"), []);
+    assert.deepEqual(jobLimitFindings(overCap, deviation, "2026-12-23"), [label + ": deviation expired on 2026-12-22"]);
+    assert.deepEqual(jobLimitFindings(limit(2, {}), new Map(), "2026-12-08"),
+      [label + ": 2 min has no recorded sample and no deviation"]);
+    assert.deepEqual(jobLimitFindings(limit(2, {}), holds(2), "2026-12-08"), []);
+    assert.deepEqual(jobLimitFindings(new Map(), deviation, "2026-12-08"), [label + ": deviation names no job limit"]);
+  });
+  await t.test("a limit at or below its cap passes, so a fresh sample never forces a raise", () => {
+    assert.deepEqual(jobLimitFindings(limit(2), new Map(), "2026-12-08"), []);
+    assert.deepEqual(jobLimitFindings(limit(3), new Map(), "2026-12-08"), []);
+    assert.deepEqual(jobLimitFindings(limit(3), holds(3), "2026-12-08"), []);
+  });
+  await t.test("recorded successes must fit every limit, whatever its cap", () => {
+    assert.deepEqual(jobLimitFindings(limit(3, { p95Seconds: 120, slowestSeconds: 200 }), new Map(), "2026-12-08"),
+      [label + ": the slowest recorded success took 200 s, above the 3 min limit"]);
+    assert.deepEqual(jobLimitFindings(limit(4, { p95Seconds: 120, slowestSeconds: 260 }), deviation, "2026-12-08"),
+      [label + ": the slowest recorded success took 260 s, above the 4 min limit"]);
+  });
+  await t.test("a held limit never rises above its row, and may fall below it", () => {
+    assert.deepEqual(jobLimitFindings(limit(30), deviation, "2026-12-08"),
+      [label + ": 30 min is above the 4 min its deviation holds"]);
+    assert.deepEqual(jobLimitFindings(limit(20, {}), holds(5), "2026-12-08"),
+      [label + ": 20 min is above the 5 min its deviation holds"]);
+    assert.deepEqual(jobLimitFindings(overCap, holds(5), "2026-12-08"), []);
+  });
+  await t.test("a limit raised with its row against the base branch fails, and one lowered with it passes", () => {
+    const base = { limits: new Map([[label, 4]]), deviations: holds(4) };
+    assert.deepEqual(jobLimitFindings(limit(6), holds(6), "2026-12-08", base),
+      [label + ": rises from 4 to 6 min in the change that adds or changes its deviation; raise it in its own measurement change"]);
+    assert.deepEqual(jobLimitFindings(limit(6, {}), holds(6), "2026-12-08", { limits: base.limits, deviations: new Map() }),
+      [label + ": rises from 4 to 6 min in the change that adds or changes its deviation; raise it in its own measurement change"]);
+    assert.deepEqual(jobLimitFindings(limit(3, { p95Seconds: 60 }), holds(3), "2026-12-08", base), []);
+    assert.deepEqual(jobLimitFindings(limit(4), holds(4), "2026-12-08", base), []);
+    // A measured raise within the new cap passes when the row is not touched.
+    assert.deepEqual(jobLimitFindings(limit(3, { p95Seconds: 140 }), new Map(), "2026-12-08", { limits: new Map([[label, 2]]),
+      deviations: new Map() }), []);
+  });
   const row = (reason, review = "2026-12-22") =>
     `## Deviations\n\n| Rule | Reason | Review date |\n| --- | --- | --- |\n| ${jobLimitRule} | ${reason} | ${review} |\n`;
   const link = "[#1](https://github.com/WasalX/wasalx-platform/issues/1)";
@@ -1014,6 +1035,24 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   validateJobSamples(zammadUpgradeJobs, "images/zammad base upgrade");
   // The base-upgrade sample preserves the cold-build allowance.
   const zammadUpgradeP95 = nearestRankP95(zammadUpgradeJobs.map(({ seconds }) => seconds));
+  await t.test("the Zammad upgrade allowance counts successful builds only", () => {
+    const successes = zammadUpgradeJobs.filter(({ conclusion }) => conclusion === "success").map(({ seconds }) => seconds);
+    assert.equal(zammadUpgradeP95, nearestRankP95(successes));
+  });
+  await t.test("the TypeScript selector is measured from its own job", () => {
+    const record = timing.jobs["select-comparison"];
+    assert.equal(record?.workflow, comparisonWorkflow);
+    assert(Array.isArray(record.samples), "select-comparison requires job observations");
+  });
+  await t.test("Application E2E work is measured per current matrix leg", () => {
+    const work = downloads.job_work["ci.yml/application-e2e"];
+    assert.deepEqual(Object.keys(work.legs ?? {}).sort(), [...matrixLegs["application-e2e"]].sort());
+  });
+  await t.test("the recent Unit sample rejects aggregate-only legs", () => {
+    const record = structuredClone(timing.jobs.checks);
+    delete record.unit_recent.legs["Unit 2/2"].samples;
+    assert.throws(() => recentUnitTimings(record), /requires job observations/u);
+  });
   for (const [id, job] of Object.entries(measuredJobs)) {
     if (unsampled.has(id)) {
       addLimit("ci.yml/" + id, job["timeout-minutes"], {});
@@ -1214,7 +1253,9 @@ test("the queue, both schedules and full dispatch select the full image matrix",
   assert.equal(await check(selector + baseStep.run, { ANCESTOR_STATUS: "1" }), "");
 
   const catalog = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
-  const expected = [...catalog, "production-secret-sidecar"].sort();
+  // Each CI-only image build has its own recorded timing leg, so its job limit is measured too.
+  const { ci_only_legs: ciOnlyLegs } = JSON.parse(await read(".github/ci-timings.json")).jobs.images;
+  const expected = [...catalog, ...Object.keys(ciOnlyLegs)].sort();
   assert.equal(expected.length, 22);
   for (const [event, cron] of [
     ["merge_group", ""], ...on.schedule.map(({ cron }) => ["schedule", cron]), ["workflow_dispatch", ""],
