@@ -206,7 +206,8 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   expect(guidanceBounds!.x + guidanceBounds!.width).toBeLessThan(dialogBounds!.x + dialogBounds!.width - 12);
   const accessibility = await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
   expect(accessibility.violations.map(({ id }) => id)).toEqual([]);
-  await page.screenshot({ path: testInfo.outputPath(`workspace-adoption-${locale}.png`), fullPage: true });
+  // The review dialog scrolls inside its own frame, so a full-page capture could cut off its consent and apply controls.
+  await captureViewport(page, dialog.locator(".workspace-access-dialog"), [dialog.getByRole("combobox"), dialog.getByRole("checkbox"), dialog.getByRole("button", { name: t("tenant.workspaceAccess.apply") })], { path: testInfo.outputPath(`workspace-adoption-${locale}.png`) });
   await dialog.getByRole("button", { name: t("tenant.workspaceAccess.apply") }).click();
   await expect(section).toContainText(t("tenant.workspaceAccess.state.READY"));
   await expect(section).toContainText(t("tenant.workspaceAccess.observation.VERIFIED"));

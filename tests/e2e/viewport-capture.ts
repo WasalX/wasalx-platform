@@ -5,8 +5,10 @@ import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 // subject and prove that it and the details the frame exists to show are in
 // the viewport, so a capture that misses its subject fails instead of passing
 // (#1450). Fonts, animations and the subject's box settle first, so a late
-// layout shift cannot move the subject after the scroll. Full-page and element
-// screenshots contain their subject already.
+// layout shift cannot move the subject after the scroll. The in-viewport check
+// also fails when an inner scroller clips the subject. Element screenshots
+// contain their element; a full-page one is allowed only where the subject is
+// the whole document (documentCaptures in tests/browser-readiness.test.mjs).
 export async function captureViewport(
   page: Page,
   subject: Locator,

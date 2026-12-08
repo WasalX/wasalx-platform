@@ -303,7 +303,7 @@ export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", ro
   await expect(region().getByText(t("tenant.metaCoexistence.hold.STOPPED"), { exact: true })).toBeVisible();
   expect(writes.filter(write => write.path.endsWith("/consent"))).toHaveLength(1);
   await page.reload(); await expect(region().getByText(t("tenant.metaCoexistence.hold.STOPPED"), { exact: true })).toBeVisible();
-  await testInfo.attach("coexistence-stopped", { body: await captureViewport(page, region().getByText(t("tenant.metaCoexistence.hold.STOPPED"), { exact: true })), contentType: "image/png" });
+  await testInfo.attach("coexistence-stopped", { body: await captureViewport(page, region().getByRole("heading", { name: t("tenant.metaCoexistence.title"), exact: true }), [region().getByText(t("tenant.metaCoexistence.hold.STOPPED"), { exact: true })]), contentType: "image/png" });
   stallSummary = true;
   await page.reload(); await expect.poll(() => Boolean(pendingSummary.release)).toBe(true);
   const deadlineAlert = region().getByRole("alert");

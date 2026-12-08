@@ -637,62 +637,232 @@ test("browser specs and fixtures wait for async UI readiness", (t) => {
   assertReady(violations);
 });
 
-// A viewport page.screenshot() shows only what is on screen, so it goes through
-// captureViewport, which scrolls to the frame's subject and asserts it and its
-// details are in the viewport (#1450). Full-page and element screenshots
-// contain their subject already.
+// A viewport screenshot holds only what is on screen, so every Page screenshot
+// in tests/e2e and tests/visual goes through captureViewport, which scrolls to
+// the frame's subject and asserts that it and its details are in the viewport
+// (#1450). The guard resolves each receiver's type, so a Page under any name
+// counts: `invitePage`, `this.page`, `context.pages()[0]` or a destructured
+// fixture, and `expect(page).toHaveScreenshot()` too. Only Playwright Locator
+// and ElementHandle screenshots, which contain their element, pass. A receiver
+// whose type does not resolve fails closed.
 const viewportCaptureHelper = "tests/e2e/viewport-capture.ts";
+const captureRoots = ["tests/e2e", "tests/visual"];
+const elementScreenshots = new Set(["Locator", "ElementHandle"]);
+const viewportMessage =
+  "Use captureViewport so the frame proves its subject is on screen.";
+const fullPageMessage =
+  "Use captureViewport: a full-page frame still cuts off a subject inside an inner scroller. List the file in documentCaptures only when the subject is the whole document.";
 
-function isFullPage(call) {
-  const [options] = call.arguments;
-  return Boolean(
-    options &&
-      ts.isObjectLiteralExpression(options) &&
-      options.properties.some(
-        (property) =>
-          ts.isPropertyAssignment(property) &&
-          ts.isIdentifier(property.name) &&
-          property.name.text === "fullPage" &&
-          property.initializer.kind === ts.SyntaxKind.TrueKeyword,
-      ),
+// A full-page frame still cuts off content inside an inner scroller, such as a
+// modal body or a table scroller. The in-viewport check in captureViewport
+// fails on that clipping, so a full-page Page capture is allowed only where its
+// subject is the whole document. Each file names how many it holds and why.
+const documentCaptures = new Map([
+  ["tests/e2e/keycloak-signin.spec.ts", { count: 2, reason: "Each sign-in state and its open preference menu are the page." }],
+  ["tests/e2e/operations-screenshots.fixture.ts", { count: 2, reason: "List screens are captured from the top, and the routing field reference measures field ink in page coordinates." }],
+  ["tests/e2e/public-site.spec.ts", { count: 1, reason: "The incomplete-invitation page is the subject." }],
+  ["tests/e2e/workspace-access.fixture.ts", { count: 1, reason: "The support-scope routing editor is a panel in the page flow." }],
+  ["tests/visual/storybook-ci.spec.ts", { count: 5, reason: "Each story renders as the document of its canvas." }],
+]);
+
+const captureRepoRoot = fileURLToPath(new URL("../", import.meta.url)).replaceAll(
+  "\\",
+  "/",
+);
+let captureOptions;
+
+// One program over the given sources, with the repository's compiler options,
+// so imports such as @playwright/test resolve to their declared types.
+function captureProgram(sources) {
+  if (!captureOptions) {
+    const { config } = ts.readConfigFile(
+      join(captureRepoRoot, "tsconfig.json"),
+      ts.sys.readFile,
+    );
+    captureOptions = {
+      ...ts.convertCompilerOptionsFromJson(
+        config.compilerOptions,
+        captureRepoRoot,
+      ).options,
+      incremental: false,
+      noEmit: true,
+    };
+  }
+  const host = ts.createCompilerHost(captureOptions, true);
+  const { fileExists, getSourceFile, readFile } = host;
+  host.fileExists = (name) => sources.has(name) || fileExists.call(host, name);
+  host.readFile = (name) => sources.get(name) ?? readFile.call(host, name);
+  host.getSourceFile = (name, version, ...rest) =>
+    sources.has(name)
+      ? ts.createSourceFile(name, sources.get(name), version, true)
+      : getSourceFile.call(host, name, version, ...rest);
+  return ts.createProgram([...sources.keys()], captureOptions, host);
+}
+
+// True only when every possible receiver is a Playwright Locator or
+// ElementHandle, whose screenshot holds the element itself.
+function isElementCapture(checker, receiver) {
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
+  return (type.isUnion() ? type.types : [type]).every((part) => {
+    const declarations =
+      checker.getPropertyOfType(part, "screenshot")?.declarations ?? [];
+    return (
+      declarations.length > 0 &&
+      declarations.every(
+        (declaration) =>
+          ts.isInterfaceDeclaration(declaration.parent) &&
+          elementScreenshots.has(declaration.parent.name.text) &&
+          /[\\/]playwright(?:-core)?[\\/]/u.test(
+            declaration.getSourceFile().fileName,
+          ),
+      )
+    );
+  });
+}
+
+function isTrueType(checker, type) {
+  return (
+    (type.flags & ts.TypeFlags.BooleanLiteral) !== 0 &&
+    checker.typeToString(type) === "true"
   );
 }
 
-function rawViewportCaptures(path, source) {
-  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
-  const found = [];
+// True only when the options' fullPage resolves to the literal true. The last
+// property or spread that sets it wins; an unresolved spread counts as false.
+function isFullPage(checker, options) {
+  if (!ts.isObjectLiteralExpression(options)) {
+    const type = checker.getTypeAtLocation(options);
+    const fullPage = checker.getPropertyOfType(type, "fullPage");
+    return Boolean(
+      fullPage &&
+        isTrueType(checker, checker.getTypeOfSymbolAtLocation(fullPage, options)),
+    );
+  }
+  for (const property of [...options.properties].reverse()) {
+    if (ts.isSpreadAssignment(property)) {
+      const type = checker.getTypeAtLocation(property.expression);
+      if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return false;
+      const fullPage = checker.getPropertyOfType(type, "fullPage");
+      if (fullPage) {
+        return isTrueType(
+          checker,
+          checker.getTypeOfSymbolAtLocation(fullPage, property.expression),
+        );
+      }
+    } else if (
+      property.name &&
+      (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+      property.name.text === "fullPage"
+    ) {
+      return (
+        ts.isPropertyAssignment(property) &&
+        property.initializer.kind === ts.SyntaxKind.TrueKeyword
+      );
+    }
+  }
+  return false;
+}
+
+// The value under test in expect(value).toHaveScreenshot(), through .not and
+// expect.soft().
+function expectedValue(expression) {
+  if (ts.isPropertyAccessExpression(expression) && expression.name.text === "not")
+    return expectedValue(expression.expression);
+  if (ts.isCallExpression(expression)) return expression.arguments[0];
+}
+
+// Each Page capture in source order, with whether it is full-page.
+function pageCaptures(file, checker) {
+  const captures = [];
+  function add(node, call) {
+    captures.push({
+      node,
+      fullPage: Boolean(
+        call?.arguments.some((options) => isFullPage(checker, options)),
+      ),
+    });
+  }
   function visit(node) {
     if (
-      ts.isCallExpression(node) &&
-      member(node.expression) === "screenshot" &&
-      ts.isIdentifier(node.expression.expression) &&
-      node.expression.expression.text === "page" &&
-      !isFullPage(node)
+      (ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node)) &&
+      member(node) === "screenshot" &&
+      !isElementCapture(checker, node.expression)
     ) {
-      const { line, character } = file.getLineAndCharacterOfPosition(
-        node.getStart(file),
-      );
-      found.push(
-        `${path}:${line + 1}:${character + 1} Use captureViewport so the frame proves its subject is on screen.`,
-      );
+      const called =
+        ts.isCallExpression(node.parent) && node.parent.expression === node;
+      add(called ? node.parent : node, called ? node.parent : undefined);
+    }
+    if (
+      ts.isCallExpression(node) &&
+      member(node.expression) === "toHaveScreenshot"
+    ) {
+      const value = expectedValue(node.expression.expression);
+      if (!value || !isElementCapture(checker, value)) add(node, node);
     }
     ts.forEachChild(node, visit);
   }
   visit(file);
-  return found;
+  return captures;
+}
+
+// Findings for the given repository-relative paths and their source text.
+function pageCaptureFindings(sources) {
+  const names = new Map(
+    [...sources.keys()].map((path) => [`${captureRepoRoot}${path}`, path]),
+  );
+  const program = captureProgram(
+    new Map([...names].map(([name, path]) => [name, sources.get(path)])),
+  );
+  const checker = program.getTypeChecker();
+  return [...names].flatMap(([name, path]) => {
+    const file = program.getSourceFile(name);
+    const at = (node) => {
+      const { line, character } = file.getLineAndCharacterOfPosition(
+        node.getStart(file),
+      );
+      return `${path}:${line + 1}:${character + 1}`;
+    };
+    const captures = pageCaptures(file, checker);
+    const fullPage = captures.filter((capture) => capture.fullPage);
+    const listed = documentCaptures.get(path);
+    if (!listed) {
+      return captures.map(
+        (capture) =>
+          `${at(capture.node)} ${capture.fullPage ? fullPageMessage : viewportMessage}`,
+      );
+    }
+    return [
+      ...captures
+        .filter((capture) => !capture.fullPage)
+        .map((capture) => `${at(capture.node)} ${viewportMessage}`),
+      ...(fullPage.length === listed.count
+        ? []
+        : [
+            `${path} has ${fullPage.length} full-page captures and documentCaptures lists ${listed.count} (${listed.reason}). Use captureViewport unless the subject is the whole document.`,
+          ]),
+    ];
+  });
+}
+
+function rawViewportCaptures(path, source) {
+  return pageCaptureFindings(new Map([[path, source]]));
 }
 
 test("viewport capture guard rejects a raw viewport page screenshot", () => {
-  const source = `await page.screenshot();
+  const source = `import type { Locator, Page } from "@playwright/test";
+declare const page: Page, section: Locator, table: Locator, row: Locator, captureViewport: (page: Page, subject: Locator, details?: Locator[], options?: object) => Promise<unknown>;
+await page.screenshot();
 await page.screenshot({ path: "frame.png" });
 await page.screenshot({ fullPage: false });
 await page.screenshot({ fullPage: true, path: "page.png" });
 await section.screenshot();
 await captureViewport(page, table, [row], { path: "frame.png" });`;
   assert.deepEqual(rawViewportCaptures("tests/e2e/sample.spec.ts", source), [
-    "tests/e2e/sample.spec.ts:1:7 Use captureViewport so the frame proves its subject is on screen.",
-    "tests/e2e/sample.spec.ts:2:7 Use captureViewport so the frame proves its subject is on screen.",
     "tests/e2e/sample.spec.ts:3:7 Use captureViewport so the frame proves its subject is on screen.",
+    "tests/e2e/sample.spec.ts:4:7 Use captureViewport so the frame proves its subject is on screen.",
+    "tests/e2e/sample.spec.ts:5:7 Use captureViewport so the frame proves its subject is on screen.",
+    `tests/e2e/sample.spec.ts:6:7 ${fullPageMessage}`,
   ]);
 });
 
@@ -753,22 +923,30 @@ await page.screenshot({ fullPage: true });`;
   );
 });
 
-test("every viewport capture in tests/e2e asserts its subject is on screen", () => {
+test("every viewport capture in tests/e2e and tests/visual asserts its subject is on screen", () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
-  const paths = globSync("tests/e2e/**/*.{ts,js,mjs}", { cwd: root })
+  const paths = captureRoots
+    .flatMap((captureRoot) =>
+      globSync(`${captureRoot}/**/*.{ts,js,mjs}`, { cwd: root }),
+    )
     .map((path) => path.replaceAll("\\", "/"))
     .filter((path) => path !== viewportCaptureHelper)
     .sort();
-  assert(
-    paths.includes("tests/e2e/team-actions.fixture.ts"),
-    "No journey capture fixtures found",
-  );
+  for (const expected of [
+    "tests/e2e/team-actions.fixture.ts",
+    "tests/visual/storybook-ci.spec.ts",
+    ...documentCaptures.keys(),
+  ]) {
+    assert(paths.includes(expected), `${expected} is not among the scanned captures`);
+  }
   assert.match(
     readFileSync(join(root, viewportCaptureHelper), "utf8"),
     /toBeInViewport\(\)/u,
   );
-  const raw = paths.flatMap((path) =>
-    rawViewportCaptures(path, readFileSync(join(root, path), "utf8")),
+  const raw = pageCaptureFindings(
+    new Map(
+      paths.map((path) => [path, readFileSync(join(root, path), "utf8")]),
+    ),
   );
   assert.deepEqual(raw, []);
 });
