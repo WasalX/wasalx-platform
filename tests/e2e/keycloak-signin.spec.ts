@@ -148,7 +148,7 @@ for (const locale of ['en', 'ar']) {
     await expect(appearance).toHaveValue('light');
     await expect(appearanceToggle).toBeFocused();
     await expect(page.locator('html')).not.toHaveClass(/pf-v5-theme-dark/);
-    await appearanceToggle.press('Space');
+    await pressWhenReady(appearanceToggle, 'Space', { alreadyFocused: true });
     await page.keyboard.press('Tab');
     await page.keyboard.press('Escape');
     await expect(appearanceMenu).not.toHaveAttribute('open');

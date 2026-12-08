@@ -1,0 +1,20 @@
+diff --git a/dist/config/next-config.js b/dist/config/next-config.js
+--- a/dist/config/next-config.js
++++ b/dist/config/next-config.js
+@@ -11,7 +11,7 @@
+ import { createRequire } from "node:module";
+ import fs from "node:fs";
+ import { fileURLToPath } from "node:url";
+-import { randomUUID } from "node:crypto";
++import { createHash, randomUUID } from "node:crypto";
+ import commonjs from "vite-plugin-commonjs";
+ //#region src/config/next-config.ts
+ /**
+@@ -443,6 +443,7 @@
+ */
+ function createRscCompatibilityId(nextConfig) {
+ 	if (nextConfig.deploymentId) return nextConfig.deploymentId;
++	if (nextConfig.buildId) return createHash("sha256").update(`vinext-rsc-compatibility:${nextConfig.buildId}`).digest("hex").slice(0, 32);
+ 	return randomUUID();
+ }
+ /**

@@ -591,9 +591,12 @@ export async function executeStage(action, context) {
     if (context.target) {
       const migrationImage = hosted.images.find(({ id }) => id === "control-api");
       assert.ok(model.services.migrate && migrationImage, "migration image missing from hosted candidate plan");
+      context.progress?.("migration-inputs");
       await verifyMigrationInputs(context, migrationImage.imageId);
     }
+    context.progress?.("dependencies");
     await verifyDependencies();
+    context.progress?.("preimage");
     const preserved = await preserveReplacement(context);
     await writeArtifactState(context, { schemaVersion: 1, kind: "compose-hosted-image-admission",
       candidateSha, candidateTree, project, catalogSha256: context.catalogSha256,
@@ -758,6 +761,12 @@ export function createCandidatePlan(catalog, compose) {
   assert.equal(new Set(plan.map(({ id }) => id)).size, plan.length, "candidate image ids must be unique");
   assert.equal(new Set(plan.map(({ reference }) => reference)).size, plan.length, "candidate image references must be unique");
   return plan;
+}
+
+// Hosted admission prints only fixed step names, so a stage deadline shows the step it reached.
+export function admissionProgress(stream = process.stderr, clock = () => performance.now()) {
+  const started = clock();
+  return step => stream.write(`hosted admission step=${step} started at=${Math.round(clock() - started)}ms\n`);
 }
 
 export function commandStderrTail(stderr, environment) {
@@ -1115,7 +1124,8 @@ async function main() {
         project, envFile, repository, capturePreimage: rest.includes("--capture-preimage"),
         privateDirectory: resolve(homedir(), `.local/state/wasalx-compose/${candidateSha}/${project}`),
         nativePackage: catalog.tenantProvisioning.package, model: safeCompose, directory: resolve(repository, `output/release-evidence/${candidateSha}`),
-        devPreimagesFile, devPreimagesSha256, captureDevPreimagesFile, devReviewAuthOrigins, service, drained: rest.includes("--drained"), retryReviewed: rest.includes("--retry-reviewed") });
+        devPreimagesFile, devPreimagesSha256, captureDevPreimagesFile, devReviewAuthOrigins, service, drained: rest.includes("--drained"), retryReviewed: rest.includes("--retry-reviewed"),
+        progress: stage === "admit-hosted" ? admissionProgress() : undefined });
       if (exit !== 0) { process.stderr.write(`remote full stage ${stage} failed; inspect before retry\n`); return exit; }
       process.stdout.write(`remote full stage ${stage} passed (operator authentication/live acceptance separate)\n`);
     } catch (error) {
