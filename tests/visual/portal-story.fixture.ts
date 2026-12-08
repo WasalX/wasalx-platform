@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import {
+  getClientRoutingCapabilities,
   getClientRoutingIntegrations,
   getDashboardData,
   getReviewItems,
@@ -49,6 +50,7 @@ export async function installPortalStoryReads(
       const data = await getDashboardData();
       return { data: { ...data, tenant: { ...data.tenant, role } } };
     },
+    "/api/client-routing/capabilities": getClientRoutingCapabilities,
     "/api/client-routing/integrations": getClientRoutingIntegrations,
     "/api/reviews": getReviewItems,
     "/api/reviews/summary": getReviewSummary,

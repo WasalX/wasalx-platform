@@ -358,6 +358,7 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
           "integration",
           "portal-http",
           "application-e2e",
+          "storybook",
         ]);
       },
     ],
@@ -571,7 +572,7 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
       "application-e2e",
       "storybook",
     ],
-    "tests/helpers/axe.ts": ["application-e2e"],
+    "tests/helpers/axe.ts": ["application-e2e", "storybook"],
     "tests/helpers/browser-readiness.mjs": [
       "integration",
       "application-e2e",
