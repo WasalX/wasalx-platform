@@ -47,6 +47,72 @@ const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
 
+const workflowTriggers = on => typeof on === "string" || Array.isArray(on)
+  ? Object.fromEntries([on].flat().map(event => [event, null]))
+  : on;
+const workflowDirectory = ".github/workflows";
+async function readWorkflows() {
+  const files = (await readdir(join(repository, workflowDirectory))).filter(file => /\.ya?ml$/u.test(file));
+  return Object.fromEntries(await Promise.all(files.map(async file => {
+    const workflow = parse(await read(join(workflowDirectory, file)));
+    return [file, { ...workflow, on: workflowTriggers(workflow.on) }];
+  })));
+}
+
+const expression = value => String(value ?? "true").trim().replace(/^\$\{\{\s*|\s*\}\}$/gu, "");
+const eventContext = event => ({ "github.event_name": event, ...(event !== "schedule" && { "github.event.schedule": "" }) });
+
+// Prove conditions only from known event, matrix and input values. Leave runtime expressions unknown.
+function conditionResult(condition, values) {
+  const atom = text => {
+    const value = text.trim();
+    if (value.startsWith("!")) {
+      const result = atom(value.slice(1));
+      return result === undefined ? undefined : !result;
+    }
+    if (value === "true" || value === "false") return value === "true";
+    const comparison = value.match(/^([\w.-]+)\s*(==|!=)\s*('(?:[^']|'')*'|-?\d+|true|false)$/u);
+    if (comparison) {
+      const [, key, operator, literal] = comparison;
+      if (!Object.hasOwn(values, key)) return undefined;
+      const expected = literal.startsWith("'") ? literal.slice(1, -1).replaceAll("''", "'") : literal;
+      return (String(values[key]).toLowerCase() === expected.toLowerCase()) === (operator === "==");
+    }
+    return typeof values[value] === "boolean" ? values[value] : undefined;
+  };
+  const combine = (results, decisive) => results.includes(decisive) ? decisive
+    : results.includes(undefined) ? undefined : !decisive;
+  const evaluate = text => combine(text.split(/\|\|(?=(?:[^']*'[^']*')*[^']*$)/u).map(group =>
+    combine(group.split(/&&(?=(?:[^']*'[^']*')*[^']*$)/u).map(atom), false)), true);
+  let text = expression(condition).replace(/\b[\w.]+\([^()]*\)/gu, "unknown");
+  while (/\([^()]*\)/u.test(text)) {
+    text = text.replace(/\(([^()]*)\)/gu, (_, group) => String(evaluate(group) ?? "unknown"));
+  }
+  return evaluate(text);
+}
+
+function workflowEvents(workflows) {
+  const events = Object.fromEntries(Object.entries(workflows).map(([file, { on }]) =>
+    [file, new Set(Object.keys(on).filter(event => event !== "workflow_call"))]));
+  let changed;
+  do {
+    changed = false;
+    for (const [file, { jobs }] of Object.entries(workflows)) {
+      for (const job of Object.values(jobs)) {
+        const called = job.uses?.match(/^\.\/\.github\/workflows\/([^/]+)$/u)?.[1];
+        if (!called) continue;
+        assert(Object.hasOwn(workflows[called].on, "workflow_call"), `${file} calls ${called}`);
+        for (const event of events[file]) {
+          if (events[called].has(event) || conditionResult(job.if, eventContext(event)) === false) continue;
+          events[called].add(event);
+          changed = true;
+        }
+      }
+    }
+  } while (changed);
+  return events;
+}
+
 test("PR runner slots bound each group's queue and isolate non-PR runs", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
@@ -113,7 +179,8 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
         group = "${{ github.event_name == 'pull_request' && " + (route ?? "'" + slot + "'")
           + " || format('non-pr-" + nonPr + "-" + fallback + ") }}";
       } else {
-        assert(job.if?.includes("github.event_name == 'pull_request'") || Object.keys(on).every(event => event === "pull_request"), name);
+        assert(job.if?.includes("github.event_name == 'pull_request'") ||
+          Object.keys(workflowTriggers(on)).every(event => event === "pull_request"), name);
       }
       assert.deepEqual(job.concurrency, { group, queue: "max" }, name);
       const strategy = job.strategy;
@@ -171,12 +238,37 @@ test("CodeQL covers main pushes and Tier 3 within its measured budget", async ()
   assert.equal(analyze["timeout-minutes"], Math.ceil(codeql.p95_minutes * 1.25));
 });
 
+test("reusable workflows inherit only the events that can reach their callers", () => {
+  const workflows = parse(`
+scalar.yml:
+  on: pull_request
+  jobs:
+    publish: {uses: ./.github/workflows/leaf.yml, if: "github.event_name == 'push'"}
+list.yml:
+  on: [push, pull_request]
+  jobs:
+    publish: {uses: ./.github/workflows/middle.yml, if: "github.event_name != 'pull_request'"}
+middle.yml:
+  on: workflow_call
+  jobs:
+    publish: {uses: ./.github/workflows/leaf.yml}
+leaf.yml:
+  on: {workflow_call: null, schedule: null}
+  jobs: {}
+`);
+  for (const workflow of Object.values(workflows)) workflow.on = workflowTriggers(workflow.on);
+  const events = workflowEvents(workflows);
+  assert.deepEqual([...events["scalar.yml"]], ["pull_request"]);
+  assert.deepEqual([...events["list.yml"]], ["push", "pull_request"]);
+  assert.deepEqual([...events["middle.yml"]], ["push"]);
+  assert.deepEqual([...events["leaf.yml"]], ["schedule", "push"]);
+});
+
 test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
-  const directory = ".github/workflows";
-  const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  const workflows = await readWorkflows();
+  const events = workflowEvents(workflows);
   const pullRequestWorkflows = [];
-  for (const file of files) {
-    const { on, concurrency, jobs } = parse(await read(join(directory, file)));
+  for (const [file, { on, concurrency, jobs }] of Object.entries(workflows)) {
     if (Object.hasOwn(on, "pull_request")) {
       pullRequestWorkflows.push(file);
       if (file !== "ci.yml") {
@@ -195,13 +287,6 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       assert.deepEqual(concurrency, { group: "wasalx-tier-2-main", "cancel-in-progress": true });
       continue;
     }
-    if (file === "codeql.yml" || file === "zammad-compatibility.yml") {
-      assert.deepEqual(concurrency, {
-        group: "wasalx-run-" + file.replace(/\.yml$/u, "") + "-run-${{ github.run_id }}",
-        "cancel-in-progress": false,
-      });
-      continue;
-    }
     if (file === "privacy.yml") {
       assert.deepEqual(on.pull_request.types, ["edited"]);
       assert(Object.hasOwn(on, "push"));
@@ -218,8 +303,7 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       continue;
     }
     const workflow = file.replace(/\.ya?ml$/u, "");
-    // A workflow no pull request can start, directly or as a called workflow, keys its group on its run alone.
-    if (!Object.hasOwn(on, "pull_request") && !Object.hasOwn(on, "workflow_call")) {
+    if (!events[file].has("pull_request")) {
       assert.deepEqual(concurrency, {
         group: "wasalx-run-" + workflow + "-run-${{ github.run_id }}", "cancel-in-progress": false,
       }, file);
