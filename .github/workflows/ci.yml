@@ -726,10 +726,10 @@ jobs:
       max-parallel: ${{ github.event_name == 'schedule' && 2 || 12 }}
       matrix:
         suite:
-          # Playwright assigns whole test groups using these relative shard sizes.
+          # Keep the mobile fixture groups together before the large desktop group.
           - roles: tenant_owner
             shard: 1
-            shard_weights: &owner-shard-weights '25:25:50'
+            shard_weights: &owner-shard-weights '45:5:50'
             timeout_minutes: &owner-shard-timeout 11
           - roles: tenant_owner
             shard: 2
