@@ -57,9 +57,17 @@ export function registerSliceThreeUiRegressions(
   // #1321 + #1345: Overview attention links navigate directly to target connection, delivery, and review queue.
   async function verifyOverviewAttention(page: Page) {
     await open(page, "overview");
-    const attention = page.locator(
-      'section[aria-labelledby="overview-attention-title"]',
-    );
+    const overview = await waitForTenantView(page, "overview");
+    const attentionSelector = 'section[aria-labelledby="overview-attention-title"]';
+    // Model the hidden server-streamed copy that can coexist with the live view.
+    await overview.locator(attentionSelector).evaluate((section) => {
+      const fragment = document.createElement("div");
+      fragment.hidden = true;
+      fragment.id = "S:1482";
+      fragment.append(section.cloneNode(true));
+      document.body.append(fragment);
+    });
+    const attention = page.locator(attentionSelector);
     await expect(attention.locator("#overview-attention-title")).toHaveText(
       t("tenant.overview.attention.title"),
     );
