@@ -328,8 +328,8 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
             overflows: region.scrollWidth > region.clientWidth + 1,
             cue: [...region.querySelectorAll(".table-scroll-cue")].some((cue) => cue.getBoundingClientRect().height > 0),
           }));
-          // Desktop fits all four columns; a narrower table scrolls behind a visible cue.
-          if (testInfo.project.name === "desktop") expect(fit.overflows).toBe(false);
+          // Desktop fits all four columns and 390 px stacks each client into a card (#1453); a tablet table scrolls behind a visible cue.
+          if (testInfo.project.name === "desktop" || testInfo.project.name === "mobile-390") expect(fit.overflows).toBe(false);
           if (fit.overflows) expect(fit.cue).toBe(true);
           // Identifiers break only between their <wbr>-separated pieces, never inside one.
           const splitPieces = await table.locator("code").evaluateAll((codes) =>

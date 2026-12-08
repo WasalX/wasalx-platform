@@ -9,6 +9,8 @@ const standardViewports = { desktop: "desktop", "mobile-390": "mobile-390" };
 const standardCapture = { themes, viewports: standardViewports };
 export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
+export const metaCostCaptureTitle =
+  "Tenant administrator captures Meta cost usage and statements";
 
 const tenantDesign = {
   ...standardCapture,
@@ -33,6 +35,11 @@ const adminCapture = {
   ...standardCapture,
   file: "team-actions.fixture.ts",
   title: (theme) => `${adminCaptureTitle} in ${theme}`,
+};
+const metaCostCapture = {
+  ...standardCapture,
+  file: "meta-cost-captures.fixture.ts",
+  title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
 };
 
 const applicationCaptures = {
@@ -82,6 +89,8 @@ const adminCaptures = {
   "tenant-rules": adminCapture,
   "tenant-ticket-workflows": adminCapture,
   "tenant-quick-jump": { ...adminCapture, viewports: { desktop: "desktop" } },
+  "meta-cost-usage": metaCostCapture,
+  "meta-cost-statements": metaCostCapture,
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {
@@ -120,26 +129,22 @@ export function journeyCaptureProducers(locale, shard) {
 
 export function journeyCapturePaths(locale, shard, cases = []) {
   if (shard === "tenant-admin") {
-    return cases.flatMap(({ title, project }) => {
-      const theme = themes.find(
-        (theme) => title === `${adminCaptureTitle} in ${theme}`,
-      );
-      return theme === undefined
-        ? []
-        : Object.entries(adminCaptures).flatMap(([capture, entry]) =>
-            entry.themes.includes(theme) &&
-            Object.hasOwn(entry.viewports, project)
-              ? [
-                  journeyCapturePath(
-                    capture,
-                    entry.viewports[project],
-                    theme,
-                    locale,
-                  ),
-                ]
-              : [],
-          );
-    });
+    return cases.flatMap(({ title, project }) =>
+      Object.entries(adminCaptures).flatMap(([capture, entry]) =>
+        Object.hasOwn(entry.viewports, project)
+          ? entry.themes
+              .filter((theme) => title === entry.title(theme))
+              .map((theme) =>
+                journeyCapturePath(
+                  capture,
+                  entry.viewports[project],
+                  theme,
+                  locale,
+                ),
+              )
+          : [],
+      ),
+    );
   }
   const platform = shard === "platform";
   const ownerShard = shard === "tenant-owner";
