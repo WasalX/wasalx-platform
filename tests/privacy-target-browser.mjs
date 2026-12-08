@@ -1,6 +1,5 @@
 // Synthetic browser proof only; native lookup policy and privacy execution require their own application-stack evidence.
-import { captureViewport } from "./helpers/viewport-capture.mjs";
-import { axeOnReady } from "./helpers/browser-readiness.mjs";
+import { captureViewport, axeOnReady } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";

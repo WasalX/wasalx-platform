@@ -1,7 +1,6 @@
 // Actual component interaction with a synthetic bridge: exploratory UI evidence only.
 // This never verifies SMTP/IMAP, a real provider, the native gateway or a release candidate.
-import { captureViewport } from "./helpers/viewport-capture.mjs";
-import { axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
+import { captureViewport, axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";

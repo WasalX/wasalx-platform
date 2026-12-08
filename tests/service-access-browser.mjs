@@ -1,6 +1,5 @@
 // Exploratory owner UI using synthetic identity receipts. No native/provider acceptance.
-import { captureViewport } from "./helpers/viewport-capture.mjs";
-import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
+import { captureViewport, axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
@@ -232,9 +231,11 @@ try {
       state.mode = "FRESH"; state.phase = "BOUND"; state.portal_ready = false; state.can_complete = false; await reload(); await expect(page.getByText(t("serviceAccess.fresh"), { exact: true })).toBeVisible(); await expect(button("serviceAccess.complete")).toHaveCount(0); await expect(button("serviceAccess.initialize")).toHaveCount(0);
       state.portal_ready = true; await reload();
       for (const [size, width, height] of [["desktop", 1440, 1000], ["mobile", 390, 844]]) {
-        await page.setViewportSize({ width, height }); await page.evaluate(() => document.fonts.ready); await captureViewport(page, page.locator(".settings-summary"), [], { path: `${output}/service-access-${locale}-${size}.png` });
+        await page.setViewportSize({ width, height });
         // Reload returns the first authoritative page; selected team 3 is no longer present.
-        await expect(page.getByText(t("serviceAccess.teamUnavailable"), { exact: true })).toBeVisible();
+        const unavailable = page.getByText(t("serviceAccess.teamUnavailable"), { exact: true });
+        await expect(unavailable).toBeVisible();
+        await captureViewport(page, unavailable, [], { path: `${output}/service-access-${locale}-${size}.png` });
         await expect(page.locator(".settings-summary")).toHaveCount(0);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
         const audit = await (await axeOnReady(page, "main")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze(); assert.deepEqual(audit.violations, []);

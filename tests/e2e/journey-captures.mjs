@@ -53,7 +53,16 @@ const executionFile = "meta-account-transition-execution.spec.ts";
 const recoverExecution = "Account change uses four deliberate actions and recovers the exact saved operation without replay";
 
 const applicationCaptures = {
-  "workspace-adoption": stateCapture("workspace membership linking preserves explicit review and access boundaries"),
+  "workspace-adoption": {
+    ...stateCapture("workspace membership linking preserves explicit review and access boundaries"),
+    viewports: { ...standardViewports, "tablet-820": "tablet-820" },
+    producers: {
+      "tablet-820": {
+        file: "slice-three-access.fixture.ts",
+        title: "Workspace Access retains enabled, adopted and reconciled accounts",
+      },
+    },
+  },
   "execution-ready": stateCapture(recoverExecution, executionFile),
   "execution-paused": stateCapture(recoverExecution, executionFile),
   "execution-reserved-cancel": stateCapture(
@@ -131,15 +140,21 @@ export function journeyCapturePath(capture, viewport, theme, locale) {
   return `output/playwright/journey-captures/${capture}-${viewport}-${theme}-${locale}.png`;
 }
 
+function producer(entry, project, theme, applicationSpec) {
+  return entry.producers?.[project] ?? {
+    file: entry.file ?? applicationSpec,
+    title: entry.title(theme),
+  };
+}
+
 export function journeyCaptureProducers(locale, shard) {
   const applicationSpec = locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
   return Object.entries(captureSets[shard]).flatMap(([capture, entry]) =>
     Object.entries(entry.viewports).flatMap(([project, viewport]) =>
       entry.themes.map((theme) => ({
         path: journeyCapturePath(capture, viewport, theme, locale),
-        file: entry.file ?? applicationSpec,
+        ...producer(entry, project, theme, applicationSpec),
         project,
-        title: entry.title(theme),
       })),
     ),
   );
@@ -167,7 +182,8 @@ export function journeyCapturePaths(locale, shard, cases = []) {
   const platform = shard === "platform";
   const ownerShard = shard === "tenant-owner";
   const ownerViewport = platform || ownerShard ? undefined : shard;
-  if (ownerViewport !== undefined && !Object.hasOwn(standardViewports, ownerViewport)) {
+  if (ownerViewport !== undefined &&
+    !Object.values(applicationCaptures).some(entry => Object.hasOwn(entry.viewports, ownerViewport))) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
   const captureSet = platform ? platformCaptures : applicationCaptures;
@@ -175,11 +191,14 @@ export function journeyCapturePaths(locale, shard, cases = []) {
   return Object.entries(captureSet).flatMap(([capture, entry]) =>
     Object.entries(entry.viewports).flatMap(([owner, viewport]) =>
       entry.themes
-        .filter(theme => (ownerViewport === undefined || ownerViewport === owner) &&
-          (!ownerShard || cases.some(({ project, file, title }) =>
-            project === owner &&
-            file === (entry.matchCase || capture === "invitation-incomplete" ? entry.file ?? localeSpec : localeSpec) &&
-            (!entry.matchCase || title === entry.title(theme)))))
+        .filter(theme => {
+          if (ownerViewport !== undefined && ownerViewport !== owner) return false;
+          if (!ownerShard) return true;
+          const expected = producer(entry, owner, theme, localeSpec);
+          return cases.some(({ project, file, title }) => project === owner &&
+            file === (entry.matchCase || capture === "invitation-incomplete" ? expected.file : localeSpec) &&
+            (!entry.matchCase || title === expected.title));
+        })
         .map(theme => journeyCapturePath(capture, viewport, theme, locale)),
     ),
   );

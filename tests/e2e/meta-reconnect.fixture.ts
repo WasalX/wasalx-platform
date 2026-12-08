@@ -129,6 +129,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
     return route.fallback();
   });
   const details = page.getByRole("dialog", { name: t("tenant.connection.detailsLabel"), exact: true });
+  const editor = details.locator('section[aria-labelledby="meta-signup-heading"]');
   const openEditor = async () => {
     const button = details.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true });
     if (!["tenant_owner", "tenant_admin"].includes(role)) {
@@ -139,7 +140,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
     }
     await expect(details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toBeDisabled();
     await pressWhenReady(button, "Enter");
-    return details.locator('section[aria-labelledby="meta-signup-heading"]');
+    return editor;
   };
   const open = async () => {
     await page.goto(`/app?view=connections&connection=${alpha}`, { waitUntil: "commit" });
@@ -160,7 +161,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   let section = await open();
   async function capture(name: string, actionKey: string) {
     if (page.viewportSize()!.width > 400) {
-      await testInfo.attach(name, { body: await section!.screenshot(), contentType: "image/png" });
+      await testInfo.attach(name, { body: await editor.screenshot(), contentType: "image/png" });
       return;
     }
     // The inline section can exceed its modal scroll viewport. Capture the

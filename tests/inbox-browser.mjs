@@ -1,12 +1,11 @@
 // Synthetic UI interaction proof only; native/backend/provider acceptance is a separate gate.
-import { captureViewport } from "./helpers/viewport-capture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { languageTag } from "../lib/i18n/locales.ts";
-import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
+import { captureViewport, axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
 async function assertMobileAssignment(page, locale) {

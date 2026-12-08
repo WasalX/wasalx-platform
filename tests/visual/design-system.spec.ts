@@ -1,5 +1,4 @@
-import { axeOnReady } from "../helpers/browser-readiness.mjs";
-import { captureViewport } from "../helpers/viewport-capture.mjs";
+import { captureViewport, axeOnReady } from "../helpers/browser-readiness.mjs";
 import { createHash } from "node:crypto";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { expect, test } from "@playwright/test";

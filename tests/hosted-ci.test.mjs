@@ -2753,8 +2753,9 @@ test("Successful owner, administrator and platform fixture shards retain every n
       `tenant-shell-menu-open-mobile-390-${theme}-${locale}.png`,
       `tenant-shell-collapsed-rail-tablet-820-${theme}-${locale}.png`,
     ].map(name => `output/playwright/journey-captures/${name}`));
+    const ownerViewports = [...viewports, "tablet-820"];
     const allPaths = journeyCapturePaths(locale);
-    assert.deepEqual(viewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
+    assert.deepEqual(ownerViewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
     assert.equal(new Set(allPaths).size, allPaths.length);
     const platformPaths = ["platform-console", "platform-stale-write"].flatMap(screen =>
       viewports.flatMap(viewport => ["light", "dark"].map(theme =>
@@ -2762,9 +2763,13 @@ test("Successful owner, administrator and platform fixture shards retain every n
       )),
     );
     assert(!platformPaths.some(path => allPaths.includes(path)));
-    for (const shard of [...viewports, "platform"]) {
+    for (const shard of [...ownerViewports, "platform"]) {
       const paths = journeyCapturePaths(locale, shard);
-      assert(paths.length > 1);
+      if (shard === "tablet-820") {
+        assert.deepEqual(paths, [`output/playwright/journey-captures/workspace-adoption-tablet-820-default-${locale}.png`]);
+      } else {
+        assert(paths.length > 1);
+      }
       if (shard === "platform") assert.deepEqual(paths.toSorted(), platformPaths.toSorted());
       assert.deepEqual(
         paths.filter(path => responsiveShellPaths.includes(path)).sort(),

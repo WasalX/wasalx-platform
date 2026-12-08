@@ -1,1 +1,1 @@
-export { captureViewport } from "../helpers/viewport-capture.mjs";
+export { captureViewport } from "../helpers/browser-readiness.mjs";

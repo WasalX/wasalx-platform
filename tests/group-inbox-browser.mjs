@@ -1,6 +1,5 @@
 // Component UI proof with synthetic requests/devices only. No provider or backend acceptance.
-import { captureViewport } from "./helpers/viewport-capture.mjs";
-import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
+import { captureViewport, axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
