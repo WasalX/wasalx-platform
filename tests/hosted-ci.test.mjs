@@ -148,6 +148,90 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
 });
 
+// WasalX's share of the hosted runners shared across projects; DELIVERY.md "Hosted runner queue" documents it.
+const workflowJobPool = 28;
+const expressionTerm = /[A-Za-z_][\w.-]*(?:\([^()]*\))?(?:\s*[!=]=\s*(?:'[^']*'|[A-Za-z_][\w.-]*))?/gu;
+// Every value an expression can take in a run for the event. Any other term may be either true or false.
+const expressionValues = (expression, event) => {
+  if (expression === undefined) return [true];
+  if (typeof expression !== "string") return [expression];
+  const terms = [];
+  const body = expression.trim().replace(/^\$\{\{([\s\S]*)\}\}$/u, "$1")
+    .replace(/github\.event_name\s*([!=])=\s*'(\w+)'/gu, (_, operator, name) => String((event === name) === (operator === "=")))
+    .replace(expressionTerm, term => (term === "true" || term === "false" ? term : "terms[" + (terms.push(term) - 1) + "]"));
+  assert.match(body, /^(?:[\s()!&|\d]|true|false|terms\[\d+\])*$/u, "unsupported expression: " + expression);
+  const evaluate = new Function("terms", "return " + body + ";");
+  return Array.from({ length: 2 ** terms.length }, (_, row) => evaluate(terms.map((__, index) => Boolean(Math.floor(row / 2 ** index) % 2))));
+};
+const runnerLegs = (strategy, event) => {
+  if (!strategy) return 1;
+  const { matrix } = strategy;
+  const axes = typeof matrix === "string" ? [matrix]
+    : Object.entries(matrix).filter(([key]) => key !== "include" && key !== "exclude").map(([, values]) => values);
+  const size = axes.every(Array.isArray)
+    ? (axes.length ? axes.reduce((product, values) => product * values.length, 1) : 0) + (matrix.include?.length ?? 0)
+    : Infinity;
+  const parallel = strategy["max-parallel"] === undefined ? Infinity : Math.max(...expressionValues(strategy["max-parallel"], event));
+  assert(Number.isFinite(Math.min(size, parallel)), "a generated matrix needs max-parallel");
+  return Math.min(size, parallel);
+};
+const workflowRunJobs = async (file, event, prefix = "", inherited = []) => {
+  const jobs = new Map();
+  for (const [id, job] of Object.entries(parse(await read(".github/workflows/" + file)).jobs)) {
+    if (!expressionValues(job.if, event).some(Boolean)) continue;
+    const needs = [...[job.needs ?? []].flat().map(need => prefix + need), ...inherited];
+    if (!job.uses) {
+      jobs.set(prefix + id, { legs: runnerLegs(job.strategy, event), needs, called: [] });
+      continue;
+    }
+    assert.match(job.uses, /^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/u, prefix + id);
+    const called = await workflowRunJobs(posix.basename(job.uses), event, prefix + id + "/", needs);
+    for (const [name, value] of called) jobs.set(name, value);
+    jobs.set(prefix + id, { legs: 0, needs, called: [...called.keys()] });
+  }
+  return jobs;
+};
+// The largest set of jobs with no needs path between them, counting each matrix at its max-parallel.
+const peakRunJobs = jobs => {
+  const upstream = new Map();
+  const ancestors = name => {
+    if (!upstream.has(name)) {
+      const found = new Set();
+      for (const need of jobs.get(name).needs.filter(need => jobs.has(need))) {
+        for (const job of [need, ...jobs.get(need).called]) {
+          found.add(job);
+          for (const above of ancestors(job)) found.add(above);
+        }
+      }
+      upstream.set(name, found);
+    }
+    return upstream.get(name);
+  };
+  const overlap = (first, second) => !ancestors(first).has(second) && !ancestors(second).has(first);
+  const largest = ([first, ...rest]) => {
+    if (!first) return 0;
+    const parallel = rest.filter(next => overlap(first, next));
+    const legs = jobs.get(first).legs;
+    return parallel.length === rest.length ? legs + largest(rest) : Math.max(largest(rest), legs + largest(parallel));
+  };
+  return largest([...jobs.keys()].filter(name => jobs.get(name).legs > 0));
+};
+
+test("Each workflow run starts at most the WasalX runner pool of jobs at once", async () => {
+  const directory = ".github/workflows";
+  const peaks = {};
+  for (const file of (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file)).sort()) {
+    const { on } = parse(await read(directory + "/" + file));
+    const events = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
+    for (const event of events.filter(event => event !== "workflow_call")) {
+      peaks[file + " " + event] = peakRunJobs(await workflowRunJobs(file, event));
+    }
+  }
+  assert(peaks["ci.yml workflow_dispatch"] > 1, "the full Tier 3 run must be counted");
+  const over = Object.entries(peaks).filter(([, jobs]) => jobs > workflowJobPool);
+  assert.deepEqual(over, [], "workflow runs that can start more than " + workflowJobPool + " jobs at once");
+});
+
 test("GitHub Actions workflow display names are unique", async () => {
   const directory = ".github/workflows";
   const names = new Map();
