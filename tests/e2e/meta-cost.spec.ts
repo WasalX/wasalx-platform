@@ -1,5 +1,6 @@
 import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect,test,type Route } from "@playwright/test";
+import { captureViewport } from "./viewport-capture";
 import type { MetaCostUsageSnapshot } from "../../packages/core/src/meta-cost";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
@@ -100,7 +101,7 @@ test("cost usage preserves exact money, role boundaries, account changes and com
    const key=scroll.rtl?(scroll.left>-scroll.max+1?"ArrowLeft":"ArrowRight"):(scroll.left<scroll.max-1?"ArrowRight":"ArrowLeft");
    await page.keyboard.press(key);
    await expect.poll(()=>tableScroll.evaluate(element=>element.scrollLeft)).not.toBe(scroll.left);
-   await testInfo.attach(`cost-table-keyboard-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:"image/png"});
+   await testInfo.attach(`cost-table-keyboard-${locale}-${testInfo.project.name}`,{body:await captureViewport(page,tableScroll),contentType:"image/png"});
   }
   await expect(cost).toHaveJSProperty("open", true);
   const audit = await axeOnReady(page, "#main-content details[open]");

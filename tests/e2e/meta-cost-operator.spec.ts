@@ -1,5 +1,6 @@
 import { axeOnReady, pressWhenReady, readStableLayout } from "../helpers/browser-readiness.mjs";
 import {expect,test,type Page,type Route,type Locator} from '@playwright/test';
+import {captureViewport} from './viewport-capture';
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
@@ -119,7 +120,7 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
    await page.keyboard.press(key);
    await expect.poll(()=>tableScroll.evaluate(element=>element.scrollLeft)).not.toBe(scroll.left);
   }
-  await info.attach(`cost-preview-keyboard-${locale}-${info.project.name}`,{body:await page.screenshot(),contentType:"image/png"});
+  await info.attach(`cost-preview-keyboard-${locale}-${info.project.name}`,{body:await captureViewport(page,tableScroll),contentType:"image/png"});
  });
  await test.step("Audit cost preview",async()=>{
   expect((await (await axeOnReady(page, "dialog[open]")).analyze()).violations).toEqual([]);
@@ -193,7 +194,7 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
   expect(h.writes.filter(x=>x.path.endsWith('/reassess')).every(x=>(x.body.items as unknown[]).length<=100)).toBe(true);
   expect((await (await axeOnReady(page, "dialog[open]")).analyze()).violations).toEqual([]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
-  await info.attach(`cost-operator-${locale}-${info.project.name}`,{body:await page.screenshot(),contentType:'image/png'});expect(h.expected).toEqual([]);expect(h.errors).toEqual([]);
+  await info.attach(`cost-operator-${locale}-${info.project.name}`,{body:await captureViewport(page,h.management),contentType:'image/png'});expect(h.expected).toEqual([]);expect(h.errors).toEqual([]);
  });
 });
 
@@ -227,7 +228,8 @@ test('statement file replacements invalidate all four imported actions and stale
  // action; a syntactically valid foreign policy is not declared client-verified.
  await h.statement.getByLabel(t('cost.statement.retentionFile'),{exact:true}).setInputFiles(file(retention));await expect(h.statement.getByRole('button',{name:t('cost.statement.approveRetention'),exact:true})).toBeEnabled();
  await h.dialog.getByLabel(t('cost.from'),{exact:true}).fill('2026-09-01T00:00');await expect(h.statement.getByRole('button',{name:t('cost.statement.approveRetention'),exact:true})).toHaveCount(0);
- expect(h.writes).toHaveLength(0);expect(h.errors).toEqual([]);await info.attach(`cost-imports-${locale}-${info.project.name}`,{body:await page.screenshot(),contentType:'image/png'});
+ expect(h.writes).toHaveLength(0);expect(h.errors).toEqual([]);
+ await info.attach(`cost-imports-${locale}-${info.project.name}`,{body:await captureViewport(page,h.statement),contentType:'image/png'});
 
  await test.step("Cancel, recover a stale upload, and download the original statement", async () => {
   const source = file({ statement: "synthetic" }, "statement.json");

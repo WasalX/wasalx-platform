@@ -1,6 +1,7 @@
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { captureViewport } from "./viewport-capture";
 import { languageTag } from "../../lib/i18n/locales";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
@@ -103,6 +104,7 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
     return;
   }
   await expect(page.getByRole("heading", { level: 1, name: copy["tenant.title.audit"], exact: true })).toBeVisible();
+  const heading = page.getByRole("heading", { level: 1, name: copy["tenant.title.audit"], exact: true });
   await page.getByRole("combobox", { name: copy["tenant.audit.scope.label"] }).selectOption("include");
   const entries = page.locator(".audit-row");
   await expect(entries).toContainText(actions.map(([, key]) => copy[`tenant.audit.action.${key}`]));
@@ -122,14 +124,14 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
   await expect(entries).toHaveCount(rows.length);
   if (info.project.name === "tablet-820") {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(820);
-    await info.attach("audit-workspace-dark", { body: await page.screenshot(), contentType: "image/png" });
+    await info.attach("audit-workspace-dark", { body: await captureViewport(page, heading, [entries.first()]), contentType: "image/png" });
     await page.getByRole("button", { name: copy["tenant.theme.switchLight"], exact: true }).click();
     const darkThemeButton = page.getByRole("button", { name: copy["tenant.theme.switchDark"], exact: true });
     await expect(darkThemeButton).toBeVisible();
-    await info.attach("audit-workspace-light", { body: await page.screenshot(), contentType: "image/png" });
+    await info.attach("audit-workspace-light", { body: await captureViewport(page, heading, [entries.first()]), contentType: "image/png" });
     await darkThemeButton.click();
   } else if (["tenant_owner", "auditor"].includes(role)) {
-    await info.attach("audit-workspace", { body: await page.screenshot(), contentType: "image/png" });
+    await info.attach("audit-workspace", { body: await captureViewport(page, heading, [entries.first()]), contentType: "image/png" });
   }
   expect((await (await axeOnReady(page, ".table-panel")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   if (role === "supervisor") await expect(exportButton).toHaveCount(0);

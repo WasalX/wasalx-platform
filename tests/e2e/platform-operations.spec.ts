@@ -16,6 +16,7 @@ import { createTranslator } from "../../lib/i18n/translate";
 import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast, tokenColor } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
+import { captureViewport } from "./viewport-capture";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
@@ -778,8 +779,8 @@ async function verifyStaleSuspension(
       })
       .click();
   }
-  const capture = (name: string) =>
-    page.screenshot({
+  const capture = (name: string, subject: Locator, ...details: Locator[]) =>
+    captureViewport(page, subject, details, {
       path: journeyCapturePath(name, testInfo.project.name, theme, locale),
       animations: "disabled",
       caret: "hide",
@@ -813,7 +814,11 @@ async function verifyStaleSuspension(
       .getByText(t("platform.boundary.title"), { exact: true })
       .locator("xpath=../../span"),
   });
-  await capture("platform-console");
+  await capture(
+    "platform-console",
+    page.getByRole("heading", { name: t("platform.hero.title"), exact: true }),
+    sidebar,
+  );
   await verifyConsolePolish(page);
 
   const tenant: TenantOperation = {
@@ -937,7 +942,7 @@ async function verifyStaleSuspension(
         await expectNoTracking({
           "dialog title": dialog.locator("#platform-dialog-title"),
         });
-      await capture("platform-stale-write");
+      await capture("platform-stale-write", conflict, destructive);
     }
   }
   const key = expect.stringMatching(/^[0-9a-f-]{36}$/u);

@@ -20,6 +20,7 @@ import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 import { parseTicketEventFlow } from "../../packages/core/src/ticket-event-flow.ts";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
+import { captureViewport } from "./viewport-capture";
 import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalForcedColors } from "./ui-regression.fixture";
 
 const now = "2026-11-28T12:00:00.000Z";
@@ -690,7 +691,9 @@ export function registerTeamActionJourneys(
       );
       const capture = async (
         name: string,
-        view: "support" | "team" | "surface" = "team",
+        view: "support" | "team" | "surface",
+        subject: Locator,
+        ...details: Locator[]
       ) => {
         await expect(application).toHaveAttribute("data-locale", locale);
         await expect(application).toHaveCSS("color-scheme", theme);
@@ -707,7 +710,7 @@ export function registerTeamActionJourneys(
             );
           }
         }
-        await page.screenshot({
+        await captureViewport(page, subject, details, {
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
           caret: "hide",
@@ -754,7 +757,7 @@ export function registerTeamActionJourneys(
         }
         await expectRoundMark(page.locator(".support-origin-note > span"));
       }
-      await capture("support-access", "support");
+      await capture("support-access", "support", pendingLabel, approvedLabel);
       await review.click();
       const reviewDialog = page.getByRole("dialog");
       await expect(
@@ -798,7 +801,12 @@ export function registerTeamActionJourneys(
       }
       await expect(reviewDialog.getByText(t("tenant.support.drawer.deliveryHealthBody"), { exact: true })).toBeVisible();
       expect(t("tenant.support.drawer.deliveryHealthBody")).not.toMatch(/\bsafe\b|آمن/u);
-      await capture("support-access-review", "support");
+      await capture(
+        "support-access-review",
+        "support",
+        reviewDialog.locator(".group-drawer-head"),
+        reviewDialog.locator(".support-request-facts"),
+      );
 
       await open(page, "team");
       expect(await page.evaluate(() => Date.now())).toBe(captureTime);
@@ -872,7 +880,11 @@ export function registerTeamActionJourneys(
         .evaluateAll((sets) => sets.map((set) => getComputedStyle(set).borderTopWidth));
       expect(fieldsetBorders.length).toBeGreaterThan(1);
       expect(fieldsetBorders).toEqual(fieldsetBorders.map(() => "0px"));
-      await capture("support-teams");
+      await capture(
+        "support-teams",
+        "team",
+        supportTeams.getByRole("heading", { name: t("teamsAdmin.title"), exact: true }),
+      );
       await teamTabs.getByRole("tab", { name: t("tenant.team.tabs.members") }).click();
       // The Members and Invitations panels keep the 16 px section gap.
       const membersPanel = page.locator("section.panel").filter({
@@ -968,7 +980,11 @@ export function registerTeamActionJourneys(
       expect(await invitationActions.locator(".team-invite-icon").evaluate((mark) => getComputedStyle(mark).transform)).toBe(
         locale === "ar" ? "matrix(-1, 0, 0, 1, 0, 0)" : "none",
       );
-      await capture("team-access-members");
+      await capture(
+        "team-access-members",
+        "team",
+        memberName,
+      );
       await page
         .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
         .click();
@@ -1001,7 +1017,15 @@ export function registerTeamActionJourneys(
       });
       expect(hintOffset).not.toBeNull();
       expect(hintOffset?.offset ?? Infinity).toBeLessThan(hintOffset?.height ?? 0);
-      await capture("team-access-invite");
+      await capture(
+        "team-access-invite",
+        "team",
+        email,
+        invite.getByRole("textbox", {
+          name: `${t("tenant.team.invite.name")} ${t("tenant.team.optional")}`,
+          exact: true,
+        }),
+      );
       await email.fill(rejectedEmail);
       await invite.getByRole("button", {
         name: t("tenant.team.invite.send"),
@@ -1015,7 +1039,7 @@ export function registerTeamActionJourneys(
       await expectDangerField(email);
       await alert.scrollIntoViewIfNeeded();
       await expect(email).toBeInViewport();
-      await capture("team-access-invite-email-rejected");
+      await capture("team-access-invite-email-rejected", "team", alert, email);
 
       await open(page, "inbox");
       const groupConversations = page.getByRole("button", {
@@ -1050,7 +1074,16 @@ export function registerTeamActionJourneys(
         window.scrollTo({ top: 0, behavior: "instant" }),
       );
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-      await capture("tenant-group-inbox", "surface");
+      await capture(
+        "tenant-group-inbox",
+        "surface",
+        groupInbox.getByRole("heading", {
+          level: 2,
+          name: groupInboxPrimaryName,
+          exact: true,
+        }),
+        groupInbox.getByText(groupInboxLatestMessage, { exact: true }),
+      );
 
       await open(page, "rules");
       const rulesLayout = application.locator(".rules-layout");
@@ -1079,7 +1112,15 @@ export function registerTeamActionJourneys(
         window.scrollTo({ top: 0, behavior: "instant" }),
       );
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-      await capture("tenant-rules", "surface");
+      await capture(
+        "tenant-rules",
+        "surface",
+        rulesLayout.getByRole("heading", {
+          name: t("tenant.rules.activeSet"),
+          exact: true,
+        }),
+        rulesLayout.getByText("Ten-digit shipment ID", { exact: true }),
+      );
 
       if (testInfo.project.name === "desktop") {
         const quickJumpTrigger = page.getByRole("button", {
@@ -1104,7 +1145,12 @@ export function registerTeamActionJourneys(
           "aria-selected",
           "true",
         );
-        await capture("tenant-quick-jump", "surface");
+        await capture(
+          "tenant-quick-jump",
+          "surface",
+          quickJumpInput,
+          quickJumpOptions.first(),
+        );
         await page.keyboard.press("Escape");
         await expect(quickJumpDialog).toHaveCount(0);
       }
@@ -1152,7 +1198,13 @@ export function registerTeamActionJourneys(
         window.scrollTo({ top: 0, behavior: "instant" }),
       );
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
-      await capture("tenant-ticket-workflows", "surface");
+      await capture(
+        "tenant-ticket-workflows",
+        "surface",
+        ticketWorkflows
+          .locator("section.panel.bot-flow-detail")
+          .getByRole("heading", { name: ticketEventFlow.name, exact: true }),
+      );
     });
   }
 

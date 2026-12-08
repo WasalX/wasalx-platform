@@ -1,6 +1,7 @@
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import {expect,type ConsoleMessage,type Page,type TestInfo} from '@playwright/test';
 import {installMetaRoutingReadFixture} from './meta-routing.fixture';
+import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import type {NumberReleaseView} from '../../lib/meta-number-release-intent';
@@ -63,12 +64,12 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
     await expect(saved.getByText(copy['tenant.metaActivation.completed'],{exact:true})).toBeVisible();
   };
   await retiredAccess();
-  await info.attach('retired-meta-saved-history',{body:await page.screenshot(),contentType:'image/png'});
+  await info.attach('retired-meta-saved-history',{body:await captureViewport(page,detail.locator(`section[aria-labelledby="saved-access-${id}"]`).getByText(copy['tenant.metaActivation.completed'],{exact:true})),contentType:'image/png'});
   if(!['tenant_owner','tenant_admin'].includes(role)){await expect(section).toHaveCount(0);expect(writes).toEqual([]);return;}
   await expect(section.getByText(t('disconnectPending'),{exact:true})).toBeVisible();await expect(act()).toBeDisabled();view={...view,disconnectOperationId:operationId};await refresh().click();await expect(act()).toBeEnabled();
   await expect(section.getByRole('heading',{name:t('title'),exact:true})).toBeInViewport();
   await act().click();await expect(dialog().getByRole('button',{name:t('cancel'),exact:true})).toBeFocused();await page.keyboard.press('Escape');await expect(dialog()).toHaveCount(0);await expect(act()).toBeFocused();expect(writes).toHaveLength(0);
-  await act().click();await info.attach('release-number-confirmation',{body:await page.screenshot(),contentType:'image/png'});
+  await act().click();await info.attach('release-number-confirmation',{body:await captureViewport(page,dialog(),[confirm()]),contentType:'image/png'});
   const {inlineStart,inlineEnd,blockStart,blockEnd,paddingStart,paddingEnd}=await dialog().locator('.modal').evaluate(modal=>{
     const style=getComputedStyle(modal.closest('.modal-backdrop')!);
     const bounds=modal.getBoundingClientRect();
@@ -112,7 +113,7 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
   expect(view).toMatchObject({state:'REVOKED',releaseId,reconnectRequiresNewConnection:true});
   expect(writes).toHaveLength(6);
   await retiredAccess();
-  await refresh().scrollIntoViewIfNeeded();await info.attach('release-number-completed',{body:await page.screenshot(),contentType:'image/png'});
+  await info.attach('release-number-completed',{body:await captureViewport(page,refresh()),contentType:'image/png'});
   expect((await (await axeOnReady(page, `section[aria-labelledby="number-release-${id}"]`)).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);
   // A contradictory receipt remains held through normal reads and reload, preserving its known ACK.
   view={...view,releaseId:null};section=await open();mode='receiptMismatch';await act().click();await confirm().click();await expect(dialog().getByText(t('bindingChanged'),{exact:true})).toBeVisible();
