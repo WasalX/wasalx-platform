@@ -39,6 +39,8 @@ The synthetic Inbox journey verifies that a recovered conversation receives head
 
 Slice 1 runs Inbox pagination, stale reply recovery, routing activation cancel and retry, and direct auditor Inbox denial at 820 px in English and Arabic. The Inbox fixture checks rejected attachments before any upload or reply request, compares a downloaded file with the saved upload bytes, and verifies that the 390 px list recovers from an initial 503 with stable toolbar and list positioning. The Arabic ticket workflow fixture checks that a two-digit destination shows Arabic-Indic digits and keeps its step ID through save and reload. [Inbox journey](../tests/e2e/slice-one-inbox.fixture.ts) · [Routing journey](../tests/e2e/slice-one.fixture.ts) · [Ticket workflow journey](../tests/e2e/ticket-event-workflows.fixture.ts)
 
+The URL state journeys run in English and Arabic at desktop and 390 px. As a tenant administrator they check Team member search (result count, clear and no-match states), Team and Settings tabs across reload and back and forward, Settings deep links with the owner-only Customer email fallback, and the Quick Jump Settings sections group. As a supervisor they check the Audit category filter, exact timestamps, the clear-filters action, and the Audit query and scope in the URL. [URL state journeys](../tests/e2e/url-state-journeys.fixture.ts)
+
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
 ## Group invite links
