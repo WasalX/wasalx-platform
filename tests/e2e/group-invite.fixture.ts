@@ -537,6 +537,94 @@ export function registerGroupInviteJourneys(
         await expectNoInviteLeak(page);
       },
     );
+
+    inviteTest(
+      "tablet invite controls and reset confirmation stay touch-sized inside the drawer",
+      { tag: ["@tablet", "@tablet-only"] },
+      async ({ invitePage: page }) => {
+        expect(page.viewportSize()?.width).toBe(820);
+        const requests = await observeInviteRequests(page);
+        await simulateCapability(page, 200, {
+          supported: true,
+          eligible: true,
+        });
+        await page.route(`**${invitePath}`, (route) =>
+          route.fulfill({
+            json: { inviteLink: links[0] },
+            headers: { "cache-control": "no-store" },
+          }),
+        );
+        await open(page, "groups");
+        await expect(page.locator("html")).toHaveAttribute(
+          "dir",
+          localeMetadata[locale].direction,
+        );
+        await opener(page, group.name).click();
+        const invite = section(page);
+        const obtain = action(invite, label.get);
+        await expect(obtain).toBeEnabled();
+        expect(requests).toEqual([]);
+        await obtain.click();
+        await expect(action(invite, label.copy)).toBeEnabled();
+        expect(requests).toEqual(["GET"]);
+        expect(await containsInviteInDrawer(drawer(page))).toBe(false);
+        const insideDrawer = (names: string[], scope: Locator) =>
+          scope.evaluate(
+            (node, { names }) => {
+              const surface = node.getBoundingClientRect();
+              const controls = [...node.querySelectorAll("button")].filter(
+                (button) => names.includes(button.textContent?.trim() ?? ""),
+              );
+              return {
+                found: controls.length,
+                pageFits: document.documentElement.scrollWidth <= innerWidth + 1,
+                fits: controls.every((button) => {
+                  const rect = button.getBoundingClientRect();
+                  return (
+                    rect.width >= 44 &&
+                    rect.height >= 44 &&
+                    rect.left >= Math.max(0, surface.left) - 1 &&
+                    rect.right <= Math.min(innerWidth, surface.right) + 1
+                  );
+                }),
+              };
+            },
+            { names },
+          );
+        expect(
+          await insideDrawer([label.copy, label.show, label.reset], drawer(page)),
+        ).toEqual({ found: 3, pageFits: true, fits: true });
+
+        await action(invite, label.show).click();
+        await expectManualLink(invite, label.value, links[0]);
+        const field = invite.getByRole("textbox", {
+          name: label.value,
+          exact: true,
+        });
+        expect(
+          await field.evaluate((element) => {
+            const rect = element.getBoundingClientRect();
+            return rect.left >= 0 && rect.right <= innerWidth + 1;
+          }),
+        ).toBe(true);
+
+        const reset = action(invite, label.reset);
+        const confirmation = page.getByRole("alertdialog", {
+          name: label.confirmation,
+          exact: true,
+        });
+        await reset.click();
+        await expect(action(confirmation, label.keep)).toBeFocused();
+        expect(
+          await insideDrawer([label.keep, label.replace], confirmation),
+        ).toEqual({ found: 2, pageFits: true, fits: true });
+        await page.keyboard.press("Escape");
+        await expect(confirmation).toHaveCount(0);
+        await expect(reset).toBeFocused();
+        expect(requests).toEqual(["GET"]);
+        await expectNoInviteLeak(page);
+      },
+    );
   });
 }
 
