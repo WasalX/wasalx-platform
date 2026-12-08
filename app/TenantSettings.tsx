@@ -173,6 +173,7 @@ export function Settings({
         syncUrlViewParams({ tab: next === "general" ? null : next }, "settings");
       }
     };
+    queueMicrotask(() => restoreSection(true));
     const onUrlChange = () => restoreSection(false);
     window.addEventListener("popstate", onUrlChange);
     window.addEventListener("wasalx:settings-tab", onUrlChange);

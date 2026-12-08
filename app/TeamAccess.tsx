@@ -60,6 +60,7 @@ export function TeamAccess({ role, currentUserId, canManage, mutationHeaders, su
       if (params.has("q") && !nextQuery) cleanup.q = null;
       if (Object.keys(cleanup).length) syncUrlViewParams(cleanup, "team");
     };
+    queueMicrotask(restoreUrlState);
     window.addEventListener("popstate", restoreUrlState);
     return () => {
       active = false;
