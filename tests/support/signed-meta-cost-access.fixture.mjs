@@ -47,16 +47,46 @@ function routes(accountId, statementId) {
   ];
 }
 
+const actor = "30000000-0000-4000-8000-000000000003";
+
 export async function assertSignedMetaCostAccess(
   t,
-  { withRole, admin, readEffects, controlOrigin, tenantId, foreignTenantId },
+  { admin, browser, redis },
+  origin,
+  controlOrigin,
+  { portalSession, readEffects, tenantId, foreignTenantId },
 ) {
+  const withRole = async (role, run, tenant = tenantId) => {
+    const membership = await admin.query(
+      "UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3",
+      [role, tenant, actor],
+    );
+    assert.equal(membership.rowCount, 1);
+    const context = await browser.newContext();
+    try {
+      const login = await context.request.get(
+        `${origin}/auth/login?tenant_id=${tenant}&return_to=/app`,
+      );
+      assert.equal(login.status(), 200);
+      const { value: session } = await portalSession(context, redis, origin);
+      assert.equal(session.tenantId, tenant);
+      assert.equal(session.role, role);
+      await run({
+        context,
+        session,
+        get: (path) =>
+          context.request.get(`${origin}${path}`, { maxRedirects: 0 }),
+      });
+    } finally {
+      await context.close();
+    }
+  };
   const foreignAccount = randomUUID();
   const {
     rows: [{ role: restoreRole }],
   } = await admin.query(
-    "SELECT role FROM tenant_memberships WHERE tenant_id=$1 AND user_id='30000000-0000-4000-8000-000000000003'",
-    [tenantId],
+    "SELECT role FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
+    [tenantId, actor],
   );
   await admin.query("BEGIN");
   try {
@@ -189,8 +219,8 @@ export async function assertSignedMetaCostAccess(
     );
   } finally {
     await admin.query(
-      "UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id='30000000-0000-4000-8000-000000000003'",
-      [restoreRole, tenantId],
+      "UPDATE tenant_memberships SET role=$1 WHERE tenant_id=$2 AND user_id=$3",
+      [restoreRole, tenantId, actor],
     );
   }
 }

@@ -334,7 +334,11 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSliceOneRoutes(resources, portalOrigin);
     await assertSignedTeamRoutes(t, resources, portalOrigin);
     await assertSignedTeamBrowserJourneys(t, resources, portalOrigin, tenantA, "30000000-0000-4000-8000-000000000003");
-    await assertSliceFourWorkflowWrites(t, resources, portalOrigin, controlOrigin);
+    await assertSliceFourWorkflowWrites(t, resources, portalOrigin);
+    await assertSignedMetaCostAccess(t, resources, portalOrigin, controlOrigin, {
+      portalSession, tenantId: tenantB, foreignTenantId: tenantA,
+      readEffects: () => tenantWriteEvidence(resources.admin, ["audit_events", "meta_messaging_accounts"]),
+    });
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
     await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
       (page, action) => waitForApplication(page, resources, action));
@@ -771,7 +775,7 @@ async function assertSignedTeamRoutes(t, { admin, browser, redis }, origin) {
   }
 }
 
-async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identity }, origin, controlOrigin) {
+async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identity }, origin) {
   const actor = "30000000-0000-4000-8000-000000000003";
   const familyId = randomUUID();
   const flowId = randomUUID();
@@ -816,7 +820,6 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
       assert.equal(session.role, role);
       await run({
         context,
-        session,
         get: (path) => context.request.get(`${origin}${path}`, { maxRedirects: 0 }),
         post: (path, data, headers = {}) => context.request.post(`${origin}${path}`, {
           headers: { origin, "content-type": "application/json", "x-wasalx-csrf": session.csrfToken,
@@ -1050,10 +1053,6 @@ async function assertSliceFourWorkflowWrites(t, { admin, browser, redis, identit
   await assertSignedRoutingAndAttribution(t, {
     withRole, readTenant: (run) => withConnectionFixtureTenant(admin, run),
     origin, tenantId: tenantB, assignmentId, actor,
-  });
-  await assertSignedMetaCostAccess(t, {
-    withRole, admin, controlOrigin, tenantId: tenantB, foreignTenantId: tenantA,
-    readEffects: () => tenantWriteEvidence(admin, ["audit_events", "meta_messaging_accounts"]),
   });
 }
 
