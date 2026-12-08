@@ -1780,7 +1780,7 @@ export function uiCoverage({
 export function repositoryUiCoverage(root = projectRoot) {
   const files = execFileSync(
     "git",
-    ["ls-files", "-z", "app", "tests/e2e", "tests/visual"],
+    ["ls-files", "-z", "app", "lib", "tests/e2e", "tests/visual"],
     {
       cwd: root,
       encoding: "utf8",
