@@ -59,6 +59,12 @@ export function registerAuditPagingJourney(locale: "en" | "ar", role: string) {
   });
 }
 
+export function registerCriticalAuditJourney(locale: "en" | "ar", role: string) {
+  test("Audit uses localized workspace actions and truthful actors with permitted CSV export", { tag: ["@critical", "@J06", "@tablet"] }, async ({ page }, testInfo) => {
+    await auditWorkspaceJourney(page, locale, role, testInfo);
+  });
+}
+
 /** Public HTTP fixtures exercise presentation and download; controller projection is tested separately. */
 export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", role: string, info: TestInfo) {
   const copy: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;

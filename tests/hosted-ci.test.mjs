@@ -11,6 +11,7 @@ import { collectFile, collectionFiles, inventory, isTestFile, shardFiles, valida
 import { redactDiagnosticLog } from "../scripts/release/installer-stages.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
 import { isSelectionTest, planSelection } from "../scripts/ci-selection.mjs";
+import { browserShards, criticalJourneys } from "../scripts/ci-tier3-journeys.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
 import { MAILBOX_FIXTURE_NODE_IMAGE } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
@@ -34,14 +35,15 @@ const fullSuiteEvents = "(github.event_name == 'merge_group' || " + tier3Events 
 const fullSuiteCondition = "${{ !cancelled() && " + fullSuiteEvents + " }}";
 const requiredPrJobs = ["changes", "workflow-lint", "privacy", "dependency-review"];
 const selectedPrJobs = ["checks", "infra-validate", "dev-install-dryrun"];
-const prOnlySelectedJobs = ["portal-http"];
+const prSmokes = ["portal-http", "pr-postgres", "pr-storybook"];
+const prOnlySelectedJobs = ["pr-browser"];
 const fullSuiteJobs = [
   "storybook", "integration", "portal-browser-build", "portal-integration",
   "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
   "images", "installer-portal", "zammad-compatibility",
 ];
 const qualificationJobs = ["clamav-runtime", "codeql", "code-scanning-gate"];
-const gateJobs = [...requiredPrJobs, ...selectedPrJobs, ...prOnlySelectedJobs, ...fullSuiteJobs, ...qualificationJobs, "publish"];
+const gateJobs = [...requiredPrJobs, ...selectedPrJobs, ...prSmokes, ...prOnlySelectedJobs, ...fullSuiteJobs, ...qualificationJobs, "publish"];
 const applicationCapturePart = "${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}";
 const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
@@ -349,6 +351,8 @@ test("critical Playwright journeys match the delivery catalogue within the cap",
   }
   assert(tagged.size > 0, "No @critical Playwright journeys found");
   assert(tagged.size <= 25, `Found ${tagged.size} critical journeys, above the cap of 25`);
+  assert.deepEqual([...tagged.keys()].sort(), Object.keys(criticalJourneys).sort(),
+    "Every critical tag must have a PR selection row");
 
   const delivery = await read("DELIVERY.md");
   const section = delivery.split(/^## /mu).find(part => /^Critical journeys \(r54\)\r?\n/u.test(part));
@@ -428,6 +432,17 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   const ownerSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_owner");
   const adminSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_admin,supervisor");
   const ownerPlans = [];
+  const criticalMatrix = browserShards(Object.keys(criticalJourneys));
+  const assertCriticalVariants = (locale, suite, cases) => {
+    const expected = criticalMatrix.filter(row => row.locale === locale && row.suite === suite)
+      .flatMap(({ role, project, journeys }) => journeys.map(id => `${role}/${project}/@${id}`));
+    const actual = cases.filter(({ expectedStatus, tags }) => expectedStatus === "passed" && tags?.includes("@critical"))
+      .map(({ id, project, tags }) => {
+        const role = suite === "platform" ? suite : id.split("/")[1];
+        return `${role}/${project}/${tags.find(tag => /^@J\d{2}$/u.test(tag))}`;
+      });
+    assert.deepEqual(actual.sort(), expected.sort(), `Critical PR variants for ${locale} ${suite}`);
+  };
   const assertCaptureProducers = (locale, shard, cases) => {
     const active = cases.filter(row => row.expectedStatus === "passed");
     const missing = journeyCaptureProducers(locale, shard).filter(producer =>
@@ -462,9 +477,11 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     const admins = { argv, env: { ...env, WASALX_E2E_ROLES: "tenant_admin,supervisor" } };
     const byId = (a, b) => a.id.localeCompare(b.id, "en");
     const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
-    assert.deepEqual(adminParts, discoverBrowserCases(admins).sort(byId),
+    const adminInventory = discoverBrowserCases(admins).sort(byId);
+    assert.deepEqual(adminParts, adminInventory,
       `Administrator and supervisor shards must run every ${locale} case exactly once`);
     const agentAndAuditor = discoverBrowserCases({ argv, env: { ...env, WASALX_E2E_ROLES: "agent,auditor" } });
+    assertCriticalVariants(locale, "application", [...cases, ...adminInventory, ...agentAndAuditor]);
     assert([...adminParts, ...agentAndAuditor].every(row =>
       row.file !== publicSiteSpec && row.file !== transitionOperatorSpec),
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
@@ -496,6 +513,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
           WASALX_E2E_REUSE_SERVER: "",
         },
       });
+      assertCriticalVariants(locale, "platform", cases);
       assertCaptureProducers(locale, "platform", cases);
       assert(cases.every(row => row.file !== publicSiteSpec && row.expectedStatus === "passed"));
       const tabletCases = cases.filter(row => row.project === "tablet-820");
@@ -706,6 +724,9 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const fixedBudgets = {
     "code-scanning-gate": 2,
     "portal-http": jobs["portal-browser-build"]["timeout-minutes"],
+    "pr-postgres": 4,
+    "pr-storybook": 4,
+    "pr-browser": 4,
     // One shallow checkout and one local diff; measured once main pushes have run cache-seed.yml.
     "seed-selection": 1,
   };
@@ -3754,8 +3775,9 @@ ${lint.run}`, {});
   const selection = {
     full: "false", checks: "true", "portal-http": "true", infra: "true", "dev-install": "true",
     reason: "verified diff and dependency graph",
+    tier3: JSON.stringify(planSelection("pull_request", "").tier3),
   };
-  const prRequired = [...requiredPrJobs, ...selectedPrJobs, ...prOnlySelectedJobs];
+  const prRequired = [...requiredPrJobs, ...selectedPrJobs, ...prSmokes, ...prOnlySelectedJobs];
   const pr = expectations(prRequired);
   pr.changes.outputs = selection;
   const runResults = (event, needs, prelude = "curl() { return 1; }\n", env = {}) =>
@@ -3771,11 +3793,12 @@ ${lint.run}`, {});
 
   verify("pull_request", pr, 0);
   verify("pull_request", { ...pr, changes: { ...pr.changes, outputs: { ...selection, full: "true" } } }, 0);
-  const optional = expectations(requiredPrJobs);
-  optional.changes.outputs = { ...selection, checks: "false", "portal-http": "false", infra: "false", "dev-install": "false" };
+  const optional = expectations([...requiredPrJobs, ...prSmokes]);
+  const tier3 = JSON.stringify({ suites: {}, postgres: { include: [{ scenarios: [], smoke: true }] }, browser: { include: [] } });
+  optional.changes.outputs = { ...selection, checks: "false", "portal-http": "false", infra: "false", "dev-install": "false", tier3 };
   verify("pull_request", optional, 0);
   assert.match(await readFile(summary, "utf8"), /Tier 1 checks passed \(PR selection: verified diff and dependency graph\)/u);
-  for (const [id, key] of [["checks", "checks"], ["portal-http", "portal-http"], ["infra-validate", "infra"], ["dev-install-dryrun", "dev-install"]]) {
+  for (const [id, key] of [["checks", "checks"], ["infra-validate", "infra"], ["dev-install-dryrun", "dev-install"]]) {
     verify("pull_request", {
       ...optional,
       changes: { ...optional.changes, outputs: { ...optional.changes.outputs, [key]: "true" } },
@@ -3786,7 +3809,7 @@ ${lint.run}`, {});
     }
   }
   for (const outputs of [
-    {}, { ...selection, reason: "" }, { ...selection, checks: "" }, { ...selection, "portal-http": "" },
+    {}, { ...selection, tier3: "" }, { ...selection, tier3: "{}" }, { ...selection, reason: "" }, { ...selection, checks: "" }, { ...selection, "portal-http": "" },
     { ...selection, "portal-http": "unknown" }, { ...selection, infra: "unknown" },
     { ...selection, "dev-install": "" }, { ...selection, "dev-install": "unknown" },
     { ...selection, full: "" }, { ...optional.changes.outputs, full: "true" },
@@ -3857,7 +3880,9 @@ test("full dispatch selects the same Tier 3 suite without a diff", async () => {
   for (const id of ["changes", "checks", "images", "installer-portal", "dev-install-dryrun", "infra-validate", "clamav-runtime", "codeql"]) {
     assert(jobs[id].if.includes(fullDispatch), id);
   }
-  assert.deepEqual(planSelection("workflow_dispatch", ""), {
+  const { tier3, ...selection } = planSelection("workflow_dispatch", "");
+  assert(tier3.browser.include.length > 0);
+  assert.deepEqual(selection, {
     full: true, checks: true, lanes: {}, reason: "full suite for workflow_dispatch",
   });
   assert.equal(jobs.images.strategy.matrix, "${{ fromJSON(needs.changes.outputs.matrix) }}");
@@ -3882,7 +3907,9 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
   assert.equal(on.schedule.length, 2);
   assert.equal(jobs.changes.if, ciDiffEvents + " || " + tier3Events);
   assert.equal(gate.if, "always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)");
-  assert.deepEqual(planSelection("schedule", ""), {
+  const { tier3, ...selection } = planSelection("schedule", "");
+  assert(tier3.browser.include.length > 0);
+  assert.deepEqual(selection, {
     full: true, checks: true, lanes: {}, reason: "full suite for schedule",
   });
   for (const id of ["checks", "integration", "dev-install-dryrun", "infra-validate", "images", "installer-portal"]) {
@@ -3908,7 +3935,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
     "zammad-compatibility", ...qualificationJobs,
   ];
   const inapplicable = [
-    "privacy", "dependency-review", "portal-http", "publish",
+    "privacy", "dependency-review", ...prSmokes, ...prOnlySelectedJobs, "publish",
   ];
   assert.deepEqual([...gate.needs].sort(), [...required, ...inapplicable].sort());
   const results = Object.fromEntries(gate.needs.map(id => [id, {
@@ -5228,33 +5255,33 @@ test("main alias updates report independently and use the exact successful CI at
   }
 });
 
-test("Tier 1 PR portal HTTP job builds and checks bundle budget and security headers when selected", async () => {
+test("every PR requires the three smokes, and portal source changes keep the reproducibility check", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const { jobs: mainFast } = parse(await read(".github/workflows/main-fast.yml"));
   const { changes, "portal-http": portalHttp, "ci-gate": gate } = jobs;
-  assert.equal(
-    changes.outputs["portal-http"],
-    "${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.portal-http == 'false') && 'false' || 'true' }}",
-  );
-  assert.ok(portalHttp, "ci.yml must define a portal-http job");
+  assert.equal(changes.outputs.tier3, "${{ steps.selection.outputs.tier3 }}");
   assert.equal(portalHttp.needs, "changes");
-  assert.equal(
-    portalHttp.if,
-    "${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.portal-http != 'false') }}",
-  );
+  assert.equal(portalHttp.if, "${{ !cancelled() && github.event_name == 'pull_request' }}");
   assert.deepEqual(portalHttp.concurrency, { group: "wasalx-pr-app-6", queue: "max" });
-  assert.equal(portalHttp["runs-on"], "ubuntu-24.04");
-  assert.equal(portalHttp["continue-on-error"], undefined);
-  assert.equal(portalHttp["timeout-minutes"], mainFast["build-integration"]["timeout-minutes"]);
-  assert.deepEqual(
-    portalHttp.steps.filter(step => step.run).map(step => step.run),
-    mainFast["build-integration"].steps.filter(step => step.run).map(step => step.run),
-  );
-  for (const step of portalHttp.steps) {
-    assert.equal(step.if, undefined);
-    assert.equal(step["continue-on-error"], undefined);
+  const builds = portalHttp.steps.filter(step => /build-portal-twice|pnpm run build/u.test(step.run ?? ""));
+  assert.deepEqual(builds.map(step => [step.if, step.run]), [
+    ["needs.changes.outputs.portal-http != 'false'", "bash .github/build-portal-twice.sh"],
+    ["needs.changes.outputs.portal-http == 'false'", "pnpm run build"],
+  ]);
+  const http = portalHttp.steps.find(step => runsFile(step.run ?? "", "tests/rendered-html.test.mjs"));
+  assert.equal(http.if, undefined);
+  assert(mainFast["build-integration"].steps.some(step => step.run === http.run));
+  const story = jobs["pr-storybook"].steps.find(step => runsFile(step.run ?? "", "scripts/storybook-visual-regression.mjs"));
+  assert.match(story.run, /--grep 'light ar design-system-foundation--light-tokens\$' --update-snapshots=none/u);
+  assert.equal(story.if, undefined);
+  for (const id of [...prSmokes, ...prOnlySelectedJobs]) {
+    const job = jobs[id];
+    assert.equal(job["runs-on"], "ubuntu-24.04", id);
+    assert.equal(job["timeout-minutes"], 4, id);
+    assert.equal(job["continue-on-error"], undefined, id);
+    assert(job.steps.every(step => step["continue-on-error"] === undefined), id);
+    assert(gate.needs.includes(id), id);
   }
-  assert(gate.needs.includes("portal-http"));
 });
 
 test("PR infrastructure validation selects affected paths and runs on diff errors", async t => {

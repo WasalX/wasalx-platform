@@ -364,13 +364,14 @@ for (const locale of ['en', 'ar']) {
 test.describe(() => {
   test.beforeAll(requireRecoveryJournal);
 
-  test('native password recovery delivers one reset link and signs in with the new password', { tag: ['@critical', '@J03'] }, async ({ page }) => {
-    await assertRecovery(page, 'en', 1440, 'recovery');
-  });
-
-  for (const [locale, width] of [['en', 390], ['ar', 1440], ['ar', 390]] as const) {
-    test('native password recovery delivers one reset link in ' + locale + ' at ' + width + 'px', async ({ page }) => {
-      await assertRecovery(page, locale, width, 'recovery-' + locale + '-' + width);
+  for (const [locale, width] of [['en', 1440], ['en', 390], ['ar', 1440], ['ar', 390]] as const) {
+    const original = locale === 'en' && width === 1440;
+    const title = original
+      ? 'native password recovery delivers one reset link and signs in with the new password'
+      : 'native password recovery delivers one reset link in ' + locale + ' at ' + width + 'px';
+    const fixture = original ? 'recovery' : 'recovery-' + locale + '-' + width;
+    test(title, { tag: ['@critical', '@J03'] }, async ({ page }) => {
+      await assertRecovery(page, locale, width, fixture);
     });
   }
 });

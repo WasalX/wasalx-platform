@@ -1,7 +1,7 @@
 import { pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
-import { auditWorkspaceJourney, registerAuditPagingJourney } from "./audit-workspace.fixture";
+import { registerCriticalAuditJourney, registerAuditPagingJourney } from "./audit-workspace.fixture";
 import { consumeExpectedPrivacyResponse, registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
 import { consumeExpectedLegacyDenial, metaLegacyMigrationJourney } from "./meta-legacy-migration.fixture";
 import { consumeExpectedRoutingDenial, installMetaRoutingReadFixture, metaRoutingJourney } from "./meta-routing.fixture";
@@ -13,7 +13,7 @@ import {consumeExpectedNumberReleaseDenial,metaNumberReleaseJourney} from "./met
 import { consumeExpectedReconnectDenial, metaReconnectJourney } from "./meta-reconnect.fixture";
 import { metaDeletionStatusJourney, registerUnavailableDeletionReceipt } from "./meta-deletion.fixture";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
-import { handoffRetryJourney } from "./handoff-retry.fixture";
+import { registerCriticalHandoffJourney } from "./handoff-retry.fixture";
 import { fixedHandoffOwnerJourney, nativeRoutingSyncJourney } from "./native-routing-sync.fixture";
 import { accountObservationJourney, consumeExpectedObservationFailure, workspaceAccessJourney, supportScopeJourney } from "./workspace-access.fixture";
 import { consumeExpectedDirectSetupDenial, metaDirectConsentJourney } from "./meta-direct-consent.fixture";
@@ -52,12 +52,8 @@ registerPrivacySettingsJourneys("en", role);
 registerAuditPagingJourney("en", role);
 registerUnavailableDeletionReceipt("en", role);
 if (role === "tenant_owner") registerOperationsScreenshots("en");
-test("Audit uses localized workspace actions and truthful actors with permitted CSV export", { tag: ["@critical", "@J06", "@tablet"] }, async ({ page }, testInfo) => {
-  await auditWorkspaceJourney(page, "en", role, testInfo);
-});
-test("retryable human handoff has a fenced operator retry without resume or close", { tag: ["@critical", "@J09"] }, async ({ page }) => {
-  await handoffRetryJourney(page, "en", role);
-});
+registerCriticalAuditJourney("en", role);
+registerCriticalHandoffJourney("en", role);
 
 test("native routing sync keeps explicit queue policies separate from native readback", async ({ page }, testInfo) => {
   await nativeRoutingSyncJourney(page, testInfo, "en", role);
@@ -1873,8 +1869,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expect(page.getByRole("heading", { level: 1, name: "Operational overview" })).toBeVisible();
 });
 
-(role === "tenant_owner" ? test : test.skip)("owner completes team, support, privacy, and audit governance workflows", { tag: ["@critical", "@J14"] }, async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop");
+(role === "tenant_owner" ? test : test.skip)("owner completes team, support, privacy, and audit governance workflows", { tag: ["@critical", "@J14", "@desktop-only"] }, async ({ page }, testInfo) => {
 
   await open(page, "team");
   await expect(page.getByRole("region", { name: "Team access summary" })).toContainText("Tenant owner");

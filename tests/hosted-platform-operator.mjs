@@ -1,3 +1,4 @@
+import { criticalBrowserArgs, verifyCriticalBrowser } from "../scripts/ci-critical-browser.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -196,13 +197,22 @@ async function runRegisteredCases(locale, env, scratch) {
     results,
   ];
   if (!failureOutput) args.push("--trace", "off");
-  for (const project of projects.keys()) args.push("--project", project);
+  if (critical) {
+    args.push(...critical.args);
+  } else {
+    for (const project of projects.keys()) args.push("--project", project);
+  }
   const execution = await run(process.execPath, args, {
     env,
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true,
   }).catch((error) => error);
   const report = JSON.parse(execution.stdout);
+  if (critical) {
+    verifyCriticalBrowser(report, critical);
+    assert.equal(execution.code, undefined);
+    return;
+  }
   const selected = new Map();
   function collect(suite) {
     for (const spec of suite.specs ?? []) {
@@ -293,6 +303,8 @@ async function runRegisteredCases(locale, env, scratch) {
 }
 
 const locale = process.argv[2];
+const critical = criticalBrowserArgs(process.argv[3]);
+assert(!critical || projects.has(process.argv[3]), "Unknown critical operator project");
 assert(["en", "ar"].includes(locale), "Expected en or ar");
 const scratch = await mkdtemp(join(tmpdir(), "wasalx-operator-e2e-"));
 let phase = "fixture";
@@ -317,32 +329,18 @@ try {
         flag: "wx",
         mode: 0o600,
       });
-      phase = "worker mode replay";
-      await verifyWorkerModeReplay(
-        context.request,
-        portalOrigin,
-        session.value.csrfToken,
-        resources.admin,
-      );
-      phase = "signed deletion review and replay";
-      await assertSignedOperatorDeletionReview({
-        admin: resources.admin,
-        context,
-        page,
-        portalOrigin,
-        session,
-        locale,
-      });
+      if (!critical || critical.tags.includes("J16")) {
+        phase = "worker mode replay";
+        await verifyWorkerModeReplay(context.request, portalOrigin, session.value.csrfToken, resources.admin);
+        console.log("Worker mode replay returned the original response with one audit row per applied change");
+      }
+      if (!critical || critical.tags.includes("J11")) {
+        phase = "signed deletion review and replay";
+        await assertSignedOperatorDeletionReview({ admin: resources.admin, context, page, portalOrigin, session, locale });
+        console.log("Signed synthetic deletion review replay returned one persisted decision and audit event");
+      }
       await context.close();
-      console.log(
-        "Signed synthetic deletion review replay returned one persisted decision and audit event",
-      );
-      console.log(
-        "Synthetic signed OIDC session and authenticated tenant read passed",
-      );
-      console.log(
-        "Worker mode replay returned the original response with one audit row per applied change",
-      );
+      console.log("Synthetic signed OIDC session and authenticated tenant read passed");
 
       phase = "registered cases";
       await runRegisteredCases(
@@ -360,13 +358,15 @@ try {
         },
         scratch,
       );
-      phase = "signed privacy paging";
-      await test("signed privacy settings expose all records", (t) =>
-        assertSignedPrivacyPaging(t, resources, portalOrigin, locale));
-      if (locale === "en") {
-        phase = "signed slice 5 cases";
-        await test("signed slice 5 operator and tenant journeys", (t) =>
-          assertSignedSliceFiveJourneys(t, resources, portalOrigin));
+      if (!critical) {
+        phase = "signed privacy paging";
+        await test("signed privacy settings expose all records", (t) =>
+          assertSignedPrivacyPaging(t, resources, portalOrigin, locale));
+        if (locale === "en") {
+          phase = "signed slice 5 cases";
+          await test("signed slice 5 operator and tenant journeys", (t) =>
+            assertSignedSliceFiveJourneys(t, resources, portalOrigin));
+        }
       }
       phase = "fixture cleanup";
     },

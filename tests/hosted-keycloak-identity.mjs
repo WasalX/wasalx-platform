@@ -1,3 +1,4 @@
+import { browserCases, criticalBrowserArgs, verifyCriticalBrowser } from "../scripts/ci-critical-browser.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -14,6 +15,8 @@ import { pollFor } from "./support/poll-for.mjs";
 
 const execute = promisify(execFile);
 const image = process.argv[2];
+const critical = criticalBrowserArgs();
+assert(!critical || critical.tags.every(tag => ["J02", "J03"].includes(tag)));
 assert.match(image, /^wasalx\/ci-keycloak:[0-9]+-[0-9]+$/u);
 const container = image.replace("wasalx/ci-keycloak:", "wasalx-ci-keycloak-");
 const callbackOrigin = "http://127.0.0.1:4173";
@@ -74,10 +77,15 @@ async function runCases(env, actors) {
   const execution = await execute(process.execPath, [
     "node_modules/@playwright/test/cli.js", "test", "--config", "playwright.identity.config.ts",
     "--reporter=json", "--output", join(scratch, "results"),
+    ...(critical?.args ?? []),
   ], { env, maxBuffer: 16 * 1024 * 1024 }).catch(error => error);
   const report = JSON.parse(execution.stdout);
-  const specsIn = suite => [...suite.specs, ...(suite.suites ?? []).flatMap(specsIn)];
-  const cases = report.suites.flatMap(specsIn).flatMap(spec => spec.tests.map(test => ({ spec, test })));
+  if (critical) verifyCriticalBrowser(report, critical);
+  const cases = browserCases(report);
+  const checkedOtpCases = !critical || critical.tags.includes("J02") ? otpCases : [];
+  const checkedRecoveryCases = critical
+    ? [...recoveryCases].filter(([fixture]) => critical.tags.includes("J03") && fixture !== "recovery-ar")
+    : [...recoveryCases];
   let executed = 0;
   let passed = 0;
   for (const { spec, test } of cases) {
@@ -87,11 +95,11 @@ async function runCases(env, actors) {
     console.log(JSON.stringify({ case: spec.title, line: first?.error?.location?.line ?? spec.line,
       status: first?.status ?? "unreported", durationMs: first?.duration }));
   }
-  const expected = 3 + recoveryCases.size + otpCases.length + rejectedOtpCases.size;
+  const expected = critical?.expected ?? 3 + recoveryCases.size + otpCases.length + rejectedOtpCases.size;
   const expectedCallbacks = new Map([
-    ["", 2],
-    ...otpCases.map(([fixture]) => [fixture, 1]),
-    ...[...recoveryCases.keys()].flatMap(fixture => [
+    ...(critical ? [] : [["", 2]]),
+    ...checkedOtpCases.map(([fixture]) => [fixture, 1]),
+    ...checkedRecoveryCases.flatMap(([fixture]) => [
       [fixture + "-request", 1],
       [fixture + "-completed-signin", 1],
     ]),
@@ -105,20 +113,16 @@ async function runCases(env, actors) {
   assert.equal(cases.length, expected);
   assert.equal(executed, expected);
   assert.equal(passed, expected);
-  assertOriginalCases(cases.filter(({ spec }) => originalCaseTitles.has(spec.title)));
+  if (!critical) assertOriginalCases(cases.filter(({ spec }) => originalCaseTitles.has(spec.title)));
   evidenceCheck = "authorization callback inventory";
-  assert.equal(callbacks.get(""), 2);
-  assert.equal(callbacks.get("recovery-completed-signin"), 1);
   for (const fixture of rejectedOtpCases.keys()) assert.equal(callbacks.has(fixture), false);
   assert.equal(execution.code, undefined);
-  for (const fixture of recoveryCases.keys()) assert.equal(callbacks.get(fixture + "-completed-signin"), 1);
-  for (const [fixture] of otpCases) assert.equal(callbacks.get(fixture), 1);
   assert.deepEqual(callbacks, expectedCallbacks);
 
   evidenceCheck = "SMTP delivery inventory";
   const journal = await readFile(env.WASALX_AUTH_TEST_RECOVERY_MAIL, "utf8");
   const deliveries = journal.trim().split("\n").map(JSON.parse).filter(row => row.type === "accepted");
-  assert.deepEqual(deliveries.flatMap(row => row.recipients).sort(), [...recoveryCases.keys()].map(recoveryRecipient).sort());
+  assert.deepEqual(deliveries.flatMap(row => row.recipients).sort(), checkedRecoveryCases.map(([fixture]) => recoveryRecipient(fixture)).sort());
 
   evidenceCheck = "Keycloak audit read";
   const output = await execute("docker", ["logs", container]);
@@ -134,8 +138,8 @@ async function runCases(env, actors) {
     assert.equal(events.filter(event => event.userId === actors[fixture].id && event.type === "LOGIN" && event.session === session).length, 1,
       fixture + " identity-session audit event");
   };
-  for (const [fixture] of otpCases) assertLogin(fixture, fixture);
-  for (const fixture of recoveryCases.keys()) {
+  for (const [fixture] of checkedOtpCases) assertLogin(fixture, fixture);
+  for (const [fixture] of checkedRecoveryCases) {
     const userEvents = events.filter(event => event.userId === actors[fixture].id).map(event => event.type);
     evidenceCheck = fixture + " reset delivery audit";
     assert.equal(userEvents.filter(type => type === "SEND_RESET_PASSWORD").length, 1, fixture + " reset delivery audit event");

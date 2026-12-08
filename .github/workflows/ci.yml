@@ -45,6 +45,7 @@ jobs:
       full: ${{ steps.selection.outputs.full }}
       checks: ${{ steps.selection.outputs.checks }}
       reason: ${{ steps.selection.outputs.reason }}
+      tier3: ${{ steps.selection.outputs.tier3 }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
       portal-http: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.portal-http == 'false') && 'false' || 'true' }}
@@ -537,8 +538,8 @@ jobs:
         shard: [1, 2, 3, 4]
     services:
       postgres:
-        image: ghcr.io/wasalx/ci-postgres@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
-        credentials:
+        image: &ci-postgres-image ghcr.io/wasalx/ci-postgres@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
+        credentials: &ci-postgres-credentials
           username: ${{ github.actor }}
           password: ${{ github.token }}
         env:
@@ -594,9 +595,7 @@ jobs:
   portal-http:
     name: Portal HTTP
     needs: changes
-    if: >-
-      ${{ !cancelled() && github.event_name == 'pull_request' &&
-      (needs.changes.result != 'success' || needs.changes.outputs.portal-http != 'false') }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     concurrency:
       group: wasalx-pr-app-6
       queue: max
@@ -607,9 +606,24 @@ jobs:
       - *integration-node
       - *integration-pnpm
       - name: Build the portal twice and require identical client output
+        if: needs.changes.outputs.portal-http != 'false'
         run: bash .github/build-portal-twice.sh
+      - name: Build the portal for the smoke
+        if: needs.changes.outputs.portal-http == 'false'
+        run: pnpm run build
       - name: Test portal HTTP rendering, bundle budget, and security headers
         run: node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
+      - name: Package the portal for critical journeys
+        if: contains(fromJSON(needs.changes.outputs.tier3).browser.include.*.suite, 'application') || contains(fromJSON(needs.changes.outputs.tier3).browser.include.*.suite, 'platform')
+        run: tar -czf portal-browser.tar.gz dist packages/observability/dist
+      - name: Upload the portal for critical journeys
+        if: contains(fromJSON(needs.changes.outputs.tier3).browser.include.*.suite, 'application') || contains(fromJSON(needs.changes.outputs.tier3).browser.include.*.suite, 'platform')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-browser
+          path: portal-browser.tar.gz
+          if-no-files-found: error
+          retention-days: 1
 
   portal-browser-build:
     needs: changes
@@ -689,13 +703,13 @@ jobs:
       - &fixture-registry-login
         name: Log in to the fixture registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
+        with: &fixture-registry-inputs
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - &portal-fixture-images
         name: Prepare browser fixtures
-        run: |
+        run: &portal-fixture-images-script |
           postgres=$(python3 -B scripts/release/installer-mirror-images.py fixture portal-postgres --pull)
           redis=$(python3 -B scripts/release/installer-mirror-images.py fixture portal-redis --pull)
           printf 'WASALX_CI_POSTGRES_IMAGE=%s\nWASALX_CI_REDIS_IMAGE=%s\n' "$postgres" "$redis" >> "$GITHUB_ENV"
@@ -876,19 +890,160 @@ jobs:
       - *install-ci-chromium
       - uses: ./.github/actions/ci-buildx
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
+        with: &identity-buildx-inputs
           driver-opts: image=moby/buildkit:v0.26.3
           buildkitd-config: .github/buildkit.toml
           cache-binary: false
           cleanup: false
       - name: Build the pinned Keycloak image and run the isolated identity cases
         env:
-          KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
+          KEYCLOAK_IMAGE: &identity-image wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
+
+  pr-postgres:
+    name: PR PostgreSQL (${{ strategy.job-index }})
+    needs: changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.tier3).postgres }}
+    services:
+      postgres:
+        image: *ci-postgres-image
+        credentials: *ci-postgres-credentials
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: wasalx-ci-admin
+          POSTGRES_DB: wasalx_pr
+        ports: ['5432']
+        options: >-
+          --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - *integration-checkout
+      - *integration-node
+      - *integration-pnpm
+      - name: Build service prerequisites from the CI cache
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+      - name: Test affected PostgreSQL scenarios and the runtime RLS smoke
+        env:
+          SCENARIOS: ${{ toJSON(matrix.scenarios) }}
+          RLS_SMOKE: ${{ matrix.smoke }}
+          DATABASE_ADMIN_URL: postgresql://postgres:wasalx-ci-admin@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/wasalx_pr
+          DATABASE_APP_URL: postgresql://wasalx_runtime:wasalx-test-app@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/wasalx_pr
+        run: |
+          args=(--selected "$SCENARIOS")
+          if [[ "$RLS_SMOKE" == true ]]; then args+=(--rls-smoke); fi
+          node scripts/test-postgres-integration.mjs "${args[@]}"
+
+  pr-storybook:
+    name: PR Storybook smoke
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env: *ci-chromium-env
+    steps:
+      - *integration-checkout
+      - *integration-node
+      - *integration-pnpm
+      - name: Build Storybook
+        run: pnpm run build:storybook
+      - name: Check the built story index
+        run: node --test tests/storybook-static-contract.test.mjs
+      - *install-ci-chromium
+      - name: Verify the fixed Arabic story's accessibility and visual baseline
+        env:
+          TMPDIR: /dev/shm
+        run: >-
+          node scripts/storybook-visual-regression.mjs --require-browser tests/visual/storybook-ci.spec.ts
+          --grep 'light ar design-system-foundation--light-tokens$' --update-snapshots=none
+
+  pr-browser:
+    name: PR critical (${{ matrix.suite }}, ${{ matrix.locale }}, ${{ matrix.role }}, ${{ matrix.project }}, ${{ strategy.job-index }})
+    needs: [changes, portal-http]
+    if: >-
+      github.event_name == 'pull_request' &&
+      fromJSON(needs.changes.outputs.tier3).browser.include[0] != null
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      packages: read
+    env: *ci-chromium-env
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.changes.outputs.tier3).browser }}
+    steps:
+      - *integration-checkout
+      - *integration-node
+      - *integration-pnpm
+      - name: Build service prerequisites from the CI cache
+        if: matrix.suite == 'platform'
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+      - name: Download the same workflow's portal build
+        if: matrix.suite != 'identity'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 1
+        with: *download-portal-browser-inputs
+      - name: Restore portal build
+        if: matrix.suite != 'identity'
+        run: tar -xzf portal-browser.tar.gz
+      - *install-ci-chromium
+      - name: Log in to the fixture registry
+        if: matrix.suite == 'platform'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: *fixture-registry-inputs
+      - name: Prepare browser fixtures
+        if: matrix.suite == 'platform'
+        run: *portal-fixture-images-script
+      - uses: ./.github/actions/ci-buildx
+        if: matrix.suite == 'identity'
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: matrix.suite == 'identity'
+        with: *identity-buildx-inputs
+      - name: Run selected critical journeys
+        env:
+          CI_CRITICAL_JOURNEYS: ${{ toJSON(matrix.journeys) }}
+          CI_CRITICAL_EXECUTIONS: ${{ matrix.executions }}
+          BROWSER_SUITE: ${{ matrix.suite }}
+          BROWSER_PROJECT: ${{ matrix.project }}
+          E2E_LOCALE: ${{ matrix.locale }}
+          E2E_ROLE: ${{ matrix.role }}
+          WASALX_E2E_CONTROL_PORT: '14101'
+          WASALX_E2E_PORTAL_PORT: '14102'
+          KEYCLOAK_IMAGE: *identity-image
+        run: |
+          case "$BROWSER_SUITE" in
+            application)
+              WASALX_E2E_LOCALE="$E2E_LOCALE" WASALX_E2E_ROLE="$E2E_ROLE" \
+                node scripts/ci-critical-browser.mjs "$BROWSER_PROJECT"
+              ;;
+            platform) node tests/hosted-platform-operator.mjs "$E2E_LOCALE" "$BROWSER_PROJECT" ;;
+            identity)
+              docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
+                --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
+                --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
+              node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
+              ;;
+            *) echo "::error::Unknown critical browser suite: $BROWSER_SUITE"; exit 1 ;;
+          esac
 
   integration-coverage:
     needs: integration
@@ -1170,6 +1325,9 @@ jobs:
       - dependency-review
       - checks
       - portal-http
+      - pr-postgres
+      - pr-storybook
+      - pr-browser
       - infra-validate
       - storybook
       - dev-install-dryrun
@@ -1232,25 +1390,34 @@ jobs:
           jq -er --arg event "$EVENT" --arg tier3 "$TIER3" '
             ["changes", "workflow-lint", "privacy", "dependency-review"] as $pr
             | ["checks", "infra-validate", "dev-install-dryrun"] as $selected
-            | ["portal-http"] as $prSelected
+            | ["portal-http", "pr-postgres", "pr-storybook"] as $prSmokes
             | ["storybook", "integration", "portal-browser-build", "portal-integration",
                "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
                "images", "installer-portal", "zammad-compatibility"] as $suites
             | ["clamav-runtime", "codeql", "code-scanning-gate"] as $qualification
-            | ($pr + $selected + $prSelected + $suites + $qualification + ["publish"]) as $known
+            | ($pr + $selected + $prSmokes + ["pr-browser"] + $suites + $qualification + ["publish"]) as $known
             | . as $needs
             | def selection:
                 $needs.changes.outputs as $outputs
+                | (($outputs.tier3 // "") | try fromjson catch null) as $plan
                 | if ($outputs.reason // "") == "" then error("Missing PR selection reason.")
                   elif $outputs.full == "true" and ($outputs.checks != "true" or $outputs.infra != "true" or $outputs["portal-http"] != "true" or $outputs["dev-install"] != "true")
                     then error("Full PR selection must include checks, portal HTTP, dev install, and infrastructure.")
                   elif ([$outputs.full, $outputs.checks, $outputs.infra, $outputs["portal-http"], $outputs["dev-install"]] | any(. != "true" and . != "false"))
                     then error("Missing or invalid PR selection.")
-                  else $outputs end;
+                  elif ($plan | type) != "object" then error("Missing or invalid PR Tier 3 selection.")
+                  elif ($plan.suites | type) != "object" or ($plan.browser.include | type) != "array" or
+                       ($plan.postgres.include | type) != "array"
+                    then error("Missing or invalid PR Tier 3 selection matrices.")
+                  elif ($plan.postgres.include | length) < 1 or ($plan.postgres.include | length) > 2 or
+                       ([$plan.postgres.include[] | select(.smoke == true)] | length) != 1 or
+                       ($outputs.full == "true" and ($plan.browser.include | length) == 0)
+                    then error("Missing or invalid PR Tier 3 selection.")
+                  else $outputs + {browser: (($plan.browser.include | length) > 0)} end;
             (if $event == "pull_request" then
                selection as $outputs
-               | $pr + (["checks"] | map(select($outputs.checks == "true")))
-                     + (["portal-http"] | map(select($outputs["portal-http"] == "true")))
+               | $pr + $prSmokes + (["checks"] | map(select($outputs.checks == "true")))
+                     + (["pr-browser"] | map(select($outputs.browser)))
                      + (["infra-validate"] | map(select($outputs.infra == "true")))
                      + (["dev-install-dryrun"] | map(select($outputs["dev-install"] == "true")))
              elif $event == "merge_group" then

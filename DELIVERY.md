@@ -23,7 +23,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 ### CI/CD tiers
 
-**Tier 1, PR gate.** [CI](.github/workflows/ci.yml) always runs `ci-gate` for PRs. It requires workflow lint, PR format, privacy, dependency review, applicable source, portal HTTP, DEV install, and infrastructure checks, and any required review verdict. A required job that fails, is cancelled, is missing, or skips unexpectedly fails admission. The [verified diff selector](scripts/ci-selection.mjs) selects affected tests and jobs. Changes under `.github/`, patches, selector code or its tests, package manifests, lockfiles, workspace settings, `.npmrc`, and shared configuration select all applicable Tier 1 checks. Structural changes, unmapped inputs, and unreadable diffs also select the full tier.
+**Tier 1, PR gate.** [CI](.github/workflows/ci.yml) always runs `ci-gate` for PRs. It requires workflow lint, PR format, privacy, dependency review, the three PR smokes and applicable source, DEV install, infrastructure, PostgreSQL, and critical browser checks. Critical changes also require the review verdict. A required job that fails, is cancelled, is missing, or skips unexpectedly fails admission. The [verified diff selector](scripts/ci-selection.mjs) selects affected tests and jobs. Changes under `.github/`, patches, selector code or its tests, package manifests, lockfiles, workspace settings, `.npmrc`, and shared configuration select all applicable Tier 1 checks. Structural changes, unmapped inputs, and unreadable diffs select the full PR catalogue. The `tier3` output of `changes` records the runner suites and the PostgreSQL and critical-browser matrices. The [development guide](docs/development.md#pr-test-selection) describes their inputs.
 
 **Tier 2, main push.** The [fast guard](.github/workflows/main-fast.yml) builds and typechecks services, builds the portal, and checks its HTTP rendering and security headers. A newer push supersedes the previous fast guard. Main `ci-gate` requires successful image publication. [Main CodeQL](.github/workflows/codeql.yml) scans independently.
 
@@ -41,7 +41,10 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | CI | `dev-install-dryrun` | 1, 3 | Exercises the installer in a disposable container when selected on PRs and in every full Tier 3 run. |
 | CI | `checks` | 1, 3 | Checks formatting, lint, type safety and test collection, and runs affected or full unit shards. |
 | CI | `integration` | 3 | Runs all PostgreSQL suites across four shards. |
-| CI | `portal-http` | 1 | Builds the portal twice, fails if the client output differs, and checks its HTTP rendering, `/app` JS bundle budget, and security headers when selected on PRs. |
+| CI | `portal-http` | 1 | Checks portal rendering, the `/app` JS bundle budget and security headers on every PR. Affected diffs also require identical client output from two builds. |
+| CI | `pr-postgres` | 1 | Runs the disposable runtime RLS smoke and the selected registry scenarios on PostgreSQL clones. |
+| CI | `pr-storybook` | 1 | Checks the built story index and one fixed Arabic story against axe and its screenshot baseline. |
+| CI | `pr-browser` | 1 | Runs the affected critical Playwright tags in locale, role and viewport shards. |
 | CI | `portal-browser-build` | 3 | Builds the portal artifact used by browser jobs. |
 | CI | `portal-integration` | 3 | Exercises the built portal, signed sessions and platform flows. |
 | CI | `application-e2e` | 3 | Covers operator journeys across Chromium roles and locales. |
@@ -115,7 +118,7 @@ WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs fo
 
 The table follows QA's risk order. Each ID has one canonical Playwright declaration with `tag: ["@critical", "@J01"]` using its own ID. Add existing viewport tags after the ID. A declaration can run in multiple locale, role, or viewport variants. The hosted guard caps the catalogue at 25 and checks that its IDs match the Playwright tags. [QA decision](https://github.com/WasalX/wasalx-platform/issues/1443#issuecomment-7525925404)
 
-The locales in the table describe the target coverage as QA consolidates the cases. Each approved role and viewport runs in both locales with a 60-second cap per execution. Verify the concrete outputs, including saved records, audit rows, downloaded bytes, and exact IDs.
+The locales in the table describe the target coverage as QA consolidates the cases. The [PR journey matrix](scripts/ci-tier3-journeys.mjs) follows the registered role, locale and viewport variants. J14 starts in English and switches the interface to Arabic and back. The cap is 60 seconds per execution. Verify the concrete outputs, including saved records, audit rows, downloaded bytes, and exact IDs.
 
 | ID | Name | What it covers | Locales |
 | --- | --- | --- | --- |
@@ -147,7 +150,7 @@ The locales in the table describe the target coverage as QA consolidates the cas
 
 ### Always-run PR checks
 
-`changes`, `workflow-lint`, `privacy`, `ci-gate`, `Collection`, `Lint`, `Typecheck`, `Unit 1/2`, and `Unit 2/2` stay on the PR path under their existing rules, including the fast contracts for controlled time, network fakes, and isolated global state. The always-run list moves to `.github/ci-settings.json` in r54 step 16. [r54 plan](https://github.com/WasalX/wasalx-platform/issues/1443#issuecomment-7520208562)
+`changes`, `workflow-lint`, `privacy`, `ci-gate`, `Collection`, `Lint`, `Typecheck`, `Unit 1/2`, and `Unit 2/2` stay on the PR path under their existing rules, including the fast contracts for controlled time, network fakes, and isolated global state. Every PR also runs the runtime PostgreSQL RLS smoke, Portal HTTP and the fixed Storybook audit and screenshot. The always-run list moves to `.github/ci-settings.json` in r54 step 16. [r54 plan](https://github.com/WasalX/wasalx-platform/issues/1443#issuecomment-7520208562)
 
 ### Separate guards
 

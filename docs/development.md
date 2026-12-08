@@ -29,6 +29,12 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Zammad mobile compatibility journey waits for the Ticket actions sheet to finish opening before clicking Ticket info. It checks that the sheet closes and the ticket information route commits before opening the WasalX operations tab.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [compatibility workflow](../.github/workflows/zammad-compatibility.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
 
+## PR test selection
+
+The [PR selector](../scripts/ci-selection.mjs) verifies the test-merge diff and follows the dependency graph from each [PostgreSQL scenario](../scripts/postgres-scenario-registry.mjs). PR shards migrate a disposable database and clone it for scenarios. The RLS smoke signs in as the PostgreSQL runtime role, verifies a successful in-tenant read and write, and denies cross-tenant reads and writes. Full qualification uses every registered scenario.
+
+The [critical journey map](../scripts/ci-tier3-journeys.mjs) connects Playwright journey IDs to source areas and records their locale, role and viewport variants. Update the row when a critical journey changes its registration or source boundary. Shared, structural, unmapped or unreadable inputs select the full PR catalogue. A browser shard fails if a selected case is missing, skipped, retried, unsuccessful, or exceeds the execution cap. The [CI workflow](../.github/workflows/ci.yml) sets the job time limits and requires the three PR smokes described in [Delivery](../DELIVERY.md#always-run-pr-checks).
+
 ## Synthetic DEV qualification fixtures
 
 Use the command on the host of an approved synthetic DEV or disposable full Compose stack. Run it after the stack's `zammad-activation` job succeeds. In **WasalX Qualification Workspace**, sign in as the synthetic owner, enable account linking, and finish **WasalX automation access** setup. Choose an active Zammad support team the owner can read and the automation identity can create tickets in. Use that team's numeric ID from the routing catalog.

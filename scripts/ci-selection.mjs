@@ -2,10 +2,15 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, lstatSync, readFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { browserShards, criticalJourneys } from "./ci-tier3-journeys.mjs";
+import {
+  postgresScenarioGroups,
+  postgresScenarioInputs,
+} from "./postgres-scenario-registry.mjs";
 
 const fullInput =
-  /(?:^\.github\/|^patches\/|^scripts\/ci-selection(?:\.test)?\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
-const documentation = /^docs\/.*\.md$/u;
+  /(?:^\.github\/|^patches\/|^scripts\/(?:ci-selection(?:\.test)?|ci-critical-browser|ci-tier3-journeys|postgres-scenario-registry)\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
+const documentation = /^(?:docs\/.*\.md|DESIGN\.md)$/u;
 const moduleExtensions = [
   "",
   ".js",
@@ -87,6 +92,20 @@ const runners = {
   ],
 };
 const runnerFiles = new Set(Object.values(runners).flat());
+// The Tier 3-only ci.yml jobs that run each runner's lane, by the name the Actions API reports.
+export const tier3Jobs = {
+  integration: ["PostgreSQL", "Portal integration", "integration-coverage"],
+  "portal-http": ["Portal integration"],
+  "application-e2e": ["Application E2E", "Platform Operator E2E"],
+  "keycloak-identity": ["keycloak-identity"],
+  storybook: ["storybook"],
+  zammad: ["zammad-compatibility"],
+  "dev-install": ["Portal integration"],
+};
+// Tier 3-only ci.yml jobs that no runner selects, so only a full selection requires them.
+export const fullTier3Jobs = {
+  builds: ["portal-browser-build", "Build", "Build portal with the installer"],
+};
 const builtWorkspace = /^((?:services|packages)\/[^/]+)\/dist\/(.+)$/u;
 const nonFileToken = /^\/|[*${}]|(?:^|\/)\.\.?\/?$/u;
 
@@ -421,46 +440,158 @@ function reach(seeds, tracked, { dependencies, owned, tests }) {
   return reached;
 }
 
-export function planSelection(event, base, cwd = process.cwd()) {
-  const full = (reason) => ({ full: true, checks: true, lanes: {}, reason });
-  if (event !== "pull_request") return full(`full suite for ${event}`);
+function postgresShards(scenarios) {
+  // The four full-run waves were balanced from timings. Combine them in pairs
+  // and keep migration history with the direct-identity scenario that needs it.
+  const waves = [0, 2].map((offset) =>
+    [postgresScenarioGroups[offset], postgresScenarioGroups[offset + 1]]
+      .flat()
+      .filter((name) => scenarios.has(name)),
+  );
+  const include = waves
+    .filter((wave) => wave.length > 0)
+    .map((wave, index) => ({ scenarios: wave, smoke: index === 0 }));
+  return {
+    include: include.length ? include : [{ scenarios: [], smoke: true }],
+  };
+}
+
+function tier3Plan(journeys, scenarios, lanes, full = false) {
+  const browser = { include: browserShards(journeys) };
+  const suites = full
+    ? { ...tier3Jobs, ...fullTier3Jobs }
+    : Object.fromEntries(
+        Object.entries(tier3Jobs).filter(([lane]) => lanes[lane]),
+      );
+  return { suites, browser, postgres: postgresShards(scenarios) };
+}
+
+function fullSelection(reason) {
+  return {
+    full: true,
+    checks: true,
+    lanes: {},
+    reason,
+    tier3: tier3Plan(
+      Object.keys(criticalJourneys),
+      new Set(Object.keys(postgresScenarioInputs)),
+      {},
+      true,
+    ),
+  };
+}
+
+function affectedJourneys(file, jobInputs) {
+  const identityInput =
+    /^(?:app\/fonts\/|public\/|infra\/docker\/full\/keycloak\/|Dockerfile\.foundation-keycloak$|tests\/(?:e2e\/keycloak-signin\.spec|hosted-keycloak-identity))/u.test(
+      file,
+    ) || jobInputs.get("keycloak-identity").has(file);
+  const explicitlyMapped = Object.values(criticalJourneys).some(({ inputs }) =>
+    inputs?.test(file),
+  );
+  const sharedPortal =
+    /^(?:app\/globals\.css$|app\/(?:app\/|platform\/|layout\.|design-system\/)|lib\/i18n\/|worker\/|build\/)/u.test(
+      file,
+    );
+  const sharedBrowser =
+    !explicitlyMapped &&
+    (/^(?:app\/|tests\/(?:e2e|helpers|support)\/|lib\/|public\/)/u.test(file) ||
+      jobInputs.get("application-e2e").has(file));
+  return Object.entries(criticalJourneys)
+    .filter(([, { suite, inputs }]) =>
+      suite === "identity"
+        ? identityInput
+        : sharedPortal || sharedBrowser || inputs.test(file),
+    )
+    .map(([id]) => id);
+}
+
+export function planChangedFiles(changes, tracked, cwd = process.cwd()) {
   try {
-    const { changes, tracked } = readPrDiff(cwd, base);
     for (const { status, file } of changes) {
-      // Any added, deleted or renamed path runs everything: the checks matrix guards every new path name.
-      if (fullInput.test(file) || status !== "M") {
-        return full(`shared or structural input changed (${file})`);
+      // Added, deleted and renamed paths also run every path-name guard.
+      if (
+        fullInput.test(file) ||
+        status !== "M" ||
+        file === "scripts/test-postgres-integration.mjs" ||
+        /^services\/[^/]+\/migrations\//u.test(file)
+      ) {
+        return fullSelection(`shared or structural input changed (${file})`);
       }
     }
     const graph = dependencyGraph(tracked, cwd);
-    const jobInputs = Object.entries(runners).map(([job, seeds]) => {
-      const inputs = seeds.flatMap((seed) => [
-        seed,
-        ...(graph.runnerInputs.get(seed) ?? []),
-      ]);
-      return [job, reach(inputs, tracked, graph)];
-    });
-    const checkInputs = reach(graph.tests, tracked, graph);
-    const files = changes.map(({ file }) => file);
-    const selects = (inputs) => files.some((file) => inputs.has(file));
-    const unmapped = files.find(
-      (file) =>
-        !documentation.test(file) &&
-        !checkInputs.has(file) &&
-        !jobInputs.some(([, inputs]) => inputs.has(file)),
+    const jobInputs = new Map(
+      Object.entries(runners).map(([job, seeds]) => {
+        const inputs = seeds.flatMap((seed) => [
+          seed,
+          ...(graph.runnerInputs.get(seed) ?? []),
+        ]);
+        return [job, reach(inputs, tracked, graph)];
+      }),
     );
-    if (unmapped) return full(`unmapped input (${unmapped})`);
+    const checkInputs = reach(graph.tests, tracked, graph);
+    const scenarioInputs = Object.entries(postgresScenarioInputs).map(
+      ([name, roots]) => [name, reach(roots, tracked, graph)],
+    );
+    const postgresSource = reach(
+      ["scripts/test-postgres-integration.mjs"],
+      tracked,
+      graph,
+    );
+    const files = changes.map(({ file }) => file);
+    const journeys = new Set();
+    const scenarios = new Set();
+
+    for (const file of files) {
+      if (documentation.test(file)) continue;
+      const tags = affectedJourneys(file, jobInputs);
+      const affected = scenarioInputs.filter(([, inputs]) => inputs.has(file));
+      if (
+        !affected.length &&
+        !checkInputs.has(file) &&
+        ![...jobInputs.values()].some((inputs) => inputs.has(file))
+      ) {
+        return fullSelection(`unmapped input (${file})`);
+      }
+      for (const id of tags) journeys.add(id);
+      for (const [name] of affected) scenarios.add(name);
+      // Shared SQL assertions use inline fixtures and service executables.
+      if (
+        postgresSource.has(file) &&
+        (!affected.length || /^(?:packages|services)\//u.test(file))
+      ) {
+        scenarios.add("sharedCore");
+      }
+    }
+    if (scenarios.has("metaDirectIdentity")) scenarios.add("migrations");
+    const selects = (inputs) => files.some((file) => inputs.has(file));
+    const lanes = Object.fromEntries(
+      [...jobInputs].map(([job, inputs]) => [job, selects(inputs)]),
+    );
     return {
       full: false,
       checks:
         files.some((file) => !documentation.test(file)) || selects(checkInputs),
-      lanes: Object.fromEntries(
-        jobInputs.map(([job, inputs]) => [job, selects(inputs)]),
-      ),
+      lanes,
+      tier3: tier3Plan(journeys, scenarios, lanes),
       reason: "verified diff and dependency graph",
     };
   } catch (error) {
-    return full(`selection unavailable (${error.code ?? error.message})`);
+    return fullSelection(
+      `selection unavailable (${error.code ?? error.message})`,
+    );
+  }
+}
+
+export function planSelection(event, base, cwd = process.cwd()) {
+  if (event !== "pull_request") return fullSelection(`full suite for ${event}`);
+  try {
+    const { changes, tracked } = readPrDiff(cwd, base);
+    return planChangedFiles(changes, tracked, cwd);
+  } catch (error) {
+    return fullSelection(
+      `selection unavailable (${error.code ?? error.message})`,
+    );
   }
 }
 
@@ -475,6 +606,7 @@ if (
     checks: plan.checks,
     reason,
     ...plan.lanes,
+    tier3: JSON.stringify(plan.tier3),
   };
   appendFileSync(
     process.env.GITHUB_OUTPUT,

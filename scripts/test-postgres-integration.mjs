@@ -15,8 +15,8 @@ import { verifyMetaDeletionPostgres } from "../tests/meta-deletion-postgres.mjs"
 import { execFileSync } from 'node:child_process';
 import { designationResults } from '../tests/group-designation-evidence.mjs';
 import assert from "node:assert/strict";
-import { parsePostgresShardArgs, scenarioShard, verifyPostgresShard } from "./postgres-scenario-registry.mjs";
-import { createHash } from "node:crypto";
+import { parsePostgresShardArgs, scenarioShard, verifyPostgresSelection, verifyPostgresShard } from "./postgres-scenario-registry.mjs";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -75,11 +75,11 @@ import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-o
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
 
-const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
+const { shard, report, scenarios, smoke } = parsePostgresShardArgs(process.argv.slice(2));
 const executed = [];
 function shouldRun(name) {
   const assigned = scenarioShard(name);
-  return shard === undefined || shard === assigned;
+  return scenarios ? scenarios.includes(name) : shard === undefined || shard === assigned;
 }
 function runRegisteredScenario(name, run) {
   executed.push(name);
@@ -774,15 +774,7 @@ let sharedCoreCleanupFailures=[];
 const sharedCoreEnvironment={...process.env},sharedCoreFetch=globalThis.fetch;
 try{
   await fixtureAdmin.connect();
-  const appIdentity=await app.query(`SELECT
-    current_user AS current_user,
-    role.rolsuper AS is_superuser,
-    role.rolbypassrls AS bypasses_rls,
-    pg_has_role(current_user,'wasalx_app','MEMBER') AS app_member
-    FROM pg_roles role WHERE role.rolname=current_user`);
-  assert.deepEqual(appIdentity.rows,[{
-    current_user:"wasalx_runtime",is_superuser:false,bypasses_rls:false,app_member:true,
-  }]);
+  await assertRuntimeRole(app);
   const afterHoursTenant = "10000000-0000-4000-8000-000000000001";
   const afterHoursBinding = "15000000-0000-4000-8000-000000000001";
   await assert.rejects(
@@ -6086,7 +6078,96 @@ if(!sharedCorePrerequisitesPassed)throw sharedCoreFailure;
 return sharedCoreSummary;
 }
 
+async function assertRuntimeRole(app) {
+  const appIdentity=await app.query(`SELECT
+    current_user AS current_user,
+    role.rolsuper AS is_superuser,
+    role.rolbypassrls AS bypasses_rls,
+    pg_has_role(current_user,'wasalx_app','MEMBER') AS app_member
+    FROM pg_roles role WHERE role.rolname=current_user`);
+  assert.deepEqual(appIdentity.rows,[{
+    current_user:"wasalx_runtime",is_superuser:false,bypasses_rls:false,app_member:true,
+  }]);
+}
+
+function prDatabaseUrls() {
+  const admin = new URL(adminUrl);
+  const runtime = new URL(appUrl);
+  assert(admin.hostname === "127.0.0.1" && runtime.hostname === admin.hostname &&
+    runtime.port === admin.port && admin.pathname === "/wasalx_pr" &&
+    runtime.pathname === admin.pathname && admin.username === "postgres" &&
+    runtime.username === "wasalx_runtime", "PR scenarios require the disposable PostgreSQL service");
+  return { admin, runtime };
+}
+
+async function clonePrDatabase() {
+  const { admin } = prDatabaseUrls();
+  admin.pathname = "/postgres";
+  const maintenance = new Client({ connectionString: admin.href });
+  try {
+    await maintenance.connect();
+    // PostgreSQL clones a database only when no sessions are connected to it.
+    await maintenance.query("ALTER DATABASE wasalx_pr RENAME TO wasalx_pr_template");
+    await maintenance.query("CREATE DATABASE wasalx_pr WITH TEMPLATE wasalx_pr_template");
+  } finally {
+    await maintenance.end();
+  }
+}
+
+async function verifyPrRuntimeRls(database) {
+  const urls = prDatabaseUrls();
+  urls.admin.pathname = urls.runtime.pathname = database;
+  const admin = new Client({ connectionString: urls.admin.href });
+  const app = new Client({ connectionString: urls.runtime.href });
+  const tenants = [randomUUID(), randomUUID()];
+  const actors = [randomUUID(), randomUUID()];
+  const invitation = (tenant, actor, suffix) => [
+    tenant, `rls-${suffix}@example.invalid`, actor,
+    createHash("sha256").update(suffix).digest("hex"), suffix,
+  ];
+  const insert = `INSERT INTO tenant_invitations
+      (tenant_id,email,role,invited_by,token_hash,create_idempotency_key,create_request_sha256,expires_at)
+      VALUES ($1,$2,'agent',$3,$4,$5,$4,'2035-01-01T00:00:00Z') RETURNING tenant_id`;
+
+  try {
+    await Promise.all([admin.connect(), app.connect()]);
+    await assertRuntimeRole(app);
+    for (const [index, tenant] of tenants.entries()) {
+      const actor = actors[index];
+      await withFixtureTenant(admin, tenant, async () => {
+        await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES ($1,'RLS fixture',$2,'ACTIVE')",
+          [tenant, `rls-${tenant}`]);
+        await admin.query("INSERT INTO users(id,oidc_subject,email,display_name) VALUES ($1,$2,$3,'RLS fixture')",
+          [actor, `rls-${actor}`, `rls-${actor}@example.invalid`]);
+        await admin.query("INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES ($1,$2,'tenant_admin')",
+          [tenant, actor]);
+      });
+      await withFixtureTenant(app, tenant, async () => {
+        assert.deepEqual((await app.query(insert, invitation(tenant, actor, tenant))).rows, [{ tenant_id: tenant }]);
+      });
+    }
+    const [own, other] = tenants;
+    await withFixtureTenant(app, own, async () => {
+      const { rows } = await app.query("SELECT tenant_id FROM tenant_invitations WHERE tenant_id = ANY($1::uuid[])", [tenants]);
+      assert.deepEqual(rows, [{ tenant_id: own }], "Runtime sees only its own invitation");
+      const updated = await app.query("UPDATE tenant_invitations SET expires_at='2036-01-01T00:00:00Z' WHERE tenant_id=$1", [other]);
+      assert.equal(updated.rowCount, 0, "Runtime cannot update a cross-tenant invitation");
+    });
+    await assert.rejects(
+      () => withFixtureTenant(app, own, () => app.query(insert, invitation(other, actors[1], randomUUID()))),
+      { code: "42501" },
+      "Runtime cannot insert a cross-tenant invitation",
+    );
+    console.log("PostgreSQL runtime RLS smoke passed");
+  } finally {
+    await Promise.all([admin.end(), app.end()]);
+  }
+}
+
+if (scenarios) prDatabaseUrls();
 await prepareDatabase();
+if (scenarios?.length) await clonePrDatabase();
+if (smoke) await verifyPrRuntimeRls(scenarios.length ? "/wasalx_pr_template" : "/wasalx_pr");
 const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 
 // Independent suites own their clients/tenants; prerequisite or cleanup failure never reaches this boundary.
@@ -6171,13 +6252,14 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
   if(metaLifecycleFailures.length)throw new AggregateError(metaLifecycleFailures,"Canonical shared/native/Meta PostgreSQL failure union");
 if(sharedCoreSummary!==undefined)process.stdout.write(`${sharedCoreSummary}\n`);
 
-if(shard!==undefined){
+if(shard!==undefined || scenarios){
   if(shouldRun("postgresLoadRecovery")){
     await runRegisteredScenario("postgresLoadRecovery",()=>execFileSync(
       process.execPath,["--test","tests/postgres-load-recovery.test.mjs"],{stdio:"inherit",windowsHide:true},
     ));
   }
-  verifyPostgresShard(shard,executed);
+  if (scenarios) verifyPostgresSelection(scenarios, executed);
+  else verifyPostgresShard(shard,executed);
   if(report!==undefined)await writeFile(report,JSON.stringify({shard,scenarios:executed})+"\n");
 }
 

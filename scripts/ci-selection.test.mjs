@@ -37,25 +37,45 @@ test("the #1455 diff selects the critical cost journey at 390 px", () => {
   const plan = selector.planChangedFiles(changes, tracked);
   assert.equal(plan.full, false, plan.reason);
   const phoneShards = plan.tier3.browser.include.filter(
-    (row) => row.suite === "application" &&
-      row.project === "mobile-390" && row.role === "tenant_admin",
+    (row) =>
+      row.suite === "application" &&
+      row.project === "mobile-390" &&
+      row.role === "tenant_admin",
   );
   for (const locale of ["en", "ar"]) {
-    assert(phoneShards.some(({ locale: language, journeys }) =>
-      language === locale && journeys.includes("J21")), locale);
+    assert(
+      phoneShards.some(
+        ({ locale: language, journeys }) =>
+          language === locale && journeys.includes("J21"),
+      ),
+      locale,
+    );
   }
-  assert(plan.tier3.browser.include.some(({ journeys }) => journeys.includes("J22")));
+  assert(
+    plan.tier3.browser.include.some(({ journeys }) => journeys.includes("J22")),
+  );
   assert(!plan.tier3.browser.include.some(({ suite }) => suite === "identity"));
-  assert.deepEqual(plan.tier3.postgres.include, [{ scenarios: [], smoke: true }]);
+  assert.deepEqual(plan.tier3.postgres.include, [
+    { scenarios: [], smoke: true },
+  ]);
 });
 
 test("uncertain changes select every PR scenario and critical tag", () => {
   const complete = planSelection("pull_request", "").tier3;
   assert.equal(complete.postgres.include.length, 2);
-  assert.equal(complete.postgres.include.filter(({ smoke }) => smoke).length, 1);
-  assert.equal(new Set(complete.browser.include.flatMap(({ journeys }) =>
-    journeys)).size, 25);
-  for (const file of [".github/workflows/ci.yml", "pnpm-lock.yaml", "unknown.file"]) {
+  assert.equal(
+    complete.postgres.include.filter(({ smoke }) => smoke).length,
+    1,
+  );
+  assert.equal(
+    new Set(complete.browser.include.flatMap(({ journeys }) => journeys)).size,
+    25,
+  );
+  for (const file of [
+    ".github/workflows/ci.yml",
+    "pnpm-lock.yaml",
+    "unknown.file",
+  ]) {
     const plan = selector.planChangedFiles([{ file, status: "M" }], new Set());
     assert.equal(plan.full, true, file);
     assert.deepEqual(plan.tier3, complete, file);
@@ -177,6 +197,7 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     checks: true,
     lanes: {},
     reason: `unmapped input (${unrelatedTrace})`,
+    tier3: planSelection("pull_request", "", cwd).tier3,
   });
   assert.deepEqual(selectedLanes(change(route)), ["application-e2e"]);
   assert.deepEqual(selectedLanes(change("app/page.tsx")), ["application-e2e"]);
@@ -186,6 +207,7 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     checks: true,
     lanes: {},
     reason: `shared or structural input changed (${action})`,
+    tier3: planSelection("pull_request", "", cwd).tier3,
   });
   for (const file of [
     ".github/settings.yml",

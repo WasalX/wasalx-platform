@@ -55,7 +55,7 @@ export function listedBrowserCases(report, context) {
   const visit = suite => {
     for (const spec of suite.specs ?? []) for (const test of spec.tests) {
       cases.push({ id: `${context.locale}/${context.role}/${spec.id}`, file: spec.file,
-        project: test.projectName, title: spec.title, expectedStatus: test.expectedStatus });
+        project: test.projectName, title: spec.title, expectedStatus: test.expectedStatus, tags: spec.tags });
     }
     for (const child of suite.suites ?? []) visit(child);
   };

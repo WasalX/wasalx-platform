@@ -1,8 +1,14 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
 
-export async function handoffRetryJourney(page: Page, locale: "en" | "ar", role: string) {
+export function registerCriticalHandoffJourney(locale: "en" | "ar", role: string) {
+  test("retryable human handoff has a fenced operator retry without resume or close", { tag: ["@critical", "@J09"] }, async ({ page }) => {
+    await handoffRetryJourney(page, locale, role);
+  });
+}
+
+async function handoffRetryJourney(page: Page, locale: "en" | "ar", role: string) {
   const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicAutomationMessages : englishAutomationMessages;
   const rows = ["FAILED_RETRYABLE", "RUNNING", "QUEUED", "SUCCEEDED", "FAILED_TERMINAL"].map((state, index) => ({
     id: `47000000-0000-4000-8000-00000000000${index + 1}`,
