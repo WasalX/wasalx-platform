@@ -116,9 +116,9 @@ credentials and rehearsal secrets removed. One is the container rollback
 failure report described below. The other is `<stage>-deadline.log`, the last
 20 stderr lines of a stage stopped at its deadline. Hosted admission writes a
 fixed line with its start time before each verification step. The artifact
-keeps those lines, and a cut-off admission's failure reason names the step it
-reached. The held admission deadline follows the measured runs recorded in the
-[CI timing sample](../.github/ci-timings.json).
+keeps those lines. Only a stage stopped at its deadline names the last step it
+reached in its failure reason; any other failure without a reason line keeps
+the redacted stderr tail as its reason. These lines change no stage deadline.
 The rehearsal verifies that Docker can pull the pinned registry image before
 blocking egress, then requires a TCP rejection when Docker pulls the same
 digest again. The blocked-egress receipt records that rejection. The block

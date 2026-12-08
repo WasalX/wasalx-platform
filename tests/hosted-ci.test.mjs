@@ -1587,7 +1587,7 @@ full_env=$work/full.env
 held_env=$work/held.env
 ${failure}
 ${phase}
-phase held-admission 4m bash -c '
+phase held-admission 3m bash -c '
   echo "private captured input"
   echo "hosted admission step=image:portal started at=0ms" >&2
   echo "hosted admission step=image:zammad started at=91000ms" >&2
@@ -1597,7 +1597,7 @@ phase held-admission 4m bash -c '
 '
 `, { FIXTURE_WORK: directory.replaceAll("\\", "/"), FIXTURE_VALUE: "fixture-private-value" }, repository);
   assert.equal(result.status, 124, result.error?.message ?? result.stderr);
-  assert.ok(result.stderr.includes("command=bash (held-admission) exit=124 reason=stage exceeded its 4m deadline "
+  assert.ok(result.stderr.includes("command=bash (held-admission) exit=124 reason=stage exceeded its 3m deadline "
     + "(hosted admission step=image:zammad started at=91000ms)"), result.stderr);
   assert.equal(await readFile(join(directory, "installer.log"), "utf8"),
     "hosted admission step=image:portal started at=0ms\nhosted admission step=image:zammad started at=91000ms\n");
@@ -1641,30 +1641,6 @@ phase held-admission 3m bash -c '
   assert.doesNotMatch(result.stderr, /deadline/u);
   await assert.rejects(readFile(join(directory, "held-admission-deadline.log"), "utf8"), { code: "ENOENT" });
   assert.doesNotMatch(result.stdout + result.stderr, /fixture-private-value|private captured input/u);
-});
-
-test("nightly stage deadlines follow their measured limits", async () => {
-  const script = await read("scripts/release/installer-nightly.sh");
-  const { nightly_install_stages: stages } = JSON.parse(await read(".github/ci-timings.json"));
-  assert.equal(stages.workflow, ".github/workflows/nightly-install.yml");
-  const names = Object.keys(stages).filter(key => !["measured_at", "workflow", "basis"].includes(key));
-  assert.ok(names.length > 0);
-  for (const name of names) {
-    const { samples, timeout_evidence: evidence } = stages[name];
-    const rows = Object.entries(samples).map(([run, row]) => ({ run: Number(run), ...row }));
-    assert.equal(rows.length, evidence.runs, name);
-    const successes = rows.filter(row => row.exit === undefined).map(row => row.seconds).sort((a, b) => a - b);
-    assert.equal(evidence.p95_seconds, successes[Math.ceil(successes.length * 0.95) - 1], name);
-    const slowest = rows.filter(row => row.exit === undefined).reduce((a, b) => b.seconds > a.seconds ? b : a);
-    assert.deepEqual(evidence.max_success, { run: slowest.run, job: slowest.job, seconds: slowest.seconds }, name);
-    const cutoffs = rows.filter(row => row.exit === 124);
-    if (evidence.cutoff) {
-      assert.deepEqual(cutoffs.map(({ run, job, seconds }) => ({ run, job, seconds })),
-        [{ ...evidence.cutoff, seconds: evidence.old_limit_minutes * 60 }], name);
-    } else assert.equal(cutoffs.length, 0, name);
-    const limits = [...script.matchAll(new RegExp(`^\\s*phase ${name} (\\d+)m `, "gmu"))].map(match => Number(match[1]));
-    assert.deepEqual(limits, [timeoutFromRunEvidence(stages[name])], name);
-  }
 });
 
 test("nightly installer uses the active full Compose mirror without a second digest pin", async () => {

@@ -155,8 +155,11 @@ phase() {
       /^remote full (stage [a-z-]+|qualification) reason: [[:print:]]+$/p;
       /^exact stack verification reason: check=([a-z0-9-]+|installer-stack\.mjs:[0-9]+) reason=[[:print:]]{1,180}$/p;
       /^flock: cannot open lock file \/tmp\/wasalx-compose-stage\.lock: [[:print:]]+$/p;
-      /^hosted bundle staging reason: [[:print:]]+$/p;
-      /^hosted admission step=[a-z0-9:-]+ started at=[0-9]+ms$/p' "${output[@]}" | tail -n 1)
+      /^hosted bundle staging reason: [[:print:]]+$/p' "${output[@]}" | tail -n 1)
+    # Only a cut-off names the admission step it reached; any other exit keeps the stderr tail.
+    if [[ -z "$reason" ]] && (( status == 124 )); then
+      reason=$(sed -nE '/^hosted admission step=[a-z0-9:-]+ started at=[0-9]+ms$/p' "${output[@]}" | tail -n 1)
+    fi
     if [[ -z "$reason" && -s "${output[1]}" ]]; then
       reason=$(node --input-type=module -e '
         import { readFileSync } from "node:fs";
@@ -338,7 +341,7 @@ if [[ "${1:-}" == fresh-held ]]; then
   held_stage=(--env-file "$held_env" --project-name "$held_project" --dev-simulator --local-registry "$registry")
   phase held-preflight 2m "${installer[@]}" preflight "${held_stage[@]}" --capture-preimage
   phase held-preload 4m "${installer[@]}" preload-hosted "${held_stage[@]}" "${hosted[@]}"
-  phase held-admission 4m "${installer[@]}" admit-hosted "${held_stage[@]}" "${hosted[@]}"
+  phase held-admission 3m "${installer[@]}" admit-hosted "${held_stage[@]}" "${hosted[@]}"
   phase held-install 8m "${installer[@]}" replace "${held_stage[@]}" "${hosted[@]}" --drained --dev-fresh-held
   phase held-smoke 2m "${installer[@]}" smoke "${held_stage[@]}" "${hosted[@]}" --dev-fresh-held
   # Publish only the lifecycle fields selected from the live Docker inspect receipt.

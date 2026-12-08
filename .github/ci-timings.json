@@ -2221,26 +2221,5 @@
       "last_run": 46280660875,
       "p95_minutes": 0.1667
     }
-  },
-  "nightly_install_stages": {
-    "measured_at": "2026-12-08",
-    "workflow": ".github/workflows/nightly-install.yml",
-    "basis": "Attempt-one nightly-install runs of every event that reached the stage since it was added, read from the phases log in each job log. Each sample also records the full admission stage of the same run. The p95 is nearest-rank over successful samples.",
-    "held-admission": {
-      "samples": {
-        "47927313368": { "job": 147006100397, "seconds": 157, "admission_seconds": 164 },
-        "47944412462": { "job": 147066000393, "seconds": 143, "admission_seconds": 155 },
-        "47979782616": { "job": 147186064203, "seconds": 106, "admission_seconds": 114 },
-        "48005058974": { "job": 147269288160, "seconds": 159, "admission_seconds": 180 },
-        "48020944016": { "job": 147321604964, "seconds": 180, "admission_seconds": 247, "exit": 124 }
-      },
-      "timeout_evidence": {
-        "runs": 5,
-        "p95_seconds": 159,
-        "max_success": { "run": 48005058974, "job": 147269288160, "seconds": 159 },
-        "old_limit_minutes": 3,
-        "cutoff": { "run": 48020944016, "job": 147321604964 }
-      }
-    }
   }
 }
