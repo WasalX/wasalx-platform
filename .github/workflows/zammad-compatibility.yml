@@ -112,7 +112,7 @@ jobs:
       - *pnpm
       - *service-build
       - name: Verify control API accepts attachment-only outbound articles
-        run: node --import ./tests/helpers/operator-input-fixtures.mjs --test tests/outbound-media.test.mjs
+        run: node --import ./tests/helpers/operator-input-fixtures.mjs --test --test-timeout=10000 tests/outbound-media.test.mjs
       - *fetch-addon
       - name: Install pinned sidebar harness dependencies
         working-directory: .zammad-addon/tests/zammad-sidebar-component
@@ -120,7 +120,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/.github/actions/ci-pnpm/bootstrap.sh" >/dev/null
           COREPACK_ENABLE_NETWORK=0 pnpm install --frozen-lockfile
       - name: Test the mounted Zammad sidebar
-        run: node --test tests/zammad-sidebar-component-harness.test.mjs
+        run: node --test --test-timeout=120000 tests/zammad-sidebar-component-harness.test.mjs
 
   database-upgrade:
     permissions: {contents: read, packages: read}

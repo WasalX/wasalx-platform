@@ -11,6 +11,32 @@ const globStringLiteral = "Literal:not([regex])[value=/[*]/]";
 const globTemplateElement = "TemplateElement[value.cooked=/[*]/]";
 const pageName = "/(^page$|Page$)/";
 
+// Fixed sleeps in tests. Lint applies these to tests/**; tests/hosted-ci.test.mjs applies them
+// to the other test files and checks each remaining sleep against .github/test-budgets.json.
+const sleepMessage = "Wait for a condition or advance the test clock.";
+export const fixedSleepRules = {
+  "no-restricted-imports": ["error", {
+    paths: ["timers/promises", "node:timers/promises"].map(name => ({
+      name, importNames: ["setTimeout"], message: sleepMessage,
+    })),
+  }],
+  "no-restricted-syntax": ["error",
+    {
+      selector: "CallExpression:matches([callee.name='waitForTimeout'], [callee.property.name='waitForTimeout'], [callee.property.value='waitForTimeout'])",
+      message: "Wait for a browser assertion or event.",
+    },
+    {
+      selector: "NewExpression[callee.name='Promise'] CallExpression:matches([callee.name='setTimeout'], [callee.object.name=/^(globalThis|global|window)$/]:matches([callee.property.name='setTimeout'], [callee.property.value='setTimeout'])):not(:has(CallExpression[callee.name=/^(reject|fail)$/], CallExpression[callee.name='finish'] > Identifier.arguments[name='reject']))",
+      message: "Wait for a condition or advance the test clock. A rejecting deadline is allowed.",
+    },
+    {
+      selector: "CallExpression[callee.object.name='timers'][callee.property.name='setTimeout'], CallExpression[callee.object.callee.name='require'][callee.object.arguments.0.value=/^(node:)?timers\\/promises$/][callee.property.name='setTimeout']",
+      message: sleepMessage,
+    },
+    { selector: "CallExpression[callee.name='sleep']", message: sleepMessage },
+  ],
+};
+
 const eslintConfig = defineConfig([
   globalIgnores([
     ".next/**",
@@ -65,24 +91,8 @@ const eslintConfig = defineConfig([
   {
     files: ["tests/**/*.{js,mjs,cjs,ts,tsx,jsx,mts,cts}"],
     rules: {
-      "no-restricted-imports": ["error", {
-        paths: ["timers/promises", "node:timers/promises"].map(name => ({
-          name, importNames: ["setTimeout"], message: "Wait for a condition or advance the test clock.",
-        })),
-      }],
-      "no-restricted-syntax": ["error",
-        {
-          selector: "CallExpression:matches([callee.name='waitForTimeout'], [callee.property.name='waitForTimeout'], [callee.property.value='waitForTimeout'])",
-          message: "Wait for a browser assertion or event.",
-        },
-        {
-          selector: "NewExpression[callee.name='Promise'] CallExpression:matches([callee.name='setTimeout'], [callee.object.name=/^(globalThis|global|window)$/]:matches([callee.property.name='setTimeout'], [callee.property.value='setTimeout'])):not(:has(CallExpression[callee.name=/^(reject|fail)$/], CallExpression[callee.name='finish'] > Identifier.arguments[name='reject']))",
-          message: "Wait for a condition or advance the test clock. A rejecting deadline is allowed.",
-        },
-        {
-          selector: "CallExpression[callee.object.name='timers'][callee.property.name='setTimeout'], CallExpression[callee.object.callee.name='require'][callee.object.arguments.0.value=/^(node:)?timers\\/promises$/][callee.property.name='setTimeout']",
-          message: "Wait for a condition or advance the test clock.",
-        },
+      ...fixedSleepRules,
+      "no-restricted-syntax": [...fixedSleepRules["no-restricted-syntax"],
         {
           selector: "CallExpression:matches([callee.name='toHaveURL'], [callee.computed=false][callee.property.name='toHaveURL'], [callee.property.value='toHaveURL'])"
             + ` > .arguments:first-child:matches(${globStringLiteral}, TemplateLiteral:has(${globTemplateElement}), `

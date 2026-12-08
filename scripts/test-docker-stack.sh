@@ -46,11 +46,11 @@ for image_id in "${!smoke_image_references[@]}"; do
   WASALX_SMOKE_IMAGES+="${image_id}=${smoke_image_references[$image_id]} "
 done
 export WASALX_SMOKE_IMAGES
-node --test tests/installer-dev-recreatability.test.mjs
+node --test --test-timeout=60000 tests/installer-dev-recreatability.test.mjs
 unset WASALX_SMOKE_IMAGES
 case "${1:-}" in
   --preflight)
-    node --test scripts/dev-install/startup-preflight.test.mjs
+    node --test --test-timeout=60000 scripts/dev-install/startup-preflight.test.mjs
     exit 0
     ;;
   --smoke-model) exit 0 ;;

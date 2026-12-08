@@ -143,7 +143,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     validateUnitAddonInputs();
     console.log(`Unit Ruby prerequisite: ${unitRubyPrerequisite()} (minitest available)`);
     // Bound file workers on the shared runner; suites also spawn Ruby/Python children.
-    const result = spawnSync(process.execPath, ["--experimental-strip-types", "--test", `--test-concurrency=${unitConcurrency()}`, ...localUnitFiles], { stdio: "inherit" });
+    const result = spawnSync(process.execPath, ["--experimental-strip-types", "--test", "--test-timeout=10000", `--test-concurrency=${unitConcurrency()}`, ...localUnitFiles], { stdio: "inherit" });
     if (result.error) console.error(result.error.message);
     process.exitCode = result.status ?? 1;
   } catch (error) {

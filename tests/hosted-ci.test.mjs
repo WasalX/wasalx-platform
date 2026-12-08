@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
+import { budget } from "./helpers/test-budget.mjs";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles, validateTimings } from "../scripts/hosted-ci.mjs";
@@ -331,7 +332,7 @@ function runWorkflowScript(script, env, cwd) {
   });
 }
 
-test("tracked tests belong to a named CI runner or the test allowlist", async (t) => {
+test("tracked tests belong to a named CI runner or the test allowlist", budget(import.meta.url, "tracked tests belong to a named CI runner or the test allowlist"), async (t) => {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "tests", "infra/terraform/tests", "scripts", ".github/workflows",
     ":(glob)**/*.test.*", ":(glob)**/*.spec.*", ":(glob)**/*Test.java", ":(glob)**/*.rb", ":(glob)**/*.py", ":(glob)**/*.bats",
     ":(glob)**/test_*.sh", ":(glob)**/test-*.sh", ":(glob)**/*_test.sh", ":(glob)**/*-test.sh"], {
@@ -535,7 +536,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       case "integration":
         return postgresImports.has(file) || (postgresImports.has(postgresHarness)
           && file === "tests/postgres-load-recovery.test.mjs"
-          && postgresSource.includes('process.execPath,["--test","tests/postgres-load-recovery.test.mjs"]'));
+          && postgresSource.includes('process.execPath,["--test","--test-timeout=60000","tests/postgres-load-recovery.test.mjs"]'));
       case "images": {
         if (file.endsWith("Test.java")) {
           const type = posix.basename(file, ".java");
@@ -2335,8 +2336,8 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   const portalInstall = portal.steps.find(step => step.id === "pnpm");
   assert.equal(portalInstall?.uses, "./.github/actions/ci-pnpm");
   assert.equal(portalInstall.if, undefined);
-  const suiteSteps = portal.steps.filter(step => step.run?.startsWith("node --test --test-concurrency=1 "));
-  assert.deepEqual(suiteSteps.map(step => [step.if, ...words(step.run).slice(3)]), [
+  const suiteSteps = portal.steps.filter(step => step.run?.startsWith("node --test --test-concurrency=1 --test-timeout=120000 "));
+  assert.deepEqual(suiteSteps.map(step => [step.if, ...words(step.run).slice(4)]), [
     ["matrix.suite == 'tenant'", "tests/multitenant-e2e.test.mjs"],
     [platformOnly, "tests/platform-invitation-e2e.test.mjs", "tests/portal-security-headers.test.mjs", "tests/rendered-html.test.mjs"],
   ]);
@@ -2840,6 +2841,7 @@ test("test lint rejects fixed sleeps and accepts controlled clocks and failure d
     ["await new Promise(resolve => setTimeout(resolve, 100));", "no-restricted-syntax"],
     ["await new Promise(resolve => globalThis.setTimeout(() => resolve(), 100));", "no-restricted-syntax"],
     ["const page = {}; await page['waitForTimeout'](100);", "no-restricted-syntax"],
+    ["await sleep(100);", "no-restricted-syntax"],
     ["import { setTimeout as delay } from 'node:timers/promises'; await delay(100);", "no-restricted-imports"],
     ["import timers from 'node:timers/promises'; await timers.setTimeout(100);", "no-restricted-syntax"],
     ["await new Promise((_, reject) => setTimeout(() => reject(Error()), 100));", undefined],
@@ -2849,6 +2851,220 @@ test("test lint rejects fixed sleeps and accepts controlled clocks and failure d
     const [{ messages }] = await eslint.lintText(source, { filePath: "tests/no-sleep-fixture.mjs" });
     assert.deepEqual(messages.map(message => message.ruleId), ruleId ? [ruleId] : [], source);
   }
+});
+
+const testBudgetsFile = ".github/test-budgets.json";
+const budgetKey = row => [row.kind, row.file, ...(row.kind === "sleep" ? [] : [row.name])].join(" :: ");
+const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+const titlePiece = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|[\w$.]+/u;
+const titleDeclaration = new RegExp(String.raw`(?:^|[^\w$.])(?:test|it|[\w$]+\.test)\(\s*((?:${titlePiece.source})(?:\s*\+\s*(?:${titlePiece.source}))*)\s*[,)]`, "gu");
+
+// Titles a source file can declare. Literal text must match; ${...} and variables match any text.
+// A title with no literal text (test(name, ...), pattern.test(line)) names nothing checkable.
+function declaredTitles(source) {
+  const unescape = text => text.replace(/\\(.)/gu, "$1");
+  return Array.from(source.matchAll(titleDeclaration), ([, title]) => {
+    const parts = Array.from(title.matchAll(new RegExp(titlePiece.source, "gu")), ([piece]) => {
+      if (piece.startsWith("`")) return piece.slice(1, -1).split(/\$\{[^}]*\}/u).map(unescape);
+      if (piece.startsWith('"') || piece.startsWith("'")) return [unescape(piece.slice(1, -1))];
+      return ["", ""];
+    }).reduce((joined, next) => [...joined.slice(0, -1), joined.at(-1) + next[0], ...next.slice(1)], [""]);
+    return parts.some(part => part) ? new RegExp("^" + parts.map(escapeRegExp).join("[\\s\\S]*") + "$", "u") : undefined;
+  }).filter(Boolean);
+}
+
+// Every rule for .github/test-budgets.json except the sleep counts, which the sleep test checks.
+async function testBudgetProblems(budgets, { today, base, source }) {
+  const problems = [];
+  const latest = new Date(Date.parse(today + "T00:00:00Z") + 30 * 86_400_000).toISOString().slice(0, 10);
+  const seen = new Set();
+  const titles = new Map();
+  for (const row of budgets.tests) {
+    const key = budgetKey(row);
+    if (seen.has(key)) problems.push("duplicate: " + key);
+    seen.add(key);
+    if (!/^\d{4}-\d{2}-\d{2}$/u.test(row.expires ?? "") || row.expires < today) problems.push("expired: " + key);
+    else if (row.expires > latest) problems.push("expires more than 30 days out: " + key);
+    const text = await source(row.file);
+    if (text === undefined) {
+      problems.push("missing file: " + key);
+      continue;
+    }
+    if (row.kind === "sleep") {
+      if (!Number.isSafeInteger(row.count) || row.count < 1) problems.push("sleep count must be positive: " + key);
+      continue;
+    }
+    const kind = budgets.kinds[row.kind];
+    if (!kind) {
+      problems.push("unknown kind: " + key);
+      continue;
+    }
+    if (row.capSeconds !== kind.capSeconds || !(row.seconds > row.capSeconds)) problems.push("not over its cap: " + key);
+    if (row.timeoutSeconds !== undefined && !(row.timeoutSeconds > kind.timeoutSeconds)) problems.push("timeout not above the runner's: " + key);
+    const real = row.kind === "database"
+      ? text.includes(JSON.stringify(row.name))
+      : (titles.get(row.file) ?? titles.set(row.file, declaredTitles(text)).get(row.file)).some(title => title.test(row.name));
+    if (!real) problems.push("no such test: " + key);
+  }
+  if (base) {
+    if (budgets.tests.length > base.tests.length) problems.push(`list grew from ${base.tests.length} to ${budgets.tests.length} entries`);
+    const before = new Map(base.tests.map(row => [budgetKey(row), row]));
+    for (const row of budgets.tests) {
+      const old = before.get(budgetKey(row));
+      if (old && ((row.timeoutSeconds ?? 0) > (old.timeoutSeconds ?? 0) || (row.count ?? 0) > (old.count ?? 0))) {
+        problems.push("loosened: " + budgetKey(row));
+      }
+    }
+  }
+  return problems;
+}
+
+// A PR compares with its base, the first parent of the checked-out merge commit.
+function baseTestBudgets() {
+  if (process.env.GITHUB_EVENT_NAME !== "pull_request") return undefined;
+  const shown = spawnSync("git", ["show", "HEAD^1:" + testBudgetsFile], { cwd: repository, encoding: "utf8", windowsHide: true });
+  if (shown.status === 0) return JSON.parse(shown.stdout);
+  assert.match(shown.stderr, /does not exist in|exists on disk, but not in/u, "The PR base must be readable");
+  return undefined;
+}
+
+test("test budgets list real over-cap tests, expire within 30 days and never grow", async () => {
+  const budgets = JSON.parse(await read(testBudgetsFile));
+  const source = file => read(file).catch(error => error.code === "ENOENT" ? undefined : Promise.reject(error));
+  const today = new Date().toISOString().slice(0, 10);
+  assert.deepEqual(await testBudgetProblems(budgets, { today, base: baseTestBudgets(), source }), []);
+});
+
+test("test budget rules reject expired, distant, unknown, under-cap, grown and loosened rows", async () => {
+  const kinds = { unit: { capSeconds: 0.5, timeoutSeconds: 10 }, database: { capSeconds: 5, timeoutSeconds: 60 } };
+  const files = {
+    "tests/a.test.mjs": "test('case ' + n + ' runs', () => {});\ntest(`named ${n}`, () => {});",
+    "scripts/db.mjs": 'runRegisteredScenario("scenarioA", run);',
+  };
+  const source = async file => files[file];
+  const row = { kind: "unit", file: "tests/a.test.mjs", name: "case 7 runs", seconds: 1, capSeconds: 0.5, expires: "2027-01-07" };
+  const key = "unit :: tests/a.test.mjs :: case 7 runs";
+  const check = (tests, base) => testBudgetProblems({ kinds, tests },
+    { today: "2026-12-08", base: base && { kinds, tests: base }, source });
+  const scenario = { kind: "database", file: "scripts/db.mjs", name: "scenarioA", seconds: 6, capSeconds: 5, expires: "2027-01-07" };
+  const sleep = { kind: "sleep", file: "scripts/db.mjs", count: 2, expires: "2027-01-07" };
+  assert.deepEqual(await check([row, { ...row, name: "named x" }, scenario, sleep]), []);
+  assert.deepEqual(await check([{ ...row, expires: "2026-12-07" }]), ["expired: " + key]);
+  assert.deepEqual(await check([{ ...row, expires: "2027-01-08" }]), ["expires more than 30 days out: " + key]);
+  assert.deepEqual(await check([{ ...row, name: "case 7 passes" }]), ["no such test: unit :: tests/a.test.mjs :: case 7 passes"]);
+  assert.deepEqual(await check([{ ...row, file: "scripts/db.mjs" }]), ["no such test: unit :: scripts/db.mjs :: case 7 runs"]);
+  assert.deepEqual(await check([{ ...scenario, name: "scenarioB" }]), ["no such test: database :: scripts/db.mjs :: scenarioB"]);
+  assert.deepEqual(await check([{ ...row, file: "tests/gone.test.mjs" }]), ["missing file: unit :: tests/gone.test.mjs :: case 7 runs"]);
+  assert.deepEqual(await check([{ ...row, seconds: 0.5 }]), ["not over its cap: " + key]);
+  assert.deepEqual(await check([{ ...row, timeoutSeconds: 10 }]), ["timeout not above the runner's: " + key]);
+  assert.deepEqual(await check([row, row]), ["duplicate: " + key]);
+  assert.deepEqual(await check([row, { ...row, name: "case 8 runs" }], [row]), ["list grew from 1 to 2 entries"]);
+  assert.deepEqual(await check([{ ...row, name: "case 8 runs" }], [row]), []);
+  assert.deepEqual(await check([{ ...row, timeoutSeconds: 20 }], [{ ...row, timeoutSeconds: 15 }]), ["loosened: " + key]);
+  assert.deepEqual(await check([{ ...sleep, count: 3 }], [sleep]), ["loosened: sleep :: scripts/db.mjs"]);
+  assert.deepEqual(await check([], [row]), []);
+});
+
+test("a budget row sets its test's timeout and other tests keep the runner timeout", async () => {
+  const { tests } = JSON.parse(await read(testBudgetsFile));
+  const timed = tests.filter(row => row.timeoutSeconds && row.kind !== "database");
+  assert(timed.length > 0);
+  for (const row of timed) {
+    assert.deepEqual(budget(new URL("../" + row.file, import.meta.url), row.name), { timeout: row.timeoutSeconds * 1000 });
+    const declaration = (await read(row.file)).split("budget(import.meta.url, " + JSON.stringify(row.name) + ")").length - 1;
+    assert.equal(declaration, 1, "the listed test reads its budget: " + budgetKey(row));
+  }
+  assert.deepEqual(budget(import.meta.url, "an unlisted test"), {});
+  const postgres = await read("scripts/test-postgres-integration.mjs");
+  assert.match(postgres, /budget\(import\.meta\.url, scenario\)\.timeout \?\? 60_000/u);
+});
+
+// Node test runner commands in package scripts, workflows, actions and runner scripts.
+function nodeTestRunProblems(file, text, maxMs) {
+  const quoted = /\.[cm]?js$/u.test(file);
+  return text.split("\n").flatMap((line, index) => (quoted ? [line] : line.split(/&&|\|\||;/u)).flatMap(command => {
+    const runs = quoted ? /["'`]--test["'`]/u.test(command) : /\bnode\b.*\s--test(?=\s|$|")/u.test(command);
+    if (!runs) return [];
+    const timeout = /--test-timeout=(\d+)\b/u.exec(command);
+    return timeout && Number(timeout[1]) > 0 && Number(timeout[1]) <= maxMs ? [] : [`${file}:${index + 1}`];
+  }));
+}
+
+test("every Node test runner command sets a per-test timeout within the browser bound", async () => {
+  const { kinds } = JSON.parse(await read(testBudgetsFile));
+  const maxMs = Math.max(...Object.values(kinds).map(kind => kind.timeoutSeconds)) * 1000;
+  assert.equal(maxMs, 120_000);
+  assert.deepEqual(nodeTestRunProblems("x.yml", "run: node --test tests/a.test.mjs", maxMs), ["x.yml:1"]);
+  assert.deepEqual(nodeTestRunProblems("x.yml", "run: node --test --test-timeout=600000 tests/a.test.mjs", maxMs), ["x.yml:1"]);
+  assert.deepEqual(nodeTestRunProblems("x.mjs", 'spawn(node, ["--test", file]);', maxMs), ["x.mjs:1"]);
+  assert.deepEqual(nodeTestRunProblems("x.json", "node --test --test-timeout=10000 a && node --test b", maxMs), ["x.json:1"]);
+  assert.deepEqual(nodeTestRunProblems("x.yml", "run: node --test --test-timeout=10000 tests/a.test.mjs", maxMs), []);
+  const tracked = execFileSync("git", ["ls-files", "-z", ".github/workflows", ".github/actions", "scripts"], { cwd: repository, encoding: "utf8" })
+    .split("\0").filter(file => /\.(?:ya?ml|sh|[cm]?js)$/u.test(file) && !/\.test\.[cm]?js$/u.test(file));
+  const sources = [["package.json", Object.values(JSON.parse(await read("package.json")).scripts).join("\n")],
+    ...await Promise.all(tracked.map(async file => [file, await read(file)]))];
+  const runs = sources.flatMap(([file, text]) => nodeTestRunProblems(file, text, 0));
+  assert(runs.length >= 20, "the scan must find the Node test runner commands");
+  assert.deepEqual(sources.flatMap(([file, text]) => nodeTestRunProblems(file, text, maxMs)), []);
+});
+
+function playwrightRetryProblems(file, text) {
+  const retries = Array.from(text.matchAll(/\bretries\s*:\s*([^,\n}]+)/gu), match => match[1].trim());
+  return /(^|\/)playwright[^/]*\.config\.[cm]?[jt]s$/u.test(file) && retries.join() !== "0" ? [file]
+    : !/(^|\/)playwright[^/]*\.config\./u.test(file) && retries.length ? [file] : [];
+}
+
+test("Playwright configs keep retries at 0 and no spec or command changes it", async () => {
+  assert.deepEqual(playwrightRetryProblems("playwright.x.config.ts", "  retries: 1,"), ["playwright.x.config.ts"]);
+  assert.deepEqual(playwrightRetryProblems("playwright.x.config.ts", "  workers: 1,"), ["playwright.x.config.ts"]);
+  assert.deepEqual(playwrightRetryProblems("tests/e2e/x.spec.ts", "test.describe.configure({ retries: 2 });"), ["tests/e2e/x.spec.ts"]);
+  assert.deepEqual(playwrightRetryProblems("playwright.x.config.ts", "  retries: 0,"), []);
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: repository, encoding: "utf8" }).split("\0");
+  const configs = tracked.filter(file => /(^|\/)playwright[^/]*\.config\.[cm]?[jt]s$/u.test(file));
+  assert(configs.length >= 3, "the scan must find the Playwright configs");
+  const specs = tracked.filter(file => /^tests\/(?:e2e|visual)\/.*\.[cm]?[jt]s$/u.test(file));
+  const problems = [];
+  for (const file of [...configs, ...specs]) problems.push(...playwrightRetryProblems(file, await read(file)));
+  const commands = [Object.values(JSON.parse(await read("package.json")).scripts).join("\n"),
+    ...await Promise.all(tracked.filter(file => /^(?:\.github\/(?:workflows|actions)|scripts)\/.*\.(?:ya?ml|sh|[cm]?js)$/u.test(file)).map(read))];
+  for (const line of commands.join("\n").split("\n")) {
+    if (/playwright/u.test(line) && /(?:^|[^\w-])--retries(?!=0\b)/u.test(line)) problems.push(line.trim());
+  }
+  assert.deepEqual(problems, []);
+});
+
+// Fixed sleeps in Python and shell test files; mocked sleeps and shell stubs are not sleeps.
+function scriptSleepCount(file, text) {
+  const lines = text.split("\n").filter(line => !line.trim().startsWith("#"));
+  const sleep = file.endsWith(".py") ? /(?<![\w.])(?:time\.)?sleep\((?!\)\s*\{)/gu : /(?:^|[\s;&|(])sleep\s+[\d$"']/gu;
+  return lines.reduce((count, line) => count + (line.match(sleep)?.length ?? 0), 0);
+}
+
+test("fixed sleeps outside the tests/** lint scope match their budget rows", async () => {
+  assert.equal(scriptSleepCount("a.py", "time.sleep(1)\npatch('time.sleep')\n'sleep() { return 0; }'\n# time.sleep(2)\nsleep.assert_not_called()"), 1);
+  assert.equal(scriptSleepCount("a.sh", "  sleep 1\n# sleep 2\necho sleep\nsleep() { :; }"), 1);
+  const { ESLint } = await import("eslint");
+  const { fixedSleepRules } = await import("../eslint.config.mjs");
+  const eslint = new ESLint({ cwd: repository, overrideConfigFile: true, overrideConfig: { rules: fixedSleepRules } });
+  const [fixture] = await eslint.lintText("await new Promise(r => setTimeout(r, 5)); await sleep(5);", { filePath: "scripts/test-fixture.mjs" });
+  assert.equal(fixture.messages.length, 2);
+  const tracked = execFileSync("git", ["ls-files", "-z", "tests", "scripts"], { cwd: repository, encoding: "utf8" }).split("\0");
+  const testFile = /^(?:tests\/.*|scripts\/(?:.*\/)?(?:test[-_][^/]*|[^/]*\.test\.[^/]*))$/u;
+  const javascript = tracked.filter(file => file.startsWith("scripts/") && testFile.test(file) && /\.[cm]?js$/u.test(file));
+  const scripts = tracked.filter(file => testFile.test(file) && /\.(?:py|sh)$/u.test(file));
+  assert(javascript.includes("scripts/test-postgres-integration.mjs") && scripts.includes("tests/ci-postgres-runtime.py"));
+  const counts = {};
+  for (const result of await eslint.lintFiles(javascript.map(file => join(repository, file)))) {
+    assert(result.messages.every(message => message.ruleId), result.filePath);
+    if (result.messages.length) counts[posix.relative(repository.split("\\").join("/"), result.filePath.split("\\").join("/"))] = result.messages.length;
+  }
+  for (const file of scripts) {
+    const count = scriptSleepCount(file, await read(file));
+    if (count) counts[file] = count;
+  }
+  const { tests } = JSON.parse(await read(testBudgetsFile));
+  const budgeted = Object.fromEntries(tests.filter(row => row.kind === "sleep").map(row => [row.file, row.count]));
+  assert.deepEqual(counts, budgeted);
 });
 
 test("test lint rejects glob strings in Playwright URL assertions", async t => {
@@ -2945,7 +3161,7 @@ test("a reviewer GO re-runs ci-gate from the default branch with job-scoped writ
     !step.if && runsFile(step.run ?? "", "tests/test_verdict_rerun.py")), "Verdict re-run tests must run in workflow-lint");
 });
 
-test("critical review uses the base policy and checks PR and queue verdicts", async t => {
+test("critical review uses the base policy and checks PR and queue verdicts", budget(import.meta.url, "critical review uses the base policy and checks PR and queue verdicts"), async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
   const step = gate.steps.find(row => row.name === "Require the critical-path review verdict");
@@ -4072,7 +4288,7 @@ test("every main push runs the Tier 2 build, HTTP integration, and typecheck", a
   }
   assert.deepEqual(build.steps.filter(step => step.run).map(step => step.run), [
     "bash .github/build-portal-twice.sh",
-    "node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs",
+    "node --test --test-concurrency=1 --test-timeout=60000 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs",
   ]);
   assert.deepEqual(typecheck.steps.filter(step => step.run).map(step => step.run), [
     "pnpm run zammad:package", "pnpm exec tsc --noEmit",
@@ -5860,7 +6076,7 @@ test("agent instructions use the shared PR body template", async () => {
 function checkApplicationE2eCommand(script) {
   const nodeCommands = commands(script).map(words).filter(args => args[0] === "node");
   assert.deepEqual(nodeCommands, [
-    ["node", "--test", "tests/application-e2e-harness.test.mjs"],
+    ["node", "--test", "--test-timeout=10000", "tests/application-e2e-harness.test.mjs"],
     ["node", "scripts/run-application-e2e.mjs"],
   ]);
 }

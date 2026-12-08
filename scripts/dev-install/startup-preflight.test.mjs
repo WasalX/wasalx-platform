@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { budget } from "../../tests/helpers/test-budget.mjs";
 import { prepareSmtpTestTls } from "../contracts/prepare-smtp-test-tls.mjs";
 import { admitted, environmentMap } from "./test-compose-model.mjs";
 
@@ -78,7 +79,7 @@ const webhookStandIn = `
   createServer((_, response) => response.writeHead(403).end()).listen(8081);
 `;
 
-test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t) => {
+test("DEV startup preflights use isolated SMTP and webhook stand-ins", budget(import.meta.url, "DEV startup preflights use isolated SMTP and webhook stand-ins"), async (t) => {
   const { model } = JSON.parse(JSON.stringify(admitted()));
   const { services } = model;
   for (const name of smtpServices) {
@@ -375,6 +376,7 @@ test("DEV startup preflights use isolated SMTP and webhook stand-ins", async (t)
 
   await t.test(
     "public webhook preflight requires the JSON 404 and refuses HTTP 403",
+    budget(import.meta.url, "public webhook preflight requires the JSON 404 and refuses HTTP 403"),
     () => {
       up("webhook-route", "15", webhookFailure + " (stand-in failed to start)");
       const run = (overrides) =>

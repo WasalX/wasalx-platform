@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { budget } from "./helpers/test-budget.mjs";
 import { repositoryUiCoverage, uiCoverage } from "../scripts/ui-coverage.mjs";
 
 test("UI coverage maps tracked pages and attributable visits", () => {
@@ -78,7 +79,7 @@ test("UI coverage maps tracked pages and attributable visits", () => {
   assert.deepEqual(rows[3].uncovered, ["/", "/platform", "/unvisited"]);
 });
 
-test("real application and Storybook tests cover controls in the app inventory", (t) => {
+test("real application and Storybook tests cover controls in the app inventory", budget(import.meta.url, "real application and Storybook tests cover controls in the app inventory"), (t) => {
   const { controls, rows } = repositoryUiCoverage();
   const total = [...controls.values()].reduce(
     (count, entries) => count + entries.length,

@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
+import { budget } from "../../tests/helpers/test-budget.mjs";
 import { parseEnv } from "node:util";
 import { oneShotServiceNames } from "../release/installer-stack.mjs";
 import {
@@ -775,7 +776,7 @@ test("the invitation mailer health check names failed readiness stages and fixed
   }
 });
 
-test("Compose 2.40.3 waits for tunnel health before webhook preflight and verifies the admitted mount and images", () => {
+test("Compose 2.40.3 waits for tunnel health before webhook preflight and verifies the admitted mount and images", budget(import.meta.url, "Compose 2.40.3 waits for tunnel health before webhook preflight and verifies the admitted mount and images"), () => {
   assert.equal(
     compose(["version", "--short"]).trim().replace(/^v/u, ""),
     "2.40.3",

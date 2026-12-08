@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { budget } from "./helpers/test-budget.mjs";
 import {
   WahaWorkerMonitor,
   WahaWorkerRegistryRepository,
@@ -455,7 +456,7 @@ test("every WAHA provider call path uses a healthy fenced assignment without exp
   assert.doesNotMatch(connections, /JOIN waha_workers/u);
 });
 
-test("rollout gate retries refused startup connections but never SQL or authorization failures", async () => {
+test("rollout gate retries refused startup connections but never SQL or authorization failures", budget(import.meta.url, "rollout gate retries refused startup connections but never SQL or authorization failures"), async () => {
   for (const scenario of ["settles", "refused", "authentication", "sql"]) {
     let connections = 0, queries = 0, releases = 0;
     const failure = Object.assign(new Error("private failure"), {

@@ -16,6 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { designationResults } from '../tests/group-designation-evidence.mjs';
 import assert from "node:assert/strict";
 import { parsePostgresShardArgs, scenarioShard, verifyPostgresShard } from "./postgres-scenario-registry.mjs";
+import { budget } from "../tests/helpers/test-budget.mjs";
 import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6086,8 +6087,8 @@ if(!sharedCorePrerequisitesPassed)throw sharedCoreFailure;
 return sharedCoreSummary;
 }
 
-await prepareDatabase();
-const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
+await withScenarioTimeout("migrations",prepareDatabase());
+const sharedCoreSummary=shouldRun("sharedCore")?await withScenarioTimeout("sharedCore",runSharedCore()):undefined;
 
 // Independent suites own their clients/tenants; prerequisite or cleanup failure never reaches this boundary.
 if(shouldRun("currentOperatorLocks"))try{process.stdout.write(`${JSON.stringify(await runRegisteredScenario("currentOperatorLocks",()=>verifyCurrentOperatorLocks(adminUrl,appUrl,connectorWorkerConfig)))}\n`)}catch(error){metaLifecycleFailures.push(error);console.error("Current operator lock PostgreSQL failed",error)}
@@ -6174,7 +6175,7 @@ if(sharedCoreSummary!==undefined)process.stdout.write(`${sharedCoreSummary}\n`);
 if(shard!==undefined){
   if(shouldRun("postgresLoadRecovery")){
     await runRegisteredScenario("postgresLoadRecovery",()=>execFileSync(
-      process.execPath,["--test","tests/postgres-load-recovery.test.mjs"],{stdio:"inherit",windowsHide:true},
+      process.execPath,["--test","--test-timeout=60000","tests/postgres-load-recovery.test.mjs"],{stdio:"inherit",windowsHide:true},
     ));
   }
   verifyPostgresShard(shard,executed);
@@ -6186,10 +6187,25 @@ function printScenarioTiming(scenario, startedAt) {
   console.log(JSON.stringify({ kind: "postgres-scenario-timing", scenario, durationMs: Math.round(performance.now() - startedAt) }));
 }
 
+// Each scenario fails at its bound: 60 s, or its timeoutSeconds row in .github/test-budgets.json.
+// A function-local default: top-level scenarios start before later module constants exist.
+async function withScenarioTimeout(scenario, work) {
+  const timeoutMs = budget(import.meta.url, scenario).timeout ?? 60_000;
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`PostgreSQL scenario ${scenario} timed out after ${timeoutMs} ms`)), timeoutMs);
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function timeScenario(scenario, run) {
   const startedAt = performance.now();
   try {
-    return await run();
+    return await withScenarioTimeout(scenario, run());
   } finally {
     printScenarioTiming(scenario, startedAt);
   }

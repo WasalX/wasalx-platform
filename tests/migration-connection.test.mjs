@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { budget } from "./helpers/test-budget.mjs";
 import pg from "../services/control-api/node_modules/pg/lib/index.js";
 import { connectMigrationDatabase, executeMigrationSql } from "../services/control-api/dist/migrate.js";
 const { Client } = pg;
@@ -15,7 +16,7 @@ test("Meta inbox app constraint is added without a table scan and validated in a
   assert.match(validation, /ALTER TABLE public\.event_inbox VALIDATE CONSTRAINT event_inbox_meta_webhook_app;/u);
 });
 
-test("migration startup retries only refused connections, never SQL or authentication", async (t) => {
+test("migration startup retries only refused connections, never SQL or authentication", budget(import.meta.url, "migration startup retries only refused connections, never SQL or authentication"), async (t) => {
   const clients = [], closed = [];
   let failures = 4, code = "ECONNREFUSED", queries = 0;
   t.mock.method(Client.prototype, "connect", async function () {

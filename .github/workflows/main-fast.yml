@@ -40,7 +40,7 @@ jobs:
       - name: Build the portal twice and require identical client output
         run: bash .github/build-portal-twice.sh
       - name: Test portal HTTP integration
-        run: node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
+        run: node --test --test-concurrency=1 --test-timeout=60000 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
 
   typecheck:
     runs-on: ubuntu-24.04

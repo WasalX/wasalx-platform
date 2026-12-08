@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { budget } from "../tests/helpers/test-budget.mjs";
 import { planSelection } from "./ci-selection.mjs";
 
 function git(cwd, ...args) {
@@ -326,7 +327,7 @@ console.log(refs);
   });
 });
 
-test("single-file changes in the PR tree reach only affected lanes", async (t) => {
+test("single-file changes in the PR tree reach only affected lanes", budget(import.meta.url, "single-file changes in the PR tree reach only affected lanes"), async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ci-selection-tree-"));
   const cwd = join(directory, "tree");
   const repository = git(process.cwd(), "rev-parse", "--show-toplevel");

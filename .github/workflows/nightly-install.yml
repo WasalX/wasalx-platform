@@ -197,7 +197,7 @@ jobs:
       - name: Test the DEV pull report agent
         run: |
           python3 -I -B scripts/dev-install/test_pull_agent.py
-          node --test tests/pull-verify.test.mjs
+          node --test --test-timeout=10000 tests/pull-verify.test.mjs
       - uses: ./.github/actions/cosign
       - name: Initialize pinned Sigstore trust
         id: trust
@@ -210,7 +210,7 @@ jobs:
       - name: Stage published manifests and Sigstore bundles
         run: bash scripts/release/installer-nightly.sh stage-bundles
       - name: Test the installer Grafana probe
-        run: node --test tests/installer-nightly-grafana.test.mjs
+        run: node --test --test-timeout=10000 tests/installer-nightly-grafana.test.mjs
       - name: Log in to the fixture registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         env:

@@ -110,7 +110,7 @@ export async function collectFile(file, timeout = 45_000) {
   delete env.NODE_TEST_CONTEXT;
   try {
     await promisify(execFile)(process.execPath, ["--experimental-strip-types", "--import", "./tests/helpers/operator-input-fixtures.mjs",
-      "--test", "--test-reporter=tap", "--experimental-test-isolation=none", "--test-name-pattern=(?!)", file],
+      "--test", "--test-timeout=10000", "--test-reporter=tap", "--experimental-test-isolation=none", "--test-name-pattern=(?!)", file],
     { env, timeout, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, windowsHide: true });
     return { file, failed: false };
   } catch (error) {
@@ -155,7 +155,7 @@ async function main() {
       reporters.push("--test-reporter=spec", "--test-reporter-destination=stdout");
     }
     const result = spawnSync(process.execPath, ["--experimental-strip-types", "--import", "./tests/helpers/operator-input-fixtures.mjs",
-      "--test", `--test-concurrency=${unitWorkers}`, ...reporters, ...coverage, ...selected], { stdio: "inherit", windowsHide: true });
+      "--test", "--test-timeout=10000", `--test-concurrency=${unitWorkers}`, ...reporters, ...coverage, ...selected], { stdio: "inherit", windowsHide: true });
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
     return;

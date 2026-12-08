@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { budget } from "./helpers/test-budget.mjs";
 import { execFile } from "node:child_process";
 import { createServer } from "node:net";
 import { createOidcTransaction } from "../lib/oidc.ts";
@@ -82,7 +83,7 @@ test("shell identity bindings fail closed on stale tenant or role",()=>{
   assert.throws(()=>assertPortalShellSession(new Request("https://portal.test/api/dashboard",{headers:{"x-wasalx-shell-role":"auditor"}}),session),PortalSessionError);
 });
 
-test("a silent session store fails the app bootstrap within a bounded time instead of hanging",async()=>{
+test("a silent session store fails the app bootstrap within a bounded time instead of hanging",budget(import.meta.url, "a silent session store fails the app bootstrap within a bounded time instead of hanging"),async()=>{
   // The listener accepts but never answers, like a dropped socket after the first fast load.
   const sockets=new Set<import("node:net").Socket>();const server=createServer(socket=>{sockets.add(socket);socket.on("error",()=>{});});
   await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));

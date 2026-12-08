@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { budget } from "./helpers/test-budget.mjs";
 import { fileURLToPath } from "node:url";
 import { boundedCommand, fixtureStderr } from "./support/bounded-command.mjs";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
@@ -97,7 +98,7 @@ test("fixture locale and role combinations have separate registry, log and artif
   assert(report.suites.some(suite => suite.file === "public-site.spec.ts" && suite.specs.length > 0));
 });
 
-test("fixture setup fails during execution while Playwright can list cases without fixtures", async (t) => {
+test("fixture setup fails during execution while Playwright can list cases without fixtures", budget(import.meta.url, "fixture setup fails during execution while Playwright can list cases without fixtures"), async (t) => {
   const operatorSpecs = [
     ["meta-cost-operator", "tablet-820"],
     ["meta-deletion-operator", "tablet-820"],

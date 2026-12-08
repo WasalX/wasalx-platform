@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { budget } from "./helpers/test-budget.mjs";
 import { fileURLToPath } from "node:url";
 import { railsLoadModel, assertRailsLoadOutput, successMarker, withRailsLoadCleanup } from "../scripts/check-zammad-rails-load.mjs";
 
@@ -239,7 +240,7 @@ test("fresh runtime bootstrap rejects invalid display time zones and passes vali
   }
 });
 
-test("runtime bootstrap binds valid OIDC subjects, ignores blank legacy subjects, and fails closed on invalid or missing fresh subjects", () => {
+test("runtime bootstrap binds valid OIDC subjects, ignores blank legacy subjects, and fails closed on invalid or missing fresh subjects", budget(import.meta.url, "runtime bootstrap binds valid OIDC subjects, ignores blank legacy subjects, and fails closed on invalid or missing fresh subjects"), () => {
   const bootstrap = fileURLToPath(new URL("../infra/docker/full/zammad/bootstrap-runtime.rb", import.meta.url));
   const harness = `
     require 'fileutils'

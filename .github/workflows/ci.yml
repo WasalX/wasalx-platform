@@ -87,7 +87,7 @@ jobs:
 
       - name: Check fail-safe test selection
         if: steps.selection.outputs.full == 'true'
-        run: node --test scripts/ci-selection.test.mjs
+        run: node --test --test-timeout=60000 scripts/ci-selection.test.mjs
       - name: Require additive service migrations
         if: *with-diff-base
         env:
@@ -234,7 +234,7 @@ jobs:
       - name: Build Storybook
         run: pnpm run build:storybook
       - name: Check the built story index
-        run: node --test tests/storybook-static-contract.test.mjs
+        run: node --test --test-timeout=10000 tests/storybook-static-contract.test.mjs
       - &install-ci-chromium
         name: Install Playwright Chromium
         uses: ./.github/actions/ci-chromium
@@ -310,7 +310,7 @@ jobs:
       - name: Test container DEV install and recovery
         run: &test-container-install |
           python3 -I -B scripts/dev-install/test_container_install.py -v
-          node --test scripts/dev-install/test-container-sandbox.mjs
+          node --test --test-timeout=60000 scripts/dev-install/test-container-sandbox.mjs
       - name: Test the DEV pull report agent
         run: python3 -I -B scripts/dev-install/test_pull_agent.py
 
@@ -355,7 +355,7 @@ jobs:
         if: matrix.mode == 'lint'
         run: |
           python3 -B -m unittest discover -s tests -p 'test_images_by_digest.py' -v
-          node --test tests/fetch-zammad-addon.test.mjs
+          node --test --test-timeout=10000 tests/fetch-zammad-addon.test.mjs
           ruby tests/zammad-database-entrypoint.test.rb
       - name: Test privacy detection and redaction in the full suite
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'
@@ -609,7 +609,7 @@ jobs:
       - name: Build the portal twice and require identical client output
         run: bash .github/build-portal-twice.sh
       - name: Test portal HTTP rendering, bundle budget, and security headers
-        run: node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
+        run: node --test --test-concurrency=1 --test-timeout=60000 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
 
   portal-browser-build:
     needs: changes
@@ -665,7 +665,7 @@ jobs:
       - name: Test native installer preimage capture
         if: matrix.suite == 'platform'
         run: >-
-          node --experimental-strip-types --import ./tests/helpers/operator-input-fixtures.mjs --test --test-concurrency=1
+          node --experimental-strip-types --import ./tests/helpers/operator-input-fixtures.mjs --test --test-concurrency=1 --test-timeout=60000
           tests/installer-preimage.test.mjs
       - *integration-build
       - &download-portal-browser
@@ -705,13 +705,13 @@ jobs:
           # Stay outside Linux's ephemeral range on each isolated runner.
           WASALX_E2E_CONTROL_PORT: '14101'
           WASALX_E2E_PORTAL_PORT: '14102'
-        run: node --test --test-concurrency=1 tests/multitenant-e2e.test.mjs
+        run: node --test --test-concurrency=1 --test-timeout=120000 tests/multitenant-e2e.test.mjs
       - name: Test platform and invitation journeys, headers, and rendered HTML
         if: matrix.suite == 'platform'
         env: *portal-test-ports
         # Keep Docker fixture network changes out of Chromium page loads.
         run: >-
-          node --test --test-concurrency=1 tests/platform-invitation-e2e.test.mjs
+          node --test --test-concurrency=1 --test-timeout=120000 tests/platform-invitation-e2e.test.mjs
           tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
 
   application-e2e:

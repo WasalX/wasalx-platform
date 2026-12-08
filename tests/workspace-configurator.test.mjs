@@ -4,6 +4,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { budget } from "./helpers/test-budget.mjs";
 import { loadConfiguratorConfig, ConfiguratorConfigError } from "../services/workspace-configurator/dist/config.js";
 import { createVerifiedBackup, createVerifiedTenantBackup } from "../services/workspace-configurator/dist/backup-runtime.js";
 import { S3BackupStore } from "../services/workspace-configurator/dist/s3-store.js";
@@ -294,7 +295,7 @@ test("S3 adapter signs requests, requires live protection, and reads the exact o
   assert.equal((await store.protectionEvidence()).versioningState, "Enabled");
 });
 
-test("storage retries refused reads within a bound, never writes or TLS/HTTP failures", async () => {
+test("storage retries refused reads within a bound, never writes or TLS/HTTP failures", budget(import.meta.url, "storage retries refused reads within a bound, never writes or TLS/HTTP failures"), async () => {
   const config = { endpoint: new URL("https://s3.example/"), region: "sa-riyadh-1", bucket: "wasalx-backups",
     accessKeyId: credential, secretAccessKey: credential, encryptionMode: "CLIENT_ENVELOPE", ageRecipient,
     lifecycleRuleId: "backup-retention", provider: "minio", prefix: "control-plane" };
