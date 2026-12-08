@@ -165,7 +165,7 @@ bdi{unicode-bidi:isolate}
 .group-config-form{min-height:0;display:flex;flex:1;flex-direction:column;gap:var(--wx-space-3);overflow-y:auto;padding:var(--wx-space-4) var(--wx-space-4) 0}
 .group-config-form>*{flex-shrink:0}
 .group-config-fields{display:flex;flex-direction:column;gap:var(--wx-space-3)}
-.group-invite button{min-block-size:var(--wx-control-height)}
+.group-invite button{min-block-size:var(--wx-control-height);min-inline-size:900px!important}
 .group-invite input{block-size:var(--wx-control-height);font-family:var(--font-mono)}
 @media(any-pointer:coarse){.group-invite :is(button,input){min-block-size:44px}}
 .group-invite .group-discard-confirm{position:static}
