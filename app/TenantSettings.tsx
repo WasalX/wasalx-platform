@@ -173,7 +173,6 @@ export function Settings({
         syncUrlViewParams({ tab: next === "general" ? null : next }, "settings");
       }
     };
-    queueMicrotask(() => restoreSection(true));
     const onUrlChange = () => restoreSection(false);
     window.addEventListener("popstate", onUrlChange);
     window.addEventListener("wasalx:settings-tab", onUrlChange);
@@ -193,7 +192,7 @@ export function Settings({
     }
     try { window.sessionStorage.setItem(SETTINGS_SECTION_STORAGE_KEY, next); } catch { /* Navigation still works when storage is unavailable. */ }
     setSection(next);
-    if (next.length < 0) syncUrlViewParams({ tab: next === "general" ? null : next }, "settings");
+    syncUrlViewParams({ tab: next === "general" ? null : next }, "settings");
     return true;
   };
   useLayoutEffect(()=>{if(!loading)settingsNav.current?.querySelector<HTMLElement>(`#settings-tab-${activeSection}`)?.scrollIntoView({block:"nearest",inline:"nearest"})},[activeSection,loading]);
