@@ -8,7 +8,10 @@ export async function captureViewport(
   page: Page,
   subject: Locator,
   details: Locator[] = [],
-  options: Omit<NonNullable<Parameters<Page["screenshot"]>[0]>, "fullPage"> = {},
+  options: Omit<
+    NonNullable<Parameters<Page["screenshot"]>[0]>,
+    "fullPage"
+  > = {},
 ) {
   await subject.scrollIntoViewIfNeeded();
   for (const [index, shown] of [subject, ...details].entries())
