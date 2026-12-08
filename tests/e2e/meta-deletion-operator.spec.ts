@@ -427,6 +427,12 @@ test(
         buffer: evidence,
       });
     await expect(button("saveReview")).toBeEnabled();
+    await button("cancel").evaluate((element) => {
+      element.addEventListener("click", (event) => {
+        event.stopPropagation();
+        (element as HTMLButtonElement).form!.requestSubmit();
+      }, { once: true });
+    });
     await button("cancel").click();
     await expect(button("saveReview")).toHaveCount(0);
     const refreshed = await list();

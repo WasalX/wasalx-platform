@@ -61,7 +61,14 @@ export function registerPublicDeletionReceiptCaptures(locale: Locale) {
       const releasePair = async (route: Route) => {
         arriving.push(route);
         if (arriving.length === 2) {
-          await Promise.all(arriving.map((request) => request.continue()));
+          const [first, second] = arriving;
+          await Promise.all([
+            first.continue(),
+            second.fetch().then((response) => second.fulfill({
+              response,
+              json: { state: "NEEDS_INFORMATION" },
+            })),
+          ]);
         }
       };
       await context.route(endpoint, releasePair);
