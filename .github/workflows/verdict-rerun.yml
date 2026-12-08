@@ -1,9 +1,10 @@
 name: verdict rerun
 
-# A reviewer's GO on a PR's current head re-runs that head's failed ci-gate.
+# A reviewer's GO on a PR's current head re-runs that head's failed ci-gate; a newer
+# NO_GO, invalid, edited or deleted verdict re-runs a passing one.
 on:
   issue_comment:
-    types: [created]
+    types: [created, edited, deleted]
 
 permissions:
   contents: read
@@ -14,8 +15,8 @@ concurrency:
 
 jobs:
   rerun-ci-gate:
-    name: Re-run ci-gate after a GO verdict
-    if: github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')
+    name: Re-run ci-gate after a verdict change
+    if: github.event.issue.pull_request && (contains(github.event.comment.body, 'VERDICT:') || contains(github.event.changes.body.from, 'VERDICT:'))
     runs-on: ubuntu-slim
     timeout-minutes: 2
     permissions:

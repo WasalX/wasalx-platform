@@ -14,7 +14,11 @@ import sys
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
-FINDINGS = "Findings:"
+# Verdict comments are read as rendered: code, quotes and HTML comments never count.
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+NOT_TOP_LEVEL = re.compile(r" {4}|\t| {0,3}>")
+FINDINGS_FIELD = re.compile(r"[-*+#_\s]*findings[\s*_]*:", re.I)
 NO_FINDINGS = "Findings: none"
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
@@ -700,40 +704,66 @@ def weakened_hunk(hunk, config, e2e, old_tests):
     return any(new < old for old, new in zip(removed, added))
 
 
-def require_findings_none(body, comment_id):
-    """A GO states zero findings on its only `Findings:` line (#1470)."""
-    lines = [line.strip() for line in (body or "").splitlines()]
-    if [line for line in lines if line.startswith(FINDINGS)] != [NO_FINDINGS]:
+def top_level_lines(body):
+    """Return a comment's non-empty lines outside code, quotes and HTML comments."""
+    lines, fence = [], None
+    for line in (body or "").splitlines():
+        if fence:
+            if re.fullmatch(rf" {{0,3}}{fence[0]}{{{len(fence)},}}\s*", line):
+                fence = None
+        elif opening := FENCE.match(line):
+            fence = opening[1]
+        else:
+            lines.append(line)
+    text = HTML_COMMENT.sub("", "\n".join(lines))
+    return [
+        line
+        for line in text.split("\n")
+        if line.strip() and not NOT_TOP_LEVEL.match(line)
+    ]
+
+
+def parse_verdict(body, comment_id):
+    """Return a comment's (verdict, sha), or None when it carries no verdict.
+
+    The verdict is the first non-empty top-level line and the only one. A GO
+    means zero findings: its only findings field is the line `Findings: none`
+    (#1470). Anything else raises ValueError.
+    """
+    lines = top_level_lines(body)
+    verdicts = [line for line in lines if line.lstrip().startswith("VERDICT:")]
+    if not verdicts:
+        return None
+    match = VERDICT.fullmatch(lines[0])
+    if not match or len(verdicts) != 1:
+        raise ValueError(f"malformed verdict in comment {comment_id}")
+    fields = [line.strip() for line in lines if FINDINGS_FIELD.match(line)]
+    if match[1] == "GO" and fields != [NO_FINDINGS]:
         raise ValueError(
             f"GO verdict in comment {comment_id} must state `{NO_FINDINGS}`; "
             "a GO cannot carry findings (#1470)"
         )
+    return match[1], match[2]
 
 
 def reviewed_commit(repo, number, reviewer_ids):
     pages = github(
         "--paginate", "--slurp", f"{repo}/issues/{number}/comments?per_page=100"
     )
-    # GitHub lists issue comments in ascending ID order across pages.
+    # GitHub lists issue comments in ascending ID order across pages. The newest
+    # verdict decides; an invalid one fails closed and never falls back.
     for comment in (row for page in reversed(pages) for row in reversed(page)):
         if (comment["user"] or {}).get("id") not in reviewer_ids:
             continue
-        lines = [
-            line
-            for line in (comment["body"] or "").splitlines()
-            if line.lstrip().startswith("VERDICT:")
-        ]
-        if not lines:
+        try:
+            verdict = parse_verdict(comment["body"], comment["id"])
+        except ValueError as exc:
+            raise ValueError(f"PR #{number}: {exc}") from None
+        if verdict is None:
             continue
-        match = VERDICT.fullmatch(lines[0])
-        if len(lines) != 1 or not match:
-            raise ValueError(
-                f"PR #{number} has a malformed verdict in comment {comment['id']}"
-            )
-        if match[1] != "GO":
-            raise ValueError(f"PR #{number} has a NO_GO verdict on {match[2]}")
-        require_findings_none(comment["body"], comment["id"])
-        return match[2]
+        if verdict[0] != "GO":
+            raise ValueError(f"PR #{number} has a NO_GO verdict on {verdict[1]}")
+        return verdict[1]
     raise ValueError(f"PR #{number} needs a VERDICT: GO from a configured reviewer")
 
 

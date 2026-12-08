@@ -1,10 +1,14 @@
-"""Re-run a PR's failed ci-gate when a configured reviewer posts a GO on its head."""
+"""Re-run a PR's ci-gate when a configured reviewer's verdict comment changes.
+
+A valid GO on the current head re-runs a failed gate. A NO_GO, an invalid
+verdict, or an edit or deletion of a verdict re-runs a passing gate, so the
+required check reflects the newest verdict.
+"""
 
 import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 
@@ -16,9 +20,9 @@ _spec = importlib.util.spec_from_file_location(
 )
 review = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(review)
-GO = re.compile(r"VERDICT: GO ([0-9a-f]{40})")
 CI_WORKFLOW = ".github/workflows/ci.yml"
 GATE_JOB = "ci-gate"
+ACTIONS = frozenset({"created", "edited", "deleted"})
 FAILED = frozenset(
     {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
 )
@@ -46,29 +50,39 @@ def reviewer_ids(path=POLICY_PATH):
     return set(ids)
 
 
-def verdict_head(event, reviewers):
-    """Return the PR number and head SHA a reviewer's GO comment names."""
+def parsed(body, comment_id):
+    """Return the ci-gate verifier's reading of a body, with ValueError as text."""
+    try:
+        return review.parse_verdict(body, comment_id)
+    except ValueError as reason:
+        return str(reason)
+
+
+def verdict_change(event, reviewers):
+    """Return the PR number and either the GO head SHA or why admission may end."""
     issue, comment = event["issue"], event["comment"]
-    if event.get("action") != "created":
-        raise Skip(f"comment {comment['id']} was not newly created")
+    action, comment_id = event.get("action"), comment["id"]
+    if action not in ACTIONS:
+        raise Skip(f"comment {comment_id} was {action}")
     if not issue.get("pull_request"):
         raise Skip(f"#{issue['number']} is not a pull request")
     author = (comment.get("user") or {}).get("id")
     if author not in reviewers:
-        raise Skip(f"comment {comment['id']} author {author} is not a reviewer")
-    lines = (comment.get("body") or "").splitlines()
-    match = GO.fullmatch(lines[0]) if lines else None
-    verdicts = [line for line in lines if line.lstrip().startswith("VERDICT:")]
-    # ci-gate rejects a comment with more than one verdict line.
-    if not match or len(verdicts) != 1:
-        raise Skip(
-            f"comment {comment['id']} is not a single 'VERDICT: GO <sha>' first line"
-        )
-    try:
-        review.require_findings_none(comment.get("body"), comment["id"])
-    except ValueError as reason:
-        raise Skip(str(reason)) from None
-    return issue["number"], match[1]
+        raise Skip(f"comment {comment_id} author {author} is not a reviewer")
+    verdict = parsed(comment.get("body"), comment_id)
+    if verdict is None:
+        previous = ((event.get("changes") or {}).get("body") or {}).get("from")
+        if action == "edited" and parsed(previous, comment_id) is not None:
+            reason = f"verdict comment {comment_id} no longer carries a verdict"
+            return issue["number"], None, reason
+        raise Skip(f"comment {comment_id} carries no verdict")
+    if action == "deleted":
+        return issue["number"], None, f"verdict comment {comment_id} was deleted"
+    if isinstance(verdict, str):
+        return issue["number"], None, verdict
+    if verdict[0] != "GO":
+        return issue["number"], None, f"NO_GO verdict on {verdict[1]}"
+    return issue["number"], verdict[1], None
 
 
 def require_current_head(pr, number, sha, repository):
@@ -77,8 +91,9 @@ def require_current_head(pr, number, sha, repository):
     head = pr["head"]
     if (head.get("repo") or {}).get("full_name") != repository:
         raise Skip(f"PR #{number} comes from a fork")
-    if head["sha"] != sha:
+    if sha is not None and head["sha"] != sha:
         raise Skip(f"GO names {sha} but PR #{number} head is {head['sha']}")
+    return head["sha"]
 
 
 def latest_run(runs, number, sha):
@@ -99,11 +114,25 @@ def latest_run(runs, number, sha):
     return run
 
 
-def failed_gate(run, jobs):
+def gate_job(run, jobs):
     gates = [job for job in jobs if job["name"] == GATE_JOB]
     if len(gates) != 1:
         raise Skip(f"run {run['id']} has {len(gates)} {GATE_JOB} jobs")
-    gate = gates[0]
+    return gates[0]
+
+
+def passing_gate(run, jobs, reason):
+    gate = gate_job(run, jobs)
+    if gate["conclusion"] != "success":
+        raise Skip(
+            f"run {run['id']} {GATE_JOB} concluded {gate['conclusion']}; "
+            f"no admission to withdraw ({reason})"
+        )
+    return gate
+
+
+def failed_gate(run, jobs):
+    gate = gate_job(run, jobs)
     if gate["conclusion"] != "failure":
         raise Skip(f"run {run['id']} {GATE_JOB} concluded {gate['conclusion']}")
     others = sorted(
@@ -116,16 +145,19 @@ def failed_gate(run, jobs):
 
 def rerun(event, repository, reviewers):
     repo = f"repos/{repository}"
-    number, sha = verdict_head(event, reviewers)
-    require_current_head(github(f"{repo}/pulls/{number}"), number, sha, repository)
-    query = f"event=pull_request&head_sha={sha}&per_page=100"
+    number, sha, reason = verdict_change(event, reviewers)
+    pr = github(f"{repo}/pulls/{number}")
+    head = require_current_head(pr, number, sha, repository)
+    query = f"event=pull_request&head_sha={head}&per_page=100"
     runs = github(f"{repo}/actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
-    run = latest_run(runs, number, sha)
+    run = latest_run(runs, number, head)
     jobs = f"{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100"
     pages = github("--paginate", "--slurp", jobs)
-    gate = failed_gate(run, [job for page in pages for job in page["jobs"]])
+    jobs = [job for page in pages for job in page["jobs"]]
+    gate = failed_gate(run, jobs) if reason is None else passing_gate(run, jobs, reason)
     github("--method", "POST", f"{repo}/actions/jobs/{gate['id']}/rerun", parse=False)
-    return f"re-ran job {gate['id']} of run {run['id']} for PR #{number} at {sha}"
+    result = f"re-ran job {gate['id']} of run {run['id']} for PR #{number} at {head}"
+    return result if reason is None else f"withdrew admission: {result} ({reason})"
 
 
 def main():
