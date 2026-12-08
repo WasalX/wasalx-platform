@@ -21,7 +21,7 @@ async function expectNativeDateValue(page: Page, field: Locator, locale: "en" | 
   const shown = page.locator(`[id="${await field.getAttribute("aria-describedby")}"]`);
   await expect(shown).toHaveText(line);
   // Centre the whole field (label, input, value line): scrolling to one part can leave the other under a fold.
-  await shown.evaluate((line) => line.parentElement!.scrollIntoView({ block: "center" }));
+  await shown.evaluate((line) => line.parentElement!.scrollIntoView({ block: "center", behavior: "instant" }));
   await expect(field).toBeInViewport({ ratio: 1 });
   await expect(shown).toBeInViewport({ ratio: 1 });
   return shown;
@@ -482,7 +482,8 @@ export async function captureTenantDesign(
     for (const key of ["tenant.audit.export.from", "tenant.audit.export.through"] as const) {
       exportLines.push(await expectNativeDateValue(page, auditExport.getByLabel(messages[key], { exact: true }), locale));
     }
-    await capture("tenant-audit-export", exportLines[0], exportLines.slice(1));
+    // The lowest value line is the subject, so scrolling to it keeps the fields above it in frame.
+    await capture("tenant-audit-export", exportLines[1], [exportLines[0]]);
     await auditExport.getByRole("button", { name: messages["tenant.audit.export.close"], exact: true }).click();
     await expect(auditExport).toHaveCount(0);
   }

@@ -1008,7 +1008,7 @@ async function verifyStaleSuspension(
   await expect(shownLine).toHaveText(observedLine);
   // Centre the whole field so the input and its value line are both in frame.
   await shownLine.evaluate((line) =>
-    line.parentElement!.scrollIntoView({ block: "center" }),
+    line.parentElement!.scrollIntoView({ block: "center", behavior: "instant" }),
   );
   await expect(observedAt).toBeInViewport({ ratio: 1 });
   await expect(shownLine).toBeInViewport({ ratio: 1 });

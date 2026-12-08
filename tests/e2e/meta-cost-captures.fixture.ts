@@ -170,12 +170,10 @@ export function registerMetaCostCaptures(
         await expect(shown).toHaveText(periodLines[index]);
         shownLines.push(shown);
       }
-      // Centre the period row so each field and the value line below it are in frame;
-      // scrolling to the field alone can leave its line under the fold at 390 px.
-      await shownLines[1].evaluate((line) =>
-        line.parentElement!.parentElement!.scrollIntoView({ block: "center" }),
-      );
-      await capture("meta-cost-period", period[0], [period[1], ...shownLines], []);
+      // The subject is the lowest part of the row (the Until value line): the capture waits
+      // for its layout to settle, then scrolls it in, which keeps the fields above it in frame
+      // even when a section above the row finishes loading late.
+      await capture("meta-cost-period", shownLines[1], [...period, shownLines[0]], []);
 
       const usageRows = table.locator("tbody").getByRole("row");
       const usageAmounts = usage.rows.map((row, index) =>
