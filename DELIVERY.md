@@ -89,9 +89,9 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 ### Revert-first red main runbook
 
-1. If Tier 2 or Tier 3 fails on `main`, Delivery records the failing job, test, run, and SHA. Runs for different SHAs can finish out of order, so the most recent green run may belong to a newer commit. Bisect from the newest ancestor of the failing SHA that passed the failing check, and reproduce that check on each candidate commit that has no result for it.
-2. Open a revert PR through Tier 1 and aim to land it within 15 minutes.
-3. File a bug with the failing run and route it to the owning lead. Verify the failing check is green in the revert commit's own run, not in whichever run finished last, then land the forward fix with regression coverage.
+1. If Tier 2 or Tier 3 fails on `main`, Delivery records the failing job, check, run, and SHA in a Bug and routes it to the owning lead. Runs for different SHAs can finish out of order. Bisect from the newest ancestor of the failing SHA that passed the failing check. A candidate counts only with a usable pass or fail from that check on the candidate SHA. If the result is cancelled, skipped, missing, or inconclusive, reproduce the check on that commit first.
+2. Before opening or merging a revert PR, confirm the regression still causes the check to fail on the newest `main` SHA, using that commit's own run or a fresh one. If `main` advances, verify the check on the new tip before proceeding. If a later commit fixed the regression, record the cause and the fixing commit on the Bug and skip the revert. If the newest SHA passes and the repair is unconfirmed, continue investigating on the Bug. If the failure persists, open a revert PR through Tier 1 and aim to land it within 15 minutes.
+3. After a revert, verify that the full affected tier passes at the exact revert SHA. For Tier 3, use a full qualification run as described in [CI/CD tiers](#cicd-tiers). Record the passing runs on the Bug, then land the forward fix with regression coverage.
 
 ### Source checks
 
