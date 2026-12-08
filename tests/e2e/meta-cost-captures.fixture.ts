@@ -11,6 +11,7 @@ import {
 } from "./journey-captures.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
 import { captureViewport } from "./viewport-capture";
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 
 const account = "31000000-0000-4000-8000-000000000001";
 const statement: MetaCostStatementSummary = {
@@ -140,6 +141,7 @@ export function registerMetaCostCaptures(
         details: Locator[],
         amounts: Locator[],
       ) => {
+        await readyBoundingBox(subject);
         await subject.scrollIntoViewIfNeeded();
         for (const amount of amounts)
           await expect(amount, `${name} amount`).toBeInViewport({ ratio: 1 });
