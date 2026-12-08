@@ -7,19 +7,23 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '43 */6 * * *'
+    - cron: "43 */6 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: wasalx-run-cache-seed-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
     shell: bash
 
 env:
-  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-  PRE_COMMIT_VERSION: '4.6.2'
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+  PRE_COMMIT_VERSION: "4.6.2"
 
 jobs:
   seed-selection:
@@ -155,7 +159,7 @@ jobs:
           key: ${{ steps.workflow-tool-cache.outputs.cache-primary-key }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.13.1'
+          node-version: "24.13.1"
           package-manager-cache: false
       # A cold hook install must finish before the service cache uses the remaining job budget.
       - name: Resolve source hook runtime versions
@@ -202,7 +206,7 @@ jobs:
         id: pnpm
         uses: ./.github/actions/ci-pnpm
         with:
-          seed-dependencies: 'true'
+          seed-dependencies: "true"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: eslint-cache
         with:
@@ -221,7 +225,7 @@ jobs:
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-          force-build: 'true'
+          force-build: "true"
       - name: Save service build cache
         uses: ./.github/actions/ci-pnpm
         with:
@@ -229,7 +233,7 @@ jobs:
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
       - uses: ./.github/actions/ci-chromium
         with:
-          seed: 'true'
+          seed: "true"
 
   seed-zammad-cache:
     needs: seed-selection
@@ -255,20 +259,20 @@ jobs:
           key: ${{ steps.infra-tool-cache.outputs.cache-primary-key }}
       - uses: ./.github/actions/ci-buildx
         with:
-          seed: 'true'
+          seed: "true"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.22.3'
+          node-version: "24.22.3"
           package-manager-cache: false
       - uses: ./.github/actions/ci-pnpm
         with:
-          seed-dependencies: 'true'
+          seed-dependencies: "true"
       - uses: ./.github/actions/ci-chromium
         with:
           variant: shell
-          seed: 'true'
+          seed: "true"
       - name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
       - uses: ./.github/actions/zammad-compat-image
         with:
-          seed: 'true'
+          seed: "true"
