@@ -1188,9 +1188,9 @@ const clientRoutingIntegrations: Array<Record<string, unknown>> = [
 ];
 const clientRoutingQualifications: Array<Record<string, unknown>> = [];
 
-export async function getDashboardData(role = fixturePersona().role) {
+export async function getDashboardData() {
   return {
-    tenant: { ...tenant, role },
+    tenant: { ...tenant, role: fixturePersona().role },
     connections: structuredClone(connections),
     groups: structuredClone(groups),
     rules: structuredClone(rules),
