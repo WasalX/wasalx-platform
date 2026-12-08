@@ -351,7 +351,7 @@
       "snapshot_at": "2026-12-07T06:19:21Z",
       "cutover_at": "2026-12-06T23:45:00Z",
       "last_gate_completed_at": "2026-12-07T06:05:37Z",
-      "p95_basis": "Nearest-rank p50 and p95 of completed first-attempt pull_request runs created after the cutover. Feedback includes successful and failed workflows. Job-limit evidence uses successful jobs in those workflows, with the highest matrix leg p95.",
+      "p95_basis": "Nearest-rank p50 and p95 of completed first-attempt pull_request runs created after the cutover, excluding runs rerun before the snapshot. Feedback includes successful and failed workflows. Job-limit evidence uses successful jobs in those workflows, with the highest matrix leg p95.",
       "conclusions": {
         "success": 23,
         "failure": 7
@@ -390,7 +390,7 @@
           "max_minutes": 20.5333
         },
         "cutover_sample": {
-          "basis": "The 2026-12-07 sample of 30 first attempts described by this block's top-level fields",
+          "basis": "The 2026-12-07 sample of 30 first attempts whose runs, window, snapshot and conclusions are the top-level fields of tier1_pull_requests. It excluded the four runs in its window rerun before its 2026-12-07T06:19:21Z snapshot (47731102641, 47732143954, 47754193801, 47759305117). Counting those on their first attempt, as sample_basis does, gives 34 runs with p50 273 s (4:33), p95 617 s (10:17) and max 626 s.",
           "pull_requests": {
             "completed_gates": 30,
             "p50_seconds": 272,
