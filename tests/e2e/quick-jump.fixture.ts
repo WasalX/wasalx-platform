@@ -342,9 +342,9 @@ export function registerQuickJumpJourneys(
       );
       await page.keyboard.press("Enter");
       await expect(dialog(page)).toHaveCount(0);
-      const settings = await waitForTenantView(page, "settings");
+      const workspace = await waitForTenantView(page, "settings");
       await expect(
-        settings.getByRole("heading", { level: 1, name: viewTitle("settings") }),
+        workspace.getByRole("heading", { level: 1, name: viewTitle("settings") }),
       ).toBeVisible();
     },
   );
