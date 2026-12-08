@@ -1212,7 +1212,7 @@ def publish(receipt_path):
     }
     predicate_path = str(receipt_path) + ".predicate.json"
     write(predicate_path, predicate)
-    # Two 28 s attempts, each with up to 1 s to dump stacks, plus 2 s backoff fit in 60 s.
+    # Admit a retry only when the budget still covers a full attempt and cleanup.
     signing_limits = dict(
         timeout=28, budget=60, delays=(2,), retry_actions_oidc=True, stack_dump_grace=1
     )

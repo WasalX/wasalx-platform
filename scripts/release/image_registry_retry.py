@@ -54,6 +54,11 @@ TERMINAL = re.compile(
 )
 COSIGN_SIGN_PUSH = re.compile(r"\bPushing signature to:")
 COSIGN_SIGNING = re.compile(r"\bSigning artifact\b")
+GO_SIGQUIT_DUMP = b"SIGQUIT: quit\n"
+COSIGN_CLEANUP_RESERVE = 0.5
+# Leave time after reaping for the relay and final phase diagnostic.
+COSIGN_LOG_DRAIN_RESERVE = 0.25
+COSIGN_RETURN_RESERVE = 0.05
 
 
 def last_diagnostic(stderr):
@@ -71,7 +76,7 @@ def without_oidc_response(line):
 
 
 @contextmanager
-def relayed_output(*, stamp=False):
+def relayed_output(*, stamp=False, deadline=None):
     """Copy a child's output to stderr while it runs and collect the raw bytes.
 
     A file lets the relay finish on timeout even if a child still owns it.
@@ -79,6 +84,8 @@ def relayed_output(*, stamp=False):
     """
     captured = bytearray()
     finished = Event()
+    drained = False
+    stderr = sys.stderr
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     pending = ""
 
@@ -91,12 +98,14 @@ def relayed_output(*, stamp=False):
                 lines.append(pending)
                 pending = ""
             text = "".join(f"{utc_stamp()} {without_oidc_response(line)}\n" for line in lines)
-        sys.stderr.write(text)
-        sys.stderr.flush()
+        stderr.write(text)
+        stderr.flush()
 
     with tempfile.TemporaryDirectory() as directory:
         log = os.path.join(directory, "output")
-        with open(log, "wb") as writer, open(log, "rb") as reader:
+        with open(log, "wb") as writer:
+            reader = open(log, "rb")
+
             def flush_progress():
                 available = os.fstat(reader.fileno()).st_size - reader.tell()
                 chunk = reader.read(available)
@@ -104,19 +113,30 @@ def relayed_output(*, stamp=False):
                 emit(decoder.decode(chunk))
 
             def relay():
-                while not finished.wait(0.05):
+                nonlocal drained
+                with reader:
+                    while not finished.wait(0.05):
+                        flush_progress()
                     flush_progress()
-                flush_progress()
-                emit(decoder.decode(b"", final=True), final=True)
+                    emit(decoder.decode(b"", final=True), final=True)
+                drained = True
 
-            thread = Thread(target=relay)
-            thread.start()
+            # The relay owns the reader even if a blocked log sink outlives the command.
+            thread = Thread(target=relay, daemon=deadline is not None)
+            try:
+                thread.start()
+            except BaseException:
+                reader.close()
+                raise
             try:
                 yield writer, captured
             finally:
                 writer.close()
                 finished.set()
-                thread.join()
+                drain_timeout = None if deadline is None else max(0, deadline - time.monotonic())
+                thread.join(timeout=drain_timeout)
+                if deadline is not None and not drained:
+                    raise RuntimeError("Cosign output relay did not finish within the command budget")
 
 
 def run_with_live_stderr(command, *, stdout, timeout):
@@ -143,53 +163,66 @@ def cosign_phase(action, output):
         if action == "attest":
             return "after Signing artifact (Sigstore or registry write; attest prints no push marker)"
         return 'after "Signing artifact" (Fulcio, TSA or Rekor)'
-    return 'before "Signing artifact" (identity token or key setup)'
+    return 'before "Signing artifact" (registry read, identity token or key setup)'
 
 
-def run_with_stack_dump(command, *, timeout, grace, deadline):
+def run_with_stack_dump(command, *, timeout, grace, deadline, retry_window):
     """Stream timestamped Cosign output and request Go stacks at the attempt deadline."""
     quit_offset = None
-    killed = False
-    with relayed_output(stamp=True) as (writer, captured):
-        process = subprocess.Popen(command, stdout=writer, stderr=writer)
+    kill_sent = False
+    work_deadline = deadline - COSIGN_CLEANUP_RESERVE
+    with relayed_output(stamp=True, deadline=deadline - COSIGN_RETURN_RESERVE) as (writer, captured):
         quit_at = time.monotonic() + timeout
-        kill_at = quit_at + grace
-        if deadline is not None:
-            quit_at = min(quit_at, deadline)
-            kill_at = min(kill_at, deadline)
+        if quit_at > work_deadline:
+            raise subprocess.TimeoutExpired(command, timeout)
+        # Diagnostic grace can use the time left over from cleanup and a full retry.
+        grace_deadline = work_deadline - retry_window
+        if grace_deadline < quit_at:
+            grace_deadline = work_deadline
+        kill_at = min(quit_at + grace, grace_deadline)
+        process = subprocess.Popen(command, stdout=writer, stderr=writer)
         try:
             returncode = process.wait(timeout=max(0, quit_at - time.monotonic()))
         except subprocess.TimeoutExpired:
             if process.poll() is None:
                 quit_offset = os.fstat(writer.fileno()).st_size
                 process.send_signal(signal.SIGQUIT)
-            # POSIX send_signal also polls, so it may have seen an exit during the race.
-            if process.returncode is not None:
-                returncode = process.returncode
-                quit_offset = None
-            else:
-                grace_remaining = max(0, kill_at - time.monotonic())
+            # Popen.send_signal may have observed an exit in its own poll.
+            returncode = process.returncode
+            if returncode is None:
+                grace_used = max(0, kill_at - time.monotonic())
                 try:
-                    returncode = process.wait(timeout=grace_remaining)
+                    returncode = process.wait(timeout=grace_used)
                 except subprocess.TimeoutExpired:
                     process.kill()
-                    returncode = process.wait()
-                    killed = True
+                    kill_sent = True
+                    reap_until = deadline - COSIGN_LOG_DRAIN_RESERVE
+                    try:
+                        returncode = process.wait(timeout=max(0, reap_until - time.monotonic()))
+                    except subprocess.TimeoutExpired:
+                        returncode = process.poll()
     output = bytes(captured)
     if returncode == 0:
         return subprocess.CompletedProcess(command, 0, stderr=output)
-    if quit_offset is not None:
-        # Classify the attempt on what cosign printed before the stack dump.
-        before = output[:quit_offset]
-        outcome = (
-            f"was killed after a {grace_remaining:.3g} s grace" if killed
-            else f"exited with status {returncode}"
-        )
+    dump_at = output.find(GO_SIGQUIT_DUMP, quit_offset) if quit_offset is not None else -1
+    # Go exits with status 2 after its dump. Popen can also report signal termination.
+    dumped = (returncode == 2 and dump_at >= 0) or returncode == -signal.SIGQUIT
+    killed = kill_sent and returncode in (-signal.SIGKILL, None)
+    if quit_offset is not None and (dumped or killed):
+        before = output[:dump_at] if dump_at >= 0 else output
+        if returncode is None:
+            outcome = "could not be reaped within the command budget after SIGKILL"
+        elif killed:
+            outcome = f"was killed after a {grace_used:.3g} s grace"
+        else:
+            outcome = f"exited with status {returncode}"
         print(
             f"{utc_stamp()} Cosign deadline phase: {cosign_phase(command[1], before)}. "
             f"{' '.join(command[:2])} got SIGQUIT at its {timeout:g} s deadline and {outcome}.",
             file=sys.stderr,
         )
+        if returncode is None:
+            raise RuntimeError("Cosign did not exit after SIGKILL within the command budget")
         raise subprocess.TimeoutExpired(command, timeout, stderr=before)
     raise subprocess.CalledProcessError(returncode, command, stderr=output)
 
@@ -214,9 +247,11 @@ def registry_output(
     With stack_dump_grace, the command is cosign: its merged output streams with
     UTC timestamps, and a deadline names the last phase it reached.
     """
-    if stack_dump_grace is not None and timeout is None:
-        raise ValueError("A stack dump needs a per-attempt timeout")
-    streamed = stream_stderr or stack_dump_grace is not None
+    stack_dump = stack_dump_grace is not None
+    if stack_dump and (timeout is None or budget is None):
+        raise ValueError("A stack dump needs a per-attempt timeout and a command budget")
+    streamed = stream_stderr or stack_dump
+    retry_minimum = timeout + COSIGN_CLEANUP_RESERVE if stack_dump else 0
     deadline = time.monotonic() + budget if budget is not None else None
     for attempt in range(len(delays) + 1):
         attempt_timeout = timeout
@@ -227,9 +262,11 @@ def registry_output(
             attempt_timeout = min(timeout, remaining) if timeout is not None else remaining
         try:
             stdout = subprocess.PIPE if capture_stdout else None
-            if stack_dump_grace is not None:
+            if stack_dump:
+                retry_window = delays[attempt] + retry_minimum if attempt < len(delays) else 0
                 result = run_with_stack_dump(
-                    command, timeout=attempt_timeout, grace=stack_dump_grace, deadline=deadline
+                    command, timeout=timeout, grace=stack_dump_grace,
+                    deadline=deadline, retry_window=retry_window,
                 )
             elif stream_stderr:
                 result = run_with_live_stderr(command, stdout=stdout, timeout=attempt_timeout)
@@ -314,10 +351,12 @@ def registry_output(
                     or missing_bundle
                     or TRANSIENT.search(reason)
                 )
-            if not transient or (
-                deadline is not None and time.monotonic() + delays[attempt] >= deadline
-            ):
+            if not transient:
                 raise
+            if deadline is not None:
+                time_after_backoff = deadline - time.monotonic() - delays[attempt]
+                if time_after_backoff <= 0 or time_after_backoff < retry_minimum:
+                    raise
             if report_failure is None:
                 failure = f"Transient registry transport failure in {command[0]}"
                 if unknown_blob:

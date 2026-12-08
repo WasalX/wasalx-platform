@@ -62,18 +62,24 @@ failed push attempt and its output. The first read-back after the push also
 retries Docker's missing-manifest error for the exact published digest with the
 same 10 and 20 second backoff, with a 20-second timeout per read.
 The Prometheus publication build has seven minutes for all build attempts and
-backoff. Cosign signing and attestation each allow two 28-second attempts with
-2 seconds of backoff for a transient failure.
+backoff. Cosign signing and attestation each have a one-minute command budget
+and a 28-second attempt deadline. A transient failure allows one retry after
+two seconds of backoff when a full attempt and cleanup still fit.
 Each attempt streams Cosign's standard output and error with a UTC timestamp
 on every line and withholds any Actions OIDC response body. At the 28-second
 deadline, the publisher sends `SIGQUIT` to a process that is still running so
 the Go runtime can print its goroutine stacks. If Cosign is still running after
-the one-second grace, the publisher kills it. Both attempts, including their
-grace periods and backoff, share the one-minute budget. An exit observed before
-the signal uses Cosign's real exit status and output.
-The `Cosign deadline phase` line reports the last phase Cosign printed. For
-`sign`, the phases are identity token or key setup before `Signing artifact`,
-Fulcio, TSA or Rekor after that marker, and the registry write after
+the available grace of up to one second, the publisher kills it. Diagnostic
+grace uses the time left after reserving space for work and cleanup. Reaping
+the process and draining its output both count against the command budget.
+A normal exit during signal delivery uses Cosign's exit status and full
+diagnostic. Retry classification omits the goroutine dump from a timed-out
+process. Publication stops if cleanup exceeds the budget.
+The `Cosign deadline phase` line uses progress markers to narrow down where
+Cosign stalled. For `sign`, the phase before `Signing artifact` can include a
+registry read even for a digest reference, along with identity token or key
+setup. The later phases are Fulcio, TSA or Rekor after that marker, and the
+registry write after
 `Pushing signature to:`. For `attest`, `Signing artifact` can mean a Sigstore
 call or a registry write because Cosign v3.1.4 prints no push marker for that
 command. The step's measured sample is in the
