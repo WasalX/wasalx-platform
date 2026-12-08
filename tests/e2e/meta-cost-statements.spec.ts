@@ -97,3 +97,71 @@ test('published statement history preserves exact amounts, unknown quantity and 
  expect((await (await axeOnReady(page, "#main-content details[open]")).analyze()).violations).toEqual([]);
  await testInfo.attach(`statement-history-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:'image/png'});
 });
+
+// Failure paths run for both cost roles outside the owner shard budget (#527).
+if(role==='tenant_admin'||role==='auditor'){
+ test('statement history, detail and export failures stay redacted and recover on retry',async({page})=>{
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  const secret='PRIVATE_STATEMENT_FAILURE_MUST_NOT_RENDER';
+  let listFails=true,detailFails=true,exportFails=true,listReads=0,detailReads=0,exportReads=0,downloads=0;
+  page.on('download',()=>{downloads++;});
+  await page.route('**/api/meta-costs/**',route=>{
+   const url=new URL(route.request().url());
+   if(url.pathname.endsWith('/accounts'))return route.fulfill({json:[{id:accountA,names:['Customer service']}]});
+   if(url.pathname.endsWith('/statement-export')){exportReads++;
+    return exportFails?route.fulfill({status:409,json:{error:secret}}):route.fulfill({contentType:'text/csv; charset=utf-8',body:csv});}
+   if(url.pathname.endsWith(`/statements/${id}`)){detailReads++;
+    return detailFails?route.fulfill({status:503,json:{error:secret}}):route.fulfill({json:{id,statement:publication}});}
+   if(url.pathname.endsWith('/statements')){listReads++;expect(url.searchParams.get('accountId')).toBe(accountA);
+    return listFails?route.fulfill({status:409,json:{error:secret}}):route.fulfill({json:[statement]});}
+   return route.fulfill({json:{complete:true,selectedCount:0,selectedSha256:'b'.repeat(64),accountId:url.searchParams.get('accountId'),from:statement.periodFrom,to:statement.periodTo,rows:[],totals:[],coverage:[]}});
+  });
+  await page.goto('/app?view=connections');
+  const workspace=await waitForTenantView(page,'connections');
+  const summary=workspace.locator('summary').filter({hasText:t('cost.title')}),disclosure=summary.locator('..');
+  await summary.click();await expect(disclosure.getByText(t('cost.empty'),{exact:true})).toBeVisible();
+  await disclosure.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(accountA);
+  const panel=disclosure.getByRole('region',{name:t('cost.statement.title'),exact:true});
+  const exportButton=panel.getByRole('button',{name:t('cost.statement.export'),exact:true});
+  const retry=panel.getByRole('button',{name:t('cost.retry'),exact:true});
+  const amount=panel.getByText('USD '+statement.amount,{exact:true});
+
+  // A rejected history read shows only the generic message and keeps export unavailable.
+  await expect(panel.getByRole('alert')).toContainText(t('cost.failed'));
+  await expect(page.getByText(secret)).toHaveCount(0);
+  await expect(panel.getByText(t('cost.statement.empty'),{exact:true})).toHaveCount(0);
+  await expect(exportButton).toBeDisabled();
+  expect(listReads).toBe(1);
+  await expect(disclosure).toHaveJSProperty('open',true);
+  expect((await (await axeOnReady(page,'#main-content details[open]')).analyze()).violations).toEqual([]);
+  listFails=false;await retry.click();
+  await expect(amount).toBeVisible();await expect(panel.getByRole('alert')).toHaveCount(0);await expect(exportButton).toBeEnabled();
+  expect(listReads).toBe(2);
+
+  // A failed breakdown read stays inside the detail region and a fresh open recovers.
+  const details=panel.getByRole('button',{name:t('cost.statement.details'),exact:true});
+  const detail=panel.getByRole('region',{name:t('cost.statement.details'),exact:true});
+  await pressWhenReady(details,'Enter');
+  await expect(detail.getByRole('alert')).toHaveText(t('cost.failed'));
+  await expect(page.getByText(secret)).toHaveCount(0);await expect(amount).toBeVisible();
+  expect(detailReads).toBe(1);
+  detailFails=false;await detail.getByRole('button',{name:t('cost.statement.closeDetails'),exact:true}).click();await expect(detail).toHaveCount(0);
+  await pressWhenReady(details,'Enter');
+  await expect(detail.getByText('USD '+publication.estimatedAmount,{exact:true})).toBeVisible();await expect(detail.getByRole('alert')).toHaveCount(0);
+  expect(detailReads).toBe(2);
+  await detail.getByRole('button',{name:t('cost.statement.closeDetails'),exact:true}).click();await expect(detail).toHaveCount(0);
+
+  // A rejected export saves no file, shows the generic message and retry reloads the history.
+  await exportButton.click();
+  await expect(panel.getByRole('alert')).toContainText(t('cost.failed'));
+  await expect(page.getByText(secret)).toHaveCount(0);
+  expect(exportReads).toBe(1);expect(downloads).toBe(0);
+  exportFails=false;await retry.click();
+  await expect(panel.getByRole('alert')).toHaveCount(0);await expect(amount).toBeVisible();
+  expect(listReads).toBe(3);
+  const downloaded=page.waitForEvent('download');await exportButton.click();
+  const file=await downloaded;expect(file.suggestedFilename()).toBe('wasalx-cost-statements.csv');expect(await downloadText(file)).toBe(csv);
+  expect(exportReads).toBe(2);expect(downloads).toBe(1);
+  expect(errors).toEqual([]);
+ });
+}

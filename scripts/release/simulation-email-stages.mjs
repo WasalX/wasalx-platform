@@ -294,7 +294,7 @@ export async function observeNativeTicketNarrowLayout(page,origin,ticketId,artic
   const collapse=sidebar.getByRole('button',{name:'Collapse sidebar',exact:true}),collapsed=await collapse.isVisible(),toggle=collapsed?collapse:sidebar.getByRole('button',{name:'Expand sidebar',exact:true});
   assert.equal(await toggle.count(),1);
   await withNativeUiPhase('narrow-sidebar-clickability',async()=>{
-   const bounds=await toggle.boundingBox();assert(bounds&&bounds.width>0&&bounds.height>0);
+   await toggle.scrollIntoViewIfNeeded();const bounds=await toggle.boundingBox();assert(bounds&&bounds.width>0&&bounds.height>0);
    const before=await sidebarHitStack(toggle);
    await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
    const hovered=await sidebarHitStack(toggle);

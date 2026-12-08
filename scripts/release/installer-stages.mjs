@@ -591,9 +591,12 @@ export async function executeStage(action, context) {
     if (context.target) {
       const migrationImage = hosted.images.find(({ id }) => id === "control-api");
       assert.ok(model.services.migrate && migrationImage, "migration image missing from hosted candidate plan");
+      context.progress?.("migration-inputs");
       await verifyMigrationInputs(context, migrationImage.imageId);
     }
+    context.progress?.("dependencies");
     await verifyDependencies();
+    context.progress?.("preimage");
     const preserved = await preserveReplacement(context);
     await writeArtifactState(context, { schemaVersion: 1, kind: "compose-hosted-image-admission",
       candidateSha, candidateTree, project, catalogSha256: context.catalogSha256,
@@ -760,23 +763,43 @@ export function createCandidatePlan(catalog, compose) {
   return plan;
 }
 
+// Hosted admission prints only fixed step names, so a stage deadline shows the step it reached.
+export function admissionProgress(stream = process.stderr, clock = () => performance.now()) {
+  const started = clock();
+  return step => stream.write(`hosted admission step=${step} started at=${Math.round(clock() - started)}ms\n`);
+}
+
 export function commandStderrTail(stderr, environment) {
   if (!stderr) return "";
   const source = stripVTControlCharacters(stderr);
   const values = Object.values(environment ?? process.env).filter(Boolean)
-    .map(value => stripVTControlCharacters(value))
-    .filter(value => value && source.includes(value));
+    .map(value => stripVTControlCharacters(value));
   const patterns = [
-    /(\b(?:Bearer|Basic)\s+)\S+/giu,
-    /(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s@]+(?=@)/giu,
-    /((?<![\w.-])(?=[\w.-]*(?:password|passwd|pwd|token|secret|api[_-]?key|private[_-]?key|credential))[\w.-]+["']?[ \t]*:[ \t]*)(?:"(?:\\.|[^"\\])*"(?=[ \t]*[,}])|[^\r\n]+)/giu,
+    ...credentialPatterns,
     /((?<![\w.-])[\w.-]+[ \t]*=[ \t]*)(?:"(?:\\.|[^"\\])*"|'[^']*'|\S+)/giu,
     /()\b[\w+/-]{24,}={0,2}/gu,
   ];
+  const detail = redactMatches(source, patterns, values).replace(/[\s\p{Cc}]+/gu, " ").trim();
+  return Buffer.from(detail).subarray(-2048).toString("utf8").replace(/^\uFFFD+/u, "");
+}
+
+const credentialName = "(?:password|passwd|pwd|token|secret|api[_-]?key|private[_-]?key|credential)";
+const credentialPatterns = [
+  /(\b(?:Bearer|Basic)\s+)\S+/giu,
+  /(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s@]+(?=@)/giu,
+  new RegExp(String.raw`((?<![\w.-])(?=[\w.-]*${credentialName})[\w.-]+["']?[ \t]*:[ \t]*)(?:"(?:\\.|[^"\\])*"(?=[ \t]*[,}])|[^\r\n]+)`, "giu"),
+];
+const credentialAssignment =
+  new RegExp(String.raw`((?<![\w.-])(?=[\w.-]*${credentialName})[\w.-]+[ \t]*=[ \t]*)(?:"(?:\\.|[^"\\])*"|'[^']*'|\S+)`, "giu");
+const credentialSetting = new RegExp(`${credentialName}|pem`, "iu");
+// The shell's working directories match "pwd" but are paths, which tracebacks need.
+const workingDirectorySettings = new Set(["PWD", "OLDPWD"]);
+
+function redactMatches(source, patterns, values) {
   // Match against the same text so an environment value in a key cannot change how it is parsed.
   const ranges = patterns.flatMap(pattern => Array.from(source.matchAll(pattern),
     match => [match.index + match[1].length, match.index + match[0].length]));
-  for (const value of new Set(values)) {
+  for (const value of new Set(values.filter(value => value && source.includes(value)))) {
     const escaped = value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     for (const match of source.matchAll(new RegExp("(?=" + escaped + ")", "gu"))) {
       ranges.push([match.index, match.index + value.length]);
@@ -790,8 +813,19 @@ export function commandStderrTail(stderr, environment) {
     end = Math.max(end, stop);
   }
   parts.push(source.slice(end));
-  const detail = parts.join("").replace(/[\s\p{Cc}]+/gu, " ").trim();
-  return Buffer.from(detail).subarray(-2048).toString("utf8").replace(/^\uFFFD+/u, "");
+  return parts.join("");
+}
+
+// Keep each line of a test report for diagnosis. Remove authorization values,
+// URL user info, credential-named fields and the values of credential settings.
+export function redactDiagnosticLog(text, settings) {
+  const source = stripVTControlCharacters(text).replace(/\r\n?/gu, "\n").replace(/[^\P{Cc}\n]/gu, " ");
+  const values = settings.filter(([name, value]) =>
+    credentialSetting.test(name) && !workingDirectorySettings.has(name) && typeof value === "string")
+    .flatMap(([, value]) => [value, ...value.split(/\r?\n/u)])
+    .map(value => stripVTControlCharacters(value).trim())
+    .filter(value => value.length >= 8);
+  return redactMatches(source, [...credentialPatterns, credentialAssignment], values);
 }
 
 class DockerImageNotFoundError extends assert.AssertionError {}
@@ -1090,7 +1124,8 @@ async function main() {
         project, envFile, repository, capturePreimage: rest.includes("--capture-preimage"),
         privateDirectory: resolve(homedir(), `.local/state/wasalx-compose/${candidateSha}/${project}`),
         nativePackage: catalog.tenantProvisioning.package, model: safeCompose, directory: resolve(repository, `output/release-evidence/${candidateSha}`),
-        devPreimagesFile, devPreimagesSha256, captureDevPreimagesFile, devReviewAuthOrigins, service, drained: rest.includes("--drained"), retryReviewed: rest.includes("--retry-reviewed") });
+        devPreimagesFile, devPreimagesSha256, captureDevPreimagesFile, devReviewAuthOrigins, service, drained: rest.includes("--drained"), retryReviewed: rest.includes("--retry-reviewed"),
+        progress: stage === "admit-hosted" ? admissionProgress() : undefined });
       if (exit !== 0) { process.stderr.write(`remote full stage ${stage} failed; inspect before retry\n`); return exit; }
       process.stdout.write(`remote full stage ${stage} passed (operator authentication/live acceptance separate)\n`);
     } catch (error) {

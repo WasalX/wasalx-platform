@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles, validateTimings } from "../scripts/hosted-ci.mjs";
+import { redactDiagnosticLog } from "../scripts/release/installer-stages.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
 import { isSelectionTest, planSelection } from "../scripts/ci-selection.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
@@ -1375,6 +1376,54 @@ test("nightly registry probe reports blocked only for a TCP rejection", async ()
   }
 });
 
+test("nightly egress block keeps Docker's loopback port proxy on local bridges", async t => {
+  const rehearsal = await read("scripts/release/installer-nightly.sh");
+  const block = rehearsal.match(/^block_registry_egress\(\) \{\r?\n[^]*?^\}/mu)?.[0];
+  assert.ok(block);
+  const directory = await mkdtemp(join(tmpdir(), "nightly-egress-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  // The guard requires each unit's cgroup to exist, so point it at synthetic groups under a temporary root.
+  const guard = '[[ -n "$group" && -d "/sys/fs/cgroup$group" ]]';
+  assert.equal(block.split(guard).length, 2, "cgroup guard");
+  const groups = { "docker.service": "/system.slice/docker.service", "containerd.service": "/system.slice/containerd.service" };
+  const root = join(directory, "cgroup");
+  for (const group of Object.values(groups)) await mkdir(join(root, group), { recursive: true });
+  const calls = join(directory, "calls");
+  const result = runWorkflowScript(`${block.replace(guard, '[[ -n "$group" && -d "$CGROUP_ROOT$group" ]]')}
+    systemctl() { [[ "$*" == "show docker.service --property=ControlGroup --value" ]] && echo "$DOCKER_GROUP" || echo "$CONTAINERD_GROUP"; }
+    ip() {
+      [[ "$*" == "-o -4 route show default" ]] && echo "default via 192.0.2.1 dev eth0 proto dhcp"
+      return 0
+    }
+    sudo() { printf '%s\\n' "$*" >> "$CALLS"; }
+    block_registry_egress
+  `, {
+    DOCKER_GROUP: groups["docker.service"], CONTAINERD_GROUP: groups["containerd.service"],
+    CGROUP_ROOT: root.replaceAll("\\", "/"), CALLS: calls.replaceAll("\\", "/"),
+  }, repository);
+  assert.equal(result.status, 0, result.stderr);
+  // Replay the inserts to get each table's final rule order.
+  const chains = {};
+  for (const line of (await readFile(calls, "utf8")).trim().split("\n")) {
+    const [tool, action, chain, position, ...rule] = line.split(" ");
+    if (action !== "-I") continue;
+    assert.equal(position, "1");
+    (chains[`${tool} ${chain}`] ??= []).unshift(rule.join(" "));
+  }
+  const cgroup = unit => `-m cgroup --path ${groups[unit].slice(1)}`;
+  for (const tool of ["iptables", "ip6tables"]) {
+    // Bridge traffic from Docker's cgroup is accepted before its non-loopback rejection.
+    assert.deepEqual(chains[`${tool} OUTPUT`], [
+      `! -o lo ${cgroup("containerd.service")} -j REJECT`,
+      `-o br-+ ${cgroup("docker.service")} -j ACCEPT`,
+      `-o docker0 ${cgroup("docker.service")} -j ACCEPT`,
+      `! -o lo ${cgroup("docker.service")} -j REJECT`,
+    ]);
+  }
+  assert.deepEqual(chains["iptables FORWARD"], ["-o eth0 -j REJECT"]);
+  assert.equal(chains["ip6tables FORWARD"], undefined);
+});
+
 test("nightly runs the isolated held inspection and real three-database rollback before cleanup", async () => {
   const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
   const { steps } = jobs["nightly-install"];
@@ -1409,26 +1458,69 @@ test("nightly runs the isolated held inspection and real three-database rollback
     "${{ runner.temp }}/wasalx-nightly/diagnostics/");
 });
 
-test("nightly rollback reports an exit status without uploading private command output", async t => {
+test("nightly rollback publishes a redacted test report with its exit status", async t => {
   const directory = await mkdtemp(join(tmpdir(), "nightly-rollback-diagnostic-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
   const step = jobs["nightly-install"].steps.find(row =>
     runsFile(row.run ?? "", "scripts/dev-install/test-container-rollback.py"));
   const work = join(directory, "wasalx-nightly");
-  await mkdir(work);
+  await mkdir(join(work, "diagnostics"), { recursive: true });
+  // The rehearsal env files hold generated secrets that free-form output could echo.
+  await writeFile(join(work, "full.env"), "WASALX_FULL_KEYCLOAK_SMTP_PASSWORD=generated-full-value\nPORTAL_PORT=24100\n");
+  await writeFile(join(work, "held.env"), "WASALX_FULL_INVITATION_PRIVATE_KEY_PEM_JSON='generated-held-value'\n");
+  const report = [
+    "FAIL: test_failed_candidate_restores_databases_and_images (proof)",
+    "Traceback (most recent call last):",
+    '  File "/runner/scripts/dev-install/test-container-rollback.py", line 345, in test_failed_candidate_restores_databases_and_images',
+    "AssertionError: Tuples differ: (0, 'DEV_DEPLOY_RETRYABLE\\n', '') != (1, '', 'DEV_CONTAINER_INSTALL_FAILED: Compose exec failed')",
+    'psql: error: connection to server at "127.0.0.1", port 25432 failed: server closed the connection unexpectedly',
+  ];
+  const secrets = [
+    "PGPASSWORD=private-assignment generated-full-value generated-held-value runner-env-value",
+    "Authorization: Bearer private-bearer https://private-user:private-pass@example.test/v2/",
+  ];
   const result = runWorkflowScript(`
 python3() {
-  printf 'private fixture stdout\\n'
-  printf 'private fixture stderr\\n' >&2
+  printf '%s\\n' "$REPORT"
+  printf '%s\\n' "$FIXTURE_STDERR" >&2
   return 19
 }
 ${step.run}
-`, { RUNNER_TEMP: directory.replaceAll("\\", "/") }, directory);
+`, {
+    RUNNER_TEMP: directory.replaceAll("\\", "/"), REPORT: report.join("\n"), FIXTURE_STDERR: secrets.join("\n"),
+    FIXTURE_SECRET: "runner-env-value",
+  }, repository);
   assert.equal(result.status, 19, result.stderr);
-  assert.equal(result.stdout.trim(), "::error::Container rollback proof failed (exit 19).");
   assert.equal(result.stderr, "");
-  assert.equal(await readFile(join(work, "rollback.raw"), "utf8"), "private fixture stdout\nprivate fixture stderr\n");
+  const published = await readFile(join(work, "diagnostics/rollback-failure.log"), "utf8");
+  assert.deepEqual(published.split("\n"), [
+    ...report,
+    "PGPASSWORD=[redacted] [redacted] [redacted] [redacted]",
+    "Authorization: Bearer [redacted] https://[redacted]@example.test/v2/",
+    "",
+  ]);
+  assert.equal(result.stdout, published + "::error::Container rollback proof failed (exit 19).\n");
+  for (const value of ["private-", "generated-", "runner-env-value"]) {
+    assert.ok(!result.stdout.includes(value), value);
+  }
+  assert.equal(await readFile(join(work, "rollback.raw"), "utf8"), [...report, ...secrets, ""].join("\n"));
+});
+
+test("nightly rollback report keeps working directory paths and redacts password settings", () => {
+  const report = [
+    '  File "/runner/work/wasalx/scripts/dev-install/test-container-rollback.py", line 345, in test_rollback',
+    "cd /runner/old failed after synthetic-pwd-value and synthetic-password-value",
+  ].join("\n");
+  assert.equal(redactDiagnosticLog(report, [
+    ["PWD", "/runner/work/wasalx"],
+    ["OLDPWD", "/runner/old"],
+    ["db_pwd", "synthetic-pwd-value"],
+    ["SMTP_PASSWORD", "synthetic-password-value"],
+  ]), [
+    '  File "/runner/work/wasalx/scripts/dev-install/test-container-rollback.py", line 345, in test_rollback',
+    "cd /runner/old failed after [redacted] and [redacted]",
+  ].join("\n"));
 });
 
 test("nightly installer refuses an invalid runner with a command, status and reason", () => {
@@ -1478,6 +1570,99 @@ phase registry-stage 12m bash -c '
   assert.equal(result.status, 125, result.error?.message ?? result.stderr);
   assert.match(result.stderr, /command=bash \(registry-stage\) exit=125 reason=docker: Error response from daemon: port is already allocated \(password=\[redacted\]/u);
   assert.doesNotMatch(result.stdout + result.stderr, /fixture-private-value|private captured input/u);
+});
+
+test("nightly stage deadline names the admission step and keeps a redacted stderr tail", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "nightly-deadline-diagnostic-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "held.env"), "WAHA_API_KEY=fixture-env-secret-value\n");
+  const script = await read("scripts/release/installer-nightly.sh");
+  const phase = script.match(/^phase\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  const failure = script.match(/^failure\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  assert.ok(phase && failure, "nightly stage reporting is missing");
+  const result = runWorkflowScript(`
+work=$FIXTURE_WORK
+diagnostics=$work
+full_env=$work/full.env
+held_env=$work/held.env
+${failure}
+${phase}
+phase held-admission 3m bash -c '
+  echo "private captured input"
+  echo "hosted admission step=image:portal started at=0ms" >&2
+  echo "hosted admission step=image:zammad started at=91000ms" >&2
+  echo "docker: pull refused password=$FIXTURE_VALUE" >&2
+  echo "compose: api key fixture-env-secret-value rejected" >&2
+  exit 124
+'
+`, { FIXTURE_WORK: directory.replaceAll("\\", "/"), FIXTURE_VALUE: "fixture-private-value" }, repository);
+  assert.equal(result.status, 124, result.error?.message ?? result.stderr);
+  assert.ok(result.stderr.includes("command=bash (held-admission) exit=124 reason=stage exceeded its 3m deadline "
+    + "(hosted admission step=image:zammad started at=91000ms)"), result.stderr);
+  assert.equal(await readFile(join(directory, "installer.log"), "utf8"),
+    "hosted admission step=image:portal started at=0ms\nhosted admission step=image:zammad started at=91000ms\n");
+  const tail = await readFile(join(directory, "held-admission-deadline.log"), "utf8");
+  assert.equal(tail, [
+    "hosted admission step=image:portal started at=0ms",
+    "hosted admission step=image:zammad started at=91000ms",
+    "docker: pull refused password=[redacted]",
+    "compose: api key [redacted] rejected",
+    "",
+  ].join("\n"));
+  assert.doesNotMatch(result.stdout + result.stderr + tail, /fixture-private-value|fixture-env-secret-value|private captured input/u);
+});
+
+test("nightly stage killed before its deadline keeps the redacted stderr tail as its reason", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "nightly-killed-diagnostic-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const script = await read("scripts/release/installer-nightly.sh");
+  const phase = script.match(/^phase\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  const failure = script.match(/^failure\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  assert.ok(phase && failure, "nightly stage reporting is missing");
+  const result = runWorkflowScript(`
+work=$FIXTURE_WORK
+diagnostics=$work
+full_env=$work/full.env
+held_env=$work/held.env
+${failure}
+${phase}
+phase held-admission 3m bash -c '
+  echo "private captured input"
+  echo "hosted admission step=image:portal started at=0ms" >&2
+  echo "hosted admission step=dependencies started at=91000ms" >&2
+  echo "node: worker killed by signal password=$FIXTURE_VALUE" >&2
+  exit 137
+'
+`, { FIXTURE_WORK: directory.replaceAll("\\", "/"), FIXTURE_VALUE: "fixture-private-value" }, repository);
+  assert.equal(result.status, 137, result.error?.message ?? result.stderr);
+  // Only a deadline cut-off reports the admission step; any other exit keeps the stderr tail.
+  assert.match(result.stderr,
+    /command=bash \(held-admission\) exit=137 reason=[^\n]*node: worker killed by signal password=\[redacted\]/u);
+  assert.doesNotMatch(result.stderr, /deadline/u);
+  await assert.rejects(readFile(join(directory, "held-admission-deadline.log"), "utf8"), { code: "ENOENT" });
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-private-value|private captured input/u);
+});
+
+test("nightly stage limits are the measured p95 x 1.25, rounded up to a whole minute", async () => {
+  const { nightly_install_stages: record } = JSON.parse(await read(".github/ci-timings.json"));
+  assert.equal(record.workflow, ".github/workflows/nightly-install.yml");
+  const script = await read(record.script);
+  const names = Object.keys(record.stages);
+  assert.ok(names.length > 0);
+  for (const name of names) {
+    const { samples, p95_seconds: p95 } = record.stages[name];
+    const rows = Object.entries(samples).map(([run, row]) => ({ run: Number(run), ...row }));
+    for (const row of rows) {
+      assert.ok([row.run, row.job, row.seconds].every(positiveSafeInteger), name);
+      assert.ok(row.exit === undefined || positiveSafeInteger(row.exit), name);
+    }
+    // Cut-off samples hit the old limit; only completed samples measure the stage.
+    const completed = rows.filter(row => row.exit === undefined).map(row => row.seconds).sort((a, b) => a - b);
+    assert.ok(completed.length > 0, name);
+    assert.equal(p95, completed[Math.ceil(completed.length * 0.95) - 1], name);
+    const limits = [...script.matchAll(new RegExp(`^\\s*phase ${name} (\\d+)m `, "gmu"))].map(match => Number(match[1]));
+    assert.deepEqual(limits, [Math.ceil(p95 * 1.25 / 60)], name);
+  }
 });
 
 test("nightly installer uses the active full Compose mirror without a second digest pin", async () => {
@@ -2728,6 +2913,30 @@ test("a thrown readiness probe fails without being retried", { timeout: 2_000 },
     return true;
   }, "service did not become ready", 10_000, 1), error => error === failure);
   assert.equal(probes, 1);
+});
+
+test("a reviewer GO re-runs ci-gate from the default branch with job-scoped write access", async () => {
+  const workflow = parse(await read(".github/workflows/verdict-rerun.yml"));
+  assert.deepEqual(workflow.on, { issue_comment: { types: ["created"] } });
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(workflow.jobs), ["rerun-ci-gate"]);
+  const job = workflow.jobs["rerun-ci-gate"];
+  assert.equal(job.if, "github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')");
+  assert.deepEqual(job.permissions, { actions: "write", contents: "read", "pull-requests": "read" });
+  const [checkout, rerun, ...rest] = job.steps;
+  assert.deepEqual(rest, []);
+  assert.match(checkout.uses, /^actions\/checkout@[0-9a-f]{40}$/u);
+  // No ref: a comment event checks out the default branch, never PR code.
+  assert.deepEqual(checkout.with, {
+    "persist-credentials": false,
+    "sparse-checkout": ".github/critical-paths.json\n.github/verdict-rerun.py\n",
+    "sparse-checkout-cone-mode": false,
+  });
+  assert.deepEqual(rerun.env, { GH_TOKEN: "${{ github.token }}" });
+  assert.equal(rerun.run, "python3 -I -B .github/verdict-rerun.py");
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  assert(jobs["workflow-lint"].steps.some(step =>
+    !step.if && runsFile(step.run ?? "", "tests/test_verdict_rerun.py")), "Verdict re-run tests must run in workflow-lint");
 });
 
 test("critical review uses the base policy and checks PR and queue verdicts", async t => {

@@ -16,7 +16,7 @@ export async function observeNavigationWidth({page,origin,role,verifyActor,check
  const geometry=checkNavigationGeometry(await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth})),viewport.width);
  const visibleLinks=navigationLinks(role);for(const name of visibleLinks)await page.getByRole('link',{name,exact:true}).waitFor({state:'visible'});
  const cases=page.getByRole('link',{name:'Cases',exact:true});assert.equal(await cases.count(),role==='agent'?0:1,'Cases navigation must match case:read permission');
- const overview=page.getByRole('link',{name:'Overview',exact:true});await overview.focus();assert(await overview.evaluate(e=>document.activeElement===e));await overview.press('Enter');await page.getByRole('heading',{level:1,name:'Operational overview',exact:true}).waitFor();
+ const overview=page.getByRole('link',{name:'Overview',exact:true});await overview.focus();assert(await overview.evaluate(e=>document.activeElement===e));await overview.click({trial:true});await overview.press('Enter');await page.getByRole('heading',{level:1,name:'Operational overview',exact:true}).waitFor();
  const locale=await page.evaluate(()=>document.documentElement.lang);assert(/^en(?:[-_]|$)/iu.test(locale));
  proof={...geometry,actualViewport:page.viewportSize(),role,locale,actorRef:identity.actorRef,tenantRef:identity.tenantRef,actorVerified:identity.actorVerified===true,visibleLinks,overviewKeyboardOperable:true};
  }catch(e){result='failed';proof={errorClass:e.name,message:e.message.slice(0,180)};}

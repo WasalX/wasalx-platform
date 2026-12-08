@@ -144,6 +144,8 @@ jobs:
         run: python3 -I -B scripts/pr-format-check.py --event "$GITHUB_EVENT_PATH"
       - name: Test pull request format validation
         run: python3 -I -B -m unittest discover -s tests -p 'test_pr_format_check.py' -v
+      - name: Test verdict re-run matching
+        run: python3 -I -B -m unittest discover -s tests -p 'test_verdict_rerun.py' -v
       - &workflow-tool-cache
         name: Restore workflow lint tools
         id: workflow-tool-cache

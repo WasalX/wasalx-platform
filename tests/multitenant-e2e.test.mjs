@@ -17,6 +17,8 @@ import { waitForTenantView } from "./e2e/tenant-view-ready.ts";
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
 import { assertSignedDataServices } from "./support/signed-data-services.fixture.mjs";
+import { assertSignedMetaCostAccess } from "./support/signed-meta-cost-access.fixture.mjs";
+import { assertSignedMetaCostIsolation } from "./support/signed-meta-cost-isolation.fixture.mjs";
 import { assertSignedRoutingAndAttribution } from "./support/signed-routing-attribution.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
 import { assertSignedMailboxPaging, assertSignedMailboxTablet } from "./support/slice-six-mailbox.fixture.mjs";
@@ -26,6 +28,7 @@ import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { languageTag, textDirection } from "../lib/i18n/locales.ts";
 import { chromium, expect } from "@playwright/test";
+import { pressWhenReady } from "./helpers/browser-readiness.mjs";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
 import { assertSignedSessionJourneys } from "./support/slice-three-sessions.fixture.mjs";
 import { assertSignedReviewLinkDenied, assertSignedRollback } from "./support/signed-rule-review.fixture.mjs";
@@ -249,8 +252,7 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       name: "Tenant Beta",
       exact: true,
     });
-    await workspaceSwitch.focus();
-    await page.keyboard.press("Enter");
+    await pressWhenReady(workspaceSwitch, "Enter");
     assert.notEqual(await workspaceDetails.getAttribute("open"),null);
     await page.keyboard.press("Tab");
     await page.waitForFunction(()=>document.activeElement?.textContent?.includes("Tenant Beta"));
@@ -334,6 +336,23 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedTeamRoutes(t, resources, portalOrigin);
     await assertSignedTeamBrowserJourneys(t, resources, portalOrigin, tenantA, "30000000-0000-4000-8000-000000000003");
     await assertSliceFourWorkflowWrites(t, resources, portalOrigin);
+    await assertSignedMetaCostAccess(t, resources, portalOrigin, controlOrigin, {
+      portalSession, tenantId: tenantB, foreignTenantId: tenantA,
+      readEffects: () => tenantWriteEvidence(resources.admin, ["audit_events", "meta_messaging_accounts"]),
+    });
+    const runtimeRole = (user, password) => `postgresql://${user}:${password}@127.0.0.1:${postgresPort}/wasalx`;
+    const rolePasswords = Object.fromEntries(roleEnvironment());
+    await assertSignedMetaCostIsolation(t, resources, portalOrigin, {
+      portalSession, tenantId: tenantB,
+      scenario: {
+        adminUrl, appUrl,
+        workerConfig: {
+          connectionString: runtimeRole("wasalx_connector_worker_runtime", rolePasswords.WASALX_CONNECTOR_WORKER_DB_PASSWORD),
+          options: "-c role=wasalx_connector_worker",
+        },
+        platformOperationsUrl: runtimeRole("wasalx_platform_operations_runtime", rolePasswords.WASALX_PLATFORM_OPERATIONS_DB_PASSWORD),
+      },
+    });
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
     await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
       (page, action) => waitForApplication(page, resources, action));

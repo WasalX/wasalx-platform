@@ -16,7 +16,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { prepareMailboxFixture } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
 import { fixtureImage } from "./support/ci-fixture-image.mjs";
 
-import { axeOnReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
 import { chromium, expect } from "@playwright/test";
 
 const compatibilityPart = process.env.WASALX_ZAMMAD_COMPATIBILITY_PART ?? "all";
@@ -1819,8 +1819,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const existingMessage = page.locator(`[data-message-id="${existingMessageId}"]`);
     await existingMessage.getByText("Existing shipment SHIP-41", { exact: true }).waitFor();
     const skipToComposer = page.getByRole("link", { name: "Skip to message composer" });
-    await skipToComposer.focus();
-    await page.keyboard.press("Enter");
+    await pressWhenReady(skipToComposer, "Enter");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "wasalx-group-message");
 
     await page.getByRole("button", { name: /^Show linked message/u }).click();
@@ -2692,7 +2691,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       // The conversation heading is outside both nested list/timeline scrollers.
       const conversationHeading = mobilePage.getByRole("heading", { name: "Riyadh Operations", exact: true });
       await conversationHeading.scrollIntoViewIfNeeded();
-      const headingBox = await conversationHeading.boundingBox();
+      const headingBox = await readyBoundingBox(conversationHeading);
       assert.ok(headingBox, "native Groups conversation heading must be rendered");
       const wheelStart = await recordGroupScroll("conversation-heading");
       const wheelDelta = wheelStart.innerTop < (wheelStart.innerScrollHeight - wheelStart.innerHeight) / 2 ? 650 : -650;
@@ -2702,15 +2701,14 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         wheelStart.innerTop, { timeout: 5_000 }).catch((error) => mobileFailures.push({ surface: "groups", check: "inner wheel scroll", error: error.message }));
       await recordGroupScroll("inner-wheel");
       const composerSkip = mobilePage.getByRole("link", { name: "Skip to message composer", exact: true });
-      await composerSkip.focus();
-      await composerSkip.press("Enter");
+      await pressWhenReady(composerSkip, "Enter");
       await mobilePage.waitForFunction(() => document.activeElement?.id === "wasalx-group-message", null,
         { timeout: 5_000 }).catch((error) => mobileFailures.push({ surface: "groups", check: "skip composer focus", error: error.message }));
       const focusedComposer = await recordGroupScroll("skip-composer");
       if (!focusedComposer.composerFocused || focusedComposer.composerTop < -1 || focusedComposer.composerBottom > focusedComposer.visibleBottom + 1)
         mobileFailures.push({ surface: "groups", check: "composer reachability", sample: focusedComposer });
       // The form's inline padding is outside the textarea and has workspace as its scroll owner.
-      const composerFormBox = await mobilePage.locator(".wasalx-conversation form").boundingBox();
+      const composerFormBox = await readyBoundingBox(mobilePage.locator(".wasalx-conversation form"));
       assert.ok(composerFormBox, "native Groups composer form must remain rendered");
       await mobilePage.mouse.move(composerFormBox.x + 2, Math.max(1, Math.min(740, composerFormBox.y + composerFormBox.height - 2)));
       await mobilePage.mouse.wheel(0, scrollStart.innerScrollHeight);
@@ -2742,7 +2740,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       assert.match(await nativeMobileTicket.getAttribute("href") ?? "", new RegExp(`^/mobile/tickets/${state.ticketId}(?:[?#]|$)`, "u"));
       // The wheel checks above cover pointer reachability. Activate the link without sharing their pointer state.
       await followNativeRoute(mobilePage, (url) => url.pathname === mobileTicketPath,
-        () => nativeMobileTicket.press("Enter"));
+        () => pressWhenReady(nativeMobileTicket, "Enter"));
       mobilePhase = "ticket-information-navigation";
       await openNativeMobileTicketInfo(mobilePage, mobileInformationPath);
       mobilePhase = "ticket-operations";
@@ -3045,7 +3043,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         phase = "history-anchor";
         const timeline = matrixPage.locator(".wasalx-timeline");
         await timeline.scrollIntoViewIfNeeded();
-        const box = await timeline.boundingBox();
+        const box = await readyBoundingBox(timeline);
         assert.ok(box);
         await matrixPage.mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 150));
         await matrixPage.mouse.wheel(0, -650);
