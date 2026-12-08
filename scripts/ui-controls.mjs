@@ -954,7 +954,7 @@ function matchingName(names, unknown, expected, exact) {
       expected.lastIndex = 0;
       return expected.test(name);
     });
-  if (typeof expected !== "string") return false;
+  if (typeof expected !== "string") return;
   const text = normalize(expected);
   return names.some((name) =>
     exact ? text === name : name.toLowerCase().includes(text.toLowerCase()),
@@ -1011,10 +1011,9 @@ function selectorMatch(control, locator) {
         exact,
       );
     case "getByText":
-      return (
-        exact === true &&
-        matchingName(control.text, control.unknownText, selector, true)
-      );
+      // Substring text can land on any element, so only exact text is modelled.
+      if (exact !== true) return;
+      return matchingName(control.text, control.unknownText, selector, true);
     case "getByTitle":
       return matchingAttr("title");
     case "getByPlaceholder":
@@ -1022,17 +1021,15 @@ function selectorMatch(control, locator) {
     case "getByTestId":
       return matchingAttr("data-testid", true);
     case "locator": {
-      if (typeof selector !== "string") return false;
+      if (typeof selector !== "string") return;
       const css =
         /^(?<tag>[a-z][\w-]*)?(?:#(?<id>[\w-]+))?(?:\[(?<attr>[\w-]+)(?:=(?:"(?<quoted>[^"]+)"|'(?<single>[^']+)'|(?<bare>[\w-]+)))?\])?$/u.exec(
           selector,
         )?.groups;
-      if (
-        !css ||
-        !(css.tag || css.id || css.attr) ||
-        (css.tag && css.tag !== control.tag)
-      )
-        return false;
+      // CSS outside tag#id[attr=value] (classes, descendants, pseudo-classes,
+      // engines such as xpath= or text=) is not modelled, so it may match anything.
+      if (!css || !(css.tag || css.id || css.attr)) return;
+      if (css.tag && css.tag !== control.tag) return false;
       const expected = css.quoted ?? css.single ?? css.bare;
       const id =
         !css.id ||
@@ -1050,7 +1047,7 @@ function selectorMatch(control, locator) {
       return true;
     }
     default:
-      return false;
+      return;
   }
 }
 
@@ -1063,14 +1060,45 @@ export function exercisedControl(call, bindings, value, originOf) {
   return controlLocator(call.expression.expression, bindings, value, originOf);
 }
 
+const interactiveRoles = new Set([
+  "button",
+  "checkbox",
+  "combobox",
+  "link",
+  "listbox",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "option",
+  "radio",
+  "searchbox",
+  "slider",
+  "spinbutton",
+  "switch",
+  "tab",
+  "textbox",
+]);
+
 // Whether the locator can reach a link, the controls that change the page route.
+// Only a definite answer keeps the route: a query the matcher cannot model, or a
+// control whose role is unknown, may be a link.
 export function mayMatchLink(controls, locator) {
-  return controls.some(
-    (control) =>
-      (control.possibleRoles
-        ? control.possibleRoles.has("link")
-        : control.tag === "a") && selectorMatch(control, locator) !== false,
+  const links = controls.filter(
+    (control) => control.possibleRoles?.has("link") ?? true,
   );
+  if (!links.length) return false;
+  if (links.some((control) => selectorMatch(control, locator) !== false))
+    return true;
+  // An interactive role is never nested inside a link, so its hit is the control.
+  if (locator.locator === "getByRole" && interactiveRoles.has(locator.selector))
+    return false;
+  // Other queries (text, label, title, test id, CSS) can hit an element inside a
+  // link. Only a page-wide query that definitely matches one non-link control
+  // proves where the click lands.
+  const hits = locator.unchecked
+    ? []
+    : controls.filter((control) => selectorMatch(control, locator) === true);
+  return hits.length !== 1;
 }
 
 // Exactly one definite match counts. A control whose JSX cannot settle the

@@ -304,3 +304,64 @@ test("catalogue discovery reads listings with either path separator", () => {
     ],
   );
 });
+
+test("a click the matcher cannot place clears the route", async (t) => {
+  const textLink = `
+    export default function Page() {
+      return <>
+        <a href="/platform"><span>Operations</span> hub</a>
+        <button>{t("save")}</button>
+      </>;
+    }
+  `;
+  const unknownRole = `
+    export default function Page() {
+      return <>
+        <button role={kind}>Open</button>
+        <button>{t("save")}</button>
+      </>;
+    }
+  `;
+  for (const [label, click, page, expected] of [
+    ["unparseable CSS", 'locator("a.nav")', undefined, []],
+    ["non-exact text", 'getByText("Operations")', undefined, []],
+    [
+      "exact text that may sit inside a link",
+      'getByText("Operations", { exact: true })',
+      textLink,
+      [],
+    ],
+    [
+      "a control whose role is unknown",
+      'getByRole("link", { name: "Open", exact: true })',
+      unknownRole,
+      [],
+    ],
+    [
+      "a role that can sit inside a link",
+      'getByRole("heading", { name: "Operations" })',
+      undefined,
+      [],
+    ],
+    [
+      "exact text proven on a button keeps the route",
+      'getByText("Refresh status", { exact: true })',
+      undefined,
+      ["Refresh status", "Save"],
+    ],
+  ]) {
+    await t.test(label, () => {
+      const result = credited(
+        `
+        test("route", async ({ page }) => {
+          await page.goto("/");
+          await page.${click}.click();
+          await page.getByRole("button", { name: "Save", exact: true }).click();
+        });
+      `,
+        page ? { "app/page.tsx": page } : {},
+      );
+      assert.deepEqual(result.owner, expected);
+    });
+  }
+});
