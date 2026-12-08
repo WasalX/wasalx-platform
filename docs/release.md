@@ -110,8 +110,9 @@ and a redacted reason. The diagnostics artifact keeps phase timings and
 installer control messages. Before teardown, it also records services still
 starting or unhealthy and the exit code of their last health probe, when
 available. It retains fixed probe messages and redacts free-form output.
-Raw registry responses, credentials, and Compose output stay out of the
-artifact.
+Credentials, raw registry responses, and Compose output stay out of the
+artifact. The one exception is the container rollback failure report described
+below, which keeps free-form error text with credentials removed.
 The rehearsal verifies that Docker can pull the pinned registry image before
 blocking egress, then requires a TCP rejection when Docker pulls the same
 digest again. The blocked-egress receipt records that rejection. The block
@@ -131,6 +132,8 @@ each database before the candidate fails its health check. It records
 `RESTORED` only after the installer rolls back and verifies the previous image
 digests, baseline-only markers and passing health. If the rehearsal fails, the
 job log and `rollback-failure.log` in the diagnostics artifact show its test
-report and the installer's stderr. Credentials and the rehearsal's generated
-secrets are redacted. This is container nightly evidence. The per-RC DEV
+report and the installer's stderr line by line, including Docker, Compose and
+psql error text. Only credentials and the rehearsal's generated secrets are
+removed. If that redaction fails, the report is deleted rather than published
+and the job logs a warning. This is container nightly evidence. The per-RC DEV
 deployment record remains part of release acceptance.

@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles, validateTimings } from "../scripts/hosted-ci.mjs";
+import { redactDiagnosticLog } from "../scripts/release/installer-stages.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
 import { isSelectionTest, planSelection } from "../scripts/ci-selection.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
@@ -1379,14 +1380,16 @@ test("nightly egress block keeps Docker's loopback port proxy on local bridges",
   const rehearsal = await read("scripts/release/installer-nightly.sh");
   const block = rehearsal.match(/^block_registry_egress\(\) \{\r?\n[^]*?^\}/mu)?.[0];
   assert.ok(block);
-  // The guard requires each unit's cgroup to exist, so use this process's own v2 cgroup and its parent.
-  const own = (await readFile("/proc/self/cgroup", "utf8")).match(/^0::(\/.+)$/mu)?.[1];
-  assert.ok(own, "cgroup v2 is required");
-  const groups = { "docker.service": own, "containerd.service": posix.dirname(own) };
   const directory = await mkdtemp(join(tmpdir(), "nightly-egress-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  // The guard requires each unit's cgroup to exist, so point it at synthetic groups under a temporary root.
+  const guard = '[[ -n "$group" && -d "/sys/fs/cgroup$group" ]]';
+  assert.equal(block.split(guard).length, 2, "cgroup guard");
+  const groups = { "docker.service": "/system.slice/docker.service", "containerd.service": "/system.slice/containerd.service" };
+  const root = join(directory, "cgroup");
+  for (const group of Object.values(groups)) await mkdir(join(root, group), { recursive: true });
   const calls = join(directory, "calls");
-  const result = runWorkflowScript(`${block}
+  const result = runWorkflowScript(`${block.replace(guard, '[[ -n "$group" && -d "$CGROUP_ROOT$group" ]]')}
     systemctl() { [[ "$*" == "show docker.service --property=ControlGroup --value" ]] && echo "$DOCKER_GROUP" || echo "$CONTAINERD_GROUP"; }
     ip() {
       [[ "$*" == "-o -4 route show default" ]] && echo "default via 192.0.2.1 dev eth0 proto dhcp"
@@ -1394,7 +1397,10 @@ test("nightly egress block keeps Docker's loopback port proxy on local bridges",
     }
     sudo() { printf '%s\\n' "$*" >> "$CALLS"; }
     block_registry_egress
-  `, { DOCKER_GROUP: groups["docker.service"], CONTAINERD_GROUP: groups["containerd.service"], CALLS: calls }, repository);
+  `, {
+    DOCKER_GROUP: groups["docker.service"], CONTAINERD_GROUP: groups["containerd.service"],
+    CGROUP_ROOT: root.replaceAll("\\", "/"), CALLS: calls.replaceAll("\\", "/"),
+  }, repository);
   assert.equal(result.status, 0, result.stderr);
   // Replay the inserts to get each table's final rule order.
   const chains = {};
@@ -1499,6 +1505,22 @@ ${step.run}
     assert.ok(!result.stdout.includes(value), value);
   }
   assert.equal(await readFile(join(work, "rollback.raw"), "utf8"), [...report, ...secrets, ""].join("\n"));
+});
+
+test("nightly rollback report keeps working directory paths and redacts password settings", () => {
+  const report = [
+    '  File "/runner/work/wasalx/scripts/dev-install/test-container-rollback.py", line 345, in test_rollback',
+    "cd /runner/old failed after synthetic-pwd-value and synthetic-password-value",
+  ].join("\n");
+  assert.equal(redactDiagnosticLog(report, [
+    ["PWD", "/runner/work/wasalx"],
+    ["OLDPWD", "/runner/old"],
+    ["db_pwd", "synthetic-pwd-value"],
+    ["SMTP_PASSWORD", "synthetic-password-value"],
+  ]), [
+    '  File "/runner/work/wasalx/scripts/dev-install/test-container-rollback.py", line 345, in test_rollback',
+    "cd /runner/old failed after [redacted] and [redacted]",
+  ].join("\n"));
 });
 
 test("nightly installer refuses an invalid runner with a command, status and reason", () => {

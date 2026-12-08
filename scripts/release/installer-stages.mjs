@@ -783,6 +783,8 @@ const credentialPatterns = [
 const credentialAssignment =
   new RegExp(String.raw`((?<![\w.-])(?=[\w.-]*${credentialName})[\w.-]+[ \t]*=[ \t]*)(?:"(?:\\.|[^"\\])*"|'[^']*'|\S+)`, "giu");
 const credentialSetting = new RegExp(`${credentialName}|pem`, "iu");
+// The shell's working directories match "pwd" but are paths, which tracebacks need.
+const workingDirectorySettings = new Set(["PWD", "OLDPWD"]);
 
 function redactMatches(source, patterns, values) {
   // Match against the same text so an environment value in a key cannot change how it is parsed.
@@ -809,7 +811,8 @@ function redactMatches(source, patterns, values) {
 // URL user info, credential-named fields and the values of credential settings.
 export function redactDiagnosticLog(text, settings) {
   const source = stripVTControlCharacters(text).replace(/\r\n?/gu, "\n").replace(/[^\P{Cc}\n]/gu, " ");
-  const values = settings.filter(([name, value]) => credentialSetting.test(name) && typeof value === "string")
+  const values = settings.filter(([name, value]) =>
+    credentialSetting.test(name) && !workingDirectorySettings.has(name) && typeof value === "string")
     .flatMap(([, value]) => [value, ...value.split(/\r?\n/u)])
     .map(value => stripVTControlCharacters(value).trim())
     .filter(value => value.length >= 8);
