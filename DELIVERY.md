@@ -27,7 +27,9 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 **Tier 2, main push.** The [fast guard](.github/workflows/main-fast.yml) builds and typechecks services, builds the portal, and checks its HTTP rendering and security headers. A newer push supersedes the previous fast guard. Main `ci-gate` requires successful image publication. [Main CodeQL](.github/workflows/codeql.yml) scans independently.
 
-**Tier 3, scheduled or manual main qualification.** Both [main CI schedules](.github/workflows/ci.yml), `43 */6 * * *` and `43 23 * * *`, run the full suite. Dispatch with `maintenance_only: false` to qualify a selected main commit. This tier runs PostgreSQL and portal integration, application and platform browser journeys, Storybook, Keycloak, Zammad compatibility, ClamAV, the full image matrix with Foundation upgrade and restore rehearsals, and CodeQL with an enforced code-scanning gate. Cache seeding and unit coverage run independently on the six-hour schedule or a `maintenance_only: true` dispatch. A maintenance-only dispatch has no `ci-gate`.
+**Tier 3, scheduled or manual main qualification.** Both [main CI schedules](.github/workflows/ci.yml), `43 */6 * * *` and `43 23 * * *`, run the full suite. Dispatch with `maintenance_only: false` to qualify a selected main commit. This tier runs PostgreSQL and portal integration, application and platform browser journeys, Storybook, Keycloak, Zammad compatibility, ClamAV, the full image matrix with Foundation upgrade and restore rehearsals, and CodeQL with an enforced code-scanning gate. Unit coverage runs independently on the six-hour schedule or a `maintenance_only: true` dispatch. A maintenance-only dispatch has no `ci-gate`.
+
+**Cache seeding, outside CI.** The [cache seed workflow](.github/workflows/cache-seed.yml) saves the main caches that PR and queue jobs restore. A cache saved on `main` can be restored by runs of any workflow, so seeding runs apart from CI. A failed or cut-off seed turns its own run red, but never fails the `ci.yml` run that image aliases, releases, Tier 3 qualification and DEV deploys read. The workflow seeds every cache on the `43 */6 * * *` schedule and on a manual dispatch. A main push seeds each cache whose key inputs it changes, such as the lockfile or ESLint configuration, so PR jobs restore a warm cache without waiting for the schedule. `seed-selection` lists those inputs. A test fails when a seeded cache key hashes a pattern `seed-selection` does not list, or reads an unlisted file through `readFileSync`, a module import, a `bash` script or `git ls-files` pathspecs. The one exception is the service build sources, because the fast guard saves that cache on every main push with the same Node version. Tool versions taken from the runner image, such as Python and Ruby in the source-hook key, are left to the schedule backstop.
 
 | Workflow | Job | Tier | Why |
 | --- | --- | --- | --- |
@@ -38,8 +40,6 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | CI | `dependency-review` | 1 | Reviews dependency changes against the PR base. |
 | CI | `dev-install-dryrun` | 1, 3 | Exercises the installer in a disposable container when selected on PRs and in every full Tier 3 run. |
 | CI | `checks` | 1, 3 | Checks formatting, lint, type safety and test collection, and runs affected or full unit shards. |
-| CI | `seed-caches` | 3 | Warms tool and build caches on the six-hour schedule and maintenance dispatches. |
-| CI | `seed-zammad-cache` | 3 | Warms pinned Zammad image layers on the maintenance cadence. |
 | CI | `integration` | 3 | Runs all PostgreSQL suites across four shards. |
 | CI | `portal-http` | 1 | Builds the portal twice, fails if the client output differs, and checks its HTTP rendering, `/app` JS bundle budget, and security headers when selected on PRs. |
 | CI | `portal-browser-build` | 3 | Builds the portal artifact used by browser jobs. |
@@ -61,6 +61,9 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | [Branch image](.github/workflows/branch-image.yml) | `queue` | 2 | Verifies admission for the exact main commit before publication, using the merged PR's Tier 1 gate for direct squash merges. |
 | Branch image | `publish` | 2 | Builds, inspects and signs the main image matrix. |
 | Branch image | `manifest` | 2 | Records the published image digests for promotion. |
+| [Cache seed](.github/workflows/cache-seed.yml) | `seed-selection` | 2, 3 | Selects the cache seeds a main push needs from its changed key inputs. The schedule and dispatches seed every cache. |
+| Cache seed | `seed-caches` | 2, 3 | Warms tool and build caches on main pushes that change their key inputs, the six-hour schedule and dispatches. |
+| Cache seed | `seed-zammad-cache` | 2, 3 | Warms pinned Zammad image layers on main pushes that change their key inputs, the six-hour schedule and dispatches. |
 | [ClamAV runtime](.github/workflows/clamav-runtime.yml) | `clamav-runtime` | 3 | Rehearses scanner startup and refresh against a disposable mirror. |
 | [CodeQL](.github/workflows/codeql.yml) | `analyze` | 2, 3 | Scans Actions, Java/Kotlin, JavaScript/TypeScript, Python and Ruby on main pushes and in scheduled and manual Tier 3 CI. |
 | [Control-plane restore](.github/workflows/control-plane-restore.yml) | `rehearse` | 3 | Restores a synthetic archive with the full control API schema. |
@@ -184,7 +187,7 @@ The sample preserves existing job-limit evidence. Workflow YAML defines the limi
 | CI/CD: Runner pickup under 5 s and job setup under 15 s | Both measures miss their targets in the [post-cutover sample](#speed-and-quality-gates). Track contention and repeated setup with the [CI speed work](https://github.com/WasalX/wasalx-platform/issues/511). | 2026-12-14 |
 | CI/CD: PR feedback and time to mergeable at p50 under 1 min and p95 at most 2 min | The post-cutover sample is above budget. See [Speed and quality gates](#speed-and-quality-gates) and [#511](https://github.com/WasalX/wasalx-platform/issues/511). | 2026-12-14 |
 | Environments: Artifact attestation and verification | Main publication signs the images and SLSA v0.2 bundles with Cosign. RC promotion verifies those bundles with GitHub CLI. Stable promotion uses Cosign. | 2026-12-14 |
-| CI/CD: `ci-gate` runs with `if: always()` and no skip condition | Maintenance-only dispatches seed caches and report unit coverage without a qualification gate. | 2026-12-14 |
+| CI/CD: `ci-gate` runs with `if: always()` and no skip condition | Maintenance-only dispatches report unit coverage without a qualification gate. | 2026-12-14 |
 | Security and privacy: Automatic production backups and quarterly restores | Production is out of service. The [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md) covers enablement and the first successful host rehearsal. | 2026-12-21 |
 | Design principles: FreeMarker formatter and linter | The Keycloak theme runs in hosted identity checks while compatible tooling for its directives and expressions remains unverified. | 2026-12-21 |
 | Design principles: Dockerfile formatter | Hadolint checks Dockerfiles. Formatting still needs compatibility proof for BuildKit flags and multiline commands. | 2026-12-21 |
