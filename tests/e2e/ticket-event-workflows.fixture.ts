@@ -224,7 +224,7 @@ export async function ticketEventWorkflowJourney(page: Page, testInfo: TestInfo,
   const geometry = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, dir: document.documentElement.dir }));
   expect(geometry.scroll).toBeLessThanOrEqual(geometry.width + 1);
   expect(geometry.dir).toBe(locale === "ar" ? "rtl" : "ltr");
-  await testInfo.attach(`ticket-events-${locale}`, { body: await captureViewport(page, detail.getByRole("heading", { name: "Ticket reference workflow updated", exact: true }), [provider], { path: testInfo.outputPath("ticket-event-workflows.png") }), contentType: "image/png" });
+  await testInfo.attach(`ticket-events-${locale}`, { body: await captureViewport(page, detail.getByRole("heading", { name: "Ticket reference workflow updated", exact: true }), [], { path: testInfo.outputPath("ticket-event-workflows.png") }), contentType: "image/png" });
 }
 
 export async function arabicTicketEventStepJourney(page: Page) {

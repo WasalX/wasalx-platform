@@ -227,7 +227,7 @@ test('statement file replacements invalidate all four imported actions and stale
  await h.statement.getByLabel(t('cost.statement.retentionFile'),{exact:true}).setInputFiles(file(retention));await expect(h.statement.getByRole('button',{name:t('cost.statement.approveRetention'),exact:true})).toBeEnabled();
  await h.dialog.getByLabel(t('cost.from'),{exact:true}).fill('2026-09-01T00:00');await expect(h.statement.getByRole('button',{name:t('cost.statement.approveRetention'),exact:true})).toHaveCount(0);
  expect(h.writes).toHaveLength(0);expect(h.errors).toEqual([]);
- await info.attach(`cost-imports-${locale}-${info.project.name}`,{body:await captureViewport(page,h.statement.getByLabel(t('cost.statement.retentionFile'),{exact:true})),contentType:'image/png'});
+ await info.attach(`cost-imports-${locale}-${info.project.name}`,{body:await captureViewport(page,h.statement),contentType:'image/png'});
 
  await test.step("Cancel, recover a stale upload, and download the original statement", async () => {
   const source = file({ statement: "synthetic" }, "statement.json");

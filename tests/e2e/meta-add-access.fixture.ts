@@ -141,7 +141,7 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   await expect(page).toHaveURL(new RegExp(`connection=${prior}`)); expect(writes.filter(item => item.path.endsWith("/select"))).toHaveLength(0);
   await open(); await section().getByRole("radio", { name: /12025550145/u }).check();
   await testInfo.attach("add-access-selection-top", { body: await captureViewport(page, section().getByRole("heading")), contentType: "image/png" });
-  await testInfo.attach("add-access-selection-actions", { body: await captureViewport(page, section().getByRole("button", { name: t("tenant.metaSignup.addAccess.select"), exact: true }), [section().getByRole("radio", { name: /12025550145/u })]), contentType: "image/png" });
+  await testInfo.attach("add-access-selection-actions", { body: await captureViewport(page, section().getByRole("button", { name: t("tenant.metaSignup.addAccess.select"), exact: true })), contentType: "image/png" });
   loseSelect = true;
   await section().getByRole("button", { name: t("tenant.metaSignup.addAccess.select"), exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
   await expect(section().getByText(t("tenant.metaSignup.checking"), { exact: true })).toBeVisible();

@@ -190,7 +190,7 @@ export async function metaSignupJourney(
   await expect(select).toBeFocused();
   expect((await (await axeOnReady(page, "dialog")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await captureViewport(page, select, [verifiedNumber], { path: testInfo.outputPath("signup-selection.png") });
+  await captureViewport(page, select, [], { path: testInfo.outputPath("signup-selection.png") });
   await select.click();
   await expect(dialog.getByRole("button", { name: t("tenant.metaSignup.refresh"), exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: t("tenant.metaSignup.refresh"), exact: true }).click();

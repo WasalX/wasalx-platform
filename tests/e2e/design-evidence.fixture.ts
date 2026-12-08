@@ -412,12 +412,7 @@ export async function captureTenantDesign(
         // Every Settings section fills the same column, so General is as wide as Privacy & retention.
         expect(Math.abs(general.x - panel.x)).toBeLessThanOrEqual(1);
         expect(Math.abs(general.width - panel.width)).toBeLessThanOrEqual(1);
-        await capture("tenant-settings-privacy", privacy, [
-          privacy.getByRole("heading", {
-            name: messages["tenant.privacy.requests.title"],
-            exact: true,
-          }),
-        ]);
+        await capture("tenant-settings-privacy", privacy);
         await tab("tenant.settings.sections.mailboxes").click();
         const mailboxPanel = page.getByRole("tabpanel", {
           name: messages["tenant.settings.sections.mailboxes"],

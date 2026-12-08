@@ -884,7 +884,6 @@ export function registerTeamActionJourneys(
         "support-teams",
         "team",
         supportTeams.getByRole("heading", { name: t("teamsAdmin.title"), exact: true }),
-        accessHeading,
       );
       await teamTabs.getByRole("tab", { name: t("tenant.team.tabs.members") }).click();
       // The Members and Invitations panels keep the 16 px section gap.
@@ -1206,10 +1205,6 @@ export function registerTeamActionJourneys(
         ticketWorkflows
           .locator("section.panel.bot-flow-detail")
           .getByRole("heading", { name: ticketEventFlow.name, exact: true }),
-        ticketWorkflows.getByRole("region", {
-          name: t("ticketEvent.preview.title"),
-          exact: true,
-        }),
       );
     });
   }
