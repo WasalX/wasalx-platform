@@ -2923,11 +2923,12 @@ test("a thrown readiness probe fails without being retried", { timeout: 2_000 },
 
 test("a reviewer GO re-runs ci-gate from the default branch with job-scoped write access", async () => {
   const workflow = parse(await read(".github/workflows/verdict-rerun.yml"));
-  assert.deepEqual(workflow.on, { issue_comment: { types: ["created"] } });
+  assert.deepEqual(workflow.on, { issue_comment: { types: ["created", "edited", "deleted"] } });
   assert.deepEqual(workflow.permissions, { contents: "read" });
   assert.deepEqual(Object.keys(workflow.jobs), ["rerun-ci-gate"]);
   const job = workflow.jobs["rerun-ci-gate"];
-  assert.equal(job.if, "github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')");
+  assert.equal(job.if, "github.event.issue.pull_request && (contains(github.event.comment.body, 'VERDICT:') || " +
+    "contains(github.event.changes.body.from, 'VERDICT:'))");
   assert.deepEqual(job.permissions, { actions: "write", contents: "read", "pull-requests": "read" });
   const [checkout, rerun, ...rest] = job.steps;
   assert.deepEqual(rest, []);
@@ -3151,6 +3152,50 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["newer GO without Findings: none fails over an older valid GO", { comments: [[go], [bareGo]], expected: findings }],
     ["NO_GO listing findings is still a NO_GO", { comments: [[verdict(noGo.body + "\nFindings: 1. rename the helper")]], expected: /NO_GO/u }],
     ["NO_GO with Findings: none is still a NO_GO", { comments: [[verdict(noGo.body + "\nFindings: none")]], expected: /NO_GO/u }],
+    ...[
+      ["a fenced code block", "```\nFindings: none\n```"],
+      ["a tilde-fenced code block", "~~~md\nFindings: none\n~~~"],
+      ["an unclosed fenced code block", "```\nFindings: none"],
+      ["an indented code block", "\n    Findings: none"],
+      ["a tab-indented code block", "\n\tFindings: none"],
+      ["an HTML comment", "<!-- Findings: none -->"],
+      ["a multi-line HTML comment", "<!--\nFindings: none\n-->"],
+      ["a blockquote", "> Findings: none"],
+    ].map(([where, field]) => [
+      "GO whose only Findings: none sits in " + where, { comments: [[verdict(bareGo.body + "\n" + field)]], expected: findings },
+    ]),
+    ...[
+      ["a fenced excerpt", "```\nVERDICT: NO_GO " + reviewed + "\nFindings: 1. rename the helper\n```"],
+      ["a blockquote", "> Findings: 2 nits"],
+      ["an HTML comment", "<!-- Findings: 2 nits -->"],
+    ].map(([where, excerpt]) => [
+      "GO with Findings: none quoting older findings in " + where, { comments: [[verdict(go.body + "\n\n" + excerpt)]] },
+    ]),
+    ...[
+      "- Findings: 1. rename the helper",
+      "* **Findings:** 1. rename the helper",
+      "**Findings**: 1. rename the helper",
+      "### Findings : 2 nits",
+      "__Findings__: none",
+      "findings: 1 nit",
+      "FINDINGS : none",
+      "+ findings: none",
+    ].map(field => [
+      "GO with Findings: none and a second field " + JSON.stringify(field), { comments: [[verdict(go.body + "\n" + field)]], expected: findings },
+    ]),
+    ["GO whose only findings field is a Markdown bullet", { comments: [[verdict(bareGo.body + "\n- Findings: none")]], expected: findings }],
+    ["GO whose Findings: none carries more text", { comments: [[verdict(bareGo.body + "\nFindings: none, two nits")]], expected: findings }],
+    ["GO with CRLF line endings", { comments: [[verdict(go.body.replaceAll("\n", "\r\n"))]] }],
+    ["GO after blank lines and an HTML comment", { comments: [[verdict("\n<!-- review 2 -->\n\n" + go.body)]] }],
+    ["GO on the second non-empty line", { comments: [[verdict("Review notes\n" + go.body)]], expected: malformed }],
+    ["GO followed by a quoted verdict", { comments: [[verdict(go.body + "\n> VERDICT: NO_GO " + reviewed)]] }],
+    ["newer verdict on line 2 fails over an older valid GO", { comments: [[go], [verdict("Re-review\n" + go.body)]], expected: malformed }],
+    ["newer GO with a fenced Findings: none fails over an older valid GO", {
+      comments: [[go], [verdict(bareGo.body + "\n```\nFindings: none\n```")]], expected: findings,
+    }],
+    ["newer comment with only a fenced verdict leaves the older GO deciding", {
+      comments: [[go], [verdict("Earlier verdict:\n```\n" + noGo.body + "\n```")]],
+    }],
     ["a change after a GO", { comments: [[priorGo]], earlier: [file(otherBlob)], expected: stale }],
     ["a file mode change after a GO", { comments: [[priorGo]], earlier: [file(blob, "100755")], expected: stale }],
     ["a deletion after a GO", { comments: [[priorGo]], current: [], earlier: [file(blob)], expected: stale }],
