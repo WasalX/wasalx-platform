@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { sourceText } from "./helpers/css-source.mjs";
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 import { can, tenantRoles } from "../lib/tenant-permissions.ts";
 
 const root = new URL("../", import.meta.url);
-const read = (path) => readFile(new URL(path, root), "utf8");
+const read = async (path) =>
+  sourceText(path, await readFile(new URL(path, root), "utf8"));
 
 function parseNavAndSections(source) {
   const navBlock = source.match(/const NAV = \[([\s\S]*?)\] as const;/u)?.[1];
@@ -174,20 +176,20 @@ test("sidebar group CSS uses design tokens, logical properties, zero Arabic lett
 
   assert.match(
     globals,
-    /\[lang="ar"\] \.sidebar-group-heading\s*\{\s*letter-spacing:\s*0;\s*\}/u,
+    /\[lang="ar"\] \.sidebar-group-heading\{letter-spacing:0\}/u,
     "Arabic sidebar headings enforce zero letter-spacing",
   );
   assert.match(
     globals,
-    /\.sidebar-group\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;\s*gap:\s*var\(--wx-space-1\);\s*\}/u,
+    /\.sidebar-group\{display:flex;flex-direction:column;gap:var\(--wx-space-1\)\}/u,
   );
   assert.match(
     globals,
-    /\.sidebar-group \+ \.sidebar-group\s*\{\s*margin-block-start:\s*var\(--wx-space-2\);\s*\}/u,
+    /\.sidebar-group\+\.sidebar-group\{margin-block-start:var\(--wx-space-2\)\}/u,
   );
   assert.match(
     globals,
-    /\.sidebar-group-items\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;\s*gap:\s*1px;\s*\}/u,
+    /\.sidebar-group-items\{display:flex;flex-direction:column;gap:1px\}/u,
   );
   assert.match(
     globals,
@@ -201,7 +203,7 @@ test("sidebar group CSS uses design tokens, logical properties, zero Arabic lett
   );
   assert.match(
     globals,
-    /@media \(min-width:761px\) and \(max-width:1000px\)\{[^\n]*\.sidebar-group-heading[^\n]*display:none[^\n]*\.sidebar-group\+\.sidebar-group\{margin-block-start:var\(--wx-space-1\);padding-block-start:var\(--wx-space-1\);border-block-start:1px solid var\(--border\)\}/u,
+    /@media\(min-width:761px\) and \(max-width:1000px\)\{[^\n]*\.sidebar-group-heading[^\n]*display:none[^\n]*\.sidebar-group\+\.sidebar-group\{margin-block-start:var\(--wx-space-1\);padding-block-start:var\(--wx-space-1\);border-block-start:1px solid var\(--border\)\}/u,
     "collapsed tablet rail hides group headings visually behind 1 px dividers",
   );
   assert.match(
@@ -211,7 +213,7 @@ test("sidebar group CSS uses design tokens, logical properties, zero Arabic lett
   );
   assert.match(
     globals,
-    /@media \(forced-colors: active\)[\s\S]*\.sidebar nav :is\(button, a\):is\(\.active, \[aria-current="page"\]\)/u,
+    /@media\(forced-colors:active\)[\s\S]*\.sidebar nav :is\(button,a\):is\(\.active,\[aria-current="page"\]\)/u,
     "forced-colors active nav styles remain intact",
   );
 });
@@ -300,15 +302,15 @@ test("Connect number contextual CSS removes mobile bare-plus rules and keeps log
   );
   assert.match(
     globals,
-    /\.connections-panel > \.panel-heading \{ flex-wrap: wrap; \}/u,
+    /\.connections-panel>\.panel-heading\{flex-wrap:wrap\}/u,
   );
   assert.match(
     globals,
-    /\.connections-panel > \.panel-heading > \.button \{ flex: none; max-inline-size: 100%; margin-inline-start: auto; \}/u,
+    /\.connections-panel>\.panel-heading>\.button\{flex:none;max-inline-size:100%;margin-inline-start:auto\}/u,
   );
   assert.match(
     globals,
-    /\.overview-setup-panel > \.panel-heading \{ border-block-end: 0; \}/u,
+    /\.overview-setup-panel>\.panel-heading\{border-block-end:0\}/u,
   );
   assert.match(
     globals,
