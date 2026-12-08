@@ -246,7 +246,7 @@ for (const locale of ['en', 'ar']) {
           }
           const violations = (await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations;
           expect(violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
-          await page.screenshot({ path: info.outputPath(`${state}-${theme}-${width}.png`), fullPage: true });
+          await /* capture: sign-in-state */ page.screenshot({ path: info.outputPath(`${state}-${theme}-${width}.png`), fullPage: true });
           if (state === 'signin') {
             for (const [name, menu] of [['appearance', appearanceMenu], ['language', languageMenu]] as const) {
               await menu.locator('summary').click();
@@ -263,7 +263,7 @@ for (const locale of ['en', 'ar']) {
                 expect(await button.evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
               }
               expect((await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map(v => v.id)).toEqual([]);
-              await page.screenshot({ path: info.outputPath(`${name}-${theme}-${width}.png`), fullPage: true });
+              await /* capture: sign-in-menu */ page.screenshot({ path: info.outputPath(`${name}-${theme}-${width}.png`), fullPage: true });
               await menu.locator('summary').press('Escape');
             }
           }

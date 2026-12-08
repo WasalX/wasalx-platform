@@ -42,7 +42,25 @@ const metaCostCapture = {
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
 };
 
+const stateCapture = (title, file) => ({
+  viewports: standardViewports,
+  themes: ["default"],
+  title: () => title,
+  file,
+  matchCase: true,
+});
+const executionFile = "meta-account-transition-execution.spec.ts";
+const recoverExecution = "Account change uses four deliberate actions and recovers the exact saved operation without replay";
+
 const applicationCaptures = {
+  "workspace-adoption": stateCapture("workspace membership linking preserves explicit review and access boundaries"),
+  "execution-ready": stateCapture(recoverExecution, executionFile),
+  "execution-paused": stateCapture(recoverExecution, executionFile),
+  "execution-reserved-cancel": stateCapture(
+    "Reserved account change cancellation follows current execution authority without provider work",
+    executionFile,
+  ),
+  "coexistence-stopped": stateCapture("Meta Business app consent and inert imports preserve unknown and stopped states"),
   "workspace-access-ready": {
     ...standardCapture,
     title: () => "workspace membership linking preserves explicit review and access boundaries",
@@ -153,21 +171,16 @@ export function journeyCapturePaths(locale, shard, cases = []) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
   const captureSet = platform ? platformCaptures : applicationCaptures;
-  return Object.entries(captureSet).flatMap(([capture, { themes, viewports }]) =>
-    Object.entries(viewports).flatMap(([owner, viewport]) =>
-      (ownerViewport === undefined || ownerViewport === owner) &&
-      (!ownerShard ||
-        cases.some(
-          ({ project, file }) =>
+  const localeSpec = locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
+  return Object.entries(captureSet).flatMap(([capture, entry]) =>
+    Object.entries(entry.viewports).flatMap(([owner, viewport]) =>
+      entry.themes
+        .filter(theme => (ownerViewport === undefined || ownerViewport === owner) &&
+          (!ownerShard || cases.some(({ project, file, title }) =>
             project === owner &&
-            (capture === "invitation-incomplete"
-              ? file === "public-site.spec.ts"
-              : file === "application.spec.ts" || file === "arabic.spec.ts"),
-        ))
-        ? themes.map((theme) =>
-            journeyCapturePath(capture, viewport, theme, locale),
-          )
-        : [],
+            file === (entry.matchCase || capture === "invitation-incomplete" ? entry.file ?? localeSpec : localeSpec) &&
+            (!entry.matchCase || title === entry.title(theme)))))
+        .map(theme => journeyCapturePath(capture, viewport, theme, locale)),
     ),
   );
 }

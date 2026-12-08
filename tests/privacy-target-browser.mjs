@@ -1,4 +1,5 @@
 // Synthetic browser proof only; native lookup policy and privacy execution require their own application-stack evidence.
+import { captureViewport } from "./helpers/viewport-capture.mjs";
 import { axeOnReady } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -88,7 +89,7 @@ try {
       assert.deepEqual(axe.violations.map(row => ({ id: row.id, nodes: row.nodes.map(node => node.target) })), []);
       assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
       if (locale === "ar") assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[dir="rtl"] *:not(code)')].filter(node => !["normal", "0px"].includes(getComputedStyle(node).letterSpacing)).map(node => node.className)), []);
-      await page.screenshot({ path: `${output}/privacy-${kind}-${locale}.png`, fullPage: true });
+      await captureViewport(page, readback, [], { path: `${output}/privacy-${kind}-${locale}.png` });
       stale = false; malformed = true; await submit.click();
       await expect(dialog.getByRole("alert")).toContainText(t("tenant.privacy.recovery.unknown"));
       await expect(submit).toBeDisabled();

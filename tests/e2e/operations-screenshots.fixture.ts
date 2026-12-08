@@ -76,7 +76,9 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           exact: true,
         }),
       detailReady: (page: Page) =>
-        page.getByLabel(messages["bot.canvas.minimap"], { exact: true }),
+        page.getByRole("region", { name: messages["bot.canvas.region"], exact: true }),
+      detailElements: (graph: Locator) => [graph.locator(".workflow-graph-node").first(),
+        graph.getByLabel(messages["bot.canvas.minimap"], { exact: true })],
       editorHeading: (page: Page) =>
         page.getByRole("heading", {
           name: messages["bot.editor.title"],
@@ -278,7 +280,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
             });
             expect(wrapped).toEqual([]);
           }
-          const fullPage = state !== "detail";
+          const fullPage = state === "list";
           if (fullPage) {
             await page.evaluate(() =>
               window.scrollTo({ top: 0, behavior: "instant" }),
@@ -299,8 +301,8 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
             scale: "css",
           } as const;
           return fullPage
-            ? page.screenshot({ ...options, fullPage: true })
-            : captureViewport(page, ready, [], options);
+            ? /* capture: operations-list */ page.screenshot({ ...options, fullPage: true })
+            : captureViewport(page, ready, screen.detailElements?.(ready) ?? [], options);
         };
         await capture("list", screen.listReady(page));
         if (screen.area === "client-routing") {
@@ -366,7 +368,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
             page.getByText(messages["bot.notice.recovered"], { exact: true }),
           ).toHaveCount(0);
         }
-        const detailCapture = await capture(screen.state, screen.detailReady(page));
+        await capture(screen.state, screen.detailReady(page));
         if (screen.area === "client-routing") {
           const clients = page.getByRole("group", { name: messages["routing.editor.clients"], exact: true });
           // A label wrapping a select also holds the option text, so name the select by its role.
@@ -376,14 +378,14 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           await expect(source).toBeVisible();
           await expect(editorSelect("routing.editor.supportOwner")).toBeVisible();
           await expect(editorSelect("routing.editor.type")).toBeVisible();
-          const actual = await routingFieldInk(page, detailCapture);
+          const actual = await routingFieldInk(page, await /* capture: routing-editor-pixels */ page.screenshot({ fullPage: true, scale: "css", animations: "disabled", caret: "hide" }));
           expect(actual.length).toBeGreaterThan(0);
           // DESIGN.md: 34 to 38 px fields on a fine pointer; a 44 px touch minimum on a coarse pointer.
           const coarse = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
           // Give the same fields ample room, keeping the font, value, width and theme.
           const roomy = await page.addStyleTag({ content: `${routingSingleLineFields.replaceAll(":visible", "")} { block-size: 5em; }` });
           try {
-            const reference = await routingFieldInk(page, await page.screenshot({ fullPage: true, scale: "css" }));
+            const reference = await routingFieldInk(page, await /* capture: routing-pixel-reference */ page.screenshot({ fullPage: true, scale: "css" }));
             expect(actual.map(field => field.value)).toEqual(reference.map(field => field.value));
             for (const [index, field] of actual.entries()) {
               if (coarse) expect(field.height, field.value).toBeGreaterThanOrEqual(44);

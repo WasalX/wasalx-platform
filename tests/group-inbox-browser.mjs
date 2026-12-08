@@ -1,4 +1,5 @@
 // Component UI proof with synthetic requests/devices only. No provider or backend acceptance.
+import { captureViewport } from "./helpers/viewport-capture.mjs";
 import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -242,7 +243,7 @@ try {
     expect(max).toBeGreaterThan(1);
     await page.keyboard.press(top > 1 ? "ArrowUp" : "ArrowDown");
     await expect.poll(() => history.evaluate(element => element.scrollTop)).not.toBe(top);
-    await page.screenshot({ path: `${output}/group-history-keyboard-${locale}.png` });
+    await captureViewport(page, history, [], { path: `${output}/group-history-keyboard-${locale}.png` });
     await page.locator("#wx-group-message").fill("Draft B");
     const lateLoad = state.hold("GROUP_SHOW", (input) => input.group_id === A);
     const showsBefore = state.count("GROUP_SHOW");
@@ -643,7 +644,7 @@ try {
           ? Math.abs(item.width - rowWidth) <= 1 && Math.abs(item.left - items[0].left) <= 1
           : Math.abs(item.middle - items[0].middle) <= 1 && (!index || (rtl ? item.right <= items[index - 1].left : item.left >= items[index - 1].right)),
         `${locale}:${theme}:${name}: message action ${index} breaks the card actions layout: ${JSON.stringify({ rowWidth, items })}`));
-        await page.screenshot({ path: `${output}/group-${locale}-${theme}-${name}.png`, fullPage: true });
+        await captureViewport(page, group().locator(".wx-group-messages").first(), [], { path: `${output}/group-${locale}-${theme}-${name}.png` });
         const accessibility = await (await axeOnReady(page, ".wx-group")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
         assert.deepEqual(accessibility.violations.map(item => ({ id: item.id, impact: item.impact })), [], `${locale}:${theme}:${name}: axe`);
       }

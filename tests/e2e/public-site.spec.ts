@@ -1036,7 +1036,7 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
   await expect(page).toHaveURL(/\/invitations\/accept$/u);
   await expect(page.locator("main h1")).toHaveText(arabic ? "رابط الدعوة غير مكتمل" : "This invitation link is incomplete");
   const invitation = page.locator(".public-access-shell");
-  const capture = (theme: "light" | "dark-preview") => page.screenshot({
+  const capture = (theme: "light" | "dark-preview") => /* capture: incomplete-invitation */ page.screenshot({
     path: journeyCapturePath("invitation-incomplete", testInfo.project.name, theme, locale),
     fullPage: true,
     animations: "disabled",

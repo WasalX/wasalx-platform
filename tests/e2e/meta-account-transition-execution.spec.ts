@@ -1,8 +1,9 @@
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {installMetaRoutingReadFixture} from "./meta-routing.fixture";
 import {createHash} from 'node:crypto';
-import {expect,test,type Page,type Route} from '@playwright/test';
+import {expect,test,type Locator,type Page,type Route,type TestInfo} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
+import {journeyCapturePath} from './journey-captures.mjs';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import type {MetaTransitionExecutionAction,MetaTransitionExecutionView,MetaTransitionPreviewPage,MetaTransitionPreviewView} from '../../packages/core/src/meta-account-transition-contract';
@@ -18,6 +19,11 @@ const role=()=>process.env.WASALX_E2E_ROLE??'tenant_owner';
 const copy=(key:string)=>((locale()==='ar'?arabicTenantMessages:englishTenantMessages) as Record<string,string>)[`tenant.connection.accountPreview.${key}`]!;
 const section=(page:Page)=>page.locator('section[aria-labelledby^="account-preview-"]');
 const button=(page:Page,action:string)=>section(page).getByRole('button',{name:copy(`execution.action.${action}`),exact:true});
+async function captureExecution(page: Page, info: TestInfo, name: string, subject: Locator) {
+  const path = journeyCapturePath(name, info.project.name, "default", locale());
+  const body = await captureViewport(page, subject, [], { path });
+  await info.attach(name, { body, contentType: "image/png" });
+}
 function execution():MetaTransitionExecutionView{return {revision:1,state:'UNPREPARED',previewSha256:digest,requestedMode:'CUSTOMER',sourceCurrency:'USD',targetCurrency:'SAR',impactConnectionCount:1,terms:null,renewals:[],completionApprovalRequired:false,
   actions:{initiate:true,complete:false,observe:false,reconcile:false,cancel:true},reasons:[],providerStatus:null,history:[],observedAt:null,pendingAction:null};}
 
@@ -141,7 +147,7 @@ test('Account change uses four deliberate actions and recovers the exact saved o
     await route.fulfill({status:202,json:{id:planId,operationId:nextOperation,duplicate:false}});
   });
   await button(page,'observe').click();await expect(button(page,'complete')).toBeEnabled();expect(f.writes.map(w=>w.action)).toEqual(['initiate','observe']);
-  await testInfo.attach('execution-ready',{body:await captureViewport(page,button(page,'complete')),contentType:'image/png'});
+  await captureExecution(page, testInfo, 'execution-ready', button(page,'complete'));
   page.once('dialog',dialog=>dialog.accept());await button(page,'complete').click();await expect(button(page,'reconcile')).toBeEnabled();
   await button(page,'reconcile').click();await expect(section(page).getByText(copy('execution.state.RECONCILED_PAUSED'),{exact:true})).toBeVisible();
   await page.reload();await expect(section(page).getByText(copy('execution.state.RECONCILED_PAUSED'),{exact:true})).toBeVisible();
@@ -150,7 +156,7 @@ test('Account change uses four deliberate actions and recovers the exact saved o
   for(const action of ['initiate','complete','observe','reconcile'])await expect(button(page,action)).toBeDisabled();
   await expect(section(page).getByRole('button',{name:copy('cancel'),exact:true})).toBeDisabled();
   expect((await (await axeOnReady(page, 'section[aria-labelledby^="account-preview-"]')).analyze()).violations).toEqual([]);
-  await testInfo.attach('execution-paused',{body:await captureViewport(page,section(page).getByText(copy('execution.state.RECONCILED_PAUSED'),{exact:true})),contentType:'image/png'});
+  await captureExecution(page, testInfo, 'execution-paused', section(page).getByText(copy('execution.state.RECONCILED_PAUSED'),{exact:true}));
   expect((await readyBoundingBox(section(page)))!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   expect(f.pageErrors).toEqual([]);expect(f.consoleErrors).toEqual([]);expect(f.expectedErrors).toEqual([]);
 });
@@ -365,7 +371,7 @@ test('Reserved account change cancellation follows current execution authority w
   expect(f.previewWrites).toHaveLength(1);expect(f.previewWrites[0]).toMatchObject({action:'cancel',body:{expectedRevision:6}});
   await page.reload();await expect(section(page).getByText(copy('state.CANCELLED'),{exact:true})).toBeVisible();
   await expect(cancel).toBeDisabled();expect(f.previewWrites).toHaveLength(1);expect(f.writes).toHaveLength(0);expect(f.resolutions).toHaveLength(0);
-  await testInfo.attach('execution-reserved-cancel',{body:await captureViewport(page,section(page).getByText(copy('state.CANCELLED'),{exact:true})),contentType:'image/png'});
+  await captureExecution(page, testInfo, 'execution-reserved-cancel', section(page).getByText(copy('state.CANCELLED'),{exact:true}));
   expect(f.pageErrors).toEqual([]);expect(f.consoleErrors).toEqual([]);expect(f.expectedErrors).toEqual([]);
 });
 
