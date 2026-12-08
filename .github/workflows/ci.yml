@@ -329,7 +329,7 @@ jobs:
     timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || 5 }}
+      max-parallel: ${{ github.event_name == 'pull_request' && 4 || 2 }}
       matrix:
         include:
           - {name: Lint, mode: lint}
@@ -532,7 +532,7 @@ jobs:
       packages: read
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 4 }}
+      max-parallel: 1
       matrix:
         shard: [1, 2, 3, 4]
     services:
@@ -649,7 +649,7 @@ jobs:
     timeout-minutes: 6
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 2 }}
+      max-parallel: 1
       matrix:
         suite: [tenant, platform]
     steps:
@@ -723,7 +723,7 @@ jobs:
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 12 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 2 || 7 }}
       matrix:
         suite:
           # Playwright assigns whole test groups using these relative shard sizes.
@@ -813,7 +813,7 @@ jobs:
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 2 }}
+      max-parallel: 1
       matrix:
         locale: [en, ar]
     steps:
@@ -960,7 +960,7 @@ jobs:
     timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 8 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 2 || 4 }}
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     permissions: {contents: read, packages: read}
     steps:

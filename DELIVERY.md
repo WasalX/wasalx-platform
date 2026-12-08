@@ -39,17 +39,17 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | CI | `privacy` | 1 | Enforces the privacy result before admission. |
 | CI | `dependency-review` | 1 | Reviews dependency changes against the PR base. |
 | CI | `dev-install-dryrun` | 1, 3 | Exercises the installer in a disposable container when selected on PRs and in every full Tier 3 run. |
-| CI | `checks` | 1, 3 | Checks formatting, lint, type safety and test collection, and runs affected or full unit shards. |
-| CI | `integration` | 3 | Runs all PostgreSQL suites across four shards. |
+| CI | `checks` | 1, 3 | Checks formatting, lint, type safety and test collection, and runs affected or full unit shards. Runs four legs at once on PRs and two otherwise. |
+| CI | `integration` | 3 | Runs all PostgreSQL suites across four shards, one at a time. |
 | CI | `portal-http` | 1 | Builds the portal twice, fails if the client output differs, and checks its HTTP rendering, `/app` JS bundle budget, and security headers when selected on PRs. |
 | CI | `portal-browser-build` | 3 | Builds the portal artifact used by browser jobs. |
-| CI | `portal-integration` | 3 | Exercises the built portal, signed sessions and platform flows. |
-| CI | `application-e2e` | 3 | Covers operator journeys across Chromium roles and locales. |
-| CI | `platform-operator-e2e` | 3 | Covers platform operator journeys in both locales. |
+| CI | `portal-integration` | 3 | Exercises the built portal, signed sessions and platform flows, one suite at a time. |
+| CI | `application-e2e` | 3 | Covers operator journeys across Chromium roles and locales, with seven of the 14 legs at once (two on the schedule). |
+| CI | `platform-operator-e2e` | 3 | Covers platform operator journeys in both locales, one at a time. |
 | CI | `keycloak-identity` | 3 | Exercises Keycloak sign-in, recovery and MFA in a browser. |
 | CI | `integration-coverage` | 3 | Verifies all PostgreSQL scenarios ran across the shards. |
 | CI | `infra-validate` | 1, 3 | Validates Compose, Helm and OpenTofu when selected on PRs and in every full Tier 3 run. |
-| CI | `images` | 3 | Builds the full image matrix and rehearses Foundation upgrades in scheduled and manual Tier 3 runs. |
+| CI | `images` | 3 | Builds the full image matrix, four images at once (two on the schedule), and rehearses Foundation upgrades in scheduled and manual Tier 3 runs. |
 | CI | `installer-portal` | 3 | Exercises the portal build from the installer archive. |
 | CI | `publish` | 2 | Publishes candidate image digests for main. |
 | CI | `zammad-compatibility` | 3 | Qualifies the pinned Zammad image and add-on together. |
@@ -65,7 +65,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | Cache seed | `seed-caches` | 2, 3 | Warms tool and build caches on main pushes that change their key inputs, the six-hour schedule and dispatches. |
 | Cache seed | `seed-zammad-cache` | 2, 3 | Warms pinned Zammad image layers on main pushes that change their key inputs, the six-hour schedule and dispatches. |
 | [ClamAV runtime](.github/workflows/clamav-runtime.yml) | `clamav-runtime` | 3 | Rehearses scanner startup and refresh against a disposable mirror. |
-| [CodeQL](.github/workflows/codeql.yml) | `analyze` | 2, 3 | Scans Actions, Java/Kotlin, JavaScript/TypeScript, Python and Ruby on main pushes and in scheduled and manual Tier 3 CI. |
+| [CodeQL](.github/workflows/codeql.yml) | `analyze` | 2, 3 | Scans Actions, Java/Kotlin, JavaScript/TypeScript, Python and Ruby on main pushes and in scheduled and manual Tier 3 CI. Runs five languages at once on main pushes, two in manual Tier 3 runs and one on the schedule. |
 | [Control-plane restore](.github/workflows/control-plane-restore.yml) | `rehearse` | 3 | Restores a synthetic archive with the full control API schema. |
 | [Deploy](.github/workflows/deploy.yml) | `record` | 3 | Records the promotion gate and deploy evidence. |
 | Deploy | `record-dev-receipt` | 3 | Binds the DEV receipt to its deployed revision and image digests. |
@@ -102,6 +102,8 @@ CI preserves applied service migrations and checks that new SQL migration number
 ## Hosted runner queue
 
 WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs for the same PR. PR jobs share repository concurrency slots, with four `checks` legs allowed per PR. Scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
+
+**Runner pool.** WasalX has 28 jobs at once, its share of the hosted runners shared across projects (engineering standard r54). No single workflow run may start more than 28 jobs at once. The [pool test](tests/hosted-ci.test.mjs) works out each run's worst case from the workflow YAML. It evaluates each job's condition for each trigger, counts each matrix at its `max-parallel`, follows reusable workflows, and treats jobs linked by `needs` as never running together. It fails any run above `workflowJobPool`, the single source of the number until `.github/ci-settings.json` takes it over. The worst cases are now 28 for a full manual Tier 3 run, 26 for a merge group, 20 for the schedule, 10 for a PR and 9 for a main push; every other workflow stays at 5 or fewer. Overlapping runs can still pass the pool (see [Deviations](#deviations)).
 
 ## Test policy
 
@@ -196,3 +198,6 @@ The sample preserves existing job-limit evidence. Workflow YAML defines the limi
 | CI/CD: Sparse selection checkout and prebuilt toolchain images | The selector checks out the repository to compare revisions and guard migrations. Hosted CI installs the pinned toolchain and uses caches. | 2026-12-21 |
 | CI/CD: Agent context budget | Hosted tests limit `AGENTS.md` size. Total always-loaded bytes and growth against `main` are pending. | 2026-12-21 |
 | Security and privacy: Per-RC rollback rehearsal on DEV | Installer recovery and disposable RC-tagged installer checks exist. Each RC still needs a DEV rollback, health check, and deployment record. [#235](https://github.com/WasalX/wasalx-platform/issues/235) | 2026-12-14 |
+| CI/CD: Pool of 28 concurrent jobs (r54) | Overlapping runs reached a burst of 139 concurrent jobs, 137 of them from `ci.yml`, at 2026-12-08T12:23:33Z ([#1443 baseline](https://github.com/WasalX/wasalx-platform/issues/1443#issuecomment-7520208562)). Each run now stays within the [runner pool](#hosted-runner-queue), but runs still overlap because there is no per-test-file result reuse yet. The reviewed `ci-budget-increase` PR that added this row allows the overrun until it expires. The approved pool stays 28. Closes when `actions-platform` result reuse is adopted (r54 step 9). | 2027-01-07 |
+
+Open-PR lanes: `delivery`, `qa`, `design`, `master` (one per standing lead); at most 3 open PRs per lane (r54).
