@@ -150,7 +150,7 @@ test('Account change uses four deliberate actions and recovers the exact saved o
   for(const action of ['initiate','complete','observe','reconcile'])await expect(button(page,action)).toBeDisabled();
   await expect(section(page).getByRole('button',{name:copy('cancel'),exact:true})).toBeDisabled();
   expect((await (await axeOnReady(page, 'section[aria-labelledby^="account-preview-"]')).analyze()).violations).toEqual([]);
-  await testInfo.attach('execution-paused',{body:await captureViewport(page,button(page,'reconcile'),[section(page).getByText(copy('execution.state.RECONCILED_PAUSED'),{exact:true})]),contentType:'image/png'});
+  await testInfo.attach('execution-paused',{body:await captureViewport(page,section(page).getByText(copy('execution.state.RECONCILED_PAUSED'),{exact:true})),contentType:'image/png'});
   expect((await readyBoundingBox(section(page)))!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   expect(f.pageErrors).toEqual([]);expect(f.consoleErrors).toEqual([]);expect(f.expectedErrors).toEqual([]);
 });
