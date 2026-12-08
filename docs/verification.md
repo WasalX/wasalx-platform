@@ -33,6 +33,8 @@ Audit, Meta usage, and Meta statement CSV downloads begin with one UTF-8 byte-or
 
 Storybook exercises inbox replies and group messages through a generic synthetic operator in `synthetic inbox operators complete browser journeys` and `synthetic groups operators complete browser journeys`. The signed-in platform checks run in the platform operator CI job. [Storybook spec](../tests/visual/inbox-synthetic.spec.ts "synthetic ${surface} operators complete browser journeys") · [CI jobs](../DELIVERY.md#checks)
 
+Tenant administrator shards also save design captures of the Meta cost usage table and statement breakdown. They cover desktop and 390 px, light and dark, in English and Arabic, and are listed in the [capture manifest](../tests/e2e/journey-captures.mjs). [Meta cost captures](../tests/e2e/meta-cost-captures.fixture.ts)
+
 The tablet routing journey runs at 820 px in English and Arabic. It verifies the draft and activation messages, checks that cancelling activation leaves the draft unchanged, and reads back the active and retired versions from the fixture API. [Tablet routing journey](../tests/e2e/slice-four-tablet.fixture.ts "tablet routing saves and activates an immutable client routing version")
 
 The synthetic Inbox journey verifies that a recovered conversation receives heading focus when its detail appears and that a slow conversation load preserves focus the operator moved to another control. The journey runs in English and Arabic. [Inbox browser journey](../tests/inbox-browser.mjs)
