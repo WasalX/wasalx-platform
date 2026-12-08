@@ -4,8 +4,9 @@ import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 
-// Issue 1418 (#1385): Settings MFA targets, reading-direction tab keys and select chevrons.
-// Runs in the tenant_admin shard only (#527); the owner-only DELETE confirmation is not reachable here.
+// Issue 1418 (#1385): Settings MFA targets, reading-direction tab keys and select chevrons
+// run in the tenant_admin shard (#527). The DELETE confirmation inputs are owner-only, so that
+// one case runs as tenant_owner (QA decision on #1418).
 
 const mfaRoles = [
   "tenant_owner",
@@ -20,6 +21,8 @@ export function registerSettingsControlJourneys(
   role: string,
   open: (page: Page, view: string) => Promise<void>,
 ) {
+  if (role === "tenant_owner")
+    registerDeletionConfirmationJourney(locale, open);
   if (role !== "tenant_admin") return;
   // Section keys are composed at run time, so the translator takes any message key.
   const t = createTranslator(
@@ -110,5 +113,178 @@ export function registerSettingsControlJourneys(
     await expectSelectChevron(
       workspace.locator(".privacy-policy-fields select").first(),
     );
+  });
+}
+
+// #1385 gives both deletion confirmation inputs dir="ltr": the typed phrase reads left to
+// right from the left edge on an Arabic page, whatever script is typed into it.
+function registerDeletionConfirmationJourney(
+  locale: Locale,
+  open: (page: Page, view: string) => Promise<void>,
+) {
+  const t = createTranslator(
+    getMessages(locale) as Readonly<Record<string, string>>,
+  );
+  const rtl = locale === "ar";
+  const requestsPath = "/api/privacy/requests";
+
+  async function expectLeftToRight(input: Locator, dialog: Locator) {
+    const style = await input.evaluate((element) => {
+      const computed = getComputedStyle(element);
+      return {
+        direction: computed.direction,
+        textAlign: computed.textAlign,
+        ltr: element.matches(":dir(ltr)"),
+      };
+    });
+    expect(style).toMatchObject({ direction: "ltr", ltr: true });
+    // Under left-to-right, start alignment puts the text at the left edge.
+    expect(["start", "left"]).toContain(style.textAlign);
+    // The surrounding dialog still follows the page direction.
+    expect(
+      await dialog.evaluate((element) => getComputedStyle(element).direction),
+    ).toBe(rtl ? "rtl" : "ltr");
+    await expect(input).toHaveAttribute("dir", "ltr");
+  }
+
+  // Latin, Arabic and mixed values stay left to right; only the exact phrase enables the action.
+  async function expectPhraseGate(
+    dialog: Locator,
+    phrase: string,
+    submit: Locator,
+  ) {
+    const input = dialog.getByRole("textbox", {
+      name: t("tenant.privacy.requestDialog.confirmationAria", { phrase }),
+      exact: true,
+    });
+    await expect(input).toHaveValue("");
+    // The exact phrase first proves the action can enable, so each near miss disables it.
+    for (const value of [
+      phrase,
+      phrase.toLowerCase(),
+      "حذف البيانات",
+      `${phrase} حذف`,
+      `${phrase} `,
+      phrase.slice(0, -1),
+      phrase,
+    ]) {
+      await input.fill(value);
+      await expect(input).toHaveValue(value);
+      await expectLeftToRight(input, dialog);
+      if (value === phrase) await expect(submit).toBeEnabled();
+      else await expect(submit).toBeDisabled();
+    }
+  }
+
+  test("Privacy deletion confirmation inputs stay left to right in both reading directions", async ({
+    page,
+  }) => {
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() !== "GET" && path.startsWith(requestsPath))
+        writes.push(`${request.method()} ${path}`);
+    });
+    type StoredRequest = { id: string; state: string };
+    const storedRequests = async () => {
+      const response = await page.request.get(requestsPath);
+      const stored = (await response.json()) as StoredRequest[];
+      return stored.map((row) => `${row.id}:${row.state}`);
+    };
+
+    await open(page, "settings");
+    await expect(page.locator("html")).toHaveAttribute(
+      "dir",
+      rtl ? "rtl" : "ltr",
+    );
+    const workspace = page.locator("#main-content");
+    await workspace
+      .getByRole("tab", {
+        name: t("tenant.settings.sections.privacy"),
+        exact: true,
+      })
+      .click();
+    const panel = workspace.getByRole("tabpanel", {
+      name: t("tenant.settings.sections.privacy"),
+    });
+    const requests = panel.locator("section").filter({
+      has: page.getByRole("heading", {
+        name: t("tenant.privacy.requests.title"),
+        exact: true,
+      }),
+    });
+    const retry = { name: t("tenant.privacy.action.retry"), exact: true };
+    // The synthetic DELETE request for case 10381 is blocked by a legal hold, so the owner may retry it.
+    const blocked = requests
+      .getByRole("row")
+      .filter({ hasText: "10381" })
+      .filter({ has: page.getByRole("button", retry) });
+    await expect(blocked).toHaveCount(1);
+    const rows = await requests.locator("tbody tr").count();
+    const before = await storedRequests();
+
+    await requests
+      .getByRole("button", {
+        name: t("tenant.privacy.action.requestDeletion"),
+        exact: true,
+      })
+      .click();
+    const deletion = page.getByRole("dialog", {
+      name: t("tenant.privacy.requestDialog.deleteTitle"),
+      exact: true,
+    });
+    const permanentDelete = deletion.getByRole("button", {
+      name: t("tenant.privacy.action.permanentDelete"),
+      exact: true,
+    });
+    await deletion.locator("#privacy-request-target").fill("BIDI-1418");
+    await expectPhraseGate(deletion, "DELETE", permanentDelete);
+    await deletion.getByRole("combobox").selectOption("TENANT");
+    await expectPhraseGate(deletion, "DELETE TENANT DATA", permanentDelete);
+    await deletion
+      .getByRole("button", {
+        name: t("tenant.privacy.action.cancel"),
+        exact: true,
+      })
+      .click();
+    await deletion
+      .getByRole("button", {
+        name: t("tenant.dialog.discard.confirm"),
+        exact: true,
+      })
+      .click();
+    await expect(deletion).toBeHidden();
+
+    await blocked.getByRole("button", retry).click();
+    const retryDialog = page.getByRole("dialog", {
+      name: t("tenant.privacy.retry.deleteTitle"),
+      exact: true,
+    });
+    await expectPhraseGate(
+      retryDialog,
+      "DELETE",
+      retryDialog.getByRole("button", {
+        name: t("tenant.privacy.action.retryRequest"),
+        exact: true,
+      }),
+    );
+    await retryDialog
+      .getByRole("button", {
+        name: t("tenant.privacy.action.cancel"),
+        exact: true,
+      })
+      .click();
+    await expect(retryDialog).toBeHidden();
+
+    // Nothing was submitted: the list, the blocked request and the stored rows are unchanged.
+    for (const notice of [
+      "tenant.privacy.notice.deleteSubmitted",
+      "tenant.privacy.notice.requestRetried",
+    ])
+      await expect(panel.getByText(t(notice), { exact: true })).toHaveCount(0);
+    await expect(requests.locator("tbody tr")).toHaveCount(rows);
+    await expect(blocked.getByRole("button", retry)).toBeVisible();
+    expect(await storedRequests()).toEqual(before);
+    expect(writes).toEqual([]);
   });
 }
