@@ -113,6 +113,10 @@ available. It retains fixed probe messages and redacts free-form output.
 Credentials, raw registry responses, and Compose output stay out of the
 artifact. The one exception is the container rollback failure report described
 below, which keeps free-form error text with credentials removed.
+A phase whose limit is set from measured runs records those runs in the
+[CI timing sample](../.github/ci-timings.json) (`nightly_install_stages`). Its
+limit is at most the measured p95 x 1.25, rounded up to a whole minute, and a
+test recomputes it from the recorded samples.
 The rehearsal verifies that Docker can pull the pinned registry image before
 blocking egress, then requires a TCP rejection when Docker pulls the same
 digest again. The blocked-egress receipt records that rejection. The block
