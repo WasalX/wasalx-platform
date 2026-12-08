@@ -80,7 +80,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | [Zammad compatibility](.github/workflows/zammad-compatibility.yml) | `compatibility` | 3 | Runs the browser and native Rails shards. |
 | Zammad compatibility | `source-checks` | 3 | Runs the image contracts and pinned add-on sidebar harness. |
 | Zammad compatibility | `database-upgrade` | 3 | Rehearses the database upgrade and pre-upgrade restore with the previous published image, after the source checks. |
-| [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal and tests its HTTP rendering and security headers on each main push. |
+| [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal twice, fails if the client output differs, and tests its HTTP rendering, `/app` JS bundle budget and security headers on each main push. |
 | Main fast guard | `typecheck` | 2 | Builds the services and runs the TypeScript checks on each main push. |
 
 ### Revert-first red main runbook
