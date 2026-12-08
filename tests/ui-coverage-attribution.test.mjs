@@ -430,6 +430,10 @@ test("control handlers can change the route after a definite match", async (t) =
       '<button onClick={() => history.replaceState(null, "", queryUrl(window.location.href))}>Leave</button>',
       true,
     ],
+    [
+      "a history update that rewrites its URL parameter",
+      '<button onClick={() => history.replaceState(null, "", anotherUrl(window.location.href))}>Leave</button>',
+    ],
     ["a forwarded handler", "<Forwarded onLeave={leave} />"],
     [
       "non-submit button in a navigating form",
@@ -455,6 +459,10 @@ test("control handlers can change the route after a definite match", async (t) =
               const url = new URL(href);
               url.searchParams.set("view", "next");
               return url;
+            }
+            function anotherUrl(href) {
+              href = "/platform";
+              return href;
             }
             export default function Page() {
               const router = useNavigation();

@@ -626,6 +626,46 @@ function navigationDetector(checker, declarations, componentCallers) {
     node.parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
     node.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
 
+  function isStableUrlBinding(declaration) {
+    const binding = symbol(declaration.name);
+    if (!binding) return false;
+    function mayChangePath(entry) {
+      if (
+        ts.isIdentifier(entry) &&
+        entry !== declaration.name &&
+        symbol(entry) === binding
+      ) {
+        const parent = entry.parent;
+        if (ts.isReturnStatement(parent) || ts.isTemplateSpan(parent))
+          return false;
+        if (
+          ts.isPropertyAccessExpression(parent) &&
+          parent.expression === entry
+        )
+          return (
+            !["search", "hash", "searchParams"].includes(parent.name.text) &&
+            writes(parent)
+          );
+        if (ts.isNewExpression(parent) && global(parent.expression, "URL"))
+          return false;
+        if (ts.isCallExpression(parent)) {
+          const call = member(parent.expression);
+          return (
+            !onBrowser(call.receiver, "history") ||
+            !call.names.every(
+              (name) => name === "pushState" || name === "replaceState",
+            )
+          );
+        }
+        return true;
+      }
+      return !ts.isTypeNode(entry) && ts.forEachChild(entry, mayChangePath);
+    }
+    return !mayChangePath(
+      enclosingFunction(declaration) ?? declaration.getSourceFile(),
+    );
+  }
+
   // A history state update can keep the pathname. Follow the URL builders
   // that edit search parameters on a copy of the current URL.
   function keepsPath(node, current = new Set(), seen = new Set()) {
@@ -670,8 +710,9 @@ function navigationDetector(checker, declarations, componentCallers) {
         if (!ts.isFunctionDeclaration(declaration) || !declaration.body)
           return false;
         const parameters = new Set(current);
-        declaration.parameters.forEach(({ name }, index) => {
-          if (keeps(node.arguments[index])) parameters.add(symbol(name));
+        declaration.parameters.forEach((parameter, index) => {
+          if (keeps(node.arguments[index]) && isStableUrlBinding(parameter))
+            parameters.add(symbol(parameter.name));
         });
         const returns = [];
         function collectReturns(entry) {
@@ -696,45 +737,11 @@ function navigationDetector(checker, declarations, componentCallers) {
           onBrowser(unwrap(declaration.parent.parent.initializer), "location")
         );
       }
-      if (
-        !ts.isVariableDeclaration(declaration) ||
-        !(declaration.parent.flags & ts.NodeFlags.Const) ||
-        !keeps(declaration.initializer)
-      )
-        return false;
-      const binding = symbol(declaration.name);
-      function mayChangePath(entry) {
-        if (
-          ts.isIdentifier(entry) &&
-          entry !== declaration.name &&
-          symbol(entry) === binding
-        ) {
-          const parent = entry.parent;
-          if (ts.isReturnStatement(parent) || ts.isTemplateSpan(parent))
-            return false;
-          if (
-            ts.isPropertyAccessExpression(parent) &&
-            parent.expression === entry
-          )
-            return (
-              !["search", "hash", "searchParams"].includes(parent.name.text) &&
-              writes(parent)
-            );
-          if (ts.isCallExpression(parent)) {
-            const call = member(parent.expression);
-            return (
-              !onBrowser(call.receiver, "history") ||
-              !call.names.every(
-                (name) => name === "pushState" || name === "replaceState",
-              )
-            );
-          }
-          return true;
-        }
-        return ts.forEachChild(entry, mayChangePath);
-      }
-      return !mayChangePath(
-        enclosingFunction(declaration) ?? declaration.getSourceFile(),
+      return (
+        ts.isVariableDeclaration(declaration) &&
+        Boolean(declaration.parent.flags & ts.NodeFlags.Const) &&
+        keeps(declaration.initializer) &&
+        isStableUrlBinding(declaration)
       );
     });
   }
