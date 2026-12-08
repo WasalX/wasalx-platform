@@ -21,6 +21,7 @@ ACTIONS = frozenset({"created", "edited", "deleted"})
 FAILED = frozenset(
     {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
 )
+NOT_STARTED = frozenset({"queued", "pending", "requested", "waiting"})
 POLL_SECONDS = 5
 WAIT_SECONDS = 60
 CANCEL_WAIT_SECONDS = 20
@@ -82,7 +83,9 @@ def record_withdrawal(event, repository, reviewers):
         raise Skip("a new comment does not need a withdrawal record")
     number, comment_id = event["issue"]["number"], event["comment"]["id"]
     repo = f"repos/{repository}"
-    current_target(github(f"{repo}/pulls/{number}"), number, repository)
+    # A closed PR can reopen on the same head, so it still needs the record.
+    if github(f"{repo}/pulls/{number}")["number"] != number:
+        raise ValueError(f"Could not identify PR #{number} for withdrawal")
     if any(
         review.withdrawn_comment_id(comment) >= comment_id
         for comment in review.issue_comments(repo, number)
@@ -129,7 +132,7 @@ def await_gate(repo, number, target, current):
             if len(gates) != 1:
                 raise Skip(f"run {run['id']} has {len(gates)} {GATE_JOB} jobs")
             return run, jobs, gates[0], cancelled_run == run["id"]
-        if not gates or all(gate["status"] in {"queued", "waiting"} for gate in gates):
+        if all(gate["status"] in NOT_STARTED for gate in gates):
             raise Skip(f"run {run['id']} will read the verdict when {GATE_JOB} starts")
         if time.monotonic() >= deadline:
             if cancelled_run is not None:

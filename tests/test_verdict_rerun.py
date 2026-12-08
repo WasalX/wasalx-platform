@@ -311,10 +311,24 @@ class VerdictRerunTest(unittest.TestCase):
         self.assert_skipped("is not open", state="closed", body=f"VERDICT: NO_GO {HEAD}")
         self.assert_skipped("from a fork", head_repo=None, action="deleted")
 
+    def test_closed_pr_keeps_its_withdrawal_if_reopened(self):
+        calls = self.assert_skipped(
+            "is not open", action="deleted", state="closed",
+            history=[comment(comment_id=4)],
+        )
+        self.assertIn(
+            ("--method", "POST", COMMENTS, "-f", "body=WasalX review withdrawal: 5"),
+            calls,
+        )
+
     def test_run_state_decides_whether_the_gate_reruns(self):
         cases = [
             ("no ci pull_request run", {"runs": [run(sha=OLD)]}),
             ("will read the verdict", {"runs": [run(status="in_progress")], "jobs": []}),
+            (
+                "will read the verdict",
+                {"runs": [run(status="in_progress")], "jobs": [job("ci-gate", None, GATE, status="pending")]},
+            ),
             ("no ci pull_request run", {"runs": [{**run(), "pull_requests": []}]}),
             ("ci-gate concluded success", {"jobs": [job("ci-gate", "success")]}),
             ("has 0 ci-gate jobs", {"jobs": [job("checks", "failure")]}),
