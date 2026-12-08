@@ -131,20 +131,38 @@ export function registerMetaCostCaptures(
         history.getByText(`USD ${statement.amount}`, { exact: true }),
       ).toBeVisible();
       await expect(cost.getByRole("status")).toHaveCount(0);
-      const capture = (name: string, subject: Locator, ...details: Locator[]) =>
-        captureViewport(page, subject, details, {
+      // captureViewport scrolls to each frame's subject and proves it and its
+      // details are on screen. Each amount must also be wholly on screen
+      // (#1453): a table that scrolls it sideways out of a 390 px frame fails.
+      const capture = async (
+        name: string,
+        subject: Locator,
+        details: Locator[],
+        amounts: Locator[],
+      ) => {
+        await subject.scrollIntoViewIfNeeded();
+        for (const amount of amounts)
+          await expect(amount, `${name} amount`).toBeInViewport({ ratio: 1 });
+        await captureViewport(page, subject, details, {
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
           caret: "hide",
           scale: "css",
         });
+      };
 
       const usageRows = table.locator("tbody").getByRole("row");
+      const usageAmounts = usage.rows.map((row, index) =>
+        usageRows
+          .nth(index)
+          .getByText(`${row.currency} ${row.amount}`, { exact: true }),
+      );
+      expect(usageAmounts).toHaveLength(3);
       await capture(
         "meta-cost-usage",
         table,
-        usageRows.first(),
-        usageRows.last(),
+        [usageRows.first(), usageRows.last()],
+        usageAmounts,
       );
 
       await history
@@ -158,7 +176,15 @@ export function registerMetaCostCaptures(
       const adjustment = detail.getByText("USD -0.12", { exact: true });
       await expect(difference).toBeVisible();
       await expect(adjustment).toBeVisible();
-      await capture("meta-cost-statements", detail, difference, adjustment);
+      await capture(
+        "meta-cost-statements",
+        detail,
+        [difference, adjustment],
+        [
+          history.getByText(`USD ${statement.amount}`, { exact: true }),
+          adjustment,
+        ],
+      );
     });
   }
 }

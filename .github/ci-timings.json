@@ -976,6 +976,7 @@
       ]
     },
     "seed-caches": {
+      "workflow": ".github/workflows/cache-seed.yml",
       "runs": 100,
       "first_run": 45945362173,
       "last_run": 46277343763,
@@ -989,6 +990,7 @@
       }
     },
     "seed-zammad-cache": {
+      "workflow": ".github/workflows/cache-seed.yml",
       "runs": 14,
       "first_run": 46240648689,
       "last_run": 46277343763,

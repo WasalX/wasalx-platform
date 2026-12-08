@@ -654,7 +654,10 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const comparisonWorkflow = workflowDir + "/typescript-comparison.yml";
   const { jobs } = parse(await read(workflow));
   const { jobs: comparison } = parse(await read(comparisonWorkflow));
-  const measuredJobs = { ...jobs, "typescript-comparison": comparison["typescript-comparison"] };
+  const seedWorkflow = workflowDir + "/cache-seed.yml";
+  const { jobs: seeds } = parse(await read(seedWorkflow));
+  assert.deepEqual(Object.keys(seeds).filter(id => Object.hasOwn(jobs, id)), [], "Seed job IDs must stay distinct from ci.yml jobs");
+  const measuredJobs = { ...jobs, ...seeds, "typescript-comparison": comparison["typescript-comparison"] };
   // Selection reuses the checkout and diff work timed in the original changes job.
   assert.equal(comparison["select-comparison"]["timeout-minutes"], jobs.changes["timeout-minutes"]);
   const timing = JSON.parse(await read(".github/ci-timings.json"));
@@ -663,6 +666,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     timing.jobs["typescript-comparison"].workflow,
     comparisonWorkflow,
   );
+  for (const id of ["seed-caches", "seed-zammad-cache"]) assert.equal(timing.jobs[id].workflow, seedWorkflow, id);
   const scheduledCalls = {
     "clamav-runtime": ["clamav-runtime.yml", "clamav-runtime", 3],
     codeql: ["codeql.yml", "analyze", Math.ceil(timing.codeql.p95_minutes * 1.25)],
@@ -671,6 +675,8 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const fixedBudgets = {
     "code-scanning-gate": 2,
     "portal-http": jobs["portal-browser-build"]["timeout-minutes"],
+    // One shallow checkout and one local diff; measured once main pushes have run cache-seed.yml.
+    "seed-selection": 1,
   };
   const requiredTimings = Object.keys(measuredJobs).filter(id =>
     !Object.hasOwn(scheduledCalls, id) && !Object.hasOwn(fixedBudgets, id));
@@ -2037,7 +2043,7 @@ test("hosted fixture consumers authenticate to private GHCR packages before pull
 test("workflow lint requires verified tools, both embedded diagnostics, and clean workflows", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const job = jobs["workflow-lint"];
-  const seed = jobs["seed-caches"];
+  const seed = parse(await read(".github/workflows/cache-seed.yml")).jobs["seed-caches"];
   const cache = job.steps.find(step => step.id === "workflow-tool-cache");
   const prepare = job.steps.find(step => step.name === "Prepare pinned workflow lint tools");
   const step = job.steps.find(step => step.name === "Lint workflows with actionlint");
@@ -3652,7 +3658,7 @@ test("the delivery tiers table accounts for every job in its workflows", async (
 test("the CI workflow reserves the full suite for schedules, full dispatches and the merge-group fallback", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(Object.keys(jobs).sort(),
-    [...gateJobs, "seed-caches", "seed-zammad-cache", "test-coverage", "ci-gate"].sort());
+    [...gateJobs, "test-coverage", "ci-gate"].sort());
   assert.deepEqual([...jobs["ci-gate"].needs].sort(), [...gateJobs].sort());
   for (const id of fullSuiteJobs) {
     const dependency = {
@@ -3946,13 +3952,14 @@ test("browser jobs share the pinned Chromium archive installer and only main see
     assert.deepEqual(install.with, { "browsers-path": path }, id);
     assert.equal(job.env.PLAYWRIGHT_BROWSERS_PATH, path, id);
   }
-  assert.deepEqual(jobs["seed-caches"].steps.find(step => step.uses === action).with, { seed: "true" });
+  const { jobs: seeds } = parse(await read(".github/workflows/cache-seed.yml"));
+  assert.deepEqual(seeds["seed-caches"].steps.find(step => step.uses === action).with, { seed: "true" });
 
   const { jobs: zammadJobs } = parse(await read(".github/workflows/zammad-compatibility.yml"));
   const browser = zammadJobs.compatibility.steps.find(step => step.uses === action);
   assert.equal(browser.if, "matrix.part == 'browser'");
   assert.deepEqual(browser.with, { variant: "shell" });
-  assert.deepEqual(jobs["seed-zammad-cache"].steps.find(step => step.uses === action).with, { variant: "shell", seed: "true" });
+  assert.deepEqual(seeds["seed-zammad-cache"].steps.find(step => step.uses === action).with, { variant: "shell", seed: "true" });
   const { inputs, runs: { steps: [pin, restore, install, save] } } = parse(await read(action + "/action.yml"));
   assert.equal(inputs.variant.default, "browser");
   assert.equal(inputs.seed.default, "false");
@@ -4091,27 +4098,34 @@ test("every main push runs the Tier 2 build, HTTP integration, and typecheck", a
 
 test("main pushes gate publication and report UI coverage while maintenance seeds caches and reports unit coverage", async () => {
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
+  const { jobs: seedJobDefinitions } = parse(await read(".github/workflows/cache-seed.yml"));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
   assert.deepEqual(pushJobs, ["publish"]);
   assert(on.schedule.length > 0);
   assert.deepEqual(on.workflow_dispatch.inputs.maintenance_only, {
-    description: "Seed main caches and publish coverage", type: "boolean", default: false,
+    description: "Publish unit coverage without the full suite", type: "boolean", default: false,
   });
   const mainMaintenance = mainPush.replace("github.event_name == 'push'",
     "(github.event.schedule == '43 */6 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))");
-  const maintenanceJobs = Object.keys(jobs).filter(id => jobs[id].if === mainMaintenance);
-  assert.deepEqual(maintenanceJobs.sort(), ["seed-caches", "seed-zammad-cache"]);
-  const cacheWriters = Object.keys(jobs).filter(id => jobs[id].steps?.some(step =>
+  const mainPushOrMaintenance = mainMaintenance.replace("(github.event.schedule",
+    "(github.event_name == 'push' || github.event.schedule");
+  // Seed jobs run in cache-seed.yml when seed selection finds a changed key input on a main push, and on every
+  // maintenance run there. ci.yml writes no cache, so a failed seed never changes its run conclusion.
+  const seedJobs = ["seed-caches", "seed-zammad-cache"];
+  assert.equal(seedJobDefinitions["seed-selection"].if, "github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'");
+  assert.deepEqual(Object.keys(seedJobDefinitions).filter(id =>
+    [seedJobDefinitions[id].needs ?? []].flat().includes("seed-selection")), seedJobs);
+  const cacheWriters = definitions => Object.keys(definitions).filter(id => definitions[id].steps?.some(step =>
     /^actions\/cache(?:\/save)?@/u.test(step.uses ?? "") ||
     step.with?.seed === "true" || step.with?.["seed-dependencies"] === "true" || step.with?.task === "save-build"));
-  assert.deepEqual(cacheWriters.sort(), maintenanceJobs);
+  assert.deepEqual(cacheWriters(jobs), []);
+  assert.deepEqual(cacheWriters(seedJobDefinitions).sort(), seedJobs);
   const coverage = jobs["test-coverage"];
-  assert.equal(coverage.if, mainMaintenance.replace("(github.event.schedule",
-    "(github.event_name == 'push' || github.event.schedule"));
+  assert.equal(coverage.if, mainPushOrMaintenance);
   const maintenanceDispatch = "(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)";
   assert.deepEqual(Object.keys(jobs).filter(id => jobs[id].if.includes(maintenanceDispatch)
-    && !jobs[id].if.includes("!" + maintenanceDispatch)), [...maintenanceJobs, "test-coverage"]);
+    && !jobs[id].if.includes("!" + maintenanceDispatch)), ["test-coverage"]);
   assert.equal(jobs["ci-gate"].if, "always() && !" + maintenanceDispatch);
   const coverageSteps = coverage.steps.slice(3);
   assert.equal(coverageSteps.length, 7);
@@ -4122,7 +4136,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   assert(!jobs.publish.needs?.includes("test-coverage"));
   assert.deepEqual(coverage.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"))
     .map(step => step.with.name), ["ui-coverage", "unit-coverage"]);
-  const toolSeed = jobs["seed-zammad-cache"];
+  const toolSeed = seedJobDefinitions["seed-zammad-cache"];
   const infraRestore = toolSeed.steps.find(step => step.id === "infra-tool-cache");
   for (const id of ["checks", "infra-validate"]) {
     const consumer = jobs[id].steps.find(step => step.name === infraRestore.name);
@@ -4142,7 +4156,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     "integration-coverage": "needs.integration.result != 'skipped'",
   };
   for (const [id, job] of Object.entries(jobs)) {
-    if (pushJobs.includes(id) || maintenanceJobs.includes(id) || ["ci-gate", "test-coverage"].includes(id)) continue;
+    if (pushJobs.includes(id) || ["ci-gate", "test-coverage"].includes(id)) continue;
     assert.doesNotMatch(job.if, /github\.event_name == 'push'/u, id);
     if (job.if.includes("github.event_name == 'workflow_dispatch'") || job.if.includes("github.event_name != 'push'")) {
       assert(job.if.includes("maintenance_only"), id);
@@ -4151,14 +4165,15 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     else assert.match(job.if, /github\.event_name (?:!= 'push'|== '(?:pull_request|merge_group|schedule|workflow_dispatch)')|github\.event\.schedule == /u, id);
   }
 
-  const seed = jobs["seed-caches"];
-  assert.equal(seed.if, mainMaintenance);
-  assert.equal(seed["continue-on-error"], true);
-  assert.equal(seed.needs, undefined);
+  const seed = seedJobDefinitions["seed-caches"];
+  assert.equal(seed.if, "needs.seed-selection.outputs.seed-caches == 'true'");
+  assert.equal(seed["continue-on-error"], undefined, "A failed or cut-off cache seed must fail its run visibly");
+  assert.equal(seed.needs, "seed-selection");
   assert.equal(jobs.publish.needs, undefined);
   const gate = jobs["ci-gate"];
   assert(gate.needs.includes("publish"));
   assert(!gate.needs.includes("seed-caches"));
+  assert(!gate.needs.includes("seed-selection"));
   assert.equal(gate.steps[0].env.PUBLICATION, "${{ needs.publish.result }}");
   for (const expected of ["true", "false", ""]) {
     for (const publication of ["success", "failure", "cancelled", "skipped", ""]) {
@@ -4179,13 +4194,13 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     assert.equal(execution.status, 1, execution.stderr);
     assert.match(execution.stderr, /code-scanning-gate.*expected skipped/u);
   }
-  const imageSeed = jobs["seed-zammad-cache"];
-  assert.equal(imageSeed.if, mainMaintenance);
-  assert.equal(imageSeed["continue-on-error"], true);
+  const imageSeed = seedJobDefinitions["seed-zammad-cache"];
+  assert.equal(imageSeed.if, "needs.seed-selection.outputs.seed-zammad-cache == 'true'");
+  assert.equal(imageSeed["continue-on-error"], undefined, "A failed or cut-off cache seed must fail its run visibly");
   const zammadBuildLimit = jobs.images["timeout-minutes"].match(/matrix\.image == 'zammad' && (\d+)/u)?.[1];
   assert(imageSeed["timeout-minutes"] > Number(zammadBuildLimit),
     "The Zammad cache seed needs time beyond the cold build allowance to export and save layers");
-  assert.equal(imageSeed.needs, undefined);
+  assert.equal(imageSeed.needs, "seed-selection");
   assert(!jobs["ci-gate"].needs.includes("seed-zammad-cache"));
   const imageAction = "./.github/actions/zammad-compat-image";
   assert.deepEqual(imageSeed.steps.at(-1), { uses: imageAction, with: { seed: "true" } });
@@ -4232,6 +4247,213 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   const lintIndex = seed.steps.findIndex(step => step.run === lint);
   assert(lintIndex >= 0);
   assert(lintIndex < seed.steps.indexOf(eslintSave));
+});
+
+// The comma-separated arguments of every hashFiles() call in a workflow or action text.
+function hashFilesArguments(text) {
+  const found = [];
+  for (let start = text.indexOf("hashFiles("); start >= 0; start = text.indexOf("hashFiles(", start + 1)) {
+    let depth = 0;
+    let end = start + "hashFiles".length;
+    for (; end < text.length; end += 1) {
+      if (text[end] === "(") depth += 1;
+      else if (text[end] === ")" && (depth -= 1) === 0) break;
+    }
+    assert(end < text.length, "Unclosed hashFiles call");
+    found.push(...text.slice(start + "hashFiles(".length, end).split(",").map(argument => argument.trim()));
+  }
+  return found;
+}
+
+// A hashFiles pattern as a path regex: `**/` spans directories, a trailing `/**` takes the tree, `*` one segment.
+const hashFilesPattern = pattern => new RegExp("^" + pattern.split(/(\*\*\/|\/\*\*$|\*)/u).map(part =>
+  ({ "**/": "(?:.*/)?", "/**": "/.*", "*": "[^/]*" })[part] ?? part.replace(/[.+?^${}()|[\]\\]/gu, "\\$&")).join("") + "$", "u");
+
+test("main pushes that change a cache-key input seed that cache", async t => {
+  const workflow = ".github/workflows/cache-seed.yml";
+  const { jobs } = parse(await read(workflow));
+  const compose = await read("compose.full.yaml");
+  const selection = jobs["seed-selection"];
+  const select = selection.steps.find(step => step.id === "select");
+  const seedJobs = ["seed-caches", "seed-zammad-cache"];
+  const inputsVariable = id => id.toUpperCase().replaceAll("-", "_") + "_INPUTS";
+  assert.deepEqual(selection.outputs, Object.fromEntries(seedJobs.map(id => [id, "${{ steps.select.outputs." + id + " }}"])));
+  assert.deepEqual(selection.steps[0].with, { "fetch-depth": 2, "persist-credentials": false });
+  assert.equal(select.env.EVENT, "${{ github.event_name }}");
+  assert.equal(select.env.BEFORE, "${{ github.event.before }}");
+  const listed = new Map(seedJobs.map(id => {
+    const inputs = select.env[inputsVariable(id)]?.trimEnd().split("\n") ?? [];
+    assert(inputs.length > 0 && inputs.every(Boolean), id + " needs its key inputs");
+    assert.equal(new Set(inputs).size, inputs.length, id + " lists an input twice");
+    return [id, inputs];
+  }));
+
+  // The Tier 2 fast guard saves the service build from every main push with the same Node version.
+  const ciPnpm = "./.github/actions/ci-pnpm";
+  const nodeVersion = steps => steps.find(step => step.uses?.startsWith("actions/setup-node@"))?.with["node-version"];
+  const fastGuard = parse(await read(".github/workflows/main-fast.yml"));
+  const fastSteps = Object.values(fastGuard.jobs).flatMap(job => job.steps ?? []);
+  assert.deepEqual(fastGuard.on, { push: { branches: ["main"] } });
+  assert(fastSteps.some(step => step.uses === ciPnpm && step.with?.task === "save-build"));
+
+  // A seed job's keys come from its own steps and every local action they use, nested actions included.
+  for (const id of seedJobs) {
+    const inputs = listed.get(id);
+    const files = [workflow];
+    const patterns = [];
+    const sourcePatterns = [];
+    const sources = [{ text: JSON.stringify(jobs[id].steps), steps: jobs[id].steps }];
+    const actions = [...new Set(jobs[id].steps.flatMap(step => step.uses?.startsWith("./.github/actions/") ? [step.uses] : []))];
+    for (const action of actions) {
+      const file = action.slice(2) + "/action.yml";
+      const text = await read(file);
+      const { runs: { steps } } = parse(text);
+      files.push(file);
+      sources.push({ text, steps });
+      for (const step of steps) if (step.uses?.startsWith("./.github/actions/") && !actions.includes(step.uses)) actions.push(step.uses);
+    }
+    for (const { text, steps } of sources) {
+      for (const argument of hashFilesArguments(text)) {
+        const literal = argument.match(/^'([^']+)'$/u)?.[1];
+        if (literal) patterns.push(literal);
+        else {
+          assert.equal(argument, "fromJSON(steps.build-inputs.outputs.config).dockerfile", id + " has an unresolved key input");
+          files.push(zammadBuildConfig(compose).dockerfile);
+        }
+      }
+      // Files read by a step whose outputs a cache key uses.
+      const keys = steps.filter(step => /^actions\/cache\/(?:restore|save)@/u.test(step.uses ?? "")).map(step => JSON.stringify(step.with));
+      for (const [, stepId] of keys.join("\n").matchAll(/steps\.([\w-]+)\.outputs\./gu)) {
+        const run = steps.find(step => step.id === stepId)?.run ?? "";
+        for (const [, opened, imported, script] of run.matchAll(/readFileSync\('([^']+)'|from '\.\/([^']+)'|bash ([\w./-]+\.sh)/gu)) {
+          files.push(opened ?? imported ?? script);
+        }
+        // A tracked-file listing feeds the key every file its pathspecs match.
+        for (const [, command] of run.matchAll(/\bgit ls-files\b(.*?)(?:\||$)/gmu)) {
+          const pathspecs = command.split(" -- ")[1]?.trim().split(/\s+/u) ?? [];
+          assert(pathspecs.length > 0, `${id} key step ${stepId} lists tracked files without a pathspec`);
+          for (const pathspec of pathspecs) {
+            const specs = pathspec === '"${sources[@]}"'
+              ? [...run.match(/^\s*sources=\((.*)\)$/mu)?.[1].matchAll(/'([^']+)'/gu) ?? []].map(([, spec]) => spec)
+              : [pathspec.match(/^'([^']+)'$/u)?.[1]];
+            assert(specs.length > 0 && specs.every(spec => spec?.startsWith(":(glob)")),
+              `${id} key step ${stepId} lists ${pathspec}, which seed selection cannot match`);
+            sourcePatterns.push(...specs.map(spec => ({ stepId, pattern: spec.slice(":(glob)".length) })));
+          }
+        }
+      }
+    }
+    const savesBuild = jobs[id].steps.some(step => step.uses === ciPnpm && step.with?.task === "save-build");
+    assert(sourcePatterns.some(({ stepId }) => stepId === "build-key"), id + " service build sources");
+    for (const { stepId, pattern } of sourcePatterns) {
+      if (inputs.includes(pattern)) continue;
+      // Only the service build key lists sources, and the fast guard saves it on every push.
+      assert(stepId === "build-key" && (!savesBuild || nodeVersion(fastSteps) === nodeVersion(jobs[id].steps)),
+        `${id} seeds a key that lists ${pattern}, so seed selection must list it`);
+    }
+    assert(patterns.length > 0, id + " key inputs");
+    for (const pattern of new Set(patterns)) assert(inputs.includes(pattern), `${id} seeds a key that hashes ${pattern}, so seed selection must list it`);
+    for (const file of new Set(files.filter(Boolean))) {
+      assert(inputs.some(input => hashFilesPattern(input).test(file)), `${id} key input ${file} has no seeding trigger`);
+    }
+  }
+
+  const directory = await mkdtemp(join(tmpdir(), "seed-selection-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], {
+    cwd: directory, encoding: "utf8", windowsHide: true,
+  }).trim();
+  git("init", "--quiet", "--template=");
+  const output = join(directory, ".selection").replaceAll("\\", "/");
+  const change = async file => {
+    await mkdir(join(directory, posix.dirname(file)), { recursive: true });
+    await writeFile(join(directory, file), file + " " + git("rev-list", "--all", "--count") + "\n");
+    git("add", "--", file);
+    git("commit", "--quiet", "-m", "Change " + file);
+  };
+  const run = async (event, before = git("rev-parse", "HEAD^")) => {
+    await writeFile(output, "");
+    const env = { ...select.env, EVENT: event, BEFORE: before, GITHUB_OUTPUT: output };
+    const result = runWorkflowScript(select.run, env, directory);
+    assert.equal(result.status, 0, result.stderr);
+    return Object.fromEntries((await readFile(output, "utf8")).trimEnd().split("\n").map(line => line.split("=")));
+  };
+  for (const file of ["docs/base.md", "docs/older.md", "docs/unrelated.md"]) await change(file);
+  assert.deepEqual(await run("push"), { "seed-caches": "false", "seed-zammad-cache": "false" });
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    assert.deepEqual(await run(event), { "seed-caches": "true", "seed-zammad-cache": "true" }, event);
+  }
+  for (const before of ["0".repeat(40), git("rev-parse", "HEAD~1^"), ""]) {
+    assert.deepEqual(await run("push", before), { "seed-caches": "true", "seed-zammad-cache": "true" },
+      "A push that cannot be compared with the previous main commit seeds every cache");
+  }
+  // A changed path matching any listed pattern seeds that job, the hashFiles way.
+  const unseeded = new Map(seedJobs.map(id => [id, 0]));
+  for (const [id, inputs] of listed) {
+    for (const input of inputs) {
+      const file = input.replace(/^\*\*\//u, "nested/").replace(/\/\*\*$/u, "/fixture").replaceAll("*", "fixture");
+      assert.match(file, hashFilesPattern(input));
+      await change(file);
+      const selected = await run("push");
+      assert.equal(selected[id], "true", `${id} must seed when ${file} changes`);
+      // An input listed for one seed job leaves the other job unseeded.
+      for (const [other, otherInputs] of listed) {
+        if (other === id || otherInputs.some(pattern => hashFilesPattern(pattern).test(file))) continue;
+        assert.equal(selected[other], "false", `${other} must not seed when only ${file} changes`);
+        unseeded.set(other, unseeded.get(other) + 1);
+      }
+    }
+  }
+  for (const [id, count] of unseeded) assert(count > 0, id + " must stay unseeded by another job's input");
+  await change("services/fixture/nested/tsconfig.json");
+  assert.deepEqual(await run("push"), { "seed-caches": "false", "seed-zammad-cache": "false" },
+    "Seed selection matches a single directory for `*`, as hashFiles does");
+});
+
+test("cache seeds run in their own workflow, outside ci.yml and every release and deploy gate", async () => {
+  const workflowDir = ".github/workflows";
+  const seedFile = "cache-seed.yml";
+  const seedWorkflow = parse(await read(workflowDir + "/" + seedFile));
+  const ci = parse(await read(workflowDir + "/ci.yml"));
+  const seedJobs = ["seed-selection", "seed-caches", "seed-zammad-cache"];
+  assert.deepEqual(Object.keys(seedWorkflow.jobs), seedJobs);
+  assert.deepEqual(seedWorkflow.on, { push: { branches: ["main"] }, schedule: [{ cron: "43 */6 * * *" }], workflow_dispatch: null });
+  assert.deepEqual(ci.on.schedule.map(({ cron }) => cron).filter(cron => cron === "43 */6 * * *"), ["43 */6 * * *"]);
+  assert.notEqual(seedWorkflow.name, ci.name);
+  // A failed or cut-off seed must turn its own run red.
+  for (const [id, job] of Object.entries(seedWorkflow.jobs)) {
+    assert.equal(job["continue-on-error"], undefined, id);
+    assert(job.steps.every(step => step["continue-on-error"] === undefined), id);
+  }
+
+  // No other workflow runs a seed or waits on one, so a red seed run cannot fail ci.yml or a gate's run.
+  for (const file of await readdir(join(repository, workflowDir))) {
+    if (!/\.ya?ml$/u.test(file) || file === seedFile) continue;
+    const { jobs } = parse(await read(workflowDir + "/" + file));
+    for (const [id, job] of Object.entries(jobs)) {
+      assert(!seedJobs.includes(id), `${file} must not run the ${id} seed job`);
+      assert.deepEqual([job.needs ?? []].flat().filter(need => seedJobs.includes(need)), [], `${file}/${id} must not need a seed`);
+    }
+  }
+  assert(!ci.jobs["ci-gate"].needs.some(need => seedJobs.includes(need)));
+
+  // Image aliases, releases, Tier 3 qualification and DEV deploys read only ci.yml run conclusions.
+  const aliases = parse(await read(workflowDir + "/main-image-aliases.yml"));
+  assert.deepEqual(aliases.on.workflow_run.workflows, [ci.name]);
+  const workflowReads = text => new Set([...text.matchAll(/workflows\/([\w.-]+\.yml)|--workflow ([\w.-]+)/gu)]
+    .map(([, path, flag]) => path ?? flag));
+  for (const file of [
+    workflowDir + "/main-image-aliases.yml",
+    workflowDir + "/release.yml",
+    "scripts/release/image-manifest.sh",
+    "scripts/dev-install/templates/pull-agent.py",
+    "scripts/dev-install/templates/dev-deploy.py",
+  ]) {
+    const reads = workflowReads(await read(file));
+    assert(reads.has("ci.yml"), file);
+    assert(!reads.has(seedFile), file + " must not read cache seed runs");
+  }
+  assert.match(await read("scripts/release/promote-tag.sh"), /^source scripts\/release\/image-manifest\.sh$/mu);
 });
 
 test("Zammad build fingerprint tracks resolved image settings and ignores unrelated Compose edits", async () => {
@@ -4355,8 +4577,9 @@ node() { echo "$NODE_VERSION"; }
     });
   }
 
-  const maintenanceMain = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
   const buildSaveMain = "(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
+  // Main pushes that change a key input seed dependency caches as well as maintenance runs.
+  const maintenanceMain = buildSaveMain;
   const buildSaveScope = `inputs.task == 'save-build' && ${buildSaveMain} && github.repository == 'WasalX/wasalx-platform'`;
   const saveSteps = action.runs.steps.filter(step => step.uses?.startsWith("actions/cache/save@"));
   assert.equal(saveSteps.length, 3);
@@ -4559,7 +4782,8 @@ test("the full image matrix and main publication share pinned build tools", asyn
   });
   assert.deepEqual(images.steps[images.steps.indexOf(imageBuilder) - 1],
     { if: imageBuilder.if, uses: buildxCache });
-  assert(jobs["seed-zammad-cache"].steps.some(step => step.uses === buildxCache && step.with.seed === "true"));
+  const { jobs: seeds } = parse(await read(".github/workflows/cache-seed.yml"));
+  assert(seeds["seed-zammad-cache"].steps.some(step => step.uses === buildxCache && step.with.seed === "true"));
   const { runs: { steps: zammadBuild } } = parse(await read(".github/actions/zammad-compat-image/action.yml"));
   const zammadBuilder = zammadBuild.findIndex(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   assert.deepEqual(zammadBuild[zammadBuilder - 1], { if: zammadBuild[zammadBuilder].if, uses: buildxCache });
@@ -5445,7 +5669,10 @@ test("source style checks additions, rename destinations, and modified Java", as
 
 test("source hook environments use the same runtime-specific key and save only on main", async t => {
   const { env, jobs } = parse(await read(".github/workflows/ci.yml"));
-  const seed = jobs["seed-caches"].steps;
+  const seedWorkflow = parse(await read(".github/workflows/cache-seed.yml"));
+  // The hook key hashes env.PRE_COMMIT_VERSION, so the seed must run with the same workflow env as Lint.
+  assert.deepEqual(seedWorkflow.env, env);
+  const seed = seedWorkflow.jobs["seed-caches"].steps;
   const checks = jobs.checks.steps;
   const runtime = steps => steps.find(step => step.id === "source-hook-runtime");
   const restore = steps => steps.find(step => step.id === "source-hooks-cache");
