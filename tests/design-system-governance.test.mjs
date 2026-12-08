@@ -1081,3 +1081,28 @@ test("every app stylesheet uses logical directional properties, never physical l
     ".wx-data-panel table cells use logical text-align: start",
   );
 });
+
+test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone cards (issue 1453)", async () => {
+  const tablesRule = (await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Tables:**")) ?? "";
+  assert.match(tablesRule, /status, primary value \(such as an amount\) or row actions would scroll off screen stacks each row/u, "a primary value such as an amount stacks like a status or row action");
+  const cssRules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.split(",").map((part) => part.trim()), body }));
+  // Each listed table: its component, the class on its <table> and the stylesheet that places its cells on the card.
+  for (const [file, name, sheet] of [
+    ["app/tenant-ui.tsx", "delivery-table", "app/globals.css"],
+    ["app/Groups.tsx", "group-table", "app/globals.css"],
+    ["app/WasalXApp.tsx", "connection-table", "app/globals.css"],
+    ["app/TeamAccess.tsx", "team-members-table", "app/globals.css"],
+    ["app/TeamAccess.tsx", "support-requests-table", "app/globals.css"],
+    ["app/ClientRouting.tsx", "routing-table", "app/globals.css"],
+    ["app/MetaCostUsage.tsx", "usageTable", "app/MetaCostUsage.module.css"],
+    ["app/MetaCostStatements.tsx", "statementTable", "app/MetaCostUsage.module.css"],
+    ["app/MetaCostStatements.tsx", "adjustmentTable", "app/MetaCostUsage.module.css"],
+  ]) {
+    const className = sheet.endsWith(".module.css") ? `\${styles.${name}}` : name;
+    const tables = [...(await read(file)).matchAll(/<table\b[^>]*>/gu)].map(([tag]) => tag).filter((tag) => tag.includes(className));
+    assert.equal(tables.length, 1, `${file} renders one <table> with ${className}`);
+    assert.match(tables[0], /className=[{"`][^>]*\bstacked-table\b/u, `${file}: the ${name} table keeps .stacked-table`);
+    assert.ok(tablesRule.includes(`\`.${name}\``), `DESIGN.md Tables lists .${name}`);
+    assert.ok(cssRules(await read(sheet)).some((rule) => rule.selectors.includes(`.${name} tbody tr`) && /grid-template-areas:/u.test(rule.body)), `${sheet} places the ${name} cells on the phone card`);
+  }
+});
