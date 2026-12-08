@@ -684,7 +684,8 @@ function matrixLimits(expression, key, names, label) {
 
 const jobLimitRule = "CI/CD: Job limits at most p95 x 1.25";
 
-// Dated DELIVERY.md Deviations rows that keep the backticked job limits above their caps.
+// Dated DELIVERY.md Deviations rows that hold job limits above their caps. Each row names every backticked
+// job limit with the minutes it holds, as "`ci.yml/job` (8 min)".
 function jobLimitDeviations(markdown) {
   const section = markdown.split(/^## Deviations$/mu)[1]?.split(/^## /mu)[0];
   assert(section, "DELIVERY.md needs a Deviations section");
@@ -697,24 +698,29 @@ function jobLimitDeviations(markdown) {
       "A job-limit deviation links its follow-up: " + line);
     const labels = [...reason.matchAll(/`([^`]+)`/gu)].map(([, label]) => label);
     assert(labels.length > 0, "A job-limit deviation names its job limits: " + line);
-    for (const label of labels) {
+    const held = [...reason.matchAll(/`([^`]+)` \(([1-9]\d*) min[;)]/gu)];
+    assert.deepEqual(held.map(([, label]) => label), labels, "A job-limit deviation holds minutes for each job limit: " + line);
+    for (const [, label, minutes] of held) {
       assert(!deviations.has(label), label + " has more than one job-limit deviation");
-      deviations.set(label, review);
+      deviations.set(label, { review, minutes: Number(minutes) });
     }
   }
   return deviations;
 }
 
-// Each limit equals its cap unless an unexpired deviation keeps it above the cap.
+// Each limit equals its cap unless an unexpired deviation holds it, at exactly the held minutes, above the cap.
 function jobLimitFindings(limits, deviations, today) {
   const findings = [];
-  for (const [label, review] of deviations) {
+  for (const [label, { review }] of deviations) {
     if (review < today) findings.push(`${label}: deviation expired on ${review}`);
     if (!limits.has(label)) findings.push(`${label}: deviation names no job limit`);
   }
   for (const [label, { minutes, p95Seconds, slowestSeconds = 0 }] of limits) {
     const cap = p95Seconds === undefined ? undefined : jobLimitMinutes(p95Seconds);
     if (deviations.has(label)) {
+      const held = deviations.get(label).minutes;
+      if (minutes > held) findings.push(`${label}: ${minutes} min is above the ${held} min its deviation holds`);
+      else if (minutes < held) findings.push(`${label}: ${minutes} min is below the ${held} min its deviation holds, so lower the row`);
       if (cap !== undefined && minutes <= cap) findings.push(`${label}: ${minutes} min fits its ${cap} min cap, so remove its deviation`);
     } else if (cap === undefined) {
       findings.push(`${label}: ${minutes} min has no recorded sample and no deviation`);
@@ -730,25 +736,40 @@ function jobLimitFindings(limits, deviations, today) {
 test("job limits fail above their cap without an unexpired dated deviation", () => {
   const label = "ci.yml/example";
   const overCap = new Map([[label, { minutes: 4, p95Seconds: 120 }]]);
-  const deviation = new Map([[label, "2026-12-22"]]);
+  const holds = minutes => new Map([[label, { review: "2026-12-22", minutes }]]);
+  const deviation = holds(4);
   assert.deepEqual(jobLimitFindings(overCap, new Map(), "2026-12-08"), [label + ": 4 min must equal its 3 min cap (p95 120 s)"]);
   assert.deepEqual(jobLimitFindings(overCap, deviation, "2026-12-22"), []);
   assert.deepEqual(jobLimitFindings(overCap, deviation, "2026-12-23"), [label + ": deviation expired on 2026-12-22"]);
   assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 2, p95Seconds: 120 }]]), new Map(), "2026-12-08"),
     [label + ": 2 min must equal its 3 min cap (p95 120 s)"]);
-  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 3, p95Seconds: 120 }]]), deviation, "2026-12-08"),
+  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 3, p95Seconds: 120 }]]), holds(3), "2026-12-08"),
     [label + ": 3 min fits its 3 min cap, so remove its deviation"]);
   assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 3, p95Seconds: 120, slowestSeconds: 200 }]]), new Map(), "2026-12-08"),
     [label + ": the slowest recorded success took 200 s, above the 3 min limit"]);
   assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 2 }]]), new Map(), "2026-12-08"),
     [label + ": 2 min has no recorded sample and no deviation"]);
-  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 2 }]]), deviation, "2026-12-08"), []);
+  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 2 }]]), holds(2), "2026-12-08"), []);
   assert.deepEqual(jobLimitFindings(new Map(), deviation, "2026-12-08"), [label + ": deviation names no job limit"]);
-  const row = reason => `## Deviations\n\n| Rule | Reason | Review date |\n| --- | --- | --- |\n| ${jobLimitRule} | ${reason} | 2026-12-22 |\n`;
+  // A held limit never rises above the minutes its row holds, sampled or not, and a lowered limit lowers its row.
+  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 30, p95Seconds: 120 }]]), deviation, "2026-12-08"),
+    [label + ": 30 min is above the 4 min its deviation holds"]);
+  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 20 }]]), holds(5), "2026-12-08"),
+    [label + ": 20 min is above the 5 min its deviation holds"]);
+  assert.deepEqual(jobLimitFindings(overCap, holds(5), "2026-12-08"),
+    [label + ": 4 min is below the 5 min its deviation holds, so lower the row"]);
+  const row = (reason, review = "2026-12-22") =>
+    `## Deviations\n\n| Rule | Reason | Review date |\n| --- | --- | --- |\n| ${jobLimitRule} | ${reason} | ${review} |\n`;
   const link = "[#1](https://github.com/WasalX/wasalx-platform/issues/1)";
-  assert.deepEqual(jobLimitDeviations(row("`ci.yml/a` and `ci.yml/b` " + link)), new Map([["ci.yml/a", "2026-12-22"], ["ci.yml/b", "2026-12-22"]]));
-  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` and `ci.yml/a` " + link)), /more than one job-limit deviation/u);
-  assert.throws(() => jobLimitDeviations(row("`ci.yml/a`")), /links its follow-up/u);
+  assert.deepEqual(jobLimitDeviations(row("`ci.yml/a` (3 min) and `ci.yml/b` (4 min; its budget needs 2 min) " + link)),
+    new Map([["ci.yml/a", { review: "2026-12-22", minutes: 3 }], ["ci.yml/b", { review: "2026-12-22", minutes: 4 }]]));
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) and `ci.yml/a` (3 min) " + link)), /more than one job-limit deviation/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min)")), /links its follow-up/u);
+  assert.throws(() => jobLimitDeviations(row("These limits stay " + link)), /names its job limits/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) " + link, "2026-12-2")), /needs a review date/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) " + link, "22 December 2026")), /needs a review date/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` and `ci.yml/b` (4 min) " + link)), /holds minutes for each job limit/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (0 min) " + link)), /holds minutes for each job limit/u);
 });
 
 test("CI job timeouts are covered by the measured limits", async (t) => {
@@ -780,6 +801,8 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   };
   // No hosted sample is recorded for these jobs yet, so each needs a dated deviation.
   const unsampled = new Set(["code-scanning-gate", "portal-http"]);
+  // The unmeasured portal HTTP job keeps the portal browser build budget.
+  assert.equal(jobs["portal-http"]["timeout-minutes"], jobs["portal-browser-build"]["timeout-minutes"]);
   const requiredTimings = Object.keys(measuredJobs).filter(id =>
     !Object.hasOwn(scheduledCalls, id) && !unsampled.has(id));
   const retiredTimings = new Set(["pr-images", "pr-image-results"]);
@@ -1111,7 +1134,12 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     if (!/\.ya?ml$/u.test(file)) continue;
     for (const [id, job] of Object.entries(parse(await read(workflowDir + "/" + file)).jobs)) {
       const label = file + "/" + id;
-      if (job["timeout-minutes"] === undefined || checkedJobs.has(label)) continue;
+      if (checkedJobs.has(label)) continue;
+      // A job without a limit runs for the runner's six-hour default, so only reusable-workflow calls omit it.
+      if (job.uses) {
+        assert.equal(job["timeout-minutes"], undefined, label + " sets its limit in the called workflow");
+        continue;
+      }
       addLimit(label, job["timeout-minutes"], jobWork.get(label) ?? {});
     }
   }
