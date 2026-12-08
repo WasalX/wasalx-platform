@@ -2822,6 +2822,30 @@ test("a thrown readiness probe fails without being retried", { timeout: 2_000 },
   assert.equal(probes, 1);
 });
 
+test("a reviewer GO re-runs ci-gate from the default branch with job-scoped write access", async () => {
+  const workflow = parse(await read(".github/workflows/verdict-rerun.yml"));
+  assert.deepEqual(workflow.on, { issue_comment: { types: ["created"] } });
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(workflow.jobs), ["rerun-ci-gate"]);
+  const job = workflow.jobs["rerun-ci-gate"];
+  assert.equal(job.if, "github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')");
+  assert.deepEqual(job.permissions, { actions: "write", contents: "read", "pull-requests": "read" });
+  const [checkout, rerun, ...rest] = job.steps;
+  assert.deepEqual(rest, []);
+  assert.match(checkout.uses, /^actions\/checkout@[0-9a-f]{40}$/u);
+  // No ref: a comment event checks out the default branch, never PR code.
+  assert.deepEqual(checkout.with, {
+    "persist-credentials": false,
+    "sparse-checkout": ".github/critical-paths.json\n.github/verdict-rerun.py\n",
+    "sparse-checkout-cone-mode": false,
+  });
+  assert.deepEqual(rerun.env, { GH_TOKEN: "${{ github.token }}" });
+  assert.equal(rerun.run, "python3 -I -B .github/verdict-rerun.py");
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  assert(jobs["workflow-lint"].steps.some(step =>
+    !step.if && runsFile(step.run ?? "", "tests/test_verdict_rerun.py")), "Verdict re-run tests must run in workflow-lint");
+});
+
 test("critical review uses the base policy and checks PR and queue verdicts", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
