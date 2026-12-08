@@ -42,6 +42,10 @@ const fullSuiteJobs = [
 ];
 const qualificationJobs = ["clamav-runtime", "codeql", "code-scanning-gate"];
 const gateJobs = [...requiredPrJobs, ...selectedPrJobs, ...prOnlySelectedJobs, ...fullSuiteJobs, ...qualificationJobs, "publish"];
+const verdictRerunQueue = {
+  group: "wasalx-rerun-ci-gate-pr-${{ github.event.issue.number }}",
+  queue: "max",
+};
 const applicationCapturePart = "${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}";
 const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
@@ -91,6 +95,11 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       if (job.uses) assert.equal(job["runs-on"], undefined, name);
       else assert(job["runs-on"], name + " must run on a runner or call a reusable workflow");
       if (locks.has(name)) continue;
+      if (name === "verdict-rerun.yml:rerun-ci-gate") {
+        assert.deepEqual(job.concurrency, verdictRerunQueue, name);
+        assert.equal(job.strategy, undefined, name);
+        continue;
+      }
       if (fullSuiteQueues.has(name)) {
         const suffix = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
         const group = "${{ format('non-pr-" + fullSuiteQueues.get(name) + "-" + suffix + ") }}";
@@ -215,6 +224,11 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     }
     if (file === "mirror-images.yml") {
       assert.deepEqual(concurrency, { group: "wasalx-mirror-images", queue: "max" }, file);
+      continue;
+    }
+    if (file === "verdict-rerun.yml") {
+      assert.deepEqual(on, { issue_comment: { types: ["created", "edited", "deleted"] } });
+      assert.equal(concurrency, undefined, "every verdict event reaches authorization");
       continue;
     }
     const workflow = file.replace(/\.ya?ml$/u, "");
@@ -2938,7 +2952,7 @@ test("a reviewer GO re-runs ci-gate from the default branch with job-scoped writ
   const job = workflow.jobs["rerun-ci-gate"];
   assert.deepEqual(job.needs, ["authorize", "record-withdrawal"]);
   assert.equal(job.if, "always() && !cancelled() && (needs.authorize.outputs.route == 'reevaluate' || needs.record-withdrawal.result == 'success')");
-  assert.deepEqual(job.concurrency, { group: "wasalx-rerun-ci-gate-pr-${{ github.event.issue.number }}", queue: "max" });
+  assert.deepEqual(job.concurrency, verdictRerunQueue);
   assert.deepEqual(job.permissions, { actions: "write", contents: "read", "pull-requests": "read" });
   const [checkout, rerun, ...rest] = job.steps;
   assert.deepEqual(rest, []);
