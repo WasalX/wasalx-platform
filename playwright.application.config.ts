@@ -47,6 +47,7 @@ const tenantSpecs = [
   "meta-managed-policy.spec.ts",
   "meta-cost.spec.ts",
   "meta-cost-statements.spec.ts",
+  "meta-cost-first-paint.spec.ts",
   "meta-account-transition-execution.spec.ts",
 ];
 const operatorSpecs = [
