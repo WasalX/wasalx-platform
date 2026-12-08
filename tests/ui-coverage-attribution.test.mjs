@@ -64,10 +64,12 @@ function credited(spec, extra = {}) {
     ),
   );
   return Object.fromEntries(
-    rows.map(({ role, coveredControls }) => [
-      role,
-      [...coveredControls].map((key) => names.get(key)).sort(),
-    ]),
+    rows
+      .filter(({ viewport }) => viewport === "desktop")
+      .map(({ role, coveredControls }) => [
+        role,
+        [...coveredControls].map((key) => names.get(key)).sort(),
+      ]),
   );
 }
 
