@@ -3,6 +3,8 @@ import type { TeamAccessData } from "../../lib/control-plane-data";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
+import { ownerAccessCaptureTitle } from "./journey-captures.mjs";
+import { captureOwnerPrivacyDialogs } from "./privacy-settings.fixture";
 import { workspaceAccessJourney } from "./workspace-access.fixture";
 
 const returnsConnection =
@@ -31,12 +33,16 @@ export function registerSliceThreeTabletJourneys(
   if (role === "tenant_owner" || role === "tenant_admin") {
     const owner = role === "tenant_owner";
     const title = owner
-      ? "Workspace Access retains enabled, adopted and reconciled accounts"
+      ? ownerAccessCaptureTitle
       : "Workspace Access is read-only for administrators";
-    test(title, tablet, async ({ page }, testInfo) => {
+    test(title, tablet, async ({ page, browser }, testInfo) => {
       await workspaceAccessJourney(page, testInfo, locale, owner);
       await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(820);
+      if (owner) {
+        await test.step("Capture the owner-only privacy dialogs", () =>
+          captureOwnerPrivacyDialogs(browser, locale));
+      }
     });
   }
 

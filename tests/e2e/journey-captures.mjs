@@ -16,8 +16,8 @@ export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
 export const privacyExportCaptureTitle =
   "Tenant administrator captures the privacy export dialog";
-export const ownerPrivacyCaptureTitle =
-  "Owner captures privacy deletion and legal hold dialogs";
+export const ownerAccessCaptureTitle =
+  "Workspace Access retains enabled, adopted and reconciled accounts";
 export const publicReceiptCaptureTitle =
   "Concurrent public deletion receipt lookups agree on safe status";
 export const deletionReviewCaptureTitle =
@@ -56,8 +56,8 @@ const metaCostCapture = {
 const ownerPrivacyCapture = {
   ...standardCapture,
   project: "tablet-820",
-  file: "privacy-settings.fixture.ts",
-  title: () => ownerPrivacyCaptureTitle,
+  file: "slice-three-access.fixture.ts",
+  title: () => ownerAccessCaptureTitle,
 };
 const publicReceiptCapture = {
   ...standardCapture,

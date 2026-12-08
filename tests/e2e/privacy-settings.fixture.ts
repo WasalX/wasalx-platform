@@ -1,6 +1,7 @@
 import {
   expect,
   test,
+  type Browser,
   type ConsoleMessage,
   type Page,
   type Request,
@@ -13,7 +14,6 @@ import { waitForTenantView } from "./tenant-view-ready";
 import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import {
   journeyCapturePath,
-  ownerPrivacyCaptureTitle,
   privacyExportCaptureTitle,
 } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
@@ -117,6 +117,28 @@ async function capturePrivacyDialogs(
   }
 }
 
+export async function captureOwnerPrivacyDialogs(
+  browser: Browser,
+  locale: Locale,
+) {
+  for (const [name, width, height] of [
+    ["desktop", 1440, 1000],
+    ["mobile-390", 390, 844],
+  ] as const) {
+    const mobile = name === "mobile-390";
+    const page = await browser.newPage({
+      viewport: { width, height },
+      isMobile: mobile,
+      hasTouch: mobile,
+    });
+    try {
+      await capturePrivacyDialogs(page, locale, name, "tenant_owner");
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 export function consumeExpectedPrivacyResponse(
   page: Page,
   message: ConsoleMessage,
@@ -147,32 +169,6 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
       await capturePrivacyDialogs(page, locale, info.project.name, role);
     });
   }
-  if (owner) {
-    // Keep owner-only captures on shard 3 (#527) with genuine desktop and phone contexts.
-    test(
-      ownerPrivacyCaptureTitle,
-      { tag: ["@tablet", "@tablet-only"] },
-      async ({ browser }) => {
-        for (const [name, width, height] of [
-          ["desktop", 1440, 1000],
-          ["mobile-390", 390, 844],
-        ] as const) {
-          const mobile = name === "mobile-390";
-          const page = await browser.newPage({
-            viewport: { width, height },
-            isMobile: mobile,
-            hasTouch: mobile,
-          });
-          try {
-            await capturePrivacyDialogs(page, locale, name, role);
-          } finally {
-            await page.close();
-          }
-        }
-      },
-    );
-  }
-
   test.describe("Privacy and retention", () => {
     if (role === "tenant_admin")
       test.use({ timezoneId: "America/Los_Angeles" });

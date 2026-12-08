@@ -63,11 +63,10 @@ async function captureReview(
         })
         .click();
     }
-    await expect(
-      page
-        .getByRole("main")
-        .and(page.locator(`.theme-${theme} #platform-main`)),
-    ).toBeVisible();
+    await expect(page.locator("#platform-main")).toHaveCSS(
+      "color-scheme",
+      theme,
+    );
     await captureViewport(page, subject, details, {
       path: journeyCapturePath(name, info.project.name, theme, locale),
       animations: "disabled",
@@ -219,7 +218,7 @@ for (const scenario of [
           page,
           info,
           "platform-meta-deletion-before-review",
-          panel.locator("form").filter({ has: disposition }),
+          disposition.locator("xpath=ancestor::form[1]"),
           [
             disposition,
             panel.getByLabel(copy["platform.deletion.evidence"], {
