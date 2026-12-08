@@ -71,7 +71,6 @@ export function TeamAccess({ role, currentUserId, canManage, mutationHeaders, su
     if (next === activeTab) return true;
     if (activeTab === "teams" && !confirmUnsavedNavigation(t("teamsAdmin.discard"))) return false;
     setTab(next);
-    syncUrlViewParams({ tab: next === "members" ? null : next }, "team");
     return true;
   }, [activeTab, t]);
   const updateMemberQuery = useCallback((value: string) => {

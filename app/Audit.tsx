@@ -222,7 +222,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
   const categoryEntries =
     activeCategory === "all"
       ? entries
-      : entries.filter((row) => auditActionCategory(row.action) === activeCategory);
+      : entries;
   const filteredEntries = normalizedQuery
     ? entries.filter((row) => Object.values(presentation(row)).some((value) => value.toLocaleLowerCase(locale).includes(normalizedQuery)) && (activeCategory === "all" || auditActionCategory(row.action) === activeCategory))
     : categoryEntries;

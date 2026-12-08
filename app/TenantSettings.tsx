@@ -193,7 +193,6 @@ export function Settings({
     }
     try { window.sessionStorage.setItem(SETTINGS_SECTION_STORAGE_KEY, next); } catch { /* Navigation still works when storage is unavailable. */ }
     setSection(next);
-    syncUrlViewParams({ tab: next === "general" ? null : next }, "settings");
     return true;
   };
   useLayoutEffect(()=>{if(!loading)settingsNav.current?.querySelector<HTMLElement>(`#settings-tab-${activeSection}`)?.scrollIntoView({block:"nearest",inline:"nearest"})},[activeSection,loading]);
