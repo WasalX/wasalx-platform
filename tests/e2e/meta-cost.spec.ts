@@ -69,7 +69,12 @@ test("cost usage preserves exact money, role boundaries, account changes and com
   await page.keyboard.press("Tab");await expect(tableScroll).toBeFocused();
   await expect(tableScroll).toHaveCSS("outline-style","solid");await expect(tableScroll).toHaveCSS("outline-width","2px");
   const scroll=await tableScroll.evaluate(element=>({left:element.scrollLeft,max:element.scrollWidth-element.clientWidth,rtl:getComputedStyle(element).direction==="rtl"}));
-  if(testInfo.project.name==="mobile-390")expect(scroll.max).toBeGreaterThan(1);
+  // #1453: at 390 px each cost row is a stacked card, so the table never scrolls sideways and the amount sits inside the region.
+  if(testInfo.project.name==="mobile-390"){
+   expect(scroll.max).toBeLessThanOrEqual(1);
+   const[region,amount]=await Promise.all([tableScroll.boundingBox(),cost.getByText("USD 12345678901234567890.12",{exact:true}).first().boundingBox()]);
+   expect(region&&amount&&amount.x>=region.x-1&&amount.x+amount.width<=region.x+region.width+1).toBe(true);
+  }
   if(scroll.max>1){
    const key=scroll.rtl?(scroll.left>-scroll.max+1?"ArrowLeft":"ArrowRight"):(scroll.left<scroll.max-1?"ArrowRight":"ArrowLeft");
    await page.keyboard.press(key);
