@@ -17,18 +17,10 @@ client_bytes() {
   find dist/client -type f -printf '%s\n' | awk '{ total += $1 } END { print total }'
 }
 
-diag=$(mktemp -d)
-for id in a b; do
-  rm -rf dist
-  WASALX_CANDIDATE_TREE=$(printf "$id%.0s" $(seq 40)) pnpm run build >/dev/null
-  node --test --test-concurrency=1 --test-name-pattern='within budget' tests/rendered-html.test.mjs 2>&1 | grep -E 'first-load JS|^# (pass|fail)' || true
-  cp -r dist "$diag/$id"
-done
-rm -rf "$diag"
-for build in 1; do
+for build in 1 2; do
   rm -rf dist
   pnpm run build
   client_files >"$work/client-build-$build.sha256"
   echo "Build $build: $(wc -l <"$work/client-build-$build.sha256") client files, $(client_bytes) bytes"
 done
-# DIAG #1459: twice-build diff skipped while diagnosing
+diff -u "$work/client-build-1.sha256" "$work/client-build-2.sha256"
