@@ -1,8 +1,10 @@
 """Retry recognized registry failures within one command budget."""
 
 import codecs
+from contextlib import contextmanager
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -50,50 +52,142 @@ TERMINAL = re.compile(
     r"did not complete successfully: exit code)\b",
     re.IGNORECASE,
 )
+# Cosign prints these lines before its Sigstore calls and before its registry write.
+# Later phases come first so the last phase reached wins.
+COSIGN_PHASES = (
+    (re.compile(r"\bPushing [^:\n]+ to:"), "registry write"),
+    (re.compile(r"\bSigning artifact\b"), "Fulcio, TSA or Rekor"),
+)
+COSIGN_FIRST_PHASE = 'before "Signing artifact" (identity token or key setup)'
 
 
 def last_diagnostic(stderr):
     return (stderr or b"").decode("utf-8", errors="replace").strip().rsplit("\n", 1)[-1]
 
 
-def run_with_live_stderr(command, *, stdout, timeout):
-    # A file lets the relay finish on timeout even if a child still owns stderr.
+def utc_stamp():
+    now = time.time()
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + f".{int(now % 1 * 1000):03d}Z"
+
+
+def without_oidc_response(line):
+    status = ACTIONS_OIDC_STATUS.search(line)
+    return line[: status.end()] if status else line
+
+
+@contextmanager
+def relayed_output(*, stamp=False):
+    """Copy a child's output to stderr while it runs and collect the raw bytes.
+
+    A file lets the relay finish on timeout even if a child still owns it.
+    With stamp, each line gets a UTC timestamp and loses any OIDC response body.
+    """
     captured = bytearray()
     finished = Event()
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    pending = ""
+
+    def emit(text, final=False):
+        nonlocal pending
+        if stamp:
+            lines = (pending + text).split("\n")
+            pending = lines.pop()
+            if final and pending:
+                lines.append(pending)
+                pending = ""
+            text = "".join(f"{utc_stamp()} {without_oidc_response(line)}\n" for line in lines)
+        sys.stderr.write(text)
+        sys.stderr.flush()
+
     with tempfile.TemporaryDirectory() as directory:
-        log = os.path.join(directory, "stderr")
+        log = os.path.join(directory, "output")
         with open(log, "wb") as writer, open(log, "rb") as reader:
             def flush_progress():
                 available = os.fstat(reader.fileno()).st_size - reader.tell()
                 chunk = reader.read(available)
                 captured.extend(chunk)
-                sys.stderr.write(decoder.decode(chunk))
-                sys.stderr.flush()
+                emit(decoder.decode(chunk))
 
             def relay():
                 while not finished.wait(0.05):
                     flush_progress()
                 flush_progress()
-                sys.stderr.write(decoder.decode(b"", final=True))
-                sys.stderr.flush()
+                emit(decoder.decode(b"", final=True), final=True)
 
             thread = Thread(target=relay)
             thread.start()
             try:
-                try:
-                    result = subprocess.run(
-                        command, check=True, stdout=stdout, stderr=writer, timeout=timeout
-                    )
-                finally:
-                    writer.close()
-                    finished.set()
-                    thread.join()
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-                error.stderr = bytes(captured)
-                raise
+                yield writer, captured
+            finally:
+                writer.close()
+                finished.set()
+                thread.join()
+
+
+def run_with_live_stderr(command, *, stdout, timeout):
+    failure = None
+    with relayed_output() as (writer, captured):
+        try:
+            result = subprocess.run(
+                command, check=True, stdout=stdout, stderr=writer, timeout=timeout
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            failure = error
+    if failure is not None:
+        failure.stderr = bytes(captured)
+        raise failure
     result.stderr = bytes(captured)
     return result
+
+
+def cosign_phase(output):
+    text = (output or b"").decode("utf-8", errors="replace")
+    for marker, call in COSIGN_PHASES:
+        reached = list(marker.finditer(text))
+        if reached:
+            return f'after "{reached[-1][0]}" ({call})'
+    return COSIGN_FIRST_PHASE
+
+
+def run_with_stack_dump(command, *, timeout, grace):
+    """Run cosign with timestamped output; at its deadline, get Go stacks before the kill.
+
+    SIGQUIT goes out grace seconds before the deadline, so the stacks fit inside it.
+    The Go runtime then prints every goroutine stack, naming the blocked call.
+    """
+    quit_at = max(timeout - grace, 0)
+    quit_offset = killed = None
+    with relayed_output(stamp=True) as (writer, captured):
+        process = subprocess.Popen(command, stdout=writer, stderr=writer)
+        try:
+            returncode = process.wait(timeout=quit_at)
+        except subprocess.TimeoutExpired:
+            quit_offset = os.fstat(writer.fileno()).st_size
+            process.send_signal(signal.SIGQUIT)
+            try:
+                returncode = process.wait(timeout=timeout - quit_at)
+                killed = False
+            except subprocess.TimeoutExpired:
+                process.kill()
+                returncode = process.wait()
+                killed = True
+    output = bytes(captured)
+    if quit_offset is not None:
+        # Classify the attempt on what cosign printed before the stack dump.
+        before = output[:quit_offset]
+        outcome = (
+            "was killed at the deadline" if killed else f"exited with status {returncode}"
+        )
+        print(
+            f"{utc_stamp()} Cosign deadline phase: {cosign_phase(before)}. "
+            f"{' '.join(command[:2])} got SIGQUIT {timeout - quit_at:g} s before "
+            f"its {timeout:g} s deadline and {outcome}.",
+            file=sys.stderr,
+        )
+        raise subprocess.TimeoutExpired(command, timeout, stderr=before)
+    if returncode:
+        raise subprocess.CalledProcessError(returncode, command, stderr=output)
+    return subprocess.CompletedProcess(command, 0, stderr=output)
 
 
 def registry_output(
@@ -108,9 +202,17 @@ def registry_output(
     retry_missing_bundle=False,
     retry_actions_oidc=False,
     retry_go_proxy=False,
+    stack_dump_grace=None,
     report_failure=None,
 ):
-    """Apply the per-attempt timeout and optional budget across attempts and backoff."""
+    """Apply the per-attempt timeout and optional budget across attempts and backoff.
+
+    With stack_dump_grace, the command is cosign: its merged output streams with
+    UTC timestamps, and a deadline names the last phase it reached.
+    """
+    if stack_dump_grace is not None and timeout is None:
+        raise ValueError("A stack dump needs a per-attempt timeout")
+    streamed = stream_stderr or stack_dump_grace is not None
     deadline = time.monotonic() + budget if budget is not None else None
     for attempt in range(len(delays) + 1):
         attempt_timeout = timeout
@@ -121,7 +223,11 @@ def registry_output(
             attempt_timeout = min(timeout, remaining) if timeout is not None else remaining
         try:
             stdout = subprocess.PIPE if capture_stdout else None
-            if stream_stderr:
+            if stack_dump_grace is not None:
+                result = run_with_stack_dump(
+                    command, timeout=attempt_timeout, grace=stack_dump_grace
+                )
+            elif stream_stderr:
                 result = run_with_live_stderr(command, stdout=stdout, timeout=attempt_timeout)
             else:
                 result = subprocess.run(
@@ -149,7 +255,7 @@ def registry_output(
                         f"Actions OIDC identity token request failed with HTTP {oidc_status[1]}.",
                         file=sys.stderr,
                     )
-                elif diagnostic and not stream_stderr:
+                elif diagnostic and not streamed:
                     sys.stderr.write(diagnostic)
             if attempt == len(delays) or (
                 isinstance(error, subprocess.CalledProcessError) and error.returncode <= 0
@@ -226,6 +332,6 @@ def registry_output(
                 )
             time.sleep(delays[attempt])
         else:
-            if result.stderr and report_failure is None and not stream_stderr:
+            if result.stderr and report_failure is None and not streamed:
                 sys.stderr.write(result.stderr.decode("utf-8", errors="replace"))
             return result.stdout

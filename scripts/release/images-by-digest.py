@@ -1212,7 +1212,10 @@ def publish(receipt_path):
     }
     predicate_path = str(receipt_path) + ".predicate.json"
     write(predicate_path, predicate)
-    signing_limits = dict(timeout=28, budget=60, delays=(2,), retry_actions_oidc=True)
+    # SIGQUIT 2 s before each 28 s deadline prints the stack of the blocked Sigstore or registry call.
+    signing_limits = dict(
+        timeout=28, budget=60, delays=(2,), retry_actions_oidc=True, stack_dump_grace=2
+    )
     registry_output("cosign", "sign", "--yes", reference, **signing_limits)
     registry_output(
         "cosign",
