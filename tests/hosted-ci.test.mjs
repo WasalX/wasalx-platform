@@ -784,9 +784,10 @@ function workflowJobLimits(workflows) {
   return limits;
 }
 
-// On a pull request the checkout is the merge commit, and its first parent is the base branch.
-function baseBranchJobLimits() {
-  if (process.env.GITHUB_EVENT_NAME !== "pull_request") return undefined;
+// The PR gate's Unit job checks out the merge commit with its first parent, the base branch. Other jobs that run this
+// suite, such as the advisory TypeScript comparison, have no base commit and skip the comparison.
+function baseBranchJobLimits({ GITHUB_EVENT_NAME: event, GITHUB_JOB: job } = process.env) {
+  if (event !== "pull_request" || job !== "checks") return undefined;
   const git = (...args) => execFileSync("git", args, { cwd: repository, encoding: "utf8", windowsHide: true });
   const files = git("ls-tree", "--name-only", "HEAD^1", ".github/workflows/").split("\n").filter(path => /\.ya?ml$/u.test(path));
   return {
@@ -828,6 +829,12 @@ test("job limits fail above their cap without an unexpired dated deviation", asy
     assert.deepEqual(jobLimitFindings(limit(20, {}), holds(5), "2026-12-08"),
       [label + ": 20 min is above the 5 min its deviation holds"]);
     assert.deepEqual(jobLimitFindings(overCap, holds(5), "2026-12-08"), []);
+  });
+  await t.test("only the PR gate's Unit job reads the base branch", () => {
+    for (const env of [{ GITHUB_EVENT_NAME: "pull_request", GITHUB_JOB: "typescript-comparison" },
+      { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_JOB: "checks" }, { GITHUB_EVENT_NAME: "merge_group", GITHUB_JOB: "checks" }]) {
+      assert.equal(baseBranchJobLimits(env), undefined, JSON.stringify(env));
+    }
   });
   await t.test("a limit raised with its row against the base branch fails, and one lowered with it passes", () => {
     const base = { limits: new Map([[label, 4]]), deviations: holds(4) };
