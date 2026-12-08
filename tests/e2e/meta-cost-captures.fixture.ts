@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import type {
   MetaCostStatementSummary,
   MetaCostUsageSnapshot,
@@ -130,16 +130,31 @@ export function registerMetaCostCaptures(
         history.getByText(`USD ${statement.amount}`, { exact: true }),
       ).toBeVisible();
       await expect(cost.getByRole("status")).toHaveCount(0);
-      const capture = (name: string) =>
-        page.screenshot({
+      // Every frame scrolls to its subject and proves it is on screen, so a
+      // capture that misses what it documents fails instead of passing.
+      const capture = async (
+        name: string,
+        subject: Locator,
+        ...details: Locator[]
+      ) => {
+        await subject.scrollIntoViewIfNeeded();
+        for (const shown of [subject, ...details])
+          await expect(shown, `${name} subject`).toBeInViewport();
+        await page.screenshot({
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
           caret: "hide",
           scale: "css",
         });
+      };
 
-      await summary.scrollIntoViewIfNeeded();
-      await capture("meta-cost-usage");
+      const usageRows = table.locator("tbody").getByRole("row");
+      await capture(
+        "meta-cost-usage",
+        table,
+        usageRows.first(),
+        usageRows.last(),
+      );
 
       await history
         .getByRole("button", { name: t("cost.statement.details"), exact: true })
@@ -148,14 +163,11 @@ export function registerMetaCostCaptures(
         name: t("cost.statement.details"),
         exact: true,
       });
-      await expect(
-        detail.getByText("USD 0.886544", { exact: true }),
-      ).toBeVisible();
-      await expect(
-        detail.getByText("USD -0.12", { exact: true }),
-      ).toBeVisible();
-      await detail.scrollIntoViewIfNeeded();
-      await capture("meta-cost-statements");
+      const difference = detail.getByText("USD 0.886544", { exact: true });
+      const adjustment = detail.getByText("USD -0.12", { exact: true });
+      await expect(difference).toBeVisible();
+      await expect(adjustment).toBeVisible();
+      await capture("meta-cost-statements", detail, difference, adjustment);
     });
   }
 }
