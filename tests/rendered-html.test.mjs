@@ -31,7 +31,7 @@ before(async () => {
   try {
     await pollFor(async () => {
       if (serverExit) throw new Error(`Test server exited before readiness (${JSON.stringify(serverExit)}).`);
-      try { return (await fetch(`${origin()}/api/health`)).ok; }
+      try { return (await fetch(`${origin()}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok; }
       catch (error) { if (error instanceof Error) serverError += `\n${error.message}`; return false; }
     }, "Test server did not become ready", 60_000, 250);
   } catch (error) { throw new Error("Test server readiness failed. " + serverError, { cause: error }); }
@@ -39,7 +39,7 @@ before(async () => {
 
 after(() => { server?.kill("SIGTERM"); });
 
-async function render(path = "/app") { return fetch(`${origin()}${path}`, { headers: { accept: "text/html" } }); }
+async function render(path = "/app") { return fetch(`${origin()}${path}`, { headers: { accept: "text/html" }, signal: AbortSignal.timeout(10_000) }); }
 
 async function freePort() {
   const listener = createServer();
@@ -89,7 +89,7 @@ test("public and app pages serve the WX browser icon with a purple X", async () 
     const link = html.match(/<link\b(?=[^>]*rel="icon")(?=[^>]*href="([^"]+)")[^>]*>/u);
     assert.ok(link, `${path} has a browser icon`);
     assert.equal(link[1], "/favicon.svg?v=wx-1");
-    const icon = await fetch(new URL(link[1], origin()));
+    const icon = await fetch(new URL(link[1], origin()), { signal: AbortSignal.timeout(10_000) });
     assert.equal(icon.status, 200);
     assert.match(icon.headers.get("content-type"), /image\/svg\+xml/u);
     const svg = await icon.text();
@@ -127,7 +127,7 @@ test("unknown and inherited invitation states render the safe failure page", asy
 });
 
 test("legacy tenant deep links redirect to the route-backed console", async () => {
-  const response = await fetch(`${origin()}/?view=connections&connection=connection-1`, { redirect: "manual" });
+  const response = await fetch(`${origin()}/?view=connections&connection=connection-1`, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
   assert.equal(response.status, 307);
   assert.equal(response.headers.get("location"), "/app?view=connections&connection=connection-1");
 });

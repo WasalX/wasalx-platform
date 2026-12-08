@@ -1005,7 +1005,7 @@ function ClientTable({
             />
           </label>
           <WideTable label={t("routing.clients.tableLabel")}>
-            <table className="routing-table">
+            <table className="stacked-table routing-table">
               <thead>
                 <tr>
                   <th>{t("routing.clients.client")}</th>
@@ -1021,7 +1021,7 @@ function ClientTable({
                       <b>{client.name}</b>
                       <small>{t("routing.clients.ownedBy", { source: sourceNames.get(client.routeSourceId) ?? t("routing.clients.unknownSource") })}</small>
                     </th>
-                    <td>
+                    <td data-label={t("routing.clients.matches")}>
                       <ul>
                         {client.matchers.map((matcher, index) => (
                           <li key={`${matcher.kind}-${matcher.value}-${index}`}>
@@ -1035,7 +1035,7 @@ function ClientTable({
                         ))}
                       </ul>
                     </td>
-                    <td>
+                    <td data-label={t("routing.clients.route")}>
                       <b>{groupLabel(catalog, client.zammadGroupId, t)}</b>
                       <small>
                         {client.ownerId
@@ -1043,7 +1043,7 @@ function ClientTable({
                           : t("routing.clients.automaticOwner")}
                       </small>
                     </td>
-                    <td>
+                    <td data-label={t("routing.clients.escalation")}>
                       {client.escalationGroupId ? (
                         <>
                           <b>{groupLabel(catalog, client.escalationGroupId, t)}</b>

@@ -39,6 +39,7 @@ import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access
 import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } from "./slice-three-access.fixture";
 import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
+import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import {
   consumeExpectedTeamActionError,
@@ -506,4 +507,5 @@ registerSliceThreeUiRegressions("ar", role, open, (page, path, status) =>
 registerSliceFourTabletJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
+registerUrlStateJourneys("ar", role, open);
 registerSettingsControlJourneys("ar", role, open);
