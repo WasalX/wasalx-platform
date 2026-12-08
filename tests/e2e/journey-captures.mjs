@@ -1,7 +1,10 @@
 import { appendFileSync, lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { browserReportPath, browserShard } from "../../scripts/release/browser-shards.mjs";
+import {
+  browserReportPath,
+  browserShard,
+} from "../../scripts/release/browser-shards.mjs";
 
 const themes = ["light", "dark"];
 const locales = ["en", "ar"];
@@ -11,6 +14,14 @@ export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
 export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
+export const privacyExportCaptureTitle =
+  "Tenant administrator captures the privacy export dialog";
+export const ownerPrivacyCaptureTitle =
+  "Owner captures privacy deletion and legal hold dialogs";
+export const publicReceiptCaptureTitle =
+  "Concurrent public deletion receipt lookups agree on safe status";
+export const deletionReviewCaptureTitle =
+  "records a decision against the listed receipt version";
 
 const tenantDesign = {
   ...standardCapture,
@@ -29,7 +40,8 @@ const operations = (area) => ({
 const platformCapture = {
   ...standardCapture,
   file: "platform-operations.spec.ts",
-  title: (theme) => `a stale tenant suspension in ${theme} shows a conflict, reloads and retries under a new key`,
+  title: (theme) =>
+    `a stale tenant suspension in ${theme} shows a conflict, reloads and retries under a new key`,
 };
 const adminCapture = {
   ...standardCapture,
@@ -41,26 +53,56 @@ const metaCostCapture = {
   file: "meta-cost-captures.fixture.ts",
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
 };
+const ownerPrivacyCapture = {
+  ...standardCapture,
+  project: "tablet-820",
+  file: "privacy-settings.fixture.ts",
+  title: () => ownerPrivacyCaptureTitle,
+};
+const publicReceiptCapture = {
+  ...standardCapture,
+  themes: ["light", "dark-preview"],
+  file: "meta-deletion.fixture.ts",
+  title: () => publicReceiptCaptureTitle,
+};
+const deletionReviewCapture = {
+  ...standardCapture,
+  file: "meta-deletion-operator.spec.ts",
+  title: () => `Meta deletion review ${deletionReviewCaptureTitle}`,
+};
 
 const applicationCaptures = {
   "workspace-access-ready": {
     ...standardCapture,
-    title: () => "workspace membership linking preserves explicit review and access boundaries",
+    title: () =>
+      "workspace membership linking preserves explicit review and access boundaries",
   },
   "tenant-shell": tenantDesign,
-  "tenant-shell-menu-open": { ...tenantDesign, viewports: { desktop: "mobile-390" } },
-  "tenant-shell-collapsed-rail": { ...tenantDesign, viewports: { desktop: "tablet-820" } },
+  "tenant-shell-menu-open": {
+    ...tenantDesign,
+    viewports: { desktop: "mobile-390" },
+  },
+  "tenant-shell-collapsed-rail": {
+    ...tenantDesign,
+    viewports: { desktop: "tablet-820" },
+  },
   "tenant-inbox": tenantDesign,
   "tenant-cases": tenantDesign,
   "tenant-settings": tenantDesign,
   "tenant-settings-privacy": tenantDesign,
+  "privacy-deletion-dialog": ownerPrivacyCapture,
+  "privacy-legal-hold-dialog": ownerPrivacyCapture,
   "tenant-groups": tenantDesign,
-  "tenant-groups-paused": { ...tenantDesign, viewports: { "mobile-390": "mobile-390" } },
+  "tenant-groups-paused": {
+    ...tenantDesign,
+    viewports: { "mobile-390": "mobile-390" },
+  },
   "invitation-incomplete": {
     ...standardCapture,
     themes: ["light", "dark-preview"],
     file: "public-site.spec.ts",
-    title: () => "public access pages keep safe invitation fallbacks and keyboard navigation",
+    title: () =>
+      "public access pages keep safe invitation fallbacks and keyboard navigation",
   },
   "workflow-automation-list": operations("workflow-automation"),
   "workflow-automation-edit": operations("workflow-automation"),
@@ -77,6 +119,11 @@ const applicationCaptures = {
 const platformCaptures = {
   "platform-console": platformCapture,
   "platform-stale-write": platformCapture,
+  "platform-meta-deletion-before-review": deletionReviewCapture,
+  "platform-meta-deletion-after-review": deletionReviewCapture,
+  "public-deletion-receipt-valid": publicReceiptCapture,
+  "public-deletion-receipt-unavailable": publicReceiptCapture,
+  "public-deletion-receipt-expired": publicReceiptCapture,
 };
 const adminCaptures = {
   "support-access": adminCapture,
@@ -91,8 +138,17 @@ const adminCaptures = {
   "tenant-quick-jump": { ...adminCapture, viewports: { desktop: "desktop" } },
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
+  "privacy-export-dialog": {
+    ...standardCapture,
+    file: "privacy-settings.fixture.ts",
+    title: () => privacyExportCaptureTitle,
+  },
 };
-const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
+const captures = {
+  ...applicationCaptures,
+  ...platformCaptures,
+  ...adminCaptures,
+};
 const captureSets = {
   "tenant-owner": applicationCaptures,
   "tenant-admin": adminCaptures,
@@ -100,7 +156,9 @@ const captureSets = {
 };
 
 export function journeyCapturePath(capture, viewport, theme, locale) {
-  const entry = Object.hasOwn(captures, capture) ? captures[capture] : undefined;
+  const entry = Object.hasOwn(captures, capture)
+    ? captures[capture]
+    : undefined;
   if (
     !entry?.themes.includes(theme) ||
     !Object.values(entry.viewports).includes(viewport) ||
@@ -114,13 +172,14 @@ export function journeyCapturePath(capture, viewport, theme, locale) {
 }
 
 export function journeyCaptureProducers(locale, shard) {
-  const applicationSpec = locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
+  const applicationSpec =
+    locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
   return Object.entries(captureSets[shard]).flatMap(([capture, entry]) =>
     Object.entries(entry.viewports).flatMap(([project, viewport]) =>
       entry.themes.map((theme) => ({
         path: journeyCapturePath(capture, viewport, theme, locale),
         file: entry.file ?? applicationSpec,
-        project,
+        project: entry.project ?? project,
         title: entry.title(theme),
       })),
     ),
@@ -149,22 +208,26 @@ export function journeyCapturePaths(locale, shard, cases = []) {
   const platform = shard === "platform";
   const ownerShard = shard === "tenant-owner";
   const ownerViewport = platform || ownerShard ? undefined : shard;
-  if (ownerViewport !== undefined && !Object.hasOwn(standardViewports, ownerViewport)) {
+  if (
+    ownerViewport !== undefined &&
+    !Object.hasOwn(standardViewports, ownerViewport)
+  ) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
   const captureSet = platform ? platformCaptures : applicationCaptures;
-  return Object.entries(captureSet).flatMap(([capture, { themes, viewports }]) =>
-    Object.entries(viewports).flatMap(([owner, viewport]) =>
+  return Object.entries(captureSet).flatMap(([capture, entry]) =>
+    Object.entries(entry.viewports).flatMap(([owner, viewport]) =>
       (ownerViewport === undefined || ownerViewport === owner) &&
       (!ownerShard ||
         cases.some(
-          ({ project, file }) =>
-            project === owner &&
-            (capture === "invitation-incomplete"
-              ? file === "public-site.spec.ts"
+          ({ project, file, title }) =>
+            project === (entry.project ?? owner) &&
+            (entry.file
+              ? file === entry.file &&
+                entry.themes.some((theme) => title === entry.title(theme))
               : file === "application.spec.ts" || file === "arabic.spec.ts"),
         ))
-        ? themes.map((theme) =>
+        ? entry.themes.map((theme) =>
             journeyCapturePath(capture, viewport, theme, locale),
           )
         : [],

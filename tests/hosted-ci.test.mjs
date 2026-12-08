@@ -428,6 +428,12 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       .flatMap(plan => journeyCapturePaths(locale, "tenant-owner", plan.cases));
     assert.deepEqual(ownerCaptures.sort(), journeyCapturePaths(locale).sort(),
       `Owner shards must verify every ${locale} capture exactly once`);
+    for (const { suite, cases } of ownerPlans.filter(plan => plan.locale === locale)) {
+      const dialogs = journeyCapturePaths(locale, "tenant-owner", cases).filter(path =>
+        /\/privacy-(?:deletion|legal-hold)-dialog-/u.test(path));
+      assert.equal(dialogs.length, suite.shard === 3 ? 8 : 0,
+        `Owner-only privacy dialogs must run on ${locale} shard 3`);
+    }
     const admins = { argv, env: { ...env, WASALX_E2E_ROLES: "tenant_admin,supervisor" } };
     const byId = (a, b) => a.id.localeCompare(b.id, "en");
     const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
@@ -439,7 +445,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    assert.equal(new Set(adminCaptures).size, 46, `Missing ${locale} administrator captures`);
+    assert.equal(new Set(adminCaptures).size, 50, `Missing ${locale} administrator captures`);
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-light-${locale}.png`));
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-dark-${locale}.png`));
     assert(!adminCaptures.some(path => path.includes("tenant-quick-jump-mobile-390-")));
@@ -2756,11 +2762,19 @@ test("Successful owner, administrator and platform fixture shards retain every n
     const allPaths = journeyCapturePaths(locale);
     assert.deepEqual(viewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
     assert.equal(new Set(allPaths).size, allPaths.length);
-    const platformPaths = ["platform-console", "platform-stale-write"].flatMap(screen =>
+    const platformPaths = [
+      "platform-console", "platform-stale-write",
+      "platform-meta-deletion-before-review", "platform-meta-deletion-after-review",
+    ].flatMap(screen =>
       viewports.flatMap(viewport => ["light", "dark"].map(theme =>
         `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
       )),
     );
+    platformPaths.push(...[
+      "public-deletion-receipt-valid", "public-deletion-receipt-unavailable", "public-deletion-receipt-expired",
+    ].flatMap(screen => viewports.flatMap(viewport => ["light", "dark-preview"].map(theme =>
+      `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
+    ))));
     assert(!platformPaths.some(path => allPaths.includes(path)));
     for (const shard of [...viewports, "platform"]) {
       const paths = journeyCapturePaths(locale, shard);

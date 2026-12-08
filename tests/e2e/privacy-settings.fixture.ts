@@ -11,6 +11,12 @@ import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { waitForTenantView } from "./tenant-view-ready";
 import { pressWhenReady } from "../helpers/browser-readiness.mjs";
+import {
+  journeyCapturePath,
+  ownerPrivacyCaptureTitle,
+  privacyExportCaptureTitle,
+} from "./journey-captures.mjs";
+import { captureViewport } from "./viewport-capture";
 
 const requestsPath = "/api/privacy/requests";
 const holdsPath = "/api/privacy/holds";
@@ -19,6 +25,7 @@ const receiptPath = "/api/privacy/receipt";
 const readyExport = `${requestsPath}/72000000-0000-4000-8000-000000000001`;
 const failedExport = `${requestsPath}/72000000-0000-4000-8000-000000000003`;
 const createdAt = "2026-11-25T22:15:00.000Z";
+const privacyClock = new Date("2026-11-26T12:00:00.000Z");
 const uuid = /^[0-9a-f-]{36}$/u;
 type ExpectedPrivacyResponse = {
   request: Request;
@@ -26,6 +33,89 @@ type ExpectedPrivacyResponse = {
   matches: number;
 };
 const expectedPrivacyResponses = new WeakMap<Page, ExpectedPrivacyResponse>();
+
+async function capturePrivacyDialogs(
+  page: Page,
+  locale: Locale,
+  viewport: string,
+  role: "tenant_owner" | "tenant_admin",
+) {
+  const t = createTranslator(getMessages(locale));
+  const dialogs =
+    role === "tenant_owner"
+      ? ([
+          {
+            capture: "privacy-deletion-dialog",
+            open: "tenant.privacy.action.requestDeletion",
+            title: "tenant.privacy.requestDialog.deleteTitle",
+            detail: "tenant.privacy.requestDialog.irreversible",
+          },
+          {
+            capture: "privacy-legal-hold-dialog",
+            open: "tenant.privacy.action.createHold",
+            title: "tenant.privacy.holdDialog.title",
+            detail: "tenant.privacy.table.reason",
+          },
+        ] as const)
+      : ([
+          {
+            capture: "privacy-export-dialog",
+            open: "tenant.privacy.action.requestExport",
+            title: "tenant.privacy.requestDialog.exportTitle",
+            detail: "tenant.privacy.requestDialog.exportLimits",
+          },
+        ] as const);
+
+  await page.clock.setFixedTime(privacyClock);
+  await page.goto("/app?view=settings");
+  const workspace = await waitForTenantView(page, "settings");
+  await expect(page.locator("html")).toHaveAttribute(
+    "dir",
+    locale === "ar" ? "rtl" : "ltr",
+  );
+  const privacy = t("tenant.settings.sections.privacy");
+  await workspace.getByRole("tab", { name: privacy, exact: true }).click();
+  const panel = workspace.getByRole("tabpanel", { name: privacy });
+  const application = page.locator('[data-application-ready="true"]');
+
+  for (const theme of ["dark", "light"] as const) {
+    if (theme === "light") {
+      await page
+        .getByRole("button", {
+          name: t("tenant.theme.switchLight"),
+          exact: true,
+        })
+        .click();
+    }
+    await expect(application).toHaveCSS("color-scheme", theme);
+    for (const { capture, open, title, detail } of dialogs) {
+      await panel.getByRole("button", { name: t(open), exact: true }).click();
+      const dialog = panel.getByRole("dialog", { name: t(title), exact: true });
+      const field =
+        capture === "privacy-legal-hold-dialog"
+          ? dialog.getByRole("textbox", { name: t(detail) })
+          : dialog.getByText(t(detail), { exact: true });
+      await captureViewport(
+        page,
+        dialog,
+        [dialog.getByRole("heading", { name: t(title), exact: true }), field],
+        {
+          path: journeyCapturePath(capture, viewport, theme, locale),
+          animations: "disabled",
+          caret: "hide",
+          scale: "css",
+        },
+      );
+      await dialog
+        .getByRole("button", {
+          name: t("tenant.privacy.action.cancel"),
+          exact: true,
+        })
+        .click();
+      await expect(dialog).toHaveCount(0);
+    }
+  }
+}
 
 export function consumeExpectedPrivacyResponse(
   page: Page,
@@ -52,11 +142,42 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
   const canExport = ["tenant_owner", "tenant_admin"].includes(role);
   const owner = role === "tenant_owner";
 
+  if (role === "tenant_admin") {
+    test(privacyExportCaptureTitle, async ({ page }, info) => {
+      await capturePrivacyDialogs(page, locale, info.project.name, role);
+    });
+  }
+  if (owner) {
+    // Keep owner-only captures on shard 3 (#527) with genuine desktop and phone contexts.
+    test(
+      ownerPrivacyCaptureTitle,
+      { tag: ["@tablet", "@tablet-only"] },
+      async ({ browser }) => {
+        for (const [name, width, height] of [
+          ["desktop", 1440, 1000],
+          ["mobile-390", 390, 844],
+        ] as const) {
+          const mobile = name === "mobile-390";
+          const page = await browser.newPage({
+            viewport: { width, height },
+            isMobile: mobile,
+            hasTouch: mobile,
+          });
+          try {
+            await capturePrivacyDialogs(page, locale, name, role);
+          } finally {
+            await page.close();
+          }
+        }
+      },
+    );
+  }
+
   test.describe("Privacy and retention", () => {
     if (role === "tenant_admin")
       test.use({ timezoneId: "America/Los_Angeles" });
     test.beforeEach(async ({ page }) => {
-      await page.clock.setFixedTime(new Date("2026-11-26T12:00:00.000Z"));
+      await page.clock.setFixedTime(privacyClock);
     });
 
     test("lists requests and holds with role-appropriate privacy access", async ({

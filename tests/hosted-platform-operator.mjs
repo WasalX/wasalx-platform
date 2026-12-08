@@ -21,7 +21,10 @@ import {
   tenantName,
   withSignedPlatformFixture,
 } from "./support/signed-platform-fixture.mjs";
-import { assertSignedOperatorDeletionReview } from "./support/signed-platform-operator-journeys.mjs";
+import {
+  assertSignedOperatorDeletionReview,
+  withSignedPublicDeletionClock,
+} from "./support/signed-platform-operator-journeys.mjs";
 import {
   operatorAssertionMessage,
   operatorCaseProgress,
@@ -30,13 +33,19 @@ import {
 const standardCases = new Map([
   ["meta-cost-operator.spec.ts", 5],
   ["meta-transition-operator.spec.ts", 5],
-  ["meta-deletion-operator.spec.ts", 4],
+  ["meta-deletion.fixture.ts", 1],
   ["platform-operations.spec.ts", 8],
   ["platform-worker-conflict.spec.ts", 1],
 ]);
 const projects = new Map([
-  ["desktop", standardCases],
-  ["mobile-390", standardCases],
+  [
+    "desktop",
+    new Map([...standardCases, ["meta-deletion-operator.spec.ts", 5]]),
+  ],
+  [
+    "mobile-390",
+    new Map([...standardCases, ["meta-deletion-operator.spec.ts", 4]]),
+  ],
   [
     "tablet-820",
     new Map([
@@ -264,7 +273,7 @@ async function runRegisteredCases(locale, env, scratch) {
         expected.has(key) &&
         Number.isSafeInteger(spec.line)
       ) {
-        const caseName = `${spec.file.slice(0, -".spec.ts".length)}-${test.projectName}-${spec.line}`;
+        const caseName = `${spec.file.replace(/\.(?:spec|fixture)\.ts$/u, "")}-${test.projectName}-${spec.line}`;
         await retainFailureAttachments(
           first.attachments,
           results,
@@ -325,7 +334,7 @@ try {
         resources.admin,
       );
       phase = "signed deletion review and replay";
-      await assertSignedOperatorDeletionReview({
+      const deletionReceipt = await assertSignedOperatorDeletionReview({
         admin: resources.admin,
         context,
         page,
@@ -345,20 +354,27 @@ try {
       );
 
       phase = "registered cases";
-      await runRegisteredCases(
-        locale,
-        {
-          ...process.env,
-          WASALX_E2E_LOCALE: locale,
-          WASALX_E2E_PLATFORM_URL: portalOrigin + "/platform#tenants",
-          WASALX_E2E_PLATFORM_STORAGE_STATE: statePath,
-          WASALX_E2E_PLATFORM_TENANT_ID: tenantId,
-          WASALX_E2E_PLATFORM_TENANT_NAME: tenantName,
-          WASALX_E2E_PLATFORM_WORKER_KEY: workerKey,
-          WASALX_E2E_REUSE_SERVER: "1",
-          WASALX_E2E_BROWSER_PATH: browserExecutable,
-        },
-        scratch,
+      await withSignedPublicDeletionClock(
+        resources.admin,
+        deletionReceipt.id,
+        async (expired) =>
+          runRegisteredCases(
+            locale,
+            {
+              ...process.env,
+              WASALX_E2E_LOCALE: locale,
+              WASALX_E2E_PLATFORM_URL: portalOrigin + "/platform#tenants",
+              WASALX_E2E_PLATFORM_STORAGE_STATE: statePath,
+              WASALX_E2E_PLATFORM_TENANT_ID: tenantId,
+              WASALX_E2E_PLATFORM_TENANT_NAME: tenantName,
+              WASALX_E2E_PLATFORM_WORKER_KEY: workerKey,
+              WASALX_E2E_DELETION_RECEIPT: deletionReceipt.locator,
+              WASALX_E2E_EXPIRED_DELETION_RECEIPT: expired,
+              WASALX_E2E_REUSE_SERVER: "1",
+              WASALX_E2E_BROWSER_PATH: browserExecutable,
+            },
+            scratch,
+          ),
       );
       phase = "signed privacy paging";
       await test("signed privacy settings expose all records", (t) =>

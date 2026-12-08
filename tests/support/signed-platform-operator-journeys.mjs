@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { platformTenantCell, sha256 } from "./signed-platform-fixture.mjs";
+import { withPostgresClock } from "./postgres-clock.mjs";
 
 const overview = "app.operator_platform_operations_overview(text,text)";
 const platformRole = "wasalx_platform_operations_client";
@@ -230,6 +231,34 @@ export async function assertSignedOperatorDeletionReview({
       },
     },
   ]);
+  return { id, locator };
+}
+
+export async function withSignedPublicDeletionClock(admin, receiptId, run) {
+  const expired = sha256("synthetic-expired-deletion-locator");
+  const {
+    rows: [{ expires_at: expiry }],
+  } = await admin.query(
+    `INSERT INTO public.meta_deletion_receipts (
+       app_id, subject_digest, payload_sha256, verification_key_fingerprint,
+       issued_seconds, locator, received_at, expires_at, replay_until
+     )
+     SELECT app_id, subject_digest, $2, verification_key_fingerprint,
+       issued_seconds, $3, received_at, received_at + interval '1 day', replay_until
+       FROM public.meta_deletion_receipts WHERE id = $1
+     RETURNING expires_at::text`,
+    [receiptId, sha256("synthetic-expired-deletion-payload"), expired],
+  );
+
+  return withPostgresClock(
+    admin,
+    "app.meta_deletion_receipt_status(text)",
+    async (advance) => {
+      // One receipt expires at this instant while the existing held receipt stays valid.
+      await advance(expiry);
+      return run(expired);
+    },
+  );
 }
 
 export async function assertSignedOperatorBoundary(

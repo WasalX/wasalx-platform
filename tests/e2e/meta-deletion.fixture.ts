@@ -1,7 +1,174 @@
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
-import { expect,test,type Page,type TestInfo } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+  type Response,
+  type Route,
+  type TestInfo,
+} from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import type { Locale } from "../../lib/i18n/locales.ts";
+import { requireFixtureInput } from "./fixture-prerequisites.mjs";
+import {
+  journeyCapturePath,
+  publicReceiptCaptureTitle,
+} from "./journey-captures.mjs";
+import { captureViewport } from "./viewport-capture";
+
+const publicPath = "/privacy/meta-deletion";
+const statusPath = "/api/meta-deletion/status";
+
+async function assertPublicStatus(
+  response: Response,
+  code: string,
+  state: "HELD" | "UNAVAILABLE",
+) {
+  const request = response.request();
+  expect(request.method()).toBe("POST");
+  expect(new URL(request.url()).search).toBe("");
+  expect(request.postDataJSON()).toEqual({ code });
+  expect(await request.headerValue("cookie")).toBeNull();
+  expect(response.status()).toBe(200);
+  expect(await response.headerValue("cache-control")).toContain("no-store");
+  expect(await response.headerValue("referrer-policy")).toBe("no-referrer");
+  expect(await response.json()).toEqual({ state });
+}
+
+export function registerPublicDeletionReceiptCaptures(locale: Locale) {
+  const copy = getMessages(locale);
+  test.describe("Public deletion receipt", () => {
+    test.use({ storageState: { cookies: [], origins: [] } });
+
+    test(publicReceiptCaptureTitle, async ({ context, page }, info) => {
+      const valid = requireFixtureInput("WASALX_E2E_DELETION_RECEIPT");
+      const expired = requireFixtureInput(
+        "WASALX_E2E_EXPIRED_DELETION_RECEIPT",
+      );
+      const origin = new URL(requireFixtureInput("WASALX_E2E_PLATFORM_URL"))
+        .origin;
+      await context.addCookies([
+        { name: "wasalx_locale", value: locale, url: origin },
+      ]);
+      const peer = await context.newPage();
+      for (const tab of [page, peer])
+        await tab.clock.setFixedTime(new Date("2026-11-26T12:00:00.000Z"));
+      const isStatus = (response: Response) =>
+        new URL(response.url()).pathname === statusPath;
+      const endpoint = `**${statusPath}`;
+      const arriving: Route[] = [];
+      // Forward both real requests together after both tabs have reached the network boundary.
+      const releasePair = async (route: Route) => {
+        arriving.push(route);
+        if (arriving.length === 2) {
+          await Promise.all(arriving.map((request) => request.continue()));
+        }
+      };
+      await context.route(endpoint, releasePair);
+      const responses = await Promise.all(
+        [page, peer].map(async (tab) => {
+          const [response] = await Promise.all([
+            tab.waitForResponse(isStatus),
+            tab.goto(`${publicPath}#${valid}`),
+          ]);
+          return response;
+        }),
+      );
+      await context.unroute(endpoint, releasePair);
+      for (const response of responses)
+        await assertPublicStatus(response, valid, "HELD");
+
+      const status = (tab: Page) =>
+        tab.getByRole("main").locator('section[aria-live="polite"]');
+      const heading = (tab: Page, state: "HELD" | "UNAVAILABLE") =>
+        status(tab).getByRole("heading", {
+          name: copy[`platform.deletion.state.${state}`],
+          exact: true,
+        });
+      for (const tab of [page, peer]) {
+        await expect(tab).toHaveURL(new URL(publicPath, origin).href);
+        await expect(tab.getByRole("main")).toHaveAttribute(
+          "dir",
+          locale === "ar" ? "rtl" : "ltr",
+        );
+        await expect(heading(tab, "HELD")).toBeVisible();
+        await expect(tab.getByRole("alert")).toHaveCount(0);
+      }
+
+      const main = page.getByRole("main");
+      const capture = async (name: string, state: "HELD" | "UNAVAILABLE") => {
+        for (const theme of ["light", "dark-preview"] as const) {
+          if (theme === "dark-preview") {
+            // Preview the existing dark tokens on this normally light-only public route.
+            await main.evaluate((element) =>
+              element.classList.replace("theme-light", "theme-dark"),
+            );
+          }
+          await expect(main).toHaveCSS(
+            "color-scheme",
+            theme === "light" ? "light" : "dark",
+          );
+          await captureViewport(
+            page,
+            status(page),
+            [
+              heading(page, state),
+              status(page).getByText(
+                copy[`platform.deletion.detail.${state}`],
+                { exact: true },
+              ),
+            ],
+            {
+              path: journeyCapturePath(name, info.project.name, theme, locale),
+              animations: "disabled",
+              caret: "hide",
+              scale: "css",
+            },
+          );
+        }
+        await main.evaluate((element) =>
+          element.classList.replace("theme-dark", "theme-light"),
+        );
+      };
+      await capture("public-deletion-receipt-valid", "HELD");
+
+      await peer.goto("about:blank");
+      await peer.goto(`${publicPath}#invalid-code`);
+      await expect(heading(peer, "UNAVAILABLE")).toBeVisible();
+      await expect(peer).toHaveURL(new URL(publicPath, origin).href);
+      await expect(peer.getByRole("alert")).toHaveCount(0);
+      const invalidText = await status(peer).innerText();
+
+      for (const [code, name] of [
+        ["b".repeat(64), "public-deletion-receipt-unavailable"],
+        [expired, "public-deletion-receipt-expired"],
+      ]) {
+        await main
+          .getByRole("textbox", {
+            name: copy["platform.deletion.code"],
+            exact: true,
+          })
+          .fill(code);
+        const [response] = await Promise.all([
+          page.waitForResponse(isStatus),
+          main
+            .getByRole("button", {
+              name: copy["platform.deletion.check"],
+              exact: true,
+            })
+            .click(),
+        ]);
+        await assertPublicStatus(response, code, "UNAVAILABLE");
+        await expect(heading(page, "UNAVAILABLE")).toBeVisible();
+        await expect(status(page)).toHaveText(invalidText, {
+          useInnerText: true,
+        });
+        await expect(main.getByRole("alert")).toHaveCount(0);
+        await capture(name, "UNAVAILABLE");
+      }
+    });
+  });
+}
 
 export function registerUnavailableDeletionReceipt(locale: Locale, role: string) {
   if (role !== "agent") return;

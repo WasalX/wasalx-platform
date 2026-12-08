@@ -1,8 +1,20 @@
 import { createHash } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { languageTag } from "../../lib/i18n/locales.ts";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
+import {
+  deletionReviewCaptureTitle,
+  journeyCapturePath,
+} from "./journey-captures.mjs";
+import { registerPublicDeletionReceiptCaptures } from "./meta-deletion.fixture";
+import { captureViewport } from "./viewport-capture";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
 const copy = getMessages(locale);
@@ -29,9 +41,45 @@ const timezoneId = "America/Los_Angeles";
 test.use({ timezoneId });
 test.beforeAll(() => requireSignedOperatorFixture());
 
+async function captureReview(
+  page: Page,
+  info: TestInfo,
+  name: string,
+  subject: Locator,
+  details: Locator[],
+  currentTheme: "dark" | "light",
+) {
+  const nextTheme = currentTheme === "dark" ? "light" : "dark";
+  for (const theme of [currentTheme, nextTheme]) {
+    if (theme !== currentTheme) {
+      await page
+        .getByRole("button", {
+          name: copy[
+            theme === "light"
+              ? "platform.theme.useLightLabel"
+              : "platform.theme.useDarkLabel"
+          ],
+          exact: true,
+        })
+        .click();
+    }
+    await expect(
+      page
+        .getByRole("main")
+        .and(page.locator(`.theme-${theme} #platform-main`)),
+    ).toBeVisible();
+    await captureViewport(page, subject, details, {
+      path: journeyCapturePath(name, info.project.name, theme, locale),
+      animations: "disabled",
+      caret: "hide",
+      scale: "css",
+    });
+  }
+}
+
 for (const scenario of [
   {
-    title: "records a decision against the listed receipt version",
+    title: deletionReviewCaptureTitle,
     result: 201,
   },
   {
@@ -48,7 +96,7 @@ for (const scenario of [
   test(
     `Meta deletion review ${scenario.title}`,
     { tag: scenario.result === 502 ? "@tablet" : [] },
-    async ({ page }) => {
+    async ({ page }, info) => {
       const origin = new URL(platformUrl!).origin;
       await page
         .context()
@@ -151,9 +199,10 @@ for (const scenario of [
           exact: true,
         })
         .click();
-      await panel
-        .getByRole("combobox", { name: copy["platform.deletion.disposition"] })
-        .selectOption("HELD");
+      const disposition = panel.getByRole("combobox", {
+        name: copy["platform.deletion.disposition"],
+      });
+      await disposition.selectOption("HELD");
       await panel.locator('input[type="file"]').setInputFiles({
         name: "scope-proof.txt",
         mimeType: "text/plain",
@@ -161,13 +210,29 @@ for (const scenario of [
       });
       expect(attempts).toEqual([]);
 
-      const review = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === reviewPath,
-      );
       const save = panel.getByRole("button", {
         name: copy["platform.deletion.saveReview"],
         exact: true,
       });
+      if (scenario.result === 201) {
+        await captureReview(
+          page,
+          info,
+          "platform-meta-deletion-before-review",
+          panel.locator("form").filter({ has: disposition }),
+          [
+            disposition,
+            panel.getByLabel(copy["platform.deletion.evidence"], {
+              exact: true,
+            }),
+            save,
+          ],
+          "dark",
+        );
+      }
+      const review = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === reviewPath,
+      );
       await save.click();
       expect((await review).status()).toBe(scenario.result);
       expect(attempts).toEqual([
@@ -234,6 +299,21 @@ for (const scenario of [
       expect(writes).toBe(1);
 
       if (scenario.result === 201) {
+        const row = panel.locator("article");
+        await captureReview(
+          page,
+          info,
+          "platform-meta-deletion-after-review",
+          row,
+          [
+            row.getByText(copy["platform.deletion.state.HELD"]),
+            row.getByRole("button", {
+              name: copy["platform.deletion.review"],
+              exact: true,
+            }),
+          ],
+          "light",
+        );
         await test.step("Load deletion receipts through row 201", async () => {
           const receipts = Array.from({ length: 201 }, (_, index) => ({
             ...original,
@@ -285,3 +365,76 @@ for (const scenario of [
     },
   );
 }
+
+test(
+  "Cancelling Meta deletion review sends no write and preserves the listed version",
+  { tag: "@desktop-only" },
+  async ({ page }) => {
+    const origin = new URL(platformUrl!).origin;
+    await page
+      .context()
+      .addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+    await page.clock.setFixedTime(new Date("2026-11-26T12:00:00.000Z"));
+    await page.goto(`${origin}/platform#meta-deletion`);
+    const panel = page.getByRole("main").locator("#meta-deletion");
+    const button = (key: "refresh" | "review" | "saveReview" | "cancel") =>
+      panel.getByRole("button", {
+        name: copy[`platform.deletion.${key}`],
+        exact: true,
+      });
+    const list = async () => {
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (value) => new URL(value.url()).pathname === listPath,
+        ),
+        button("refresh").click(),
+      ]);
+      expect(response.status()).toBe(200);
+      return (await response.json()).items as (typeof original)[];
+    };
+    const listed = await list();
+    const heldState = copy["platform.deletion.state.HELD"];
+    const row = panel.locator("article").filter({ hasText: heldState });
+    const held = listed.filter(({ state }) => state === "HELD");
+    expect(held).toHaveLength(1);
+    expect(held[0].version).toBe(2);
+
+    const reviewWrites: string[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (
+        request.method() === "POST" &&
+        path.startsWith(`${listPath}/`) &&
+        path.endsWith("/review")
+      ) {
+        reviewWrites.push(path);
+      }
+    });
+    await row
+      .getByRole("button", {
+        name: copy["platform.deletion.review"],
+        exact: true,
+      })
+      .click();
+    await panel
+      .getByRole("combobox", { name: copy["platform.deletion.disposition"] })
+      .selectOption("HELD");
+    await panel
+      .getByLabel(copy["platform.deletion.evidence"], { exact: true })
+      .setInputFiles({
+        name: "synthetic-cancelled-review.txt",
+        mimeType: "text/plain",
+        buffer: evidence,
+      });
+    await expect(button("saveReview")).toBeEnabled();
+    await button("cancel").click();
+    await expect(button("saveReview")).toHaveCount(0);
+    const refreshed = await list();
+    expect.soft(reviewWrites).toEqual([]);
+    expect(refreshed.find(({ id }) => id === held[0].id)).toEqual(held[0]);
+    await expect(row).toBeVisible();
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+  },
+);
+
+registerPublicDeletionReceiptCaptures(locale);
