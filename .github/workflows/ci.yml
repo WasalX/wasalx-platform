@@ -45,6 +45,7 @@ jobs:
       full: ${{ steps.selection.outputs.full }}
       checks: ${{ steps.selection.outputs.checks }}
       reason: ${{ steps.selection.outputs.reason }}
+      tier3: ${{ steps.selection.outputs.tier3 }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
       portal-http: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.portal-http == 'false') && 'false' || 'true' }}
@@ -1193,10 +1194,12 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     steps:
       - name: Require the checks for this event
+        id: required-checks
         env:
           EVENT: ${{ github.event_name }}
           TIER3: *tier3-full
@@ -1324,3 +1327,46 @@ jobs:
               "repos/$GITHUB_REPOSITORY/contents/.github/critical-review.py?ref=$REVIEW_BASE" > "$script"
             python3 -I -B "$script"
           fi
+      - name: Require Tier 3 evidence on the PR head
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.required-checks.outcome == 'success' }}
+        # Unmeasured until hosted runs exist: a run list and one job list per dispatch, 20 s each.
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIER3: ${{ needs.changes.outputs.tier3 }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # The selector maps each selected Tier 3-only suite to the names of the jobs that run it.
+          suites=$(jq -ce 'if type == "object" and all(.[]; type == "array" and length > 0 and
+            all(.[]; type == "string" and length > 0)) then . else error("Invalid Tier 3 selection") end' <<< "$TIER3")
+          names=$(jq -r 'keys_unsorted | join(" ")' <<< "$suites")
+          if [[ -z "$names" ]]; then
+            echo 'No Tier 3-only suite selected, so no head Tier 3 run is needed.' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          api() { timeout --kill-after=1s 20s gh api "$@"; }
+          runs=$(api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=$HEAD_SHA&per_page=100" |
+            jq -r --arg sha "$HEAD_SHA" '.workflow_runs[] | select(.event == "workflow_dispatch" and .head_sha == $sha) | .id')
+          for run in $runs; do
+            [[ "$run" =~ ^[0-9]+$ ]]
+            jobs=$(api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100")
+            # Every job of each selected suite must exist and succeed; failed, cancelled or missing jobs are no evidence.
+            if jq -e --argjson suites "$suites" '
+              [.[].jobs[]] as $jobs
+              | all($suites[]; . as $prefixes
+                | [$jobs[] | select(.name as $name | any($prefixes[]; $name == . or ($name | startswith(. + " "))))]
+                | length > 0 and all(.[]; .conclusion == "success"))' <<< "$jobs" >/dev/null; then
+              echo "Tier 3 evidence: ci.yml run $run passed $names on head $HEAD_SHA." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          if [[ "$HEAD_REPO" == "$GITHUB_REPOSITORY" ]]; then
+            command="gh workflow run ci.yml --ref $HEAD_REF -f maintenance_only=false"
+          else
+            command="gh workflow run ci.yml --ref <branch> -f maintenance_only=false (fork PR: a maintainer first pushes $HEAD_SHA to <branch> in $GITHUB_REPOSITORY)"
+          fi
+          echo "::error::Tier 3 evidence missing: head $HEAD_SHA selects Tier 3-only suites $names, and no workflow_dispatch ci.yml run on this exact head passed every job of each. Run: $command"
+          exit 1

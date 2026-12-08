@@ -1,9 +1,14 @@
 name: verdict rerun
 
-# A reviewer's GO on a PR's current head re-runs that head's failed ci-gate.
+# A reviewer's GO on a PR's current head, or a completed Tier 3 dispatch of ci.yml on a
+# same-repo PR branch, re-runs that head's failed ci-gate.
 on:
   issue_comment:
     types: [created]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches-ignore: [main]
 
 permissions:
   contents: read
@@ -18,13 +23,14 @@ jobs:
     if: github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')
     runs-on: ubuntu-slim
     timeout-minutes: 2
-    permissions:
+    permissions: &rerun-permissions
       actions: write
       contents: read
       pull-requests: read
     steps:
-      # Comment events check out the default branch, never the PR's code.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Comment and workflow_run events check out the default branch, never the PR's code.
+      - &default-branch-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -32,6 +38,21 @@ jobs:
             .github/verdict-rerun.py
           sparse-checkout-cone-mode: false
       - name: Re-run the failed ci-gate on the reviewed head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B .github/verdict-rerun.py
+
+  rerun-ci-gate-after-tier3-run:
+    name: Re-run ci-gate after a branch Tier 3 run
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions: *rerun-permissions
+    steps:
+      - *default-branch-checkout
+      - name: Re-run the failed ci-gate on the dispatched head
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I -B .github/verdict-rerun.py

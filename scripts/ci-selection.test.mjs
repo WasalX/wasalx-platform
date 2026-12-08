@@ -11,7 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { planSelection } from "./ci-selection.mjs";
+import {
+  fullTier3Jobs,
+  planSelection,
+  tier3Jobs,
+  tier3Suites,
+} from "./ci-selection.mjs";
 
 function git(cwd, ...args) {
   return execFileSync(
@@ -131,12 +136,21 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   });
   assert.deepEqual(selectedLanes(change(route)), ["application-e2e"]);
   assert.deepEqual(selectedLanes(change("app/page.tsx")), ["application-e2e"]);
+  // ci-gate requires head Tier 3 evidence for these suites.
+  const tier3 = (plan) => Object.keys(tier3Suites(plan));
+  assert.deepEqual(tier3(change("app/page.tsx")), ["application-e2e"]);
+  assert.deepEqual(tier3(change(pkg)), ["integration"]);
+  assert.deepEqual(tier3(docs), []);
   const action = ".github/actions/ci-pnpm/action.yml";
   assert.deepEqual(change(action), {
     full: true,
     checks: true,
     lanes: {},
     reason: `shared or structural input changed (${action})`,
+  });
+  assert.deepEqual(tier3Suites(change(action)), {
+    ...tier3Jobs,
+    ...fullTier3Jobs,
   });
   for (const file of [
     ".github/settings.yml",

@@ -10,7 +10,7 @@ import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles, validateTimings } from "../scripts/hosted-ci.mjs";
 import { redactDiagnosticLog } from "../scripts/release/installer-stages.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
-import { isSelectionTest, planSelection } from "../scripts/ci-selection.mjs";
+import { fullTier3Jobs, isSelectionTest, planSelection, runners, tier3Jobs, tier3Suites } from "../scripts/ci-selection.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
 import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
 import { MAILBOX_FIXTURE_NODE_IMAGE } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
@@ -2928,14 +2928,14 @@ test("a reviewer GO re-runs ci-gate from the default branch with job-scoped writ
     workflow_run: { workflows: ["ci"], types: ["completed"], "branches-ignore": ["main"] },
   });
   assert.deepEqual(workflow.permissions, { contents: "read" });
-  assert.deepEqual(Object.keys(workflow.jobs), ["rerun-ci-gate", "rerun-ci-gate-after-browser-run"]);
+  assert.deepEqual(Object.keys(workflow.jobs), ["rerun-ci-gate", "rerun-ci-gate-after-tier3-run"]);
   const job = workflow.jobs["rerun-ci-gate"];
   assert.equal(job.if, "github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')");
-  // A browser dispatch on a same-repo branch re-runs that head's ci-gate the same way.
-  const browserJob = workflow.jobs["rerun-ci-gate-after-browser-run"];
-  assert.equal(browserJob.if, "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' &&" +
+  // A Tier 3 dispatch on a same-repo branch re-runs that head's ci-gate the same way.
+  const tier3Job = workflow.jobs["rerun-ci-gate-after-tier3-run"];
+  assert.equal(tier3Job.if, "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' &&" +
     " github.event.workflow_run.head_repository.full_name == github.repository");
-  for (const rerunJob of [job, browserJob]) {
+  for (const rerunJob of [job, tier3Job]) {
     assert.equal(rerunJob["runs-on"], "ubuntu-slim");
     assert.equal(rerunJob["timeout-minutes"], 2);
     assert.deepEqual(rerunJob.permissions, { actions: "write", contents: "read", "pull-requests": "read" });
@@ -3637,11 +3637,37 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   });
 });
 
-test("ci-gate requires a passing browser dispatch on the exact PR head", async t => {
+test("the selector's Tier 3 job map is derived from ci.yml job conditions, steps and needs", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  // Tier 3-only: a full-suite job whose condition never admits a pull request.
+  const tier3Only = fullSuiteJobs.filter(id => !String(jobs[id].if ?? "").includes("pull_request"));
+  assert.deepEqual(tier3Only, fullSuiteJobs);
+  const displayName = id => {
+    const { name, uses } = jobs[id];
+    return uses || !name ? id : name.split("${{")[0].replace(/\s*\(?\s*$/u, "");
+  };
+  const covered = new Set();
+  const derived = {};
+  for (const [lane, seeds] of Object.entries(runners)) {
+    const laneJobs = tier3Only.filter(id => seeds.some(seed =>
+      jobs[id].uses === "./" + seed || JSON.stringify(jobs[id].steps ?? []).includes(seed)));
+    // A job that needs a lane job checks that lane's results.
+    laneJobs.push(...tier3Only.filter(id => !laneJobs.includes(id) &&
+      [jobs[id].needs ?? []].flat().some(need => laneJobs.includes(need))));
+    laneJobs.forEach(id => covered.add(id));
+    if (laneJobs.length) derived[lane] = tier3Only.filter(id => laneJobs.includes(id)).map(displayName);
+  }
+  assert.deepEqual(tier3Jobs, derived);
+  assert.deepEqual(fullTier3Jobs, { builds: tier3Only.filter(id => !covered.has(id)).map(displayName) });
+  // Infrastructure checks run on PRs, so Tier 1 proves that lane.
+  assert(!Object.hasOwn(tier3Jobs, "infra"));
+});
+
+test("ci-gate requires a passing Tier 3 dispatch on the exact PR head", async t => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
-  const step = gate.steps.find(row => row.name === "Require browser evidence on the PR head");
-  assert(step, "ci-gate must check head browser evidence on PRs");
+  const step = gate.steps.find(row => row.name === "Require Tier 3 evidence on the PR head");
+  assert(step, "ci-gate must check head Tier 3 evidence on PRs");
   assert.equal(gate.steps.at(-1), step);
   assert.equal(gate.steps[0].id, "required-checks");
   assert.equal(step.if,
@@ -3649,17 +3675,17 @@ test("ci-gate requires a passing browser dispatch on the exact PR head", async t
   assert.equal(step["continue-on-error"], undefined);
   assert.equal(step["timeout-minutes"], 2);
   assert.equal(gate.permissions.actions, "read");
-  assert.equal(jobs.changes.outputs.browser, "${{ steps.selection.outputs.browser }}");
+  assert.equal(jobs.changes.outputs.tier3, "${{ steps.selection.outputs.tier3 }}");
   assert.deepEqual(step.env, {
     GH_TOKEN: "${{ github.token }}",
-    BROWSER: "${{ needs.changes.outputs.browser }}",
+    TIER3: "${{ needs.changes.outputs.tier3 }}",
     HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
     HEAD_REF: "${{ github.event.pull_request.head.ref }}",
     HEAD_REPO: "${{ github.event.pull_request.head.repo.full_name }}",
   });
   assert.equal(step.run.match(/timeout --kill-after=1s 20s gh api/gu)?.length, 1);
 
-  const directory = await mkdtemp(join(tmpdir(), "wasalx-browser-evidence-"));
+  const directory = await mkdtemp(join(tmpdir(), "wasalx-tier3-evidence-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const fixture = join(directory, "responses.json");
   await writeFile(join(directory, "gh"), [
@@ -3677,7 +3703,9 @@ test("ci-gate requires a passing browser dispatch on the exact PR head", async t
   const jobsEndpoint = id => "repos/" + repo + "/actions/runs/" + id + "/jobs?filter=latest&per_page=100";
   const dispatch = (id, sha = head) => ({ id, event: "workflow_dispatch", head_sha: sha });
   // Job names as a branch dispatch of ci.yml reports them (runs 48060480980 and 48066084196).
-  const browserJobs = [
+  const tier3Names = [
+    ...[1, 2, 3, 4].map(shard => `PostgreSQL ${shard}/4`),
+    "Portal integration (tenant)", "Portal integration (platform)", "integration-coverage",
     ...["en", "ar"].flatMap(locale => [
       ...[1, 2, 3].flatMap(shard => [
         `Application E2E (${locale}, tenant_owner, shard ${shard}/3)`,
@@ -3686,16 +3714,19 @@ test("ci-gate requires a passing browser dispatch on the exact PR head", async t
       `Application E2E (${locale}, agent,auditor)`,
       `Platform Operator E2E (${locale})`,
     ]),
-    "storybook",
-    "keycloak-identity",
+    "storybook", "keycloak-identity",
+    ...["native", "browser", "upgrade"].map(part => `zammad-compatibility / Zammad compatibility (${part})`),
+    "zammad-compatibility / source-checks",
+    "portal-browser-build", "Build control-api", "Build zammad", "Build portal with the installer",
   ];
-  const tier3Jobs = (conclusions = {}) => [{
-    jobs: [...browserJobs, "Unit 1/2", "ci-gate"].map((name, index) => ({
+  const dispatchJobs = (conclusions = {}) => [{
+    jobs: [...tier3Names, "Unit 1/2", "codeql / analyze (python)", "ci-gate"].map((name, index) => ({
       id: index + 1, name, conclusion: Object.hasOwn(conclusions, name) ? conclusions[name] : "success",
     })),
   }];
-  const everySuite = "application-e2e keycloak-identity storybook";
-  const run = async ({ browser = "application-e2e", runs = [], runJobs = {}, headRepo = repo, expected = 0 }) => {
+  const select = lanes => JSON.stringify(tier3Suites({ full: false, lanes: Object.fromEntries(lanes.map(lane => [lane, true])) }));
+  const everySuite = JSON.stringify(tier3Suites({ full: true }));
+  const run = async ({ tier3 = select(["application-e2e"]), runs = [], runJobs = {}, headRepo = repo, expected = 0 }) => {
     await writeFile(fixture, JSON.stringify({
       ...runs && { [runsEndpoint]: { total_count: runs.length, workflow_runs: runs } },
       ...Object.fromEntries(Object.entries(runJobs).map(([id, pages]) => [jobsEndpoint(id), pages])),
@@ -3705,75 +3736,88 @@ test("ci-gate requires a passing browser dispatch on the exact PR head", async t
     await writeFile(summary, "");
     const result = runWorkflowScript(step.run, {
       PATH: directory + ":" + process.env.PATH, EVIDENCE_FIXTURE: fixture, GITHUB_STEP_SUMMARY: summary,
-      GITHUB_REPOSITORY: repo, BROWSER: browser, HEAD_SHA: head, HEAD_REF: branch, HEAD_REPO: headRepo,
+      GITHUB_REPOSITORY: repo, TIER3: tier3, HEAD_SHA: head, HEAD_REF: branch, HEAD_REPO: headRepo,
     }, directory);
     assert.ifError(result.error);
     assert.equal(result.status, expected, result.stdout + result.stderr);
     return { ...result, calls: (await readFile(fixture + ".calls", "utf8")).split("\n").filter(Boolean) };
   };
-  const missing = "::error::Browser evidence missing: head " + head + " selects Tier 3 browser suites ";
+  const missing = "::error::Tier 3 evidence missing: head " + head + " selects Tier 3-only suites ";
   const command = "gh workflow run ci.yml --ref " + branch + " -f maintenance_only=false";
 
   await t.test("the #1455 shape: an app/ layout change with no dispatch run fails closed", async () => {
     const { stdout } = await run({ expected: 1 });
     assert.equal(stdout.trim(), missing + "application-e2e, and no workflow_dispatch ci.yml run on this exact head" +
-      " passed every selected browser job. Run: " + command);
+      " passed every job of each. Run: " + command);
   });
   await t.test("a green dispatch on the exact head passes", async () => {
-    const { stdout, calls } = await run({ runs: [dispatch(7)], runJobs: { 7: tier3Jobs({ "Unit 1/2": "failure" }) } });
-    assert.match(stdout, /^Browser evidence: ci\.yml run 7 passed application-e2e on head a{40}\.$/mu);
+    const { stdout, calls } = await run({ runs: [dispatch(7)], runJobs: { 7: dispatchJobs({ "Unit 1/2": "failure" }) } });
+    assert.match(stdout, /^Tier 3 evidence: ci\.yml run 7 passed application-e2e on head a{40}\.$/mu);
     assert.deepEqual(calls, [runsEndpoint, jobsEndpoint(7)]);
   });
+  await t.test("an integration-only change needs PostgreSQL and portal integration evidence", async () => {
+    const tier3 = select(["integration"]);
+    const { stdout } = await run({ tier3, expected: 1 });
+    assert(stdout.startsWith(missing + "integration,"), stdout);
+    await run({ tier3, runs: [dispatch(7)], runJobs: { 7: dispatchJobs({ storybook: "failure" }) } });
+    for (const name of ["PostgreSQL 3/4", "Portal integration (platform)", "integration-coverage"]) {
+      await run({ tier3, runs: [dispatch(7)], runJobs: { 7: dispatchJobs({ [name]: "failure" }) }, expected: 1 });
+    }
+  });
   await t.test("a green dispatch on an older head is no evidence", async () => {
-    const { stdout, calls } = await run({ runs: [dispatch(7, older)], runJobs: { 7: tier3Jobs() }, expected: 1 });
+    const { stdout, calls } = await run({ runs: [dispatch(7, older)], runJobs: { 7: dispatchJobs() }, expected: 1 });
     assert(stdout.startsWith(missing), stdout);
     assert.deepEqual(calls, [runsEndpoint]);
   });
   for (const conclusion of ["failure", "cancelled", "skipped", null]) {
-    await t.test("a selected browser job that concluded " + conclusion + " is no evidence", async () => {
-      const runJobs = { 7: tier3Jobs({ "Application E2E (ar, tenant_owner, shard 1/3)": conclusion }) };
+    await t.test("a selected job that concluded " + conclusion + " is no evidence", async () => {
+      const runJobs = { 7: dispatchJobs({ "Application E2E (ar, tenant_owner, shard 1/3)": conclusion }) };
       const { stdout } = await run({ runs: [dispatch(7)], runJobs, expected: 1 });
       assert(stdout.startsWith(missing + "application-e2e,"), stdout);
     });
   }
   await t.test("a failed Platform Operator leg fails the application suite", async () => {
-    const runJobs = { 7: tier3Jobs({ "Platform Operator E2E (en)": "failure" }) };
+    const runJobs = { 7: dispatchJobs({ "Platform Operator E2E (en)": "failure" }) };
     await run({ runs: [dispatch(7)], runJobs, expected: 1 });
   });
-  await t.test("a dispatch without the selected browser jobs is no evidence", async () => {
+  await t.test("a dispatch without the selected jobs is no evidence", async () => {
     const runJobs = { 7: [{ jobs: [{ id: 1, name: "ci-gate", conclusion: "success" }] }] };
     await run({ runs: [dispatch(7)], runJobs, expected: 1 });
   });
   await t.test("a later green dispatch on the same head passes after a red one", async () => {
-    const red = tier3Jobs({ "Application E2E (en, agent,auditor)": "failure" });
-    const { calls } = await run({ runs: [dispatch(8), dispatch(7)], runJobs: { 8: red, 7: tier3Jobs() } });
+    const red = dispatchJobs({ "Application E2E (en, agent,auditor)": "failure" });
+    const { calls } = await run({ runs: [dispatch(8), dispatch(7)], runJobs: { 8: red, 7: dispatchJobs() } });
     assert.deepEqual(calls, [runsEndpoint, jobsEndpoint(8), jobsEndpoint(7)]);
   });
   await t.test("jobs on a second page count", async () => {
     const paged = conclusions => {
-      const [{ jobs: all }] = tier3Jobs(conclusions);
+      const [{ jobs: all }] = dispatchJobs(conclusions);
       assert(all.findIndex(job => job.name === "storybook") >= 10);
       return { 7: [{ jobs: all.slice(0, 10) }, { jobs: all.slice(10) }] };
     };
-    await run({ browser: "storybook", runs: [dispatch(7)], runJobs: paged() });
-    await run({ browser: "storybook", runs: [dispatch(7)], runJobs: paged({ storybook: "failure" }), expected: 1 });
+    const tier3 = select(["storybook"]);
+    await run({ tier3, runs: [dispatch(7)], runJobs: paged() });
+    await run({ tier3, runs: [dispatch(7)], runJobs: paged({ storybook: "failure" }), expected: 1 });
   });
-  await t.test("no browser suite selected passes with a note and no API call", async () => {
-    const { stdout, calls } = await run({ browser: "none" });
-    assert.equal(stdout.trim(), "No Tier 3 browser suite selected, so no head browser run is needed.");
+  await t.test("no Tier 3-only suite selected passes with a note and no API call", async () => {
+    const { stdout, calls } = await run({ tier3: select([]) });
+    assert.equal(stdout.trim(), "No Tier 3-only suite selected, so no head Tier 3 run is needed.");
     assert.deepEqual(calls, []);
   });
-  await t.test("full selection requires every browser suite", async () => {
-    for (const name of ["storybook", "keycloak-identity", "Platform Operator E2E (ar)"]) {
-      const { stdout } = await run({ browser: everySuite, runs: [dispatch(7)], runJobs: { 7: tier3Jobs({ [name]: "failure" }) }, expected: 1 });
-      assert(stdout.startsWith(missing + everySuite + ","), stdout);
+  await t.test("full selection requires every Tier 3-only suite", async () => {
+    const names = Object.keys(JSON.parse(everySuite)).join(" ");
+    assert.equal(names, "integration portal-http application-e2e keycloak-identity storybook zammad dev-install builds");
+    for (const name of ["storybook", "keycloak-identity", "Platform Operator E2E (ar)", "PostgreSQL 1/4",
+      "zammad-compatibility / source-checks", "Build zammad", "Build portal with the installer", "portal-browser-build"]) {
+      const { stdout } = await run({ tier3: everySuite, runs: [dispatch(7)], runJobs: { 7: dispatchJobs({ [name]: "failure" }) }, expected: 1 });
+      assert(stdout.startsWith(missing + names + ","), stdout);
     }
-    await run({ browser: everySuite, runs: [dispatch(7)], runJobs: { 7: tier3Jobs() } });
+    await run({ tier3: everySuite, runs: [dispatch(7)], runJobs: { 7: dispatchJobs({ "codeql / analyze (python)": "failure" }) } });
   });
-  await t.test("a missing or unknown selection fails closed without an API call", async () => {
-    for (const browser of ["", "visual"]) {
-      const { calls } = await run({ browser, expected: 5 });
-      assert.deepEqual(calls, []);
+  await t.test("a missing or invalid selection fails closed without an API call", async () => {
+    for (const [tier3, status] of [["", 4], ["none", 5], ["[]", 5], ['{"storybook": []}', 5], ['{"storybook": [""]}', 5]]) {
+      const { calls } = await run({ tier3, expected: status });
+      assert.deepEqual(calls, [], tier3);
     }
   });
   await t.test("an unreadable run or job list fails closed", async () => {
@@ -3781,7 +3825,7 @@ test("ci-gate requires a passing browser dispatch on the exact PR head", async t
     assert.deepEqual(unreadableRuns.calls, [runsEndpoint]);
     const unreadableJobs = await run({ runs: [dispatch(7)], expected: 1 });
     assert.deepEqual(unreadableJobs.calls, [runsEndpoint, jobsEndpoint(7)]);
-    for (const { stdout } of [unreadableRuns, unreadableJobs]) assert(!stdout.includes("Browser evidence:"), stdout);
+    for (const { stdout } of [unreadableRuns, unreadableJobs]) assert(!stdout.includes("Tier 3 evidence:"), stdout);
   });
   await t.test("a fork PR names the maintainer dispatch and bypasses nothing", async () => {
     const { stdout } = await run({ headRepo: "someone/fixture", expected: 1 });

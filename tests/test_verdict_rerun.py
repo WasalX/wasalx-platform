@@ -235,7 +235,7 @@ def pull(number=NUMBER, state="open", sha=HEAD, head_repo=REPOSITORY):
     return {"number": number, "state": state, "head": {"sha": sha, "repo": repo}}
 
 
-class BrowserRunRerunTest(unittest.TestCase):
+class Tier3RunRerunTest(unittest.TestCase):
     def rerun(self, event=None, pulls=None, jobs=None):
         if jobs is None:
             jobs = [job("checks (lint)", "success"), job("ci-gate", "failure", GATE)]
@@ -255,7 +255,7 @@ class BrowserRunRerunTest(unittest.TestCase):
 
         with patch.object(verdict, "github", github):
             try:
-                result = verdict.browser_rerun(event or dispatch_event(), REPOSITORY)
+                result = verdict.tier3_rerun(event or dispatch_event(), REPOSITORY)
             except verdict.Skip as reason:
                 result = reason
         return result, calls

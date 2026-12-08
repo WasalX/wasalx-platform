@@ -47,7 +47,7 @@ const portalIntegrationTests = [
 ];
 
 // These are the runners' entry points. Reach comes from their source and fixtures.
-const runners = {
+export const runners = {
   integration: [
     "scripts/test-postgres-integration.mjs",
     "scripts/dev-install/test-database-restore.sh",
@@ -87,6 +87,29 @@ const runners = {
   ],
 };
 const runnerFiles = new Set(Object.values(runners).flat());
+// The Tier 3-only ci.yml jobs that run each runner's lane, by the name the Actions API reports.
+// tests/hosted-ci.test.mjs derives this map from ci.yml job conditions, steps and needs.
+export const tier3Jobs = {
+  integration: ["PostgreSQL", "Portal integration", "integration-coverage"],
+  "portal-http": ["Portal integration"],
+  "application-e2e": ["Application E2E", "Platform Operator E2E"],
+  "keycloak-identity": ["keycloak-identity"],
+  storybook: ["storybook"],
+  zammad: ["zammad-compatibility"],
+  "dev-install": ["Portal integration"],
+};
+// Tier 3-only ci.yml jobs that no runner selects, so only a full selection requires them.
+export const fullTier3Jobs = {
+  builds: ["portal-browser-build", "Build", "Build portal with the installer"],
+};
+
+// The Tier 3-only suites a PR selects; a full selection selects every one.
+export function tier3Suites(plan) {
+  if (plan.full) return { ...tier3Jobs, ...fullTier3Jobs };
+  return Object.fromEntries(
+    Object.entries(tier3Jobs).filter(([lane]) => plan.lanes[lane]),
+  );
+}
 const builtWorkspace = /^((?:services|packages)\/[^/]+)\/dist\/(.+)$/u;
 const nonFileToken = /^\/|[*${}]|(?:^|\/)\.\.?\/?$/u;
 
@@ -475,6 +498,7 @@ if (
     checks: plan.checks,
     reason,
     ...plan.lanes,
+    tier3: JSON.stringify(tier3Suites(plan)),
   };
   appendFileSync(
     process.env.GITHUB_OUTPUT,

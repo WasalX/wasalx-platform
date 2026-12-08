@@ -1,4 +1,4 @@
-"""Re-run a PR's failed ci-gate when a configured reviewer posts a GO on its head."""
+"""Re-run a PR's failed ci-gate when a reviewer posts a GO on its head or a branch Tier 3 run completes."""
 
 import json
 import os
@@ -84,7 +84,7 @@ def latest_run(runs, number, sha):
     if not any(pr["number"] == number for pr in run["pull_requests"]):
         raise Skip(f"run {run['id']} does not belong to PR #{number}")
     if run["status"] != "completed":
-        raise Skip(f"run {run['id']} is {run['status']}; ci-gate reads the verdict")
+        raise Skip(f"run {run['id']} is {run['status']}; ci-gate reads the evidence")
     return run
 
 
@@ -103,10 +103,35 @@ def failed_gate(run, jobs):
     return gate
 
 
-def rerun(event, repository, reviewers):
+def dispatched_pr(event, repository):
+    """Return the open same-repo PR whose head a completed branch dispatch of ci.yml ran on."""
+    run = event["workflow_run"]
+    if (
+        event.get("action") != "completed"
+        or run.get("path") != CI_WORKFLOW
+        or run.get("event") != "workflow_dispatch"
+    ):
+        raise Skip(f"run {run['id']} is not a completed ci.yml dispatch")
+    if (run.get("head_repository") or {}).get("full_name") != repository:
+        raise Skip(f"run {run['id']} comes from a fork")
+    if run.get("head_branch") in (None, "", "main"):
+        raise Skip(f"run {run['id']} ran on main")
+    sha = run["head_sha"]
+    pulls = github(f"repos/{repository}/commits/{sha}/pulls?per_page=100")
+    heads = [
+        pr
+        for pr in pulls
+        if pr["state"] == "open"
+        and pr["head"]["sha"] == sha
+        and (pr["head"].get("repo") or {}).get("full_name") == repository
+    ]
+    if len(heads) != 1:
+        raise Skip(f"{len(heads)} open same-repo PRs have head {sha}")
+    return heads[0], sha
+
+
+def rerun_gate(repository, number, sha):
     repo = f"repos/{repository}"
-    number, sha = verdict_head(event, reviewers)
-    require_current_head(github(f"{repo}/pulls/{number}"), number, sha, repository)
     query = f"event=pull_request&head_sha={sha}&per_page=100"
     runs = github(f"{repo}/actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
     run = latest_run(runs, number, sha)
@@ -117,10 +142,28 @@ def rerun(event, repository, reviewers):
     return f"re-ran job {gate['id']} of run {run['id']} for PR #{number} at {sha}"
 
 
+def rerun(event, repository, reviewers):
+    number, sha = verdict_head(event, reviewers)
+    pr = github(f"repos/{repository}/pulls/{number}")
+    require_current_head(pr, number, sha, repository)
+    return rerun_gate(repository, number, sha)
+
+
+def tier3_rerun(event, repository):
+    pr, sha = dispatched_pr(event, repository)
+    return rerun_gate(repository, pr["number"], sha)
+
+
 def main():
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
-        result = rerun(event, os.environ["GITHUB_REPOSITORY"], reviewer_ids())
+        repository = os.environ["GITHUB_REPOSITORY"]
+        if os.environ.get("GITHUB_EVENT_NAME") == "workflow_run":
+            label = "Tier 3 run"
+            result = tier3_rerun(event, repository)
+        else:
+            label = "Verdict GO"
+            result = rerun(event, repository, reviewer_ids())
     except Skip as reason:
         print(f"No {GATE_JOB} re-run: {reason}")
         return
@@ -132,7 +175,7 @@ def main():
         subprocess.SubprocessError,
     ) as exc:
         sys.exit(f"Verdict re-run failed: {exc}")
-    print(f"Verdict GO: {result}")
+    print(f"{label}: {result}")
 
 
 if __name__ == "__main__":
