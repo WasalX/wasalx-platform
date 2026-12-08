@@ -331,6 +331,37 @@ function runWorkflowScript(script, env, cwd) {
   });
 }
 
+test("critical Playwright journeys match the delivery catalogue within the cap", async () => {
+  const files = execFileSync("git", ["ls-files", "-z", "--", "tests/e2e", "tests/visual", ":(glob)**/*.spec.*"], {
+    cwd: repository, encoding: "utf8", windowsHide: true,
+  }).split("\0").filter(file => /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file));
+  const tagged = new Map();
+  const journeyTags = /\btag:\s*\[\s*(["'])@critical\1,\s*(["'])@(J\d{2})\2(?=\s*[,\]])/gu;
+  for (const file of files) {
+    const source = await read(file);
+    const remaining = source.replace(journeyTags, (_, criticalQuote, idQuote, id) => {
+      assert(!tagged.has(id), `Duplicate @${id} in ${tagged.get(id)} and ${file}`);
+      tagged.set(id, file);
+      return "";
+    });
+    assert.doesNotMatch(remaining, /@(?:critical|J\d+)(?![\w-])/u,
+      `${file} must pair @critical with one journey ID at the start of a literal tag array`);
+  }
+  assert(tagged.size > 0, "No @critical Playwright journeys found");
+  assert(tagged.size <= 25, `Found ${tagged.size} critical journeys, above the cap of 25`);
+
+  const delivery = await read("DELIVERY.md");
+  const section = delivery.split(/^## /mu).find(part => /^Critical journeys \(r54\)\r?\n/u.test(part));
+  assert(section, "DELIVERY.md is missing its Critical journeys (r54) section");
+  const ids = Array.from(section.matchAll(/^\|\s*(J\d{2})\s*\|/gmu), ([, id]) => id);
+  const listed = new Set(ids);
+  assert.equal(listed.size, ids.length, "DELIVERY.md lists a duplicate critical journey ID");
+  assert.deepEqual({
+    missingTags: ids.filter(id => !tagged.has(id)),
+    unlistedTags: [...tagged.keys()].filter(id => !listed.has(id)),
+  }, { missingTags: [], unlistedTags: [] }, "Critical Playwright tags and DELIVERY.md must list the same journey IDs");
+});
+
 test("tracked tests belong to a named CI runner or the test allowlist", async (t) => {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "tests", "infra/terraform/tests", "scripts", ".github/workflows",
     ":(glob)**/*.test.*", ":(glob)**/*.spec.*", ":(glob)**/*Test.java", ":(glob)**/*.rb", ":(glob)**/*.py", ":(glob)**/*.bats",
