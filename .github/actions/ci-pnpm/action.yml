@@ -5,7 +5,7 @@ inputs:
     description: install, build, or save-build
     default: install
   seed-dependencies:
-    description: Allow main maintenance to seed dependency caches
+    description: Allow main cache seeding to save dependency caches
     default: 'false'
   dependency-key:
     description: Dependency cache key from the install task
@@ -86,7 +86,7 @@ runs:
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: >-
         inputs.task == 'install' && inputs.seed-dependencies == 'true' &&
-        (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' &&
+        (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' &&
         github.repository == 'WasalX/wasalx-platform' &&
         steps.modules.outputs.cache-hit != 'true' && steps.store.outputs.cache-hit != 'true'
       with:
@@ -96,7 +96,7 @@ runs:
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: >-
         inputs.task == 'install' && inputs.seed-dependencies == 'true' &&
-        (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' &&
+        (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' &&
         github.repository == 'WasalX/wasalx-platform' && steps.modules.outputs.cache-hit != 'true'
       with:
         path: |

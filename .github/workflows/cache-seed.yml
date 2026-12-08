@@ -1,0 +1,278 @@
+name: cache seed
+
+# Seeds the main caches that PR and queue runs restore. Caches saved on refs/heads/main are restorable by every
+# workflow run in the repository, so seeding needs no ci.yml job. Keeping it here means a failed or cut-off seed
+# turns this workflow red without failing the ci.yml run that releases, image aliases and DEV deploys read.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "43 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasalx-run-cache-seed-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+  PRE_COMMIT_VERSION: "4.6.2"
+
+jobs:
+  seed-selection:
+    if: github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    outputs:
+      seed-caches: ${{ steps.select.outputs.seed-caches }}
+      seed-zammad-cache: ${{ steps.select.outputs.seed-zammad-cache }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select caches whose key inputs changed
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          # Every file each seed job's cache keys hash or are defined in, as hashFiles patterns.
+          SEED_CACHES_INPUTS: |
+            .github/workflows/cache-seed.yml
+            .github/actions/ci-pnpm/**
+            .github/actions/ci-chromium/**
+            .pre-commit-config.yaml
+            .rubocop.yml
+            .github/run-source-style-shellcheck.sh
+            .github/run-source-style-shfmt.sh
+            eslint.config.*
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            package.json
+            **/package.json
+            patches/**
+            .npmrc
+            tsconfig.json
+            services/*/tsconfig*.json
+            packages/*/tsconfig*.json
+            scripts/build-services.mjs
+            .gitattributes
+          SEED_ZAMMAD_CACHE_INPUTS: |
+            .github/workflows/cache-seed.yml
+            .github/actions/ci-buildx/**
+            .github/actions/ci-pnpm/**
+            .github/actions/ci-chromium/**
+            .github/actions/zammad-compat-image/**
+            scripts/validate-infra.sh
+            scripts/release/fetch-verified-asset.sh
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            package.json
+            **/package.json
+            patches/**
+            .npmrc
+            tsconfig.json
+            services/*/tsconfig*.json
+            packages/*/tsconfig*.json
+            scripts/build-services.mjs
+            .gitattributes
+            compose.full.yaml
+            scripts/zammad-compat-image.mjs
+            .dockerignore
+            infra/docker/fetch-source-archive.sh
+            infra/docker/Dockerfile.zammad
+            infra/docker/full/keycloak/apk-add-with-retry.sh
+            infra/docker/full/zammad/*.rb
+            infra/docker/full/zammad/*.sh
+            infra/docker/full/zammad/typecheck-upstream.json
+            infra/docker/full/zammad/unpack-zpm.mjs
+            scripts/build-zammad-package.mjs
+            scripts/prepare-zammad-typecheck.mjs
+            public/fonts/**
+            tests/zammad-database-entrypoint.test.rb
+            tests/zammad-redis-tls.test.rb
+            tests/zammad-mailbox-inflection.test.rb
+        run: |
+          # Maintenance runs always seed. A main push seeds a cache only when its key inputs
+          # changed, and seeds when it cannot compare against the previous main commit.
+          previous=$(git rev-parse --verify --quiet 'HEAD^' || true)
+          select_seed() {
+            local job=$1 seed=true
+            local -a inputs
+            mapfile -t inputs <<< "${2%$'\n'}"
+            if [[ "$EVENT" == push && "$BEFORE" =~ ^[0-9a-f]{40}$ && "$previous" == "$BEFORE" ]] &&
+              git diff --quiet --no-ext-diff --no-renames "$BEFORE" HEAD -- "${inputs[@]/#/:(glob)}"; then
+              seed=false
+            fi
+            echo "$job: seed=$seed"
+            printf '%s=%s\n' "$job" "$seed" >> "$GITHUB_OUTPUT"
+          }
+          select_seed seed-caches "$SEED_CACHES_INPUTS"
+          select_seed seed-zammad-cache "$SEED_ZAMMAD_CACHE_INPUTS"
+
+  seed-caches:
+    needs: seed-selection
+    if: needs.seed-selection.outputs.seed-caches == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
+      ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
+      SHELLCHECK_URL: https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz
+      SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
+      PYFLAKES_URL: https://files.pythonhosted.org/packages/c2/2f/81d580a0fb83baeb066698975cb14a618bdbed7720678566f1b046a95fe8/pyflakes-3.4.0-py2.py3-none-any.whl
+      PYFLAKES_SHA256: f742a7dbd0d9cb9ea41e9a24a918996e8170c799fa528688d40dd582c8265f4f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore workflow lint tools
+        id: workflow-tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &workflow-tool-path ${{ runner.temp }}/workflow-tools
+          key: workflow-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.ACTIONLINT_SHA256 }}-${{ env.SHELLCHECK_SHA256 }}-${{ env.PYFLAKES_SHA256 }}
+      - name: Prepare pinned workflow lint tools
+        env:
+          DOWNLOAD_BUDGET: 30s
+        run: |
+          prepare_workflow_tools() {
+            local tools="$RUNNER_TEMP/workflow-tools"
+            mkdir -p "$tools"
+            bash scripts/release/fetch-verified-asset.sh --cache "$ACTIONLINT_URL" "$tools/actionlint.tar.gz" "$ACTIONLINT_SHA256"
+            bash scripts/release/fetch-verified-asset.sh --cache "$SHELLCHECK_URL" "$tools/shellcheck.tar.gz" "$SHELLCHECK_SHA256"
+            bash scripts/release/fetch-verified-asset.sh --cache "$PYFLAKES_URL" "$tools/${PYFLAKES_URL##*/}" "$PYFLAKES_SHA256"
+          }
+          export -f prepare_workflow_tools
+          timeout --verbose --kill-after=2s "$DOWNLOAD_BUDGET" bash -e -c prepare_workflow_tools
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.workflow-tool-cache.outputs.cache-hit != 'true'
+        with:
+          path: *workflow-tool-path
+          key: ${{ steps.workflow-tool-cache.outputs.cache-primary-key }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.13.1"
+          package-manager-cache: false
+      # A cold hook install must finish before the service cache uses the remaining job budget.
+      - name: Resolve source hook runtime versions
+        id: source-hook-runtime
+        run: |
+          node_version=$(node --version)
+          python_version=$(python3 -c 'import platform; print(platform.python_version())')
+          ruby_version=$(ruby -e 'print RUBY_VERSION')
+          printf 'versions=node-%s-python-%s-ruby-%s\n' \
+            "$node_version" "$python_version" "$ruby_version" >> "$GITHUB_OUTPUT"
+      - name: Restore source hook environments
+        id: source-hooks-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &source-hook-cache-path |
+            ~/.cache/pre-commit
+            .git/source-hook-pipx
+          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh') }}
+      - name: Install source hook environments
+        if: steps.source-hooks-cache.outputs.cache-hit != 'true'
+        env:
+          PIPX_HOME: ${{ github.workspace }}/.git/source-hook-pipx
+        run: pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit install-hooks
+      - name: Prepare pinned source-hook tools
+        run: |
+          pins=$(ruby -ryaml -e '
+            hooks = YAML.safe_load_file(".pre-commit-config.yaml").fetch("repos").flat_map { |repo| repo.fetch("hooks") }
+            java = hooks.select { |hook| hook.fetch("entry", nil) == "bash .github/run-source-style-java.sh" }
+            abort "Missing Java source-hook pins" if java.empty?
+            java.each { |hook| puts hook.fetch("args").first(2).join("\t") }
+          ')
+          while IFS=$'\t' read -r url digest; do
+            bash .github/run-source-style-java.sh "$url" "$digest" --prefetch
+          done <<< "$pins"
+          bash .github/run-source-style-shellcheck.sh --prefetch
+          bash .github/run-source-style-shfmt.sh --prefetch
+      - name: Save source hook environments
+        if: steps.source-hooks-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *source-hook-cache-path
+          key: ${{ steps.source-hooks-cache.outputs.cache-primary-key }}
+      - name: Seed pnpm dependency caches
+        id: pnpm
+        uses: ./.github/actions/ci-pnpm
+        with:
+          seed-dependencies: "true"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: eslint-cache
+        with:
+          path: .git/hosted-eslint-cache
+          key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-
+      - name: Populate ESLint cache
+        run: pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.eslint-cache.outputs.cache-hit != 'true'
+        with:
+          path: .git/hosted-eslint-cache
+          key: ${{ steps.eslint-cache.outputs.cache-primary-key }}
+      - name: Build service cache outputs
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+          force-build: "true"
+      - name: Save service build cache
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: save-build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+      - uses: ./.github/actions/ci-chromium
+        with:
+          seed: "true"
+
+  seed-zammad-cache:
+    needs: seed-selection
+    if: needs.seed-selection.outputs.seed-zammad-cache == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore pinned infrastructure tools
+        id: infra-tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &infra-tool-path .wasalx-infra-tool-cache
+          key: infra-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/validate-infra.sh', 'scripts/release/fetch-verified-asset.sh') }}
+      - name: Prepare pinned infrastructure tools
+        run: bash scripts/validate-infra.sh --prepare-tools-only
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.infra-tool-cache.outputs.cache-hit != 'true'
+        with:
+          path: *infra-tool-path
+          key: ${{ steps.infra-tool-cache.outputs.cache-primary-key }}
+      - uses: ./.github/actions/ci-buildx
+        with:
+          seed: "true"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-pnpm
+        with:
+          seed-dependencies: "true"
+      - uses: ./.github/actions/ci-chromium
+        with:
+          variant: shell
+          seed: "true"
+      - name: Fetch the pinned add-on
+        run: pnpm run zammad:fetch
+      - uses: ./.github/actions/zammad-compat-image
+        with:
+          seed: "true"

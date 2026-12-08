@@ -1116,6 +1116,7 @@
       ]
     },
     "seed-caches": {
+      "workflow": ".github/workflows/cache-seed.yml",
       "runs": 100,
       "first_run": 45945362173,
       "last_run": 46277343763,
@@ -1127,6 +1128,7 @@
       }
     },
     "seed-zammad-cache": {
+      "workflow": ".github/workflows/cache-seed.yml",
       "runs": 14,
       "first_run": 46240648689,
       "last_run": 46277343763,
@@ -1135,6 +1137,25 @@
         "runs": 145,
         "p95_seconds": 386,
         "max_success": {"run": 47273342384, "job": 144841030541, "seconds": 410}
+      },
+      "recent": {
+        "measured_at": "2026-12-08",
+        "sample_basis": "Successful attempt-one seed-zammad-cache jobs in the 9 completed scheduled ci.yml runs and the maintenance dispatches among the latest 80 completed ci.yml dispatches, read from the Actions API job start and completion timestamps. The job ran these same steps in ci.yml until it moved to cache-seed.yml, which has no completed run yet. Warm-cache runs finish in under a minute. Nearest-rank p95.",
+        "window_start": "2026-12-05T08:28:52Z",
+        "window_end": "2026-12-08T02:41:31Z",
+        "runs": 7,
+        "first_run": 47499308114,
+        "last_run": 47972210108,
+        "p95_minutes": 6.7667,
+        "samples": [
+          {"run": 47499308114, "job": 145609497733, "seconds": 406},
+          {"run": 47568218667, "job": 145824772292, "seconds": 366},
+          {"run": 47626781102, "job": 146009951571, "seconds": 275},
+          {"run": 47634507762, "job": 146034405667, "seconds": 32},
+          {"run": 47700745495, "job": 146243996349, "seconds": 25},
+          {"run": 47785344488, "job": 146514090231, "seconds": 30},
+          {"run": 47972210108, "job": 147160812763, "seconds": 293}
+        ]
       }
     },
     "integration": {
