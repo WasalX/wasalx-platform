@@ -25,7 +25,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 **Tier 1, PR gate.** [CI](.github/workflows/ci.yml) always runs `ci-gate` for PRs. It requires workflow lint, PR format, privacy, dependency review, applicable source, portal HTTP, DEV install, and infrastructure checks, and any required review verdict. A required job that fails, is cancelled, is missing, or skips unexpectedly fails admission. The [verified diff selector](scripts/ci-selection.mjs) selects affected tests and jobs. Changes under `.github/`, patches, selector code or its tests, package manifests, lockfiles, workspace settings, `.npmrc`, and shared configuration select all applicable Tier 1 checks. Structural changes, unmapped inputs, and unreadable diffs also select the full tier.
 
-**Tier 2, main push.** The [fast guard](.github/workflows/main-fast.yml) builds and typechecks services, builds the portal, and checks its HTTP rendering and security headers. A newer push supersedes the previous fast guard. Main `ci-gate` requires successful image publication. [Main CodeQL](.github/workflows/codeql.yml) scans independently.
+**Tier 2, main push.** The [fast guard](.github/workflows/main-fast.yml) builds and typechecks services, builds the portal, and checks its HTTP rendering and security headers. Each main push gets its own fast guard run for its SHA, in parallel, and a newer push never cancels it. Main `ci-gate` requires successful image publication. [Main CodeQL](.github/workflows/codeql.yml) scans independently.
 
 **Tier 3, scheduled or manual main qualification.** Both [main CI schedules](.github/workflows/ci.yml), `43 */6 * * *` and `43 23 * * *`, run the full suite. Dispatch with `maintenance_only: false` to qualify a selected main commit. This tier runs PostgreSQL and portal integration, application and platform browser journeys, Storybook, Keycloak, Zammad compatibility, ClamAV, the full image matrix with Foundation upgrade and restore rehearsals, and CodeQL with an enforced code-scanning gate. Unit coverage runs independently on the six-hour schedule or a `maintenance_only: true` dispatch. A maintenance-only dispatch has no `ci-gate`.
 
@@ -84,12 +84,12 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | [Zammad compatibility](.github/workflows/zammad-compatibility.yml) | `compatibility` | 3 | Runs the browser and native Rails shards. |
 | Zammad compatibility | `source-checks` | 3 | Runs the image contracts and pinned add-on sidebar harness. |
 | Zammad compatibility | `database-upgrade` | 3 | Rehearses the database upgrade and pre-upgrade restore with the previous published image, after the source checks. |
-| [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal twice, fails if the client output differs, and tests its HTTP rendering, `/app` JS bundle budget and security headers on each main push. |
-| Main fast guard | `typecheck` | 2 | Builds the services and runs the TypeScript checks on each main push. |
+| [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal twice, fails if the client output differs, and tests its HTTP rendering, `/app` JS bundle budget and security headers in its own run for each main SHA, never cancelled. |
+| Main fast guard | `typecheck` | 2 | Builds the services and runs the TypeScript checks in its own run for each main SHA, never cancelled. |
 
 ### Revert-first red main runbook
 
-1. If Tier 2 or Tier 3 fails on `main`, Delivery records the failing job, test, run, and SHA. Bisect from the last green run, including commits whose Tier 2 runs were superseded.
+1. If Tier 2 or Tier 3 fails on `main`, Delivery records the failing job, test, run, and SHA. Bisect from the last green run; every main SHA has its own Tier 2 run.
 2. Open a revert PR through Tier 1 and aim to land it within 15 minutes.
 3. File a bug with the failing run and route it to the owning lead. Verify the affected tier is green on reverted `main`, then land the forward fix with regression coverage.
 

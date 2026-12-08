@@ -7,9 +7,10 @@ on:
 permissions:
   contents: read
 
+# One run per main SHA, in parallel; a newer push never cancels an older run.
 concurrency:
-  group: wasalx-tier-2-main
-  cancel-in-progress: true
+  group: wasalx-tier-2-main-${{ github.sha }}
+  cancel-in-progress: false
 
 defaults:
   run:
