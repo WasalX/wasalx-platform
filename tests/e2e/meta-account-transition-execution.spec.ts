@@ -141,7 +141,7 @@ test('Account change uses four deliberate actions and recovers the exact saved o
     await route.fulfill({status:202,json:{id:planId,operationId:nextOperation,duplicate:false}});
   });
   await button(page,'observe').click();await expect(button(page,'complete')).toBeEnabled();expect(f.writes.map(w=>w.action)).toEqual(['initiate','observe']);
-  await testInfo.attach('execution-ready',{body:await captureViewport(page,section(page).getByRole('heading',{name:copy('execution.title'),exact:true}),[button(page,'complete')]),contentType:'image/png'});
+  await testInfo.attach('execution-ready',{body:await captureViewport(page,button(page,'complete')),contentType:'image/png'});
   page.once('dialog',dialog=>dialog.accept());await button(page,'complete').click();await expect(button(page,'reconcile')).toBeEnabled();
   await button(page,'reconcile').click();await expect(section(page).getByText(copy('execution.state.RECONCILED_PAUSED'),{exact:true})).toBeVisible();
   await page.reload();await expect(section(page).getByText(copy('execution.state.RECONCILED_PAUSED'),{exact:true})).toBeVisible();
@@ -365,7 +365,7 @@ test('Reserved account change cancellation follows current execution authority w
   expect(f.previewWrites).toHaveLength(1);expect(f.previewWrites[0]).toMatchObject({action:'cancel',body:{expectedRevision:6}});
   await page.reload();await expect(section(page).getByText(copy('state.CANCELLED'),{exact:true})).toBeVisible();
   await expect(cancel).toBeDisabled();expect(f.previewWrites).toHaveLength(1);expect(f.writes).toHaveLength(0);expect(f.resolutions).toHaveLength(0);
-  await testInfo.attach('execution-reserved-cancel',{body:await captureViewport(page,cancel,[section(page).getByText(copy('state.CANCELLED'),{exact:true})]),contentType:'image/png'});
+  await testInfo.attach('execution-reserved-cancel',{body:await captureViewport(page,section(page).getByText(copy('state.CANCELLED'),{exact:true})),contentType:'image/png'});
   expect(f.pageErrors).toEqual([]);expect(f.consoleErrors).toEqual([]);expect(f.expectedErrors).toEqual([]);
 });
 
