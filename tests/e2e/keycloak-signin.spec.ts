@@ -83,6 +83,8 @@ async function verifyForcedColorIcons(page: Page, menus: Locator[], state: strin
 
 for (const locale of ['en', 'ar']) {
   test(`native ${locale} sign-in supports themes, autofill, recovery and MFA`, async ({ page }, info) => {
+    // Max 47.8 s over 16 green Tier 3 runs (4-8 Dec 2026); ceil5(max x 1.25).
+    info.setTimeout(60_000);
     const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
     const actor = fixtures[locale];
     const problems: string[] = [];

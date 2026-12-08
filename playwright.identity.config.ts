@@ -9,7 +9,8 @@ export default defineConfig({
   outputDir: './output/playwright/identity',
   workers: 1,
   retries: 0,
-  timeout: 180_000,
+  // Default from 12 non-journey cases over 16 green Tier 3 runs (4-8 Dec 2026): max 1.8 s; ceil5(max x 1.25).
+  timeout: 5_000,
   reporter: [['list'], ['json', { outputFile: 'output/playwright/identity-tests.json' }]],
   use: { ...(browserPath ? { launchOptions: { executablePath: browserPath } } : { channel: 'chrome' }), headless: true, contextOptions: { reducedMotion: 'reduce' }, actionTimeout: 10_000, trace: 'off', video: 'off', screenshot: 'off' },
 });

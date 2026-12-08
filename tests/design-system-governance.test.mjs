@@ -385,7 +385,7 @@ test("visual gate reports browser absence truthfully and can fail closed", async
     assert.match(browserSpec, /\(await axeOnReady\(page,\s*[^)]+\)\)\s*\.withTags\([^)]*\)\s*\.analyze\(\)/u);
   }
   assert.match(spec, /violations/u);
-  assert.match(config, /timeout:\s*60_000/u);
+  assert.match(config, /\n  timeout:\s*10_000,/u);
   assert.match(config, /outputFolder:\s*resolve\("output",\s*"playwright",\s*"design-system"\)/u);
 });
 
