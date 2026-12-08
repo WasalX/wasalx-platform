@@ -9,9 +9,11 @@ import {
   journeyCapturePath,
   metaCostCaptureTitle,
 } from "./journey-captures.mjs";
-import { waitForTenantView } from "./tenant-view-ready";
+import {
+  waitForConnectionsDataServices,
+  waitForTenantView,
+} from "./tenant-view-ready";
 import { captureViewport } from "./viewport-capture";
-import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 
 const account = "31000000-0000-4000-8000-000000000001";
 const statement: MetaCostStatementSummary = {
@@ -45,6 +47,12 @@ export function registerMetaCostCaptures(
   for (const theme of ["dark", "light"] as const) {
     test(`${metaCostCaptureTitle} in ${theme}`, async ({ page }, testInfo) => {
       await page.clock.setFixedTime(new Date("2026-10-15T12:00:00.000Z"));
+      // Exercise the ordering where Meta costs renders before the lazy panel above it.
+      const dataServicesChunk = Promise.withResolvers<void>();
+      await page.route(/\/ClientRouting-[^/]+\.js$/, async (route) => {
+        await dataServicesChunk.promise;
+        await route.continue();
+      });
       const usage = usageFor(account, 3);
       await page.route("**/api/meta-costs/**", (route) => {
         const url = new URL(route.request().url());
@@ -132,26 +140,22 @@ export function registerMetaCostCaptures(
         history.getByText(`USD ${statement.amount}`, { exact: true }),
       ).toBeVisible();
       await expect(cost.getByRole("status")).toHaveCount(0);
-      // captureViewport scrolls to each frame's subject and proves it and its
-      // details are on screen. Each amount must also be wholly on screen
-      // (#1453): a table that scrolls it sideways out of a 390 px frame fails.
-      const capture = async (
+      dataServicesChunk.resolve();
+      await waitForConnectionsDataServices(main);
+      // Require every amount in the same frame, including on phones (#1453).
+      const capture = (
         name: string,
         subject: Locator,
         details: Locator[],
         amounts: Locator[],
-      ) => {
-        await readyBoundingBox(subject);
-        await subject.scrollIntoViewIfNeeded();
-        for (const amount of amounts)
-          await expect(amount, `${name} amount`).toBeInViewport({ ratio: 1 });
-        await captureViewport(page, subject, details, {
+      ) =>
+        captureViewport(page, subject, details, {
+          fullyVisible: amounts,
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
           caret: "hide",
           scale: "css",
         });
-      };
 
       const usageRows = table.locator("tbody").getByRole("row");
       const usageAmounts = usage.rows.map((row, index) =>

@@ -6,7 +6,7 @@ import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
 import { registerMetaCostCaptures } from "./meta-cost-captures.fixture";
 import { registerSliceFiveTabletJourney } from "./slice-five-tablet.fixture";
-import { waitForTenantView } from "./tenant-view-ready";
+import { waitForConnectionsDataServices, waitForTenantView } from "./tenant-view-ready";
 
 const role=process.env.WASALX_E2E_ROLE??"tenant_owner",locale=process.env.WASALX_E2E_LOCALE??"en";
 const messages:Readonly<Record<string,string>>=locale==="ar"?arabicTenantMessages:englishTenantMessages;
@@ -83,6 +83,7 @@ test("cost usage preserves exact money, role boundaries, account changes and com
   await retiredRoute!.fulfill({json:{...result(accountB,0),totals:[],coverage:[]}});
   await expect(account).toHaveValue(accountA);
   await expect(cost.getByText("USD 12345678901234567890.12",{exact:true}).first()).toBeVisible();
+  await waitForConnectionsDataServices(workspace);
   const tableScroll=cost.getByRole("region",{name:t("cost.tableCaption"),exact:true});
   await cost.getByRole("button",{name:t("cost.export"),exact:true}).focus();
   await page.keyboard.press("Tab");await expect(tableScroll).toBeFocused();

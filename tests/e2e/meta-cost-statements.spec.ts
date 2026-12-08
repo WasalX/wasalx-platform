@@ -3,7 +3,7 @@ import {expect,test,type Route,type Download} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
-import { waitForTenantView } from "./tenant-view-ready";
+import { waitForConnectionsDataServices, waitForTenantView } from "./tenant-view-ready";
 
 const role=process.env.WASALX_E2E_ROLE??'tenant_owner',locale=process.env.WASALX_E2E_LOCALE??'en';
 const messages:Readonly<Record<string,string>>=locale==='ar'?arabicTenantMessages:englishTenantMessages,t=(key:string)=>messages[key]!;
@@ -64,6 +64,7 @@ test('published statement history preserves exact amounts, unknown quantity and 
  for(const item of adjustments){const row=detail.getByRole('row').filter({hasText:'USD '+item.amount});await expect(row).toContainText(t(`cost.statement.treatment.${item.treatment}`));}
  await expect(detail.getByText(t('cost.statement.source.RETAINED_RESTRICTED'),{exact:true})).toBeVisible();
  for(const raw of [id,statement.predecessorId,...adjustments.map(x=>x.statementVersionId)])await expect(panel.getByText(raw,{exact:false})).toHaveCount(0);
+ await waitForConnectionsDataServices(workspace);
  for(const key of ["cost.statement.history","cost.statement.adjustments"]){
   const tableScroll=panel.getByRole("region",{name:t(key),exact:true});
   await tableScroll.focus();await page.keyboard.press("Shift+Tab");await expect(tableScroll).not.toBeFocused();
