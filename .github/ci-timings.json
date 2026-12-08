@@ -2221,5 +2221,25 @@
       "last_run": 46280660875,
       "p95_minutes": 0.1667
     }
+  },
+  "nightly_install_stages": {
+    "measured_at": "2026-12-08",
+    "workflow": ".github/workflows/nightly-install.yml",
+    "script": "scripts/release/installer-nightly.sh",
+    "basis": "Attempt-one nightly-install runs of every event that reached the stage since it was added in #1342, read from the phases log in each job log. A sample with an exit status was cut off at its limit and is excluded from the p95. The p95 is nearest-rank over the completed samples.",
+    "rule": "Each phase limit is at most the measured p95 x 1.25, rounded up to a whole minute. Raising a limit needs a new measurement in its own PR, never a wider timeout to get green.",
+    "stages": {
+      "held-admission": {
+        "samples": {
+          "47927313368": { "job": 147006100397, "seconds": 157 },
+          "47944412462": { "job": 147066000393, "seconds": 143 },
+          "47979782616": { "job": 147186064203, "seconds": 106 },
+          "48005058974": { "job": 147269288160, "seconds": 159 },
+          "48020944016": { "job": 147321604964, "seconds": 180, "exit": 124 },
+          "48023667547": { "job": 147330800606, "seconds": 105 }
+        },
+        "p95_seconds": 159
+      }
+    }
   }
 }
