@@ -14,7 +14,8 @@ import { useVisibleRefresh } from "./use-visible-refresh";
 import { ListPagingControl, useListPaging } from "./list-paging";
 import { listAccessDenied } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
-import { type RecordRow, RelativeTime, exactTime, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, SectionLoading, WideTable, ScrollRegion, Toolbar, useDialogCloseGuard, DirtyCloseConfirmation } from "./tenant-ui";
+import { type RecordRow, RelativeTime, exactTime, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, SectionLoading, WideTable, ScrollRegion, Toolbar } from "./tenant-ui";
+import { useDialogCloseGuard, DirtyCloseConfirmation } from "./dialog-close-guard";
 import { isCurrentUrlView, normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
 const WorkspaceAccess = lazy(async () => ({ default: (await import("./WorkspaceAccess")).WorkspaceAccess }));

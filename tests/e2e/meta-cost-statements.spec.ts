@@ -1,5 +1,6 @@
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import {expect,test,type Route,type Download} from '@playwright/test';
+import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import { waitForTenantView } from "./tenant-view-ready";
@@ -74,13 +75,13 @@ test('published statement history preserves exact amounts, unknown quantity and 
    await page.keyboard.press(key);
    await expect.poll(()=>tableScroll.evaluate(element=>element.scrollLeft)).not.toBe(scroll.left);
   }
-  await testInfo.attach(`statement-table-keyboard-${key}-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:"image/png"});
+  await testInfo.attach(`statement-table-keyboard-${key}-${locale}-${testInfo.project.name}`,{body:await captureViewport(page,tableScroll),contentType:"image/png"});
  }
  await expect(disclosure).toHaveJSProperty("open", true);
  expect((await (await axeOnReady(page, "#main-content details[open]")).analyze()).violations).toEqual([]);
  const downloaded=page.waitForEvent('download');await panel.getByRole('button',{name:t('cost.statement.export'),exact:true}).click();
  const file=await downloaded;expect(file.suggestedFilename()).toBe('wasalx-cost-statements.csv');expect(await downloadText(file)).toBe(csv);
- await detail.scrollIntoViewIfNeeded();await testInfo.attach(`statement-breakdown-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:'image/png'});
+ await testInfo.attach(`statement-breakdown-${locale}-${testInfo.project.name}`,{body:await captureViewport(page,detail),contentType:'image/png'});
  await pressWhenReady(detail.getByRole('button',{name:t('cost.statement.closeDetails'),exact:true}), 'Enter');await expect(detail).toHaveCount(0);expect(errors).toEqual([]);
  // A late detail cannot restore a closed/superseded account selection.
  delayDetail=true;await panel.getByRole('button',{name:t('cost.statement.details'),exact:true}).click();await expect.poll(()=>Boolean(detailRoute)).toBe(true);
@@ -95,7 +96,7 @@ test('published statement history preserves exact amounts, unknown quantity and 
  expect(errors).toEqual([]);
  await expect(disclosure).toHaveJSProperty("open", true);
  expect((await (await axeOnReady(page, "#main-content details[open]")).analyze()).violations).toEqual([]);
- await testInfo.attach(`statement-history-${locale}-${testInfo.project.name}`,{body:await page.screenshot(),contentType:'image/png'});
+ await testInfo.attach(`statement-history-${locale}-${testInfo.project.name}`,{body:await captureViewport(page,panel),contentType:'image/png'});
 });
 
 // Failure paths run for both cost roles outside the owner shard budget (#527).

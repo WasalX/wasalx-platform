@@ -1,4 +1,5 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
+import { captureViewport } from "./viewport-capture";
 import type { DepartmentDefaultPolicy, NativeRoutingSyncCommand, NativeRoutingSyncStatus } from "../../packages/core/src/native-routing-contract.ts";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
@@ -123,7 +124,7 @@ export async function nativeRoutingSyncJourney(page: Page, testInfo: TestInfo, l
   const bounds = await panel.evaluate(element => ({ width: document.documentElement.scrollWidth, viewport: innerWidth, controls: [...element.querySelectorAll("select")].map(select => { const box = select.getBoundingClientRect(); return { left: box.left, right: box.right }; }) }));
   expect(bounds.width).toBeLessThanOrEqual(bounds.viewport + 1);
   expect(bounds.controls.every(control => control.left >= 0 && control.right <= bounds.viewport + 1)).toBe(true);
-  await testInfo.attach("native-routing-defaults", { body: await page.screenshot(), contentType: "image/png" });
+  await testInfo.attach("native-routing-defaults", { body: await captureViewport(page, owner, [panel.getByRole("button", { name: t("nativeRouting.defaults.save"), exact: true })]), contentType: "image/png" });
   await save();
   const first = writes.find(write => write.action === "SAVE_DEFAULTS") as Extract<NativeRoutingSyncCommand, { action: "SAVE_DEFAULTS" }>;
   const savedId = first.departmentDefaults[0]!.id;
