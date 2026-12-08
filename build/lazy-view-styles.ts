@@ -9,12 +9,16 @@ import { getPagesClientAssets } from "vinext/server/pages-client-assets";
  * unstyled until hydration (#1464). Rendering the view hoists the stylesheets
  * that the client build lists for the lazy modules into the document head.
  */
-export function withLazyViewStyles<T extends ElementType>(View: T, modules: readonly string[]): T {
+export function withLazyViewStyles<T extends ElementType>(
+  View: T,
+  modules: readonly string[],
+): T {
   function LazyViewStyles(props: object) {
     const preloads = getPagesClientAssets().dynamicPreloads ?? {};
     for (const id of modules) {
       for (const href of preloads[id] ?? []) {
-        if (href.endsWith(".css")) preinit(href, { as: "style", precedence: "dynamic" });
+        if (href.endsWith(".css"))
+          preinit(href, { as: "style", precedence: "dynamic" });
       }
     }
     return createElement(View as unknown as ComponentType<object>, props);
