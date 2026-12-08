@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { InlineConfirmation, ModalDialog } from "./ModalDialog";
+import { ModalDialog } from "./ModalDialog";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
 import { useI18n, useRelativeClock } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
@@ -49,6 +49,13 @@ export type ConnectionDetailRow = RecordRow & {
 
 export const isDuplicateIdentityRejection = (reason: unknown) =>
   String(reason ?? "").startsWith("This WhatsApp account is already connected");
+
+export const connectionNotReadyReasonKey = (row: RecordRow) =>
+  String(row.provider).toUpperCase() === "META" && row.meta_routing_configuration_ready !== true
+    ? row.meta_routing_reason === "CONFIGURATION_REQUIRED"
+      ? "tenant.connection.guidance.metaRoutingRequired.title"
+      : "tenant.connection.guidance.metaRoutingHeld.title"
+    : "tenant.connections.inboundNotVerified";
 
 export function RelativeTime({ value, pastOnly = false }: { value: unknown; pastOnly?: boolean }) {
   const { locale, t } = useI18n();
@@ -218,51 +225,6 @@ export function WideTable({ children, label }: { children: React.ReactNode; labe
       </span>
       {children}
     </ScrollRegion>
-  );
-}
-
-export function useDialogCloseGuard(close: () => void, busy = false, controlledDirty?: boolean, controlledDirtyToken?: unknown) {
-  const [localDirty, setLocalDirty] = useState(false);
-  const dirty = controlledDirty ?? localDirty;
-  const dirtyToken = controlledDirty === undefined ? "local" : controlledDirtyToken;
-  const [confirmToken, setConfirmToken] = useState<unknown>(null);
-  useEffect(() => {
-    if (!dirty) return;
-    const protectDraft = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    window.addEventListener("beforeunload", protectDraft);
-    return () => window.removeEventListener("beforeunload", protectDraft);
-  }, [dirty]);
-  const requestClose = () => {
-    if (busy) return;
-    if (dirty) setConfirmToken(dirtyToken);
-    else close();
-  };
-  return {
-    dirty,
-    confirmClose: dirty && confirmToken === dirtyToken,
-    markDirty: () => setLocalDirty(true),
-    resetDirty: () => { setLocalDirty(false); setConfirmToken(null); },
-    requestClose,
-    keepEditing: () => setConfirmToken(null),
-    discard: () => { if (!busy) close(); },
-  };
-}
-
-export function DirtyCloseConfirmation({ guard }: { guard: ReturnType<typeof useDialogCloseGuard> }) {
-  const { t } = useI18n();
-  if (!guard.confirmClose) return null;
-  return (
-    <InlineConfirmation className="inline-warning dialog-discard-confirm" aria-labelledby="dialog-discard-title" cancel={guard.keepEditing}>
-      <strong id="dialog-discard-title">{t("tenant.dialog.discard.title")}</strong>
-      <p>{t("tenant.dialog.discard.body")}</p>
-      <div className="modal-actions">
-        <button type="button" className="button secondary" data-inline-confirm-initial-focus onClick={guard.keepEditing}>{t("tenant.dialog.discard.keepEditing")}</button>
-        <button type="button" className="button connection-detail-danger-button" onClick={guard.discard}>{t("tenant.dialog.discard.confirm")}</button>
-      </div>
-    </InlineConfirmation>
   );
 }
 

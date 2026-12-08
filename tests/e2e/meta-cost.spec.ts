@@ -40,10 +40,28 @@ test("cost usage preserves exact money, role boundaries, account changes and com
     if(account===accountB){if(holdRetired){retiredRoute=route;notifyRetired();return;}return route.fulfill({json:{...result(accountB,0),totals:[],coverage:[]}});}
     return route.fulfill({json:result(accountA,101)});
   });
-  await page.goto("/app?view=connections");
+  // Connections loads on demand and vinext links a lazy module's stylesheet only
+  // with its chunk (#1429). With every client chunk held, the server HTML and its
+  // stylesheets alone must paint the panel styled, and hydration must keep its box.
+  let releaseChunks=()=>{},heldChunks=0;
+  const chunksReleased=new Promise<void>(resolve=>{releaseChunks=resolve;});
+  await page.route("**/_next/static/chunks/**",async route=>{heldChunks++;await chunksReleased;await route.continue();});
+  const billing=["tenant_owner","tenant_admin","auditor"].includes(role);
+  const panelBox=(node:Element)=>{const panel=node.parentElement!,style=getComputedStyle(panel),rect=panel.getBoundingClientRect();
+    return{border:`${style.borderTopStyle} ${style.borderTopWidth}`,radius:style.borderTopLeftRadius,padding:getComputedStyle(node).paddingTop,x:rect.x,width:rect.width,height:rect.height};};
+  await page.goto("/app?view=connections",{waitUntil:"commit"});
+  let firstPaint:ReturnType<typeof panelBox>|undefined;
+  if(billing){
+    const painted=page.locator("#main-content details > summary:visible",{hasText:t("cost.title")});
+    await expect(painted).toBeVisible();await page.evaluate(()=>document.fonts.ready);await expect.poll(()=>heldChunks).toBeGreaterThan(0);
+    firstPaint=await painted.evaluate(panelBox);
+    expect(firstPaint.border).toBe("solid 1px");expect(firstPaint.radius).not.toBe("0px");expect(firstPaint.padding).not.toBe("0px");
+  }
+  releaseChunks();
   const workspace = await waitForTenantView(page, "connections");
   const summary = workspace.locator("summary").filter({ hasText: t("cost.title") });
-  if(!["tenant_owner","tenant_admin","auditor"].includes(role)){await expect(summary).toHaveCount(0);expect(reads).toBe(0);return;}
+  if(!billing){await expect(summary).toHaveCount(0);expect(reads).toBe(0);return;}
+  expect(await summary.evaluate(panelBox)).toEqual(firstPaint);
   const cost = summary.locator("..");
   const account = cost.getByRole("combobox", { name: t("cost.account"), exact: true });
   await summary.click();await expect(cost.getByText(t("cost.empty"),{exact:true})).toBeVisible();
