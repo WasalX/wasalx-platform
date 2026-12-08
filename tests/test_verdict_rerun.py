@@ -25,6 +25,7 @@ FINDINGS = (
     r"a GO cannot carry findings \(#1470\)"
 )
 NUMBER, RUN, GATE = 104, 9001, 77
+HEAD_REF, BASE_REF = "test/verdict", "main"
 PULL = f"{REPO}/pulls/{NUMBER}"
 QUERY = f"event=pull_request&head_sha={HEAD}&per_page=100"
 RUNS = f"{REPO}/actions/workflows/ci.yml/runs?{QUERY}"
@@ -45,15 +46,17 @@ def event(body=GO, author=REVIEWER, action="created", pr=True, previous=None):
     }
 
 
-def run(number=1, status="completed", sha=HEAD, run_id=RUN, pr_number=NUMBER):
+def run(number=1, status="completed", sha=HEAD, run_id=RUN, pr_number=NUMBER, attempt=1):
     return {
         "id": run_id,
         "run_number": number,
         "path": ".github/workflows/ci.yml",
         "event": "pull_request",
         "head_sha": sha,
+        "head_branch": HEAD_REF,
         "status": status,
-        "pull_requests": [{"number": pr_number}],
+        "run_attempt": attempt,
+        "pull_requests": [{"number": pr_number, "base": {"ref": BASE_REF}}],
     }
 
 
@@ -89,6 +92,9 @@ class VerdictRerunTest(unittest.TestCase):
         previous=None,
         history=None,
         active=False,
+        clock=None,
+        moved=False,
+        concurrent_rerun=False,
     ):
         if jobs is None:
             jobs = [job("checks (lint)", "success"), job("ci-gate", "failure", GATE)]
@@ -96,7 +102,8 @@ class VerdictRerunTest(unittest.TestCase):
             PULL: {
                 "number": NUMBER,
                 "state": state,
-                "head": {"sha": head, "repo": head_repo and {"full_name": head_repo}},
+                "head": {"sha": head, "ref": HEAD_REF, "repo": head_repo and {"full_name": head_repo}},
+                "base": {"ref": BASE_REF},
             },
             RUNS: [{"workflow_runs": [run()] if runs is None else runs}],
             JOBS: [{"jobs": jobs}],
@@ -117,7 +124,14 @@ class VerdictRerunTest(unittest.TestCase):
                 return None
             if args[:2] == ("--method", "POST"):
                 self.assertFalse(parse)
+                if concurrent_rerun and args[2] == RERUN:
+                    raise subprocess.CalledProcessError(1, "gh")
                 return None
+            if moved and args[-1] == PULL and calls.count((PULL,)) > 1:
+                original = responses[PULL]
+                return {**original, "head": {**original["head"], "sha": OLD}}
+            if concurrent_rerun and args[-1] == RUNS and ("--method", "POST", RERUN) in calls:
+                return [{"workflow_runs": [run(attempt=2)]}]
             if active and args[-1] == RUNS and calls.count(("--paginate", "--slurp", RUNS)) == 1:
                 return [{"workflow_runs": [run(status="in_progress")]}]
             if active and args[-1] == JOBS and calls.count(("--paginate", "--slurp", JOBS)) == 1:
@@ -128,6 +142,7 @@ class VerdictRerunTest(unittest.TestCase):
             patch.object(verdict, "github", github),
             patch.object(verdict.review, "github", github),
             patch("time.sleep"),
+            patch("time.monotonic", side_effect=clock, return_value=0),
         ):
             event_body = event(body, author, action, pr, previous)
             try:
@@ -176,7 +191,7 @@ class VerdictRerunTest(unittest.TestCase):
         )
         self.assertEqual(calls[0], (PULL,))
         result, calls = self.rerun(jobs=PASSING, **options)
-        self.assertRegex(result, f"withdrew.*job {GATE} of run {RUN}.*{reason}")
+        self.assertRegex(result, f"Requested ci-gate reevaluation.*job {GATE} of run {RUN}.*{reason}")
         self.assertIn(("--method", "POST", RERUN), calls)
 
     def test_malformed_sha_withdraws_admission(self):
@@ -222,7 +237,7 @@ class VerdictRerunTest(unittest.TestCase):
         ):
             with self.subTest(body=body):
                 result, _ = self.rerun(body=body)
-                self.assertIn(f"re-ran job {GATE} of run {RUN}", result)
+                self.assertIn(f"job {GATE} of run {RUN}", result)
 
     def test_verdict_rules_come_from_the_ci_gate_verifier(self):
         self.assertEqual(Path(verdict.review.__file__).name, "critical-review.py")
@@ -264,10 +279,14 @@ class VerdictRerunTest(unittest.TestCase):
 
     def test_edits_and_deletions_refresh_the_gate(self):
         older = comment(comment_id=4)
-        self.assert_withdrawn("comment 5 was withdrawn", action="edited", previous=f"VERDICT: NO_GO {HEAD}",
-                              history=[older, comment()])
-        self.assert_withdrawn("comment 5 was withdrawn", action="edited", body=f"VERDICT: GO {HEAD}",
-                              history=[older, comment(f"VERDICT: GO {HEAD}")])
+        self.assert_withdrawn(
+            "comment 5 was withdrawn", action="edited", previous=f"VERDICT: NO_GO {HEAD}",
+            history=[older, comment()],
+        )
+        self.assert_withdrawn(
+            "comment 5 was withdrawn", action="edited", body=f"VERDICT: GO {HEAD}",
+            history=[older, comment(f"VERDICT: GO {HEAD}")],
+        )
         self.assert_withdrawn("comment 5 was withdrawn", action="deleted", history=[older])
         self.assert_withdrawn(
             "comment 5 was withdrawn",
@@ -318,6 +337,25 @@ class VerdictRerunTest(unittest.TestCase):
         self.assertIn(f"job {GATE} of run {RUN} for PR #{NUMBER}", result)
         self.assertEqual(calls.count(("--paginate", "--slurp", JOBS)), 2)
         self.assertIn(("--method", "POST", RERUN), calls)
+
+    def test_active_gate_can_be_cancelled_and_reevaluated(self):
+        result, calls = self.rerun(
+            body=f"VERDICT: NO_GO {HEAD}", active=True, clock=[0, 61, 61],
+            jobs=[job("ci-gate", "cancelled", GATE)],
+        )
+        cancel = ("--method", "POST", f"{REPO}/actions/runs/{RUN}/cancel")
+        retry = ("--method", "POST", RERUN)
+        self.assertLess(calls.index(cancel), calls.index(retry))
+        self.assertIn(f"job {GATE} of run {RUN}", result)
+
+    def test_moved_head_is_not_reevaluated(self):
+        self.assert_skipped("changed during CI", body=f"VERDICT: NO_GO {HEAD}", jobs=PASSING, moved=True)
+
+    def test_an_already_requested_newer_attempt_owns_reevaluation(self):
+        result, calls = self.rerun(body=f"VERDICT: NO_GO {HEAD}", jobs=PASSING, concurrent_rerun=True)
+        self.assertIsInstance(result, verdict.Skip)
+        self.assertIn("already has a newer CI attempt", str(result))
+        self.assertEqual(calls.count(("--method", "POST", RERUN)), 1)
 
     def test_another_pr_at_the_same_sha_cannot_supersede_this_prs_gate(self):
         result, calls = self.rerun(

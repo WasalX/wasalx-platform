@@ -1,31 +1,46 @@
 name: verdict rerun
 
-# A reviewer's GO on a PR's current head re-runs that head's failed ci-gate; a newer
-# NO_GO, invalid, edited or deleted verdict re-runs a passing one.
 on:
   issue_comment:
     types: [created, edited, deleted]
 
-permissions:
-  contents: read
-
-concurrency:
-  group: wasalx-run-verdict-rerun-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions: {}
 
 jobs:
-  rerun-ci-gate:
-    name: Re-run ci-gate after a verdict change
-    if: github.event.issue.pull_request && (contains(github.event.comment.body, 'VERDICT:') || contains(github.event.changes.body.from, 'VERDICT:'))
+  authorize:
+    if: github.event.issue.pull_request
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      route: ${{ steps.authorize.outputs.route }}
+    steps:
+      - name: Authorize the reviewer and parse the comment
+        id: authorize
+        run: |
+          # Read the three public files at the issue_comment event's default-branch SHA.
+          # This job needs no credentials and executes no PR code.
+          mkdir -p .github
+          for file in critical-paths.json critical-review.py verdict-rerun.py; do
+            curl --fail --silent --show-error --max-time 15 \
+              -H 'Accept: application/vnd.github.raw+json' \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/.github/$file?ref=$GITHUB_SHA" \
+              --output ".github/$file"
+          done
+          python3 -I -B .github/verdict-rerun.py authorize
+
+  record-withdrawal:
+    needs: authorize
+    if: needs.authorize.outputs.route == 'withdraw'
     runs-on: ubuntu-slim
     timeout-minutes: 2
     permissions:
-      actions: write
       contents: read
-      pull-requests: read
+      pull-requests: write
     steps:
       # Comment events check out the default branch, never the PR's code.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -33,7 +48,26 @@ jobs:
             .github/critical-review.py
             .github/verdict-rerun.py
           sparse-checkout-cone-mode: false
-      - name: Re-run the failed ci-gate on the reviewed head
+      - name: Record the withdrawn comment on this PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B .github/verdict-rerun.py record
+
+  rerun-ci-gate:
+    needs: [authorize, record-withdrawal]
+    if: always() && !cancelled() && (needs.authorize.outputs.route == 'reevaluate' || needs.record-withdrawal.result == 'success')
+    concurrency:
+      group: wasalx-rerun-ci-gate-pr-${{ github.event.issue.number }}
+      queue: max
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - *checkout
+      - name: Request reevaluation of this PR's current gate
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I -B .github/verdict-rerun.py
