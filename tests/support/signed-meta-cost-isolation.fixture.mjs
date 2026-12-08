@@ -7,6 +7,21 @@ import { syntheticMetaManagedRuntimeEvidence } from "../meta-managed-software-po
 // /api/meta-costs route as tenant A and as tenant B with A's identifiers.
 const actor = "30000000-0000-4000-8000-000000000003";
 
+async function leaveTenant(admin, tenant) {
+  await admin.query("BEGIN");
+  try {
+    await admin.query("SELECT set_config('app.tenant_id',$1,true)", [tenant]);
+    await admin.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
+      [tenant, actor],
+    );
+    await admin.query("COMMIT");
+  } catch (error) {
+    await admin.query("ROLLBACK");
+    throw error;
+  }
+}
+
 export async function assertSignedMetaCostIsolation(
   t,
   { admin, browser, redis },
@@ -154,22 +169,7 @@ export async function assertSignedMetaCostIsolation(
       [restoreRole, tenantId, actor],
     );
     // Later journeys count the subject's workspaces, so leave tenant A again.
-    if (f) {
-      await admin.query("BEGIN");
-      try {
-        await admin.query("SELECT set_config('app.tenant_id',$1,true)", [
-          f.tenantId,
-        ]);
-        await admin.query(
-          "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
-          [f.tenantId, actor],
-        );
-        await admin.query("COMMIT");
-      } catch (error) {
-        await admin.query("ROLLBACK");
-        throw error;
-      }
-    }
+    if (f) await leaveTenant(admin, f.tenantId);
     await f?.close();
   }
 }
