@@ -4254,6 +4254,31 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   // The seed writes the ESLint cache entry Lint restores: the same path, key and restore keys.
   assert.deepEqual(seed.steps.find(step => step.id === "eslint-cache")?.with,
     jobs.checks.steps.find(step => step.id === "eslint-cache").with);
+  // Each seeded cache: the seed restores it on every run and saves its key only on a miss, and every CI restore of
+  // the same path uses the same action and inputs under the condition of the step after it, which reads the cache.
+  const cacheRestore = step => /^actions\/cache\/restore@/u.test(step.uses ?? "");
+  for (const seedId of seedJobs) {
+    const seedSteps = seedJobDefinitions[seedId].steps;
+    for (const step of seedSteps) {
+      if (step.uses?.startsWith("./.github/actions/")) assert.equal(step.if, undefined, `${seedId} always runs ${step.uses}`);
+    }
+    for (const restore of seedSteps.filter(cacheRestore)) {
+      const label = `${seedId}:${restore.id}`;
+      assert.equal(restore.if, undefined, label + " restores on every seed run");
+      const save = seedSteps.find(step => step.with?.key === "${{ steps." + restore.id + ".outputs.cache-primary-key }}");
+      assert(seedSteps.indexOf(restore) < seedSteps.indexOf(save), label + " restores before it saves");
+      assert.equal(save.if, "steps." + restore.id + ".outputs.cache-hit != 'true'", label);
+      const consumers = Object.entries(jobs).flatMap(([id, job]) => (job.steps ?? []).flatMap((step, index) =>
+        cacheRestore(step) && step.with?.path === restore.with.path ? [{ id, step, next: job.steps[index + 1] }] : []));
+      assert(consumers.length > 0, label + " has a CI restore");
+      for (const { id, step, next } of consumers) {
+        assert.equal(step.uses, restore.uses, `${id} restores ${label}`);
+        assert.deepEqual(step.with, restore.with, `${id} restores ${label}`);
+        assert(next && !/^actions\/cache\//u.test(next.uses ?? ""), `${id} reads ${label} after restoring it`);
+        assert.equal(step.if, next.if, `${id} restores ${label} under the condition of the step that reads it`);
+      }
+    }
+  }
   const lintIndex = seed.steps.findIndex(step => step.run === lint);
   assert(lintIndex >= 0);
   assert(lintIndex < seed.steps.indexOf(eslintSave));
@@ -4309,6 +4334,23 @@ test("main pushes that change a cache-key input seed that cache", async t => {
   assert.equal(fastSaver.if, undefined, "the fast guard saves the service build on every push");
   assert.equal(fastSaver.needs, undefined, "the fast guard saves the service build on every push");
   assert.equal(fastSaves(fastSaver).if, undefined, "the fast guard saves the service build on every push");
+  // The service-build key holds the dependency key, which holds the Node version, so every job that saves or
+  // restores the service build pins one explicit Node version.
+  const serviceBuildNode = {};
+  const workflowFiles = (await readdir(join(repository, ".github/workflows"))).filter(file => /\.ya?ml$/u.test(file));
+  for (const file of workflowFiles) {
+    for (const [jobId, job] of Object.entries(parse(await read(".github/workflows/" + file)).jobs)) {
+      const serviceBuild = (job.steps ?? []).some(step => step.uses === ciPnpm && (step.with?.task === "save-build"
+        || step.with?.task === "build" && step.with["force-build"] !== "true"));
+      if (!serviceBuild) continue;
+      const pins = job.steps.filter(step => step.uses?.startsWith("actions/setup-node@")).map(step => step.with?.["node-version"]);
+      assert(pins.length === 1 && /^\d+\.\d+\.\d+$/u.test(pins[0] ?? ""), `${file}:${jobId} needs one explicit Node version`);
+      serviceBuildNode[file + ":" + jobId] = pins[0];
+    }
+  }
+  assert(Object.hasOwn(serviceBuildNode, "cache-seed.yml:seed-caches"), "the seed saves the service build");
+  assert.equal(new Set(Object.values(serviceBuildNode)).size, 1,
+    "Service-build jobs pin different Node versions: " + JSON.stringify(serviceBuildNode));
 
   // A seed job's keys come from its own steps and every local action they use, nested actions included.
   for (const id of seedJobs) {
