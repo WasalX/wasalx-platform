@@ -40,6 +40,7 @@ import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } fr
 import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
+import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -2131,3 +2132,4 @@ registerSliceFourTabletJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
 registerUrlStateJourneys("en", role, open);
+registerSettingsControlJourneys("en", role, open);

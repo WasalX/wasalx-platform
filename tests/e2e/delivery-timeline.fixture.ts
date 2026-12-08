@@ -1,4 +1,5 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
+import { captureViewport } from "./viewport-capture";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 
@@ -97,7 +98,7 @@ export async function verifyDeliveryTimelineKeyboardScroll(
     .toBeLessThanOrEqual(1);
   await expect(body.locator(":scope > section").last()).toBeInViewport();
   await testInfo.attach("delivery-timeline-keyboard", {
-    body: await page.screenshot(),
+    body: await captureViewport(page, body.locator(":scope > section").last()),
     contentType: "image/png",
   });
 }

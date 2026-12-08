@@ -6,6 +6,7 @@ import {
 import {
   expect,
   test,
+  type Locator,
   type Page,
   type Request,
   type Route,
@@ -21,6 +22,7 @@ import type {
   MetaTransitionOperatorRequest,
   MetaTransitionOperatorAction,
 } from "../../packages/core/src/meta-transition-operator-contract.ts";
+import { captureViewport } from "./viewport-capture";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
 // A signed operator session opens the real platform. Only transition APIs are mocked.
@@ -316,14 +318,20 @@ async function record(page: Page) {
   });
   await pressWhenReady(button, "Enter");
 }
-async function screenshot(page: Page, info: TestInfo, label: string) {
+async function screenshot(
+  page: Page,
+  info: TestInfo,
+  label: string,
+  subject: Locator,
+  ...details: Locator[]
+) {
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth + 1,
     ),
   ).toBe(true);
   await info.attach(`transition-${label}-${locale}-${info.project.name}`, {
-    body: await page.screenshot(),
+    body: await captureViewport(page, subject, details),
     contentType: "image/png",
   });
 }
@@ -464,7 +472,7 @@ test("operator records three explicit local reviews and independently selected m
         ).toBe(true);
       }
       await expect(arrangement).toBeInViewport({ ratio: 1 });
-      await screenshot(page, info, `arrangement-expiry-${theme}`);
+      await screenshot(page, info, `arrangement-expiry-${theme}`, arrangement);
       if (theme === "light") {
         await arrangement.selectOption("");
         await expect(expiry).toHaveCount(0);
@@ -540,7 +548,7 @@ test("operator records three explicit local reviews and independently selected m
       await expect(alert).toBeInViewport();
       await expect(recordApproval).toHaveCount(0);
       expect(h.writes).toHaveLength(3);
-      await screenshot(page, info, message);
+      await screenshot(page, info, message, alert, checkbox);
 
       await page.keyboard.press("Space");
       await expect(checkbox).toBeChecked();
@@ -548,7 +556,13 @@ test("operator records three explicit local reviews and independently selected m
       await expect(alert).toHaveCount(0);
     });
   }
-  await screenshot(page, info, "managed-form");
+  await screenshot(
+    page,
+    info,
+    "managed-form",
+    evidenceConfirmation,
+    reviewApproval,
+  );
   for (const checkbox of await x.dialog().getByRole("checkbox").all()) {
     const box = await readyBoundingBox(checkbox);
     expect(box).not.toBeNull();
@@ -676,7 +690,12 @@ test(
     await expect(
       x.dialog().getByText(text("held"), { exact: true }),
     ).toBeVisible();
-    await screenshot(page, info, "held-original");
+    await screenshot(
+      page,
+      info,
+      "held-original",
+      x.dialog().getByText(text("held"), { exact: true }),
+    );
     h.write = async (route, write) => {
       expect(write.path).toBe(original.path + "/resolve");
       expect(write.key).toBe(original.key);
@@ -795,7 +814,12 @@ test("operator authority loss removes loaded evidence and storage failure preven
     }
   });
   expect(h.writes).toHaveLength(0);
-  await screenshot(page, info, "authority-loss");
+  await screenshot(
+    page,
+    info,
+    "authority-loss",
+    x.dialog().getByRole("combobox", { name: text("plan"), exact: true }),
+  );
   expect(h.expected).toEqual([]);
   expect(h.errors).toEqual([]);
 });
@@ -1017,7 +1041,13 @@ test("pending plan-list reads exclude approval writes and removed reviews retain
   await expect(close()).toBeEnabled();
   expect(h.writes).toHaveLength(2);
   expect(await retained()).toBeNull();
-  await screenshot(page, info, "list-write-recovery");
+  await screenshot(
+    page,
+    info,
+    "list-write-recovery",
+    x.dialog().getByText(text("result.NO_EFFECT"), { exact: true }),
+    refreshPlans(),
+  );
   expect(h.expected).toEqual([]);
   expect(h.errors).toEqual([]);
 });

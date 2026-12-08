@@ -5,6 +5,7 @@ import type { MetaSignupAttemptView } from '../../lib/meta-signup-contract';
 import { englishTenantMessages } from '../../lib/i18n/messages/en/tenant';
 import { arabicTenantMessages } from '../../lib/i18n/messages/ar/tenant';
 import { expectArabicMobileFit, expectTouchTarget, keyboardFocus } from './ui-regression.fixture';
+import { captureViewport } from './viewport-capture';
 const expected = new WeakMap<Page, { url: string; status: number }[]>();
 export function consumeExpectedLegacyDenial(page: Page, message: ConsoleMessage) {
   if (!message.text().startsWith('Failed to load resource:')) return false;
@@ -95,7 +96,7 @@ export async function metaLegacyMigrationJourney(page: Page, locale: 'en' | 'ar'
   const section = () => page.getByRole('region', { name: t('title'), exact: true });
   const button = (key: string) => section().getByRole('button', { name: t(key), exact: true });
   const open = async () => { await page.goto(`/app?view=connections&connection=${source}`, { waitUntil: "commit" }); await expect(page.locator('[data-application-ready="true"]')).toBeVisible(); await button('open').click(); await expect(button('refresh')).toBeEnabled(); };
-  const capture = async (name: string) => { await section().getByRole('heading', { name: t('title'), exact: true }).scrollIntoViewIfNeeded(); await page.screenshot({ path: info.outputPath(`${name}-top.png`) }); await button('refresh').scrollIntoViewIfNeeded(); await page.screenshot({ path: info.outputPath(`${name}-actions.png`) }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true); };
+  const capture = async (name: string) => { await captureViewport(page, section().getByRole('heading', { name: t('title'), exact: true }), [], { path: info.outputPath(`${name}-top.png`) }); await captureViewport(page, button('refresh'), [], { path: info.outputPath(`${name}-actions.png`) }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true); };
   await open(); await expect(section().getByText(t('boundary'), { exact: true })).toBeVisible(); await expect(button('reviewRegister')).toBeDisabled();
   if (!writable) {
     await expect(button('prepare')).toHaveCount(0);

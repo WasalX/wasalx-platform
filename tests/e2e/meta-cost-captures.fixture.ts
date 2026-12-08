@@ -11,6 +11,8 @@ import {
   metaCostCaptureTitle,
 } from "./journey-captures.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
+import { captureViewport } from "./viewport-capture";
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 
 const account = "31000000-0000-4000-8000-000000000001";
 const statement: MetaCostStatementSummary = {
@@ -131,22 +133,20 @@ export function registerMetaCostCaptures(
         history.getByText(`USD ${statement.amount}`, { exact: true }),
       ).toBeVisible();
       await expect(cost.getByRole("status")).toHaveCount(0);
-      // Every frame scrolls to its subject and proves it is on screen, so a
-      // capture that misses what it documents fails instead of passing. Each
-      // amount must be wholly on screen (#1453): a table that scrolls it
-      // sideways out of a 390 px frame fails.
+      // captureViewport scrolls to each frame's subject and proves it and its
+      // details are on screen. Each amount must also be wholly on screen
+      // (#1453): a table that scrolls it sideways out of a 390 px frame fails.
       const capture = async (
         name: string,
         subject: Locator,
         details: Locator[],
         amounts: Locator[],
       ) => {
+        await readyBoundingBox(subject);
         await subject.scrollIntoViewIfNeeded();
-        for (const shown of [subject, ...details])
-          await expect(shown, `${name} subject`).toBeInViewport();
         for (const amount of amounts)
           await expect(amount, `${name} amount`).toBeInViewport({ ratio: 1 });
-        await page.screenshot({
+        await captureViewport(page, subject, details, {
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
           caret: "hide",
