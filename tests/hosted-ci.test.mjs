@@ -474,42 +474,52 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       assert.deepEqual(costTablet.map(row => [row.file, row.project]), [["meta-cost-operator.spec.ts", "tablet-820"]]);
     }
   });
-  await t.test("owner fixture shards reserve two minutes of planned job time", async () => {
-    const { application_owner_planning: timing, jobs: measurements } = JSON.parse(await read(".github/ci-timings.json"));
+  await t.test("owner fixture shards leave 20 percent of the job cap at projected p95", async () => {
+    const { application_owner_planning: timing } = JSON.parse(await read(".github/ci-timings.json"));
+    assert(positiveSafeInteger(timing.unmeasured_case_ms), "Missing unmeasured owner case budget");
     const plans = ownerPlans.map(({ locale, suite, cases }) => {
       assert(Number.isSafeInteger(suite.timeout_minutes) && suite.timeout_minutes > 0, "Missing owner shard timeout");
-      const limitMs = suite.timeout_minutes * 60_000;
+      const limitSeconds = suite.timeout_minutes * 60;
       const { samples, groups } = timing[locale];
       assert(samples.length >= 5, "Missing owner timing samples for " + locale);
-      const shardIndex = suite.shard - 1;
       const leg = `${locale}, tenant_owner, shard ${suite.shard}/3`;
-      const wallTimes = measurements["application-e2e"].legs[leg].samples;
-      assert.deepEqual(samples.map(([run, jobs]) => [run, jobs[shardIndex]]),
-        wallTimes.map(({ run, job }) => [run, job]), "Planning and wall-time samples differ for " + leg);
       const counts = Map.groupBy(cases, ({ project, file }) => project + "/" + file);
-      const plannedMs = samples.map(([, , overhead], index) => {
-        const overheadMs = overhead[shardIndex];
-        assert(Number.isSafeInteger(overheadMs) && overheadMs >= 0 && overheadMs <= wallTimes[index].seconds * 1_000,
-          "Invalid job overhead for " + leg);
-        return overheadMs + [...counts].reduce((total, [key, group]) => {
-          const observations = groups[key];
-          const [measuredCount, durationMs] = observations?.[index] ?? [0, 0];
-          assert(observations === undefined || (observations.length === samples.length && observations[index]),
-            "Missing timing for " + key);
-          assert([measuredCount, durationMs].every(value => Number.isSafeInteger(value) && value >= 0),
-            "Invalid timing for " + key);
-          return total + durationMs + Math.max(0, group.length - measuredCount) * timing.unmeasured_case_ms;
-        }, 0);
+      const plannedSeconds = samples.map(([run, shards], index) => {
+        const [job, wallSeconds] = shards[suite.shard - 1];
+        assert([run, job, wallSeconds].every(positiveSafeInteger), "Invalid job timing for " + leg);
+        // Keep the whole observed wall time, including setup. Use conservative
+        // rounding bounds only for workload that changes shards.
+        let plannedMs = wallSeconds * 1_000;
+        for (const [key, observations] of Object.entries(groups)) {
+          assert.equal(observations.length, samples.length, "Missing timing for " + key);
+          const observation = observations[index];
+          if (observation === null) continue;
+          const [measuredShard, measuredCount, lowerMs, upperMs] = observation;
+          assert(shards[measuredShard - 1] && positiveSafeInteger(measuredCount)
+            && [lowerMs, upperMs].every(value => Number.isSafeInteger(value) && value >= 0)
+            && lowerMs <= upperMs, "Invalid group timing for " + key);
+          const assigned = counts.has(key);
+          if (measuredShard === suite.shard && !assigned) plannedMs -= lowerMs;
+          if (measuredShard !== suite.shard && assigned) plannedMs += upperMs;
+        }
+        for (const [key, group] of counts) {
+          const measuredCount = groups[key]?.[index]?.[1] ?? 0;
+          plannedMs += Math.max(0, group.length - measuredCount) * timing.unmeasured_case_ms;
+        }
+        assert(plannedMs > 0, "Invalid projected job time for " + leg);
+        return Math.ceil(plannedMs / 1_000);
       });
       return {
-        locale, shard: suite.shard, cases: cases.length,
-        plannedSeconds: plannedMs.map(ms => Math.ceil(ms / 1_000)),
-        spareSeconds: Math.floor((limitMs - Math.max(...plannedMs)) / 1_000),
+        locale, shard: suite.shard, cases: cases.length, limitSeconds, plannedSeconds,
+        p95Seconds: plannedSeconds.toSorted((a, b) => a - b)[Math.ceil(samples.length * 0.95) - 1],
+        spareSeconds: limitSeconds - Math.max(...plannedSeconds),
       };
     });
     console.log("Owner fixture shard plans", JSON.stringify(plans));
-    const overBudget = plans.filter(({ spareSeconds }) => spareSeconds < 120);
-    assert.deepEqual(overBudget, [], "Owner fixture shards must leave at least 120 seconds under the job cap");
+    const overBudget = plans.filter(({ p95Seconds, limitSeconds, spareSeconds }) =>
+      p95Seconds > limitSeconds * 0.8 || spareSeconds < 120);
+    assert.deepEqual(overBudget, [],
+      "Owner fixture shards must leave 20 percent of the cap at projected p95 and two minutes on every sampled run");
   });
   const runsTofu = /^\s+"\$\{TOFU\[@\]\}" -chdir=infra\/terraform test -no-color$/mu.test(validation)
     && /^run_terraform_tests$/mu.test(validation);
