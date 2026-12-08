@@ -228,10 +228,10 @@ test("app source has no fullwidth plus, which has no glyph in the app fonts, and
     if (/\.(?:[cm]?[jt]sx?|css|json|md|html)$/u.test(path) && (await read(path)).includes("＋")) found.push(path);
   }
   assert.deepEqual(found, [], 'use <MarketingIcon name="plus" /> instead of U+FF0B');
-  const [icon, app, rules, team, settings, globals] = await Promise.all(["app/MarketingIcon.tsx", "app/WasalXApp.tsx", "app/Rules.tsx", "app/TeamAccess.tsx", "app/TenantSettings.tsx", "app/globals.css"].map(read));
+  const [icon, app, connections, rules, team, settings, globals] = await Promise.all(["app/MarketingIcon.tsx", "app/WasalXApp.tsx", "app/Connections.tsx", "app/Rules.tsx", "app/TeamAccess.tsx", "app/TenantSettings.tsx", "app/globals.css"].map(read));
   assert.equal(marketingIconPaths(icon).get("plus"), "M12 5v14M5 12h14");
   assert.match(icon, /aria-hidden="true"/u);
-  for (const [name, source] of Object.entries({ app, rules, team, settings })) assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>/u, `${name} uses the shared plus icon`);
+  for (const [name, source] of Object.entries({ app, connections, rules, team, settings })) assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>/u, `${name} uses the shared plus icon`);
   assert.match(globals, /:is\(\s*\.connect-number-action\s*,\s*\.icon-action\s*,\s*\.nav-icon\s*,\s*\.icon-button\s*,\s*\.team-access-note\s*>\s*span\s*,\s*\.search\s*\)\s*>\s*\.marketing-icon\s*\{\s*inline-size:\s*var\(--wx-icon-size-inline\)\s*;\s*block-size:\s*var\(--wx-icon-size-inline\)/u);
 });
 
@@ -441,9 +441,12 @@ test("mobile header keeps one sidebar grid and a top bar that grows with its tex
 });
 
 test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565", async () => {
-  const [app, settings, mailbox] = await Promise.all(["app/WasalXApp.tsx", "app/TenantSettings.tsx", "app/MailboxSettings.tsx"].map(read));
-  assert.doesNotMatch(app, /\uff0b/u, "the fullwidth plus has no glyph in the app fonts");
-  assert.match(app, /<MarketingIcon\s+name="plus"\s*\/>\s*<span\s+className="connect-number-action-label"\s*>/u);
+  const [app, connections, settings, mailbox] = await Promise.all(["app/WasalXApp.tsx", "app/Connections.tsx", "app/TenantSettings.tsx", "app/MailboxSettings.tsx"].map(read));
+  // Overview and the Connections header each render a Connect number button.
+  for (const [name, source] of Object.entries({ app, connections })) {
+    assert.doesNotMatch(source, /\uff0b/u, `${name}: the fullwidth plus has no glyph in the app fonts`);
+    assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>\s*<span\s+className="connect-number-action-label"\s*>/u, `${name}: Connect number uses the shared plus icon and its label`);
+  }
   assert.match(app, /<b\s+dir="auto"\s+title=\{\s*user\.displayName\s*\}\s*>\s*\{\s*user\.displayName\s*\}\s*<\/b>/u, "the truncating name element takes its own direction and keeps the full name as its title");
   assert.match(settings, /<div\s+className="input-prefix"\s+dir="ltr"\s*>/u, "the slug URL reads left to right in Arabic too");
   for (const key of ["setupRequired", "templateReview", "loading", "empty"]) {
@@ -909,6 +912,7 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
     metaCostStatements,
     connectionDetail,
     appShell,
+    connectionsView,
     globals,
     enTenant,
     arTenant,
@@ -927,6 +931,7 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
     "app/MetaCostStatements.tsx",
     "app/ConnectionDetail.tsx",
     "app/WasalXApp.tsx",
+    "app/Connections.tsx",
     "app/globals.css",
     "lib/i18n/messages/en/tenant.ts",
     "lib/i18n/messages/ar/tenant.ts",
@@ -1013,7 +1018,7 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   // L1: Disclosure aria-expanded, decorative glyphs aria-hidden, PIN aria-invalid, and explicit button types.
   assert.match(connectionDetail, /<button[^>]*type="button"[^>]*className="text-button connection-detail-advanced-toggle"[^>]*aria-expanded=\{advancedPasskeyOpen\}/su);
   assert.doesNotMatch(connectionDetail, /<span(?![^>]*aria-hidden="true")[^>]*>\s*[!✓]\s*<\/span>/u, "ConnectionDetail decorative alert/status glyphs must set aria-hidden=\"true\"");
-  assert.match(appShell, /<span\s+className="provider-logo"\s+aria-hidden="true"\s*>/u);
+  assert.match(connectionsView, /<span\s+className="provider-logo"\s+aria-hidden="true"\s*>/u);
   assert.match(metaSignup, /id="meta-signup-registration-pin"[^>]*aria-invalid=\{\(Boolean\(pin\) && !pinValid\) \|\| undefined\}/su);
   const readTagEnd = (source, start) => {
     let depth = 0, quote = "";
@@ -1090,7 +1095,7 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
   for (const [file, name, sheet] of [
     ["app/tenant-ui.tsx", "delivery-table", "app/globals.css"],
     ["app/Groups.tsx", "group-table", "app/globals.css"],
-    ["app/WasalXApp.tsx", "connection-table", "app/globals.css"],
+    ["app/Connections.tsx", "connection-table", "app/globals.css"],
     ["app/TeamAccess.tsx", "team-members-table", "app/globals.css"],
     ["app/TeamAccess.tsx", "support-requests-table", "app/globals.css"],
     ["app/ClientRouting.tsx", "routing-table", "app/globals.css"],

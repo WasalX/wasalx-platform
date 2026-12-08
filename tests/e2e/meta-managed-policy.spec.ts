@@ -1,6 +1,7 @@
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import {expect,test} from '@playwright/test';
+import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import {englishCommonMessages} from '../../lib/i18n/messages/en/common';
@@ -92,7 +93,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   // A tall modal scrolls independently; capture the visible table, not a clipped section.
   // Allow fractional border clipping at the native-dialog scroll edge.
   await rateRegion.scrollIntoViewIfNeeded();await expect(rateRegion).toBeInViewport({ratio:0.99});
-  await testInfo.attach('public-tariff-visible',{body:await page.screenshot({fullPage:false}),contentType:'image/png'});
+  await testInfo.attach('public-tariff-visible',{body:await captureViewport(page,rateRegion),contentType:'image/png'});
   await testInfo.attach('public-tariff-table',{body:await rateRegion.screenshot(),contentType:'image/png'});
   const consent=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.acceptRates'),exact:true});
   await expect(consent).toBeEnabled();

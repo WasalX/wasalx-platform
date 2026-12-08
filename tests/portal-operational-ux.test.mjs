@@ -102,7 +102,7 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(shell, /stored !== "privacy" \|\| canReadPrivacy/u);
   assert.match(shell, /function\s+InviteMemberDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
   assert.match(shell, /function\s+MemberAccessDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
-  assert.match(shell, /states\.map\(\(value\) => <option key=\{value\} value=\{value\}>\{t\(statusPresentation\(value\)\[0\]\)\}/u);
+  assert.match(shell, /states\.map\(\(value\) => \(?\s*<option key=\{value\} value=\{value\}>\s*\{t\(statusPresentation\(value\)\[0\]\)\}/u);
   assert.match(platform, /useVisibleRefresh\(async \(signal\) =>/u);
   assertLocalizedCopy(platform, english, "platform.feedback.refreshFailed", "Background refresh failed. WasalX will retry automatically.");
   assert.match(arabic, /"platform\.feedback\.refreshFailed":/u);
@@ -792,7 +792,7 @@ test("large tenant workspaces load only when their route is selected", async () 
   const viewModules = ["BotAutomation", "ClientRouting", "CaseLifecycle", "InboxWorkspace", "SupportTeams", "MailboxAdministration",
     "WorkspaceAccess", "NativeRoutingSync", "MetaCostUsage", "MetaSignup", "MetaNumberRelease", "MetaTemplatePreparation", "MetaLegacyMigration",
     "MetaCoexistence", "MetaBillingDiagnostics", "MetaCustomerPaymentPolicy", "MetaRouting", "MetaSavedAccessActivation",
-    "ConnectionDetail", "Groups", "TenantSettings", "Rules", "Deliveries", "Audit", "TeamAccess"];
+    "Connections", "ConnectionDetail", "Groups", "TenantSettings", "Rules", "Deliveries", "Audit", "TeamAccess"];
   for (const moduleName of viewModules) {
     assert.match(portal, new RegExp(`lazy\\(async \\(\\) => \\([\\s\\S]*import\\(\\"\\./${moduleName}\\"\\)`));
     // The shell and its shared helpers are first-load; a static import there pulls the view back in.
@@ -804,6 +804,11 @@ test("large tenant workspaces load only when their route is selected", async () 
   assert.doesNotMatch(source, /import \{ BotAutomation, PluginCatalog \} from "\.\/BotAutomation"/u);
   assert.match(source, /const SupportAccess = lazy\(async \(\) => \(\{ default: \(await import\("\.\/TeamAccess"\)\)\.SupportAccess \}\)\);/u);
   assert.doesNotMatch(source, /^import [^;]* from "\.\/(?:ModalDialog|list-paging)";/mu);
+  // Only on-demand dialogs use the close guard.
+  for (const firstLoad of [source, sharedUi]) assert.doesNotMatch(firstLoad, /^import [^;]* from "\.\/dialog-close-guard";/mu);
+  // vinext links a lazy module's stylesheet only once its chunk loads, so the
+  // Connections Meta cost panel stays in first load to paint styled (#1429).
+  assert.match(source, /^import \{ MetaCostDisclosure \} from "\.\/MetaCostDisclosure";$/mu);
   assert.match(source, /<Suspense fallback=\{<WorkspaceLoading \/>\}>/u);
 });
 

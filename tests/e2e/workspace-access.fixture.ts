@@ -1,5 +1,6 @@
 import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
+import { captureViewport } from "./viewport-capture";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
@@ -129,7 +130,7 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   await expect(member.locator(".status")).not.toHaveText(sourceState);
   expect(writes).toEqual([]);
   await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
-  await testInfo.attach("account-observation-warning", { body: await page.screenshot(), contentType: "image/png" });
+  await testInfo.attach("account-observation-warning", { body: await captureViewport(page, member, [member.locator(".status")]), contentType: "image/png" });
 }
 
 /** Local portal UI contract; no external identity, invitation or ticket effects. */

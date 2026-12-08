@@ -1,6 +1,7 @@
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import {installMetaRoutingReadFixture} from "./meta-routing.fixture";
 import {expect,type ConsoleMessage,type Page,type TestInfo} from '@playwright/test';
+import {captureViewport} from './viewport-capture';
 import type {MetaAddAccessActivationView} from '../../packages/core/src/meta-add-access-activation-contract';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
@@ -45,15 +46,15 @@ export async function metaSavedActivationJourney(page:Page,locale:'en'|'ar',role
  await expect(section.getByText(t('tenant.metaActivation.reason.FUNDING_REQUIRED'),{exact:true})).toBeVisible();
  if(!['tenant_owner','tenant_admin'].includes(role)){await expect(act()).toHaveCount(0);expect(writes).toHaveLength(0);expect(expected).toEqual([]);expect(problems).toEqual([]);return;}
  await expect(act()).toBeDisabled();ready();await refresh().click();await expect(act()).toBeEnabled();
- await act().scrollIntoViewIfNeeded();await info.attach('saved-access-ready-actions',{body:await page.screenshot(),contentType:'image/png'});
+ await info.attach('saved-access-ready-actions',{body:await captureViewport(page,act()),contentType:'image/png'});
  postMode='reauth';await act().focus();await expect(act()).toBeFocused();await page.keyboard.press('Enter');await expect(section.getByRole('link',{name:t('tenant.connection.reauthenticate'),exact:true})).toBeVisible();expect(writes).toHaveLength(1);
  postMode='lost';await act().evaluate(button=>{(button as HTMLButtonElement).click();(button as HTMLButtonElement).click();});
  await expect(section.getByText(t('tenant.metaActivation.checking'),{exact:true})).toBeVisible();expect(writes).toHaveLength(2);await expect(act()).toBeDisabled();
  view={...view,readyToCheck:false,reason:'PAUSE_REQUIRED',operation:{...view.operation!,state:'SUCCEEDED',locallyActivated:true}};state='WORKING';
  await refresh().click();await expect(section.getByText(t('tenant.metaActivation.completed'),{exact:true})).toBeVisible();await expect(section.getByRole('alert')).toHaveCount(0);
  section=await open();await expect(section.getByText(t('tenant.metaActivation.completed'),{exact:true})).toBeVisible();expect(writes).toHaveLength(2);
- await section.getByRole('heading',{name:t('tenant.metaActivation.title'),exact:true}).scrollIntoViewIfNeeded();await info.attach('saved-access-completed-top',{body:await page.screenshot(),contentType:'image/png'});
- await refresh().scrollIntoViewIfNeeded();await info.attach('saved-access-completed-actions',{body:await page.screenshot(),contentType:'image/png'});
+ await info.attach('saved-access-completed-top',{body:await captureViewport(page,section.getByRole('heading',{name:t('tenant.metaActivation.title'),exact:true})),contentType:'image/png'});
+ await info.attach('saved-access-completed-actions',{body:await captureViewport(page,refresh(),[section.getByText(t('tenant.metaActivation.completed'),{exact:true})]),contentType:'image/png'});
  expect((await (await axeOnReady(page, `section[aria-labelledby="saved-access-${id}"]`)).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);
  // Wrong-resource status never enables the action, and a late unmounted read
  // cannot overwrite the next connection's state or submit another command.

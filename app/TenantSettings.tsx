@@ -10,7 +10,8 @@ import { useVisibleRefresh } from "./use-visible-refresh";
 import { ListPagingControl, useListPaging } from "./list-paging";
 import { listAccessDenied } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
-import { RelativeTime, exactTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, WideTable, useDialogCloseGuard, DirtyCloseConfirmation } from "./tenant-ui";
+import { RelativeTime, exactTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, WideTable } from "./tenant-ui";
+import { useDialogCloseGuard, DirtyCloseConfirmation } from "./dialog-close-guard";
 import { isCurrentUrlView, readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
 type WorkspaceSettings = {

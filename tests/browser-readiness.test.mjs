@@ -636,3 +636,82 @@ test("browser specs and fixtures wait for async UI readiness", (t) => {
   );
   assertReady(violations);
 });
+
+// A viewport page.screenshot() shows only what is on screen, so it goes through
+// captureViewport, which scrolls to the frame's subject and asserts it and its
+// details are in the viewport (#1450). Full-page and element screenshots
+// contain their subject already.
+const viewportCaptureHelper = "tests/e2e/viewport-capture.ts";
+
+function isFullPage(call) {
+  const [options] = call.arguments;
+  return Boolean(
+    options &&
+      ts.isObjectLiteralExpression(options) &&
+      options.properties.some(
+        (property) =>
+          ts.isPropertyAssignment(property) &&
+          ts.isIdentifier(property.name) &&
+          property.name.text === "fullPage" &&
+          property.initializer.kind === ts.SyntaxKind.TrueKeyword,
+      ),
+  );
+}
+
+function rawViewportCaptures(path, source) {
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  const found = [];
+  function visit(node) {
+    if (
+      ts.isCallExpression(node) &&
+      member(node.expression) === "screenshot" &&
+      ts.isIdentifier(node.expression.expression) &&
+      node.expression.expression.text === "page" &&
+      !isFullPage(node)
+    ) {
+      const { line, character } = file.getLineAndCharacterOfPosition(
+        node.getStart(file),
+      );
+      found.push(
+        `${path}:${line + 1}:${character + 1} Use captureViewport so the frame proves its subject is on screen.`,
+      );
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  return found;
+}
+
+test("viewport capture guard rejects a raw viewport page screenshot", () => {
+  const source = `await page.screenshot();
+await page.screenshot({ path: "frame.png" });
+await page.screenshot({ fullPage: false });
+await page.screenshot({ fullPage: true, path: "page.png" });
+await section.screenshot();
+await captureViewport(page, table, [row], { path: "frame.png" });`;
+  assert.deepEqual(rawViewportCaptures("tests/e2e/sample.spec.ts", source), [
+    "tests/e2e/sample.spec.ts:1:7 Use captureViewport so the frame proves its subject is on screen.",
+    "tests/e2e/sample.spec.ts:2:7 Use captureViewport so the frame proves its subject is on screen.",
+    "tests/e2e/sample.spec.ts:3:7 Use captureViewport so the frame proves its subject is on screen.",
+  ]);
+});
+
+test("every viewport capture in tests/e2e asserts its subject is on screen", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const paths = globSync("tests/e2e/**/*.{ts,js,mjs}", { cwd: root })
+    .map((path) => path.replaceAll("\\", "/"))
+    .filter((path) => path !== viewportCaptureHelper)
+    .sort();
+  assert(
+    paths.includes("tests/e2e/team-actions.fixture.ts"),
+    "No journey capture fixtures found",
+  );
+  assert.match(
+    readFileSync(join(root, viewportCaptureHelper), "utf8"),
+    /toBeInViewport\(\)/u,
+  );
+  const raw = paths.flatMap((path) =>
+    rawViewportCaptures(path, readFileSync(join(root, path), "utf8")),
+  );
+  assert.deepEqual(raw, []);
+});
