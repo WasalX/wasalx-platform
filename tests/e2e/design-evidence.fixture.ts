@@ -30,17 +30,40 @@ export async function expectInterfaceFont(locale: "en" | "ar", targets: Record<s
   }
 }
 
-// Before a table capture: each key cell (status, primary value, row actions) is wholly on screen and, on a
-// phone, neither the table nor the page scrolls sideways, so a stacked card that breaks fails (#1458).
+// Each matched element whose text spans more than one line, by the tops of its text boxes.
+const wrappedText = (target: Locator) =>
+  target.evaluateAll((elements) =>
+    elements.flatMap((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+      const tops = rects.map((rect) => rect.top);
+      const lineHeight = Math.min(...rects.map((rect) => rect.height));
+      return Math.max(...tops) - Math.min(...tops) > lineHeight / 2
+        ? [(element as HTMLElement).innerText]
+        : [];
+    }),
+  );
+
+// Before a table capture: each key cell (status, primary value, row actions) is wholly on screen, every relative
+// time stays on one line, and on a phone neither the table nor the page scrolls sideways, so a stacked card that
+// breaks fails (#1458). On desktop each `desktopSingleLine` selector (readback tokens, row actions) stays on one line.
 export async function expectTableKeyCellsOnScreen(
   page: Page,
   testInfo: TestInfo,
   name: string,
   region: Locator,
   keyCells: Locator[],
+  desktopSingleLine: string[] = [],
 ) {
   for (const cell of keyCells)
     await expect(cell, `${name} key cell`).toBeInViewport({ ratio: 1 });
+  const times = region.locator("tbody time");
+  expect(await times.count(), `${name} shows relative times`).toBeGreaterThan(0);
+  expect(await wrappedText(times), `${name} relative times wrap`).toEqual([]);
+  if (testInfo.project.name === "desktop")
+    for (const selector of desktopSingleLine)
+      expect(await wrappedText(region.locator(selector)), `${name} ${selector} wraps`).toEqual([]);
   if (testInfo.project.name !== "mobile-390") return;
   const overflow = await region.evaluate((element) => ({
     table: element.scrollWidth - element.clientWidth,
@@ -434,9 +457,9 @@ export async function captureTenantDesign(
         expect(Math.abs(general.width - panel.width)).toBeLessThanOrEqual(1);
         await capture("tenant-settings-privacy", privacy);
         // Each privacy table keeps a seeded row's status and actions on screen; at 390 px each row is a card.
-        for (const [name, title, rowText, actions] of [
-          ["tenant-settings-privacy-holds", "tenant.privacy.holds.title", "Active customer dispute and evidence-preservation request", ["tenant.privacy.action.release"]],
-          ["tenant-settings-privacy-requests", "tenant.privacy.requests.title", "ABC1234567", ["tenant.privacy.action.inspect", "tenant.privacy.action.download"]],
+        for (const [name, title, rowText, actions, desktopSingleLine] of [
+          ["tenant-settings-privacy-holds", "tenant.privacy.holds.title", "Active customer dispute and evidence-preservation request", ["tenant.privacy.action.release"], ["td small > bdi"]],
+          ["tenant-settings-privacy-requests", "tenant.privacy.requests.title", "ABC1234567", ["tenant.privacy.action.inspect", "tenant.privacy.action.download"], ["td small > bdi", ".privacy-row-actions"]],
         ] as const) {
           const section = privacy.locator("section.privacy-panel").filter({
             has: page.getByRole("heading", { name: messages[title], exact: true }),
@@ -446,7 +469,7 @@ export async function captureTenantDesign(
           await expectTableKeyCellsOnScreen(page, testInfo, name, section.locator(".table-scroll"), [
             row.locator(".status"),
             ...actions.map((action) => row.getByRole("button", { name: messages[action], exact: true })),
-          ]);
+          ], [...desktopSingleLine]);
           await capture(name, row);
         }
         await tab("tenant.settings.sections.mailboxes").click();
