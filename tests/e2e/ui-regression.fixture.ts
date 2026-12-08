@@ -63,15 +63,17 @@ export async function expectArabicMobileFit(scope: Locator) {
 export async function verifyPortalForcedColors(
   page: Page,
   open: (page: Page, view: string) => Promise<void>,
+  locale: Locale = "en",
 ) {
+  const t = createTranslator(getMessages(locale));
   await page.emulateMedia({ forcedColors: "active" });
   await open(page, "inbox");
   const colors = await forcedColorsPalette(page);
 
-  const primary = page.getByRole("navigation", { name: "Primary navigation" });
-  const inbox = primary.getByRole("link", { name: "Inbox", exact: true });
-  const overview = primary.getByRole("link", { name: "Overview", exact: true });
-  const tabs = page.getByRole("navigation", { name: "Conversation workspace" });
+  const primary = page.getByRole("navigation", { name: t("tenant.navigation.primary") });
+  const inbox = primary.getByRole("link", { name: t("inbox.title"), exact: true });
+  const overview = primary.getByRole("link", { name: t("tenant.navigation.overview"), exact: true });
+  const tabs = page.getByRole("navigation", { name: t("inbox.workspace") });
   const selected = tabs.getByRole("button", { pressed: true });
   const unselected = tabs.getByRole("button", { pressed: false });
   await expect(inbox).toHaveAttribute("aria-current", "page");
@@ -113,7 +115,7 @@ export async function verifyPortalForcedColors(
 
   await open(page, "connections");
   await page
-    .getByRole("button", { name: "Connect number", exact: true })
+    .getByRole("button", { name: t("tenant.connections.connect"), exact: true })
     .click();
   const dialog = page.getByRole("dialog");
   const surface = dialog.locator(":scope > .modal");

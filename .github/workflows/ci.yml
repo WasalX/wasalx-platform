@@ -247,6 +247,7 @@ jobs:
         run: >-
           node scripts/storybook-visual-regression.mjs --require-browser tests/visual/storybook-ci.spec.ts
           tests/visual/inbox-synthetic.spec.ts tests/visual/design-system.spec.ts
+          tests/visual/portal-shell.spec.ts tests/visual/portal-design.spec.ts
           --fully-parallel --workers=4 --update-snapshots=none
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()

@@ -43,6 +43,10 @@ textarea {
   padding: var(--wx-space-8);
 }
 
+#storybook-root > .wx-story-canvas:has(> .wx-portal-story) {
+  padding: 0;
+}
+
 .wx-story-inline-theme {
   min-height: auto;
   border: 1px solid var(--wx-color-border);
