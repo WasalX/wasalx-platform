@@ -15,10 +15,24 @@ const browser = await chromium.launch({ ...(process.env.WASALX_VISUAL_BROWSER_PA
 const trace = syntheticBrowserTrace(browser, base, output);
 const results = [];
 const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+// Phase timings in the CI log show where the journey's time goes (#377).
+const timings = {};
+async function timed(phase, action) {
+  const started = performance.now();
+  try { return await action(); } finally {
+    const entry = timings[phase] ??= { count: 0, ms: 0 };
+    entry.count++; entry.ms += performance.now() - started;
+  }
+}
+async function settle(page, navigate) {
+  await timed("navigation:load", () => navigate({ waitUntil: "load" }));
+  await timed("navigation:networkidle", () => page.waitForLoadState("networkidle"));
+}
+const reload = page => settle(page, options => page.reload(options));
 const story = (surface, locale) => `${base}/iframe.html?id=product-administration--${surface === "teams" ? "support-teams" : surface === "settings" ? "mailbox-settings" : "mailbox-administration"}-${locale === "ar" ? "arabic" : "english"}`;
 
 async function setup(surface, locale, configure, viewport = { width: 1440, height: 1000 }, timezoneId) {
-  const context = await trace.newContext({ viewport, timezoneId });
+  const context = await timed("context", () => trace.newContext({ viewport, timezoneId }));
   const page = await context.newPage(), fixture = adminFixture();
   configure?.(fixture);
   await fixture.install(page);
@@ -26,7 +40,7 @@ async function setup(surface, locale, configure, viewport = { width: 1440, heigh
   const messages = getMessages(locale);
   const t = key => { assert.ok(typeof messages[key] === "string" && messages[key] !== key, `Missing actual locale key ${locale}:${key}`); return messages[key]; };
   const button = key => page.getByRole("button", { name: t(key), exact: true });
-  const open = () => page.goto(story(surface, locale), { waitUntil: "networkidle" });
+  const open = () => settle(page, options => page.goto(story(surface, locale), options));
   await open();
   return { context, page, fixture, t, button, open, surface, locale };
 }
@@ -52,7 +66,8 @@ async function assertFormContainment(test, viewport) {
   assert.ok(result.visible.includes("FIELDSET") && result.visible.includes("INPUT"), "Actual populated administration form must be present");
   assert.deepEqual(result.failures, [], `${test.surface}/${test.locale}/${viewport}: controls/help must fit their form, fieldset, panel and viewport`);
 }
-async function captureAndAudit(test, state) {
+const captureAndAudit = (test, state) => timed("capture-and-audit", () => captureAndAuditNow(test, state));
+async function captureAndAuditNow(test, state) {
   const { page, locale, surface } = test;
   await page.evaluate(() => document.fonts.ready);
   await expect(page.locator("main")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
@@ -63,10 +78,10 @@ async function captureAndAudit(test, state) {
     await page.getByRole("button").filter({ visible: true }).first().focus();
     await page.keyboard.press("Tab");
     assert.equal(await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement !== document.body && document.activeElement.matches(":focus-visible")), true, `${surface}/${locale}/${name}: keyboard focus`);
-    await page.screenshot({ path: `${output}/${surface}-${locale}-${state}-${name}.png`, fullPage: true });
-    await assertFormContainment(test, name);
+    await timed("screenshot", () => page.screenshot({ path: `${output}/${surface}-${locale}-${state}-${name}.png`, fullPage: true }));
+    await timed("containment", () => assertFormContainment(test, name));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${surface}/${locale}/${name}: horizontal overflow`);
-    const audit = await (await axeOnReady(page, "main")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    const audit = await timed("axe", async () => (await axeOnReady(page, "main")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze());
     assert.deepEqual(audit.violations.map(item => ({ id: item.id, targets: item.nodes.map(node => node.target) })), [], `${surface}/${locale}/${name}: accessibility findings`);
   }
   await page.setViewportSize({ width: 720, height: 500 });
@@ -74,14 +89,15 @@ async function captureAndAudit(test, state) {
   await page.setViewportSize({ width: 1440, height: 1000 });
 }
 
-async function captureCoherence(test, state, { signature = false, unknown = false, mailboxAddress } = {}) {
+const captureCoherence = (test, state, options) => timed("capture-coherence", () => captureCoherenceNow(test, state, options));
+async function captureCoherenceNow(test, state, { signature = false, unknown = false, mailboxAddress } = {}) {
   const { page, surface, locale } = test;
   for (const [size, width, height] of [["desktop",1440,1000],["mobile",390,844],["zoom-equivalent",720,500]]) {
     await page.setViewportSize({ width, height }); await page.evaluate(() => document.fonts.ready);
     if (mailboxAddress) await expect(page.locator(".mailbox-list").getByText(mailboxAddress, { exact: true })).toBeVisible();
     if (signature) { await page.keyboard.press("Tab"); await page.locator(".settings-form > label > textarea").focus(); }
-    await page.screenshot({ path: `${output}/${surface}-${locale}-${state}-${size}.png`, fullPage: true });
-    await assertFormContainment(test, size);
+    await timed("screenshot", () => page.screenshot({ path: `${output}/${surface}-${locale}-${state}-${size}.png`, fullPage: true }));
+    await timed("containment", () => assertFormContainment(test, size));
     const report = await page.locator("main").evaluate((main, { signature, unknown }) => {
       const errors = [], count = { lists: 0, checks: 0, signatures: 0, actions: 0 };
       const token = (property, name) => { const probe = document.createElement("span"); probe.style.setProperty(property, `var(${name})`); main.append(probe); const value = getComputedStyle(probe).getPropertyValue(property); probe.remove(); return value; };
@@ -127,7 +143,7 @@ async function assertPrivateStorage(test, key, allowedKeys) {
 }
 async function focusCheck(test, operation) {
   const response = test.page.waitForResponse(response => response.url().endsWith("/api/inbox") && response.request().postDataJSON()?.operation === operation);
-  await test.page.evaluate(() => window.dispatchEvent(new Event("focus"))); await response;
+  await timed("focus-check", async () => { await test.page.evaluate(() => window.dispatchEvent(new Event("focus"))); await response; });
 }
 async function startVerification(test, action = "mailboxes.verify") {
   await test.button(action).click();
@@ -157,7 +173,7 @@ async function teamsListRecovery(locale) {
     const capture = async state => {
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
-      await page.screenshot({ path: `${output}/teams-${locale}-list-${state}-${size}.png`, fullPage: true });
+      await timed("screenshot", () => page.screenshot({ path: `${output}/teams-${locale}-list-${state}-${size}.png`, fullPage: true }));
     };
     await expect(page.getByRole("alert")).toHaveText(t("teamsAdmin.listFailed"));
     await expect(button("common.actions.retry")).toBeEnabled();
@@ -206,7 +222,7 @@ async function teamsJourney(locale) {
     // Check is visible while the write is pending and enabled after the fixture aborts the response.
     await expect(button("teamsAdmin.check")).toBeEnabled();
     assert.equal(fixture.writes.filter(row => row.operation === "TEAM_CREATE").length, 1);
-    await page.reload({ waitUntil: "networkidle" }); await button("teamsAdmin.check").click();
+    await reload(page); await button("teamsAdmin.check").click();
     await expect(name).toHaveValue("Synthetic delivery team"); await expect(note).toHaveValue("Synthetic private team description");
     assert.equal(fixture.writes.filter(row => row.operation === "TEAM_CREATE").length, 1);
     await button("teamsAdmin.more").click(); await expect(page.getByRole("button", { name: /Synthetic delivery team/u })).toBeVisible();
@@ -226,7 +242,7 @@ async function teamsJourney(locale) {
     await expect(note).toHaveValue("Preserve private unsaved team description during grant save");
     await button("teamsAdmin.save").click(); await expect(page.getByRole("status")).toContainText(t("teamsAdmin.saved"));
     await expect(button("teamsAdmin.createTeam")).toBeEnabled();
-    await page.reload({ waitUntil: "networkidle" }); await button("teamsAdmin.more").click();
+    await reload(page); await button("teamsAdmin.more").click();
     await page.getByRole("button", { name: /Synthetic delivery team/u }).click();
     await expect(note).toHaveValue("Preserve private unsaved team description during grant save");
     fixture.control.failRead = "TEAM_LIST"; await note.fill("Preserve draft during a temporary check failure"); await focusCheck(test, "TEAM_LIST");
@@ -250,7 +266,7 @@ async function teamsJourney(locale) {
     await expect(page.getByRole("status").filter({ hasText: t("teamsAdmin.cancelled") })).toBeVisible();
     await expect(button("teamsAdmin.createTeam")).toBeEnabled();
     // Pending read after confirmed denial must never repopulate the old team's data.
-    await page.reload({ waitUntil: "networkidle" });
+    await reload(page);
     const held = fixture.hold("TEAM_SHOW", input => input.team_id === "2");
     await page.getByRole("button", { name: /Synthetic customer support/u }).click(); await expect.poll(() => fixture.control.gate).toBe(null);
     fixture.control.denied = true; await focusCheck(test, "TEAM_LIST");
@@ -262,7 +278,7 @@ async function teamsJourney(locale) {
     assert.ok(!(await page.locator("body").innerText()).includes("SYNTHETIC_INTERNAL_FAILURE_MUST_NOT_RENDER"));
     fixture.control.denied = false; await button("common.actions.retry").click(); await expect(page.getByRole("button", { name: /Synthetic customer support/u })).toBeVisible();
     // Corrupt metadata remains present and blocks another UUID instead of being silently erased.
-    await page.evaluate(key => sessionStorage.setItem(key, "{"), storageKey); await page.reload({ waitUntil: "networkidle" });
+    await page.evaluate(key => sessionStorage.setItem(key, "{"), storageKey); await reload(page);
     await expect(button("teamsAdmin.createTeam")).toBeDisabled(); assert.equal(await page.evaluate(key => sessionStorage.getItem(key), storageKey), "{");
     results.push({ surface: "teams", locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "passed", writes: fixture.writes });
   } catch (failure) { results.push({ surface: "teams", locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "failed", error_class: failure.name }); throw failure; }
@@ -295,7 +311,7 @@ async function mailboxJourney(surface, locale) {
     for (const password of await page.locator('input[type="password"]').all()) await expect(password).toHaveValue("");
     await expect(button("mailboxes.check")).toBeEnabled();
     assert.equal(fixture.writes.filter(row => row.operation === "MAILBOX_CREATE").length, 1);
-    await page.reload({ waitUntil: "networkidle" }); await button("mailboxes.check").click();
+    await reload(page); await button("mailboxes.check").click();
     await expect(label("mailboxes.address")).toHaveValue("qualification.delivery.mailbox.with.a.long.supported.name@example.invalid");
     await expect(button("mailboxes.activate")).toBeDisabled();
     await button("mailboxes.more").click(); await expect(mailboxButton("qualification.delivery.mailbox.with.a.long.supported.name@example.invalid")).toBeVisible();
@@ -312,7 +328,7 @@ async function mailboxJourney(surface, locale) {
     // Pause also shows Saved. Save draft is enabled again after the new operation settles.
     await expect(button("mailboxes.saveDraft")).toBeEnabled();
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), storageKey), null, "Mailbox operation must settle before reload");
-    await page.reload({ waitUntil: "networkidle" }); await button("mailboxes.more").click(); await mailboxButton("qualification.delivery.mailbox.with.a.long.supported.name@example.invalid").click();
+    await reload(page); await button("mailboxes.more").click(); await mailboxButton("qualification.delivery.mailbox.with.a.long.supported.name@example.invalid").click();
     await expect(label("mailboxes.name")).toHaveValue("Synthetic updated delivery mailbox with a long supported display name");
     // Verification's unknown result is distinct from a lost operation response.
     fixture.control.verification = "UNKNOWN";
@@ -330,7 +346,7 @@ async function mailboxJourney(surface, locale) {
     await button("mailboxes.saveSignature").click(); await expect(button("mailboxes.check")).toBeVisible();
     await assertPrivateStorage(test, storageKey, ["kind", "operation_id", "team_id"]);
     await expect(button("mailboxes.check")).toBeEnabled();
-    await page.reload({ waitUntil: "networkidle" }); await button("mailboxes.check").click();
+    await reload(page); await button("mailboxes.check").click();
     await expect(signature).toHaveValue("Synthetic plain team signature"); await expect(label("mailboxes.address")).toHaveCount(0);
     await button("mailboxes.more").click(); await mailboxButton("qualification.delivery.mailbox.with.a.long.supported.name@example.invalid").click(); await button("mailboxes.signature").click();
     await expect(signature).toHaveValue("Synthetic plain team signature");
@@ -349,10 +365,10 @@ async function mailboxJourney(surface, locale) {
     // Initial setup prevents activation even with a previously verified configuration.
     fixture.mailboxes[0].verification = "VERIFIED"; fixture.mailboxes[0].verification_version = fixture.mailboxes[0].version;
     fixture.control.setupReady = false; fixture.control.canCreate = false;
-    await page.reload({ waitUntil: "networkidle" }); await expect(button("mailboxes.create")).toBeDisabled();
+    await reload(page); await expect(button("mailboxes.create")).toBeDisabled();
     await expect(page.getByText(t("mailboxes.templateReview"), { exact: true })).toBeVisible();
     await mailboxButton("support@example.invalid").click(); await expect(button("mailboxes.activate")).toBeDisabled();
-    fixture.control.setupReady = true; fixture.control.canCreate = true; await page.reload({ waitUntil: "networkidle" });
+    fixture.control.setupReady = true; fixture.control.canCreate = true; await reload(page);
     await mailboxButton("support@example.invalid").click();
     // A stale signature response after a denial cannot restore an editor or private body.
     const held = fixture.hold("MAILBOX_SIGNATURE_SHOW"); await button("mailboxes.signature").click(); await expect.poll(() => fixture.control.gate).toBe(null);
@@ -364,7 +380,7 @@ async function mailboxJourney(surface, locale) {
     for (const secret of Object.values(syntheticCredentials)) assert.ok(!(await page.locator("body").innerText()).includes(secret));
     assert.ok(!(await page.locator("body").innerText()).includes("SYNTHETIC_INTERNAL_FAILURE_MUST_NOT_RENDER"));
     fixture.control.denied = false; await button("common.actions.retry").first().click(); await expect(mailboxButton("support@example.invalid")).toBeVisible();
-    await page.evaluate(key => sessionStorage.setItem(key, "{"), storageKey); await page.reload({ waitUntil: "networkidle" });
+    await page.evaluate(key => sessionStorage.setItem(key, "{"), storageKey); await reload(page);
     await expect(button("mailboxes.create")).toBeDisabled(); assert.equal(await page.evaluate(key => sessionStorage.getItem(key), storageKey), "{");
     results.push({ surface, locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "passed", writes: fixture.writes });
   } catch (failure) { results.push({ surface, locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "failed", error_class: failure.name }); throw failure; }
@@ -410,18 +426,19 @@ async function mailboxVerificationTimeArabic() {
 }
 
 try {
-  await mailboxVerificationTime();
-  await mailboxVerificationTimeArabic();
+  await timed("journey:verification-time:en", mailboxVerificationTime);
+  await timed("journey:verification-time:ar", mailboxVerificationTimeArabic);
   for (const locale of ["en", "ar"]) {
-    await teamsListRecovery(locale);
-    await teamsJourney(locale);
-    for (const surface of ["settings", "administration"]) await mailboxJourney(surface, locale);
+    await timed(`journey:teams-list-recovery:${locale}`, () => teamsListRecovery(locale));
+    await timed(`journey:teams:${locale}`, () => teamsJourney(locale));
+    for (const surface of ["settings", "administration"]) await timed(`journey:mailbox-${surface}:${locale}`, () => mailboxJourney(surface, locale));
   }
   console.log("Synthetic administration component journeys passed for both locales; provider/native qualification remains separate.");
 } catch (error) {
   await trace.retainFailure();
   throw error;
 } finally {
+  console.log(`Synthetic administration phase timings (ms): ${JSON.stringify(Object.fromEntries(Object.entries(timings).map(([phase, { count, ms }]) => [phase, { count, ms: Math.round(ms) }])))}`);
   await writeFile(
     `${output}/synthetic-ui-results.json`,
     JSON.stringify(
