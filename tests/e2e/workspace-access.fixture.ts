@@ -8,6 +8,7 @@ import { formatNumber } from "../../lib/i18n/format.ts";
 import type { NativeAccountObservation, TeamAccessData } from "../../lib/control-plane-data.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { fetchTeamPassThrough } from "./team-socket-diagnostics.mjs";
+import { gotoWithClientChunksHeld } from "./tenant-view-ready";
 
 const expectedObservationFailures = new WeakMap<Page, string[]>();
 export function consumeExpectedObservationFailure(page: Page, message: ConsoleMessage) {
@@ -51,7 +52,12 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
     if (hold) { const held = hold; hold = null; held.started(); await held.release; }
     await route.fulfill({ json: previous });
   });
-  await page.goto("/app?view=team");
+  // Team & access loads on demand; its stylesheet must size the server-rendered skeleton (#1464).
+  await gotoWithClientChunksHeld(page, "/app?view=team", async () => {
+    const skeleton = page.locator("#main-content .team-skeleton");
+    await expect(skeleton).toBeVisible();
+    expect(Number.parseFloat(await skeleton.evaluate((node) => getComputedStyle(node).minHeight))).toBeGreaterThan(0);
+  });
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
   const membersTab = page.getByRole("tab", { name: t("tenant.team.tabs.members") });
   const accountsTab = page.getByRole("tab", { name: t("tenant.team.tabs.accounts") });
