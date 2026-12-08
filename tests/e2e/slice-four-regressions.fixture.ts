@@ -169,7 +169,7 @@ export function registerSliceFourRegressionJourneys(
     await expect(filter.locator("select")).toBeVisible();
     const sides = await readStableLayout(page, () =>
       filter.evaluate((label) => {
-        const select = label.querySelector("select")!;
+        const select = label.querySelector<HTMLElement>("select")!;
         const chevron = getComputedStyle(label, "::after");
         const selectStyle = getComputedStyle(select);
         const toolbar = label.parentElement!;
