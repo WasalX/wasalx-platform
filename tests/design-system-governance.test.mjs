@@ -909,6 +909,7 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
     metaCostStatements,
     connectionDetail,
     appShell,
+    connectionsView,
     globals,
     enTenant,
     arTenant,
@@ -927,6 +928,7 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
     "app/MetaCostStatements.tsx",
     "app/ConnectionDetail.tsx",
     "app/WasalXApp.tsx",
+    "app/Connections.tsx",
     "app/globals.css",
     "lib/i18n/messages/en/tenant.ts",
     "lib/i18n/messages/ar/tenant.ts",
@@ -1013,7 +1015,7 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   // L1: Disclosure aria-expanded, decorative glyphs aria-hidden, PIN aria-invalid, and explicit button types.
   assert.match(connectionDetail, /<button[^>]*type="button"[^>]*className="text-button connection-detail-advanced-toggle"[^>]*aria-expanded=\{advancedPasskeyOpen\}/su);
   assert.doesNotMatch(connectionDetail, /<span(?![^>]*aria-hidden="true")[^>]*>\s*[!✓]\s*<\/span>/u, "ConnectionDetail decorative alert/status glyphs must set aria-hidden=\"true\"");
-  assert.match(appShell, /<span\s+className="provider-logo"\s+aria-hidden="true"\s*>/u);
+  assert.match(connectionsView, /<span\s+className="provider-logo"\s+aria-hidden="true"\s*>/u);
   assert.match(metaSignup, /id="meta-signup-registration-pin"[^>]*aria-invalid=\{\(Boolean\(pin\) && !pinValid\) \|\| undefined\}/su);
   const readTagEnd = (source, start) => {
     let depth = 0, quote = "";

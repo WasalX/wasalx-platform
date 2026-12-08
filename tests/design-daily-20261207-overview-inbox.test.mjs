@@ -93,20 +93,20 @@ test("Overview empty deliveries and 0/0 connections (#1311)", async () => {
 });
 
 test("Overview pending delivery dedupe and attention (#1311)", async () => {
-  const app = await read("app/WasalXApp.tsx");
+  const [app, connectionsView, tenantUi] = await Promise.all(["app/WasalXApp.tsx", "app/Connections.tsx", "app/tenant-ui.tsx"].map(read));
   const notificationsStart = app.indexOf("function NotificationCenter(");
   const overviewStart = app.indexOf("function Overview(");
   const healthStart = app.indexOf("function Health(", overviewStart);
-  const connectionsStart = app.indexOf("function Connections(", healthStart);
+  const connectionsStart = connectionsView.indexOf("export function Connections(");
   assert.ok(
     notificationsStart > 0 &&
       overviewStart > notificationsStart &&
       healthStart > overviewStart &&
-      connectionsStart > healthStart,
+      connectionsStart > 0,
   );
   const notifications = app.slice(notificationsStart, overviewStart);
   const overview = app.slice(overviewStart, healthStart);
-  const connections = app.slice(connectionsStart);
+  const connections = connectionsView.slice(connectionsStart);
 
   // Oldest pending delivery appears once in System health only.
   assert.equal(
@@ -154,7 +154,7 @@ test("Overview pending delivery dedupe and attention (#1311)", async () => {
 
   // Working-but-not-ready connections reuse one reason helper in both views.
   assert.match(
-    app,
+    tenantUi,
     /const connectionNotReadyReasonKey = \(row: RecordRow\) =>[\s\S]*?"tenant\.connection\.guidance\.metaRoutingRequired\.title"[\s\S]*?"tenant\.connection\.guidance\.metaRoutingHeld\.title"[\s\S]*?"tenant\.connections\.inboundNotVerified"/u,
   );
   assert.match(

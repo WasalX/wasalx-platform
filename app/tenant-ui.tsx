@@ -50,6 +50,13 @@ export type ConnectionDetailRow = RecordRow & {
 export const isDuplicateIdentityRejection = (reason: unknown) =>
   String(reason ?? "").startsWith("This WhatsApp account is already connected");
 
+export const connectionNotReadyReasonKey = (row: RecordRow) =>
+  String(row.provider).toUpperCase() === "META" && row.meta_routing_configuration_ready !== true
+    ? row.meta_routing_reason === "CONFIGURATION_REQUIRED"
+      ? "tenant.connection.guidance.metaRoutingRequired.title"
+      : "tenant.connection.guidance.metaRoutingHeld.title"
+    : "tenant.connections.inboundNotVerified";
+
 export function RelativeTime({ value, pastOnly = false }: { value: unknown; pastOnly?: boolean }) {
   const { locale, t } = useI18n();
   const renderedAt = useRelativeClock();
