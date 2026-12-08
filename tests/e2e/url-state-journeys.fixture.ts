@@ -351,13 +351,11 @@ export function registerUrlStateJourneys(
         exact: true,
       });
       const sectionOption = (key: string) =>
-        sectionsGroup
-          .getByRole("option")
-          .filter({
-            has: page.locator("b", {
-              hasText: t(`tenant.settings.sections.${key}`),
-            }),
-          });
+        sectionsGroup.getByRole("option").filter({
+          has: page.locator("b", {
+            hasText: t(`tenant.settings.sections.${key}`),
+          }),
+        });
 
       await navigateFromSidebar(page, "team", testInfo);
       await trigger.click();
