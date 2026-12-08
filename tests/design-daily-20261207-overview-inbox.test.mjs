@@ -163,7 +163,7 @@ test("Overview pending delivery dedupe and attention (#1311)", async () => {
   );
   assert.match(
     connections,
-    /<small className="warning-text">\{t\(connectionNotReadyReasonKey\(row\)\)\}<\/small>/u,
+    /<small className="warning-text">\s*\{t\(connectionNotReadyReasonKey\(row\)\)\}\s*<\/small>/u,
   );
 
   // Inline attention breakdown links directly to affected views.
