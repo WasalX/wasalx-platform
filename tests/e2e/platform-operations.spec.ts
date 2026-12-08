@@ -17,6 +17,7 @@ import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast, tokenColor } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
+import { frameDateFields } from "./native-date-frame";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
@@ -1006,12 +1007,8 @@ async function verifyStaleSuspension(
     `[id="${await observedAt.getAttribute("aria-describedby")}"]`,
   );
   await expect(shownLine).toHaveText(observedLine);
-  // Centre the whole field so the input and its value line are both in frame.
-  await shownLine.evaluate((line) =>
-    line.parentElement!.scrollIntoView({ block: "center", behavior: "instant" }),
-  );
-  await expect(observedAt).toBeInViewport({ ratio: 1 });
-  await expect(shownLine).toBeInViewport({ ratio: 1 });
+  // The input and its value line are both whole in the frame (ratio 1).
+  await frameDateFields(shownLine.locator(".."), [observedAt, shownLine]);
   await capture("platform-meta-routing", shownLine, observedAt);
 }
 

@@ -3,6 +3,7 @@ import { expect, type Locator, type Page, type TestInfo } from "@playwright/test
 import { formatNativeDateValue } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages";
 import { journeyCapturePath } from "./journey-captures.mjs";
+import { frameDateFields } from "./native-date-frame";
 import { captureViewport } from "./viewport-capture";
 
 // Whether each element is set in the mono font.
@@ -20,10 +21,6 @@ async function expectNativeDateValue(page: Page, field: Locator, locale: "en" | 
   await expect(field).toHaveAccessibleDescription(line);
   const shown = page.locator(`[id="${await field.getAttribute("aria-describedby")}"]`);
   await expect(shown).toHaveText(line);
-  // Centre the whole field (label, input, value line): scrolling to one part can leave the other under a fold.
-  await shown.evaluate((line) => line.parentElement!.scrollIntoView({ block: "center", behavior: "instant" }));
-  await expect(field).toBeInViewport({ ratio: 1 });
-  await expect(shown).toBeInViewport({ ratio: 1 });
   return shown;
 }
 
@@ -439,7 +436,10 @@ export async function captureTenantDesign(
         await expect(expiry).toHaveValue("");
         await expect(hold.locator(".native-date-value")).toHaveCount(0);
         await expiry.fill((await expiry.getAttribute("min"))!);
-        await capture("tenant-privacy-hold-expiry", await expectNativeDateValue(page, expiry, locale), [expiry]);
+        const expiryLine = await expectNativeDateValue(page, expiry, locale);
+        // The input and its value line are both whole in the frame (ratio 1).
+        await frameDateFields(expiryLine.locator(".."), [expiry, expiryLine]);
+        await capture("tenant-privacy-hold-expiry", expiryLine, [expiry]);
         // Clearing the only change leaves a clean draft, so the dialog closes without a discard prompt.
         await expiry.fill("");
         await expect(hold.locator(".native-date-value")).toHaveCount(0);
@@ -478,12 +478,14 @@ export async function captureTenantDesign(
     await open(page, "audit");
     await page.getByRole("button", { name: messages["tenant.audit.export.open"], exact: true }).click();
     const auditExport = page.getByRole("dialog", { name: messages["tenant.audit.export.title"], exact: true });
-    const exportLines: Locator[] = [];
+    const exportParts: Locator[] = [];
     for (const key of ["tenant.audit.export.from", "tenant.audit.export.through"] as const) {
-      exportLines.push(await expectNativeDateValue(page, auditExport.getByLabel(messages[key], { exact: true }), locale));
+      const field = auditExport.getByLabel(messages[key], { exact: true });
+      exportParts.push(field, await expectNativeDateValue(page, field, locale));
     }
-    // The lowest value line is the subject, so scrolling to it keeps the fields above it in frame.
-    await capture("tenant-audit-export", exportLines[1], [exportLines[0]]);
+    // Both inputs and both value lines are whole in the frame (ratio 1).
+    await frameDateFields(auditExport.locator(".audit-export-fields"), exportParts);
+    await capture("tenant-audit-export", exportParts[3], exportParts.slice(0, 3));
     await auditExport.getByRole("button", { name: messages["tenant.audit.export.close"], exact: true }).click();
     await expect(auditExport).toHaveCount(0);
   }

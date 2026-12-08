@@ -12,6 +12,7 @@ import {
 } from "./journey-captures.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
 import { captureViewport } from "./viewport-capture";
+import { frameDateFields } from "./native-date-frame";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 
 const account = "31000000-0000-4000-8000-000000000001";
@@ -170,10 +171,11 @@ export function registerMetaCostCaptures(
         await expect(shown).toHaveText(periodLines[index]);
         shownLines.push(shown);
       }
-      // The subject is the lowest part of the row (the Until value line): the capture waits
-      // for its layout to settle, then scrolls it in, which keeps the fields above it in frame
-      // even when a section above the row finishes loading late.
-      await capture("meta-cost-period", shownLines[1], [...period, shownLines[0]], []);
+      // Both period inputs and both value lines must be whole in the frame (ratio 1), not
+      // merely touching it: centre the period row, then prove each part again at capture time.
+      const periodParts = [...period, ...shownLines];
+      await frameDateFields(shownLines[1].locator("xpath=../.."), periodParts);
+      await capture("meta-cost-period", shownLines[1], periodParts, periodParts);
 
       const usageRows = table.locator("tbody").getByRole("row");
       const usageAmounts = usage.rows.map((row, index) =>
