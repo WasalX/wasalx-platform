@@ -156,21 +156,28 @@ test("allows /app first-load JS at the budget and rejects either encoding one by
 // The build id is the Git source tree (next.config.ts), so it changes with every commit, even docs-only
 // ones. It reaches client bytes only as the RSC compatibility id derived from it
 // (patches/vinext@1.0.0-beta.5.patch) and as the content hashes in client file names, which change
-// when a chunk embeds or imports that id. Swap both for same-length stand-ins that depend only on the
-// code, so the compressed size measures code and not the tree hash (#1459).
+// when a chunk embeds or imports that id. Swap both for same-length stand-ins, so the compressed size
+// measures code and not the tree hash (#1459). Each file's stand-in hashes its stem and its content
+// with every build-id string fixed: it is stable across build ids and distinct per file, because
+// identical stand-ins would compress better than the distinct names users download.
 const standIn = (seed, length, encoding) => createHash("sha256").update(`wasalx-budget:${seed}`).digest(encoding).slice(0, length);
 const rscCompatibilityId = (buildId) => createHash("sha256").update(`vinext-rsc-compatibility:${buildId}`).digest("hex").slice(0, 32);
+const swapAll = (text, swaps) => swaps.reduce((out, [from, to]) => out.replaceAll(from, to), text);
 
-function withoutBuildId(bodies, { buildId, clientFiles }) {
+function withoutBuildId(clientFiles, buildId) {
   const compatibilityId = rscCompatibilityId(buildId);
-  const swaps = [[compatibilityId, standIn("rsc-compatibility-id", 32, "hex")]];
-  for (const file of clientFiles) {
-    const name = /(?:^|\/)([^/]+)-([\w-]{8})\.(js|css)$/u.exec(file);
-    if (name) swaps.push([`${name[1]}-${name[2]}.${name[3]}`, `${name[1]}-${standIn(name[1], 8, "base64url")}.${name[3]}`]);
-  }
-  const texts = bodies.map((body) => body.toString("latin1"));
-  assert.ok(texts.some((text) => text.includes(compatibilityId)), "the RSC compatibility id derived from the build id is in /app first-load JS");
-  return texts.map((text) => Buffer.from(swaps.reduce((out, [from, to]) => out.replaceAll(from, to), text), "latin1"));
+  const texts = new Map([...clientFiles].map(([file, body]) => [file, body.toString("latin1")]));
+  assert.ok([...texts.values()].some((text) => text.includes(compatibilityId)), "the RSC compatibility id derived from the build id is in the client build");
+  const names = [...texts.keys()].flatMap((file) => {
+    const name = /(?:^|\/)(([^/]+)-[\w-]{8}\.(js|css))$/u.exec(file);
+    return name ? [{ file, name: name[1], stem: name[2], ext: name[3] }] : [];
+  });
+  const fixed = [[compatibilityId, "0".repeat(32)], ...names.map(({ name, stem, ext }) => [name, `${stem}-${"0".repeat(8)}.${ext}`])];
+  const swaps = [[compatibilityId, standIn("rsc-compatibility-id", 32, "hex")], ...names.map(({ file, name, stem, ext }) =>
+    [name, `${stem}-${standIn(`${stem}\0${swapAll(texts.get(file), fixed)}`, 8, "base64url")}.${ext}`])];
+  const originals = new Map(swaps.map(([from, to]) => [to, from]));
+  for (const [from, to] of swaps) assert.equal(originals.get(to), from, `${from} and ${originals.get(to)} map to the same stand-in ${to}`);
+  return new Map([...texts].map(([file, text]) => [file, Buffer.from(swapAll(text, swaps), "latin1")]));
 }
 
 function measureFirstLoadJs(bodies) {
@@ -184,22 +191,25 @@ function measureFirstLoadJs(bodies) {
 }
 
 test("measures /app first-load JS the same for any build id and still counts code growth (#1459)", () => {
-  const build = (buildId, code = "") => {
-    const hash = (stem) => createHash("sha256").update(`${stem}:${buildId}`).digest("base64url").slice(0, 8);
-    const clientFiles = ["WasalXApp", "index", "app-rsc-cache-busting"].map((stem) => `/_next/static/chunks/${stem}-${hash(stem)}.js`);
-    const [app, index, busting] = clientFiles.map((file) => file.split("/").at(-1));
-    const bodies = [
-      `import{a as e}from"./${index}";import{c as t}from"./${busting}";export function App(){return e(t)}${code}`,
-      `const e=()=>import("./${app}");export{e as a};`.repeat(20),
-      `const c="${rscCompatibilityId(buildId)}";export{c};`,
-    ].map((text) => Buffer.from(text));
-    return measureFirstLoadJs(withoutBuildId(bodies, { buildId, clientFiles }));
+  const build = (buildId, { code = "", sameIndexes = false } = {}) => {
+    const name = (stem, part = "") => `${stem}-${createHash("sha256").update(`${stem}${part}:${buildId}`).digest("base64url").slice(0, 8)}.js`;
+    const [app, indexA, indexB, busting] = [name("WasalXApp"), name("index", "a"), name("index", "b"), name("app-rsc-cache-busting")];
+    const clientFiles = new Map(Object.entries({
+      [app]: `import{a as e}from"./${indexA}";import{b as n}from"./${indexB}";import{c as t}from"./${busting}";export function App(){return e(t)+n()}${code}`,
+      [indexA]: `const e=()=>import("./${app}");export{e as a};`.repeat(20),
+      [indexB]: sameIndexes ? `const e=()=>import("./${app}");export{e as a};`.repeat(20) : `const b=()=>"index b";export{b};`,
+      [busting]: `const c="${rscCompatibilityId(buildId)}";export{c};`,
+    }).map(([file, text]) => [`/_next/static/chunks/${file}`, Buffer.from(text)]));
+    const bodies = [...withoutBuildId(clientFiles, buildId).values()];
+    return { size: measureFirstLoadJs(bodies), indexes: new Set(bodies[0].toString().match(/index-[\w-]{8}\.js/gu)) };
   };
   const before = build("a".repeat(40));
+  assert.equal(before.indexes.size, 2, "chunks that share a stem keep distinct stand-ins");
   assert.deepEqual(build("b".repeat(40)), before);
   assert.deepEqual(build("0123456789abcdef0123456789abcdef01234567"), before);
-  const grown = build("b".repeat(40), "function grown(){return Math.random().toString(36)}");
-  for (const encoding of ["raw", "gzip", "brotli"]) assert.ok(grown[encoding] > before[encoding], `${encoding} counts code growth`);
+  const grown = build("b".repeat(40), { code: "function grown(){return Math.random().toString(36)}" }).size;
+  for (const encoding of ["raw", "gzip", "brotli"]) assert.ok(grown[encoding] > before.size[encoding], `${encoding} counts code growth`);
+  assert.throws(() => build("a".repeat(40), { sameIndexes: true }), { code: "ERR_ASSERTION", message: /map to the same stand-in/u });
 });
 
 test("keeps the built /app first-load JavaScript within budget (#183)", async (t) => {
@@ -210,12 +220,16 @@ test("keeps the built /app first-load JavaScript within budget (#183)", async (t
   const refs = Object.entries(manifest.clientReferenceDeps).filter(([id]) => html.includes(id));
   assert.ok(refs.some(([, deps]) => /\/WasalXApp-[^/]*\.js$/u.test(deps.js[0])), "the /app shell reference is rendered");
   const files = new Set([...manifest.clientEntryDeps.js, ...refs.flatMap(([, deps]) => deps.js)]);
-  const bodies = await Promise.all([...files].map((file) => readFile(new URL(`client${file}`, dist))));
+  const client = new URL("client/", dist);
+  const paths = (await readdir(client, { recursive: true })).filter((path) => /\.(?:js|css)$/u.test(path));
+  const clientFiles = new Map(await Promise.all(paths.map(async (path) => [`/${path}`, await readFile(new URL(path, client))])));
   const buildId = (await readFile(new URL("server/BUILD_ID", dist), "utf8")).trim();
-  const clientFiles = await readdir(new URL("client/", dist), { recursive: true });
-  const { raw, gzip, brotli } = measureFirstLoadJs(withoutBuildId(bodies, { buildId, clientFiles }));
+  const neutral = withoutBuildId(clientFiles, buildId);
+  const measured = (bodies) => [...files].map((file) => { assert.ok(bodies.has(file), `${file} is in the client build`); return bodies.get(file); });
+  const { raw, gzip, brotli } = measureFirstLoadJs(measured(neutral));
+  const asBuilt = measureFirstLoadJs(measured(clientFiles));
   t.diagnostic(`/app first-load JS: ${JSON.stringify({
-    references: refs.length, files: files.size, raw, gzip, brotli, budgetBytes: appFirstLoadJsBudget,
+    references: refs.length, files: files.size, raw, gzip, brotli, asBuilt: { gzip: asBuilt.gzip, brotli: asBuilt.brotli }, budgetBytes: appFirstLoadJsBudget,
   })}`);
   assertAppFirstLoadJsBudget({ gzip, brotli });
 });
