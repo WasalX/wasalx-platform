@@ -126,9 +126,11 @@ GOROUTINE_DUMP = (b"SIGQUIT: quit\n\ngoroutine 1 [select]:\n"
 class FakeCosign:
     """Popen stand-in on a controlled clock: print lines, then exit or hang until the deadline."""
 
-    def __init__(self, args, output, *, advance, lines=(), returncode=0, hang=False, quit_exits=False):
+    def __init__(self, args, output, *, advance, lines=(), returncode=0, exit_after=0, quit_exits=False):
         self.args, self.output, self.advance = args, output, advance
-        self.returncode = None if hang else returncode
+        self.elapsed = 0
+        self.exit_after, self.exit_code = exit_after, returncode
+        self.returncode = None
         self.quit_exits = quit_exits
         self.events = []
         self.write("".join(lines).encode())
@@ -139,20 +141,36 @@ class FakeCosign:
 
     def wait(self, timeout=None):
         self.events.append(("wait", timeout))
-        if self.returncode is None:
-            self.advance(timeout)
-            raise subprocess.TimeoutExpired(self.args, timeout)
+        if self.poll() is not None:
+            return self.returncode
+        if self.exit_after is not None:
+            remaining = self.exit_after - self.elapsed
+            if timeout is None or remaining < timeout:
+                self.advance(remaining)
+                self.elapsed = self.exit_after
+                return self.poll()
+        # At equality, wait times out just before the child exits. The next poll sees its status.
+        self.advance(timeout)
+        self.elapsed += timeout
+        raise subprocess.TimeoutExpired(self.args, timeout)
+
+    def poll(self):
+        if self.exit_after is not None and self.elapsed >= self.exit_after:
+            self.returncode = self.exit_code
         return self.returncode
 
     def send_signal(self, number):
-        self.events.append(("signal", number))
+        if self.poll() is not None:
+            return
+        self.events.append(("signal", number, self.elapsed))
         self.write(GOROUTINE_DUMP)
         if self.quit_exits:
-            self.returncode = 2
+            self.exit_after, self.exit_code = self.elapsed, 2
 
     def kill(self):
-        self.events.append(("kill",))
-        self.returncode = -signal.SIGKILL
+        if self.poll() is None:
+            self.events.append(("kill", self.elapsed))
+            self.exit_after, self.exit_code = self.elapsed, -signal.SIGKILL
 
 
 class Tier3PromotionTests(unittest.TestCase):
@@ -2048,7 +2066,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     calls.append(args)
                     if len(calls) <= failures:
                         if status is None:
-                            behaviour = {"hang": True}
+                            behaviour = {"exit_after": None}
                         else:
                             behaviour = {"returncode": 1, "lines": [
                                 "error during command execution: retrieving ID token: identity token request to provider "
@@ -2081,7 +2099,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     self.assertEqual(json.loads(path.read_text())["status"], "built")
                 self.assertEqual(calls, [calls[0]] * (failures + int(recovered)))
                 for process in processes:
-                    self.assertEqual(process.events[0], ("wait", 26), "SIGQUIT goes 2 s before the 28 s deadline")
+                    self.assertEqual(process.events[0], ("wait", 28), "Cosign gets the full 28 s before SIGQUIT")
                 self.assertEqual(sleep.call_args_list, [mock.call(2)] * (len(calls) - 1))
                 self.assertLessEqual(now - 100, 60)
                 self.assertNotIn("fixture response body", logs.getvalue())
@@ -2096,18 +2114,27 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         receipt = {"image": "control-api", "reference": f"ghcr.io/wasalx/control-api:{commit}",
                    "commit": commit, "tree": tree, "status": "built", "inspection": inspection,
                    "sourceArchiveDigest": "", "addonSource": None, "dockerfileDigest": ""}
+        keys = "Generating ephemeral keys...\n"
         signing = "Signing artifact...\n"
         pushing = f"Pushing signature to: ghcr.io/wasalx/control-api@{digest}\n"
         before = 'before "Signing artifact" (identity token or key setup)'
         sigstore = 'after "Signing artifact" (Fulcio, TSA or Rekor)'
         registry = 'after "Pushing signature to:" (registry write)'
-        # (action that hangs, lines printed before the hang, expected phase, Go exits on SIGQUIT)
-        cases = [(action, lines, phase, action == "attest") for action in ("sign", "attest") for lines, phase in (
-            ([], before), ([signing], sigstore), ([signing, pushing], registry))]
-        cases.append((None, [signing, pushing], None, False))
-        killed = [("wait", 26), ("signal", signal.SIGQUIT), ("wait", 2), ("kill",), ("wait", None)]
-        exited = [("wait", 26), ("signal", signal.SIGQUIT), ("wait", 2)]
-        for action, lines, phase, quit_exits in cases:
+        attest_write = "after Signing artifact (Sigstore or registry write; attest prints no push marker)"
+        # Cosign v3.1.4 attest has no push marker. See publish job 147434827356.
+        progress = {"sign": [keys, signing, pushing], "attest": [keys, signing]}
+        cases = (
+            ("sign", [keys], before, False, None),
+            ("sign", [keys, signing], sigstore, False, None),
+            ("sign", progress["sign"], registry, False, None),
+            ("attest", [keys], before, True, None),
+            ("attest", progress["attest"], attest_write, True, None),
+            ("attest", progress["attest"], None, True, 27.2),
+            ("sign", progress["sign"], None, True, 28),
+        )
+        exited = [("wait", 28), ("signal", signal.SIGQUIT, 28), ("wait", 1)]
+        killed = [*exited, ("kill", 29), ("wait", None)]
+        for action, lines, phase, quit_exits, exit_after in cases:
             processes = []
             now = 100
 
@@ -2124,12 +2151,14 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
 
             def start(args, stdout, stderr):
                 self.assertIs(stderr, stdout, "stdout and stderr share one timestamped stream")
-                hang = args[:2] == ("cosign", action)
-                processes.append(FakeCosign(args, stdout, advance=advance, lines=lines, hang=hang,
-                                            quit_exits=quit_exits))
+                target = args[1] == action
+                processes.append(FakeCosign(
+                    args, stdout, advance=advance, lines=lines if target else progress[args[1]],
+                    exit_after=exit_after if target else 0, quit_exits=quit_exits,
+                ))
                 return processes[-1]
 
-            with (self.subTest(action=action, phase=phase, quit_exits=quit_exits),
+            with (self.subTest(action=action, phase=phase, exit_after=exit_after),
                   tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, env, clear=True),
                   patch.object(images, "coordinates", return_value=(commit, tree)), patch.object(images, "pull"),
                   patch.object(images, "inspect_image", return_value=inspection),
@@ -2142,15 +2171,16 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 path = Path(directory) / "receipt.json"
                 images.write(path, receipt)
                 log = logs.getvalue
-                if action is None:
+                if exit_after is not None:
                     images.publish(path)
                     verify.assert_called_once()
                     self.assertEqual(json.loads(path.read_text())["status"], "published")
                     self.assertEqual([process.args[1] for process in processes], ["sign", "attest"])
-                    self.assertEqual([process.events for process in processes], [[("wait", 26)]] * 2)
+                    self.assertEqual([process.events for process in processes], [[("wait", 28)]] * 2)
                     self.assertNotIn("Cosign deadline phase", log())
+                    self.assertNotIn("goroutine 1 [select]:", log())
                     sleep.assert_not_called()
-                    self.assertEqual(now, 100)
+                    self.assertEqual(now, 100 + exit_after)
                 else:
                     with self.assertRaises(subprocess.TimeoutExpired) as raised:
                         images.publish(path)
@@ -2159,20 +2189,26 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     self.assertEqual(json.loads(path.read_text())["status"], "built")
                     hung = [process for process in processes if process.args[1] == action]
                     self.assertEqual(len(hung), 2, "the timeout keeps its one in-budget retry")
-                    self.assertEqual([process.events for process in hung], [exited if quit_exits else killed] * 2)
-                    outcome = "exited with status 2" if quit_exits else "was killed at the deadline"
-                    named = re.findall(rf"^{STAMP} Cosign deadline phase: (.+)\. cosign (\w+) got SIGQUIT 2 s "
-                                       r"before its 28 s deadline and (.+)\.$", log(), re.MULTILINE)
-                    self.assertEqual(named, [(phase, action, outcome)] * 2)
+                    with self.subTest(check="phase"):
+                        named = re.findall(rf"^{STAMP} Cosign deadline phase: (.+)\. cosign (\w+) got SIGQUIT\b",
+                                           log(), re.MULTILINE)
+                        self.assertEqual(named, [(phase, action)] * 2)
+                    with self.subTest(check="deadline"):
+                        self.assertEqual([process.events for process in hung], [exited if quit_exits else killed] * 2)
+                        outcome = "exited with status 2" if quit_exits else "was killed after a 1 s grace"
+                        self.assertEqual(log().count(f"got SIGQUIT at its 28 s deadline and {outcome}."), 2)
+                        self.assertEqual(now - 100, 2 + (28 if quit_exits else 29) * 2)
                     self.assertLess(log().index("goroutine 1 [select]:"), log().index("Cosign deadline phase"))
                     self.assertEqual(len(re.findall(rf"^{STAMP} crypto/x509\.", log(), re.MULTILINE)), 2)
                     self.assertEqual(sleep.call_args_list, [mock.call(2)])
-                    # Two attempts reach SIGQUIT at 26 s; a killed attempt also spends the 2 s grace.
-                    self.assertEqual(now - 100, 2 + (26 if quit_exits else 28) * 2)
-                    self.assertLessEqual(now - 100, 60, "the stack dump fits inside the signing budget")
-                for line in lines:
+                self.assertLessEqual(now - 100, 60, "the stack dump fits inside the signing budget")
+                expected_lines = [
+                    line for process in processes
+                    for line in (lines if process.args[1] == action else progress[process.args[1]])
+                ]
+                for line in set(expected_lines):
                     stamped = re.findall(rf"^{STAMP} {re.escape(line.rstrip())}$", log(), re.MULTILINE)
-                    self.assertEqual(len(stamped), len(processes), line)
+                    self.assertEqual(len(stamped), expected_lines.count(line), line)
 
     def test_hosted_rehearsal_pulls_require_mirrored_fixtures(self):
         paths = [".github/workflows", ".github/actions", "scripts/release", "scripts/validate-infra.sh"]
