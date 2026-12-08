@@ -3,12 +3,12 @@ import type { NextConfig } from "next";
 
 const GIT_TREE = /^[0-9a-f]{40}$/u;
 
-// Identical sources must build identical client bytes (#1429). Without these
-// ids vinext mints a random build id and RSC compatibility id per build, and
-// the compatibility id is baked into an /app first-load chunk. The source tree
-// changes with every source change, so deploy-skew detection still works.
-// Image builds pass the tree; checkouts read it from Git. Without either,
-// vinext keeps its random per-build ids.
+// Identical sources must build identical client bytes (#1429). Without a
+// build id vinext mints a random one per build, and its RSC compatibility id
+// (baked into an /app first-load chunk) is derived from the build id by
+// patches/vinext@1.0.0-beta.5.patch. The source tree changes with every
+// source change, so deploy-skew detection still works. Image builds pass the
+// tree; checkouts read it from Git. Without either, the ids stay random.
 function sourceTree(): string | undefined {
   const candidate = process.env.WASALX_CANDIDATE_TREE;
   if (candidate && GIT_TREE.test(candidate)) return candidate;
@@ -27,7 +27,7 @@ function sourceTree(): string | undefined {
 const tree = sourceTree();
 
 const nextConfig: NextConfig = {
-  ...(tree ? { deploymentId: tree, generateBuildId: () => tree } : {}),
+  ...(tree ? { generateBuildId: () => tree } : {}),
   async headers() {
     // Scoped public receipt surface: no third-party scripts, analytics or sends.
     // Next's incumbent inline bootstrap/style remain allowed; this is not a

@@ -54,7 +54,7 @@ COPY tests/bundled-editor-security.test.mjs ./tests/bundled-editor-security.test
 RUN node --input-type=module -e "import { verifyBracesPatch } from './scripts/verify-braces-patch.mjs'; await verifyBracesPatch()" \
     && node --test tests/bundled-editor-security.test.mjs
 ARG PUBLIC_CONTACT_EMAIL=
-# next.config.ts derives the build and deployment ids from the source tree.
+# next.config.ts derives the build id from the source tree.
 ARG WASALX_CANDIDATE_TREE=
 RUN pnpm build
 
