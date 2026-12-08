@@ -99,13 +99,13 @@ test("real application and Storybook tests cover controls in the app inventory",
   // Each floor is the exact count measured on the fix head (#1433). The analysis is deterministic, so
   // floors only rise: raise one when a change credits more, and lower one only with a QA decision
   // recorded on the PR that causes the drop.
-  const totalFloor = 27;
+  const totalFloor = 34;
   const desktopFloors = {
-    tenant_owner: { controls: 14, routes: 6 },
-    tenant_admin: { controls: 14, routes: 2 },
+    tenant_owner: { controls: 19, routes: 6 },
+    tenant_admin: { controls: 16, routes: 2 },
     supervisor: { controls: 4, routes: 1 },
     agent: { controls: 4, routes: 2 },
-    auditor: { controls: 6, routes: 1 },
+    auditor: { controls: 7, routes: 1 },
   };
   assert(
     covered.size >= totalFloor,
