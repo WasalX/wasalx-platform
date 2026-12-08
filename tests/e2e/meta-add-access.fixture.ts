@@ -4,6 +4,7 @@ import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
 import { installRequestDeadlineClock } from "./request-deadline-clock.fixture";
+import { captureViewport } from "./viewport-capture";
 
 const expectedAddAccessFailures = new WeakMap<Page, { url: string; status: number }[]>();
 export function consumeExpectedAddAccessDenial(page: Page, message: ConsoleMessage) {
@@ -139,10 +140,8 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   await reviewExistingButton.click();
   await expect(page).toHaveURL(new RegExp(`connection=${prior}`)); expect(writes.filter(item => item.path.endsWith("/select"))).toHaveLength(0);
   await open(); await section().getByRole("radio", { name: /12025550145/u }).check();
-  await section().getByRole("heading").scrollIntoViewIfNeeded();
-  await testInfo.attach("add-access-selection-top", { body: await page.screenshot(), contentType: "image/png" });
-  await section().getByRole("button", { name: t("tenant.metaSignup.addAccess.select"), exact: true }).scrollIntoViewIfNeeded();
-  await testInfo.attach("add-access-selection-actions", { body: await page.screenshot(), contentType: "image/png" });
+  await testInfo.attach("add-access-selection-top", { body: await captureViewport(page, section().getByRole("heading")), contentType: "image/png" });
+  await testInfo.attach("add-access-selection-actions", { body: await captureViewport(page, section().getByRole("button", { name: t("tenant.metaSignup.addAccess.select"), exact: true }), [section().getByRole("radio", { name: /12025550145/u })]), contentType: "image/png" });
   loseSelect = true;
   await section().getByRole("button", { name: t("tenant.metaSignup.addAccess.select"), exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
   await expect(section().getByText(t("tenant.metaSignup.checking"), { exact: true })).toBeVisible();
@@ -150,8 +149,7 @@ export async function metaAddAccessJourney(page: Page, locale: "en" | "ar", role
   await expect(section().getByText(t("tenant.metaSignup.addAccess.status.COMPLETED"), { exact: true })).toBeVisible();
   expect(writes.filter(item => item.path.endsWith("/select"))).toHaveLength(1);
   expect(writes.filter(item => item.path.endsWith("/exchange"))).toHaveLength(1);
-  await section().getByRole("heading").scrollIntoViewIfNeeded();
-  await testInfo.attach("add-access-paused-completion", { body: await page.screenshot(), contentType: "image/png" });
+  await testInfo.attach("add-access-paused-completion", { body: await captureViewport(page, section().getByRole("heading"), [section().getByText(t("tenant.metaSignup.addAccess.status.COMPLETED"), { exact: true })]), contentType: "image/png" });
   await section().getByRole("button", { name: t("tenant.metaSignup.view"), exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`connection=${alpha}`));
   const details = detailsDialog();

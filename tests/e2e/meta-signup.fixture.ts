@@ -5,6 +5,7 @@ import { uiErrorMessage } from "../../lib/ui-error";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
 import { computedContrast, expectBorderBoundary } from "./control-contrast";
+import { captureViewport } from "./viewport-capture";
 
 const expectedDenials = new WeakMap<Page, { url: string; status: 403 | 409 }[]>();
 export function consumeExpectedSignupDenial(page: Page, message: ConsoleMessage) {
@@ -37,7 +38,7 @@ export async function metaSignupJourney(
   locale: "en" | "ar",
   role: string,
   testInfo: TestInfo,
-  capture?: (name: string) => Promise<void>,
+  capture?: (name: string, subject: Locator, ...details: Locator[]) => Promise<void>,
 ) {
   const denials: { url: string; status: 403 | 409 }[] = [];
   expectedDenials.set(page, denials);
@@ -157,7 +158,7 @@ export async function metaSignupJourney(
   const manual = dialog.getByRole("button", { name: t("tenant.metaSignup.manual"), exact: true });
   await expectTokenColor(manual, "color", "--wx-color-accent");
   await expect(manual).toHaveCSS("text-decoration-line", "underline");
-  await capture?.("meta-signup-start");
+  await capture?.("meta-signup-start", question, dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }));
   await pressWhenReady(dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }), "Enter");
   await page.evaluate(() => window.dispatchEvent(new MessageEvent("message", { origin: "https://www.facebook.com", data: { type: "WA_EMBEDDED_SIGNUP", event: "FINISH", data: { waba_id: "untrusted" } } })));
   expect(calls.filter(call => call.path.endsWith("/exchange"))).toHaveLength(0);
@@ -177,8 +178,7 @@ export async function metaSignupJourney(
   expect((await computedContrast(unavailableNumber, "border-top-color")).foreground, "disabled number radio border")
     .not.toEqual(enabledBorder.foreground);
   if (capture) {
-    await verifiedNumber.scrollIntoViewIfNeeded();
-    await capture("meta-signup-return");
+    await capture("meta-signup-return", verifiedNumber, unavailableNumber);
     return;
   }
   await pressWhenReady(verifiedNumber, "Space");
@@ -190,7 +190,7 @@ export async function metaSignupJourney(
   await expect(select).toBeFocused();
   expect((await (await axeOnReady(page, "dialog")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("signup-selection.png") });
+  await captureViewport(page, select, [verifiedNumber], { path: testInfo.outputPath("signup-selection.png") });
   await select.click();
   await expect(dialog.getByRole("button", { name: t("tenant.metaSignup.refresh"), exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: t("tenant.metaSignup.refresh"), exact: true }).click();
@@ -198,7 +198,7 @@ export async function metaSignupJourney(
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(dialog.getByText(t("tenant.metaSignup.billing"), { exact: true })).toBeVisible();
   await expect(dialog.getByText(t("tenant.metaSignup.ownership"), { exact: true })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("signup-completion.png") });
+  await captureViewport(page, dialog.getByText(t("tenant.metaSignup.status.COMPLETED"), { exact: true }), [dialog.getByText(t("tenant.metaSignup.ownership"), { exact: true })], { path: testInfo.outputPath("signup-completion.png") });
   expect(calls.filter(call => call.path.endsWith("/exchange"))).toHaveLength(1);
   expect(calls.filter(call => call.path.endsWith("/select"))).toHaveLength(1);
   const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
@@ -232,7 +232,7 @@ export async function metaSignupJourney(
     await expect(dialog!.getByRole("button", { name: t("tenant.metaSignup.discover"), exact: true })).toHaveCount(0);
     await dialog!.getByRole("radio", { name: /12025550143/u }).check();
     await expect(dialog!.getByText(t("tenant.metaSignup.pinResumeHelp"), { exact: true })).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath(`signup-resume-${pinRequired ? "original-pin" : "saved-pin"}.png`) });
+    await captureViewport(page, dialog!.getByText(t("tenant.metaSignup.pinResumeHelp"), { exact: true }), [dialog!.getByRole("radio", { name: /12025550143/u })], { path: testInfo.outputPath(`signup-resume-${pinRequired ? "original-pin" : "saved-pin"}.png`) });
     const resume = dialog!.getByRole("button", { name: t("tenant.metaSignup.resumeSelect"), exact: true });
     const input = dialog!.getByLabel(t("tenant.metaSignup.pin"), { exact: true });
     await expect(input).toHaveValue(""); await expect(resume).toBeEnabled();

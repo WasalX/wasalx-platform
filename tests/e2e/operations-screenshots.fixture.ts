@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
 import { journeyCapturePath } from "./journey-captures.mjs";
+import { captureViewport } from "./viewport-capture";
 
 // Status badges keep their dot on the label's line in every slot.
 async function expectInlineBadgeDots(page: Page) {
@@ -286,18 +287,20 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
               .poll(() => page.evaluate(() => window.scrollY))
               .toBe(0);
           }
-          return page.screenshot({
+          const options = {
             path: journeyCapturePath(
               `${screen.area}-${state}`,
               testInfo.project.name,
               theme,
               locale,
             ),
-            fullPage,
             animations: "disabled",
             caret: "hide",
             scale: "css",
-          });
+          } as const;
+          return fullPage
+            ? page.screenshot({ ...options, fullPage: true })
+            : captureViewport(page, ready, [], options);
         };
         await capture("list", screen.listReady(page));
         if (screen.area === "client-routing") {
