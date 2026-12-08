@@ -27,7 +27,7 @@ jobs:
       group: ${{ format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: &compatibility-timeout 39
+    timeout-minutes: 31
     steps: &compatibility-steps
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,7 +105,7 @@ jobs:
       group: ${{ format('non-pr-zammad-source-checks-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 2
     steps:
       - *checkout
       - *node
@@ -134,5 +134,5 @@ jobs:
       group: ${{ format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: *compatibility-timeout
+    timeout-minutes: 39
     steps: *compatibility-steps

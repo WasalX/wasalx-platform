@@ -40,7 +40,7 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-changes-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 1
     outputs:
       full: ${{ steps.selection.outputs.full }}
       checks: ${{ steps.selection.outputs.checks }}
@@ -127,7 +127,7 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-3' || format('non-pr-workflow-lint-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 1
     env: &workflow-tool-pins
       ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
       ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
@@ -221,7 +221,7 @@ jobs:
       group: ${{ format('non-pr-storybook-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 8
     env: &ci-chromium-env
       PLAYWRIGHT_BROWSERS_PATH: &ci-chromium-path ${{ github.workspace }}/.wrangler/ci-chromium
     steps:
@@ -271,7 +271,7 @@ jobs:
       group: wasalx-pr-control
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 1
     steps:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
@@ -328,7 +328,7 @@ jobs:
     env:
       CI_FULL_SUITE: ${{ needs.changes.outputs.full }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
+    timeout-minutes: ${{ matrix.mode == 'unit' && 5 || matrix.mode == 'lint' && 6 || 4 }}
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || 5 }}
@@ -611,7 +611,7 @@ jobs:
     if: *main-maintenance
     continue-on-error: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -655,7 +655,7 @@ jobs:
       group: ${{ format('non-pr-postgres-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 4
     permissions:
       contents: read
       packages: read
@@ -871,7 +871,7 @@ jobs:
           - roles: 'tenant_admin,supervisor'
             shard: 1
             shard_weights: ''
-            timeout_minutes: &application-default-timeout 14
+            timeout_minutes: &application-default-timeout 11
           - roles: 'tenant_admin,supervisor'
             shard: 2
             shard_weights: ''
@@ -938,7 +938,7 @@ jobs:
       group: ${{ format('non-pr-platform-operator-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 5
     env: *ci-chromium-env
     strategy:
       fail-fast: false
@@ -1061,7 +1061,7 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-8' || format('non-pr-infra-validate-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 1
     permissions:
       contents: read
     steps:
@@ -1086,7 +1086,7 @@ jobs:
       needs.changes.result == 'success' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}
+    timeout-minutes: ${{ matrix.image == 'zammad' && 7 || 5 }}
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 2 || 8 }}

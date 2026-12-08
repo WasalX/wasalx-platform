@@ -23,7 +23,7 @@ jobs:
   select-comparison:
     if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 1
     env:
       BASE: HEAD^1
     outputs:
@@ -59,7 +59,7 @@ jobs:
       group: wasalx-pr-typescript-comparison
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 7
     env:
       GIT_TERMINAL_PROMPT: "0"
     steps:

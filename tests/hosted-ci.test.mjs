@@ -637,16 +637,119 @@ function sampleRunKeys(samples, id) {
   });
 }
 
-function timeoutFromRunEvidence(record) {
-  const sample = record?.timeout_evidence;
-  if (!sample) return 0;
-  const { runs, p95_seconds: p95, max_success: max, old_limit_minutes: oldLimit, cutoff } = sample;
-  assert([runs, p95, max.run, max.job, max.seconds, oldLimit].every(positiveSafeInteger));
-  assert(p95 <= max.seconds);
-  if (cutoff) assert([cutoff.run, cutoff.job].every(positiveSafeInteger));
-  else assert(max.seconds > oldLimit * 48, "A successful run must exceed 80 percent of the old limit");
-  return Math.ceil(Math.max(p95, max.seconds, cutoff ? oldLimit * 60 : 0) * 1.25 / 60);
+// Engineering standard "Job limits": a limit is at most the nearest-rank p95 x 1.25, rounded up to a whole minute.
+function nearestRankP95(values) {
+  assert(values.length > 0, "A p95 needs at least one sample");
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.ceil(sorted.length * 0.95) - 1];
 }
+
+function jobLimitMinutes(p95Seconds) {
+  return Math.ceil(p95Seconds * 1.25 / 60);
+}
+
+// The highest p95 a timing record holds and its slowest recorded success, in seconds.
+function recordedTiming(record, id) {
+  const p95s = [Math.round(record.p95_minutes * 60)];
+  assert(positiveSafeInteger(p95s[0]), id + " requires a positive p95");
+  const slowest = (record.samples ?? []).map(sample => sample.seconds);
+  for (const { p95_seconds: p95, max_success: max, runs } of [record.timeout_evidence].filter(Boolean)) {
+    assert([runs, p95, max.run, max.job, max.seconds].every(positiveSafeInteger), id + " timeout evidence");
+    assert(p95 <= max.seconds, id + " timeout evidence p95 exceeds its slowest success");
+    p95s.push(p95);
+    slowest.push(max.seconds);
+  }
+  if (record.max_success) {
+    assert([record.max_success.run, record.max_success.job, record.max_success.seconds].every(positiveSafeInteger), id);
+    slowest.push(record.max_success.seconds);
+  }
+  return { p95Seconds: Math.max(...p95s), slowestSeconds: Math.max(0, ...slowest) };
+}
+
+function combinedTiming(timings) {
+  return {
+    p95Seconds: Math.max(...timings.map(({ p95Seconds }) => p95Seconds)),
+    slowestSeconds: Math.max(0, ...timings.map(({ slowestSeconds = 0 }) => slowestSeconds)),
+  };
+}
+
+// Reads `${{ matrix.<key> == '<name>' && <minutes> || ... || <default> }}` in the order given.
+function matrixLimits(expression, key, names, label) {
+  const pattern = new RegExp("^\\$\\{\\{ " + names.map(name => `matrix\\.${key} == '${name}' && (\\d+) \\|\\| `).join("")
+    + "(\\d+) \\}\\}$", "u");
+  const match = String(expression).match(pattern);
+  assert(match, label + " must select its limits by matrix." + key + " for " + names.join(", ") + " and a default");
+  return match.slice(1).map(Number);
+}
+
+const jobLimitRule = "CI/CD: Job limits at most p95 x 1.25";
+
+// Dated DELIVERY.md Deviations rows that keep the backticked job limits above their caps.
+function jobLimitDeviations(markdown) {
+  const section = markdown.split(/^## Deviations$/mu)[1]?.split(/^## /mu)[0];
+  assert(section, "DELIVERY.md needs a Deviations section");
+  const deviations = new Map();
+  for (const line of section.split("\n").filter(row => row.startsWith("| " + jobLimitRule + " |"))) {
+    const [, reason, review, ...extra] = line.replace(/^\| | \|$/gu, "").split(" | ");
+    assert.deepEqual(extra, [], "A job-limit deviation has three cells: " + line);
+    assert.match(review, /^\d{4}-\d{2}-\d{2}$/u, "A job-limit deviation needs a review date: " + line);
+    assert.match(reason, /\[#\d+\]\(https:\/\/github\.com\/WasalX\/wasalx-platform\/issues\/\d+\)/u,
+      "A job-limit deviation links its follow-up: " + line);
+    const labels = [...reason.matchAll(/`([^`]+)`/gu)].map(([, label]) => label);
+    assert(labels.length > 0, "A job-limit deviation names its job limits: " + line);
+    for (const label of labels) {
+      assert(!deviations.has(label), label + " has more than one job-limit deviation");
+      deviations.set(label, review);
+    }
+  }
+  return deviations;
+}
+
+// Each limit equals its cap unless an unexpired deviation keeps it above the cap.
+function jobLimitFindings(limits, deviations, today) {
+  const findings = [];
+  for (const [label, review] of deviations) {
+    if (review < today) findings.push(`${label}: deviation expired on ${review}`);
+    if (!limits.has(label)) findings.push(`${label}: deviation names no job limit`);
+  }
+  for (const [label, { minutes, p95Seconds, slowestSeconds = 0 }] of limits) {
+    const cap = p95Seconds === undefined ? undefined : jobLimitMinutes(p95Seconds);
+    if (deviations.has(label)) {
+      if (cap !== undefined && minutes <= cap) findings.push(`${label}: ${minutes} min fits its ${cap} min cap, so remove its deviation`);
+    } else if (cap === undefined) {
+      findings.push(`${label}: ${minutes} min has no recorded sample and no deviation`);
+    } else if (minutes !== cap) {
+      findings.push(`${label}: ${minutes} min must equal its ${cap} min cap (p95 ${p95Seconds} s)`);
+    } else if (slowestSeconds > minutes * 60) {
+      findings.push(`${label}: the slowest recorded success took ${slowestSeconds} s, above the ${minutes} min limit`);
+    }
+  }
+  return findings;
+}
+
+test("job limits fail above their cap without an unexpired dated deviation", () => {
+  const label = "ci.yml/example";
+  const overCap = new Map([[label, { minutes: 4, p95Seconds: 120 }]]);
+  const deviation = new Map([[label, "2026-12-22"]]);
+  assert.deepEqual(jobLimitFindings(overCap, new Map(), "2026-12-08"), [label + ": 4 min must equal its 3 min cap (p95 120 s)"]);
+  assert.deepEqual(jobLimitFindings(overCap, deviation, "2026-12-22"), []);
+  assert.deepEqual(jobLimitFindings(overCap, deviation, "2026-12-23"), [label + ": deviation expired on 2026-12-22"]);
+  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 2, p95Seconds: 120 }]]), new Map(), "2026-12-08"),
+    [label + ": 2 min must equal its 3 min cap (p95 120 s)"]);
+  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 3, p95Seconds: 120 }]]), deviation, "2026-12-08"),
+    [label + ": 3 min fits its 3 min cap, so remove its deviation"]);
+  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 3, p95Seconds: 120, slowestSeconds: 200 }]]), new Map(), "2026-12-08"),
+    [label + ": the slowest recorded success took 200 s, above the 3 min limit"]);
+  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 2 }]]), new Map(), "2026-12-08"),
+    [label + ": 2 min has no recorded sample and no deviation"]);
+  assert.deepEqual(jobLimitFindings(new Map([[label, { minutes: 2 }]]), deviation, "2026-12-08"), []);
+  assert.deepEqual(jobLimitFindings(new Map(), deviation, "2026-12-08"), [label + ": deviation names no job limit"]);
+  const row = reason => `## Deviations\n\n| Rule | Reason | Review date |\n| --- | --- | --- |\n| ${jobLimitRule} | ${reason} | 2026-12-22 |\n`;
+  const link = "[#1](https://github.com/WasalX/wasalx-platform/issues/1)";
+  assert.deepEqual(jobLimitDeviations(row("`ci.yml/a` and `ci.yml/b` " + link)), new Map([["ci.yml/a", "2026-12-22"], ["ci.yml/b", "2026-12-22"]]));
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` and `ci.yml/a` " + link)), /more than one job-limit deviation/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a`")), /links its follow-up/u);
+});
 
 test("CI job timeouts are covered by the measured limits", async (t) => {
   const workflowDir = ".github/workflows";
@@ -655,25 +758,30 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const { jobs } = parse(await read(workflow));
   const { jobs: comparison } = parse(await read(comparisonWorkflow));
   const measuredJobs = { ...jobs, "typescript-comparison": comparison["typescript-comparison"] };
-  // Selection reuses the checkout and diff work timed in the original changes job.
-  assert.equal(comparison["select-comparison"]["timeout-minutes"], jobs.changes["timeout-minutes"]);
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
   assert.equal(
     timing.jobs["typescript-comparison"].workflow,
     comparisonWorkflow,
   );
+  const limits = new Map();
+  const addLimit = (label, minutes, measured) => {
+    assert(!limits.has(label), label + " is checked twice");
+    assert(positiveSafeInteger(minutes), label + " needs a whole-minute limit");
+    limits.set(label, { minutes, ...measured });
+  };
+  // Selection reuses the checkout and diff work timed in the original changes job.
+  assert.equal(comparison["select-comparison"]["timeout-minutes"], jobs.changes["timeout-minutes"]);
+  addLimit("typescript-comparison.yml/select-comparison", comparison["select-comparison"]["timeout-minutes"],
+    recordedTiming(timing.jobs.changes, "changes"));
   const scheduledCalls = {
-    "clamav-runtime": ["clamav-runtime.yml", "clamav-runtime", 3],
-    codeql: ["codeql.yml", "analyze", Math.ceil(timing.codeql.p95_minutes * 1.25)],
+    "clamav-runtime": ["clamav-runtime.yml", "clamav-runtime"],
+    codeql: ["codeql.yml", "analyze", timing.codeql],
   };
-  // Unmeasured jobs use a bounded initial budget until hosted ci.yml runs exist.
-  const fixedBudgets = {
-    "code-scanning-gate": 2,
-    "portal-http": jobs["portal-browser-build"]["timeout-minutes"],
-  };
+  // No hosted sample is recorded for these jobs yet, so each needs a dated deviation.
+  const unsampled = new Set(["code-scanning-gate", "portal-http"]);
   const requiredTimings = Object.keys(measuredJobs).filter(id =>
-    !Object.hasOwn(scheduledCalls, id) && !Object.hasOwn(fixedBudgets, id));
+    !Object.hasOwn(scheduledCalls, id) && !unsampled.has(id));
   const retiredTimings = new Set(["pr-images", "pr-image-results"]);
   assert.deepEqual(Object.keys(timing.jobs).filter(id => !retiredTimings.has(id)).sort(), requiredTimings.sort());
   // The recorded sample covers the published image legs. The CI-only sidecar uses their shared default cap.
@@ -699,9 +807,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       assert(Array.isArray(samples), id + " requires job observations");
       assert.equal(samples.length, runs, id);
       validateObservedRunRange(validateJobSamples(samples, id, options), record, id);
-      const seconds = samples.map(sample => sample.seconds).sort((a, b) => a - b);
-      const nearestRank = Math.ceil(runs * 0.95);
-      assert.equal(p95, Number((seconds[nearestRank - 1] / 60).toFixed(4)), id);
+      assert.equal(p95, Number((nearestRankP95(samples.map(sample => sample.seconds)) / 60).toFixed(4)), id);
     }
     return p95;
   };
@@ -780,21 +886,23 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     assert.throws(() => matrixP95(record, matrixLegs[id], id), { code: "ERR_ASSERTION" });
   });
   const downloads = timing.artifact_downloads;
+  const downloadLimits = new Map();
   for (const [id, sample] of Object.entries(downloads.steps)) {
     const runs = sampleRunKeys(sample.samples_seconds, id);
     validateObservedRunRange(runs, sample, id);
     const durations = Object.values(sample.samples_seconds);
     assert(durations.every(rows => Array.isArray(rows) && rows.length > 0
       && rows.every(value => Number.isSafeInteger(value) && value >= 0)), id);
-    const seconds = durations.flat().sort((a, b) => a - b);
+    const seconds = durations.flat();
     assert(seconds.length >= 20, id);
     assert.equal(runs.length, sample.runs, id);
-    const p95 = seconds[Math.ceil(seconds.length * 0.95) - 1] / 60;
-    assert.equal(sample.p95_minutes, Number(p95.toFixed(4)), id);
-    assert.equal(sample.timeout_minutes, Math.max(1, Math.ceil(p95 * 1.25)), id);
+    const p95 = nearestRankP95(seconds);
+    assert.equal(sample.p95_minutes, Number((p95 / 60).toFixed(4)), id);
+    downloadLimits.set(id, Math.max(1, jobLimitMinutes(p95)));
   }
   const observedDownloads = new Set();
   const retryBudgets = new Map();
+  const jobWork = new Map();
   const isDownloadAction = step => /^actions\/download-artifact@/iu.test(step.uses);
   for (const file of await readdir(join(repository, workflowDir))) {
     if (!/\.ya?ml$/u.test(file)) continue;
@@ -808,7 +916,8 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       for (let index = 0; index < downloadsInJob.length;) {
         const [first, retry] = downloadsInJob.slice(index, index + 2);
         assert(Object.hasOwn(downloads.steps, first.id), label + " has an unbounded artifact download");
-        const { timeout_minutes: timeout, attempts = 2 } = downloads.steps[first.id];
+        const { attempts = 2 } = downloads.steps[first.id];
+        const timeout = downloadLimits.get(first.id);
         observedDownloads.add(first.id);
         assert.equal(first["timeout-minutes"], timeout, label);
         assert.equal(first.if, undefined, label);
@@ -830,16 +939,16 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
         downloadMinutes += attempts * timeout;
         index += attempts;
       }
-      const timingLabel = path === workflow ? file + "/" + id : label;
-      const work = downloads.job_work[timingLabel];
+      const work = downloads.job_work[label];
       assert.equal(Boolean(work), downloadMinutes > 0, label);
       if (work) {
         const retryBudget = Math.ceil(measuredP95(work, label) + downloadMinutes);
-        const jobTimeouts = timingLabel === "ci.yml/application-e2e"
+        const jobTimeouts = label === "ci.yml/application-e2e"
           ? job.strategy.matrix.suite.map(({ timeout_minutes }) => timeout_minutes)
           : [job["timeout-minutes"]];
         assert(jobTimeouts.every(minutes => minutes >= retryBudget), label + " job timeout must cover the download budget");
-        retryBudgets.set(timingLabel, retryBudget);
+        retryBudgets.set(label, retryBudget);
+        jobWork.set(label, recordedTiming(work, label));
       }
     }
   }
@@ -849,39 +958,41 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   assert(zammadUpgradeJobs.some(({ conclusion }) => conclusion === "success"));
   assert(zammadUpgradeJobs.some(({ conclusion }) => conclusion === "cancelled"));
   validateJobSamples(zammadUpgradeJobs, "images/zammad base upgrade");
-  const observedZammadSeconds = zammadUpgradeJobs.map(({ seconds }) => seconds);
-  const zammadTimeout = Math.ceil(Math.max(...observedZammadSeconds) * 1.25 / 60);
+  // The base-upgrade sample preserves the cold-build allowance.
+  const zammadUpgradeP95 = nearestRankP95(zammadUpgradeJobs.map(({ seconds }) => seconds));
   for (const [id, job] of Object.entries(measuredJobs)) {
-    if (Object.hasOwn(fixedBudgets, id)) {
-      assert.equal(job["timeout-minutes"], fixedBudgets[id], id);
+    if (unsampled.has(id)) {
+      addLimit("ci.yml/" + id, job["timeout-minutes"], {});
       continue;
     }
     if (Object.hasOwn(scheduledCalls, id)) {
-      const [file, calledJob, timeout] = scheduledCalls[id];
+      const [file, calledJob, sample] = scheduledCalls[id];
       assert.equal(job.uses, "./" + workflowDir + "/" + file, id);
       const called = parse(await read(workflowDir + "/" + file));
       assert(Object.hasOwn(called.on, "workflow_call"), id);
-      assert.equal(called.jobs[calledJob]["timeout-minutes"], timeout, id);
+      addLimit(file + "/" + calledJob, called.jobs[calledJob]["timeout-minutes"], sample ? recordedTiming(sample, id) : {});
       continue;
     }
     const record = timing.jobs[id];
     checkRunRange(record, id);
-    const p95 = measuredP95(record, id);
+    measuredP95(record, id);
     if (job.uses) {
       assert.equal(job.uses, "./" + record.workflow, id);
       const { jobs: called } = parse(await read(record.workflow));
+      const file = posix.basename(record.workflow);
       if (id === "privacy") {
-        const privacyLimit = Math.max(Math.ceil(p95 * 1.25), timeoutFromRunEvidence(record));
-        assert.equal(called["privacy-scan"]["timeout-minutes"], privacyLimit, id);
+        addLimit(file + "/privacy-scan", called["privacy-scan"]["timeout-minutes"], recordedTiming(record, id));
       } else if (id === "zammad-compatibility") {
-        const compatibilityJobs = [called.compatibility, called["database-upgrade"]];
-        matrixP95(record, compatibilityJobs.flatMap(job => job.strategy.matrix.part), id);
-        const compatibilityLimit = Math.max(Math.ceil(p95 * 1.25), ...Object.values(record.legs).map(timeoutFromRunEvidence));
-        for (const job of compatibilityJobs) assert.equal(job["timeout-minutes"], compatibilityLimit, id);
+        const partJobs = ["compatibility", "database-upgrade"];
+        matrixP95(record, partJobs.flatMap(name => called[name].strategy.matrix.part), id);
+        for (const name of partJobs) {
+          addLimit(file + "/" + name, called[name]["timeout-minutes"], combinedTiming(called[name].strategy.matrix.part
+            .map(part => recordedTiming(record.legs[part], id + "/" + part))));
+        }
         checkRunRange(record.source_checks, id + "/source-checks");
-        const sourceP95 = measuredP95(record.source_checks, id + "/source-checks");
-        const sourceLimit = Math.max(Math.ceil(sourceP95 * 1.25), timeoutFromRunEvidence(record.source_checks));
-        assert.equal(called["source-checks"]["timeout-minutes"], sourceLimit, id);
+        measuredP95(record.source_checks, id + "/source-checks");
+        addLimit(file + "/source-checks", called["source-checks"]["timeout-minutes"],
+          recordedTiming(record.source_checks, id + "/source-checks"));
       } else {
         assert.equal(id, "publish", "Bind each reusable CI job to its called timeout");
       }
@@ -894,75 +1005,75 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       job,
       id + " must bind to its job in " + path,
     );
+    const label = posix.basename(path) + "/" + (record.job ?? id);
     const legs = matrixLegs[id];
     assert.equal(Boolean(job.strategy?.matrix), Boolean(legs), id);
     if (legs) matrixP95(record, legs, id);
-    const separateZammad = id === "images";
-    const defaultP95 = separateZammad
-      ? Math.max(...legs.filter(leg => leg !== "zammad").map(leg => record.legs[leg].p95_minutes))
-      : p95;
-    const timeout = Math.ceil(defaultP95 * 1.25);
-    const retryBudget = retryBudgets.get("ci.yml/" + id) ?? 0;
-    // The review step can make two shell API calls and twelve bounded Python calls.
-    const reviewBudget = id === "ci-gate" ? 5 : 0;
-    const floor = Math.max(timeout, retryBudget, reviewBudget);
-    const evidenceLegs = record.legs ?? {};
-    const defaultLegs = Object.entries(evidenceLegs)
-      .filter(([leg]) => id === "checks" ? leg === "Collection" || leg === "Typecheck" : !separateZammad || leg !== "zammad");
-    const limit = Math.max(floor, timeoutFromRunEvidence(record), ...defaultLegs.map(([, sample]) => timeoutFromRunEvidence(sample)));
+    const legTiming = leg => recordedTiming(record.legs[leg], id + "/" + leg);
     if (id === "checks") {
+      const [unitLimit, lintLimit, defaultLimit] = matrixLimits(job["timeout-minutes"], "mode", ["unit", "lint"], label);
+      const unitLegs = ["Unit 1/2", "Unit 2/2"];
+      const recent = record.unit_recent;
+      assert.match(recent.measured_at, /^\d{4}-\d{2}-\d{2}$/u, id);
+      assert(Date.parse(recent.window_start) < Date.parse(recent.window_end), id);
+      assert.deepEqual(Object.keys(recent.legs).sort(), unitLegs, id + " recent Unit sample");
+      const recentJobs = new Map();
+      const unitTimings = unitLegs.flatMap(leg => {
+        measuredP95(recent.legs[leg], id + " recent " + leg, { jobsById: recentJobs });
+        return [legTiming(leg), recordedTiming(recent.legs[leg], id + " recent " + leg)];
+      });
+      addLimit(label + " Unit", unitLimit, combinedTiming(unitTimings));
       const { setup_seconds, estimated_shard_seconds } = record.unit_cold_install;
       assert([setup_seconds, estimated_shard_seconds].every(seconds => Number.isSafeInteger(seconds) && seconds > 0), id);
       const coldUnitSeconds = setup_seconds + estimated_shard_seconds;
-      const unitLimit = Math.max(floor, Math.ceil((coldUnitSeconds / 60) * 1.25),
-        timeoutFromRunEvidence(evidenceLegs["Unit 1/2"]), timeoutFromRunEvidence(evidenceLegs["Unit 2/2"]));
+      assert(unitLimit >= jobLimitMinutes(coldUnitSeconds), `The Unit limit must cover the ${coldUnitSeconds}s cold-install estimate`);
       const coldLint = record.lint_cold_install;
       measuredP95(coldLint, "checks/Lint cold install");
       assert(coldLint.samples.every(({ pnpm_setup_seconds }) => Number.isSafeInteger(pnpm_setup_seconds)
         && pnpm_setup_seconds >= 0), "Lint setup must be timed");
-      const lintTails = coldLint.samples.map(sample => sample.seconds - sample.pnpm_setup_seconds).sort((a, b) => a - b);
+      const lintTails = coldLint.samples.map(sample => sample.seconds - sample.pnpm_setup_seconds);
       assert(lintTails.every(seconds => Number.isSafeInteger(seconds) && seconds > 0), "Lint setup and tail must be timed");
-      const coldLintSeconds = lintTails[Math.ceil(lintTails.length * 0.95) - 1] + record.unit_cold_install.pnpm_setup_seconds;
-      const lintLimit = Math.max(floor, Math.ceil((coldLintSeconds / 60) * 1.25), timeoutFromRunEvidence(evidenceLegs.Lint));
-      assert.equal(job["timeout-minutes"], "${{ matrix.mode == 'unit' && " + unitLimit +
-        " || matrix.mode == 'lint' && " + lintLimit + " || " + limit + " }}",
-        `Unit and Lint caps must cover the ${coldUnitSeconds}s and ${coldLintSeconds}s cold-install estimates with margin`);
+      const coldLintSeconds = nearestRankP95(lintTails) + record.unit_cold_install.pnpm_setup_seconds;
+      assert(lintLimit >= jobLimitMinutes(coldLintSeconds), `The Lint limit must cover the ${coldLintSeconds}s cold-install estimate`);
+      addLimit(label + " Lint", lintLimit, combinedTiming([legTiming("Lint"), recordedTiming(coldLint, "checks/Lint cold install")]));
+      addLimit(label + " Collection and Typecheck", defaultLimit, combinedTiming(["Collection", "Typecheck"].map(legTiming)));
       continue;
     }
     if (id === "application-e2e") {
       const ownerLegs = legs.filter(leg => leg.split(", ")[1] === "tenant_owner");
       const otherLegs = legs.filter(leg => !ownerLegs.includes(leg));
-      const limitForLegs = names => Math.max(retryBudget, ...names.map(leg => Math.max(
-        Math.ceil(record.legs[leg].p95_minutes * 1.25),
-        timeoutFromRunEvidence(record.legs[leg]),
-      )));
-      const ownerLimit = limitForLegs(ownerLegs);
+      // The pooled job-work sample covers every leg.
+      const work = jobWork.get(label);
+      const [ownerLimit] = ownerTimeouts;
       assert.deepEqual(ownerTimeouts, [ownerLimit, ownerLimit, ownerLimit], id + " owner caps");
-      const nonOwnerLimit = limitForLegs(otherLegs);
+      addLimit(label + " owner shards", ownerLimit, combinedTiming([...ownerLegs.map(legTiming), work]));
+      const [nonOwnerLimit] = nonOwnerTimeouts;
       assert.deepEqual(nonOwnerTimeouts, [nonOwnerLimit, nonOwnerLimit, nonOwnerLimit, nonOwnerLimit], id + " non-owner caps");
+      addLimit(label + " other suites", nonOwnerLimit, combinedTiming([...otherLegs.map(legTiming), work]));
       assert.equal(job["timeout-minutes"], "${{ matrix.suite.timeout_minutes }}", id);
+      continue;
+    }
+    if (id === "images") {
+      const [zammadLimit, defaultLimit] = matrixLimits(job["timeout-minutes"], "image", ["zammad"], label);
+      addLimit(label + " zammad", zammadLimit, combinedTiming([legTiming("zammad"), { p95Seconds: zammadUpgradeP95 }]));
+      addLimit(label + " other images", defaultLimit, combinedTiming(legs.filter(leg => leg !== "zammad").map(legTiming)));
       continue;
     }
     if (id === "installer-portal") {
       const { before_vinext_seconds: before, vinext_to_finish_seconds: samples } = record.cold_archive_build;
       sampleRunKeys(samples, id + " cold archive");
-      const seconds = Object.values(samples).sort((a, b) => a - b);
+      const seconds = Object.values(samples);
       assert(seconds.length >= 5 && [before, ...seconds].every(value => Number.isSafeInteger(value) && value > 0), id);
-      const coldSeconds = before + seconds[Math.ceil(seconds.length * 0.95) - 1];
-      const coldLimit = Math.ceil(coldSeconds * 1.25 / 60);
-      assert.equal(job["timeout-minutes"], Math.max(limit, coldLimit),
-        "Installer portal cap must cover the " + coldSeconds + "s cold-archive estimate with margin");
-      continue;
+      const coldSeconds = before + nearestRankP95(seconds);
+      assert(job["timeout-minutes"] >= jobLimitMinutes(coldSeconds),
+        "Installer portal limit must cover the " + coldSeconds + "s cold-archive estimate");
     }
-    // The base-upgrade sample preserves the cold-build allowance.
-    const coldZammadLimit = separateZammad
-      ? Math.max(zammadTimeout, Math.ceil(record.legs.zammad.p95_minutes * 1.25), timeoutFromRunEvidence(evidenceLegs.zammad))
-      : 0;
-    const expectedLimit = separateZammad
-      ? "${{ matrix.image == 'zammad' && " +
-        coldZammadLimit + " || " + limit + " }}"
-      : limit;
-    assert.equal(job["timeout-minutes"], expectedLimit, id);
+    if (id === "ci-gate") {
+      // The review step can make two shell API calls and twelve bounded Python calls.
+      assert(job["timeout-minutes"] >= 5, "ci-gate must cover its review-step budget");
+    }
+    const measured = [recordedTiming(record, id), ...(legs ?? []).map(legTiming), jobWork.get(label)].filter(Boolean);
+    addLimit(label, job["timeout-minutes"], combinedTiming(measured));
   }
 
   const { publish } = timing.jobs;
@@ -972,26 +1083,40 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const defaultPublishP95 = Math.max(...Object.entries(publish.image_legs)
     .filter(([image]) => image !== "zammad")
     .map(([image, sample]) => measuredP95(sample, "publish/" + image)));
-  const image = "connector-worker";
-  const connectorTimeout = Math.max(Math.ceil(publish.image_legs[image].p95_minutes * 1.25),
-    timeoutFromRunEvidence(publish.image_legs[image]));
-  const matrixTimeout = Math.max(Math.ceil(defaultPublishP95 * 1.25), ...Object.entries(publish.image_legs)
-    .filter(([leg]) => leg !== image && leg !== "zammad").map(([, sample]) => timeoutFromRunEvidence(sample)));
   const zammadP95 = measuredP95(publish.image_legs.zammad, "publish/zammad");
-  const priorZammadP95 = measuredP95(publish.image_legs.zammad.recent_main_pushes,
-    "publish/zammad previous sample", { jobIdsRequired: false });
+  measuredP95(publish.image_legs.zammad.recent_main_pushes, "publish/zammad previous sample", { jobIdsRequired: false });
   assert.equal(publish.p95_minutes, Math.max(defaultPublishP95, zammadP95));
-  const zammadPublishTimeout = Math.max(Math.ceil(Math.max(zammadP95, priorZammadP95) * 1.25),
-    timeoutFromRunEvidence(publish.image_legs.zammad));
-  assert.equal(
-    release["timeout-minutes"],
-    "${{ matrix.image == '" + image + "' && " + connectorTimeout +
-      " || matrix.image == 'zammad' && " + zammadPublishTimeout + " || " + matrixTimeout + " }}",
-    "publish job limits must match their timing samples",
-  );
-  const timeoutDeviation = (await read("DELIVERY.md")).split("\n")
-    .find(line => line.includes("Measure job durations and cap timeouts from p95 |"));
-  assert.match(timeoutDeviation, /main image publication matrix/u);
+  const publishTiming = image => recordedTiming(publish.image_legs[image], "publish/" + image);
+  const image = "connector-worker";
+  const [connectorLimit, zammadPublishLimit, publishLimit] =
+    matrixLimits(release["timeout-minutes"], "image", [image, "zammad"], "branch-image.yml/publish");
+  addLimit("branch-image.yml/publish " + image, connectorLimit, publishTiming(image));
+  addLimit("branch-image.yml/publish zammad", zammadPublishLimit, combinedTiming([publishTiming("zammad"),
+    recordedTiming(publish.image_legs.zammad.recent_main_pushes, "publish/zammad previous sample")]));
+  addLimit("branch-image.yml/publish other images", publishLimit, combinedTiming(Object.keys(publish.image_legs)
+    .filter(leg => leg !== image && leg !== "zammad").map(publishTiming)));
+
+  const mainFast = timing.main_fast;
+  const { jobs: mainFastJobs } = parse(await read(mainFast.workflow));
+  assert.deepEqual(Object.keys(mainFast.jobs).sort(), Object.keys(mainFastJobs).sort());
+  for (const [id, record] of Object.entries(mainFast.jobs)) {
+    measuredP95(record, "main-fast/" + id);
+    addLimit(posix.basename(mainFast.workflow) + "/" + id, mainFastJobs[id]["timeout-minutes"],
+      recordedTiming(record, "main-fast/" + id));
+  }
+
+  // Every other job limit uses its recorded job-work sample, or needs a dated deviation.
+  const checkedJobs = new Set([...limits.keys()].map(label => label.split(" ")[0]));
+  for (const file of await readdir(join(repository, workflowDir))) {
+    if (!/\.ya?ml$/u.test(file)) continue;
+    for (const [id, job] of Object.entries(parse(await read(workflowDir + "/" + file)).jobs)) {
+      const label = file + "/" + id;
+      if (job["timeout-minutes"] === undefined || checkedJobs.has(label)) continue;
+      addLimit(label, job["timeout-minutes"], jobWork.get(label) ?? {});
+    }
+  }
+  const deviations = jobLimitDeviations(await read("DELIVERY.md"));
+  assert.deepEqual(jobLimitFindings(limits, deviations, new Date().toISOString().slice(0, 10)), []);
 });
 
 test("Storybook runs the static and visual browser coverage in the full suite", async () => {
@@ -1586,11 +1711,11 @@ test("nightly stage limits are the measured p95 x 1.25, rounded up to a whole mi
       assert.ok(row.exit === undefined || positiveSafeInteger(row.exit), name);
     }
     // Cut-off samples hit the old limit; only completed samples measure the stage.
-    const completed = rows.filter(row => row.exit === undefined).map(row => row.seconds).sort((a, b) => a - b);
+    const completed = rows.filter(row => row.exit === undefined).map(row => row.seconds);
     assert.ok(completed.length > 0, name);
-    assert.equal(p95, completed[Math.ceil(completed.length * 0.95) - 1], name);
+    assert.equal(p95, nearestRankP95(completed), name);
     const limits = [...script.matchAll(new RegExp(`^\\s*phase ${name} (\\d+)m `, "gmu"))].map(match => Number(match[1]));
-    assert.deepEqual(limits, [Math.ceil(p95 * 1.25 / 60)], name);
+    assert.deepEqual(limits, [jobLimitMinutes(p95)], name);
   }
 });
 
@@ -2201,7 +2326,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
     matrix: { suite: ["tenant", "platform"] },
   });
   const portalTiming = JSON.parse(await read(".github/ci-timings.json")).jobs["portal-integration"];
-  assert.equal(portal["timeout-minutes"], Math.max(5, timeoutFromRunEvidence(portalTiming)));
+  assert.equal(portal["timeout-minutes"], jobLimitMinutes(recordedTiming(portalTiming, "portal-integration").p95Seconds));
   assert.equal(portal["continue-on-error"], undefined);
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, {
