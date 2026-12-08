@@ -20,7 +20,9 @@ async function expectNativeDateValue(page: Page, field: Locator, locale: "en" | 
   await expect(field).toHaveAccessibleDescription(line);
   const shown = page.locator(`[id="${await field.getAttribute("aria-describedby")}"]`);
   await expect(shown).toHaveText(line);
-  await shown.scrollIntoViewIfNeeded();
+  // Centre the whole field (label, input, value line): scrolling to one part can leave the other under a fold.
+  await shown.evaluate((line) => line.parentElement!.scrollIntoView({ block: "center" }));
+  await expect(field).toBeInViewport({ ratio: 1 });
   await expect(shown).toBeInViewport({ ratio: 1 });
   return shown;
 }

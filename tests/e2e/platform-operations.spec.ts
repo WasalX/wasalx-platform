@@ -1006,7 +1006,11 @@ async function verifyStaleSuspension(
     `[id="${await observedAt.getAttribute("aria-describedby")}"]`,
   );
   await expect(shownLine).toHaveText(observedLine);
-  await shownLine.scrollIntoViewIfNeeded();
+  // Centre the whole field so the input and its value line are both in frame.
+  await shownLine.evaluate((line) =>
+    line.parentElement!.scrollIntoView({ block: "center" }),
+  );
+  await expect(observedAt).toBeInViewport({ ratio: 1 });
   await expect(shownLine).toBeInViewport({ ratio: 1 });
   await capture("platform-meta-routing", shownLine, observedAt);
 }
