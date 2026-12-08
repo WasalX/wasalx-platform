@@ -1,4 +1,4 @@
-import { axeOnReady } from "../helpers/browser-readiness.mjs";
+import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect,test,type Route } from "@playwright/test";
 import type { MetaCostUsageSnapshot } from "../../packages/core/src/meta-cost";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
@@ -72,7 +72,7 @@ test("cost usage preserves exact money, role boundaries, account changes and com
   // #1453: at 390 px each cost row is a stacked card, so the table never scrolls sideways and the amount sits inside the region.
   if(testInfo.project.name==="mobile-390"){
    expect(scroll.max).toBeLessThanOrEqual(1);
-   const[region,amount]=await Promise.all([tableScroll.boundingBox(),cost.getByText("USD 12345678901234567890.12",{exact:true}).first().boundingBox()]);
+   const region=await readyBoundingBox(tableScroll),amount=await readyBoundingBox(cost.getByText("USD 12345678901234567890.12",{exact:true}).first());
    expect(region&&amount&&amount.x>=region.x-1&&amount.x+amount.width<=region.x+region.width+1).toBe(true);
   }
   if(scroll.max>1){
