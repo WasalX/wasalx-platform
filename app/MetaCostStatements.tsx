@@ -38,7 +38,7 @@ export function MetaCostStatements({query,canExport}:{query:string;canExport:boo
  const currentPage=Math.min(page,Math.max(0,Math.ceil(rows.length/25)-1));
  const adjustments=Array.isArray(currentDetail?.adjustments)?currentDetail.adjustments as Array<{amount:string;treatment:string}>:[];
  return <section className={styles.management} aria-label={t("cost.statement.title")}><h3>{t("cost.statement.title")}</h3><p className={styles.help}>{t("cost.statement.description")}</p>
-  {failed?<p role="alert">{t("cost.failed")} <button type="button" onClick={()=>void load()}>{t("cost.retry")}</button></p>:null}
+  {failed?<p role="alert">{t("cost.failed")}</p>:null}
   {loading?<p role="status">{t("cost.loading")}</p>:null}
   {canExport?<button type="button" disabled={loading||downloading||loaded?.scope!==scope} onClick={()=>void download()}>{t(downloading?"cost.exporting":"cost.statement.export")}</button>:null}
   {!loading&&!failed&&loaded?.scope===scope&&!rows.length?<p>{t("cost.statement.empty")}</p>:null}
