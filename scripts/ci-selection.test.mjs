@@ -559,6 +559,51 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
       check(lanes);
     });
   }
+  // Every shared test helper is pinned to the exact lanes that reach it. Most
+  // reach them through dependencyGraph(): spec and fixture imports, spawned
+  // browser journeys, runner path tokens and the Zammad workflow's --import
+  // preload. operator-input-fixtures.mjs is also a direct integration seed.
+  // An empty list is a source-reading helper that only unit tests import: the
+  // checks job maps it and no lane runs it. A new helper must be added here.
+  const helperLanes = {
+    "tests/helpers/admin-bridge-fixture.mjs": [
+      "integration",
+      "application-e2e",
+      "storybook",
+    ],
+    "tests/helpers/axe.ts": ["application-e2e"],
+    "tests/helpers/browser-readiness.mjs": [
+      "integration",
+      "application-e2e",
+      "keycloak-identity",
+      "storybook",
+      "zammad",
+    ],
+    "tests/helpers/css-source.mjs": [],
+    "tests/helpers/meta-simulation-fixture.mjs": ["integration", "zammad"],
+    "tests/helpers/operator-input-fixtures.mjs": [
+      "integration",
+      "zammad",
+      "dev-install",
+    ],
+    "tests/helpers/public-browser-trace.py": ["application-e2e", "storybook"],
+    "tests/helpers/quality-workflow-fixture.mjs": [],
+    "tests/helpers/synthetic-browser-trace.mjs": ["storybook"],
+    "tests/helpers/tenant-portal-source.mjs": [],
+  };
+  await t.test("every tests/helpers file has pinned lanes", () => {
+    assert.deepEqual(
+      git(cwd, "ls-files", "--", "tests/helpers").split("\n").filter(Boolean),
+      Object.keys(helperLanes).sort(),
+    );
+  });
+  for (const [file, expected] of Object.entries(helperLanes)) {
+    await t.test(file, (subtest) => {
+      const lanes = selectedLanes(select(cwd, base, file));
+      subtest.diagnostic(`${file}: ${lanes.join(", ") || "no lanes"}`);
+      assert.deepEqual(lanes, expected);
+    });
+  }
   for (const sharedConfig of ["vite.config.ts", "next.config.ts"]) {
     await t.test(`${sharedConfig} selects full tier`, () => {
       const plan = select(cwd, base, sharedConfig);

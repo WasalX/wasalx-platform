@@ -119,6 +119,10 @@ fixed line with its start time before each verification step. The artifact
 keeps those lines. Only a stage stopped at its deadline names the last step it
 reached in its failure reason; any other failure without a reason line keeps
 the redacted stderr tail as its reason. These lines change no stage deadline.
+A phase whose limit is set from measured runs records those runs in the
+[CI timing sample](../.github/ci-timings.json) (`nightly_install_stages`). Its
+limit is at most the measured p95 x 1.25, rounded up to a whole minute, and a
+test recomputes it from the recorded samples.
 The rehearsal verifies that Docker can pull the pinned registry image before
 blocking egress, then requires a TCP rejection when Docker pulls the same
 digest again. The blocked-egress receipt records that rejection. The block
