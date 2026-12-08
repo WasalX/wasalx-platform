@@ -37,6 +37,7 @@ import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access
 import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } from "./slice-three-access.fixture";
 import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
+import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -2127,3 +2128,4 @@ registerSliceThreeUiRegressions("en", role, open, (page, path) =>
 registerSliceFourTabletJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
+registerSettingsControlJourneys("en", role, open);
