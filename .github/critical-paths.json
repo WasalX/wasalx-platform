@@ -282,7 +282,8 @@
       "tests/source-endpoint-literals.test.mjs",
       "tests/support/hosted-keycloak-cleanup.mjs",
       "tests/test_pr_format_check.py",
-      "tests/test_public_privacy.py"
+      "tests/test_public_privacy.py",
+      "tests/test_verdict_rerun.py"
     ]
   }
 }
