@@ -742,7 +742,7 @@ jobs:
           - roles: 'tenant_admin,supervisor'
             shard: 1
             shard_weights: ''
-            timeout_minutes: &application-default-timeout 11
+            timeout_minutes: &application-default-timeout 10
           - roles: 'tenant_admin,supervisor'
             shard: 2
             shard_weights: ''
