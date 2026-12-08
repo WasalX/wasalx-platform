@@ -1572,6 +1572,77 @@ phase registry-stage 12m bash -c '
   assert.doesNotMatch(result.stdout + result.stderr, /fixture-private-value|private captured input/u);
 });
 
+test("nightly stage deadline names the admission step and keeps a redacted stderr tail", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "nightly-deadline-diagnostic-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "held.env"), "WAHA_API_KEY=fixture-env-secret-value\n");
+  const script = await read("scripts/release/installer-nightly.sh");
+  const phase = script.match(/^phase\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  const failure = script.match(/^failure\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  assert.ok(phase && failure, "nightly stage reporting is missing");
+  const result = runWorkflowScript(`
+work=$FIXTURE_WORK
+diagnostics=$work
+full_env=$work/full.env
+held_env=$work/held.env
+${failure}
+${phase}
+phase held-admission 3m bash -c '
+  echo "private captured input"
+  echo "hosted admission step=image:portal started at=0ms" >&2
+  echo "hosted admission step=image:zammad started at=91000ms" >&2
+  echo "docker: pull refused password=$FIXTURE_VALUE" >&2
+  echo "compose: api key fixture-env-secret-value rejected" >&2
+  exit 124
+'
+`, { FIXTURE_WORK: directory.replaceAll("\\", "/"), FIXTURE_VALUE: "fixture-private-value" }, repository);
+  assert.equal(result.status, 124, result.error?.message ?? result.stderr);
+  assert.ok(result.stderr.includes("command=bash (held-admission) exit=124 reason=stage exceeded its 3m deadline "
+    + "(hosted admission step=image:zammad started at=91000ms)"), result.stderr);
+  assert.equal(await readFile(join(directory, "installer.log"), "utf8"),
+    "hosted admission step=image:portal started at=0ms\nhosted admission step=image:zammad started at=91000ms\n");
+  const tail = await readFile(join(directory, "held-admission-deadline.log"), "utf8");
+  assert.equal(tail, [
+    "hosted admission step=image:portal started at=0ms",
+    "hosted admission step=image:zammad started at=91000ms",
+    "docker: pull refused password=[redacted]",
+    "compose: api key [redacted] rejected",
+    "",
+  ].join("\n"));
+  assert.doesNotMatch(result.stdout + result.stderr + tail, /fixture-private-value|fixture-env-secret-value|private captured input/u);
+});
+
+test("nightly stage killed before its deadline keeps the redacted stderr tail as its reason", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "nightly-killed-diagnostic-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const script = await read("scripts/release/installer-nightly.sh");
+  const phase = script.match(/^phase\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  const failure = script.match(/^failure\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  assert.ok(phase && failure, "nightly stage reporting is missing");
+  const result = runWorkflowScript(`
+work=$FIXTURE_WORK
+diagnostics=$work
+full_env=$work/full.env
+held_env=$work/held.env
+${failure}
+${phase}
+phase held-admission 3m bash -c '
+  echo "private captured input"
+  echo "hosted admission step=image:portal started at=0ms" >&2
+  echo "hosted admission step=dependencies started at=91000ms" >&2
+  echo "node: worker killed by signal password=$FIXTURE_VALUE" >&2
+  exit 137
+'
+`, { FIXTURE_WORK: directory.replaceAll("\\", "/"), FIXTURE_VALUE: "fixture-private-value" }, repository);
+  assert.equal(result.status, 137, result.error?.message ?? result.stderr);
+  // Only a deadline cut-off reports the admission step; any other exit keeps the stderr tail.
+  assert.match(result.stderr,
+    /command=bash \(held-admission\) exit=137 reason=[^\n]*node: worker killed by signal password=\[redacted\]/u);
+  assert.doesNotMatch(result.stderr, /deadline/u);
+  await assert.rejects(readFile(join(directory, "held-admission-deadline.log"), "utf8"), { code: "ENOENT" });
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-private-value|private captured input/u);
+});
+
 test("nightly stage limits are the measured p95 x 1.25, rounded up to a whole minute", async () => {
   const { nightly_install_stages: record } = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(record.workflow, ".github/workflows/nightly-install.yml");

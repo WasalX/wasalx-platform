@@ -1,4 +1,4 @@
-import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { auditWorkspaceJourney, registerAuditPagingJourney } from "./audit-workspace.fixture";
@@ -27,6 +27,8 @@ import { registerConnectionRecoveryJourneys, registerConnectionTabletJourneys } 
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
+import { registerQuickJumpJourneys } from "./quick-jump.fixture";
+import { registerSliceFourRegressionJourneys } from "./slice-four-regressions.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { registerSliceFourTabletJourneys } from "./slice-four-tablet.fixture";
@@ -1139,12 +1141,10 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(workflowCanvas.getByLabel("Workflow minimap")).toBeVisible();
     const firstCanvasNode = workflowCanvas.getByRole("button", { name: /^Edit .+ node$/u }).first();
     const secondCanvasNode = workflowCanvas.getByRole("button", { name: /^Edit .+ node$/u }).nth(1);
-    await firstCanvasNode.focus();
-    await firstCanvasNode.press("Enter");
+    await pressWhenReady(firstCanvasNode, "Enter");
     await expect(firstCanvasNode).toHaveClass(/selected/u);
     await page.keyboard.down("ControlOrMeta");
-    await secondCanvasNode.focus();
-    await secondCanvasNode.press("Enter");
+    await pressWhenReady(secondCanvasNode, "Enter");
     await page.keyboard.up("ControlOrMeta");
     await expect(firstCanvasNode).toHaveClass(/selected/u);
     await expect(secondCanvasNode).toHaveClass(/selected/u);
@@ -2115,6 +2115,8 @@ registerConnectionAccessJourneys("en", role, (page, path) => expectNetworkFailur
 registerConnectionTabletJourneys("en", role, open);
 
 registerGroupInviteJourneys("en", role, open);
+registerQuickJumpJourneys("en", role, open);
+registerSliceFourRegressionJourneys("en", role, open);
 
 registerSliceOneInboxJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
 registerSliceThreeAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));

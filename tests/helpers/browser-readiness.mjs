@@ -8,8 +8,12 @@ import { expect } from "@playwright/test";
 /**
  * The one settle check for measurements and audits: fonts are loaded and
  * finite animations have finished. Looping animations never finish, so they
- * are cancelled back to their base style, as Playwright screenshots do with
- * `animations: "disabled"`.
+ * are cancelled back to their base style. Unlike a Playwright screenshot with
+ * `animations: "disabled"`, they are not restored afterwards: `axeOnReady`
+ * returns before its caller runs the audit, so a restore would bring back the
+ * mid-animation state the audit must not see, and `play()` on a cancelled CSS
+ * animation restarts it rather than resuming it. A cancelled CSS animation
+ * starts again when its element remounts or its `animation-name` changes.
  * @param {import("@playwright/test").Page} page
  */
 function pageSettled(page) {
