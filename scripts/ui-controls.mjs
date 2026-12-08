@@ -1061,9 +1061,22 @@ export function exercisedControl(call, bindings, value, originOf) {
 }
 
 // Whether the locator can reach a link, the controls that change the page route.
-// Only a definite answer keeps the route: a query the matcher cannot model, or a
-// control whose role is unknown, may be a link.
+// Only a definite answer keeps the route.
 export function mayMatchLink(controls, locator) {
+  // A page-wide query that definitely matches only non-link controls lands on
+  // one of them (Playwright's one-element check), the premise matchControl
+  // credits on. Unknown controls cannot outweigh that.
+  if (!locator.unchecked) {
+    const definite = controls.filter(
+      (control) => selectorMatch(control, locator) === true,
+    );
+    if (
+      definite.length &&
+      definite.every((control) => control.possibleRoles?.has("link") === false)
+    )
+      return false;
+  }
+  // Without that proof, a control whose role is unknown may be a link.
   const links = controls.filter(
     (control) => control.possibleRoles?.has("link") ?? true,
   );
@@ -1074,13 +1087,9 @@ export function mayMatchLink(controls, locator) {
   // inside a link, so such a role query hits one of the controls above.
   if (locator.locator === "getByRole" && interactiveRoles.has(locator.selector))
     return false;
-  // Other queries (text, label, title, test id, CSS) can hit an element inside a
-  // link. Only a page-wide query that definitely matches one non-link control
-  // proves where the click lands.
-  const hits = locator.unchecked
-    ? []
-    : controls.filter((control) => selectorMatch(control, locator) === true);
-  return hits.length !== 1;
+  // Other queries (text, label, title, test id, CSS, other roles) can hit an
+  // element inside a link, and nothing proved where this one landed.
+  return true;
 }
 
 // Exactly one definite match counts. A control whose JSX cannot settle the

@@ -365,3 +365,27 @@ test("a click the matcher cannot place clears the route", async (t) => {
     });
   }
 });
+
+test("a definite non-link match keeps the route beside a control whose role is unknown", () => {
+  const result = credited(
+    `
+    test("dialog", async ({ page }) => {
+      await page.goto("/");
+      await page.getByRole("tab", { name: "General", exact: true }).click();
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+    });
+  `,
+    {
+      "app/page.tsx": `
+        export default function Page() {
+          return <>
+            <dialog {...props}><p>Details</p></dialog>
+            <button role="tab">{t("tabs.general")}</button>
+            <button>{t("save")}</button>
+          </>;
+        }
+      `,
+    },
+  );
+  assert.deepEqual(result.owner, ["General", "Save"]);
+});
