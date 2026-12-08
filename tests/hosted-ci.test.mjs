@@ -2923,23 +2923,34 @@ test("a thrown readiness probe fails without being retried", { timeout: 2_000 },
 
 test("a reviewer GO re-runs ci-gate from the default branch with job-scoped write access", async () => {
   const workflow = parse(await read(".github/workflows/verdict-rerun.yml"));
-  assert.deepEqual(workflow.on, { issue_comment: { types: ["created"] } });
+  assert.deepEqual(workflow.on, {
+    issue_comment: { types: ["created"] },
+    workflow_run: { workflows: ["ci"], types: ["completed"], "branches-ignore": ["main"] },
+  });
   assert.deepEqual(workflow.permissions, { contents: "read" });
-  assert.deepEqual(Object.keys(workflow.jobs), ["rerun-ci-gate"]);
+  assert.deepEqual(Object.keys(workflow.jobs), ["rerun-ci-gate", "rerun-ci-gate-after-browser-run"]);
   const job = workflow.jobs["rerun-ci-gate"];
   assert.equal(job.if, "github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')");
-  assert.deepEqual(job.permissions, { actions: "write", contents: "read", "pull-requests": "read" });
-  const [checkout, rerun, ...rest] = job.steps;
-  assert.deepEqual(rest, []);
-  assert.match(checkout.uses, /^actions\/checkout@[0-9a-f]{40}$/u);
-  // No ref: a comment event checks out the default branch, never PR code.
-  assert.deepEqual(checkout.with, {
-    "persist-credentials": false,
-    "sparse-checkout": ".github/critical-paths.json\n.github/verdict-rerun.py\n",
-    "sparse-checkout-cone-mode": false,
-  });
-  assert.deepEqual(rerun.env, { GH_TOKEN: "${{ github.token }}" });
-  assert.equal(rerun.run, "python3 -I -B .github/verdict-rerun.py");
+  // A browser dispatch on a same-repo branch re-runs that head's ci-gate the same way.
+  const browserJob = workflow.jobs["rerun-ci-gate-after-browser-run"];
+  assert.equal(browserJob.if, "github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' &&" +
+    " github.event.workflow_run.head_repository.full_name == github.repository");
+  for (const rerunJob of [job, browserJob]) {
+    assert.equal(rerunJob["runs-on"], "ubuntu-slim");
+    assert.equal(rerunJob["timeout-minutes"], 2);
+    assert.deepEqual(rerunJob.permissions, { actions: "write", contents: "read", "pull-requests": "read" });
+    const [checkout, rerun, ...rest] = rerunJob.steps;
+    assert.deepEqual(rest, []);
+    assert.match(checkout.uses, /^actions\/checkout@[0-9a-f]{40}$/u);
+    // No ref: comment and workflow_run events check out the default branch, never PR code.
+    assert.deepEqual(checkout.with, {
+      "persist-credentials": false,
+      "sparse-checkout": ".github/critical-paths.json\n.github/verdict-rerun.py\n",
+      "sparse-checkout-cone-mode": false,
+    });
+    assert.deepEqual(rerun.env, { GH_TOKEN: "${{ github.token }}" });
+    assert.equal(rerun.run, "python3 -I -B .github/verdict-rerun.py");
+  }
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   assert(jobs["workflow-lint"].steps.some(step =>
     !step.if && runsFile(step.run ?? "", "tests/test_verdict_rerun.py")), "Verdict re-run tests must run in workflow-lint");
@@ -2949,7 +2960,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
   const step = gate.steps.find(row => row.name === "Require the critical-path review verdict");
-  assert.deepEqual(gate.permissions, { contents: "read", "pull-requests": "read" });
+  assert.deepEqual(gate.permissions, { actions: "read", contents: "read", "pull-requests": "read" });
   assert.equal(step.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
   assert.equal(step.env.GH_TOKEN, "${{ github.token }}");
   assert.equal(step.env.REVIEW_BASE, "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}");
@@ -3623,6 +3634,160 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     assert.match(output, /^Python 3\./mu);
     assert.match(output, /requires manual workflow review/u);
     await run({ override: { ...override, [candidateDirectory]: installed.slice(0, 1) }, expected: 1 });
+  });
+});
+
+test("ci-gate requires a passing browser dispatch on the exact PR head", async t => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const gate = jobs["ci-gate"];
+  const step = gate.steps.find(row => row.name === "Require browser evidence on the PR head");
+  assert(step, "ci-gate must check head browser evidence on PRs");
+  assert.equal(gate.steps.at(-1), step);
+  assert.equal(gate.steps[0].id, "required-checks");
+  assert.equal(step.if,
+    "${{ !cancelled() && github.event_name == 'pull_request' && steps.required-checks.outcome == 'success' }}");
+  assert.equal(step["continue-on-error"], undefined);
+  assert.equal(step["timeout-minutes"], 2);
+  assert.equal(gate.permissions.actions, "read");
+  assert.equal(jobs.changes.outputs.browser, "${{ steps.selection.outputs.browser }}");
+  assert.deepEqual(step.env, {
+    GH_TOKEN: "${{ github.token }}",
+    BROWSER: "${{ needs.changes.outputs.browser }}",
+    HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+    HEAD_REF: "${{ github.event.pull_request.head.ref }}",
+    HEAD_REPO: "${{ github.event.pull_request.head.repo.full_name }}",
+  });
+  assert.equal(step.run.match(/timeout --kill-after=1s 20s gh api/gu)?.length, 1);
+
+  const directory = await mkdtemp(join(tmpdir(), "wasalx-browser-evidence-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = join(directory, "responses.json");
+  await writeFile(join(directory, "gh"), [
+    "#!/usr/bin/env bash",
+    "set -euo pipefail",
+    'test "$1" = api',
+    'printf "%s\\n" "${!#}" >> "$EVIDENCE_FIXTURE.calls"',
+    'jq -ec --arg key "${!#}" \'.[$key]\' "$EVIDENCE_FIXTURE"',
+  ].join("\n"), { mode: 0o755 });
+
+  const [head, older] = ["a", "b"].map(char => char.repeat(40));
+  const repo = "example/fixture";
+  const branch = "design/phone-tables";
+  const runsEndpoint = "repos/" + repo + "/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=" + head + "&per_page=100";
+  const jobsEndpoint = id => "repos/" + repo + "/actions/runs/" + id + "/jobs?filter=latest&per_page=100";
+  const dispatch = (id, sha = head) => ({ id, event: "workflow_dispatch", head_sha: sha });
+  // Job names as a branch dispatch of ci.yml reports them (runs 48060480980 and 48066084196).
+  const browserJobs = [
+    ...["en", "ar"].flatMap(locale => [
+      ...[1, 2, 3].flatMap(shard => [
+        `Application E2E (${locale}, tenant_owner, shard ${shard}/3)`,
+        `Application E2E (${locale}, tenant_admin,supervisor, shard ${shard}/3)`,
+      ]),
+      `Application E2E (${locale}, agent,auditor)`,
+      `Platform Operator E2E (${locale})`,
+    ]),
+    "storybook",
+    "keycloak-identity",
+  ];
+  const tier3Jobs = (conclusions = {}) => [{
+    jobs: [...browserJobs, "Unit 1/2", "ci-gate"].map((name, index) => ({
+      id: index + 1, name, conclusion: Object.hasOwn(conclusions, name) ? conclusions[name] : "success",
+    })),
+  }];
+  const everySuite = "application-e2e keycloak-identity storybook";
+  const run = async ({ browser = "application-e2e", runs = [], runJobs = {}, headRepo = repo, expected = 0 }) => {
+    await writeFile(fixture, JSON.stringify({
+      ...runs && { [runsEndpoint]: { total_count: runs.length, workflow_runs: runs } },
+      ...Object.fromEntries(Object.entries(runJobs).map(([id, pages]) => [jobsEndpoint(id), pages])),
+    }));
+    await writeFile(fixture + ".calls", "");
+    const summary = join(directory, "summary.md");
+    await writeFile(summary, "");
+    const result = runWorkflowScript(step.run, {
+      PATH: directory + ":" + process.env.PATH, EVIDENCE_FIXTURE: fixture, GITHUB_STEP_SUMMARY: summary,
+      GITHUB_REPOSITORY: repo, BROWSER: browser, HEAD_SHA: head, HEAD_REF: branch, HEAD_REPO: headRepo,
+    }, directory);
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, result.stdout + result.stderr);
+    return { ...result, calls: (await readFile(fixture + ".calls", "utf8")).split("\n").filter(Boolean) };
+  };
+  const missing = "::error::Browser evidence missing: head " + head + " selects Tier 3 browser suites ";
+  const command = "gh workflow run ci.yml --ref " + branch + " -f maintenance_only=false";
+
+  await t.test("the #1455 shape: an app/ layout change with no dispatch run fails closed", async () => {
+    const { stdout } = await run({ expected: 1 });
+    assert.equal(stdout.trim(), missing + "application-e2e, and no workflow_dispatch ci.yml run on this exact head" +
+      " passed every selected browser job. Run: " + command);
+  });
+  await t.test("a green dispatch on the exact head passes", async () => {
+    const { stdout, calls } = await run({ runs: [dispatch(7)], runJobs: { 7: tier3Jobs({ "Unit 1/2": "failure" }) } });
+    assert.match(stdout, /^Browser evidence: ci\.yml run 7 passed application-e2e on head a{40}\.$/mu);
+    assert.deepEqual(calls, [runsEndpoint, jobsEndpoint(7)]);
+  });
+  await t.test("a green dispatch on an older head is no evidence", async () => {
+    const { stdout, calls } = await run({ runs: [dispatch(7, older)], runJobs: { 7: tier3Jobs() }, expected: 1 });
+    assert(stdout.startsWith(missing), stdout);
+    assert.deepEqual(calls, [runsEndpoint]);
+  });
+  for (const conclusion of ["failure", "cancelled", "skipped", null]) {
+    await t.test("a selected browser job that concluded " + conclusion + " is no evidence", async () => {
+      const runJobs = { 7: tier3Jobs({ "Application E2E (ar, tenant_owner, shard 1/3)": conclusion }) };
+      const { stdout } = await run({ runs: [dispatch(7)], runJobs, expected: 1 });
+      assert(stdout.startsWith(missing + "application-e2e,"), stdout);
+    });
+  }
+  await t.test("a failed Platform Operator leg fails the application suite", async () => {
+    const runJobs = { 7: tier3Jobs({ "Platform Operator E2E (en)": "failure" }) };
+    await run({ runs: [dispatch(7)], runJobs, expected: 1 });
+  });
+  await t.test("a dispatch without the selected browser jobs is no evidence", async () => {
+    const runJobs = { 7: [{ jobs: [{ id: 1, name: "ci-gate", conclusion: "success" }] }] };
+    await run({ runs: [dispatch(7)], runJobs, expected: 1 });
+  });
+  await t.test("a later green dispatch on the same head passes after a red one", async () => {
+    const red = tier3Jobs({ "Application E2E (en, agent,auditor)": "failure" });
+    const { calls } = await run({ runs: [dispatch(8), dispatch(7)], runJobs: { 8: red, 7: tier3Jobs() } });
+    assert.deepEqual(calls, [runsEndpoint, jobsEndpoint(8), jobsEndpoint(7)]);
+  });
+  await t.test("jobs on a second page count", async () => {
+    const paged = conclusions => {
+      const [{ jobs: all }] = tier3Jobs(conclusions);
+      assert(all.findIndex(job => job.name === "storybook") >= 10);
+      return { 7: [{ jobs: all.slice(0, 10) }, { jobs: all.slice(10) }] };
+    };
+    await run({ browser: "storybook", runs: [dispatch(7)], runJobs: paged() });
+    await run({ browser: "storybook", runs: [dispatch(7)], runJobs: paged({ storybook: "failure" }), expected: 1 });
+  });
+  await t.test("no browser suite selected passes with a note and no API call", async () => {
+    const { stdout, calls } = await run({ browser: "none" });
+    assert.equal(stdout.trim(), "No Tier 3 browser suite selected, so no head browser run is needed.");
+    assert.deepEqual(calls, []);
+  });
+  await t.test("full selection requires every browser suite", async () => {
+    for (const name of ["storybook", "keycloak-identity", "Platform Operator E2E (ar)"]) {
+      const { stdout } = await run({ browser: everySuite, runs: [dispatch(7)], runJobs: { 7: tier3Jobs({ [name]: "failure" }) }, expected: 1 });
+      assert(stdout.startsWith(missing + everySuite + ","), stdout);
+    }
+    await run({ browser: everySuite, runs: [dispatch(7)], runJobs: { 7: tier3Jobs() } });
+  });
+  await t.test("a missing or unknown selection fails closed without an API call", async () => {
+    for (const browser of ["", "visual"]) {
+      const { calls } = await run({ browser, expected: 5 });
+      assert.deepEqual(calls, []);
+    }
+  });
+  await t.test("an unreadable run or job list fails closed", async () => {
+    const unreadableRuns = await run({ runs: null, expected: 1 });
+    assert.deepEqual(unreadableRuns.calls, [runsEndpoint]);
+    const unreadableJobs = await run({ runs: [dispatch(7)], expected: 1 });
+    assert.deepEqual(unreadableJobs.calls, [runsEndpoint, jobsEndpoint(7)]);
+    for (const { stdout } of [unreadableRuns, unreadableJobs]) assert(!stdout.includes("Browser evidence:"), stdout);
+  });
+  await t.test("a fork PR names the maintainer dispatch and bypasses nothing", async () => {
+    const { stdout } = await run({ headRepo: "someone/fixture", expected: 1 });
+    assert(stdout.includes("Run: gh workflow run ci.yml --ref <branch> -f maintenance_only=false" +
+      " (fork PR: a maintainer first pushes " + head + " to <branch> in " + repo + ")"), stdout);
+    assert(!stdout.includes(branch), stdout);
   });
 });
 

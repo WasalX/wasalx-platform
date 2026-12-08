@@ -214,5 +214,133 @@ class VerdictRerunTest(unittest.TestCase):
                         verdict.reviewer_ids(path)
 
 
+COMMIT_PULLS = f"{REPO}/commits/{HEAD}/pulls?per_page=100"
+
+
+def dispatch_event(**run_fields):
+    run = {
+        "id": 4242,
+        "path": ".github/workflows/ci.yml",
+        "event": "workflow_dispatch",
+        "head_branch": "design/phone-tables",
+        "head_sha": HEAD,
+        "head_repository": {"full_name": REPOSITORY},
+        **run_fields,
+    }
+    return {"action": "completed", "workflow_run": run}
+
+
+def pull(number=NUMBER, state="open", sha=HEAD, head_repo=REPOSITORY):
+    repo = head_repo and {"full_name": head_repo}
+    return {"number": number, "state": state, "head": {"sha": sha, "repo": repo}}
+
+
+class BrowserRunRerunTest(unittest.TestCase):
+    def rerun(self, event=None, pulls=None, jobs=None):
+        if jobs is None:
+            jobs = [job("checks (lint)", "success"), job("ci-gate", "failure", GATE)]
+        responses = {
+            COMMIT_PULLS: [pull()] if pulls is None else pulls,
+            RUNS: {"workflow_runs": [run()]},
+            JOBS: [{"jobs": jobs}],
+        }
+        calls = []
+
+        def github(*args, parse=True):
+            calls.append(args)
+            if args[:2] == ("--method", "POST"):
+                self.assertFalse(parse)
+                return None
+            return responses[args[-1]]
+
+        with patch.object(verdict, "github", github):
+            try:
+                result = verdict.browser_rerun(event or dispatch_event(), REPOSITORY)
+            except verdict.Skip as reason:
+                result = reason
+        return result, calls
+
+    def assert_skipped(self, reason, **options):
+        result, calls = self.rerun(**options)
+        self.assertIsInstance(result, verdict.Skip)
+        self.assertRegex(str(result), reason)
+        self.assertNotIn(("--method", "POST", RERUN), calls)
+        return calls
+
+    def test_branch_dispatch_reruns_the_failed_gate_of_the_pr_on_that_head(self):
+        pulls = [pull(1, state="closed"), pull(2, sha=OLD), pull()]
+        result, calls = self.rerun(pulls=pulls)
+        self.assertEqual(
+            calls,
+            [
+                (COMMIT_PULLS,),
+                (RUNS,),
+                ("--paginate", "--slurp", JOBS),
+                ("--method", "POST", RERUN),
+            ],
+        )
+        self.assertIn(f"job {GATE} of run {RUN} for PR #{NUMBER} at {HEAD}", result)
+
+    def test_other_runs_make_no_api_call(self):
+        cases = [
+            ("not a completed ci.yml dispatch", {"event": "pull_request"}),
+            ("not a completed ci.yml dispatch", {"path": ".github/workflows/privacy.yml"}),
+            ("comes from a fork", {"head_repository": {"full_name": "someone/fixture"}}),
+            ("comes from a fork", {"head_repository": None}),
+            ("ran on main", {"head_branch": "main"}),
+        ]
+        for reason, fields in cases:
+            with self.subTest(fields=fields):
+                calls = self.assert_skipped(reason, event=dispatch_event(**fields))
+                self.assertEqual(calls, [])
+        event = {**dispatch_event(), "action": "requested"}
+        self.assertEqual(self.assert_skipped("not a completed", event=event), [])
+
+    def test_only_one_open_same_repo_pr_on_the_exact_head_reruns(self):
+        cases = [
+            [],
+            [pull(sha=OLD)],
+            [pull(state="closed")],
+            [pull(head_repo="someone/fixture")],
+            [pull(head_repo=None)],
+            [pull(1), pull(2)],
+        ]
+        for pulls in cases:
+            with self.subTest(pulls=pulls):
+                calls = self.assert_skipped("open same-repo PRs have head", pulls=pulls)
+                self.assertEqual(calls, [(COMMIT_PULLS,)])
+
+    def test_gate_state_decides_whether_it_reruns(self):
+        self.assert_skipped("ci-gate concluded success", jobs=[job("ci-gate", "success")])
+        self.assert_skipped(
+            "other failed jobs: checks",
+            jobs=[job("checks", "failure"), job("ci-gate", "failure", GATE)],
+        )
+
+    def test_main_routes_workflow_run_events_and_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "event.json"
+            env = {
+                "GITHUB_EVENT_PATH": str(path),
+                "GITHUB_REPOSITORY": REPOSITORY,
+                "GITHUB_EVENT_NAME": "workflow_run",
+            }
+            path.write_text(json.dumps(dispatch_event(head_branch="main")), encoding="utf-8")
+            output = io.StringIO()
+            with patch.dict(os.environ, env), redirect_stdout(output):
+                verdict.main()
+            self.assertIn("No ci-gate re-run: run 4242 ran on main", output.getvalue())
+
+            path.write_text(json.dumps(dispatch_event()), encoding="utf-8")
+            failure = subprocess.CalledProcessError(1, "gh")
+            with (
+                patch.dict(os.environ, env),
+                patch.object(verdict, "github", side_effect=failure),
+                self.assertRaises(SystemExit) as exit_,
+            ):
+                verdict.main()
+            self.assertIn("Verdict re-run failed", str(exit_.exception.code))
+
+
 if __name__ == "__main__":
     unittest.main()
