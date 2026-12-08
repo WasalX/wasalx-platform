@@ -19,7 +19,7 @@ import {
   controlLocator,
   exercisedControl,
   matchControl,
-  mayMatchLink,
+  mayMatchNavigation,
 } from "./ui-controls.mjs";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -1205,7 +1205,7 @@ function collectEvidence(
       originOf(receiver, scope) ??
       controlLocator(receiver, scope, value, originOf)?.origin;
     if (locatorPage && navigationMethods.has(method)) {
-      // Only links change the page route; other controls act in place.
+      // Links and event handlers can navigate, even on a definite match.
       if (!(
         control?.staysOnRoute ||
         (browserMethods.has(method) && readOnly(node))
@@ -1730,7 +1730,7 @@ export function uiCoverage({
                         controls[viewport].add(screen + " " + match.source);
                     }
                   return {
-                    staysOnRoute: !mayMatchLink(
+                    staysOnRoute: !mayMatchNavigation(
                       inventory.stories.get(story) ?? [],
                       locator,
                     ),
@@ -1748,7 +1748,7 @@ export function uiCoverage({
                   );
                   if (match) controls[viewport].add(route + " " + match.source);
                   return {
-                    staysOnRoute: !mayMatchLink(
+                    staysOnRoute: !mayMatchNavigation(
                       inventory.routes.get(route) ?? [],
                       locator,
                     ),
@@ -1820,7 +1820,7 @@ function controlReport(screens, rows, inventory) {
     "",
     "Controls are source declarations reachable from an app page or its layouts. Repeated records from one JSX declaration count once per route. The denominator includes conditional controls across roles, viewports and page states.",
     "",
-    "A Playwright action counts when exactly one control definitely matches on a known route or Storybook story. Controls whose name, role or attributes come from data or spread props neither earn nor block a page-wide query; for scoped and positional queries, any control that may match blocks credit. An action keeps the route when a page-wide query definitely matches only non-link controls, or when an interactive-role query cannot match a link. Any other action that may reach a link, and any call that may navigate, clears the route until a known URL is established. Story actions can credit the same app control in the visual fixture profile.",
+    "A Playwright action counts when exactly one control definitely matches on a known route or Storybook story. Controls whose name, role or attributes come from data or spread props neither earn nor block a page-wide query. For scoped and positional queries, any control that may match blocks credit. Links and controls with handlers or form submissions that can navigate clear the route until a known URL is established. A page-wide query keeps the route when every definite match acts on the current route. Without that proof, an interactive-role query keeps the route only when no navigation candidate can match it. Other query types can also reach descendants of a navigation candidate. Story actions can credit the same app control in the visual fixture profile.",
     "",
     "| Role | Viewport | Covered/total | " +
       screens.map((route) => `\`${route}\``).join(" | ") +

@@ -396,7 +396,10 @@ test("control handlers can change the route after a definite match", async (t) =
       "location.assign",
       '<button onClick={() => window.location.assign("/platform")}>Leave</button>',
     ],
-    ["form submit and imported handler", '<form onSubmit={leave}><button>Leave</button></form>'],
+    [
+      "form submit and imported handler",
+      "<form onSubmit={leave}><button>Leave</button></form>",
+    ],
     [
       "location.replace",
       '<button onClick={() => location.replace("/platform")}>Leave</button>',
@@ -405,8 +408,14 @@ test("control handlers can change the route after a definite match", async (t) =
       "window.location assignment",
       '<button onClick={() => { window.location = "/platform"; }}>Leave</button>',
     ],
-    ["router push", '<button onClick={() => router.push("/platform")}>Leave</button>'],
-    ["router replace", '<button onClick={() => router.replace("/platform")}>Leave</button>'],
+    [
+      "router push",
+      '<button onClick={() => router.push("/platform")}>Leave</button>',
+    ],
+    [
+      "router replace",
+      '<button onClick={() => router.replace("/platform")}>Leave</button>',
+    ],
     [
       "history pushState to another pathname",
       '<button onClick={() => history.pushState(null, "", "/platform")}>Leave</button>',
@@ -416,6 +425,12 @@ test("control handlers can change the route after a definite match", async (t) =
       '<button onClick={() => history.replaceState(null, "", "?view=next")}>Leave</button>',
       true,
     ],
+    [
+      "a history update built from the current URL",
+      '<button onClick={() => history.replaceState(null, "", queryUrl(window.location.href))}>Leave</button>',
+      true,
+    ],
+    ["a forwarded handler", "<Forwarded onLeave={leave} />"],
     [
       "non-submit button in a navigating form",
       '<form onSubmit={leave}><button type="button">Leave</button></form>',
@@ -435,6 +450,12 @@ test("control handlers can change the route after a definite match", async (t) =
           "app/page.tsx": `
             import { leave } from "../lib/navigation";
             import { useRouter as useNavigation } from "next/navigation";
+            const Forwarded = lazy(async () => ({ default: (await import("./Forwarded")).Forwarded }));
+            function queryUrl(href) {
+              const url = new URL(href);
+              url.searchParams.set("view", "next");
+              return url;
+            }
             export default function Page() {
               const router = useNavigation();
               return <>
@@ -447,11 +468,16 @@ test("control handlers can change the route after a definite match", async (t) =
           `,
           "app/platform/page.tsx":
             "export default function Platform() { return <button>Save</button>; }",
+          "app/Forwarded.tsx":
+            "export function Forwarded({ onLeave }) { return <button onClick={onLeave}>Leave</button>; }",
           "lib/navigation.ts":
             'export function leave(event) { event.preventDefault(); location.href = "/platform"; }',
         },
       );
-      assert.deepEqual(result.owner, staysOnRoute ? ["Leave", "Save"] : ["Leave"]);
+      assert.deepEqual(
+        result.owner,
+        staysOnRoute ? ["Leave", "Save"] : ["Leave"],
+      );
     });
   }
 });

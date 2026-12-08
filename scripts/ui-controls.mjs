@@ -183,7 +183,7 @@ function forwardedAttributes(declaration) {
 function moduleProgram(files, read) {
   const sources = new Set(
     files
-      .filter((file) => /^app\/.*\.[cm]?[jt]sx?$/u.test(file))
+      .filter((file) => /^(?:app|lib)\/.*\.[cm]?[jt]sx?$/u.test(file))
       .map((file) => "/" + file),
   );
   const directories = new Set(["/"]);
@@ -223,7 +223,11 @@ function moduleProgram(files, read) {
     realpath: (file) => file,
     readFile,
   };
-  const program = ts.createProgram([...sources], options, host);
+  const program = ts.createProgram(
+    [...sources].filter((file) => file.startsWith("/app/")),
+    options,
+    host,
+  );
   const cache = ts.createModuleResolutionCache(
     "/",
     host.getCanonicalFileName,
@@ -573,6 +577,275 @@ function enclosingFunction(node) {
   return node;
 }
 
+function navigationDetector(checker, declarations, componentCallers) {
+  const symbol = (node) => node && checker.getSymbolAtLocation(node);
+  const target = (node) => declarations(symbol(node));
+  const global = (node, name) =>
+    node && ts.isIdentifier(node) && node.text === name && !symbol(node);
+  const globalObject = (node) =>
+    ["window", "document", "globalThis", "self", "top", "parent"].some((name) =>
+      global(node, name),
+    );
+  const member = (node) => {
+    node = unwrap(node);
+    if (node && ts.isPropertyAccessExpression(node))
+      return { receiver: unwrap(node.expression), names: [node.name.text] };
+    if (node && ts.isElementAccessExpression(node))
+      return {
+        receiver: unwrap(node.expression),
+        names: literalAlternatives(node.argumentExpression),
+      };
+    return { names: [] };
+  };
+  const onBrowser = (node, key) => {
+    const { receiver, names } = member(node);
+    return global(node, key) || (globalObject(receiver) && names.includes(key));
+  };
+  const nextNavigationImport = (node, names) =>
+    symbol(node)?.declarations?.some(
+      (entry) =>
+        ts.isImportSpecifier(entry) &&
+        names.includes((entry.propertyName ?? entry.name).text) &&
+        ["next/navigation", "next/router"].includes(
+          entry.parent.parent.parent.moduleSpecifier?.text,
+        ),
+    );
+  const isRouter = (node) =>
+    target(node).some(({ initializer }) => {
+      const init = unwrap(initializer);
+      return (
+        init &&
+        ts.isCallExpression(init) &&
+        nextNavigationImport(init.expression, ["useRouter"])
+      );
+    });
+  const writes = (node) =>
+    node.parent &&
+    ts.isBinaryExpression(node.parent) &&
+    node.parent.left === node &&
+    node.parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+
+  // A history state update can keep the pathname. Follow the URL builders
+  // that edit search parameters on a copy of the current URL.
+  function keepsPath(node, current = new Set(), seen = new Set()) {
+    node = unwrap(node);
+    if (!node || seen.has(node)) return false;
+    const next = new Set([...seen, node]);
+    const keeps = (value) => keepsPath(value, current, next);
+    const value = literal(node);
+    if (typeof value === "string") return /^(?:[?#]|$)/u.test(value);
+    const { receiver, names } = member(node);
+    if (
+      names.length &&
+      names.every((name) => name === "pathname" || name === "href")
+    )
+      return onBrowser(receiver, "location") || keeps(receiver);
+    if (ts.isTemplateExpression(node)) {
+      if (/^[?#]/u.test(node.head.text)) return true;
+      const [first, ...rest] = node.templateSpans;
+      return (
+        node.head.text === "" &&
+        keeps(first.expression) &&
+        (/^[?#]/u.test(first.literal.text) ||
+          (first.literal.text === "" &&
+            rest.every((span) => {
+              const suffix = member(span.expression);
+              return (
+                suffix.names.length &&
+                suffix.names.every(
+                  (name) => name === "search" || name === "hash",
+                ) &&
+                (onBrowser(suffix.receiver, "location") ||
+                  keeps(suffix.receiver)) &&
+                span.literal.text === ""
+              );
+            })))
+      );
+    }
+    if (ts.isNewExpression(node) && global(node.expression, "URL"))
+      return node.arguments?.length === 1 && keeps(node.arguments[0]);
+    if (ts.isCallExpression(node)) {
+      return target(node.expression).some((declaration) => {
+        if (!ts.isFunctionDeclaration(declaration) || !declaration.body)
+          return false;
+        const parameters = new Set(current);
+        declaration.parameters.forEach(({ name }, index) => {
+          if (keeps(node.arguments[index])) parameters.add(symbol(name));
+        });
+        const returns = [];
+        function collectReturns(entry) {
+          if (ts.isReturnStatement(entry)) returns.push(entry.expression);
+          else if (!ts.isFunctionLike(entry))
+            ts.forEachChild(entry, collectReturns);
+        }
+        collectReturns(declaration.body);
+        return (
+          returns.length > 0 &&
+          returns.every((entry) => keepsPath(entry, parameters, next))
+        );
+      });
+    }
+    if (!ts.isIdentifier(node)) return false;
+    if (current.has(symbol(node))) return true;
+    return target(node).some((declaration) => {
+      if (ts.isBindingElement(declaration)) {
+        return (
+          (declaration.propertyName ?? declaration.name).getText() ===
+            "pathname" &&
+          onBrowser(unwrap(declaration.parent.parent.initializer), "location")
+        );
+      }
+      if (
+        !ts.isVariableDeclaration(declaration) ||
+        !(declaration.parent.flags & ts.NodeFlags.Const) ||
+        !keeps(declaration.initializer)
+      )
+        return false;
+      const binding = symbol(declaration.name);
+      function mayChangePath(entry) {
+        if (
+          ts.isIdentifier(entry) &&
+          entry !== declaration.name &&
+          symbol(entry) === binding
+        ) {
+          const parent = entry.parent;
+          if (ts.isReturnStatement(parent) || ts.isTemplateSpan(parent))
+            return false;
+          if (
+            ts.isPropertyAccessExpression(parent) &&
+            parent.expression === entry
+          )
+            return (
+              !["search", "hash", "searchParams"].includes(parent.name.text) &&
+              writes(parent)
+            );
+          if (ts.isCallExpression(parent)) {
+            const call = member(parent.expression);
+            return (
+              !onBrowser(call.receiver, "history") ||
+              !call.names.every(
+                (name) => name === "pushState" || name === "replaceState",
+              )
+            );
+          }
+          return true;
+        }
+        return ts.forEachChild(entry, mayChangePath);
+      }
+      return !mayChangePath(
+        enclosingFunction(declaration) ?? declaration.getSourceFile(),
+      );
+    });
+  }
+
+  function navigationCall(call) {
+    const { receiver, names } = member(call.expression);
+    if (onBrowser(receiver, "location"))
+      return names.some((name) =>
+        ["assign", "replace", "reload"].includes(name),
+      );
+    if (onBrowser(receiver, "history"))
+      return (
+        names.some((name) => ["back", "forward", "go"].includes(name)) ||
+        (names.some((name) => ["pushState", "replaceState"].includes(name)) &&
+          call.arguments.length > 2 &&
+          !keepsPath(call.arguments[2]))
+      );
+    if (onBrowser(receiver, "navigation"))
+      return names.some((name) =>
+        ["navigate", "traverseTo", "back", "forward", "reload"].includes(name),
+      );
+    return (
+      nextNavigationImport(call.expression, [
+        "redirect",
+        "permanentRedirect",
+      ]) ||
+      (names.some((name) =>
+        ["push", "replace", "back", "forward", "reload", "refresh"].includes(
+          name,
+        ),
+      ) &&
+        isRouter(receiver))
+    );
+  }
+
+  const cache = new WeakMap();
+  return function mayNavigate(handler) {
+    if (!handler) return false;
+    if (cache.has(handler)) return cache.get(handler);
+    const seen = new Set();
+    function follow(node) {
+      node = unwrap(node);
+      if (!node || seen.has(node)) return false;
+      if (ts.isPropertyAccessExpression(node)) {
+        seen.add(node);
+        const fromProp = target(node.expression).some(
+          (declaration) =>
+            ts.isParameter(declaration) &&
+            followProp(declaration, node.name.text),
+        );
+        return fromProp || target(node).some(scan);
+      }
+      if (ts.isIdentifier(node)) {
+        seen.add(node);
+        return target(node).some(scan);
+      }
+      return scan(node);
+    }
+    function followProp(parameter, name) {
+      return [...(componentCallers.get(parameter.parent) ?? [])].some(
+        (caller) => follow(attributeExpression(caller, name)),
+      );
+    }
+    function scan(node) {
+      if (!node || seen.has(node) || ts.isTypeNode(node) || jsx(node))
+        return false;
+      seen.add(node);
+      if (ts.isVariableDeclaration(node)) return follow(node.initializer);
+      if (ts.isBindingElement(node) && ts.isParameter(node.parent.parent))
+        return followProp(
+          node.parent.parent,
+          (node.propertyName ?? node.name).getText(),
+        );
+      if (ts.isConditionalExpression(node))
+        return (
+          follow(node.whenTrue) ||
+          follow(node.whenFalse) ||
+          scan(node.condition)
+        );
+      if (
+        ts.isCallExpression(node) &&
+        (navigationCall(node) || follow(node.expression))
+      )
+        return true;
+      if (writes(node)) {
+        const { receiver, names } = member(node);
+        if (
+          onBrowser(node, "location") ||
+          (onBrowser(receiver, "location") &&
+            names.some((name) =>
+              [
+                "href",
+                "pathname",
+                "protocol",
+                "host",
+                "hostname",
+                "port",
+                "search",
+              ].includes(name),
+            ))
+        )
+          return true;
+      }
+      return Boolean(ts.forEachChild(node, scan));
+    }
+    const result = follow(handler);
+    cache.set(handler, result);
+    return result;
+  };
+}
+
 // A dynamic id keeps its template's literal head and tail; anything else is unbounded.
 function idShape(expression) {
   return expression && ts.isTemplateExpression(expression)
@@ -656,14 +929,50 @@ export function controlInventory({ files, read, pageRoute, messages }) {
       symbol = checker.getAliasedSymbol(symbol);
     return symbol?.declarations ?? [];
   }
+  function importedDeclarations(call) {
+    const source = importedSource(call);
+    const symbol = source && checker.getSymbolAtLocation(source);
+    if (!symbol) return [];
+    const names = selectedExports(call);
+    return checker
+      .getExportsOfModule(symbol)
+      .filter((entry) => names.includes(entry.name))
+      .flatMap(declarations);
+  }
   function collect(roots) {
     const visited = new Set();
     const elements = [];
     const forwarded = new Map();
     const forwarders = new Map();
+    const componentCallers = new Map();
     const jsxNames = new Set();
     function visit(node, caller) {
-      if (node && ts.isFunctionDeclaration(node)) {
+      if (!node || !node.getSourceFile().fileName.startsWith("/app/")) return;
+      if (caller && ts.isFunctionLike(node)) {
+        if (!componentCallers.has(node)) componentCallers.set(node, new Set());
+        componentCallers.get(node).add(caller);
+      }
+      if (caller && ts.isVariableDeclaration(node)) {
+        const init = unwrap(node.initializer);
+        if (init && ts.isFunctionLike(init)) visit(init, caller);
+        if (
+          init &&
+          ts.isCallExpression(init) &&
+          init.expression.getText() === "lazy"
+        ) {
+          function visitLazy(entry) {
+            if (
+              ts.isCallExpression(entry) &&
+              entry.expression.kind === ts.SyntaxKind.ImportKeyword
+            )
+              for (const declaration of importedDeclarations(entry))
+                visit(declaration, caller);
+            ts.forEachChild(entry, visitLazy);
+          }
+          ts.forEachChild(init, visitLazy);
+        }
+      }
+      if (ts.isFunctionDeclaration(node)) {
         if (!forwarders.has(node))
           forwarders.set(node, forwardedAttributes(node));
         const spread = forwarders.get(node);
@@ -672,7 +981,7 @@ export function controlInventory({ files, read, pageRoute, messages }) {
           forwarded.get(spread).add(caller);
         }
       }
-      if (!node || visited.has(node)) return;
+      if (visited.has(node)) return;
       visited.add(node);
       if (ts.isImportDeclaration(node) || ts.isTypeNode(node)) return;
       if (jsx(node)) {
@@ -689,15 +998,8 @@ export function controlInventory({ files, read, pageRoute, messages }) {
         ts.isCallExpression(node) &&
         node.expression.kind === ts.SyntaxKind.ImportKeyword
       ) {
-        const source = importedSource(node);
-        const symbol = source && checker.getSymbolAtLocation(source);
-        if (symbol) {
-          const names = selectedExports(node);
-          for (const entry of checker.getExportsOfModule(symbol)) {
-            if (names.includes(entry.name))
-              for (const declaration of declarations(entry)) visit(declaration);
-          }
-        }
+        for (const declaration of importedDeclarations(node))
+          visit(declaration);
       }
       if (ts.isCallExpression(node) || ts.isJsxExpression(node)) {
         const target = node.expression;
@@ -756,12 +1058,53 @@ export function controlInventory({ files, read, pageRoute, messages }) {
       attributes: readAttributes(node, spreadMaySet),
     }));
     const labels = labelIndex(attributed);
+    const mayNavigate = navigationDetector(
+      checker,
+      declarations,
+      componentCallers,
+    );
+    const forms = new Map(
+      attributed
+        .filter(
+          ({ tag, attributes }) => tag === "form" && attributes.attrs.has("id"),
+        )
+        .map(({ node, attributes }) => [attributes.attrs.get("id"), node]),
+    );
     return attributed
       .flatMap(({ node, tag, attributes }) => {
         if (!tag || hidden(attributes, tag)) return [];
         const role = controlRole(tag, attributes);
         if (!role && !possibleRole(tag, attributes)) return [];
-        return [controlDetails(node, tag, role, labels, messages, attributes)];
+        const details = controlDetails(
+          node,
+          tag,
+          role,
+          labels,
+          messages,
+          attributes,
+        );
+        const handlers = opening(node).attributes.properties.filter(
+          (entry) =>
+            ts.isJsxAttribute(entry) && /^on[A-Z]/u.test(entry.name.getText()),
+        );
+        const formId = attributes.attrs.get("form");
+        let form = formId ? forms.get(formId) : node.parent;
+        while (
+          form &&
+          !(jsx(form) && opening(form).tagName.getText() === "form")
+        )
+          form = form.parent;
+        const canSubmit =
+          ["button", "input"].includes(tag) &&
+          !["button", "reset"].includes(attributes.attrs.get("type"));
+        details.mayNavigate =
+          handlers.some(({ name }) =>
+            mayNavigate(attributeExpression(node, name.getText())),
+          ) ||
+          (canSubmit &&
+            form &&
+            mayNavigate(attributeExpression(form, "onSubmit")));
+        return [details];
       })
       .sort((a, b) =>
         a.source.localeCompare(b.source, "en", { numeric: true }),
@@ -772,6 +1115,7 @@ export function controlInventory({ files, read, pageRoute, messages }) {
   const pages = [];
   const stories = new Map();
   for (const source of program.getSourceFiles()) {
+    if (!source.fileName.startsWith("/app/")) continue;
     const symbol = checker.getSymbolAtLocation(source);
     if (!symbol) continue;
     const exports = checker.getExportsOfModule(symbol);
@@ -1060,10 +1404,12 @@ export function exercisedControl(call, bindings, value, originOf) {
   return controlLocator(call.expression.expression, bindings, value, originOf);
 }
 
-// Whether the locator can reach a link, the controls that change the page route.
-// Only a definite answer keeps the route.
-export function mayMatchLink(controls, locator) {
-  // A page-wide query that definitely matches only non-link controls lands on
+const mayChangeRoute = (control) =>
+  control.mayNavigate || (control.possibleRoles?.has("link") ?? true);
+
+// Whether the locator can reach a link or a control with a navigating handler.
+export function mayMatchNavigation(controls, locator) {
+  // A page-wide query that definitely matches only route-preserving controls lands on
   // one of them (Playwright's one-element check), the premise matchControl
   // credits on. Unknown controls cannot outweigh that.
   if (!locator.unchecked) {
@@ -1072,23 +1418,21 @@ export function mayMatchLink(controls, locator) {
     );
     if (
       definite.length &&
-      definite.every((control) => control.possibleRoles?.has("link") === false)
+      definite.every((control) => !mayChangeRoute(control))
     )
       return false;
   }
   // Without that proof, a control whose role is unknown may be a link.
-  const links = controls.filter(
-    (control) => control.possibleRoles?.has("link") ?? true,
-  );
-  if (!links.length) return false;
-  if (links.some((control) => selectorMatch(control, locator) !== false))
+  const candidates = controls.filter(mayChangeRoute);
+  if (!candidates.length) return false;
+  if (candidates.some((control) => selectorMatch(control, locator) !== false))
     return true;
   // The inventory holds every element with an interactive role, and none sits
-  // inside a link, so such a role query hits one of the controls above.
+  // inside another interactive control, so a role query targets a control directly.
   if (locator.locator === "getByRole" && interactiveRoles.has(locator.selector))
     return false;
   // Other queries (text, label, title, test id, CSS, other roles) can hit an
-  // element inside a link, and nothing proved where this one landed.
+  // element inside a navigating control, and nothing proved where this one landed.
   return true;
 }
 
