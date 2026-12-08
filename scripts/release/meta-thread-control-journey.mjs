@@ -52,7 +52,7 @@ export async function runMetaThreadControlJourney({page,origin,tenantId,connecti
    await dialog.getByRole('button',{name:labels.actions[action],exact:true}).click();
    if(target)await dialog.getByLabel(labels.target,{exact:true}).selectOption(target);
    await checkpoint({phase:'intent',step:'thread-'+action,conversationId,expectedRoutingEpoch:body.expectedRoutingEpoch});
-   await dialog.getByRole('button',{name:labels.confirm,exact:true}).focus();await page.keyboard.press('Enter');
+   const confirm=dialog.getByRole('button',{name:labels.confirm,exact:true});await confirm.click({trial:true});await confirm.press('Enter');
    const request=await original,key=request.headers()['idempotency-key'];assert(uuid(key));assert.deepEqual(request.postDataJSON(),body);
    await checkpoint({phase:'thread-original-intent',conversationId,key,command:body});
    let result;

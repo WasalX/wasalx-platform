@@ -65,7 +65,7 @@ export async function runAuthenticatedMetaRoutingSetup({ownerPage,operatorPage,o
  const section=ownerPage.locator('section[aria-labelledby="meta-routing-title"]');await section.waitFor({state:'visible',timeout:20000});
  await current();await checkpoint({phase:'intent',step:'routing-declaration',connectionId});
  const declaredWait=ownerPage.waitForResponse(response=>matches(response,origin,tenantPath,'POST'),{timeout:25000});
- await section.getByRole('button',{name:labels.declare,exact:true}).focus();await ownerPage.keyboard.press('Enter');
+ const declare=section.getByRole('button',{name:labels.declare,exact:true});await declare.click({trial:true});await declare.press('Enter');
  const declaredResponse=await declaredWait;assert(declaredResponse.ok(),'Declaration unconfirmed; read original state, never resubmit');
  const declarationKey=declaredResponse.request().headers()['idempotency-key'];assert(uuid(declarationKey));
  assert.deepEqual(declaredResponse.request().postDataJSON(),{expectedVersion:0,expectedSessionId:sessionId,fallback:'HOLD'});
@@ -103,7 +103,7 @@ export async function runAuthenticatedMetaRoutingSetup({ownerPage,operatorPage,o
  await dialog.locator('input[name="evidenceSha256"]').fill(input.evidenceSha256);
  await current();await checkpoint({phase:'intent',step:'routing-observation',connectionId,configurationVersion:1});
  const reviewWait=operatorPage.waitForResponse(response=>matches(response,origin,operatorPath,'POST'),{timeout:25000});
- await dialog.getByRole('button',{name:labels.saveReview,exact:true}).focus();await operatorPage.keyboard.press('Enter');
+ const saveReview=dialog.getByRole('button',{name:labels.saveReview,exact:true});await saveReview.click({trial:true});await saveReview.press('Enter');
  const reviewResponse=await reviewWait;assert(reviewResponse.ok(),'Observation unconfirmed; read original state, never resubmit');
  const reviewKey=reviewResponse.request().headers()['idempotency-key'];assert(uuid(reviewKey));
  assert.deepEqual(reviewResponse.request().postDataJSON(),{...input,expectedSessionId:sessionId,expectedConfigurationVersion:1,expectedReviewVersion:0});

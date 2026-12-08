@@ -113,7 +113,7 @@ export async function verifyMetaCostStatementBreakdown({page,labels,expectedOrig
  // never a raw provider identifier inserted into the public user interface.
  const row=panel.getByRole('row').filter({has:panel.getByText(`${expected.currency} ${expected.amount}`,{exact:true})});
  assert.equal(await row.count(),1,'Published statement row must be unambiguous');
- await row.getByRole('button',{name:labels.details,exact:true}).focus();await page.keyboard.press('Enter');
+ const details=row.getByRole('button',{name:labels.details,exact:true});await details.click({trial:true});await details.press('Enter');
  const detail=panel.getByRole('region',{name:labels.details,exact:true});
  await detail.getByText(`${expected.currency} ${expected.estimatedAmount}`,{exact:true}).waitFor();
  await detail.getByText(`${expected.currency} ${expected.difference}`,{exact:true}).waitFor();
@@ -124,7 +124,7 @@ export async function verifyMetaCostStatementBreakdown({page,labels,expectedOrig
  }
  const pending=page.waitForEvent('download');await panel.getByRole('button',{name:labels.export,exact:true}).click();
  const bytes=await downloaded(await pending),csv=verifyMetaCostStatementCsv(bytes,expected);
- await detail.getByRole('button',{name:labels.closeDetails,exact:true}).focus();await page.keyboard.press('Enter');
+ const closeDetails=detail.getByRole('button',{name:labels.closeDetails,exact:true});await closeDetails.click({trial:true});await closeDetails.press('Enter');
  return{sha256:sha(bytes),byteSize:bytes.length,statementRows:1,adjustmentRows:csv.adjustmentRows,
   claim:'ACTUAL_TENANT_UI_PUBLISHED_DETAIL_AND_DOWNLOADED_BYTES',mode:'SIMULATED',externalAuthority:'NOT_QUALIFIED'};
 }
