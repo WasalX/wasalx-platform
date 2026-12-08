@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles, validateTimings } from "../scripts/hosted-ci.mjs";
+import { redactDiagnosticLog } from "../scripts/release/installer-stages.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
 import { isSelectionTest, planSelection } from "../scripts/ci-selection.mjs";
 import { unitAddonSources, validateUnitAddonInputs } from "../scripts/fetch-zammad-addon.mjs";
@@ -1375,6 +1376,54 @@ test("nightly registry probe reports blocked only for a TCP rejection", async ()
   }
 });
 
+test("nightly egress block keeps Docker's loopback port proxy on local bridges", async t => {
+  const rehearsal = await read("scripts/release/installer-nightly.sh");
+  const block = rehearsal.match(/^block_registry_egress\(\) \{\r?\n[^]*?^\}/mu)?.[0];
+  assert.ok(block);
+  const directory = await mkdtemp(join(tmpdir(), "nightly-egress-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  // The guard requires each unit's cgroup to exist, so point it at synthetic groups under a temporary root.
+  const guard = '[[ -n "$group" && -d "/sys/fs/cgroup$group" ]]';
+  assert.equal(block.split(guard).length, 2, "cgroup guard");
+  const groups = { "docker.service": "/system.slice/docker.service", "containerd.service": "/system.slice/containerd.service" };
+  const root = join(directory, "cgroup");
+  for (const group of Object.values(groups)) await mkdir(join(root, group), { recursive: true });
+  const calls = join(directory, "calls");
+  const result = runWorkflowScript(`${block.replace(guard, '[[ -n "$group" && -d "$CGROUP_ROOT$group" ]]')}
+    systemctl() { [[ "$*" == "show docker.service --property=ControlGroup --value" ]] && echo "$DOCKER_GROUP" || echo "$CONTAINERD_GROUP"; }
+    ip() {
+      [[ "$*" == "-o -4 route show default" ]] && echo "default via 192.0.2.1 dev eth0 proto dhcp"
+      return 0
+    }
+    sudo() { printf '%s\\n' "$*" >> "$CALLS"; }
+    block_registry_egress
+  `, {
+    DOCKER_GROUP: groups["docker.service"], CONTAINERD_GROUP: groups["containerd.service"],
+    CGROUP_ROOT: root.replaceAll("\\", "/"), CALLS: calls.replaceAll("\\", "/"),
+  }, repository);
+  assert.equal(result.status, 0, result.stderr);
+  // Replay the inserts to get each table's final rule order.
+  const chains = {};
+  for (const line of (await readFile(calls, "utf8")).trim().split("\n")) {
+    const [tool, action, chain, position, ...rule] = line.split(" ");
+    if (action !== "-I") continue;
+    assert.equal(position, "1");
+    (chains[`${tool} ${chain}`] ??= []).unshift(rule.join(" "));
+  }
+  const cgroup = unit => `-m cgroup --path ${groups[unit].slice(1)}`;
+  for (const tool of ["iptables", "ip6tables"]) {
+    // Bridge traffic from Docker's cgroup is accepted before its non-loopback rejection.
+    assert.deepEqual(chains[`${tool} OUTPUT`], [
+      `! -o lo ${cgroup("containerd.service")} -j REJECT`,
+      `-o br-+ ${cgroup("docker.service")} -j ACCEPT`,
+      `-o docker0 ${cgroup("docker.service")} -j ACCEPT`,
+      `! -o lo ${cgroup("docker.service")} -j REJECT`,
+    ]);
+  }
+  assert.deepEqual(chains["iptables FORWARD"], ["-o eth0 -j REJECT"]);
+  assert.equal(chains["ip6tables FORWARD"], undefined);
+});
+
 test("nightly runs the isolated held inspection and real three-database rollback before cleanup", async () => {
   const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
   const { steps } = jobs["nightly-install"];
@@ -1409,26 +1458,69 @@ test("nightly runs the isolated held inspection and real three-database rollback
     "${{ runner.temp }}/wasalx-nightly/diagnostics/");
 });
 
-test("nightly rollback reports an exit status without uploading private command output", async t => {
+test("nightly rollback publishes a redacted test report with its exit status", async t => {
   const directory = await mkdtemp(join(tmpdir(), "nightly-rollback-diagnostic-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
   const step = jobs["nightly-install"].steps.find(row =>
     runsFile(row.run ?? "", "scripts/dev-install/test-container-rollback.py"));
   const work = join(directory, "wasalx-nightly");
-  await mkdir(work);
+  await mkdir(join(work, "diagnostics"), { recursive: true });
+  // The rehearsal env files hold generated secrets that free-form output could echo.
+  await writeFile(join(work, "full.env"), "WASALX_FULL_KEYCLOAK_SMTP_PASSWORD=generated-full-value\nPORTAL_PORT=24100\n");
+  await writeFile(join(work, "held.env"), "WASALX_FULL_INVITATION_PRIVATE_KEY_PEM_JSON='generated-held-value'\n");
+  const report = [
+    "FAIL: test_failed_candidate_restores_databases_and_images (proof)",
+    "Traceback (most recent call last):",
+    '  File "/runner/scripts/dev-install/test-container-rollback.py", line 345, in test_failed_candidate_restores_databases_and_images',
+    "AssertionError: Tuples differ: (0, 'DEV_DEPLOY_RETRYABLE\\n', '') != (1, '', 'DEV_CONTAINER_INSTALL_FAILED: Compose exec failed')",
+    'psql: error: connection to server at "127.0.0.1", port 25432 failed: server closed the connection unexpectedly',
+  ];
+  const secrets = [
+    "PGPASSWORD=private-assignment generated-full-value generated-held-value runner-env-value",
+    "Authorization: Bearer private-bearer https://private-user:private-pass@example.test/v2/",
+  ];
   const result = runWorkflowScript(`
 python3() {
-  printf 'private fixture stdout\\n'
-  printf 'private fixture stderr\\n' >&2
+  printf '%s\\n' "$REPORT"
+  printf '%s\\n' "$FIXTURE_STDERR" >&2
   return 19
 }
 ${step.run}
-`, { RUNNER_TEMP: directory.replaceAll("\\", "/") }, directory);
+`, {
+    RUNNER_TEMP: directory.replaceAll("\\", "/"), REPORT: report.join("\n"), FIXTURE_STDERR: secrets.join("\n"),
+    FIXTURE_SECRET: "runner-env-value",
+  }, repository);
   assert.equal(result.status, 19, result.stderr);
-  assert.equal(result.stdout.trim(), "::error::Container rollback proof failed (exit 19).");
   assert.equal(result.stderr, "");
-  assert.equal(await readFile(join(work, "rollback.raw"), "utf8"), "private fixture stdout\nprivate fixture stderr\n");
+  const published = await readFile(join(work, "diagnostics/rollback-failure.log"), "utf8");
+  assert.deepEqual(published.split("\n"), [
+    ...report,
+    "PGPASSWORD=[redacted] [redacted] [redacted] [redacted]",
+    "Authorization: Bearer [redacted] https://[redacted]@example.test/v2/",
+    "",
+  ]);
+  assert.equal(result.stdout, published + "::error::Container rollback proof failed (exit 19).\n");
+  for (const value of ["private-", "generated-", "runner-env-value"]) {
+    assert.ok(!result.stdout.includes(value), value);
+  }
+  assert.equal(await readFile(join(work, "rollback.raw"), "utf8"), [...report, ...secrets, ""].join("\n"));
+});
+
+test("nightly rollback report keeps working directory paths and redacts password settings", () => {
+  const report = [
+    '  File "/runner/work/wasalx/scripts/dev-install/test-container-rollback.py", line 345, in test_rollback',
+    "cd /runner/old failed after synthetic-pwd-value and synthetic-password-value",
+  ].join("\n");
+  assert.equal(redactDiagnosticLog(report, [
+    ["PWD", "/runner/work/wasalx"],
+    ["OLDPWD", "/runner/old"],
+    ["db_pwd", "synthetic-pwd-value"],
+    ["SMTP_PASSWORD", "synthetic-password-value"],
+  ]), [
+    '  File "/runner/work/wasalx/scripts/dev-install/test-container-rollback.py", line 345, in test_rollback',
+    "cd /runner/old failed after [redacted] and [redacted]",
+  ].join("\n"));
 });
 
 test("nightly installer refuses an invalid runner with a command, status and reason", () => {

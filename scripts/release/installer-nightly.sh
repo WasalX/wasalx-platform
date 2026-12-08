@@ -258,6 +258,13 @@ block_registry_egress() {
     for tool in iptables ip6tables; do
       sudo "$tool" -I OUTPUT 1 ! -o lo -m cgroup --path "${group#/}" -j REJECT
       sudo "$tool" -C OUTPUT ! -o lo -m cgroup --path "${group#/}" -j REJECT
+      [[ "$unit" == docker.service ]] || continue
+      # Docker's userland proxy serves loopback-published ports from this
+      # cgroup and reaches each container over its local bridge.
+      for bridge in docker0 br-+; do
+        sudo "$tool" -I OUTPUT 1 -o "$bridge" -m cgroup --path "${group#/}" -j ACCEPT
+        sudo "$tool" -C OUTPUT -o "$bridge" -m cgroup --path "${group#/}" -j ACCEPT
+      done
     done
   done
   for family in 4 6; do
