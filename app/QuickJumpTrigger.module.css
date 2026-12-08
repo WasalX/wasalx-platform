@@ -47,7 +47,7 @@
   unicode-bidi: isolate;
 }
 
-@media (width <= 700px) {
+@media (width <= 760px) {
   .trigger {
     display: none;
   }

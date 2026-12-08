@@ -174,7 +174,7 @@ export function QuickJumpDialog({
             role="combobox"
             aria-haspopup="listbox"
             aria-autocomplete="list"
-            aria-expanded={true}
+            aria-expanded={filtered.length > 0}
             aria-controls={filtered.length > 0 ? listboxId : undefined}
             aria-activedescendant={
               activeCommand
@@ -202,6 +202,12 @@ export function QuickJumpDialog({
                   (current) =>
                     (current - 1 + filtered.length) % filtered.length,
                 );
+              } else if (event.key === "Home") {
+                event.preventDefault();
+                setActiveIndex(0);
+              } else if (event.key === "End") {
+                event.preventDefault();
+                setActiveIndex(filtered.length - 1);
               } else if (event.key === "Enter" && activeCommand) {
                 event.preventDefault();
                 execute(activeCommand);
@@ -229,7 +235,6 @@ export function QuickJumpDialog({
           {filtered.length ? (
             <div
               id={listboxId}
-              dir="ltr"
               className={styles.list}
               role="listbox"
               aria-label={t("tenant.quickJump.listLabel")}

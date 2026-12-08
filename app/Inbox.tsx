@@ -476,7 +476,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     <button type="button" className="wx-button wx-button-secondary" disabled={createBusy || !canWrite || denied} onClick={() => void reconcileCreate("CANCEL_IF_UNADMITTED")}>{t("ticketExtras.cancelUnstarted")}</button>
   </div>;
   const inlineListError = Boolean(error && !unknown && !rows.length && !selectedNumber);
-  const conversationLoading = opening;
+  const conversationLoading = opening || (loading && Boolean(selectedNumber) && !detail) || Boolean(active && selectedId && !detail && settledDetailId !== selectedId);
   const newTicketAccessNote = denied ? t("tenant.inbox.newTicketAccessRequired") : undefined;
   return <section className={styles.workspace} data-unsaved={dirty || Boolean(unknown) || Boolean(pendingCreate) || undefined} aria-label={t("inbox.title")}>
     {(error || unknown) && !inlineListError ? <div className={styles.feedback} role="alert"><p>{error || t("inbox.unknown")}</p>{unknown ?

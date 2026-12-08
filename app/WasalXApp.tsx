@@ -1352,7 +1352,6 @@ function TenantWasalXApp({
                 <MarketingIcon name={theme === "dark" ? "sun" : "moon"} />
               </button>
               <NotificationCenter data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
-              {canConfigure ? <button className="button primary" type="button" aria-label={t("tenant.connections.connect")} onClick={() => setConnectionModal(true)}>{t("tenant.connections.connect")}</button> : null}
             </div>
           </header>
 
