@@ -1060,25 +1060,6 @@ export function exercisedControl(call, bindings, value, originOf) {
   return controlLocator(call.expression.expression, bindings, value, originOf);
 }
 
-const interactiveRoles = new Set([
-  "button",
-  "checkbox",
-  "combobox",
-  "link",
-  "listbox",
-  "menuitem",
-  "menuitemcheckbox",
-  "menuitemradio",
-  "option",
-  "radio",
-  "searchbox",
-  "slider",
-  "spinbutton",
-  "switch",
-  "tab",
-  "textbox",
-]);
-
 // Whether the locator can reach a link, the controls that change the page route.
 // Only a definite answer keeps the route: a query the matcher cannot model, or a
 // control whose role is unknown, may be a link.
@@ -1089,7 +1070,8 @@ export function mayMatchLink(controls, locator) {
   if (!links.length) return false;
   if (links.some((control) => selectorMatch(control, locator) !== false))
     return true;
-  // An interactive role is never nested inside a link, so its hit is the control.
+  // The inventory holds every element with an interactive role, and none sits
+  // inside a link, so such a role query hits one of the controls above.
   if (locator.locator === "getByRole" && interactiveRoles.has(locator.selector))
     return false;
   // Other queries (text, label, title, test id, CSS) can hit an element inside a
