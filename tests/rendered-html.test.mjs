@@ -132,6 +132,7 @@ test("legacy tenant deep links redirect to the route-backed console", async () =
   assert.equal(response.headers.get("location"), "/app?view=connections&connection=connection-1");
 });
 
+// Build id independence: #1459.
 function assertAppFirstLoadJsBudget({ gzip, brotli }) {
   for (const [encoding, size] of Object.entries({ gzip, brotli })) {
     const budget = appFirstLoadJsBudget[encoding];
