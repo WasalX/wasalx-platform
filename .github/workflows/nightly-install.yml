@@ -237,6 +237,21 @@ jobs:
           work="$RUNNER_TEMP/wasalx-nightly"
           python3 -I -B scripts/dev-install/test-container-rollback.py "$work" > "$work/rollback.raw" 2>&1 || {
             status=$?
+            report="$work/diagnostics/rollback-failure.log"
+            # Publish the test report with credentials and rehearsal secrets removed.
+            if node --input-type=module -e '
+              import { existsSync, readFileSync } from "node:fs";
+              import { parseEnv } from "node:util";
+              import { redactDiagnosticLog } from "./scripts/release/installer-stages.mjs";
+              const files = process.argv.slice(1).filter(file => existsSync(file));
+              const settings = [process.env, ...files.map(file => parseEnv(readFileSync(file, "utf8")))].flatMap(Object.entries);
+              process.stdout.write(redactDiagnosticLog(readFileSync(0, "utf8"), settings));
+            ' "$work/full.env" "$work/held.env" < "$work/rollback.raw" > "$report"; then
+              tail -n 120 "$report"
+            else
+              rm -f "$report"
+              echo '::warning::Container rollback output could not be redacted.'
+            fi
             echo "::error::Container rollback proof failed (exit $status)."
             exit "$status"
           }
