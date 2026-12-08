@@ -40,7 +40,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | CI | `seed-caches` | 3 | Warms tool and build caches on the six-hour schedule and maintenance dispatches. |
 | CI | `seed-zammad-cache` | 3 | Warms pinned Zammad image layers on the maintenance cadence. |
 | CI | `integration` | 3 | Runs all PostgreSQL suites across four shards. |
-| CI | `portal-http` | 1 | Builds the portal and checks its HTTP rendering, `/app` JS bundle budget, and security headers when selected on PRs. |
+| CI | `portal-http` | 1 | Builds the portal twice, fails if the client output differs, and checks its HTTP rendering, `/app` JS bundle budget, and security headers when selected on PRs. |
 | CI | `portal-browser-build` | 3 | Builds the portal artifact used by browser jobs. |
 | CI | `portal-integration` | 3 | Exercises the built portal, signed sessions and platform flows. |
 | CI | `application-e2e` | 3 | Covers operator journeys across Chromium roles and locales. |
