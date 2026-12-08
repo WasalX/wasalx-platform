@@ -1612,6 +1612,37 @@ phase held-admission 4m bash -c '
   assert.doesNotMatch(result.stdout + result.stderr + tail, /fixture-private-value|fixture-env-secret-value|private captured input/u);
 });
 
+test("nightly stage killed before its deadline keeps the redacted stderr tail as its reason", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "nightly-killed-diagnostic-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const script = await read("scripts/release/installer-nightly.sh");
+  const phase = script.match(/^phase\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  const failure = script.match(/^failure\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  assert.ok(phase && failure, "nightly stage reporting is missing");
+  const result = runWorkflowScript(`
+work=$FIXTURE_WORK
+diagnostics=$work
+full_env=$work/full.env
+held_env=$work/held.env
+${failure}
+${phase}
+phase held-admission 3m bash -c '
+  echo "private captured input"
+  echo "hosted admission step=image:portal started at=0ms" >&2
+  echo "hosted admission step=dependencies started at=91000ms" >&2
+  echo "node: worker killed by signal password=$FIXTURE_VALUE" >&2
+  exit 137
+'
+`, { FIXTURE_WORK: directory.replaceAll("\\", "/"), FIXTURE_VALUE: "fixture-private-value" }, repository);
+  assert.equal(result.status, 137, result.error?.message ?? result.stderr);
+  // Only a deadline cut-off reports the admission step; any other exit keeps the stderr tail.
+  assert.match(result.stderr,
+    /command=bash \(held-admission\) exit=137 reason=[^\n]*node: worker killed by signal password=\[redacted\]/u);
+  assert.doesNotMatch(result.stderr, /deadline/u);
+  await assert.rejects(readFile(join(directory, "held-admission-deadline.log"), "utf8"), { code: "ENOENT" });
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-private-value|private captured input/u);
+});
+
 test("nightly stage deadlines follow their measured limits", async () => {
   const script = await read("scripts/release/installer-nightly.sh");
   const { nightly_install_stages: stages } = JSON.parse(await read(".github/ci-timings.json"));
