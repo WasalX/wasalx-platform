@@ -81,8 +81,9 @@ test("cost usage preserves exact money, role boundaries, account changes and com
   await testInfo.attach(`meta-cost-${locale}-${testInfo.project.name}`,{body:await cost.screenshot(),contentType:"image/png"});
 });
 
-// New usage checks run only on the auditor shard.
-if (role === "auditor") {
+// Period checks run for both cost roles outside the owner shard budget (#527):
+// auditor in the agent/auditor job, tenant_admin in the tenant_admin/supervisor job.
+if (role === "auditor" || role === "tenant_admin") {
   test.describe("Meta usage at the UTC month boundary", () => {
     test.use({ timezoneId: "America/Los_Angeles" });
 
