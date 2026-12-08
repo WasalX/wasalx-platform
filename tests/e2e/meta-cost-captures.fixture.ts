@@ -108,6 +108,20 @@ export function registerMetaCostCaptures(
       await expect(application).toHaveAttribute("data-locale", locale);
       await expect(application).toHaveCSS("color-scheme", theme);
 
+      // The lazily loaded Data services panel sits above the capture and can
+      // move the cost table after it has been scrolled into frame.
+      await expect(
+        main
+          .getByRole("region", {
+            name: t("routing.integrations.title"),
+            exact: true,
+          })
+          .getByRole("button", {
+            name: t("routing.integrations.refresh"),
+            exact: true,
+          }),
+      ).toBeEnabled();
+
       const summary = main
         .locator("summary")
         .filter({ hasText: t("cost.title") });

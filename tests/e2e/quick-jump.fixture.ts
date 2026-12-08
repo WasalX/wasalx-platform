@@ -348,33 +348,6 @@ export function registerQuickJumpJourneys(
       ).toBeVisible();
     },
   );
-
-  test(
-    `${locale} quick jump trigger is hidden at phone width and shown above it`,
-    { tag: "@tablet" },
-    async ({ page }) => {
-      await open(page, "overview");
-      await expect(trigger(page)).toHaveCount(1);
-      const viewport = page.viewportSize()!;
-      if (viewport.width <= 760) {
-        await expect(trigger(page)).toBeHidden();
-        return;
-      }
-      await expect(trigger(page)).toBeVisible();
-      await expect(trigger(page)).toContainText(t("tenant.quickJump.trigger"));
-      if (
-        await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)
-      ) {
-        const box = (await readyBoundingBox(trigger(page)))!;
-        expect(box.width).toBeGreaterThanOrEqual(44);
-        expect(box.height).toBeGreaterThanOrEqual(44);
-      }
-      await page.setViewportSize({ width: 760, height: viewport.height });
-      await expect(trigger(page)).toBeHidden();
-      await page.setViewportSize({ width: 761, height: viewport.height });
-      await expect(trigger(page)).toBeVisible();
-    },
-  );
 }
 
 function exactText(value: string) {

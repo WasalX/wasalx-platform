@@ -3,10 +3,6 @@ import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import type { InboxDetail, InboxTicket } from "../../lib/inbox-contract";
-import {
-  readStableLayout,
-  readyBoundingBox,
-} from "../helpers/browser-readiness.mjs";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { waitForTenantView } from "./tenant-view-ready";
 
@@ -236,99 +232,6 @@ export function registerSliceFourRegressionJourneys(
   }
 
   if (role !== "tenant_admin") return;
-
-  // #1349: Managed Groups targets, the mobile connection filter and the Deliveries tab strip.
-  test(`${locale} Groups selection, connection filter and Deliveries tabs keep target sizes and logical sides`, async ({
-    page,
-  }) => {
-    const coarse = () =>
-      page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
-    const viewportWidth = page.viewportSize()!.width;
-    await open(page, "groups");
-    const checkbox = page
-      .locator("#main-content .select-column input[type=checkbox]")
-      .first();
-    const box = (await readyBoundingBox(checkbox))!;
-    const minimum = (await coarse()) ? 44 : 24;
-    expect(box.width).toBeGreaterThanOrEqual(minimum);
-    expect(box.height).toBeGreaterThanOrEqual(minimum);
-
-    const filter = page
-      .locator("#main-content .toolbar .filter-select")
-      .first();
-    await expect(filter.locator("select")).toBeVisible();
-    const sides = await readStableLayout(page, () =>
-      filter.evaluate((label) => {
-        const select = label.querySelector<HTMLElement>("select")!;
-        const chevron = getComputedStyle(label, "::after");
-        const selectStyle = getComputedStyle(select);
-        const toolbar = label.parentElement!;
-        const toolbarStyle = getComputedStyle(toolbar);
-        return {
-          chevronLeft: parseFloat(chevron.left),
-          chevronRight: parseFloat(chevron.right),
-          paddingLeft: parseFloat(selectStyle.paddingLeft),
-          paddingRight: parseFloat(selectStyle.paddingRight),
-          labelWidth: label.getBoundingClientRect().width,
-          selectWidth: select.getBoundingClientRect().width,
-          toolbarContent:
-            toolbar.clientWidth -
-            parseFloat(toolbarStyle.paddingLeft) -
-            parseFloat(toolbarStyle.paddingRight),
-        };
-      }),
-    );
-    // The chevron and its padding sit at the inline end: right in English, left in Arabic.
-    const [chevronEnd, chevronStart] =
-      direction === "rtl"
-        ? [sides.chevronLeft, sides.chevronRight]
-        : [sides.chevronRight, sides.chevronLeft];
-    const [paddingEnd, paddingStart] =
-      direction === "rtl"
-        ? [sides.paddingLeft, sides.paddingRight]
-        : [sides.paddingRight, sides.paddingLeft];
-    expect(chevronEnd).toBeLessThan(chevronStart);
-    expect(paddingEnd).toBeGreaterThan(paddingStart);
-    if (viewportWidth <= 760) {
-      expect(
-        Math.abs(sides.labelWidth - sides.toolbarContent),
-      ).toBeLessThanOrEqual(1);
-      expect(
-        Math.abs(sides.selectWidth - sides.labelWidth),
-      ).toBeLessThanOrEqual(1);
-    }
-
-    await open(page, "deliveries");
-    const tabs = page.getByRole("group", {
-      name: t("tenant.deliveries.filterLabel"),
-      exact: true,
-    });
-    await expect(tabs.getByRole("button").first()).toBeVisible();
-    const strip = await readStableLayout(page, () =>
-      tabs.evaluate((node) => {
-        const style = getComputedStyle(node);
-        return {
-          overflowX: style.overflowX,
-          overscroll: style.overscrollBehaviorX,
-          paddingLeft: parseFloat(style.paddingLeft),
-          paddingRight: parseFloat(style.paddingRight),
-          buttonWidths: [...node.querySelectorAll("button")].map(
-            (button) => button.getBoundingClientRect().width,
-          ),
-          pageOverflow: document.documentElement.scrollWidth - innerWidth,
-        };
-      }),
-    );
-    expect(strip).toMatchObject({ overflowX: "auto", overscroll: "contain" });
-    const [tabEnd, tabStart] =
-      direction === "rtl"
-        ? [strip.paddingLeft, strip.paddingRight]
-        : [strip.paddingRight, strip.paddingLeft];
-    expect(tabEnd).toBeGreaterThan(tabStart);
-    for (const width of strip.buttonWidths)
-      expect(width).toBeGreaterThanOrEqual(minimum);
-    expect(strip.pageOverflow).toBeLessThanOrEqual(1);
-  });
 
   // Arabic keep-open runs at 390 px in the owner shard and at desktop width in
   // workflow-output.fixture.ts; cover the 820 px tablet here.

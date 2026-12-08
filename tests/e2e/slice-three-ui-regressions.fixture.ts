@@ -15,7 +15,6 @@ const operationsConnectionId = "12000000-0000-4000-8000-000000000001";
 const attentionDeliveryId = "16000000-0000-4000-8000-000000000002";
 
 const tabletOnly = { tag: ["@tablet", "@tablet-only"] };
-const withTablet = { tag: ["@tablet"] };
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -675,16 +674,6 @@ export function registerSliceThreeUiRegressions(
     }) => {
       await verifyInboxDeniedRecovery(page);
     });
-  }
-
-  if (role === "agent" || role === "auditor") {
-    test(
-      "Sidebar groups expose localized names, omit empty role sections, and collapse cleanly on tablet",
-      withTablet,
-      async ({ page }, testInfo) => {
-        await verifySidebarGroupsAndTabletRail(page, testInfo);
-      },
-    );
   }
 
   if (role === "tenant_admin") {

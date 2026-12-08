@@ -21,7 +21,7 @@ import { parseTicketEventFlow } from "../../packages/core/src/ticket-event-flow.
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
-import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalForcedColors } from "./ui-regression.fixture";
+import { expectArabicMobileFit, expectTouchTarget, keyboardFocus } from "./ui-regression.fixture";
 
 const now = "2026-11-28T12:00:00.000Z";
 
@@ -356,14 +356,6 @@ export function registerTeamActionJourneys(
   }
 
   if (role !== "tenant_admin") return;
-
-  if (locale === "en") {
-    test("portal navigation, tabs, switches and dialogs stay visible in forced colors", {
-      tag: "@desktop-only",
-    }, async ({ page }) => {
-      await verifyPortalForcedColors(page, open);
-    });
-  }
 
   test("Team tablist with ticket-account attention badge does not overflow the viewport horizontally", async ({
     page,

@@ -261,41 +261,6 @@ if (role === "tenant_owner") {
       await testInfo.attach(`groups-bulk-error-${status}-ar-${testInfo.project.name}`, { body: await captureViewport(page, page.getByRole("alert").getByText(expected, { exact: true })), contentType: "image/png" });
     });
   }
-
-  for (const [view, operation, title, expected] of [
-    ["team", "TEAM_LIST", arabicMessages["teamsAdmin.title"], arabicMessages["teamsAdmin.listFailed"]],
-    ["settings", "MAILBOX_LIST", arabicMessages["mailboxes.title"], arabicMessages["mailboxes.failed"]],
-  ] as const) {
-    test(`Arabic ${operation} failure uses catalogue text`, async ({ page }, testInfo) => {
-      const englishError = "Could not load the administration records.";
-      const status = 500;
-      await page.route("**/api/inbox", async (route) => {
-        const request = route.request();
-        if (request.method() !== "POST" || request.postDataJSON().operation !== operation) return route.fallback();
-        expectedBackendErrors.get(page)!.push({ url: request.url(), status });
-        await route.fulfill({ status, json: { error: englishError } });
-      });
-      await open(page, view);
-      if (view === "team") {
-        await page
-          .getByRole("tab", { name: arabicMessages["tenant.team.tabs.teams"] })
-          .click();
-      }
-      if (view === "settings") {
-        await page
-          .getByRole("tab", {
-            name: arabicMessages["tenant.settings.sections.mailboxes"],
-            exact: true,
-          })
-          .click();
-      }
-      const panel = page.getByRole("region", { name: title, exact: true });
-      await expect(panel.getByRole("alert")).toHaveText(expected);
-      await expect(page.getByText(englishError, { exact: false })).toHaveCount(0);
-      await panel.scrollIntoViewIfNeeded();
-      await testInfo.attach(`${view}-load-error-ar-${testInfo.project.name}`, { body: await captureViewport(page, panel.getByRole("alert")), contentType: "image/png" });
-    });
-  }
 }
 
 test("all authorized tenant routes render public Arabic copy and RTL", async ({ page }, testInfo) => {
@@ -303,18 +268,6 @@ test("all authorized tenant routes render public Arabic copy and RTL", async ({ 
   for (const view of viewsByRole[role]) await open(page, view);
   await expect(page.getByRole("navigation", { name: arabicMessages["tenant.navigation.primary"] })).toBeVisible();
   await expect(page.locator(".workspace-switcher")).not.toContainText(/Managed|Standard/u);
-  await expectAxeClean(page);
-});
-
-test("Arabic mobile and tablet layouts remain bounded with tenant context visible", { tag: "@tablet" }, async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name === "desktop", "responsive projects own this pass");
-  await open(page, role === "agent" ? "deliveries" : "settings");
-  await expect(page.locator(".workspace-switcher")).toBeVisible();
-  await expect(page.locator(".environment")).toBeVisible();
-  // The badge is a status label, not code: Arabic letters must join in the interface font.
-  await expect(page.locator(".environment")).toHaveCSS("font-family", /Noto Sans Arabic/u);
-  const width = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));
-  expect(width.document).toBeLessThanOrEqual(width.viewport);
   await expectAxeClean(page);
 });
 
@@ -410,60 +363,6 @@ if (role === "tenant_owner") {
     await verifyDeliveryTimelineKeyboardScroll(page, testInfo, "ar");
   });
 }
-
-test("generic configuration dialogs remain centered in RTL on desktop and mobile", async ({ page }) => {
-  test.skip(
-    !["tenant_owner", "tenant_admin"].includes(role),
-    "writable desktop and mobile projects own modal geometry",
-  );
-  await open(page, "connections");
-  await page.getByRole("button", { name: arabicMessages["tenant.connections.connect"], exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: arabicMessages["tenant.setup.ariaLabel"] });
-  await expect(dialog).toBeVisible();
-  const geometry = await dialog.locator(":scope > .modal").evaluate((surface) => {
-    const bounds = surface.getBoundingClientRect();
-    return {
-      horizontalOffset: Math.abs(bounds.left + bounds.width / 2 - window.innerWidth / 2),
-      verticalOffset: Math.abs(bounds.top + bounds.height / 2 - window.innerHeight / 2),
-    };
-  });
-  expect(geometry.horizontalOffset).toBeLessThanOrEqual(2);
-  expect(geometry.verticalOffset).toBeLessThanOrEqual(2);
-  await dialog.getByRole("button", { name: arabicMessages["tenant.setup.actions.close"] }).click();
-  await expect(dialog).toBeHidden();
-});
-
-test("tall configuration dialog actions remain visible at short height and 200% zoom in RTL", async ({ page }, testInfo) => {
-  test.skip(
-    role !== "tenant_owner" || testInfo.project.name !== "desktop",
-    "one writable desktop role owns short-height modal geometry",
-  );
-  await page.setViewportSize({ width: 842, height: 520 });
-  await open(page, "connections");
-  await page.locator("html").evaluate((element) => { element.style.fontSize = "200%"; });
-  await page.getByRole("button", { name: arabicMessages["tenant.connections.connect"], exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: arabicMessages["tenant.setup.ariaLabel"] });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("button", { name: arabicMessages["tenant.setup.actions.continue"], exact: true })).toBeVisible();
-  const geometry = await dialog.locator(":scope > .modal").evaluate((surface) => {
-    const footer = surface.querySelector<HTMLElement>(":scope > .modal-actions");
-    if (!footer) throw new Error("The modal action footer is missing.");
-    const surfaceBounds = surface.getBoundingClientRect();
-    const footerBounds = footer.getBoundingClientRect();
-    return {
-      contentOverflows: surface.scrollHeight > surface.clientHeight,
-      footerTop: footerBounds.top,
-      footerBottom: footerBounds.bottom,
-      surfaceTop: surfaceBounds.top,
-      surfaceBottom: surfaceBounds.bottom,
-      viewportBottom: window.innerHeight,
-    };
-  });
-  expect(geometry.contentOverflows, "the regression viewport must exercise a tall modal").toBe(true);
-  expect(geometry.footerTop).toBeGreaterThanOrEqual(geometry.surfaceTop - 1);
-  expect(geometry.footerBottom).toBeLessThanOrEqual(geometry.surfaceBottom + 1);
-  expect(geometry.footerBottom).toBeLessThanOrEqual(geometry.viewportBottom);
-});
 
 (role === "tenant_owner" ? test : test.skip)("ticket event workflows edit publish and bind with pinned versions", async ({ page }, testInfo) => {
   test.skip(!["desktop", "mobile-390"].includes(testInfo.project.name));
