@@ -950,3 +950,15 @@ test("every viewport capture in tests/e2e and tests/visual asserts its subject i
   );
   assert.deepEqual(raw, []);
 });
+
+for (const [kind, producer] of [
+  ["standalone .mjs", "tests/group-inbox-browser.mjs"],
+  ["release driver", "scripts/release/access-ui.mjs"],
+]) {
+  test(`viewport guard includes a ${kind} producer`, () => {
+    const scanned = captureRoots.flatMap((captureRoot) =>
+      globSync(`${captureRoot}/**/*.{ts,js,mjs}`, { cwd: captureRepoRoot }),
+    );
+    assert(scanned.includes(producer), `Screenshot producer is outside the guard: ${producer}`);
+  });
+}
