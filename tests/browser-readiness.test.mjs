@@ -44,15 +44,42 @@ function isKeyboardActivation(call) {
 
 const axeModule = /^(?:@axe-core\/|axe-core(?:\/|$))/u;
 
+function isTypeOnly(declaration) {
+  if (declaration.isTypeOnly || declaration.importClause?.isTypeOnly) return true;
+  const clause = declaration.importClause;
+  const bindings = clause?.namedBindings;
+  return Boolean(
+    clause &&
+      !clause.name &&
+      bindings &&
+      ts.isNamedImports(bindings) &&
+      bindings.elements.length > 0 &&
+      bindings.elements.every((element) => element.isTypeOnly),
+  );
+}
+
+// Runtime loads only: static imports and re-exports, import = require(),
+// import(), require(), require.resolve() and createRequire(...)(...).
 function isAxeModuleReference(node) {
   if (!ts.isStringLiteralLike(node) || !axeModule.test(node.text)) return false;
   const parent = node.parent;
+  if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) {
+    return !isTypeOnly(parent);
+  }
+  if (ts.isExternalModuleReference(parent)) {
+    return !parent.parent.isTypeOnly;
+  }
+  if (!ts.isCallExpression(parent) || parent.arguments[0] !== node) {
+    return false;
+  }
+  const callee = parent.expression;
   return (
-    ts.isImportDeclaration(parent) ||
-    ts.isExportDeclaration(parent) ||
-    ts.isExternalModuleReference(parent) ||
-    (parent.parent !== undefined && ts.isImportTypeNode(parent.parent)) ||
-    (ts.isCallExpression(parent) && parent.arguments.includes(node))
+    callee.kind === ts.SyntaxKind.ImportKeyword ||
+    (ts.isIdentifier(callee) && callee.text === "require") ||
+    (member(callee) === "resolve" &&
+      ts.isIdentifier(callee.expression) &&
+      callee.expression.text === "require") ||
+    ts.isCallExpression(callee)
   );
 }
 
@@ -286,8 +313,49 @@ async function journey(page, button) {
   assertReady(violationsIn("tests/ready.test.mjs", ready));
 });
 
-const drivesBrowser =
-  /\.(?:locator|getBy[A-Z]\w*|goto|waitForURL|newPage)\(|\bfrom\s+["'](?:@playwright\/test|playwright(?:-core)?)["']/u;
+// Each rule needs one of these tokens in the source, so a file without them
+// cannot violate a rule and every file with them is checked, wrappers included.
+const guardedOperation = /axe|boundingBox|keyboard|filechooser/iu;
+
+test("guard selects wrapper modules by what they do", () => {
+  const auditWrapper = `import AxeBuilder from "@axe-core/playwright";
+export const audit = (page) => new AxeBuilder({ page }).analyze();`;
+  const measureWrapper = `export const measure = (element) => element.boundingBox();`;
+  for (const source of [auditWrapper, measureWrapper]) {
+    assert(guardedOperation.test(source), "Wrapper module not selected");
+  }
+  assert.deepEqual(violationsIn("tests/support/audit.mjs", auditWrapper), [
+    "tests/support/audit.mjs:1:24 Import axe only through axeOnReady so every audit waits for the page to settle.",
+    "tests/support/audit.mjs:2:32 Use axeOnReady to wait for the audit scope and page to settle.",
+  ]);
+  assert.deepEqual(violationsIn("tests/support/measure.mjs", measureWrapper), [
+    "tests/support/measure.mjs:1:37 Use readyBoundingBox to measure a visible, stable element.",
+  ]);
+  const readyAudit = `import { axeOnReady } from "../helpers/browser-readiness.mjs";
+export const audit = async (page) => (await axeOnReady(page)).analyze();`;
+  const readyMeasure = `import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+export const measure = (element) => readyBoundingBox(element);`;
+  for (const source of [readyAudit, readyMeasure]) {
+    assert(guardedOperation.test(source), "Ready wrapper not selected");
+    assertReady(violationsIn("tests/support/ready.mjs", source));
+  }
+});
+
+test("axe rule ignores type-only references and package names in data", () => {
+  const typed = `import type { AxeResults } from "@axe-core/playwright";
+import { type Result } from "axe-core";
+export type { RunOptions } from "axe-core";
+type Audit = import("@axe-core/playwright").default;
+function check(pkg: { name: string }, deps: string[]) {
+  assert.equal(pkg.name, "axe-core");
+  return deps.includes("@axe-core/playwright");
+}`;
+  assertReady(violationsIn("tests/types.test.ts", typed));
+  const loaded = `const a = require("axe-core");
+const b = require.resolve("axe-core/axe.min.js");
+import c = require("@axe-core/playwright");`;
+  assert.equal(violationsIn("tests/loaded.test.ts", loaded).length, 3);
+});
 
 test("browser specs and fixtures wait for async UI readiness", (t) => {
   const root = fileURLToPath(new URL("../", import.meta.url));
@@ -296,7 +364,8 @@ test("browser specs and fixtures wait for async UI readiness", (t) => {
       cwd: root,
     }).map((path) => path.replaceAll("\\", "/")),
   );
-  // Any other test or script that drives a browser, minus the helper itself.
+  // Every other test or script whose source contains a guarded operation,
+  // minus the helper itself.
   const sources = new Map(
     globSync(["tests/**/*.{ts,js,mjs}", "scripts/**/*.mjs"], { cwd: root })
       .map((path) => path.replaceAll("\\", "/"))
@@ -309,7 +378,8 @@ test("browser specs and fixtures wait for async UI readiness", (t) => {
   );
   const files = [...sources.keys()]
     .filter(
-      (path) => browserSuites.has(path) || drivesBrowser.test(sources.get(path)),
+      (path) =>
+        browserSuites.has(path) || guardedOperation.test(sources.get(path)),
     )
     .sort();
   for (const directory of ["tests/e2e/", "tests/visual/"]) {
@@ -323,13 +393,13 @@ test("browser specs and fixtures wait for async UI readiness", (t) => {
   for (const path of [
     "tests/zammad-image-browser-compat.test.mjs",
     "tests/multitenant-e2e.test.mjs",
-    "tests/support/workspace-picker.fixture.mjs",
+    "tests/design-system-governance.test.mjs",
     "scripts/release/access-ui.mjs",
     "scripts/release/simulation-email-stages.mjs",
   ]) {
-    assert(files.includes(path), `Browser driver not scanned: ${path}`);
+    assert(files.includes(path), `Guarded file not scanned: ${path}`);
   }
-  assert(!files.includes("tests/pr-size.test.mjs"), "Non-browser test scanned");
+  assert(!files.includes("tests/pr-size.test.mjs"), "Unguarded test scanned");
   const violations = files.flatMap((path) =>
     violationsIn(path, sources.get(path)),
   );

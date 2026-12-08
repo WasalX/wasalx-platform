@@ -17,7 +17,7 @@ export async function saveMetaCostTariffDraft({page,expectedOrigin,tenantId,defi
  await section.getByLabel(labels.rateFile,{exact:true}).setInputFiles(jsonFile(definition));
  for(const rate of definition.rates)await section.getByRole('table',{name:labels.preview,exact:true}).getByText(`${definition.currency} ${rate.unitPrice}`,{exact:true}).waitFor();
  const wait=page.waitForResponse(response=>matches(response,expectedOrigin,path,'POST'));
- const saveDraft=section.getByRole('button',{name:labels.saveDraft,exact:true});await saveDraft.click({trial:true});await saveDraft.press('Enter');
+ const saveDraft=section.getByRole('button',{name:labels.saveDraft,exact:true});await saveDraft.focus();await saveDraft.click({trial:true});await saveDraft.press('Enter');
  const response=await wait;assert(response.ok(),'Draft reservation failed');
  const request=response.request();assert(uuid(request.headers()['idempotency-key']));assert.deepEqual(request.postDataJSON(),{definition,supersedesId:null});
  const result=await response.json();assert(uuid(result.id));
@@ -47,10 +47,10 @@ export async function runMetaCostOperatorJourney({page,expectedOrigin,tenantId,a
  assert.equal(new Set(eligible.map(value=>value.deliveredAt)).size,1,'Same-time fixtures prove that date narrowing is not the pagination oracle');
  let submitted=0;
  for(let pageIndex=0;pageIndex<2;pageIndex++){
-  if(pageIndex){const next=group.getByRole('button',{name:labels.next,exact:true});await next.click({trial:true});await next.press('Enter');}
+  if(pageIndex){const next=group.getByRole('button',{name:labels.next,exact:true});await next.focus();await next.click({trial:true});await next.press('Enter');}
   const batch=eligible.slice(pageIndex*100,(pageIndex+1)*100);assert(batch.length>0&&batch.length<=100);
   const checks=group.getByRole('checkbox');assert.equal(await checks.count(),batch.length+1);
-  for(let i=0;i<batch.length;i++){const checkbox=checks.nth(i+1);if(i===0){await checkbox.click({trial:true});await checkbox.press('Space');}else await checkbox.check();}
+  for(let i=0;i<batch.length;i++){const checkbox=checks.nth(i+1);if(i===0){await checkbox.focus();await checkbox.click({trial:true});await checkbox.press('Space');}else await checkbox.check();}
   const path=`${root}/accounts/${accountId}/reassess`,wait=page.waitForResponse(response=>matches(response,expectedOrigin,path,'POST'));
   await group.getByRole('button',{name:labels.reassessSelected(batch.length),exact:true}).click();const response=await wait;assert(response.ok());
   const body=response.request().postDataJSON();assert.equal(body.purpose,'CUSTOMER_TARIFF');assert.equal(body.items.length,batch.length);
@@ -77,7 +77,7 @@ export async function reconcileMetaCostOperatorAfterResponseLoss({page,expectedO
  try{
   await perform();const reconcile=page.getByRole('button',{name:labels.reconcile,exact:true});await reconcile.waitFor();assert(committed);
   await changeScope();assert.equal(calls,1,'Changing the selected account/period must not dispatch a new action');
-  const wait=page.waitForResponse(response=>matches(response,expectedOrigin,actionPath,'POST'));await reconcile.click({trial:true});await reconcile.press('Enter');
+  const wait=page.waitForResponse(response=>matches(response,expectedOrigin,actionPath,'POST'));await reconcile.focus();await reconcile.click({trial:true});await reconcile.press('Enter');
   const response=await wait;assert(response.ok());const recovered=await response.json();assert.equal(recovered.duplicate,true);assert.equal(calls,2);
   await verifyReadback({original:committed,recovered});
   return{mode:'SIMULATED',requestCount:2,originalIntentPreserved:true,claim:'ACTUAL_SERVER_COMMIT_WITH_CONTROLLED_BROWSER_RESPONSE_LOSS',bffUpstreamBodyFault:'NOT_EXERCISED',externalAuthority:'NOT_QUALIFIED'};
