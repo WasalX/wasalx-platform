@@ -1136,7 +1136,9 @@ test("every native date or time field in app/ shows its value once in the page l
   assert.match(component, /formatNativeDateValue\(value \?\? own, props\.type, locale\)/u, "NativeDateField formats the field's current value");
   assert.match(component, /<label>\{label\}<input \{\.\.\.props\}.*? aria-describedby=\{shown \? id : undefined\}.*?\/>\{children\}<\/label>\s*\{shown \? <small id=\{id\} className="native-date-value">\{shown\}<\/small> : null\}/u,
     "the value line follows the label, outside it, and is the input's description");
-  assert.match(await read("app/globals.css"), /\.native-date-field\{display:flex;min-width:0;flex-direction:column;gap:var\(--wx-space-1\)\}\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-1\)/u);
+  const globals = await read("app/globals.css");
+  assert.match(globals, /^\.native-date-field\{display:flex;min-width:0;flex-direction:column;gap:var\(--wx-space-1\)\}$/mu, "the wrapper stacks the label and its value line");
+  assert.match(globals, /^\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-1\);/mu, "the value line is muted 12 px help text");
   assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it/u, "DESIGN.md Inputs states the rule");
 
   // No raw native date or time <input> anywhere in app/: each one goes through NativeDateField.
